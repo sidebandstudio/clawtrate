@@ -39,6 +39,7 @@ import {
   DeleteRoutine,
   deletesAtOnce,
   routineEntries,
+  RunAtLimit,
   RunNoteLine,
   useRoutineActions,
   type RoutineActions,
@@ -1240,6 +1241,7 @@ export function RoutinesView({
           ) : (
             <>
               {live && <RunNoteLine note={actions.runs[live.id]} paused={!live.enabled} />}
+              {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
               <Page
                 routine={shown.routine}
                 runs={runs}

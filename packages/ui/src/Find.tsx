@@ -13,6 +13,7 @@ import {
   type RefObject,
 } from "react";
 import { keepRevealed, leaveLanding, prepareHistoryJump } from "./reading-line.ts";
+import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
 import { foldCase } from "./work/reader-find.ts";
 
@@ -132,6 +133,9 @@ function reveal(node: Node): boolean {
   for (let element = node.parentElement; element; element = element.parentElement) {
     if (element instanceof HTMLDetailsElement && !element.open) {
       element.open = true;
+      opened = true;
+    } else if (element.matches(LIVE_FOLD)) {
+      openLiveFold(element);
       opened = true;
     }
   }

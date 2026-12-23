@@ -10,10 +10,28 @@ import type {
   UsageEvent,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { createTurnRunner, Live, type BotSetup, type StoredEvent } from "../src/index.ts";
+import { realpathSync } from "node:fs";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  createTurnRunner,
+  Live,
+  subscriptionDeciders,
+  type BotSetup,
+  type StoredEvent,
+} from "../src/index.ts";
 import { viewEvent } from "../src/older-view.ts";
+import { migrateTo, MIGRATIONS, openDatabase, RUN_USE_MIGRATION } from "../src/schema.ts";
 import { usedSince } from "../src/turns/usage.ts";
-import { BEFORE_USAGE, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { BUCKETS, bucketStarts, keepSubscriptionName, USAGE_ROWS_MAX } from "../src/turns/use.ts";
+import { readScope } from "../src/wire/scopes.ts";
+import {
+  BEFORE_RUN_USE,
+  BEFORE_USAGE,
+  createTask,
+  recordPath,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
@@ -33,8 +51,11 @@ interface Given {
   crash(): void;
 }
 
-/** A program that resumes a conversation, and starts a new one with the next of `ids`. */
-function program(ids: string[] = ["c-1"]) {
+/**
+ * A program that resumes a conversation, and starts a new one with the next of `ids`; with
+ * `model`, it says its sessions run on that one.
+ */
+function program(ids: string[] = ["c-1"], model?: string) {
   const given: Given[] = [];
   const waiting: ((turn: Given) => void)[] = [];
   /** The next turn the program is given. */
@@ -63,7 +84,7 @@ function program(ids: string[] = ["c-1"]) {
       return {
         subscribe(listener) {
           listeners.add(listener);
-          listener({ ...ready, agentSessionId });
+          listener({ ...ready, agentSessionId, ...(model !== undefined && { model }) });
           return () => listeners.delete(listener);
         },
         async startTurn({ turnId }) {
@@ -95,10 +116,12 @@ function program(ids: string[] = ["c-1"]) {
 
 /** A record with a runner on `agent`; `restart` ends this engine and opens its record in another. */
 function engine(agent: ReturnType<typeof program>, path = recordPath()) {
+  const engineHome = realpathSync(tempDir("engine-home-"));
   const clock = manualClock();
   clock.advance(10_000);
   const start = () => {
-    const record = testRecord(path, { newId: randomUUID });
+    const deciders = subscriptionDeciders({ engineHome });
+    const record = testRecord(path, { newId: randomUUID, deciders });
     const runner = createTurnRunner({
       record,
       agents: new Map([["scripted", agent.adapter]]),
@@ -174,7 +197,24 @@ function engine(agent: ReturnType<typeof program>, path = recordPath()) {
   };
   const read = (payload: Record<string, unknown>) =>
     (record.readers()["work.counts"]?.(payload) as { value: Record<string, unknown> }).value;
-  return { taskId, commit, ended, run, rows, uses, restart, write, read, record: () => record };
+  /** What `usage.buckets` answers for the last day by hour, in UTC, at the clock's time. */
+  const buckets = (payload: Record<string, unknown> = {}) =>
+    record
+      .readers()
+      ["usage.buckets"]?.({ range: "24h", zone: "UTC", now: clock.now(), ...payload });
+  return {
+    taskId,
+    commit,
+    ended,
+    run,
+    rows,
+    uses,
+    restart,
+    write,
+    read,
+    buckets,
+    record: () => record,
+  };
 }
 
 /** The program's running total for its conversation, as Claude Code gives it with each result. */
@@ -460,7 +500,16 @@ describe("what a run used", () => {
     const { used, ...rest } = end.payload;
     expect(used).toBeDefined();
     for (const reads of [true, false]) {
-      const view = { retries: reads, recovery: reads, quotes: reads, mail: reads, files: reads };
+      const view = {
+        retries: reads,
+        recovery: reads,
+        quotes: reads,
+        mail: reads,
+        files: reads,
+        progress: reads,
+        mailFiles: reads,
+        t3Code: reads,
+      };
       expect(viewEvent(end, view)).toEqual({ ...end, payload: rest });
     }
   });
@@ -594,5 +643,353 @@ describe("work.counts asked with `use`", () => {
       rows: [{ runs: 1, counted: 0, unreported: 0 }],
     });
     expect(e.read({ since: 10_001, use: true })).toEqual({ since: 10_001, rows: [] });
+  });
+});
+
+const HOUR = 60 * 60 * 1000;
+/** Each bucket's length in hours. */
+const lengths = (starts: number[]) =>
+  starts.slice(1).map((end, index) => (end - starts[index]!) / HOUR);
+
+describe("what runs used, by hour or by day", () => {
+  it("#4655: is read by bucket, bot, subscription and model, with the runs that said nothing", async () => {
+    const e = engine(program());
+    await e.run((turn) => {
+      turn.used(own(100, 900, 12));
+      turn.end("finished");
+    });
+    await e.run((turn) => turn.end("finished"));
+    const { value } = e.buckets() as { value: Record<string, unknown> };
+    expect(value).toMatchObject({ range: "24h", zone: "UTC", countedFrom: expect.any(Number) });
+    expect((value.starts as number[]).length).toBe(25);
+    expect(value.rows).toEqual([
+      {
+        bucket: 23,
+        botId: "bot-1",
+        agent: "codex",
+        subscriptionId: "scripted",
+        model: null,
+        runs: 2,
+        counted: 1,
+        partly: 0,
+        unreported: 1,
+        tokens: { read: 100, reread: 900, written: 12 },
+      },
+    ]);
+  });
+
+  it("#4654: says whether any run was kept before the first one, after it, and in a span without one", async () => {
+    const e = engine(program());
+    const ran = (payload: Record<string, unknown> = {}) =>
+      (e.buckets(payload) as { value: { ran: boolean; rows: unknown[] } }).value;
+    expect(ran()).toMatchObject({ ran: false, rows: [] });
+    await e.run((turn) => turn.end("finished"));
+    expect(ran()).toMatchObject({ ran: true, rows: [expect.anything()] });
+    // A day read a month on has no run in it.
+    expect(ran({ now: 30 * 24 * 3_600_000 })).toMatchObject({ ran: true, rows: [] });
+  });
+
+  it("#4654: a run from before the engine counted what runs use still says that something ran", async () => {
+    const e = engine(program());
+    await e.run((turn) => turn.end("finished"));
+    // As after an update from an engine that kept no use: the run is there, its use isn't.
+    e.write("DELETE FROM run_use");
+    expect(e.buckets()).toMatchObject({ value: { ran: true, rows: [] } });
+  });
+
+  it("#4655: a deleted task's use stays, and a bot deleted for good leaves its numbers alone", async () => {
+    const e = engine(program(["c-1", "c-2"]));
+    const other = String(e.commit("task.create", { botId: "bot-1" }).events[0]?.taskId);
+    for (const task of [e.taskId, other]) {
+      await e.run((turn) => {
+        turn.used(own(10, 0, 1));
+        turn.end("finished");
+      }, task);
+    }
+    e.commit("task.delete", { taskId: e.taskId });
+    const rows = () => (e.buckets() as { value: { rows: Record<string, unknown>[] } }).value.rows;
+    expect(rows()).toMatchObject([{ botId: "bot-1", runs: 2, tokens: { read: 20 } }]);
+    e.write("UPDATE bots SET status = 'removed' WHERE id = 'bot-1'");
+    expect(rows()).toMatchObject([{ botId: "bot-1", runs: 2 }]);
+    e.commit("bot.settle", { botId: "bot-1", work: "purge", ok: true });
+    expect(rows()).toMatchObject([{ botId: null, agent: "codex", runs: 2, tokens: { read: 20 } }]);
+    expect(JSON.stringify(e.rows("SELECT * FROM run_use"))).not.toContain("bot-1");
+  });
+
+  it("#4655: a removed subscription's use stays under its last name", () => {
+    const db = openDatabase(recordPath());
+    onTestFinished(() => db.close());
+    db.exec(`INSERT INTO subscriptions (id, agent, name, home, created_at)
+        VALUES ('sub-1', 'codex', 'Work', '/x', 0);
+      INSERT INTO run_use (turn_id, ended_at, bot_id, agent, subscription_id, reported, part)
+        VALUES ('t-1', 5, 'bot-1', 'codex', 'sub-1', 0, 0), ('t-2', 5, 'bot-1', 'codex', 'codex', 0, 0);`);
+    keepSubscriptionName(db, "sub-1");
+    expect(db.prepare("SELECT turn_id, subscription_name FROM run_use ORDER BY 1").all()).toEqual([
+      { turn_id: "t-1", subscription_name: "Work" },
+      { turn_id: "t-2", subscription_name: null },
+    ]);
+  });
+
+  /** The record taken back to before `run_use`, counting from the start, and opened again. */
+  const upToDate = (e: ReturnType<typeof engine>) => {
+    e.write(`${BEFORE_RUN_USE}
+      UPDATE meta SET value = '${RUN_USE_MIGRATION - 1}'
+        WHERE key IN ('schema_version', 'opened_for_schema');
+      UPDATE meta SET value = '0' WHERE key = 'usage_counted_from';`);
+    e.restart();
+  };
+
+  it("#4655: is filled from the runs since counting began when the record is brought up to date", async () => {
+    const e = engine(program());
+    await e.run((turn) => {
+      turn.used(own(7, 0, 1));
+      turn.end("finished");
+    });
+    await e.run((turn) => turn.end("finished"));
+    upToDate(e);
+    expect(
+      e.rows("SELECT reported, tokens_read, bot_id FROM run_use ORDER BY reported DESC"),
+    ).toEqual([
+      { reported: 1, tokens_read: 7, bot_id: "bot-1" },
+      { reported: 0, tokens_read: null, bot_id: "bot-1" },
+    ]);
+  });
+
+  it("#4655: is filled with no imported run, none never handed over, none a restart cut, and of a message's attempts that said nothing only its newest", () => {
+    const e = engine(program());
+    const message = (id: string, handed: number | null, source: string | null = null) =>
+      `('${id}', '${e.taskId}', 'person', 'Go', 'sent', 1, ${id.charCodeAt(2)}, ${handed}, ${source === null ? "NULL" : `'${source}'`})`;
+    const run = (id: string, on: string, made: number, how: string, kind: string | null = null) =>
+      `('${id}', '${e.taskId}', '${on}', '${how}', ${made}, ${made}, ${made + 1}, ${kind === null ? "NULL" : `'${kind}'`}, 'codex')`;
+    e.write(`INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at,
+        source) VALUES ${[
+          message("m-a", 5),
+          message("m-b", 5, "openclaw"),
+          message("m-c", null),
+          message("m-d", 5),
+          message("m-e", 5),
+        ].join(", ")};
+      INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, ended_at,
+        failure_kind, subscription_id) VALUES ${[
+          // A failed attempt that said nothing, and its retry, which ran.
+          run("t-a1", "m-a", 1, "failed", "other"),
+          run("t-a2", "m-a", 4, "finished"),
+          run("t-b", "m-b", 1, "finished"),
+          run("t-c", "m-c", 1, "finished"),
+          run("t-d", "m-d", 1, "stopped", "engine-restarted"),
+          // An attempt that said what it used counts, whatever came after it.
+          run("t-e1", "m-e", 1, "failed", "other"),
+          run("t-e2", "m-e", 4, "finished"),
+        ].join(", ")};
+      INSERT INTO turn_usage (turn_id, part, tokens_read, tokens_reread, tokens_written)
+        VALUES ('t-b', 0, 1, 0, 0), ('t-e1', 1, 2, 0, 0), ('t-e2', 0, 3, 0, 0);`);
+    upToDate(e);
+    expect(e.rows("SELECT turn_id, reported FROM run_use ORDER BY turn_id")).toEqual([
+      { turn_id: "t-a2", reported: 0 },
+      { turn_id: "t-e1", reported: 1 },
+      { turn_id: "t-e2", reported: 1 },
+    ]);
+  });
+
+  it("#4655: a run a restart cut that said nothing is not missing use: the next run's report has it", async () => {
+    const agent = program();
+    const e = engine(agent);
+    e.commit("message.send", { taskId: e.taskId, text: "Go" });
+    await agent.next();
+    e.restart();
+    await e.run((turn) => {
+      turn.used(total({ tokens: tokens(10, 0, 1) }));
+      turn.end("finished");
+    });
+    expect(e.rows("SELECT failure_kind FROM turns ORDER BY rowid")).toEqual([
+      { failure_kind: "engine-restarted" },
+      { failure_kind: null },
+    ]);
+    const { value } = e.buckets() as { value: { rows: Record<string, unknown>[] } };
+    expect(value.rows).toMatchObject([{ runs: 1, counted: 1, unreported: 0 }]);
+  });
+
+  it("#4655: a subscription removed with its bots moved keeps its name, on the runs before the update and on one that ends after it", () => {
+    const e = engine(program());
+    const work = String(
+      e.commit("subscription.add", { agent: "codex", name: "Work" }).receipt.made[0],
+    );
+    e.write(`UPDATE bots SET subscription = '${work}' WHERE id = 'bot-1';
+      INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at)
+        VALUES ('m-1', '${e.taskId}', 'person', 'Go', 'sent', 1, 1, 2),
+          ('m-2', '${e.taskId}', 'person', 'Go', 'sent', 3, 2, 4);
+      INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, subscription_id)
+        VALUES ('t-1', '${e.taskId}', 'm-1', 'running', 1, 2, '${work}'),
+          ('t-2', '${e.taskId}', 'm-2', 'running', 3, 4, '${work}');`);
+    const end = (turnId: string) =>
+      e.commit("turn.end", {
+        turnId,
+        status: "finished",
+        usage: [{ ...own(5, 0, 1), conversation: null }],
+      });
+    end("t-1");
+    e.commit("subscription.remove", { subscriptionId: work, moveBotsTo: "codex" });
+    expect(e.rows("SELECT subscription FROM bots WHERE id = 'bot-1'")).not.toEqual([
+      { subscription: work },
+    ]);
+    end("t-2");
+    const names = () => e.rows("SELECT turn_id, subscription_name FROM run_use ORDER BY turn_id");
+    const both = [
+      { turn_id: "t-1", subscription_name: "Work" },
+      { turn_id: "t-2", subscription_name: "Work" },
+    ];
+    expect(names()).toEqual(both);
+    upToDate(e);
+    expect(names()).toEqual(both);
+  });
+
+  it("#4655: is filled in one statement, each run's rows found by an index", () => {
+    const { sql } = MIGRATIONS.find(({ version }) => version === RUN_USE_MIGRATION)!;
+    const statements = sql.split(";").filter((each) => each.trim() !== "");
+    expect(statements.map((each) => each.trim().split(/\s+/).slice(0, 2).join(" "))).toEqual([
+      "CREATE TABLE",
+      "CREATE INDEX",
+      "INSERT INTO",
+    ]);
+    const db = new DatabaseSync(":memory:");
+    onTestFinished(() => db.close());
+    migrateTo(db, RUN_USE_MIGRATION - 1);
+    const select = statements[2]!.slice(statements[2]!.indexOf("SELECT"));
+    const plan = db
+      .prepare(`EXPLAIN QUERY PLAN ${select}`)
+      .all()
+      .map((row) => String(row.detail));
+    // One pass over the runs, sorted once to find each message's newest; every other table, and
+    // the latest attempt, by its key. `runs` is that pass's own output, not a table.
+    const tables = plan.filter((each) => /^SCAN [a-z_]+$/.test(each) && each !== "SCAN runs");
+    expect(tables).toEqual(["SCAN turns"]);
+    for (const table of [
+      "tasks",
+      "bots",
+      "messages",
+      "turn_usage",
+      "turn_attempts",
+      "subscriptions",
+      "subscription_removals",
+    ])
+      expect(
+        plan.some((each) => new RegExp(`^SEARCH ${table} USING .*(INDEX|PRIMARY KEY)`).test(each)),
+        table,
+      ).toBe(true);
+  });
+
+  it("#4655: a run on its agent's default model keeps the model its program said, and its own cost", async () => {
+    const e = engine(program(["c-1"], "model-b"));
+    await e.run((turn) => {
+      turn.used(total({ tokens: tokens(100, 1000, 10), cost: usd(1) }));
+      turn.end("finished");
+    });
+    await e.run((turn) => {
+      turn.used(total({ tokens: tokens(130, 3000, 25), cost: usd(1.75) }, tokens(20, 1500, 10)));
+      turn.end("finished");
+    });
+    // One conversation's running total: each run keeps its own share of the cost.
+    expect(e.rows("SELECT model, cost, cost_unit FROM run_use ORDER BY rowid")).toEqual([
+      { model: "model-b", cost: 1, cost_unit: "USD" },
+      { model: "model-b", cost: 0.75, cost_unit: "USD" },
+    ]);
+    const { value } = e.buckets() as { value: { rows: Record<string, unknown>[] } };
+    expect(value.rows).toEqual([
+      expect.objectContaining({
+        model: "model-b",
+        tokens: { read: 130, reread: 3000, written: 25 },
+        costed: { usd: 1.75, tokens: { read: 130, reread: 3000, written: 25 } },
+      }),
+    ]);
+  });
+
+  it("#4655: what a program gives no cost for, or a cost in no currency, is left to price", async () => {
+    const e = engine(program());
+    await e.run((turn) => {
+      turn.used(own(10, 0, 1));
+      turn.end("finished");
+    });
+    await e.run((turn) => {
+      turn.used(total({ tokens: tokens(5, 0, 1), cost: { amount: 3, unit: "credits" } }));
+      turn.end("finished");
+    });
+    const { value } = e.buckets() as { value: { rows: Record<string, unknown>[] } };
+    expect(value.rows).toEqual([
+      expect.objectContaining({ model: null, tokens: { read: 15, reread: 0, written: 2 } }),
+    ]);
+    expect(value.rows[0]).not.toHaveProperty("costed");
+  });
+
+  it("#4655: is filled with the cost a program gave before the update", async () => {
+    const e = engine(program());
+    await e.run((turn) => {
+      turn.used(total({ tokens: tokens(40, 400, 4), cost: usd(2) }));
+      turn.end("finished");
+    });
+    upToDate(e);
+    expect(e.rows("SELECT cost, cost_unit FROM run_use")).toEqual([{ cost: 2, cost_unit: "USD" }]);
+    const { value } = e.buckets() as { value: { rows: Record<string, unknown>[] } };
+    expect(value.rows[0]?.costed).toEqual({
+      usd: 2,
+      tokens: { read: 40, reread: 400, written: 4 },
+    });
+  });
+
+  it("#4655: days are the person's own, 23 or 25 hours long where the clocks change", () => {
+    const zone = "America/New_York";
+    // Noon on Tuesday 10 March 2026 there: the clocks went forward on Sunday the 8th.
+    const spring = bucketStarts("7d", zone, Date.UTC(2026, 2, 10, 16));
+    expect(spring.length).toBe(8);
+    expect(spring[0]).toBe(Date.UTC(2026, 2, 4, 5));
+    expect(lengths(spring)).toEqual([24, 24, 24, 24, 23, 24, 24]);
+    // The clocks went back on Sunday 1 November 2026.
+    expect(lengths(bucketStarts("7d", zone, Date.UTC(2026, 10, 3, 17)))).toEqual([
+      24, 24, 24, 24, 25, 24, 24,
+    ]);
+    expect(bucketStarts("90d", zone, Date.UTC(2026, 10, 3, 17)).length).toBe(91);
+  });
+
+  it("#4655: hours are real hours from the start of the person's hour", () => {
+    // 10:47 in Kolkata, UTC+5:30: the hour began at 10:00 there, 04:30 UTC.
+    const starts = bucketStarts("24h", "Asia/Kolkata", Date.UTC(2026, 5, 1, 5, 17));
+    expect(starts.length).toBe(25);
+    expect(starts.at(-2)).toBe(Date.UTC(2026, 5, 1, 4, 30));
+    expect(new Set(lengths(starts))).toEqual(new Set([1]));
+    // In the hour said twice as New York's clocks go back, each is its own.
+    const back = bucketStarts("24h", "America/New_York", Date.UTC(2026, 10, 1, 7, 10));
+    expect(back.at(-2)).toBe(Date.UTC(2026, 10, 1, 7));
+    expect(back.at(-3)).toBe(Date.UTC(2026, 10, 1, 6));
+  });
+
+  it("#4655: reads only its span, by its index, and past its rows leaves out the bucket it can't send whole", () => {
+    const e = engine(program());
+    const { starts } = (e.buckets() as { value: { starts: number[] } }).value;
+    // Three rows in the last hour, and in the one before more than an answer holds.
+    const groups = Array.from(
+      { length: USAGE_ROWS_MAX + 3 },
+      (_, index) =>
+        `('t-${index}', ${index < 3 ? starts[23] : starts[22]}, 'bot-${index}', 'codex', 'codex', 1, 0, 1, 0, 0)`,
+    );
+    e.write(`INSERT INTO run_use (turn_id, ended_at, bot_id, agent, subscription_id, reported,
+        part, tokens_read, tokens_reread, tokens_written) VALUES ${groups.join(", ")};`);
+    const { value } = e.buckets() as { value: { rows: { bucket: number }[]; cut?: number } };
+    expect(value.rows.length).toBe(3);
+    expect(new Set(value.rows.map((row) => row.bucket))).toEqual(new Set([23]));
+    expect(value.cut).toBe(starts[23]);
+    const plan = e
+      .rows(
+        `EXPLAIN QUERY PLAN ${BUCKETS.replaceAll(":starts", "'[1, 2]'").replace(":limit", "1")}`,
+      )
+      .map((row) => String(row.detail));
+    expect(plan.join("\n")).toMatch(
+      /SEARCH run_use USING INDEX run_use_by_end \(ended_at>\? AND ended_at<\?\)/,
+    );
+  });
+
+  it("#4655: is a read, and refuses a span or a time zone it doesn't know", () => {
+    expect(readScope("usage.buckets")).toBe("read");
+    const e = engine(program());
+    expect(e.buckets({ range: "1y" })).toEqual({ refused: "Bad read." });
+    expect(e.buckets({ zone: "Nowhere/Else" })).toEqual({ refused: "Bad read." });
   });
 });

@@ -13,6 +13,7 @@ import type { Shell, ShellConnection } from "@clawtrate/engine/wire";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { googleServer } from "../../engine/test/google-server.ts";
+import { welcomed, type Welcome } from "../src/fold/connection.ts";
 import { connectionsOf } from "../src/fold/connections.ts";
 import { NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
@@ -141,9 +142,110 @@ describe("the owner's Google accounts in the state", () => {
   });
 });
 
+describe("#4249: what the engine offers for Google, in the state", () => {
+  const welcome = (more: Partial<Welcome> = {}): Welcome =>
+    ({
+      t: "welcome",
+      protocol: 1,
+      engineId: "e1",
+      startId: "s1",
+      version: "1",
+      scopes: ["owner", "operate", "manage"],
+      ...more,
+    }) as Welcome;
+  const offered = (frame: Welcome, before = initialState.connection) =>
+    welcomed(before, frame, 0).google;
+
+  it("#4249: the owner's welcome gives the groups a sign-in may ask for and whether an account can be disconnected", () => {
+    expect(
+      offered(welcome({ google: { groups: ["mail", "calendar"], disconnect: true } })),
+    ).toEqual({ groups: ["mail", "calendar"], disconnect: true });
+    // With sign-in off, still said: removal can work with no group offered.
+    expect(offered(welcome({ google: { groups: [], disconnect: true } }))).toEqual({
+      groups: [],
+      disconnect: true,
+    });
+    expect(offered(welcome({ google: { groups: ["calendar"], disconnect: false } }))).toEqual({
+      groups: ["calendar"],
+      disconnect: false,
+    });
+    // Only the groups this app knows, each once.
+    const odd = { groups: ["drive", "calendar", "calendar"], disconnect: true };
+    expect(offered(welcome({ google: odd as NonNullable<Welcome["google"]> }))).toEqual({
+      groups: ["calendar"],
+      disconnect: true,
+    });
+  });
+
+  it("#4249: it is absent for anyone but the owner, from an engine before it, and after a welcome that says nothing of it", () => {
+    const google = { groups: ["mail" as const], disconnect: true };
+    expect(offered(welcome({ scopes: ["operate", "manage"], google }))).toBeUndefined();
+    expect(offered(welcome())).toBeUndefined();
+    const before = welcomed(initialState.connection, welcome({ google }), 0);
+    expect(before.google).toEqual(google);
+    expect(offered(welcome(), before)).toBeUndefined();
+    expect("google" in welcomed(before, welcome(), 0)).toBe(false);
+  });
+});
+
+describe("#4249: what an account needs, in the state", () => {
+  const seen = (row: ShellConnection) =>
+    connectionsOf(as(["owner"]), shellWith([row]), [])!.accounts[0]!;
+
+  it("#4249: an account says its removal waits, only when the engine says so", () => {
+    expect(seen(account({ state: "needs-reconnect", revokePending: true }))).toMatchObject({
+      state: "needs-reconnect",
+      revokePending: true,
+    });
+    expect("revokePending" in seen(account())).toBe(false);
+  });
+
+  it("#4249: an account says that a read on it asks each time, only when the engine says so", () => {
+    expect(seen(account({ readsAsk: true }))).toMatchObject({ readsAsk: true });
+    expect("readsAsk" in seen(account())).toBe(false);
+  });
+
+  it("#4249: an account that isn't connected offers nothing, and says what its kept sign-in had", () => {
+    const scopes: ShellConnection["scopes"] = ["gmail.readonly", "calendar.events.readonly"];
+    expect(seen(account({ state: "needs-reconnect", scopes }))).toMatchObject({
+      offered: [],
+      held: ["read", "calendar-read"],
+    });
+    // Connected, what it holds is what it offers; ended for good, it had nothing kept.
+    const connected = seen(account({ scopes }));
+    expect(connected.offered).toEqual(["read", "calendar-read"]);
+    expect("held" in connected).toBe(false);
+    expect("held" in seen(account({ state: "disconnected", scopes: [] }))).toBe(false);
+  });
+
+  it("#4249: each ability its sign-in doesn't hold says whether it was removed or not granted", () => {
+    const row = account({
+      scopes: ["gmail.readonly"],
+      scopeLoss: [
+        { scope: "gmail.compose", reason: "not-granted" },
+        { scope: "calendar.events.readonly", reason: "removed" },
+        // No ability of the app's: nothing to say.
+        { scope: "calendar.events", reason: "not-granted" },
+      ],
+    });
+    expect(seen(row).scopeLoss).toEqual([
+      { ability: "draft", reason: "not-granted" },
+      { ability: "calendar-read", reason: "removed" },
+    ]);
+    // A permission held again says nothing of an older loss.
+    const back = account({
+      scopes: ["gmail.readonly", "calendar.events.readonly"],
+      scopeLoss: [{ scope: "calendar.events.readonly", reason: "removed" }],
+    });
+    expect("scopeLoss" in seen(back)).toBe(false);
+    // An engine that sends none says nothing.
+    expect("scopeLoss" in seen(account({ scopes: [] }))).toBe(false);
+  });
+});
+
 describe("#4244: a bot's sending in the state", () => {
   const SENDS = ["gmail.readonly", "gmail.compose"] as ShellConnection["scopes"];
-  const bots = listed("a", "b", "c", "d");
+  const bots = listed("a", "b", "c", "d", "e");
   const seen = (row: ShellConnection) =>
     connectionsOf(as(["owner"]), shellWith([row]), bots)!.accounts[0]!;
   const ask = { capability: "send", mode: "ask" } as const;
@@ -160,6 +262,8 @@ describe("#4244: a bot's sending in the state", () => {
           { botId: "c", capability: "read", mode: "allow" },
           // No engine writes this. It gives nothing.
           { botId: "d", capability: "send", mode: "allow" },
+          // What Ask leaves on drafts once sending is off: it allows nothing, so it is no access.
+          { botId: "e", capability: "draft", mode: "ask" },
         ],
       }),
     );
@@ -169,6 +273,7 @@ describe("#4244: a bot's sending in the state", () => {
       { botId: "b", allowed: ["read"], renew: [], send: "stale", stored: true },
       { botId: "c", allowed: ["read"], renew: [], stored: true },
       { botId: "d", allowed: [], renew: [], stored: true },
+      { botId: "e", allowed: [], renew: [], stored: false },
     ]);
   });
 
@@ -549,6 +654,28 @@ describe("#3881 review: a grant write goes on one connection, once", () => {
       ).toEqual([]);
     });
 
+  it("#4187: a deliberate reattach drops the links to Slack and Discord with the accounts", async () => {
+    const { viewer } = await desk();
+    viewer.client.store.update((state) => ({
+      ...state,
+      serviceLinks: {
+        reviewed: 1,
+        offered: ["slack"],
+        reachable: true,
+        links: [],
+        cannotLink: [],
+        linking: null,
+      },
+    }));
+    expect(viewer.client.state.serviceLinks).toBeDefined();
+    viewer.hold.when = (frame) => frame.t === "welcome" || frame.t === "shell";
+    await viewer.client.connect({ url: viewer.sockets[0]!.requested });
+    await expect.poll(() => viewer.hold.frames.length).toBeGreaterThan(0);
+    expect(viewer.client.state.connection.status).toBe("connecting");
+    expect(viewer.client.state.serviceLinks).toBeUndefined();
+    expect(viewer.client.state.connections).toBeUndefined();
+  });
+
   it("a shell still on its way from the last connection brings no account back while the next one's welcome is held", async () => {
     const { viewer, payload } = await desk();
     const { stamp: _stamp, ...grant } = payload();
@@ -834,12 +961,12 @@ describe("the owner's Ask for sending, and Remove", () => {
         await until(d.viewer.client, (state) => state.connection.status === "connected");
         await until(d.viewer.client, (state) => state.connections?.accounts[0]);
       };
-      expect(d.viewer.client.state.connection.googleMail).toBe(true);
+      expect(d.viewer.client.state.connection.google?.groups).toContain("mail");
       await d.send("ask");
       await shows(d, "ask");
       changed = true;
       await reconnect();
-      expect(d.viewer.client.state.connection.googleMail).toBe(mail);
+      expect(d.viewer.client.state.connection.google?.groups.includes("mail") === true).toBe(mail);
       const before = grantsSent(d.viewer).length;
       await expect(d.send("ask")).rejects.toBeInstanceOf(NotAvailable);
       expect(grantsSent(d.viewer)).toHaveLength(before);
@@ -863,7 +990,7 @@ describe("the owner's Ask for sending, and Remove", () => {
     });
     const viewer = await peer(host.address);
     await until(viewer.client, (state) => state.connections?.accounts[0]);
-    expect(viewer.client.state.connection.googleMail).toBe(false);
+    expect(viewer.client.state.connection.google?.groups).toEqual(["calendar"]);
     const command = (mode: string) =>
       viewer.client.command("grant.set", {
         connectionId: d.connectionId,
@@ -1014,6 +1141,103 @@ describe("the owner's Ask for sending, and Remove", () => {
     expect(grantsSent(d.viewer)).toHaveLength(before);
   });
 
+  it("#4177: an email that may have gone and whose press a Send was are read with it, a device by the name it has now", async () => {
+    const tried = { connectionId: "", botId: "", botSequence: 0 };
+    const more: Record<string, unknown>[] = [
+      { outcome: "failed", unconfirmed: true },
+      { outcome: "blocked", pressedBy: "device-1" },
+      { outcome: "blocked", pressedBy: "device-gone" },
+      { outcome: "blocked", pressedBy: "owner" },
+      { outcome: "blocked" },
+    ];
+    let entries = more;
+    const d = await desk({
+      reshape: (frame) => {
+        if (frame.t !== "answer") return;
+        if (Array.isArray(frame.value)) frame.value = [{ id: "device-1", name: "Kitchen iPad" }];
+        const value = frame.value as { entries?: Record<string, unknown>[] };
+        if (!value.entries) return;
+        const entry = { ...tried, at: 50, agent: "codex", capability: "send" };
+        value.entries = entries.map((each, at) => ({
+          ...{ ...entry, id: 20 - at, count: 0, itemIds: [] },
+          ...each,
+        }));
+      },
+    });
+    const { botSequence } = d.viewer.client.bot(d.ledger)!;
+    Object.assign(tried, { connectionId: d.connectionId, botId: d.ledger, botSequence });
+    const read = async () => {
+      const ask = { connectionId: d.connectionId, since: 20, stamp: d.stamp() };
+      const sends = await d.viewer.apply({ type: "readGoogleSendActivity", ...ask });
+      return sends.map(
+        ({ id: _id, at: _at, botId: _bot, botName: _name, ability: _, ...said }) => said,
+      );
+    };
+    expect(await read()).toEqual([
+      { outcome: "failed", unconfirmed: true },
+      { outcome: "blocked", pressedBy: { device: "Kitchen iPad" } },
+      { outcome: "blocked", pressedBy: { device: null } },
+      { outcome: "blocked", pressedBy: "owner" },
+      { outcome: "blocked" },
+    ]);
+    // An engine from before says neither: its entries read as they did, and no device is asked for.
+    const devices = () =>
+      d.viewer.sockets.flatMap((each) => each.sent).filter(({ kind }) => kind === "devices.list");
+    expect(devices()).toHaveLength(1);
+    entries = [{ outcome: "failed" }, { outcome: "blocked" }];
+    expect(await read()).toEqual(entries);
+    expect(devices()).toHaveLength(1);
+  });
+
+  it("#4249: tries on an account that isn't connected are read on their own, by the same rules", async () => {
+    const tried = { botId: "", botSequence: 0 };
+    const asked: unknown[] = [];
+    const d = await desk({
+      reshape: (frame) => {
+        const value = frame.value as { entries?: Record<string, unknown>[] } | undefined;
+        if (frame.t !== "answer" || !value?.entries) return;
+        asked.push(value.entries.length);
+        const entry = { ...tried, at: 50, agent: "codex", outcome: "blocked" };
+        value.entries = [
+          { ...entry, id: 4, capability: "calendar-read" },
+          { ...entry, id: 3, capability: "send" },
+          { ...entry, id: 2, capability: "read", botSequence: -1 },
+          { ...entry, id: 1, capability: "read", at: 10 },
+        ];
+      },
+    });
+    const { botSequence } = d.viewer.client.bot(d.ledger)!;
+    Object.assign(tried, { botId: d.ledger, botSequence });
+    const ask = { connectionId: null, since: 20, stamp: d.stamp() };
+    const used = await d.viewer.apply({ type: "readGoogleActivity", ...ask });
+    expect(used.map(({ id, ability, botName }) => [id, ability, botName])).toEqual([
+      [4, "calendar-read", "Ledger"],
+      [2, "read", null],
+    ]);
+    const sent = await d.viewer.apply({ type: "readGoogleSendActivity", ...ask });
+    expect(sent.map(({ id, outcome }) => [id, outcome])).toEqual([[3, "blocked"]]);
+    // The engine took each read as it was sent: it names no account.
+    expect(asked).toEqual([0, 0]);
+    const reads = d.viewer.sockets
+      .flatMap((each) => each.sent)
+      .filter((frame) => frame.kind === "connection.log");
+    expect(reads.map((frame) => frame.payload)).toEqual([{}, {}]);
+  });
+
+  it("#4249: an engine from before is never asked for tries on an account that isn't connected", async () => {
+    const d = await desk({
+      reshape: (frame) => {
+        if (frame.t === "welcome") delete frame.unknownAccounts;
+      },
+    });
+    expect(d.viewer.client.state.connection.unknownAccounts).toBe(false);
+    const ask = { connectionId: null, since: 20, stamp: d.stamp() };
+    for (const type of ["readGoogleActivity", "readGoogleSendActivity"] as const)
+      await expect(d.viewer.apply({ type, ...ask })).rejects.toThrow("available yet");
+    const sent = d.viewer.sockets.flatMap((each) => each.sent);
+    expect(sent.filter((frame) => frame.kind === "connection.log")).toEqual([]);
+  });
+
   /** Each `grant.remove` the app sent, on every connection. */
   const removesSent = (viewer: Peer) =>
     viewer.sockets
@@ -1146,7 +1370,7 @@ describe("the owner's Ask for sending, and Remove", () => {
       state: "needs-reconnect",
       grantsKnown: true,
     });
-    expect(client.state.connection.googleMail).toBe(false);
+    expect(client.state.connection.google?.groups).toEqual([]);
     const { gatewayId, target, hello } = client.state.connection;
     const went = await viewer.apply({
       type: "removeGoogleAccess",

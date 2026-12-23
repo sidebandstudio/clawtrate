@@ -1,9 +1,20 @@
 - status
-- region "Subscriptions":
+- region "Providers":
   - button "Back to settings"
-  - heading "Subscriptions" [level=3]
-  - list:
-    - listitem:
-      - button "Your ChatGPT plan, Codex · No bots yet, Signed in. Open.": Your ChatGPT plan Codex · No bots yet Signed in
+  - heading "Providers" [level=3]
+  - group "Subscriptions":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - button "Codex, 6 bots, Signed in. Open.": Codex Signed in
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "main Codex": main Answers on the gateway's own channels. Codex
+    - button "Juniper Codex": Juniper Helps me find things out and keeps the other bots on track. Codex
+    - button "Marlow Codex": Marlow Edits what I write and keeps my drafts in one place. Codex
+    - button "Otto Codex": Otto Looks after the home server and tells me when something needs me. Codex
+    - button "Pip Codex": Pip Plans my week and reminds me of what's coming up. Codex
+    - button "Quartermaster of the Family Calendar and Errands Codex": Quartermaster of the Family Calendar and Errands Keeps the family calendar and the errands list. Codex
+  - button "View all usage"
   - status
 - status

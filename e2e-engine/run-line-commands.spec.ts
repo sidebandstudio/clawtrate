@@ -5,6 +5,7 @@
 // and after a reload. Every name and text is invented.
 
 import { expect, test, type Page } from "@playwright/test";
+import { openRunActions } from "./run-actions.ts";
 import { seedBot, seedTask } from "./seed.ts";
 import { FAILED, SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
 import { settingsPage } from "./settings-page.ts";
@@ -67,7 +68,9 @@ test("#3888: with Show commands off a reply that ran a failed action has no run 
   // The two switches are a section of their own, Advanced, listed right after Updates, both off.
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  const list = page.getByRole("navigation", { name: "Settings" }).locator(".b-nav-item");
+  const list = page
+    .getByRole("navigation", { name: "Settings" })
+    .locator(".b-nav-item > span:first-of-type");
   const names = await list.allInnerTexts();
   expect(names.map((name) => name.trim()).slice(-2)).toEqual(["Updates", "Advanced"]);
   await settings.getByRole("button", { name: "General", exact: true }).click();
@@ -88,8 +91,8 @@ test("#3888: with Show commands off a reply that ran a failed action has no run 
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
 
-  // On: the run line counts the action and the failed action is drawn in place as its card, but
-  // nothing counts it as failed, drawn or read.
+  // On: the run line counts the action and opens to the failed action's card (#4730), but nothing
+  // counts it as failed, drawn or read.
   const shown = async () => {
     await expect(runLines(page)).toHaveCount(1);
     const summary = runLines(page).locator(":scope > summary");
@@ -97,6 +100,7 @@ test("#3888: with Show commands off a reply that ran a failed action has no run 
     await expect(summary).not.toContainText(FAILED_COUNT);
     const card = transcript(page).locator('details.card.action[data-status="failed"]');
     await expect(card).toHaveCount(1);
+    await openRunActions(page);
     await expect(card.locator(":scope > summary")).toHaveAccessibleName(
       "Couldn't run cat, cat: missing/old-notes.md: No such file or directory, failed",
     );

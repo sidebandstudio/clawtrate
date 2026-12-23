@@ -23,8 +23,15 @@ const SCANNED = [
 
 /** Collections kept outside the registry's fields: why each one is bounded. */
 const ALLOWED: Record<string, string> = {
+  // Capped: what the app keeps of the Computers requests an engine sent it (#3873).
+  "apps/desktop/src/host/computer-requests.ts:carryOn>kept":
+    "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
+  "apps/desktop/src/host/computer-requests.ts:carryComputers>carrying":
+    "one entry for each engine client the app holds, gone with that client",
   // Static: built once from constants, never grown.
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
+  "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
+    "static, the answers to what waits from Slack and Discord",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
   "packages/core/src/des.ts:IP": "static, DES's initial permutation",
@@ -61,9 +68,25 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-names.ts:NAME_WRITES": "static, the tools that write the name line",
   "packages/core/src/approvals.ts:JOINING_SCRIPTS": "static, the scripts whose letters join",
   "packages/core/src/send-marker.ts:ABORT_WORDS": "static, the gateway's 43 stop words",
+  "packages/core/src/open-chat.ts:OPEN": "static, the states a bot asked in a team's chat works in",
+  "packages/core/src/open-chat.ts:URGENT": "static, the states of a bot, which counts first",
+  "packages/core/src/open-chat.ts:SILENT":
+    "static, the states a bot asked in a team's chat ends in with no answer",
+  "packages/core/src/open-chat.ts:closingsOf>haltedAt":
+    "one drawing of a team's chat, one for each bot its retained Stops name",
+  "packages/core/src/open-chat.ts:openChat>from":
+    "one drawing of a team's chat, MAX_INTER_SESSION entries",
+  "packages/core/src/open-chat.ts:openChat>index":
+    "one drawing of a team's chat, MAX_HISTORY_ITEMS entries",
+  "packages/core/src/open-chat.ts:openChat>stepAt":
+    "one drawing of a team's chat, two for each retained step",
+  "packages/core/src/open-chat.ts:openChat>starts":
+    "one drawing of a team's chat, one for each retained run",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
+  "apps/desktop/src/main/own-mark-commands.ts:KINDS":
+    "static, the five commands about this device's own mark",
   "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
     "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":
@@ -102,7 +125,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/handed-files.ts:KINDS":
     "static, the three kinds of artifact the task's file list keeps (file, audio, video)",
   "packages/core/src/approvals.ts:DECISIONS": "static, three decisions",
-  "packages/core/src/actions.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
   "packages/core/src/runs.ts:TERMINAL_RUN_STATES": "static, the terminal run states",
   "packages/core/src/runs.ts:TIMEOUT_PHASES": "static, five phases",
   "packages/core/src/runs.ts:HARD_TIMEOUT_PHASES": "static, three phases",
@@ -120,6 +142,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/machines.ts:PLACEMENT_PARTS": "static, the five parts of a bot's placement",
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
   "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
+  "packages/core/src/chat-service.ts:CHAT_SERVICES": "static, the two services a bot can answer in",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
   "packages/core/src/bridge.ts:THERMAL_STATES": "static, the five thermal states a Mac reports",
   "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
@@ -144,6 +167,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/types.ts:initialState.bots": "static, an empty list copied on write",
   "packages/core/src/types.ts:GOOGLE_ABILITIES":
     "static, the three Google abilities, never written",
+  "packages/core/src/types.ts:GOOGLE_GROUPS":
+    "static, the two Google sign-in groups, never written",
   "packages/core/src/types.ts:initialState.unroutedApprovals":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.creations": "static, an empty list copied on write",
@@ -169,6 +194,10 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
   "apps/desktop/src/main/call-listen.ts:listenCall>answers":
     "the pauses and resumes a call's helper has not answered yet: one it doesn't answer within `QUIET_MS` ends the listening, and all go with it",
+  "apps/desktop/src/main/dictate-record.ts:record>recording.samples":
+    "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
+  "apps/desktop/src/main/speech-request.ts:TOO_FAST":
+    "static, the services' codes for a pace that is too fast",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
@@ -210,6 +239,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.limits.providers":
     "static, an empty list copied on write",
+  "packages/core/src/usage.ts:USAGE_RANGES": "static, the four spans a usage history is read for",
   // Values that go into the bounded state, captured only by an update that runs at once.
   "packages/core/src/runs.ts:applyQuestionRequested>card.settledBy":
     "the new question card's settling records, empty; kept only in the card, under its bound",
@@ -385,6 +415,8 @@ const ALLOWED: Record<string, string> = {
   // Scripted stand-ins for a call's speech (call-speech.ts): made by a check, never by a host.
   "packages/core/src/call-speech.ts:scriptedVoice>spoken":
     "a check's record; one text for each reply one scripted voice was asked to read, dropped with it",
+  "packages/core/src/call-speech.ts:scriptedVoice>given":
+    "a check's record; the voice and speed each of those replies was asked for in, dropped with it",
   "packages/core/src/call-speech.ts:listen>mine.timers":
     "one listening's pending timers; each leaves as it fires and all are cleared when it ends",
 };
@@ -395,6 +427,7 @@ describe("the source keeps no collection outside the registry", () => {
     root,
   );
   found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
+  found.push(...scanFile(`${root}apps/desktop/src/host/computer-requests.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {

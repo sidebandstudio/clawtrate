@@ -1,0 +1,24 @@
+- status
+- region "Computers":
+  - button "Back to settings"
+  - heading "Computers" [level=3]
+  - button "Add computer"
+  - paragraph: Waiting for your yes on another device.
+  - paragraph: "No other device? Run this in Terminal on this Mac:"
+  - code: sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine --here
+  - button "Copy command"
+  - status: Waiting for your yes on another device.
+  - button "Cancel"
+  - group "Where your bots live":
+    - heading "Where your bots live" [level=4]
+    - button "This MacYour bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
+    - text: Running
+  - group "Paired with this Mac":
+    - heading "Paired with this Mac" [level=4]
+    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - paragraph: Open a computer to check its connection or switch to it.
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - status
+- status

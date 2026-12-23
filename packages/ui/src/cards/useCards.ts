@@ -6,7 +6,6 @@
 import {
   BOT_MESSAGE_TOOL,
   selectMessageCards,
-  T3_CODE_TOOLS,
   type ClawtrateBridge,
   type SelectedCards,
   type Step,
@@ -26,67 +25,21 @@ import {
 
 export type { StepRawState };
 
-/**
- * The engine's card selection for a task, and which calls are T3 Code. That
- * is decided per call, never per server, and the call's own result decides:
- * a call is T3 Code when its result names its own tool (`details.mcpTool`) as
- * one of T3 Code's published tools (`T3_CODE_TOOLS`), whatever the server is
- * called. Nothing makes a server as a whole T3 Code.
- *
- * Before its result, the gateway's map from effective names to tools
- * (`mcpTools`, from `tools.effective`) is the evidence: a call whose effective
- * name maps to one of those tools shows as the T3 Code card from its start.
- * The map is rebuilt from the gateway's current catalog, so it can name
- * another tool than the running attempt had; the result overrules it, and a
- * call whose result names another tool is an ordinary step again. A result
- * that does not name its tool (history keeps no `details` for tool-server
- * results; a denial carries none) leaves the map's word for Failed, Not sent
- * or Delivery unknown, but the map alone never makes a call Call made: such
- * a call is an ordinary step. Nothing is read out of the effective name itself (`<safe
- * server>__<safe tool>`, cut to 64 characters and given a `-2` suffix on a
- * collision, `buildSafeToolName` in OpenClaw 2026.10.6).
- */
+/** The engine's card selection for a task. */
 export function selectCards(
-  transcript: Pick<Transcript, "runs" | "approvals" | "linkedRuns" | "interSession"> & {
-    mcpTools?: Transcript["mcpTools"];
-  },
+  transcript: Pick<Transcript, "runs" | "approvals" | "linkedRuns" | "interSession">,
   rawOf: (step: Step) => StepRaw | null,
   previous?: SelectedCards,
 ): SelectedCards {
-  const selected = selectMessageCards(
+  return selectMessageCards(
     {
       runs: transcript.runs,
       approvals: transcript.approvals,
       linkedRuns: transcript.linkedRuns,
       interSession: transcript.interSession,
     },
-    {
-      mcpTools: transcript.mcpTools ?? {},
-      rawOf,
-      ...(previous ? { previous } : {}),
-    },
+    { rawOf, ...(previous ? { previous } : {}) },
   );
-  const steps = new Map(transcript.runs.flatMap((run) => run.steps.map((step) => [step.id, step])));
-  const isT3 = (tool: string) => T3_CODE_TOOLS.includes(tool);
-  const mcpCalls = selected.mcpCalls.map((card) => {
-    const step = steps.get(card.stepId);
-    const raw = step ? rawOf(step) : null;
-    const named = resultTool(raw);
-    // A result that does not name its tool leaves the map's word, but never for Call made.
-    const t3 = named ? isT3(named.tool) : isT3(card.tool) && card.state !== "returned";
-    return t3 === card.codingAgent ? card : { ...card, codingAgent: t3 };
-  });
-  return { ...selected, mcpCalls };
-}
-
-/** The server and tool a call's result names (`details.mcpServer`, `details.mcpTool`), if it does. */
-function resultTool(raw: StepRaw | null): { server: string; tool: string } | null {
-  const result = raw?.result as Record<string, unknown> | null | undefined;
-  const body = (result?.result ?? result) as Record<string, unknown> | null | undefined;
-  const details = body?.details as Record<string, unknown> | null | undefined;
-  return typeof details?.mcpServer === "string" && typeof details.mcpTool === "string"
-    ? { server: details.mcpServer, tool: details.mcpTool }
-    : null;
 }
 
 /** The cards' states, to tell when the remembered selection needs replacing. */
@@ -98,19 +51,16 @@ function statesOf(cards: SelectedCards | undefined): string {
 }
 
 /**
- * Whether a step may be a call a card is drawn for, so its payload is worth
- * reading whole when it did not travel with the snapshot. Not an identity:
- * every tool-server call's effective name holds the gateway's `__` separator
- * (a safe server name is at most 30 characters of the 64), whatever it was
- * renamed to, so every such call is read and its result decides.
+ * Whether a step is a call whose card is drawn from its payload, so that is worth reading whole
+ * when it did not travel with the snapshot. The engine's own calls draw from what the step keeps
+ * of its record.
  */
 export function isCardCall(step: Step): boolean {
   if (step.kind !== "tool" || !step.toolName) return false;
-  // The engine's message to another bot draws from what the step keeps of the record.
   if (step.messaged) return false;
   // A task start is not read whole: its card draws from what the step keeps of the call and its
   // result, and its Raw view reads the payload only when opened.
-  return step.toolName === BOT_MESSAGE_TOOL || step.toolName.includes("__");
+  return step.toolName === BOT_MESSAGE_TOOL;
 }
 
 export function useCards(
@@ -159,10 +109,10 @@ export function useCards(
   // The last selection, so a card's state only moves forward: the engine's
   // own `previous` input. It is replaced when a card's state changes.
   const [previous, setPrevious] = useState<SelectedCards | undefined>(undefined);
-  const { runs, approvals, linkedRuns, interSession, mcpTools } = transcript;
+  const { runs, approvals, linkedRuns, interSession } = transcript;
   const selected = useMemo(
-    () => selectCards({ runs, approvals, linkedRuns, interSession, mcpTools }, rawOf, previous),
-    [runs, approvals, linkedRuns, interSession, mcpTools, rawOf, previous],
+    () => selectCards({ runs, approvals, linkedRuns, interSession }, rawOf, previous),
+    [runs, approvals, linkedRuns, interSession, rawOf, previous],
   );
   // Adjusted while rendering, as React does for state that follows other state;
   // the engine keeps states forward-only, so this settles after one pass.

@@ -11,7 +11,8 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** A brief routine names only the person's own open chat of its bot (`checkin.create`). */
-export const PROPOSE_NOT_HERE = "A brief is proposed only in an open chat the person started.";
+export const PROPOSE_NOT_HERE =
+  "A brief is proposed only in an open chat the person started in Clawtrate.";
 export const PROPOSE_NO_DAYS = "Give the days as numbers from 0 (Sunday) to 6 (Saturday).";
 export const PROPOSE_BAD_TIME = "Give the time as HH:MM, such as 08:00.";
 export const PROPOSE_BAD_ZONE = "Give an IANA time zone, such as America/New_York.";
@@ -36,7 +37,7 @@ export const PROPOSE_DECIDERS: Record<string, Decider> = {
    * `{ botId, taskId, days, time, timeZone, phone? }`, the tool's for the bot its token stands
    * for: a line in the task, after its last message, proposing a brief at that schedule. With a
    * brief routine already in the task, the line proposes the change to it. Refused for a task not
-   * the bot's, archived or a bot started, and for days, a time or a zone that are not ones.
+   * the bot's, archived, a bot started or from Slack or Discord, and for days, a time or a zone that are not ones.
    */
   "brief.propose"(state, command, newId) {
     const { botId, taskId, time, timeZone, phone } = command.payload as Payload & {
@@ -48,7 +49,8 @@ export const PROPOSE_DECIDERS: Record<string, Decider> = {
       task === undefined ||
       task.botId !== botId ||
       task.archivedAt !== null ||
-      task.startedBy !== null
+      task.startedBy !== null ||
+      state.chatService(taskId) !== undefined
     ) {
       return { refused: PROPOSE_NOT_HERE };
     }

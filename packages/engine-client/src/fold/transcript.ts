@@ -1,5 +1,6 @@
 // A followed task's record as the transcript an open task draws.
 import {
+  CHAT_SERVICES,
   type AnsweredQuestion,
   boundHistoryBriefs,
   type BriefRow,
@@ -21,6 +22,7 @@ import {
   MAX_HISTORY_ITEMS,
   MAX_SHOWN_NAME_CHARS,
   MAX_STEP_BODY_CHARS,
+  MAX_TEAM_STOPPED,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
   type RoutineBrief,
@@ -98,8 +100,16 @@ function documentOf(file: { document?: unknown }): { document?: ChatDocument } {
  */
 function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> {
   const file = message.role === "bot" ? message.file : null;
-  if (file === null) return {};
-  const sent = { sentAt: message.createdAt, messageId: message.id };
+  return file === null ? {} : handedFile(file, message.createdAt, message.id);
+}
+
+/** One file a bot handed over: a picture, or a file to open or save. */
+export function handedFile(
+  file: TaskFile,
+  sentAt: number,
+  messageId?: string,
+): Pick<TranscriptItem, "pictures" | "files"> {
+  const sent = { sentAt, ...(messageId !== undefined && { messageId }) };
   const name = cleanFileName(file.name);
   return isHandedPicture(file)
     ? {
@@ -173,6 +183,20 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
           : { did: kept.did, days: kept.days, time: kept.time, timeZone: kept.timeZone };
       return { kind, botId, proposalId, routineId, change, days, time, timeZone, phone, receipt };
     }
+    case "bot-team-proposed": {
+      const { kind, botId, proposalId, teamId, revision, team, receipt } = line;
+      const { name, goal, example, leadBotId } = team;
+      const members = team.members.map((each) => ({
+        botId: each.botId,
+        name: each.name,
+        role: each.role,
+      }));
+      return {
+        ...{ kind, botId, proposalId, teamId, revision },
+        team: { name, goal, example, leadBotId, members },
+        receipt: receipt && { did: receipt.did, teamId: receipt.teamId, name: receipt.name },
+      };
+    }
     case "runs-on-changed": {
       const { botId, changeId, bot, from, to, undone } = line;
       return { kind: line.kind, botId, changeId, bot, from: { ...from }, to: { ...to }, undone };
@@ -191,6 +215,10 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       if (setting === "job" && typeof line.job === "string")
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
+    }
+    case "mac-view-only": {
+      const { botId, changeId, undone } = line;
+      return { kind: line.kind, botId, changeId, undone };
     }
     case "asking-turned-off": {
       const { botId, by, device } = line;
@@ -266,16 +294,16 @@ function briefOf(record: TaskRecord): string | null {
     : null;
 }
 
-/** A bot's own change to its daily run limit, as its line is drawn. */
+/** A bot's own change to its daily run limit or its weekly limit, as its line is drawn. */
 const loweredOf = ({ kind, botId, changeId, from, to, undone }: Lowered): LimitLowered => ({
   kind,
   botId,
   changeId,
-  ...(from === null ? {} : { from }),
+  ...(from === null ? {} : { from: typeof from === "number" ? from : from.tokens }),
   to,
   undone,
 });
-type Lowered = NonNullable<Message["limitLowered"]>;
+type Lowered = NonNullable<Message["limitLowered"] | Message["weekLowered"]>;
 
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
@@ -459,6 +487,42 @@ export function routineBriefOf(brief: Brief): RoutineBrief {
   };
 }
 
+/**
+ * The first answer to each person's message this task sent straight to another bot, by the kept
+ * message's id: that bot's message, with no turn, that came back after it from the task it opened.
+ */
+function handedAnswers(messages: readonly Message[]): Map<string, Message> {
+  const sent = new Map<string, Message>();
+  const answers = new Map<string, Message>();
+  for (const message of messages) {
+    if (message.handedTo !== undefined) sent.set(message.handedTo.taskId, message);
+    const kept = message.fromTask === undefined ? undefined : sent.get(message.fromTask);
+    if (kept === undefined || answers.has(kept.id) || message.turnId !== null) continue;
+    if (message.fromBot === kept.handedTo!.botId) answers.set(kept.id, message);
+  }
+  return answers;
+}
+
+/** Where a person's message went, and which message answered it (`TranscriptItem.handedTo`). */
+function handedOfItem(
+  message: Message,
+  answer: Message | undefined,
+): Pick<TranscriptItem, "handedTo"> {
+  if (message.handedTo === undefined) return {};
+  const { botId, taskId, state, end } = message.handedTo;
+  return {
+    handedTo: {
+      botId,
+      taskKey: taskId,
+      state,
+      ...(end !== undefined && { end }),
+      ...(answer !== undefined && {
+        answer: { messageId: answer.id, at: answer.createdAt },
+      }),
+    },
+  };
+}
+
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
   if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
@@ -478,20 +542,23 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
 
 /**
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
- * `answer`: the question it answers and the answer's words (`answerOf`).
+ * `answer`: the question it answers and the answer's words (`answerOf`). `handedAnswer`: the answer
+ * that came back to a message sent straight to another bot (`handedAnswers`).
  */
 function itemOf(
   message: Message,
   brief: boolean,
   followsCall: string | undefined,
   answer: ReturnType<typeof answerOf> = null,
+  handedAnswer?: Message,
 ): TranscriptItem {
   const known = items.get(message);
   if (
     known !== undefined &&
     (known.brief === true) === brief &&
     known.followsCall === followsCall &&
-    alike(known.answers, answer?.answers)
+    alike(known.answers, answer?.answers) &&
+    known.handedTo?.answer?.messageId === handedAnswer?.id
   )
     return known;
   const role = ROLES[message.role] ?? "system";
@@ -499,6 +566,7 @@ function itemOf(
   const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
   const sender = brief ? "bot" : senderOf(message);
+  const lowered = message.limitLowered ?? message.weekLowered;
   const item: TranscriptItem = {
     id: message.id,
     role,
@@ -515,6 +583,7 @@ function itemOf(
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
+    ...(message.via !== undefined && CHAT_SERVICES.includes(message.via) && { via: message.via }),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
@@ -523,11 +592,16 @@ function itemOf(
       message.commandId && { idempotencyKey: message.commandId }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
+    ...handedOfItem(message, handedAnswer),
     ...(missedRun === null ? {} : { missedRun }),
     ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
-    ...(message.limitLowered === undefined
-      ? {}
-      : { limitLowered: loweredOf(message.limitLowered) }),
+    ...(lowered === undefined ? {} : { limitLowered: loweredOf(lowered) }),
+    ...(message.chatStopped && {
+      teamStopped: message.chatStopped.runs
+        .slice(0, MAX_TEAM_STOPPED)
+        .map(({ botId, taskId, turnId, was }) => ({ botId, taskKey: taskId, runId: turnId, was })),
+    }),
+    ...(message.unfinished && message.fromTask && { unfinishedIn: message.fromTask }),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),
@@ -876,6 +950,18 @@ function staticReplyOf(
       break;
     }
   }
+  // Words with a message or a card after them while the turn goes on stay where they were said: as
+  // the turn's reply they would be drawn at its end, under what came after them (#4730).
+  if (
+    turn.endedAt === null &&
+    (record.messages
+      .slice(at + 1)
+      .some((each) => drawn.has(each.id) && (each.turnId === turn.id || each.turnId === null)) ||
+      (turnIndexes.requestsByTurn.get(turn.id) ?? EMPTY_REQUESTS).some(
+        (request) => request.createdAt >= last.createdAt,
+      ))
+  )
+    return null;
   return first ? { messageId: last.id, text: last.text, whole: true, first } : null;
 }
 
@@ -1091,10 +1177,13 @@ function staticFoldOf(
   const messageFirstIndex = new Map<string, number>();
 
   const brief = briefOf(record);
+  const handed = handedAnswers(record.messages);
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
-    if (message.fromTask !== undefined) repliedFrom.add(message.fromTask);
+    // The engine's word that the bot's run didn't finish is no reply of the bot's.
+    if (message.fromTask !== undefined && message.unfinished === undefined)
+      repliedFrom.add(message.fromTask);
     if (message.turnId !== null) {
       if (message.role === "bot") {
         lastBotByTurn.set(message.turnId, { message, index: i });
@@ -1128,6 +1217,7 @@ function staticFoldOf(
         message.id === brief,
         followsOf(turnIndexes.callsByTurn, message),
         answerOf(turnIndexes.requestByKey, message),
+        handed.get(message.id),
       );
       shown.push(item);
       drawn.add(item.id);

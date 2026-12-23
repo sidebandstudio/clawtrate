@@ -62,6 +62,28 @@ describe("phoneCode", () => {
     }
   });
 
+  it("#4551: passes on the engine's key with the code, and says when the engine has none to show", async () => {
+    const key = "madeupKEY".padEnd(42, "q") + "A";
+    expect(await phoneCode(box(made(PHONE_HOST, { key })), "studio")).toMatchObject({
+      state: "made",
+      key,
+    });
+    expect(await phoneCode(box(made(PHONE_HOST)), "studio")).not.toHaveProperty("key");
+    for (const bad of ["", "short", `${key}A`, 42, null])
+      expect(await phoneCode(box(made(PHONE_HOST, { key: bad })), "studio")).toEqual({
+        state: "phone-code-failed",
+        at: "pair",
+      });
+    expect(await phoneCode(box(refused("key-gone")), "studio")).toEqual({
+      state: "no-key",
+      why: "gone",
+    });
+    expect(await phoneCode(box(refused("key-unreadable")), "studio")).toEqual({
+      state: "no-key",
+      why: "unreadable",
+    });
+  });
+
   it("asks for the Tailscale entry's host, never one kept from an earlier pair --host", async () => {
     // The made-up engine keeps a host from an earlier `pair --host`: plain `pair --json` would
     // answer it; `pair --tailscale --json` answers the tunnel's.

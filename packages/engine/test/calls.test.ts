@@ -1,7 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
-import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ENGINE_PROTOCOL, startEngineServer, type EngineRecord } from "../src/index.ts";
+import { CALLS, CALLS_OFF } from "../src/calls/on.ts";
 import {
   CALL_FEEDBACK,
   CALL_NOT_YOURS,
@@ -25,7 +26,7 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
-import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 let n = 0;
 const run = (record: EngineRecord, kind: string, payload: Record<string, unknown>, at = 3000) =>
@@ -458,11 +459,8 @@ function testClock() {
 }
 
 /** The owner says whether a device is theirs. */
-async function mark(me: Peer, deviceId: string, ownerDevice: boolean) {
-  const payload = { deviceId, ownerDevice };
-  me.send({ t: "call", id: `mark-${++n}`, kind: "device.owner.set", payload });
-  expect(await me.next()).toMatchObject({ t: "answer", ok: true });
-}
+const mark = (me: Peer, device: { peer: Peer; id: string }, ownerDevice: boolean) =>
+  markOwn(me, device.peer, device.id, ownerDevice);
 
 describe("whose a call is", () => {
   /** An engine with a task, the owner's app and two paired devices. */
@@ -509,7 +507,7 @@ describe("whose a call is", () => {
 
   it("#3665: the owner's app and the devices marked as the owner's are one person, while they are marked", async () => {
     const { record, taskId, me, phone, tablet, each } = await people();
-    await mark(me, phone.id, true);
+    await mark(me, phone, true);
     const owners = (await callFrom(me, record, taskId))()!.id;
     expect(await each(tablet.peer, owners)).toEqual(REFUSED);
     expect(await each(phone.peer, owners)).toEqual(TAKEN);
@@ -518,18 +516,18 @@ describe("whose a call is", () => {
     expect(await each(tablet.peer, phones)).toEqual(REFUSED);
     expect(await each(me, phones)).toEqual(TAKEN);
 
-    await mark(me, tablet.id, true);
+    await mark(me, tablet, true);
     expect(
       (await command(tablet.peer, "call.feedback", { callId: phones, feedback: null })).ok,
     ).toBe(true);
-    await mark(me, phone.id, false);
+    await mark(me, phone, false);
     for (const peer of [me, tablet.peer]) expect(await each(peer, phones)).toEqual(REFUSED);
     expect(await each(phone.peer, owners)).toEqual(REFUSED);
   });
 
   it("#3665: each device is told whether a call is its person's, as it starts, in the task and in older history", async () => {
     const { record, taskId, me, phone, tablet } = await people();
-    await mark(me, tablet.id, true);
+    await mark(me, tablet, true);
     const peers = [phone.peer, tablet.peer, me];
     /** The next frame of a kind each of them is sent. */
     const each = (t: string) =>
@@ -574,7 +572,7 @@ describe("whose a call is", () => {
   async function onCall() {
     const all = await people();
     const { record, taskId, me, phone } = all;
-    await mark(me, phone.id, true);
+    await mark(me, phone, true);
     const { id } = (await callFrom(me, record, taskId))()!;
     const send = async (peer: Peer, text: string, call?: string) => {
       const said = { taskId, text, ...(call && { call: { id: call } }) };
@@ -775,6 +773,61 @@ describe("a call whose device drops", () => {
     clock.advance(CALL_DROP_MS);
     expect(record.view((state) => state.call(owners))?.ended).toBeNull();
     expect(record.view((state) => state.call(phones))?.ended).toBe("disconnected");
+  });
+});
+
+describe("with calls off", () => {
+  const welcomed = async (port: number) => {
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    const welcome = await peer.next();
+    expect(welcome).toMatchObject({ t: "welcome" });
+    return { peer, welcome };
+  };
+
+  it("#4658: the welcome doesn't name them and a start is refused, and a call from before can still be ended and rated", async () => {
+    const record = testRecord();
+    const [taskId, other] = ["create-1", "create-2"].map((id) =>
+      taskIdOf(createTask(record, id)),
+    ) as [string, string];
+    const callId = started(record, taskId);
+    const { port } = await serve(record, { calls: false });
+    const { peer, welcome } = await welcomed(port);
+    expect(welcome).not.toHaveProperty("calls");
+    expect(await command(peer, "call.start", { taskId: other, speech: "local" })).toMatchObject({
+      ok: false,
+      reason: CALLS_OFF,
+    });
+    expect(record.view((state) => state.liveCalls()).map((call) => call.id)).toEqual([callId]);
+    expect(
+      await command(peer, "call.heard", { callId, messageId: "no-reply", upTo: 1 }),
+    ).toMatchObject({ ok: false, reason: NOT_SPOKEN });
+    expect(await command(peer, "call.end", { callId })).toMatchObject({ ok: true });
+    expect(await command(peer, "call.feedback", { callId, feedback: "good" })).toMatchObject({
+      ok: true,
+    });
+    expect(record.snapshot(taskId).calls).toMatchObject([
+      { id: callId, ended: "hung-up", feedback: "good" },
+    ]);
+  });
+
+  it("#4658: a call from before ends by itself when its app comes back and doesn't end it", async () => {
+    const record = testRecord();
+    const callId = started(record, taskIdOf(createTask(record)));
+    const clock = testClock();
+    const { port } = await serve(record, { clock, calls: false });
+    await owner(port);
+    clock.advance(CALL_DROP_MS - 1);
+    expect(record.view((state) => state.call(callId))?.ended).toBeNull();
+    clock.advance(1);
+    expect(record.view((state) => state.call(callId))?.ended).toBe("disconnected");
+  });
+
+  it("#4658: a person's engine has calls only as the build says", async () => {
+    const server = await startEngineServer({ record: testRecord(), ownerSecret: SECRET });
+    onTestFinished(() => server.close());
+    const { welcome } = await welcomed(server.port);
+    expect("calls" in welcome).toBe(CALLS);
   });
 });
 

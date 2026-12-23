@@ -121,6 +121,10 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "publish_brief",
   // Shows the person a card proposing a brief on a schedule; it schedules nothing.
   "propose_brief",
+  // Lists the person's bots and bot teams; it changes nothing.
+  "list_bot_teams",
+  // Shows the person a card proposing a bot team; only their own save makes or changes one.
+  "propose_bot_team",
   // Save to, remove from and correct in place the bot's own memory, its task's notes or the
   // person's profile.
   "remember",
@@ -129,11 +133,19 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Read the subscriptions and their models as Settings shows them, or read the models again.
   "list_subscriptions",
   "refresh_models",
+  // Reads the person's other computers as their Mac app lists them; it changes nothing.
+  "list_computers",
+  // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
+  "list_t3_threads",
+  "read_t3_thread",
   // Change the bot's own job and instructions, with a line in the task the person can undo.
   "set_job",
   "set_instructions",
   // Turns the bot's own asking on; it never turns it off.
   "set_asking",
+  // Takes the bot's own control of its Mac down to looking, with a line the person can undo. Up, it
+  // puts a card of its own to the person, and only their press gives it.
+  "set_mac_level",
   // Lists the bot's own routines; it changes nothing.
   "list_routines",
   // Stop one of the bot's own routines, with a line in the task the person can undo. Turning one
@@ -146,6 +158,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Lowers the bot's own daily run limit when the person asks it to, with a line in the task the
   // person can undo. It never raises it or turns it off.
   "set_run_limit",
+  // The same for its weekly limit in tokens.
+  "set_week_limit",
 ]);
 
 /** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */
@@ -332,6 +346,25 @@ export function engineToolPrompt(
     case "sign_in_agent":
       // The engine says whose (`EngineServer.card`): the input's word for it is shown to no one.
       return "Open an agent's sign-in page on the bot's computer";
+    case "list_computers":
+      return "List your computers";
+    case "connect_computer_again":
+      // The engine says which (`tools/asking.ts`): its input is an id, which says nothing to a person.
+      return "Connect one of your computers again";
+    case "list_t3_threads":
+      return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;
+    case "read_t3_thread":
+      return `Read the T3 Code thread ${quoted(input.thread) ?? "it names"}`;
+    case "send_to_t3_thread":
+      return joined(
+        `Send a message to the T3 Code thread ${quoted(input.thread) ?? "it names"}`,
+        firstWords(input.message),
+      );
+    case "start_t3_thread":
+      return joined(
+        `Start a T3 Code thread in ${quoted(input.project) ?? "a project"}`,
+        firstWords(input.message),
+      );
     case "add_subscription": {
       const agent =
         input.agent === "claude" ? "Claude Code" : input.agent === "codex" ? "Codex" : undefined;
@@ -362,6 +395,13 @@ export function engineToolPrompt(
       return joined(`Change when ${routine} runs`, newTimes(input));
     case "change_routine_message":
       return joined(`Change the message of ${routine}`, firstWords(input.message));
+    // Asked about only in real work from a private chat: elsewhere these run with no card.
+    case "remember":
+      return joined("Save a note", firstWords(input.text));
+    case "forget":
+      return joined("Forget a note", firstWords(input.item));
+    case "replace_memory":
+      return joined("Change a note to", firstWords(input.text));
   }
   const text = firstWords(Object.values(input).find((value) => firstWords(value)));
   return text === undefined
@@ -403,17 +443,27 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
     case "message_bot":
     case "message_task":
       return trimmed(input.message);
+    // Sent exactly as it is given.
+    case "send_to_t3_thread":
+    case "start_t3_thread":
+      return input.message;
     case "change_routine_message":
       return input.message;
     case "make_bot":
       return input.job;
     case "schedule_check_in":
+    case "remember":
       return input.text;
+    case "forget":
+      return input.item;
+    case "replace_memory":
+      return `${String(input.item)}\n\n${String(input.text)}`;
     case "set_bot_model":
     case "set_effort":
     case "resume_routine":
     case "change_routine_schedule":
     case "sign_in_agent":
+    case "connect_computer_again":
       return undefined;
   }
   return Object.values(input).find((value) => firstWords(value));
@@ -448,7 +498,12 @@ export function cardText(
 }
 
 /** The engine's tools whose card only the engine's owner may allow; anyone who may answer declines. */
-const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set(["sign_in_agent"]);
+const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set([
+  "sign_in_agent",
+  "connect_computer_again",
+  "send_to_t3_thread",
+  "start_t3_thread",
+]);
 
 /** What a card for a call of the engine's tool carries beside its words; undefined for nothing. */
 export function cardDetails(

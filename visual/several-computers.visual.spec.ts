@@ -16,8 +16,10 @@ import type {
 import {
   contextFor,
   expect,
+  holdClock,
   openFixture,
   OTTO_DISK,
+  passes,
   picture,
   settingsPage,
   showList,
@@ -390,6 +392,64 @@ async function connecting(page: Page, name: string, check: boolean) {
   );
 }
 
+/** The setup under way, `by` that window, waits for a yes there, or no longer does, as the host says it. */
+async function waitingForYes(page: Page, waits: boolean, by?: string) {
+  await page.evaluate(
+    ({ waits, by }) => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.setState((state) => {
+        const { setup: _, ...machine } = state.connection.machine!;
+        const command = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
+        const join = by
+          ? { expiresAt: 0, command }
+          : { expiresAt: 0, command, way: "here" as const };
+        const setup = { ...(by && { by }), join };
+        return {
+          ...state,
+          connection: { ...state.connection, machine: { ...machine, ...(waits && { setup }) } },
+        };
+      });
+    },
+    { waits, by },
+  );
+}
+
+/** The wait for a yes in `card`, with Cancel, which a press ends it with, as the host says it. */
+async function cancelsWait(page: Page, card: Locator, answer: (answer: unknown) => Promise<void>) {
+  await expect(card.getByTestId("join-wait")).toContainText(
+    "No other device? Run this in Terminal on studio:",
+  );
+  await expect(card.getByRole("button")).toHaveText(["", "Cancel"]);
+  // It takes no press in its first half second, meant for the button it took the place of.
+  const types = async () => (await calls(page)).map(({ type }) => type);
+  await passes(page, 499);
+  await card.getByRole("button", { name: "Cancel" }).click();
+  expect(await types()).toEqual(["otherComputerConnect"]);
+  await passes(page, 1);
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(types).toEqual(["otherComputerConnect", "otherComputerCancel"]);
+  await waitingForYes(page, false);
+  await answer({ kind: "cancelled" });
+  await expect(card.getByTestId("join-wait")).toHaveCount(0);
+  await expect(card.getByRole("button")).toHaveText(["Paste a setup code"]);
+  // The button pressed is gone: the keyboard's place isn't lost with it.
+  await expect(page.locator(":focus")).toHaveCount(1);
+}
+
+/** Pastes a code in `card`'s sheet, and closes the sheet while it waits for a yes. */
+async function codeWaits(page: Page, card: Locator) {
+  await card.getByRole("button", { name: "Paste a setup code" }).click();
+  const sheet = page.getByTestId("other-computer");
+  await sheet.getByRole("textbox", { name: "Setup code" }).fill("made-up-code");
+  await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect.poll(async () => (await calls(page)).length).toBe(1);
+  const { by } = (await calls(page))[0] as { by: string };
+  await holdClock(page);
+  await waitingForYes(page, true, by);
+  await expect(sheet.getByTestId("join-wait")).toBeVisible();
+  await sheet.getByRole("button", { name: "Close" }).click();
+}
+
 /** The latest Connect again of `name` ended: `failed` says why it failed, else it is in. */
 async function connectEnded(page: Page, name: string, failed?: MachineResult) {
   await page.evaluate(
@@ -448,16 +508,19 @@ async function losesAnswer(page: Page, type: BridgeCommand["type"]) {
 }
 
 /** `name` offline: its bots can't be read now, and its session there stands. */
-async function offline(page: Page, name: string) {
-  await page.evaluate((name) => {
-    const fixture = (window as unknown as Fixture).clawtrateFixture;
-    fixture.setState((state) => ({
-      ...state,
-      botHomes: state.botHomes!.map((home) =>
-        home.id === `home-${name}` ? { ...home, connected: false } : home,
-      ),
-    }));
-  }, name);
+async function offline(page: Page, name: string, off = true) {
+  await page.evaluate(
+    ({ name, off }) => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.setState((state) => ({
+        ...state,
+        botHomes: state.botHomes!.map((home) =>
+          home.id === `home-${name}` ? { ...home, connected: !off } : home,
+        ),
+      }));
+    },
+    { name, off },
+  );
 }
 
 /**
@@ -594,6 +657,10 @@ async function answerCodes(page: Page) {
     fixture.invoke = (command) => {
       if (command.type === "otherComputerRead")
         return Promise.resolve({ kind: "read", host: "studio.example.net", here: false });
+      if (command.type === "otherComputerCancel") {
+        host.machineCalls.push(command);
+        return Promise.resolve(undefined);
+      }
       if (command.type !== "otherComputerConnect") return invoke(command);
       host.machineCalls.push(command);
       return new Promise((resolve) => {
@@ -665,8 +732,26 @@ const row = (settings: Locator, name: string) =>
     .getByTestId("machines")
     .locator(".mh-row")
     .filter({
-      has: settings.page().locator(".settings-card-title", { hasText: new RegExp(`^${name}`) }),
+      has: settings.page().locator(".sp-title", { hasText: new RegExp(`^${name}`) }),
     });
+
+/**
+ * Each of `names` has Switch on its own page and none on its row, and Back puts the keyboard on the
+ * row it was opened from.
+ */
+async function switchEach(settings: Locator, names: string[]) {
+  for (const name of names) {
+    await expect(row(settings, name).getByRole("button")).toHaveCount(1);
+    await row(settings, name).locator(".mh-open").click();
+    await expect(
+      settings
+        .getByTestId("machine-away")
+        .getByRole("button", { name: `Switch to ${name}`, exact: true }),
+    ).toBeVisible();
+    await settings.getByRole("button", { name: "Back to Computers" }).click();
+    await expect(row(settings, name).locator(".mh-open")).toBeFocused();
+  }
+}
 
 for (const theme of ["dark", "light"] as const) {
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -683,18 +768,15 @@ for (const theme of ["dark", "light"] as const) {
         await expect(list.locator('[data-machine="ssh"]')).toHaveCount(2);
         await expect(list.locator('[data-machine="code"]')).toHaveCount(1);
         await expect(list.locator('[data-machine="here"]')).toHaveCount(1);
-        for (const machine of [...MACHINES, "studio"])
-          await expect(
-            list.getByRole("button", { name: `Switch to ${machine}`, exact: true }),
-          ).toBeVisible();
         await picture(page, name("list"));
+        await switchEach(settings, [...MACHINES, "studio"]);
       });
 
       test("#3872: adding a second machine keeps the first", async ({ page }) => {
         const settings = await open(page, theme, ["homelab"]);
         const list = settings.getByTestId("machines");
         await expect(list.locator('[data-machine="ssh"]')).toHaveCount(1);
-        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const sheet = page.getByTestId("add-machine");
         await expect(sheet.getByRole("heading", { name: "Add a computer" })).toBeVisible();
@@ -711,13 +793,9 @@ for (const theme of ["dark", "light"] as const) {
         // A run that is done closes Add by itself: the list shows both.
         await expect(page.getByTestId("machine-run")).toHaveCount(0);
         await expect(list.locator('[data-machine="ssh"]')).toHaveCount(2);
-        await expect(
-          list.getByRole("button", { name: "Switch to homelab", exact: true }),
-        ).toBeVisible();
-        await expect(
-          list.getByRole("button", { name: "Switch to mac-mini", exact: true }),
-        ).toBeVisible();
+        for (const each of ["homelab", "mac-mini"]) await expect(row(settings, each)).toBeVisible();
         await picture(page, name("added"));
+        await switchEach(settings, ["homelab", "mac-mini"]);
       });
 
       test("#4401: one added over SSH whose bots are still on their way says so and never that it failed, offers Retry once it is offline, and closes once they are here", async ({
@@ -725,7 +803,7 @@ for (const theme of ["dark", "light"] as const) {
       }) => {
         const settings = await open(page, theme, ["homelab"]);
         const list = settings.getByTestId("machines");
-        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const sheet = page.getByTestId("add-machine");
         await sheet.getByRole("textbox").fill("mac-mini");
@@ -795,12 +873,98 @@ for (const theme of ["dark", "light"] as const) {
         await open(page, theme, MACHINES);
         await inUse(page, "homelab");
         const settings = await computersAgain(page);
-        await expect(row(settings, "This Mac").locator("small")).toHaveText(
+        const line = row(settings, "This Mac").locator(".sp-line");
+        // Its bots follow on the same line; at phone width its state is under them.
+        const bots =
+          "main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands";
+        await expect(line).toHaveText(
+          `Bots here work while This Mac is on · ${bots}${size.name === "phone" ? " Connected" : ""}`,
+          { useInnerText: true },
+        );
+        // Its bots not read: nothing follows but its state, at phone width.
+        await page.evaluate(() => {
+          const fixture = (window as unknown as Fixture).clawtrateFixture;
+          fixture.setState((state) => ({
+            ...state,
+            botHomes: state.botHomes!.map((home) =>
+              home.id === "home-here" ? { ...home, bots: [], connecting: true } : home,
+            ),
+          }));
+        });
+        await expect(line).toHaveText(
           size.name === "phone"
-            ? "Bots here work while This Mac is on · Connected"
+            ? /^Bots here work while This Mac is on · [A-Z]/u
             : "Bots here work while This Mac is on.",
           { useInnerText: true },
         );
+      });
+
+      test("#4657: This Mac's page while the bots live on another computer says its state and its bots, and Switch is all there is to press", async ({
+        page,
+      }) => {
+        await open(page, theme, MACHINES);
+        await inUse(page, "homelab");
+        const settings = await computersAgain(page);
+        await expect(row(settings, "This Mac").getByRole("button")).toHaveCount(1);
+        await row(settings, "This Mac").locator(".mh-open").click();
+        const detail = settings.getByTestId("machine-page");
+        const away = detail.getByTestId("machine-away");
+        await expect(away).toContainText("Bots here work while This Mac is on.");
+        await expect(away.locator("small")).toHaveText(
+          "main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands",
+        );
+        await expect(away.getByTestId("machine-state")).toHaveText("Connected");
+        await expect(detail.getByRole("button")).toHaveText(["Switch"]);
+        await picture(page, name("here-away"));
+
+        // The way back, and in again, by the keyboard alone.
+        await settings.getByRole("button", { name: "Back to Computers" }).focus();
+        await page.keyboard.press("Enter");
+        await expect(row(settings, "This Mac").locator(".mh-open")).toBeFocused();
+        await page.keyboard.press("Enter");
+        // Pressed twice before it is answered, it asks once.
+        await page.evaluate(() => {
+          const host = window as unknown as Fixture;
+          const { clawtrateFixture: fixture } = host;
+          const { invoke } = fixture;
+          fixture.invoke = (command) => {
+            if (command.type !== "useBotHome") return invoke(command);
+            host.machineCalls.push(command);
+            return new Promise(() => {});
+          };
+        });
+        await away.getByRole("button", { name: "Switch to This Mac", exact: true }).dblclick();
+        expect(await calls(page)).toEqual([{ type: "useBotHome", homeId: "home-here" }]);
+      });
+
+      test("#4657: Retry pressed on a row from the keyboard leaves it on that computer's row", async ({
+        page,
+      }) => {
+        await open(page, theme, MACHINES);
+        const settings = await computersAgain(page);
+        await offline(page, "mac-mini");
+        const again = row(settings, "mac-mini");
+        await again.getByRole("button", { name: "Retry mac-mini" }).focus();
+        await page.keyboard.press("Enter");
+        await offline(page, "mac-mini", false);
+        await expect(again.getByRole("button", { name: "Retry mac-mini" })).toHaveCount(0);
+        await expect(again.locator(".mh-open")).toBeFocused();
+      });
+
+      test("#4657: a computer by setup code that is offline has Retry on its page, as on its row", async ({
+        page,
+      }) => {
+        await open(page, theme, MACHINES);
+        await offline(page, "studio");
+        const settings = await computersAgain(page);
+        await expect(
+          row(settings, "studio").getByRole("button", { name: "Retry studio" }),
+        ).toBeVisible();
+        await row(settings, "studio").locator(".mh-open").click();
+        const away = settings.getByTestId("machine-away");
+        await expect(away.getByTestId("machine-state")).toHaveText("Offline");
+        await away.getByRole("button", { name: "Retry" }).click();
+        expect(await calls(page)).toEqual([{ type: "retryBotHome", homeId: "home-studio" }]);
       });
 
       test("#3872: removing the one in use leaves the others, with This Mac in use", async ({
@@ -824,21 +988,17 @@ for (const theme of ["dark", "light"] as const) {
         const list = (await computersAgain(page)).getByTestId("machines");
         await expect(list.locator('[data-machine="ssh"]')).toHaveCount(1);
         await expect(list.locator('[data-machine="here"]')).toContainText("Your bots");
-        await expect(
-          list.getByRole("button", { name: "Switch to mac-mini", exact: true }),
-        ).toBeVisible();
-        await expect(
-          list.getByRole("button", { name: "Switch to studio", exact: true }),
-        ).toBeVisible();
+        for (const each of ["mac-mini", "studio"])
+          await expect(row(settingsPage(page), each)).toBeVisible();
         await picture(page, name("removed"));
+        await switchEach(settingsPage(page), ["mac-mini", "studio"]);
       });
 
       test("#3872: Add a computer while a setup runs opens that setup, and starts no other", async ({
         page,
       }) => {
         const settings = await open(page, theme, ["homelab"]);
-        const list = settings.getByTestId("machines");
-        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const sheet = page.getByTestId("add-machine");
         await sheet.getByRole("textbox").fill("mac-mini");
@@ -860,8 +1020,7 @@ for (const theme of ["dark", "light"] as const) {
       }) => {
         const settings = await open(page, theme, ["homelab"]);
         await setUpElsewhere(page);
-        const list = settings.getByTestId("machines");
-        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         await expect(settings.getByTestId("setup-elsewhere")).toHaveText(
           "A computer is being set up in another window.",
@@ -905,6 +1064,15 @@ for (const theme of ["dark", "light"] as const) {
         await expect(away.getByTestId("machine-state")).toHaveText("Connecting…");
         await expect(away.getByRole("button")).toHaveText(["Cancel"]);
         await picture(page, name("away-connecting"));
+
+        // Its engine has it wait for a yes: said on its page, with what lets it in without one.
+        await waitingForYes(page, true);
+        await expect(away.getByTestId("join-wait")).toContainText(
+          "No other device? Run this in Terminal on box:",
+        );
+        await expect(away.getByRole("button")).toHaveText(["", "Cancel"]);
+        await picture(page, name("away-waiting"));
+        await waitingForYes(page, false);
 
         // Its own check: the prompt opens for it once, and its page says it, with Verify.
         await connecting(page, "box", true);
@@ -1037,6 +1205,20 @@ for (const theme of ["dark", "light"] as const) {
         await endStudioAway(page);
         await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
         await expect(why).toHaveCount(0);
+      });
+
+      test("#4124: a code pasted on a computer's page that waits for a yes says so there with its sheet closed, and Cancel ends it", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["mini"]);
+        const answer = await answerCodes(page);
+        await endStudioAway(page);
+        await row(settings, "studio").locator(".mh-open").click();
+        const away = settings.getByTestId("machine-away");
+        await codeWaits(page, away);
+        await expect(away.getByTestId("machine-state")).toHaveText("Connecting…");
+        await picture(page, name("code-ended-waiting"));
+        await cancelsWait(page, away, answer);
       });
 
       test("#4269: a computer where another Clawtrate answers now says so on its page", async ({
@@ -1179,14 +1361,24 @@ for (const theme of ["dark", "light"] as const) {
         ).toBeVisible();
       });
 
+      test("#4124: a code pasted for the computer in use that waits for a yes says so in the window with its sheet closed, and Cancel ends it", async ({
+        page,
+      }) => {
+        await open(page, theme, ["mini"]);
+        const answer = await answerCodes(page);
+        await toBots(page);
+        await endStudio(page);
+        const card = await endedInWindow(page, "studio", "Paste a setup code");
+        await codeWaits(page, card);
+        await picture(page, name("ended-window-code-waiting"));
+        await cancelsWait(page, card, answer);
+      });
+
       test("#4227: Add pressed while a removal runs says so on the form, keeps the name, and starts nothing later", async ({
         page,
       }) => {
         const settings = await open(page, theme, ["homelab"]);
-        await settings
-          .getByTestId("machines")
-          .getByRole("button", { name: /^Add a computer/ })
-          .click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const add = page.getByTestId("add-machine");
         await add.getByRole("textbox").fill("mac-mini");
@@ -1265,14 +1457,10 @@ for (const theme of ["dark", "light"] as const) {
         );
         const list = settings.getByTestId("machines");
         await expect(list.locator('[data-machine="here"]')).toContainText("Your bots");
-        await expect(
-          list.getByRole("button", { name: "Switch to homelab", exact: true }),
-        ).toBeVisible();
-        await expect(
-          list.getByRole("button", { name: "Switch to studio", exact: true }),
-        ).toBeVisible();
+        for (const each of ["homelab", "studio"]) await expect(row(settings, each)).toBeVisible();
         await expect(row(settings, "mac-mini")).toHaveCount(0);
         await picture(page, name("away-removed"));
+        await switchEach(settings, ["homelab", "studio"]);
       });
 
       test("#4178: Rename on another computer's page: its field, then the new name with its own name under it, there, on the list and in Remove", async ({
@@ -1398,10 +1586,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(sheet).toHaveCount(0);
         await picture(page, name("busy"));
         await settings.getByRole("button", { name: "Back to Computers" }).click();
-        await settings
-          .getByTestId("machines")
-          .getByRole("button", { name: /^Add a computer/ })
-          .click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         await expect(settings.getByTestId("setup-elsewhere")).toHaveText(busy);
         await expect(page.getByTestId("add-machine")).toHaveCount(0);
@@ -1470,11 +1655,11 @@ for (const theme of ["dark", "light"] as const) {
       const list = settings.getByTestId("machines");
       for (const machine of ["mac-mini", "mac-studio"]) {
         const row = list.locator('[data-machine="ssh"]').filter({ hasText: machine });
-        const title = row.locator(".settings-card-title");
+        const title = row.locator(".sp-title");
         await expect(title).toHaveText(machine);
         // Whole on screen: nothing of it cut.
         expect(await title.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
-        await expect(row.locator("small")).toHaveText("Over SSH · Connected");
+        await expect(row.locator(".sp-line")).toHaveText("SSH · No bots yet Connected");
         await expect(row.locator(".mh-end")).toBeHidden();
       }
       await picture(page, `several-computers-alike-${theme}-phone.png`);
@@ -1485,9 +1670,7 @@ for (const theme of ["dark", "light"] as const) {
     }) => {
       const prefix = "render-farm-north-america-macos-runner-0";
       const settings = await open(page, theme, [prefix + "1", prefix + "2"]);
-      const titles = settings
-        .getByTestId("machines")
-        .locator('[data-machine="ssh"] .settings-card-title');
+      const titles = settings.getByTestId("machines").locator('[data-machine="ssh"] .sp-title');
       const ends = await titles.evaluateAll((nodes) =>
         nodes.map((title) => {
           const text = title.firstChild!;
@@ -1812,7 +1995,7 @@ test.describe("Settings › Computers, the computer in use, dark, at phone", () 
         return invoke(command);
       };
     });
-    await settings.getByRole("button", { name: /^Add a computer/ }).click();
+    await settings.getByRole("button", { name: /^Add computer/ }).click();
     const ssh = settings.getByRole("button", { name: /^Set up over SSH/ });
     await ssh.click();
     await page
@@ -2151,10 +2334,7 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     page,
   }) => {
     const settings = await open(page, "dark", MACHINES);
-    await settings
-      .getByTestId("machines")
-      .getByRole("button", { name: /^Add a computer/ })
-      .click();
+    await settings.getByRole("button", { name: /^Add computer/ }).click();
     await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("textbox").fill("box");

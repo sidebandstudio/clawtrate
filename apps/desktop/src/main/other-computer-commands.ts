@@ -21,6 +21,7 @@ export type OtherComputerCommand = Extract<
       | "retryBotHome"
       | "otherComputerRead"
       | "otherComputerConnect"
+      | "otherComputerCancel"
       | "otherComputerUse"
       | "otherComputerForget"
       | "otherComputerRename"
@@ -81,6 +82,8 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
         return computers.read(command.text) as Answer;
       case "otherComputerConnect":
         return (await computers.connect(command.text, command.by, command.homeId)) as Answer;
+      case "otherComputerCancel":
+        return computers.setup.cancel() as Answer;
       case "otherComputerUse":
         return (await computers.use(command.computer)) as Answer;
       case "otherComputerForget":

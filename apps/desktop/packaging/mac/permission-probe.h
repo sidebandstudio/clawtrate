@@ -103,11 +103,14 @@ static int probe(void) {
             }
             const char *state = blocked ?: "ready";
             NSString *pane = nil;
-            if (command == 'a' && !strcmp(state, "accessibility")) {
+            // Only at a person's press. Asking is what puts Clawtrate on that page's list, and
+            // either can be asked for while the other is still missing.
+            BOOL missing = !strcmp(state, "accessibility") || !strcmp(state, "recording");
+            if (command == 'a' && missing && !AXIsProcessTrusted()) {
                 AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)
                     @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES});
                 pane = @"Privacy_Accessibility";
-            } else if (command == 'r' && !strcmp(state, "recording")) {
+            } else if (command == 'r' && missing && !CGPreflightScreenCaptureAccess()) {
                 CGRequestScreenCaptureAccess();
                 pane = @"Privacy_ScreenCapture";
             }

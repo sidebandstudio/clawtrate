@@ -65,12 +65,15 @@ import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
  * Sends one message to the bot of the conversation the page is in, as its composer sends one, as a
  * reply to the message `replyTo` names, under the caller's own `sendId` (`sendMessage`). Null when
  * it didn't go; its message's id once it has, null when no answer said it. Given by the
- * conversation, whose composer it is.
+ * conversation, whose composer it is. Refused at the bot's weekly limit, the composer offers
+ * `again`, which sends the page's edits then once more, `past` it.
  */
 export type PageRequest = (request: {
   text: string;
   replyTo?: string;
   sendId: string;
+  past: boolean;
+  again: () => void;
 }) => Promise<{ messageId: string | null } | null>;
 export const PageRequestContext = createContext<RefObject<PageRequest | null> | null>(null);
 
@@ -626,17 +629,22 @@ function PageSheet({
     setHover(null);
     if (version !== null) dropEmptyDraft(version);
   };
-  const apply = async () => {
+  const applyNow = useRef<(past: boolean) => void>(() => {});
+  const apply = async (past = false) => {
     const send = request?.current;
     const shown = drawn?.file;
     if (!send || !shown || version === null || !transcript) return;
-    const text = editRequest(title, edits);
+    const text = editRequest(title, editsOf(version));
     const going = startEditRun(version, transcript);
     if (!going) return;
     markOff();
     const replyTo = shown.messageId ? { replyTo: shown.messageId } : {};
-    settleEditRun(going, await send({ text, sendId: going.sendId, ...replyTo }));
+    const again = () => applyNow.current(true);
+    settleEditRun(going, await send({ text, sendId: going.sendId, ...replyTo, past, again }));
   };
+  useEffect(() => {
+    applyNow.current = (past) => void apply(past);
+  });
   // The edits are on their way until a page that answers them starts, also while it waits for the
   // page to be seen.
   const status = run

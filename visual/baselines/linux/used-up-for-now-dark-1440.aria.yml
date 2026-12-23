@@ -124,9 +124,9 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - paragraph: Your Claude plan · Max is used up for now.
-    - button "Move to your Claude plan · Work"
-    - button "View in Subscriptions"
+    - paragraph: Claude Code is used up for now.
+    - button "Move to Claude Code · Work"
+    - button "View in Providers"
     - status
   - button "Attach files"
   - textbox "Message Otto"

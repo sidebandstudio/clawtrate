@@ -1,4 +1,4 @@
-// The Clawtrate tools of Settings › Subscriptions and a bot's model: a bot lists the subscriptions
+// The Clawtrate tools of Settings › Providers and a bot's model: a bot lists the subscriptions
 // and their models, moves a bot to another agent, subscription or model, reads a subscription's
 // models again, and adds a named subscription. Each goes through the one engine command or call the
 // app's own button sends (`agents.look`, `bot.update`, `subscription.add`), changes only what it
@@ -18,7 +18,6 @@ import {
   type ShellModel,
 } from "../wire/frames.ts";
 import { botAddRefusal, subscriptionName, type Subscription } from "../subscriptions/record.ts";
-import { subscriptionNameOf, type NamePlace } from "../wire/subscription-name.ts";
 import { effortOn, shownList } from "../agents/models.ts";
 
 /** What a model id names for the agent's own choice, as the app's model menus name it. */
@@ -91,15 +90,6 @@ const opensSignIn = (context: ToolContext, programs: ToolPrograms, subscription:
   agentRow(programs, subscription.agent)?.canSignIn === true &&
   signInOpens(subscription.agent, subscription.id, context);
 
-/**
- * A subscription as Settings names it. On another computer a bot runs on the sign-in there, whose
- * plan this record doesn't have: only its agent's plan is named.
- */
-const nameOf = (context: ToolContext, subscription: Subscription, place: NamePlace) =>
-  context.elsewhere
-    ? subscriptionNameOf(subscription.agent, null, place)
-    : context.record.view((state) => subscriptionName(state, subscription, place));
-
 /** The models the agent's own subscription's last look listed; null where it listed none. */
 function agentListed(programs: ToolPrograms, agent: BotAgent): readonly ShellModel[] | null {
   const row = agentRow(programs, agent);
@@ -153,7 +143,7 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
     subscriptions: state.subscriptions(),
     bots: state.bots().filter((bot) => bot.status === "ready"),
   }));
-  // The agents the engine looks at here, as Settings › Subscriptions groups them.
+  // The agents the engine looks at here, as Settings › Providers groups them.
   const shown = subscriptions.filter(
     (each) => isOffered(each.agent) && agentRow(programs, each.agent) !== undefined,
   );
@@ -174,7 +164,7 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
         return `${bot.name} (${which})`;
       });
     return (
-      `- ${nameOf(context, subscription, "start")}, agent ${AGENT_NAMES[subscription.agent]}, ` +
+      `- ${subscriptionName(subscription)}, agent ${AGENT_NAMES[subscription.agent]}, ` +
       `id ${subscription.id}: ` +
       `${signInWords(state, plan)}. ${modelsSentence(subscription.agent, models)} ` +
       `Bots on it: ${on.length === 0 ? "none" : on.join(", ")}.`
@@ -186,7 +176,8 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
 export const listSubscriptions = defineTool({
   name: "list_subscriptions",
   description:
-    "Lists the subscriptions the bots can run on, as Settings › Subscriptions shows them, after " +
+    "Lists the subscriptions the bots can run on, as Settings › Providers (called " +
+    "Subscriptions in the iPhone app and older apps) shows them, after " +
     "the same look at the agents' programs: each one's agent, name and id, whether it is signed " +
     "in, the models it offers (each model's id, then its name) and the bots on it with their " +
     "models. Use its ids with set_bot_model and refresh_models.",
@@ -302,25 +293,25 @@ export const setBotModel = defineTool({
     const listedNow = modelsOf(context, programs, subscription);
     const runs =
       bot.model === null
-        ? `${AGENT_NAMES[subscription.agent]}'s own choice of model`
+        ? `with the model ${AGENT_NAMES[subscription.agent]} picks`
         : modelWords(
             listedNow.find((each) => each.id === bot.model) ?? { id: bot.model, name: bot.model },
           );
     const effortWords = bot.effort === null ? "" : `, effort ${bot.effort}`;
-    const runsOn = `${bot.name} now runs on ${nameOf(context, subscription, "inside")}, ${runs}${effortWords}.`;
+    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.`;
     // There the machine's own sign-in runs the bot, never this engine's.
     if (context.elsewhere) return runsOn;
     const signIn = subscription.isDefault
       ? agentRow(programs, subscription.agent)?.state
       : programs.signInOf(subscription)?.state;
-    const name = nameOf(context, subscription, "start");
+    const name = subscriptionName(subscription);
     const ready =
       signIn === "ready"
         ? `${name} is signed in.`
         : `${name} is ${signInWords(signIn, undefined)}, so ${bot.name} can't answer until ` +
           (opensSignIn(context, programs, subscription)
             ? "it is signed in: open its sign-in page with sign_in_agent."
-            : "the person signs it in from Settings › Subscriptions.");
+            : "the person signs it in from Settings.");
     return `${runsOn} ${ready}`;
   },
 });
@@ -379,7 +370,7 @@ export const refreshModels = defineTool({
       "agents" in look ? look.agents.find((each) => each.agent === subscription.agent) : look;
     if (found === undefined || found.checkFailed !== undefined)
       return refuse(SUBSCRIPTION_REFUSALS.lookFailed);
-    const name = nameOf(context, subscription, "start");
+    const name = subscriptionName(subscription);
     if (found.state !== "ready") {
       return `${name} is ${signInWords(found.state, undefined)}, so it lists no models. Nothing changed.`;
     }
@@ -411,7 +402,8 @@ export const addSubscription = defineTool({
   name: "add_subscription",
   description:
     "Adds a named subscription of claude (Claude Code) or codex (Codex), such as a work account " +
-    "beside the person's own, as Add a subscription in Settings › Subscriptions does: Clawtrate " +
+    "beside the person's own, as Add a subscription in Settings › Providers (called " +
+    "Subscriptions in the iPhone app and older apps) does: Clawtrate " +
     "makes a new, empty folder for its sign-in. Use it only when the person asks for one, once a " +
     "turn, in a turn their own message started. It isn't signed in yet: its answer says whether " +
     "to open its sign-in page with sign_in_agent in the same turn, where the person signs in, or " +
@@ -468,9 +460,9 @@ export const addSubscription = defineTool({
     if (added === undefined) return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
     const signIn = opensSignIn(context, programs, added)
       ? `open its sign-in page now with sign_in_agent, agent ${added.agent} and subscription ${added.id}`
-      : "the person signs it in from Settings › Subscriptions";
+      : "the person signs it in from Settings";
     return (
-      `Added ${nameOf(context, added, "inside")}, id ${added.id}, in a new, empty folder Clawtrate made ` +
+      `Added ${subscriptionName(added)}, id ${added.id}, in a new, empty folder Clawtrate made ` +
       `for it. It isn't signed in yet: ${signIn}. No bot runs on it.`
     );
   },

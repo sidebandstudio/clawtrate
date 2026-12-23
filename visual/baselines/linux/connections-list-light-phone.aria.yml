@@ -1,0 +1,17 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com Juniper, Marlow, Otto, Pip and Quartermaster of the Family Calendar and Errands have access":
+      - text: Google, desk@example.com desk@example.com
+      - img "Juniper, Marlow, Otto, Pip and Quartermaster of the Family Calendar and Errands have access": "+2"
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
+  - status
+- status

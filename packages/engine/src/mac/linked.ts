@@ -7,7 +7,16 @@ import type {
   ComputerResult,
   ComputerSession,
 } from "../computer.ts";
-import { lane, readChannel, response, send, show, type Lane, type Response } from "./channel.ts";
+import {
+  KNOWS_PERSON_FROM,
+  lane,
+  readChannel,
+  response,
+  send,
+  show,
+  type Lane,
+  type Response,
+} from "./channel.ts";
 
 const failed = { status: "failed" } as const;
 const unopened = { status: "unopened" } as const;
@@ -17,7 +26,7 @@ type Command =
   | { op: "bot"; action: ComputerAction }
   | {
       op: "input";
-      action: Exclude<ComputerAction, { action: "check" | "settings" | "screenshot" }>;
+      action: Exclude<ComputerAction, { action: "check" | "quiet" | "settings" | "screenshot" }>;
       until: number;
     };
 type Pending = {
@@ -31,7 +40,7 @@ function session(first: ComputerActivity, open: (signal: AbortSignal) => Duplex,
   let actor = first;
   let ready = false;
   let heard = false;
-  let last = 0;
+  let last = KNOWS_PERSON_FROM - 1;
   const lifetime = new AbortController();
   const socket = open(lifetime.signal);
   const pending = new Map<Lane, Pending>();
@@ -54,7 +63,7 @@ function session(first: ComputerActivity, open: (signal: AbortSignal) => Duplex,
       for (const { id, command } of pending.values()) send(socket, { id, ...command });
       return;
     }
-    if (!ready || message.id > last) return lost();
+    if (!ready || message.id < KNOWS_PERSON_FROM || message.id > last) return lost();
     for (const work of pending.values()) {
       if (work.id !== message.id) continue;
       work.finish(message.result);
@@ -194,7 +203,10 @@ export function linkedComputer(
           const command: Command | undefined =
             action.action === "screenshot"
               ? { op: "bind" }
-              : until !== undefined && action.action !== "settings" && action.action !== "check"
+              : until !== undefined &&
+                  action.action !== "settings" &&
+                  action.action !== "check" &&
+                  action.action !== "quiet"
                 ? { op: "input", action, until }
                 : undefined;
           if (!command) return failed;

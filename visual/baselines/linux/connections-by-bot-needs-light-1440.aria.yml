@@ -1,0 +1,36 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Pip":
+  - button "Back to Connections": Connections
+  - heading "Pip" [level=3]
+  - group "Google desk@example.com": Google desk@example.com This account needs to sign in again No bot can use desk@example.com until it's signed in again.
+  - group "Google club@example.com": Google club@example.com Waiting to confirm this account No bot gets access to club@example.com until Google confirms whose account it is.
+  - status
+- status

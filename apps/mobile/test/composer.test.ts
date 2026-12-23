@@ -164,6 +164,8 @@ type Screen = {
   bar?: NavBarScreenValue;
   onProfile?: () => void;
   onTasks?: () => void;
+  /** Another page is over the chat. */
+  covered?: boolean;
   dark?: boolean;
   bubbles?: BubbleChoice;
   state?: (state: ClawtrateState) => ClawtrateState;
@@ -192,6 +194,7 @@ async function draw(
     live: key,
     onProfile,
     onTasks,
+    covered,
   }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
@@ -220,6 +223,7 @@ async function draw(
           autoFocus: autoFocus ?? false,
           onProfile,
           onTasks,
+          covered: covered ?? false,
         });
   }
   const tree = (each: Screen) =>
@@ -459,6 +463,26 @@ describe("the composer at the foot of a task's chat on the engine (F-068)", () =
       DARK["bg-inverse"],
     );
   });
+});
+
+it("#3220: a chat under another page keeps More in the system bar, so it never empties to an outline", async () => {
+  const chat = await engineChat([]);
+  const setOptions = vi.fn();
+  const screen = { live: chat.key, bar: { setOptions, holdBack: vi.fn() }, onTasks: () => {} };
+  const drawn = await drawOn(chat, screen);
+  type Item = { identifier: string; menu?: { items: Array<{ label: string }> } };
+  const more = () =>
+    (setOptions.mock.lastCall![0].unstable_headerRightItems() as Item[]).map((item) => [
+      item.identifier,
+      item.menu?.items.map((row) => row.label),
+    ]);
+  const open = more();
+  expect(open).toEqual([["chat-more", [expect.stringMatching(/^Other tasks/), "Task details"]]]);
+  // A page pushed over the chat, then popped: the bar's button stays as it was all the way.
+  await drawn.update({ ...screen, covered: true });
+  expect(more()).toEqual(open);
+  await drawn.update(screen);
+  expect(more()).toEqual(open);
 });
 
 describe("sending on the engine (F-106)", () => {

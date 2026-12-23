@@ -10,10 +10,11 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
+import { CHAT_LINK_SCHEME } from "../../../packages/core/src/chat-link.ts";
 import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
 import { stageComputer } from "./computer.ts";
-import { buildConnections } from "./connections.ts";
+import { buildConnections, connectionVariableProblem } from "./connections.ts";
 import { buildLinkModule, LINK_MODULE } from "./computer-link.ts";
 import { checkDesktopTrial, type ComputerProof } from "./computer-proof.ts";
 import { buildModules, MODULE_FILES } from "./haptics.ts";
@@ -58,12 +59,14 @@ export function afterPack(env: Env, proof?: ComputerProof) {
       if (platform !== "darwin" || !COMPUTER_USE)
         throw new Error("The private trial needs the Mac computer host.");
     }
+    const problem = platform === "darwin" && connectionVariableProblem(env);
+    if (problem) throw new Error(problem);
     await context.packager.addElectronFuses(context, fuses(platform));
     // Built before the app is signed, so its signature covers the modules and the speech helper too.
     if (platform === "darwin") {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
       buildModules(helpers);
-      buildConnections(join(helpers, "connections.node"), env);
+      await buildConnections(join(helpers, "connections.node"), env);
       buildSpeech(helpers);
       // The release passes the team it pinned for this engine. Other builds have no trusted peer.
       const team = linkTeam(env);
@@ -177,6 +180,8 @@ export function builderConfig(
       // What macOS shows when the speech helper asks for the microphone and speech recognition.
       extendInfo: { ...USAGE_STRINGS, ...(linkTeam(env) && { ClawtrateComputerLink: "1" }) },
       notarize: signMac && notarizeWith(env) !== null,
+      // A trial shares the regular app's identifier and could take its links.
+      ...(!proof && { protocols: [{ name: "Clawtrate link", schemes: [CHAT_LINK_SCHEME] }] }),
     },
     dmg: { writeUpdateInfo: false },
     win: {
@@ -188,7 +193,8 @@ export function builderConfig(
       perMachine: false,
       allowToChangeInstallationDirectory: true,
       differentialPackage: false,
-      // The uninstaller also removes the copy of the installer kept for an updater.
+      // The installer registers Clawtrate's links; the uninstaller removes them and the copy of the
+      // installer kept for an updater.
       include: "packaging/installer.nsh",
     },
   };

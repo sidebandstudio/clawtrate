@@ -1,11 +1,13 @@
 // A bot's memory on the engine: every item the engine lists, in three groups, each with who saved
 // it and when. An item is edited in place, forgotten with Undo, or added to About you or the bot's
-// own group, each through the engine's items, saved as the person's.
+// own group, each through the engine's items, saved as the person's. `useMemoryItems` holds the list
+// and what is done in it; Settings' page about the person (`AboutYouPage`) shows the profile with it.
 
 import {
   gatewayStamp,
   type ConnectionState,
   type MemoryEntry,
+  type MemoryItems,
   type MemoryScope,
   type MemoryUnread,
 } from "@clawtrate/core";
@@ -55,55 +57,57 @@ const MEMORY_DRAFT: DraftKind<Draft | null> = {
           : null,
 };
 /** An About you memory being written: kept apart, since it isn't shown while the bot doesn't use it. */
-const ABOUT_YOU_DRAFT: DraftKind<Draft | null> = { ...MEMORY_DRAFT, page: "about-you" };
+export const ABOUT_YOU_DRAFT: DraftKind<Draft | null> = { ...MEMORY_DRAFT, page: "about-you" };
 const isAboutYou = (draft: Draft) =>
   ("item" in draft ? draft.item.scope : draft.scope) === "personal";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** An item as a notice names it: its first words. */
 
-export function EngineMemory({
+/**
+ * The engine's items of a bot's memory, or of the person's profile alone (`botId` null), and what a
+ * person does with them: edit, forget with Undo, add. `draft` is the memory being written and
+ * `slotOf` changes where it is kept.
+ */
+export function useMemoryItems({
   botId,
   missingFolder,
-  name,
   connection,
   announce,
-  onBack,
   visible,
+  draft,
+  slotOf,
+  changedLine,
+  onList,
 }: {
   connection: ConnectionState;
-  botId: string;
-  missingFolder: FolderWords | undefined;
+  botId: string | null;
+  missingFolder?: FolderWords | undefined;
   visible: boolean;
-  name: string;
   announce: (message: string) => void;
-  onBack: () => void;
+  draft: Draft | null;
+  slotOf: (draft: Draft) => (next: (was: Draft | null) => Draft | null) => void;
+  /** Said over an edit whose item changed meanwhile. */
+  changedLine: string;
+  /** Each list as it is read; null when it couldn't be. */
+  onList?: (list: MemoryItems | null) => void;
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
   const notices = useActionRunner(announce);
-  const title = useRef<HTMLHeadingElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const [items, setItems] = useState<MemoryEntry[] | null>(null);
   // The files the engine couldn't read: each says so in its own group, the others stay usable.
   const [unread, setUnread] = useState<MemoryUnread[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [botDraft, changeBotDraft] = usePageDraft(MEMORY_DRAFT, connection, botId);
-  const [yourDraft, changeYourDraft] = usePageDraft(ABOUT_YOU_DRAFT, connection, botId);
-  const slotOf = (draft: Draft) => (isAboutYou(draft) ? changeYourDraft : changeBotDraft);
   const setDraft = (next: Draft) => slotOf(next)(() => next);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  const [previewing, setPreviewing] = useState(false);
   const online = connection.status === "connected";
   const canEdit = online && connection.canManage;
   // A missing folder keeps every change shown but unusable, and the page says why.
   const locked = busy || !!missingFolder;
-  const usesProfile = state.bots.find((bot) => bot.id === botId)?.usesProfile !== false;
-  // About you isn't shown while the bot doesn't use it, so a draft kept for it isn't open then. It
-  // is again once the bot does, after any memory begun meanwhile is saved or cancelled.
-  const draft = botDraft ?? (usesProfile ? yourDraft : null);
   const names: MemoryNames = {
     bot: (id) => state.bots.find((bot) => bot.id === id)?.name ?? null,
     task: (id) =>
@@ -112,28 +116,35 @@ export function EngineMemory({
         .find((task) => task.key === id)?.title ?? null,
   };
 
-  // Back from Preview context too.
-  useEffect(() => title.current?.focus(), [previewing]);
   const editing = draft && slotOf(draft);
   useEffect(() => editor.current?.focus(), [editing]);
   useEffect(() => {
     if (!online || !visible || missingFolder) return;
     let active = true;
-    bridge.invoke({ type: "listMemoryItems", botId }).then(
+    const read =
+      botId === null
+        ? bridge.invoke({ type: "listProfileItems" })
+        : bridge.invoke({ type: "listMemoryItems", botId });
+    read.then(
       (list) => {
         if (!active) return;
         setItems(list.items);
         setUnread(list.unread);
         setLoadError(null);
+        onList?.(list);
       },
       (error: unknown) => {
-        if (active) setLoadError(errorText(error));
+        if (!active) return;
+        setLoadError(errorText(error));
+        // The profile may be refused where it was shown before: nothing of it stays.
+        if (botId === null) setItems(null);
+        onList?.(null);
       },
     );
     return () => {
       active = false;
     };
-  }, [bridge, botId, online, revision, visible, connection.connectedAt, missingFolder]);
+  }, [bridge, botId, online, revision, visible, connection.connectedAt, missingFolder, onList]);
 
   async function write(run: () => Promise<void>, said: string): Promise<boolean> {
     setBusy(true);
@@ -151,17 +162,27 @@ export function EngineMemory({
     }
   }
 
-  const add = (scope: MemoryScope, text: string, taskId?: string) =>
-    bridge.invoke({
-      type: "addMemoryItem",
-      botId,
-      scope,
-      ...(taskId === undefined ? {} : { taskId }),
-      text,
-      stamp: gatewayStamp(connection),
-    });
-  const change = (id: string, text: string | null) =>
-    bridge.invoke({ type: "changeMemoryItem", botId, id, text, stamp: gatewayStamp(connection) });
+  const add = (scope: MemoryScope, text: string, taskId?: string): Promise<void> =>
+    botId === null
+      ? bridge.invoke({ type: "addProfileItem", text, stamp: gatewayStamp(connection) })
+      : bridge.invoke({
+          type: "addMemoryItem",
+          botId,
+          scope,
+          ...(taskId === undefined ? {} : { taskId }),
+          text,
+          stamp: gatewayStamp(connection),
+        });
+  const change = (id: string, text: string | null): Promise<void> =>
+    botId === null
+      ? bridge.invoke({ type: "changeProfileItem", id, text, stamp: gatewayStamp(connection) })
+      : bridge.invoke({
+          type: "changeMemoryItem",
+          botId,
+          id,
+          text,
+          stamp: gatewayStamp(connection),
+        });
 
   async function save(current: Draft) {
     const text = current.text.trim();
@@ -206,9 +227,7 @@ export function EngineMemory({
           onChange={(event) => setDraft({ ...current, text: event.target.value })}
         />
       </label>
-      {changed && (
-        <p role="status">{name}'s memory changed while you were editing. Your text is kept here.</p>
-      )}
+      {changed && <p role="status">{changedLine}</p>}
       {actionError && <p role="alert">{actionError}</p>}
       <div className="b-actions">
         <button
@@ -288,10 +307,13 @@ export function EngineMemory({
       </p>
     );
 
-  /** One group: its heading, who sees it, its items, and its Add when it takes new ones. */
+  /**
+   * One group: its heading (null under a page's title that says it), who sees it, its items, and its
+   * Add when it takes new ones.
+   */
   const group = (
     key: string,
-    heading: string,
+    heading: string | null,
     line: string,
     list: MemoryEntry[],
     scope?: { scope: "personal" | "bot"; label: string },
@@ -315,7 +337,7 @@ export function EngineMemory({
     );
     return (
       <section key={key} data-group={key}>
-        <h4 className="b-group">{heading}</h4>
+        {heading !== null && <h4 className="b-group">{heading}</h4>}
         <p className="b-hint">{line}</p>
         {couldnt(failed)}
         {kept(list, (item) => item.scope === key)}
@@ -336,6 +358,76 @@ export function EngineMemory({
       </section>
     );
   };
+
+  /** What stands over the groups: a forgotten item's Undo, and why there is no list. */
+  const head = (
+    <>
+      {notices.notice && (
+        <RailNoticeLine
+          notice={
+            missingFolder && notices.notice.action
+              ? { ...notices.notice, action: { ...notices.notice.action, disabled: true } }
+              : notices.notice
+          }
+          dismiss={notices.dismiss}
+          onHold={notices.hold}
+        />
+      )}
+      {!online && <p className="b-hint">Connect to {machineName(connection)} to read memory.</p>}
+      {loadError && (
+        <p role="alert">
+          Couldn't read this. {loadError}{" "}
+          <button type="button" className="button" onClick={() => setRevision((v) => v + 1)}>
+            Try again
+          </button>
+        </p>
+      )}
+      {online && !missingFolder && !items && !loadError && <p role="status">Loading memory…</p>}
+    </>
+  );
+  const foot = actionError && !draft && <p role="alert">{actionError}</p>;
+  return { items, unread, names, busy, head, foot, group, kept, couldnt, row };
+}
+
+export function EngineMemory({
+  botId,
+  missingFolder,
+  name,
+  connection,
+  announce,
+  onBack,
+  visible,
+}: {
+  connection: ConnectionState;
+  botId: string;
+  missingFolder: FolderWords | undefined;
+  visible: boolean;
+  name: string;
+  announce: (message: string) => void;
+  onBack: () => void;
+}) {
+  const state = useClawtrateState();
+  const title = useRef<HTMLHeadingElement>(null);
+  const [botDraft, changeBotDraft] = usePageDraft(MEMORY_DRAFT, connection, botId);
+  const [yourDraft, changeYourDraft] = usePageDraft(ABOUT_YOU_DRAFT, connection, botId);
+  const [previewing, setPreviewing] = useState(false);
+  const usesProfile = state.bots.find((bot) => bot.id === botId)?.usesProfile !== false;
+  // About you isn't shown while the bot doesn't use it, so a draft kept for it isn't open then. It
+  // is again once the bot does, after any memory begun meanwhile is saved or cancelled.
+  const draft = botDraft ?? (usesProfile ? yourDraft : null);
+  const { items, unread, names, busy, head, foot, group, kept, couldnt, row } = useMemoryItems({
+    botId,
+    missingFolder,
+    connection,
+    announce,
+    visible,
+    draft,
+    slotOf: (draft) => (isAboutYou(draft) ? changeYourDraft : changeBotDraft),
+    changedLine: `${name}'s memory changed while you were editing. Your text is kept here.`,
+  });
+
+  // Back from Preview context too.
+  useEffect(() => title.current?.focus(), [previewing]);
 
   if (previewing)
     return (
@@ -375,27 +467,7 @@ export function EngineMemory({
           </button>
         </p>
       )}
-      {notices.notice && (
-        <RailNoticeLine
-          notice={
-            missingFolder && notices.notice.action
-              ? { ...notices.notice, action: { ...notices.notice.action, disabled: true } }
-              : notices.notice
-          }
-          dismiss={notices.dismiss}
-          onHold={notices.hold}
-        />
-      )}
-      {!online && <p className="b-hint">Connect to {machineName(connection)} to read memory.</p>}
-      {loadError && (
-        <p role="alert">
-          Couldn't read this. {loadError}{" "}
-          <button type="button" className="button" onClick={() => setRevision((v) => v + 1)}>
-            Try again
-          </button>
-        </p>
-      )}
-      {online && !missingFolder && !groups && !loadError && <p role="status">Loading memory…</p>}
+      {head}
       {groups && (
         <>
           {groups.personal ? (
@@ -428,7 +500,7 @@ export function EngineMemory({
           )}
         </>
       )}
-      {actionError && !draft && <p role="alert">{actionError}</p>}
+      {foot}
     </div>
   );
 }

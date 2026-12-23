@@ -57,6 +57,8 @@ export type MenuRow = {
    * agent program's skill or command. Absent on a gateway.
    */
   source?: "bot" | "agent";
+  /** A bot's row: that bot's id, which a message sent straight to it names. */
+  botId?: string;
 };
 
 /** The most rows one menu answer carries, and the longest description, so it fits one frame. */
@@ -104,6 +106,7 @@ export function mentionRows(
       name: cut(bot.name, MAX_NAME_CHARS)!,
       description: null,
       insert: `@${bot.name}`,
+      botId: bot.id,
     }));
   const jobs = (
     Array.isArray(asRecord(cronAnswer)?.jobs) ? asRecord(cronAnswer)!.jobs : []

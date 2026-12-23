@@ -1,0 +1,17 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: desk@example.com Google account
+  - button "Switch, desk@example.com": Switch
+  - text: Google may still list Clawtrate No bot here can use this account.
+  - button "Remove"
+  - alertdialog "Remove Clawtrate from desk@example.com at Google?":
+    - heading "Remove Clawtrate from desk@example.com at Google?" [level=2]
+    - paragraph: This also ends Clawtrate's access on any other computer where this account is connected. To keep it there, choose Only on this computer.
+    - button "Cancel"
+    - button "Only on this computer"
+    - button "Remove"
+  - status
+- status

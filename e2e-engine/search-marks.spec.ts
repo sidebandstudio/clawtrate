@@ -2,7 +2,7 @@
 // own, at 1440 wide and at phone width: in prose, bold, a link, a table, a code block and a
 // footnote, and never in what the chat writes itself, such as "Show all 20 lines". The first is
 // brought into view, sideways too. They are marked again when the message is drawn anew, and the
-// marks go when the ring goes. A sent quote, a draft card, a task's brief, a folded progress note and
+// marks go when the ring goes. A sent quote, a draft card, a task's brief, a bot's note on the way and
 // the card another bot's message is drawn as are marked as well. The result's snippet reads as the
 // chat does, with code as it was written.
 // With CLAWTRATE_SEARCH_PICTURES set to a folder, the marked messages are saved there as pictures.
@@ -105,7 +105,7 @@ test("#3972: a second result in the same chat takes the ring and the marks from 
   expect(await inView(page, 0)).toBe(true);
 });
 
-test("#3972 #4453: a sent quote, a draft card and a task's brief are marked; a hit in a note that isn't drawn lands on its reply with nothing marked", async ({
+test("#3972 #4730: a sent quote, a draft card, a task's brief and a note the bot said on the way are marked", async ({
   page,
 }) => {
   const bot = await seedBot(own.url, "Tansy");
@@ -120,7 +120,7 @@ test("#3972 #4453: a sent quote, a draft card and a task's brief are marked; a h
   await expect(transcript(page).getByText(SAID.draftAfter)).toHaveCount(1);
   await composer(page).fill("Narrate only");
   await composer(page).press("Enter");
-  await expect(page.getByTestId("status-line")).toContainText(SAID.narrationFirst);
+  await expect(transcript(page).getByText(SAID.narrationFirst, { exact: true })).toHaveCount(1);
   own.release();
   await expect(transcript(page).getByText(SAID.narrationLast, { exact: true })).toHaveCount(1);
   await say(page, "Give me the long answer");
@@ -131,11 +131,9 @@ test("#3972 #4453: a sent quote, a draft card and a task's brief are marked; a h
   await expect.poll(() => marked(page)).toEqual(["text: a wagtail"]);
   await land(page, "two open projects");
   await expect.poll(() => marked(page)).toEqual(["text: two open projects"]);
-  // With Show commands off, a finished run's notes aren't drawn (#3888): the hit lands on the run's
-  // reply, which doesn't say the words, so nothing is marked.
   await land(page, "files in my folder");
-  await expect(found(page)).toContainText(SAID.narrationLast);
-  await expect.poll(() => marked(page)).toEqual([]);
+  await expect(found(page)).toContainText(SAID.narrationMiddle);
+  await expect.poll(() => marked(page)).toEqual(["text: files in my folder"]);
 
   await openBot(page, own.url, "Tansy", "Garden plans");
   await say(page, "Please start a task for the hedge");

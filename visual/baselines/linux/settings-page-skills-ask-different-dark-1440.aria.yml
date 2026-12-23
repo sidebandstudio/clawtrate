@@ -1,0 +1,70 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+      - button "Skills"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "What's different":
+  - button "Back to trip-costs": trip-costs
+  - heading "What's different" [level=3]
+  - paragraph: − The shared one + Pip's own
+  - group "When to use it":
+    - heading "When to use it" [level=4]
+    - list:
+      - listitem:
+        - text: "The shared one: Adds up"
+        - deletion: what
+        - text: a trip
+        - deletion: cost, from its receipts
+      - listitem: "Pip's own: Adds up a trip"
+  - group "Instructions":
+    - heading "Instructions" [level=4]
+    - list:
+      - listitem: "The shared one: # Trip costs"
+      - listitem: "The shared one: 1. Read every receipt in the trip's folder."
+      - listitem: "The shared one: 2. Put each cost in the table below, in the currency it was paid in."
+      - listitem: "The shared one: 3. Run `scripts/convert.py` for the totals."
+      - listitem: "The shared one: | Kind | Goes under |"
+      - listitem: "The shared one: | --- | --- |"
+      - listitem: "The shared one: | Train, bus, ferry | Getting there |"
+      - listitem: "The shared one: | Room | Staying |"
+      - listitem: "The shared one: Say what you left out, and why."
+      - listitem: "Pip's own: Add the numbers up and round to whole euros."
+  - group "scripts/convert.py, a script it can run":
+    - heading "scripts/convert.py, a script it can run" [level=4]
+    - list:
+      - listitem: "The shared one: import csv"
+      - listitem: "The shared one:"
+      - listitem: "The shared one: RATES = {\"EUR\": 1.0, \"GBP\": 1.17}"
+      - listitem: "The shared one:"
+      - listitem: "The shared one: for row in csv.reader(open(\"costs.csv\")):"
+      - listitem: "The shared one: print(row[0], float(row[1]) * RATES[row[2]])"
+    - paragraph: Only in the shared one.
+  - paragraph: If Pip uses the shared one, its own goes to its archive.
+  - button "Keep Pip's own"
+  - button "Use the shared one"
+  - status: Pip keeps its own trip-costs
+- status

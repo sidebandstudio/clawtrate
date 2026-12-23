@@ -1,0 +1,224 @@
+/* Slack and Discord in Settings › Connections: a link's buttons, the line with the lock, and the
+   cards of linking. Sizes from their own container; colours from the theme. */
+
+.cx-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Every mark on the links' card is as wide as a bot's face, so the rows' words start in one place. */
+.sp-card:has(.cx-link-face) .sp-icon,
+.sp-icon > .cx-link-face {
+  width: 28px;
+}
+
+.sp-icon > .cx-link-face {
+  height: 28px;
+}
+
+/* What a switch means, line by line: behind its "i", and in the question before it goes on. */
+.cx-means {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cx-link-card > .cx-means {
+  gap: 10px;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* It starts at its row's words. */
+.cx-use > .info-tip-card {
+  margin: 0 22px 17px 64px;
+}
+
+@container sp-page (max-width: 600px) {
+  /* One above the other, so the link's name keeps its room. */
+  .cx-link-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cx-use > .info-tip-card {
+    margin: 0 18px 15px 57px;
+  }
+}
+
+@media (max-width: 687px) {
+  .cx-use > .info-tip-card {
+    margin-inline: 55px 16px;
+  }
+
+  /* What a service will ask for is a long sentence: its buttons go under it. */
+  .sp-row:has([data-add], [data-repair]) {
+    flex-wrap: wrap;
+  }
+
+  .sp-row:has([data-add], [data-repair]) > .sp-words {
+    flex: 1 1 0;
+    min-width: 60%;
+  }
+
+  .sp-row:has([data-add], [data-repair]) .cx-link-actions {
+    flex-direction: row;
+  }
+
+  .sp-row:has([data-add], [data-repair]) > .sp-value {
+    flex: 1 0 100%;
+    max-width: 100%;
+  }
+}
+
+/* A second sentence under a row's title, on a line of its own. */
+.cx-second {
+  display: block;
+  margin-top: 4px;
+}
+
+/* A channel only Slack can show, beside when it was linked, or under that where there is no room. */
+.cx-open {
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+
+.sp-title:has(> .cx-open) {
+  flex-wrap: wrap;
+}
+
+.cx-link-card > .cx-open {
+  justify-self: start;
+}
+
+.cx-lock-line {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.cx-lock-line .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+/* A card over the page: the service's mark and the title, with the mark's clear space kept. */
+.cx-link-card {
+  display: grid;
+  gap: 14px;
+  width: min(460px, 100%);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.cx-link-card > p,
+.cx-link-card h2 {
+  margin: 0;
+}
+
+.cx-link-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cx-link-head h2 {
+  text-wrap: balance;
+}
+
+.cx-facts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-inset);
+  font-size: var(--text-md);
+}
+
+.cx-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.cx-facts dt {
+  color: var(--text-muted);
+}
+
+.cx-facts dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.cx-can-use,
+.cx-wait {
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+/* The bot chosen, with Change; or every bot to choose from. */
+.cx-chosen {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-inset);
+}
+
+.cx-chosen-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: var(--weight-medium);
+}
+
+.cx-chosen .cx-avatar,
+.cx-choices .cx-avatar {
+  width: 28px;
+  height: 28px;
+}
+
+/* A long list scrolls by itself, so the card's buttons stay in reach. */
+.cx-choices {
+  max-height: min(420px, 45dvh);
+  overflow-y: auto;
+  border-radius: 12px;
+  background: var(--bg-inset);
+}
+
+.cx-choices .cx-choice {
+  min-height: 56px;
+  padding: 10px 14px;
+}
+
+.cx-choices .cx-choice[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.cx-choices .cx-choice[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
+.cx-radio {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 50%;
+}
+
+.cx-choice[aria-checked="true"] .cx-radio {
+  border: 5px solid var(--accent-line);
+}

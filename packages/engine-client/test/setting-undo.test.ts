@@ -10,7 +10,7 @@ import { createRequests, EngineRefusal, NOT_CONNECTED } from "../src/requests.ts
 
 const connection = { status: "connected", gatewayId: "engine-a", target: 1, connectedAt: 1 };
 
-type Undo = "undoBotSetting" | "undoLearnedSkill";
+type Undo = "undoBotSetting" | "undoLearnedSkill" | "undoMacLevel";
 function undo(call: () => Promise<unknown>, type: Undo = "undoBotSetting") {
   const stamp = gatewayStamp(connection as never);
   const command = { type, botId: "ada", changeId: "c1", stamp };
@@ -73,4 +73,17 @@ it("#4491: a skill's Undo that failed is thrown as one that may work next time, 
   expect(await failed(new Error(NOT_CONNECTED))).toEqual({ words: NOT_CONNECTED, kind });
   const refused = "That skill is too large to undo.";
   expect(await failed(new EngineRefusal(refused))).toEqual({ words: refused });
+});
+
+it("#4657: Undo of a bot's own change to View only names the bot and the change, and fails as the others do", async () => {
+  const sent: unknown[] = [];
+  const call = (...frame: unknown[]) => Promise.resolve(void sent.push(frame));
+  await undo(call, "undoMacLevel");
+  expect(sent).toEqual([["computer.level.undo", { botId: "ada", changeId: "c1" }]]);
+  expect(await failing(new EngineRefusal("failed"), "undoMacLevel")).toEqual({
+    words: SETTING_UNDO_UNFINISHED,
+    kind: "undo-unfinished",
+  });
+  const refused = "Your level was changed since.";
+  expect(await failing(new EngineRefusal(refused), "undoMacLevel")).toEqual({ words: refused });
 });

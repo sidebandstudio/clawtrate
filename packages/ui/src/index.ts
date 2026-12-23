@@ -15,5 +15,6 @@ export { leaveUndoKeyToMenu, runUndoOnOffer } from "./undo-shortcut.ts";
 export { followUnsent } from "./unsent-here.ts";
 export { Presence } from "./Avatar.tsx";
 export { BridgeProvider } from "./bridge.tsx";
+export { SendAskOffered } from "./connections/SendRow.tsx";
 export { rosterKey, rosterScope } from "./roster.ts";
 export { requestUsagePage } from "./usage/navigation.ts";

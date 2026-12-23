@@ -216,7 +216,9 @@ function BotFile({
     );
   const details = fileDetails(file);
   const kind = kindOf(file.name, file.mimeType);
-  const preview = artifactId !== null && !isTooLargeToSave(file.sizeBytes) && kind !== "other";
+  // The reader draws neither a file of no known kind nor an archive: it opens to their facts.
+  const preview =
+    artifactId !== null && !isTooLargeToSave(file.sizeBytes) && kind !== "other" && kind !== "zip";
   const text = (
     <>
       <span className="bot-file-icon" data-kind={kind} aria-hidden="true">

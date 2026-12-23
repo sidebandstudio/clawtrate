@@ -136,13 +136,13 @@
   - radiogroup "Subscriptions":
     - list:
       - listitem:
-        - radio "Your ChatGPT plan · Default, Through Codex on this Mac" [checked]: Your ChatGPT plan · Default Through Codex on this Mac.
+        - radio "Codex" [checked]
     - heading "Other" [level=4]
     - list:
       - listitem:
-        - radio "Your Claude plan, Through Claude Code, Not on this Mac" [disabled]: Your Claude plan Through Claude Code. Not on this Mac
+        - radio "Claude Code, Not on this Mac" [disabled]: Claude Code Not on this Mac
       - listitem:
-        - radio "Your ChatGPT plan · Work, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan · Work Through Codex on this Mac. Not signed in
+        - radio "Codex · Work, Not signed in" [disabled]: Codex · Work Not signed in
   - heading "Model" [level=4]
   - paragraph: Codex picks
   - heading "Ask before changes" [level=4]

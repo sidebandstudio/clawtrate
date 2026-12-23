@@ -57,6 +57,12 @@ export const SSH_PHRASES: readonly {
   { phrase: SSH_RESOLVE_FAILED, state: "unreachable" },
 ];
 
+/**
+ * `ssh` refused the host's key. Read only for a host that is among the person's known hosts: the
+ * key it gives now isn't the one kept, or can't be checked against it.
+ */
+const SSH_KEY_REFUSED = "Host key verification failed.";
+
 /** The line a person runs once in a terminal to add an unknown host: `ssh <name>`. */
 export function runOnceLine(name: string): string {
   return `ssh ${name}`;
@@ -134,11 +140,12 @@ export function keepsNoKey(settings: Resolved): boolean {
   );
 }
 
-/** ssh's own failure, told by the first of its listed phrases in `stderr`, else `ssh-failed`. */
+/** ssh's own failure at a known host, told by the first of its listed phrases in `stderr`, else `ssh-failed`. */
 export function sshFailure(stderr: string): ReachFailure {
   const lines = sshLines(stderr);
   const found = SSH_PHRASES.find(({ phrase }) => lines.includes(phrase));
-  return { state: found?.state ?? "ssh-failed" };
+  if (found) return { state: found.state };
+  return { state: "ssh-failed", ...(lines.includes(SSH_KEY_REFUSED) && { hostKey: true }) };
 }
 
 /**

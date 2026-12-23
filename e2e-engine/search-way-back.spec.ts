@@ -224,9 +224,7 @@ async function leaveWorking(page: Page, name: string) {
   await openBot(page, own.url, "Heron", name);
   await say(page, "Please check this task slowly");
   // Its first words are said, and nothing more comes until the check lets it go on.
-  await expect(
-    page.getByTestId("status-panel").locator(".run-note").filter({ hasText: SAID.readOwnFirst }),
-  ).toHaveCount(1);
+  await expect(transcript(page).getByText(SAID.readOwnFirst, { exact: true })).toHaveCount(1);
   await land(page, "kingfisher");
   await expect(pill(page)).toHaveText(`Back to ${name}`);
   await expect(task(page, name)).not.toHaveAttribute("data-unread", "true");

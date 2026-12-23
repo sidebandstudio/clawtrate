@@ -1,0 +1,8 @@
+- button "Attach files"
+- textbox "Message Otto"
+- button "Dictate"
+- button "Send" [disabled]
+- status:
+  - text: Dictation stopped. Your OpenAI account is out of credit or over its limit. Check it with OpenAI. Your recording is still here until you quit Clawtrate.
+  - button "Try again"
+  - button "Discard"

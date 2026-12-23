@@ -12,7 +12,7 @@ import {
   type ControlRequest,
 } from "./control-client.ts";
 import type { ServerOwner } from "./server.ts";
-import { administratorProofs, type ProofPlace } from "./administrator.ts";
+import { administratorTerminals, type MadeCode, type TerminalPlace } from "./administrator.ts";
 import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
 import { ENGINE_VERSION } from "./version.ts";
 
@@ -47,13 +47,16 @@ export const CONTROL_DRAIN_MS = 1000;
  */
 export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>> = {
   code: TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
+  "administrator-code": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 3,
   "tunnel-on": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
   "tunnel-off": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
   status: CONTROL_DEADLINE_MS * 2,
-  challenge: CONTROL_DEADLINE_MS * 2,
+  "administrator-challenge": CONTROL_DEADLINE_MS * 2,
+  "administrator-mark": CONTROL_DEADLINE_MS * 2,
   "sharing-off": CONTROL_DEADLINE_MS * 2,
   "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
+  "key-renew": CONTROL_DEADLINE_MS * 2,
 };
 
 /**
@@ -83,8 +86,11 @@ export interface OpenControl {
    */
   start?: string;
   running?: () => boolean;
-  /** Whether a turn is running or queued: `update` waits, for a while, until none is. */
-  turnsRunning?: () => boolean;
+  /**
+   * Whether a turn is running or queued: `update` waits, for a while, until none is. `waiting`, as
+   * it asks while it waits: an app may have told an update this engine runs to go now.
+   */
+  turnsRunning?: (waiting: boolean) => boolean;
   /** The engine's version; `ENGINE_VERSION`, but for an engine a test started as another. */
   version?: string;
 }
@@ -98,7 +104,7 @@ export async function answerControl(
   line: string,
   signal: AbortSignal,
   clock: ControlOptions["clock"],
-  proofs?: ReturnType<typeof administratorProofs>,
+  terminals?: ReturnType<typeof administratorTerminals>,
 ): Promise<ControlAnswer> {
   let request: unknown;
   try {
@@ -111,24 +117,28 @@ export async function answerControl(
   }
   const { request: kind, ...rest } = request as Record<string, unknown>;
   const keys = Object.keys(rest);
-  if ("status" in engine) {
-    return kind === "status" && keys.length === 0
-      ? engine.status()
-      : { ok: false, reason: "starting" };
-  }
+  const waiting = keys.length === 1 && rest.waiting === true;
+  const status = kind === "status" && (keys.length === 0 || waiting);
+  if ("status" in engine) return status ? engine.status() : { ok: false, reason: "starting" };
   const owner = engine.owner;
-  if (kind === "challenge" && keys.length === 0 && proofs !== undefined) {
-    return { ok: true, challenge: proofs.challenge() };
+  if (kind === "administrator-challenge" && keys.length === 0 && terminals !== undefined) {
+    return { ok: true, challenge: terminals.challenge() };
   }
-  const { admin, ...asked } = rest;
+  // `pair --mine`: once the engine is connected to the administrator's own socket, the rest is said
+  // there alone, and this answer says only that it is.
+  if (kind === "administrator-mark" && keys.join() === "challenge" && terminals !== undefined) {
+    const terminal = await terminals.reach(rest.challenge);
+    if (terminal === undefined) return { ok: false, reason: "not-administrator" };
+    owner.markFromTerminal(terminal);
+    return { ok: true };
+  }
+  const { challenge, ...asked } = rest;
   const lanAsked = asked.lan === true && asked.host === undefined;
-  if (kind === "code" && keys.every((key) => key === "host" || key === "lan" || key === "admin")) {
-    if (asked.lan !== undefined && !lanAsked) return { ok: false, reason: "malformed" };
-    // A code the administrator asked for, shown by `pair` run with `sudo`, never waits for a yes.
-    const byAdministrator = admin !== undefined;
-    if (byAdministrator && proofs?.proven(admin) !== true) {
-      return { ok: false, reason: "not-administrator" };
-    }
+  /** A code; one `byAdministrator` never waits for a yes. */
+  const makeCode = async (
+    signal: AbortSignal,
+    byAdministrator: boolean,
+  ): Promise<ControlAnswer> => {
     let payload = asked;
     if (asked.host === undefined && !lanAsked) {
       // The address the engine's own tunnel serves it at, which reaches it from anywhere; else the
@@ -142,7 +152,8 @@ export async function answerControl(
       if (found === "slow") return { ok: false, reason: "slow" };
       const lan = owner.lan();
       const onLan = lan?.listening === true && (lan.addresses?.length ?? 0) > 0;
-      if (found.host === undefined && !onLan) return { ok: false, reason: "no-address" };
+      if (found.host === undefined && !onLan)
+        return { ok: false, reason: owner.noKey() ?? "no-address" };
       // The choice is passed on as made: a local network gone meanwhile refuses the code.
       payload = found.host === undefined ? { lan: true } : { host: found.host };
     }
@@ -150,12 +161,37 @@ export async function answerControl(
     if (signal.aborted) return { ok: false, reason: "gone" };
     const answered = await owner.call("device.code.create", payload, signal, byAdministrator);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
-    const { code, codeId, expiresAt, host, pin } = answered.value as Record<string, unknown>;
+    const { code, codeId, expiresAt, host, pin, key } = answered.value as Record<string, unknown>;
     // The engine's own port and id with the code, so a caller knows which engine made it.
     const made = { code, codeId, expiresAt, host, port: engine.port, engineId: engine.engineId };
-    return { ok: true, ...made, ...(typeof pin === "string" && { pin }) };
+    return {
+      ok: true,
+      ...made,
+      ...(typeof pin === "string" && { pin }),
+      ...(typeof key === "string" && { key }),
+    };
+  };
+  const byAdministrator = kind === "administrator-code" && terminals !== undefined;
+  const codeKeys = byAdministrator ? ["host", "lan", "challenge"] : ["host", "lan"];
+  if ((kind === "code" || byAdministrator) && keys.every((key) => codeKeys.includes(key))) {
+    if (asked.lan !== undefined && !lanAsked) return { ok: false, reason: "malformed" };
+    if (!byAdministrator) return makeCode(signal, false);
+    // No code is made before the engine is connected to the administrator's own Terminal. All about
+    // it goes there: this answer says only that it did.
+    const terminal = await terminals.reach(challenge);
+    if (terminal === undefined) return { ok: false, reason: "not-administrator" };
+    try {
+      const made = await makeCode(AbortSignal.any([signal, terminal.gone]), true);
+      if (made.ok) {
+        const { ok: _, ...line } = made;
+        if (await terminal.give(line as unknown as MadeCode, asked)) return { ok: true };
+      } else if (!terminal.gone.aborted) return made;
+      return { ok: false, reason: "not-administrator" };
+    } finally {
+      terminal.close();
+    }
   }
-  if (kind === "status" && keys.length === 0) {
+  if (status) {
     const sharing = owner.sharing();
     const { port, engineId } = engine;
     // What the shell shows of the tunnel, without whether a look or a change is under way.
@@ -175,7 +211,7 @@ export async function answerControl(
         start: engine.start,
         running: engine.running?.() === true,
       }),
-      ...(engine.turnsRunning !== undefined && { turnsRunning: engine.turnsRunning() }),
+      ...(engine.turnsRunning !== undefined && { turnsRunning: engine.turnsRunning(waiting) }),
     };
   }
   if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {
@@ -187,6 +223,11 @@ export async function answerControl(
   const lanOn = kind === "lan-on" && keys.every((key) => key === "port");
   if (lanOn || (kind === "lan-off" && keys.length === 0)) {
     const answered = await owner.call(kind === "lan-on" ? "lan.on" : "lan.off", rest, signal);
+    if ("refused" in answered) return { ok: false, reason: answered.refused };
+    return { ok: true, ...(answered.value as Record<string, unknown>) };
+  }
+  if (kind === "key-renew" && keys.length === 0) {
+    const answered = await owner.call("key.renew", {}, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true, ...(answered.value as Record<string, unknown>) };
   }
@@ -239,8 +280,8 @@ export function finishConnection(
 export interface ControlOptions {
   clock: { after(ms: number, fn: () => void): () => void };
   platform: NodeJS.Platform;
-  /** Where the administrator's proof is read; root's /tmp, but for tests. */
-  proof?: ProofPlace;
+  /** Where the administrator's `pair` opens its socket; root's in /tmp, but for tests. */
+  terminal?: TerminalPlace;
 }
 
 /**
@@ -250,9 +291,9 @@ export interface ControlOptions {
 export async function startControlSocket(
   home: string,
   engine: ControlEngine,
-  { clock, platform, proof }: ControlOptions,
+  { clock, platform, terminal }: ControlOptions,
 ): Promise<ControlSocket> {
-  const proofs = administratorProofs(clock, proof);
+  const terminals = administratorTerminals(clock, terminal);
   const path = controlPath(home);
   checkControlPath(path, platform);
   const found = socketAt(path);
@@ -305,7 +346,13 @@ export async function startControlSocket(
     const take = (): void =>
       // A record that could not answer (it was closed) is answered as failed.
       answer(
-        answerControl(engine, Buffer.concat(chunks).toString("utf8"), gone.signal, clock, proofs),
+        answerControl(
+          engine,
+          Buffer.concat(chunks).toString("utf8"),
+          gone.signal,
+          clock,
+          terminals,
+        ),
       );
     socket.on("data", (chunk: Buffer) => {
       if (asked) return;

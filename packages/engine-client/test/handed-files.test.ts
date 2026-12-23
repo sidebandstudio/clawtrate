@@ -14,7 +14,12 @@ import {
   type ChatPicture,
   type FileTransferStart,
 } from "@clawtrate/core";
-import type { FilesRefused, HandedFile, Message } from "@clawtrate/engine/wire";
+import {
+  FILE_GONE,
+  type FilesRefused,
+  type HandedFile,
+  type Message,
+} from "@clawtrate/engine/wire";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineClient } from "../src/client.ts";
 import { HANDED_COMMANDS, handedForSave } from "../src/commands/handed.ts";
@@ -529,7 +534,7 @@ describe("#4325: the files of a message between bots", () => {
     expect(await card(later)).toEqual(asked);
   });
 
-  it("#4325: an app that doesn't say it lists files, as the iPhone app doesn't, is sent their names and sizes in words, and no yes when they don't fit", async () => {
+  it("#4325: an app that doesn't say it lists files is sent their names and sizes in words, and no yes when they don't fit", async () => {
     const approval = (peer: Peer, key: string) =>
       until(peer.client, (state) => state.transcripts[key]?.approvals[0]);
     const few = await asking("ask", { showsFiles: false });
@@ -736,6 +741,65 @@ describe("a handed file read for a save, a piece at a time", () => {
     const { save } = holding([piece(0, [1, 2, 3], false), piece(2, [3, 4, 5, 6], true)]);
     await expect(all(save.pieces())).rejects.toThrow("The file didn't load.");
   });
+
+  /** A client whose task holds one email card with a file of 6 bytes, the card as `card` says. */
+  function mailCard(card: { status: string; answer?: unknown; state: string }) {
+    const connection = { gatewayId: "engine-a", target: 1 };
+    const asked: unknown[] = [];
+    const file = { id: "m1", name: "Disk use.csv", type: "text/csv", size: 6 };
+    const request = {
+      id: "mail-1",
+      status: card.status,
+      answer: card.answer ?? null,
+      action: { kind: "access", mail: { state: card.state, files: [file] } },
+    };
+    const client = {
+      state: { connection },
+      record: () => ({ messages: [], requests: [request] }),
+      read: async (kind: string, payload: unknown) => {
+        asked.push({ kind, payload });
+        return piece(0, [1, 2, 3, 4, 5, 6], true);
+      },
+    } as unknown as EngineClient;
+    return { client, connection, asked };
+  }
+
+  it.each([
+    ["waiting for an answer", { status: "open", state: "waiting" }],
+    [
+      "answered Send, its email not yet on its way",
+      { status: "answered", answer: { optionId: "send" }, state: "waiting" },
+    ],
+    ["sent", { status: "answered", answer: { optionId: "send" }, state: "sent" }],
+    ["not confirmed", { status: "answered", answer: { optionId: "send" }, state: "unconfirmed" }],
+  ])(
+    "#4176: an email's file on a card %s is saved whole from the engine's copy",
+    async (_, card) => {
+      const { client, connection, asked } = mailCard(card);
+      const save = handedForSave(client, { ...connection }, "t1", "m1");
+      expect(save).toMatchObject({ name: "Disk use.csv", size: 6 });
+      expect(Buffer.concat(await all(save.pieces()))).toEqual(Buffer.from([1, 2, 3, 4, 5, 6]));
+      expect(asked).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["just declined", { status: "answered", answer: { optionId: "decline" }, state: "waiting" }],
+    ["declined", { status: "answered", answer: { optionId: "decline" }, state: "declined" }],
+    ["not sent", { status: "answered", answer: { optionId: "send" }, state: "not-sent" }],
+    [
+      "that can't be sent any more",
+      { status: "answered", answer: { optionId: "send" }, state: "voided" },
+    ],
+    ["closed with its run", { status: "closed", state: "waiting" }],
+  ])(
+    "#4176: an email's file on a card %s says the file is gone, and nothing is read",
+    (_, card) => {
+      const { client, connection, asked } = mailCard(card);
+      expect(() => handedForSave(client, { ...connection }, "t1", "m1")).toThrow(FILE_GONE);
+      expect(asked).toHaveLength(0);
+    },
+  );
 
   it("reads nothing more once another engine is connected", async () => {
     const { save, connection, asked } = holding([piece(0, [1, 2, 3], false), piece(3, [4], true)]);

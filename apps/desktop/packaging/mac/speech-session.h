@@ -14,6 +14,8 @@
 - (instancetype)initWithDescriptor:(int)descriptor;
 /** How many lines were queued so far. */
 @property(nonatomic, readonly) NSUInteger queued;
+/** How many lines wait for the reader. */
+@property(nonatomic, readonly) NSUInteger waiting;
 - (void)send:(NSDictionary *)line;
 /** Preserve every settled phrase and playback acknowledgement, or refuse a full queue. */
 - (BOOL)callEvent:(NSDictionary *)line;
@@ -28,6 +30,13 @@
 - (void)callWithClock:(NSTimeInterval (^)(void))clock
                settle:(void (^)(void))settle
             recognize:(void (^)(BOOL))recognize;
+/**
+ * The listening is a recording: it gives its sound, piece by piece, and recognizes nothing. After
+ * "stop", with the microphone off, `rest` gives what is left of it, or nil when it can't.
+ */
+- (void)recordSound:(NSData *(^)(void))rest;
+/** A recording's next piece. None is ever dropped: a reader too far behind ends it. */
+- (void)sound:(NSData *)piece;
 @property(nonatomic, readonly) SpeechWords *words;
 /** "stop" came, or the listening ended: nothing new starts. */
 @property(nonatomic, readonly) BOOL over;

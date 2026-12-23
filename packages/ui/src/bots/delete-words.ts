@@ -134,6 +134,16 @@ const ENGINE_FOLDER_LINE = "Its folder, with its job, instructions, memory, skil
 export const folderLabel = (on?: string) =>
   on === undefined ? FOLDER_OPTION : "Also remove this bot's folder";
 
+/**
+ * What deleting a team's lead means for the team. The chats are the bot's own tasks, so they leave
+ * the app with it whether its folder goes or stays; the lists below say what stays on disk.
+ */
+export function leadLine(name: string, { team, chats }: { team: string; chats: number }): string {
+  const stays = `${name} leads the team ${team}. The team stays and needs a new lead`;
+  if (chats === 0) return `${stays}.`;
+  return `${stays}, but its ${chats === 1 ? "chat goes" : `${chats} chats go`} with ${name}.`;
+}
+
 /** What the gateway removes and what it is asked to keep, for the box as it is. */
 export function deleteLines(
   name: string,

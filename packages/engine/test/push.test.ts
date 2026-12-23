@@ -39,7 +39,7 @@ import {
   type PushKey,
 } from "../src/devices/brief.ts";
 import type { StateView, StoredEvent } from "../src/types.ts";
-import { BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
+import { addPerson, BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
 import { openBrief } from "./open-brief.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -97,7 +97,7 @@ async function pairDevice(port: number, me: Peer, name = "Phone") {
   peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
   const welcome = await peer.next();
   expect(welcome).toMatchObject({ t: "welcome", pushKinds: true, routineRestore: true });
-  return { peer, id: (welcome as { device: { id: string } }).device.id };
+  return { peer, ...(welcome as { device: { id: string; token: string } }).device };
 }
 
 /** Closes the device's socket and waits until the engine no longer counts it connected. */
@@ -550,6 +550,13 @@ describe("briefOf", () => {
     expect(finished(" \n ")).toBeUndefined();
   });
 
+  it("#4731: a question's notification has a link's words and never its address", () => {
+    const address = `https://plants.example.com/${"seedlings".repeat(70)}`;
+    expect(asked(`Read [the guide](${address}). Move the pots?`)).toBe(
+      "Read the guide. Move the pots?",
+    );
+  });
+
   it("F-709: fits whole graphemes and adds an ellipsis only when cut", () => {
     expect(finished("\n".repeat(8185) + "First e\u0301 and more")).toBe("First…");
     expect(finished("[".repeat(30_000))).toBe("[".repeat(BRIEF_MAX_CHARS - 1) + "…");
@@ -775,6 +782,13 @@ const ANSWERABLE: ScriptStep[] = [
     ],
   } as ScriptStep,
   ...say("Went on"),
+];
+/** A request to use this Mac. */
+const CONSENT: ScriptStep[] = [
+  {
+    ...ANSWERABLE[0]!,
+    action: { kind: "access", computer: "consent" },
+  } as unknown as ScriptStep,
 ];
 /** The same approval for a connector tool, which can go out as the person. */
 const CONNECTOR: ScriptStep[] = [
@@ -1093,6 +1107,59 @@ describe("notifications to a closed device", () => {
       brief: expect.any(String),
     });
     expect(words.open(by.answers!.brief!)).toBe("Wants to run a command");
+  });
+
+  it("#3617: on a team, an approval goes only to those who may allow it, and a question to everyone who may answer it", async () => {
+    const sender = await standInSender();
+    const home = join(tempDir("engine-push-"), "home");
+    const first = await engineWith([], { pushUrl: sender.url, home });
+    const { botId } = await botAndTask(first.me);
+    const devices: Record<string, string> = {};
+    for (const address of ["marked", "nobody", "manager", "member", "removed"]) {
+      const device = await closedDevice(first.engine.port, first.me, address, {
+        key: phoneKey().key,
+      });
+      devices[address] = device.id;
+    }
+    // The Member's other device, which they write from.
+    const other = await pairDevice(first.engine.port, first.me);
+    await first.engine.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    db.prepare("UPDATE devices SET owner_device = 1 WHERE id = ?").run(devices.marked!);
+    for (const role of ["manager", "member", "removed"]) {
+      addPerson(db, role, role === "removed" ? "manager" : role);
+      db.prepare("UPDATE devices SET person_id = ? WHERE id = ?").run(role, devices[role]!);
+    }
+    db.prepare("UPDATE devices SET person_id = 'member' WHERE id = ?").run(other.id);
+    db.exec("UPDATE people SET removed_at = 5 WHERE id = 'removed'");
+    db.close();
+
+    const second = await engineWith([[ANSWERABLE], [CONSENT], [QUESTION], [QUESTION]], {
+      pushUrl: sender.url,
+      home,
+    });
+    let sent = 0;
+    const member = await connect(second.engine.port);
+    member.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: other.token });
+    await until(member, (frame) => frame.t === "welcome");
+    /** Who is told of the next request, in `by`'s turn, once as many were as should be. */
+    const told = async (count: number, by = second.me) => {
+      const taskId = await newTask(second.me, botId);
+      await command(by, "message.send", { taskId, text: "Hi" });
+      await eventOf(second.me, taskId, "request.changed");
+      await sender.received((sent += count));
+      await settle();
+      return parsed(sender)
+        .filter((body) => body.taskId === taskId)
+        .map((body) => body.address)
+        .sort();
+    };
+    expect(await told(3)).toEqual(["manager", "marked", "nobody"]);
+    // The use of this Mac isn't a Manager's to allow.
+    expect(await told(2)).toEqual(["marked", "nobody"]);
+    // Nor is a question a Member's to answer, but for one in a turn their own message started.
+    expect(await told(3)).toEqual(["manager", "marked", "nobody"]);
+    expect(await told(4, member)).toEqual(["manager", "marked", "member", "nobody"]);
   });
 
   it("sends nothing while the device has a socket open, nor with no sender set", async () => {

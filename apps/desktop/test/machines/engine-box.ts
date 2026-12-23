@@ -137,6 +137,33 @@ export function tellsOfWait<Given extends unknown[]>(open: (...given: Given) => 
   };
 }
 
+/**
+ * `open`, whose sockets, once an app on one waits for a yes, close only after `first`: what `first`
+ * does there crosses the app's own close. `stuck`: that close isn't answered, so the socket stays
+ * closing, and still reads, until it is let go of again.
+ */
+export function closesAfter<Given extends unknown[]>(
+  open: (...given: Given) => EngineSocket,
+  first: () => Promise<void>,
+  stuck = false,
+) {
+  return (...given: Given) => {
+    const socket = open(...given);
+    const close = socket.close.bind(socket);
+    let waits = false;
+    (socket as unknown as WebSocket).on("message", (data) => {
+      waits ||= (JSON.parse(String(data)) as { t?: string }).t === "join.waiting";
+    });
+    socket.close = () => {
+      if (!waits) return close();
+      waits = false;
+      if (stuck) Object.defineProperty(socket, "readyState", { get: () => WebSocket.CLOSING });
+      void first().finally(() => stuck || close());
+    };
+    return socket;
+  };
+}
+
 /** A device connected to `owner`'s engine at `port` that runs on another computer: it may say yes. */
 export async function answering(owner: EngineClient, port: number) {
   const { code } = (await owner.call("device.code.create", { host: null })) as { code: string };
@@ -165,7 +192,14 @@ export async function answering(owner: EngineClient, port: number) {
 export async function engineBox(
   options: Pick<
     Parameters<typeof startEngine>[0],
-    "computer" | "update" | "waitForYes" | "control"
+    | "computer"
+    | "update"
+    | "waitForYes"
+    | "control"
+    | "administratorCommand"
+    | "markTerminal"
+    | "markAdministrator"
+    | "markProgram"
   > = {},
 ) {
   // Short, for the control socket's path when there is one.
@@ -264,8 +298,8 @@ export type Say = {
   stopped?: boolean;
   /** The removal script's lines. */
   remove?: Record<string, string>;
-  /** The box is off the network: every `ssh` fails as one that can't connect. */
-  down?: boolean;
+  /** The box is off the network: every `ssh` fails as one that can't connect, or in these words. */
+  down?: boolean | string;
   /**
    * `pair --tailscale --json`'s answer; by default a code for `PHONE_HOST`. `wait` holds it until an
    * abort; `real` is a code the box's engine made, with its `codeId`, which a phone can redeem, and
@@ -339,7 +373,13 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
       calls.push(step);
       if (options.onCheck) onChecks.push(options.onCheck);
       if (say.down)
-        return answer({ code: 255, stderr: "ssh: connect to host box.example port 22: refused\n" });
+        return answer({
+          code: 255,
+          stderr:
+            typeof say.down === "string"
+              ? say.down
+              : "ssh: connect to host box.example port 22: refused\n",
+        });
       if (say.check && step === (say.check.at ?? "status")) {
         const { link, answered } = say.check;
         const signal = options.signal!;

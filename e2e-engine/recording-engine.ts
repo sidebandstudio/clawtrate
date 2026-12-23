@@ -23,6 +23,7 @@ import {
   type ScriptStep,
 } from "../packages/agents/src/index.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import { briefWords } from "./brief-words.ts";
 
 export type RecordingEngine = {
   url: string;
@@ -34,6 +35,8 @@ export type RecordingEngine = {
   resumed: (string | undefined)[];
   /** Each turn's text, as the agent was given it. */
   turns: string[];
+  /** What the engine gave each turn beside its text; undefined for nothing. */
+  contexts: (string | undefined)[];
   /** How many times the engine asked the agent to stop a turn. */
   interrupts(): number;
   /** How many turns wait now. */
@@ -51,15 +54,16 @@ export async function startRecordingEngine(
     unheld?: readonly string[];
     resumes?: true;
     /**
-     * The script a turn plays, chosen by the check from its message and what its session was opened
-     * with; undefined for the host's.
+     * The script a turn plays, chosen by the check from its message, what its session was opened
+     * with and, for another bot's message, that bot's own words; undefined for the host's.
      */
-    answer?: (text: string, opened: string) => readonly ScriptStep[] | undefined;
+    answer?: (text: string, opened: string, words: string) => readonly ScriptStep[] | undefined;
   } = {},
 ): Promise<RecordingEngine> {
   const instructions: string[] = [];
   const resumed: (string | undefined)[] = [];
   const turns: string[] = [];
+  const contexts: (string | undefined)[] = [];
   let interrupts = 0;
   let release = () => {};
   let held = new Promise<void>((resolve) => (release = resolve));
@@ -99,7 +103,8 @@ export async function startRecordingEngine(
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn.text);
-          const answered = more.answer?.(turn.text, input.instructions);
+          contexts.push(turn.context);
+          const answered = more.answer?.(turn.text, input.instructions, briefWords(turn));
           script.push([...reports, ...(answered ?? scriptFor(turn.text))]);
           return session.startTurn(turn);
         },
@@ -149,6 +154,7 @@ export async function startRecordingEngine(
       instructions,
       resumed,
       turns,
+      contexts,
       interrupts: () => interrupts,
       waiting: () => waiting,
       release() {

@@ -5,21 +5,28 @@ import {
   initialAccountsState,
   initialState,
   type AccountsState,
+  type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
   type GatewayAccount,
   type HostInfo,
+  type NotificationsSnapshot,
   type ProviderLimits,
+  QUIET_HOURS_DEFAULT,
 } from "@clawtrate/core";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { settingEntries } from "../src/search/SearchPalette.tsx";
+import type * as Notify from "../src/notify.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { settingEntries, settingRow } from "../src/search/SearchPalette.tsx";
 import { findIn } from "../src/search/match.ts";
-import { Settings, type SettingsSection } from "../src/Settings.tsx";
+import { offersLanguage } from "../src/speech-languages.ts";
+import { settingsGroupsOn } from "../src/settings-meta.ts";
+import { focusAtRow, Settings, type SettingsSection } from "../src/Settings.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
 vi.mock("react", async (importOriginal) => {
@@ -33,6 +40,13 @@ vi.mock("react", async (importOriginal) => {
     ) => react.useSyncExternalStore(subscribe, get, server ?? get),
   };
 });
+
+// Drawn once: a host's notifications are the snapshot it holds, read at once.
+vi.mock("../src/notify.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof Notify>()),
+  useNotificationsSnapshot: (host: { held?: NotificationsSnapshot } | undefined) =>
+    host?.held ?? null,
+}));
 
 const CODEX: GatewayAccount = {
   id: "codex:codex",
@@ -79,8 +93,10 @@ function draw(
   list = [CODEX],
   host = info,
   limits?: ProviderLimits,
+  device: Partial<ClawtrateBridge> = {},
+  keeps: { botTeams?: boolean } = {},
 ): string {
-  const connection = connectionOf(engine);
+  const connection = { ...connectionOf(engine), ...keeps };
   const accounts: AccountsState = { ...ready, accounts: list };
   const state: ClawtrateState = {
     ...initialState,
@@ -94,6 +110,7 @@ function draw(
     subscribe: () => () => {},
     send: () => new Promise(() => {}),
     invoke: () => new Promise(() => {}),
+    ...device,
   } as unknown as ClawtrateBridge;
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
@@ -118,37 +135,54 @@ function draw(
   ).replaceAll("&#x27;", "'");
 }
 
+/** A Mac's notifications, `enabled` or off, and its Dictate switch. */
+const macWith = (enabled = true): Partial<ClawtrateBridge> =>
+  ({
+    notifications: {
+      subscribe: () => () => {},
+      get: () => new Promise(() => {}),
+      held: {
+        enabled,
+        off: [],
+        system: "on",
+        platform: "darwin",
+        quiet: QUIET_HOURS_DEFAULT,
+        tasks: [],
+      } satisfies NotificationsSnapshot,
+    },
+    speech: { choice: { on: () => false, set: () => {}, subscribe: () => () => {} } },
+  }) as unknown as Partial<ClawtrateBridge>;
+
 /** The settings list's sections, by name. */
 const nav = (html: string) =>
   [...html.matchAll(/class="b-nav-item"[^>]*>.*?<span>([^<]+)</g)].map(([, name]) => name);
 
 /** Each card's label on the section shown. */
 const groups = (html: string) =>
-  [...html.matchAll(/<h4 class="b-group[^"]*"[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
+  [...html.matchAll(/<h4[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
 
 // Settings keeps the control that opened it: none here.
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
 
 describe("Settings on the engine", () => {
-  it("#3706: lists Your plan first and Subscriptions after it, names the Gateway section Machines, and opens Machines for it; a gateway's list keeps its own names", () => {
+  it("#4654: lists Preferences, Bots, Access and System in order, names the Gateway section Computers, and opens Computers for it; a gateway's list keeps its own names", () => {
     const gateway = [
+      "General",
+      "Appearance",
       "Accounts",
       "Usage",
       "Gateway",
-      "General",
-      "Appearance",
       "Updates",
       "Advanced",
     ];
     expect(nav(draw("general", false))).toEqual(gateway);
     expect(nav(draw("general", true))).toEqual([
-      "Your plan",
-      "Subscriptions",
-      "Allowed without asking",
-      "Computers",
-      "Your iPhone",
       "General",
       "Appearance",
+      "Providers",
+      "Usage",
+      "Allowed without asking",
+      "Computers",
       "Updates",
       "Advanced",
     ]);
@@ -195,39 +229,39 @@ describe("Settings on the engine", () => {
   it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {
     const html = draw("gateway", true);
     expect(html).toContain('This Mac<span class="mh-tag">Your bots</span>');
-    expect(html).toContain("<small>Your bots live here</small>");
+    // Its bots aren't named: no list of them has been read here.
+    expect(html).toContain('<span class="sp-line">This device</span>');
     expect(html).toMatch(/data-testid="gateway-state">.*Running<\/span>/);
-    expect(html).toContain("Add a computer");
+    // Add a computer goes to the title row's end once the page is drawn in a window.
+    expect(html).toContain('<span class="sp-title-action"></span>');
     expect(html).toContain("Connect a phone to this Mac");
     for (const gone of [">Switch<", ">Disconnect<", "Use another gateway", "pairing", "OpenClaw"])
       expect(html).not.toContain(gone);
     expect(html).not.toContain("T3 Code");
-    expect(groups(html)).toEqual([]);
+    expect(groups(html)).toEqual(["Where your bots live"]);
   });
 
   it("Updates: the app's own updates alone, no OpenClaw", () => {
     expect(draw("updates", true)).not.toContain("OpenClaw");
-    expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device"]);
+    expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device", "Your computers"]);
   });
 
-  it("Usage: the limits, and apart from them what used the plans, with no tokens or budgets", () => {
+  it("#4655: Usage: the plans' limits, and no figure of what bots used until it is read; no budgets", () => {
     const gateway = draw("usage", false);
     for (const part of ["Provider limits", "By bot", "Budgets"]) expect(gateway).toContain(part);
     expect(gateway).toContain('id="limits-note"');
 
     const html = draw("usage", true, [CODEX], info, LIMITS);
-    expect(groups(html)).toEqual(["Limits"]);
-    // Apart from them, what used the plans: closed until a press, so Settings asks for none of it itself.
-    expect(html).toMatch(
-      /<h4 class="b-group c-group"[^>]*><button[^>]*class="c-runs-toggle"[^>]*aria-expanded="false"[^>]*>[\s\S]*?What used your plans<\/button><\/h4>/,
-    );
-    expect(html).not.toMatch(/data-testid="(run|use)-row"/);
+    // What the bots used is being read: its shape, with no figure. The limits stand beside it.
+    expect(html).toContain('data-testid="usage-reading"');
+    expect(html).not.toContain('data-testid="usage-report"');
+    expect(html).toContain(">Plan limits</h4>");
+    expect(html).not.toContain("What used your plans");
     expect(html).not.toContain("Budget");
     expect(html).not.toContain("gateway");
-    expect(html).not.toContain("Tokens");
   });
 
-  it("#3706: opens on Your plan, a card a plan with its share, reset and bar, and plain words where the engine has no limits", () => {
+  it("#3706: opens on Usage, each plan with what is left, its reset and bar, and plain words where the engine has no limits", () => {
     const claude: GatewayAccount = {
       ...CODEX,
       id: "claude:claude",
@@ -258,15 +292,16 @@ describe("Settings on the engine", () => {
         },
       ],
     });
-    expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Your plan');
-    const cards = [
-      ...html.matchAll(/<div class="c-limit"[\s\S]*?(?=<div class="c-limit"|<\/div><p)/g),
-    ].map(([card]) => card.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
-    expect(cards[0]).toMatch(
-      /^\|Your ChatGPT plan\|42%\| used\|Resets (today|tomorrow) at \d+:\d\d\s[AP]M · weekly limit 18% used\|/,
+    expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Usage');
+    const plans = html
+      .split(/(?=<div class="u-plan" )/)
+      .slice(1)
+      .map((plan) => plan.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
+    expect(plans[0]).toMatch(/^\|Codex\|58%\|in 2h [01]m\|82%\|in 5d 0h\|/);
+    expect(html).toContain(
+      'aria-valuenow="58" aria-label="Codex, 5 hours: 58% left, resets in 2h ',
     );
-    expect(cards[1]).toBe("|Your Claude plan|Claude hasn't shared this plan's limits yet.|");
-    expect(html).toContain("Routines run on these plans too, and use the same limits.");
+    expect(plans[1]).toMatch(/^\|Claude Code\|Claude Code hasn't given its limits yet\.\|/);
   });
 
   it("Providers: an agent that couldn't be checked says so, with Check again and nothing else to do", () => {
@@ -307,13 +342,13 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain('data-testid="existing-sign-in"');
     expect(html).not.toContain('data-page="models"');
     expect(html).not.toContain("gateway");
-    // Providers: no line about adding, no default model, no New bots card, no group label.
+    // Providers: no line about adding, no default model, no New bots card.
     expect(html).not.toContain("isn't available yet");
     expect(html).not.toContain("Default model");
-    expect(groups(html)).toEqual([]);
-    // Its agent's only subscription goes by its plan's name alone; the program is in its line.
-    expect(html).toContain('<span class="b-choice-name">Your ChatGPT plan</span>');
-    expect(html).toContain('aria-label="Your ChatGPT plan, Codex · No bots yet, Signed in. Open."');
+    expect(groups(html)).toEqual(["Subscriptions"]);
+    // Its agent's only subscription goes by its program's name alone.
+    expect(html).toContain('<span class="b-choice-name">Codex</span>');
+    expect(html).toContain('aria-label="Codex, No bots yet, Signed in. Open."');
 
     // With no subscriptions: no empty card.
     const none = draw("accounts", true, []);
@@ -321,14 +356,60 @@ describe("Settings on the engine", () => {
     expect(none).not.toContain("No accounts yet");
   });
 
-  it("F-561: a Beta numbered with three numbers says Beta in the list's foot before any update reading", () => {
-    const foot = (html: string) => /data-testid="settings-version">([^<]+)</.exec(html)?.[1];
+  it("F-561: a Beta numbered with three numbers says Beta beside Updates before any update reading", () => {
+    const foot = (html: string) => /data-testid="settings-version"[^>]*>([^<]+)</.exec(html)?.[1];
     const beta = { ...info, version: "0.2.2", runningTrack: "nightly" } as const;
-    expect(foot(draw("general", true, [CODEX], beta))).toBe("Clawtrate Beta · 0.2.2");
-    expect(foot(draw("general", true, [CODEX], { ...beta, runningTrack: "stable" }))).toBe(
-      "Clawtrate 0.2.2",
+    expect(foot(draw("general", true, [CODEX], beta))).toBe("Beta · 0.2.2");
+    expect(foot(draw("general", true, [CODEX], { ...beta, runningTrack: "stable" }))).toBe("0.2.2");
+    expect(foot(draw("general", true))).toBe("1.0.0");
+    // Inside Updates' own entry in the list.
+    expect(draw("general", true)).toMatch(
+      /<span>Updates<\/span><span class="b-nav-version" data-testid="settings-version" aria-hidden="true">/,
     );
-    expect(foot(draw("general", true))).toBe("Clawtrate 1.0.0");
+  });
+
+  it("#4654: Updates is named Updates and described by its version, and its page says the version before any update reading", () => {
+    const html = draw("updates", true);
+    expect(html).toMatch(
+      /aria-describedby="settings-version-said"[^>]*>.*?<span>Updates<\/span><span class="b-nav-version"[^>]*aria-hidden="true">1\.0\.0<\/span><span id="settings-version-said" hidden="">Version 1\.0\.0<\/span>/,
+    );
+    expect(html).toContain('data-testid="update-version">Version 1.0.0</span>');
+  });
+
+  it("#4654: each group of the list is a group named by its heading, in the order shown", () => {
+    const html = draw("general", true);
+    const named = [
+      ...html.matchAll(/role="group" aria-labelledby="([^"]+)"><h3 id="([^"]+)">([^<]+)</g),
+    ];
+    expect(named.map(([, labelled, id, name]) => [labelled === id, name])).toEqual([
+      [true, "Preferences"],
+      [true, "Bots"],
+      [true, "Access"],
+      [true, "System"],
+    ]);
+    // A gateway has nothing in Access: no empty group.
+    expect(draw("general", false)).not.toContain(">Access</h3>");
+  });
+});
+
+describe("#4322: Bot teams in Settings", () => {
+  const names = (engine: boolean, teams: boolean) =>
+    settingsGroupsOn(engine, { ...ALL_SHOWN, teams }).map(([group, entries]) => [
+      group,
+      entries.map(([id]) => id),
+    ]);
+
+  it("#4322: the page is listed in Bots between Usage and Skills, only on an engine that keeps teams", () => {
+    expect(names(true, true)).toContainEqual(["Bots", ["accounts", "usage", "teams", "skills"]]);
+    expect(names(true, false)).toContainEqual(["Bots", ["accounts", "usage", "skills"]]);
+    expect(names(false, true)).toContainEqual(["Bots", ["accounts", "usage"]]);
+  });
+
+  it("#4322: search offers Bot teams by its name, only where Settings lists it", () => {
+    const found = (teams: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, teams }).filter(([, name]) => findIn(name, "bot team"));
+    expect(found(true).map(([section]) => section)).toEqual(["teams"]);
+    expect(found(false)).toEqual([]);
   });
 });
 
@@ -365,11 +446,18 @@ describe("#3737: Settings in plain words", () => {
     }
   });
 
-  it("#3737: Computers, with Your iPhone after it, and no Machines anywhere in Settings", () => {
-    expect(nav(draw("general", true)).slice(3, 5)).toEqual(["Computers", "Your iPhone"]);
-    expect(draw("general", true)).toContain('data-testid="settings-your-phone"');
+  it("#4654: Your iPhone is a row on Computers after them, not in the list, and no Machines anywhere in Settings", () => {
+    expect(nav(draw("general", true))).not.toContain("Your iPhone");
+    const computers = draw("gateway", true);
+    const body = computers.slice(computers.indexOf('class="b-section-body"'));
+    expect(body.indexOf("This Mac")).toBeGreaterThan(-1);
+    expect(body.indexOf('data-testid="settings-your-phone"')).toBeGreaterThan(
+      body.indexOf("This Mac"),
+    );
+    expect(body.match(/data-testid="settings-your-phone"/g)).toHaveLength(1);
+    expect(computers).toMatch(/data-testid="settings-your-phone"[^>]*>.*?Your iPhone/);
     // A gateway has no computers, so no row to its phone. Ids keep their names; the words don't.
-    expect(nav(draw("general", false))).not.toContain("Your iPhone");
+    expect(draw("gateway", false)).not.toContain("Your iPhone");
     for (const section of ["general", "gateway", "usage"] as const)
       expect(draw(section, true).replace(/<[^>]*>/g, " ")).not.toMatch(/machine/i);
   });
@@ -392,17 +480,372 @@ describe("#3737: Settings in plain words", () => {
   it.each([
     ["thinking", "advanced"],
     ["commands", "advanced"],
-    ["quiet hours", "general"],
-    ["notifications", "general"],
+    ["quiet hours", "notifications"],
+    ["notifications", "notifications"],
     ["long replies", "general"],
     ["iphone", "gateway"],
-  ])("#3897: searching %s on the engine finds %s", (query, section) => {
-    const found = settingEntries(true).filter(
+    ["computer use", "computer-use"],
+    ["mac access", "computer-use"],
+    ["screen recording", "computer-use"],
+  ])("#4654: searching %s on the engine finds %s", (query, section) => {
+    const found = settingEntries(true, ALL_SHOWN).filter(
       ([, name, line, also = []]) =>
         findIn(name, query) ||
         (line !== null && findIn(line, query)) ||
         also.some((word) => findIn(word, query)),
     );
     expect(found.map(([each]) => each)).toEqual([section]);
+  });
+});
+
+/** Every page that has something in it on some devices or engines, here with something in it. */
+const ALL_SHOWN = {
+  access: true,
+  computerUse: true,
+  teams: true,
+  skills: true,
+  notifications: true,
+  voice: true,
+  languages: true,
+};
+
+it.each(["about you", "memory about you", "remember"])(
+  "#4658: searching %s finds General, only where it has its About you row",
+  (query) => {
+    const found = (aboutYou: boolean) =>
+      settingEntries(true, ALL_SHOWN, aboutYou)
+        .filter(
+          ([, name, line, also = []]) =>
+            findIn(name, query) ||
+            (line !== null && findIn(line, query)) ||
+            also.some((word) => findIn(word, query)),
+        )
+        .map(([section]) => section);
+    expect(found(true)).toEqual(["general"]);
+    expect(found(false)).toEqual([]);
+  },
+);
+
+describe("#4654: what has moved is found by its old words", () => {
+  const found = (engine: boolean, query: string) =>
+    settingEntries(engine, ALL_SHOWN)
+      .filter(
+        ([, name, line, also = []]) =>
+          findIn(name, query) ||
+          (line !== null && findIn(line, query)) ||
+          also.some((word) => findIn(word, query)),
+      )
+      .map(([section]) => [section, settingRow(engine, section, query) ?? null]);
+
+  it.each([
+    ["quiet hours", "notifications", "quiet-hours-switch"],
+    ["dictate", "voice", "dictate-switch"],
+    ["microphone", "voice", "dictate-switch"],
+    ["language", "voice", "voice-language"],
+    ["subscriptions", "accounts", null],
+    ["your plan", "usage", null],
+    ["app access", "access", null],
+    ["your phone", "gateway", "settings-your-phone"],
+  ])("#4654: searching %s on the engine opens %s at its row", (query, section, row) => {
+    expect(found(true, query)).toEqual([[section, row]]);
+  });
+
+  it.each([
+    ["notifications", "Notifications", 'data-testid="quiet-hours-switch"'],
+    ["voice", "Voice", 'data-testid="dictate-switch"'],
+    ["gateway", "Computers", 'data-testid="settings-your-phone"'],
+  ] as const)("#4654: search's row on %s is drawn on the page it opens", (section, title, row) => {
+    const html = draw(section, true, [CODEX], info, undefined, macWith());
+    expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
+    expect(html).toContain(row);
+  });
+
+  it("#4654: every heading and row a page draws on the engine is found by its own name, at that page", () => {
+    // A row's title, past the tags it starts with.
+    const titles = (html: string) =>
+      [...html.matchAll(/id="[^"]*-title">(?:<[a-z][^>]*>)*([^<]+)/g)].map(([, title]) => title!);
+    const plain = (text = "") =>
+      text.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").trim();
+    // What the page lists, not the page's own: the subscription and the computer drawn here.
+    const listed = new Set(["Codex", "This Mac"]);
+    const missing: string[] = [];
+    const walked: string[] = [];
+    for (const [section, title] of settingEntries(true, ALL_SHOWN)) {
+      const html = draw(section, true, [CODEX], info, LIMITS, macWith());
+      // The page from its title on, where it is the one drawn: not every page has its state here.
+      const at = html.indexOf(`<h3 id="b-section-title" tabindex="-1">${title}`);
+      if (at === -1) continue;
+      walked.push(section);
+      const page = html.slice(at);
+      for (const name of new Set([...groups(page), ...titles(page)].map(plain)))
+        if (!listed.has(name) && !found(true, name).some(([at]) => at === section))
+          missing.push(`${section}: ${name}`);
+    }
+    expect(missing).toEqual([]);
+    // Every page but Skills and Bot teams, which the engine drawn here keeps none of.
+    expect(walked).toEqual(
+      settingEntries(true, ALL_SHOWN)
+        .map(([section]) => section)
+        .filter((section) => section !== "skills" && section !== "teams"),
+    );
+  });
+
+  it("#4654: limit finds Plan limits under Usage, and sound finds Notifications", () => {
+    expect(found(true, "limit")).toContainEqual(["usage", null]);
+    expect(found(true, "sound")).toEqual([["notifications", null]]);
+  });
+
+  it("#4658: spoken replies, their speed and their sample are found at their rows, only where Voice has them", () => {
+    const at = (query: string, replies: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, replies })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, query)))
+        .map(([section]) => [section, settingRow(true, section, query)]);
+    for (const [query, row] of [
+      ["spoken replies", "voice-choice"],
+      ["sample", "voice-sample"],
+      ["speed", "voice-speed"],
+    ] as const) {
+      expect(at(query, true)).toEqual([["voice", row]]);
+      expect(at(query, false)).toEqual([]);
+    }
+    expect(found(true, "voice")).toEqual([["voice", null]]);
+  });
+
+  it("#4658: a speech key and its services find Voice only where it offers them", () => {
+    const at = (query: string, services: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, services })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, query)))
+        .map(([section]) => [section, settingRow(true, section, query) ?? null]);
+    for (const [query, row] of [
+      ["transcribe", "voice-transcribe"],
+      ["Transcribe with", "voice-transcribe"],
+      ["Privacy and billing", null],
+      ["Use your own API", "voice-own-api"],
+      ["API key", "voice-own-api"],
+      ["ElevenLabs", "voice-own-api"],
+    ] as const) {
+      expect(at(query, true), query).toEqual([["voice", row]]);
+      expect(at(query, false), query).toEqual([]);
+    }
+  });
+
+  it("#4658: with Dictation Off, Dictate's words lead to what turns it on again, whose switch isn't there", () => {
+    for (const query of ["dictate", "dictation", "microphone"]) {
+      expect(settingRow(true, "voice", query, true), query).toBe("voice-transcribe");
+      expect(settingRow(true, "voice", query, false), query).toBe("dictate-switch");
+    }
+    expect(settingRow(true, "voice", "language", true)).toBe("voice-language");
+    expect(settingRow(true, "notifications", "quiet hours", true)).toBe("quiet-hours-switch");
+  });
+
+  it("#4658: language finds Voice only where there is another one to pick", () => {
+    const at = (languages: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, languages })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, "language")))
+        .map(([section]) => section);
+    expect([at(true), at(false)]).toEqual([["voice"], []]);
+    for (const [read, offers] of [
+      [null, false],
+      [{ chosen: null, own: "en-US", here: ["en-US"] }, false],
+      [{ chosen: null, own: null, here: [] }, false],
+      [{ chosen: null, own: null, here: null }, false],
+      [{ chosen: null, own: "en-US", here: ["de-DE", "en-US"] }, true],
+      [{ chosen: null, own: null, here: ["en-US"] }, true],
+      [{ chosen: "nl-NL", own: "en-US", here: ["en-US"] }, true],
+      [{ chosen: "nl-NL", own: null, here: null }, true],
+    ] as const)
+      expect(offersLanguage(read), JSON.stringify(read)).toBe(offers);
+  });
+
+  it("#4654: Notifications and Voice are listed only where this device has them", () => {
+    expect(nav(draw("general", true))).not.toContain("Notifications");
+    expect(nav(draw("general", true))).not.toContain("Voice");
+    expect(nav(draw("general", true, [CODEX], info, undefined, macWith()))).toEqual([
+      "General",
+      "Appearance",
+      "Notifications",
+      "Voice",
+      "Providers",
+      "Usage",
+      "Allowed without asking",
+      "Computers",
+      "Updates",
+      "Advanced",
+    ]);
+  });
+
+  it("#4654: Computer use is listed between Connections and Allowed without asking, only where the bots may use their Mac", () => {
+    const bot = { id: "pip", name: "Pip", canUseMac: true } as Bot;
+    const account = { id: "g", email: "pip@example.com" };
+    const at = (engine: boolean, bots: Bot[]) =>
+      nav(
+        draw("general", engine, [CODEX], info, undefined, {
+          getState: () =>
+            ({
+              ...initialState,
+              connection: connectionOf(engine),
+              connections: { accounts: [account] },
+              accounts: ready,
+              bots,
+            }) as unknown as ClawtrateState,
+        }),
+      );
+    const listed = at(true, [bot]);
+    expect(listed.slice(listed.indexOf("Usage") + 1, listed.indexOf("Computers"))).toEqual([
+      "Connections",
+      "Computer use",
+      "Allowed without asking",
+    ]);
+    expect(at(true, [{ id: "pip", name: "Pip" } as Bot])).not.toContain("Computer use");
+    expect(at(false, [bot])).not.toContain("Computer use");
+  });
+
+  it("#4654: every page in the list has an icon of its own, Computer use and Computers too", () => {
+    const html = draw("general", true, [CODEX], info, undefined, {
+      ...macWith(),
+      getState: () =>
+        ({
+          ...initialState,
+          connection: connectionOf(true),
+          connections: { accounts: [{ id: "g", email: "pip@example.com" }] },
+          accounts: ready,
+          bots: [{ id: "pip", name: "Pip", canUseMac: true }],
+        }) as unknown as ClawtrateState,
+    });
+    const icons = [...html.matchAll(/class="b-nav-item"[^>]*><svg[^>]*>(.*?)<\/svg>/g)];
+    expect(icons).toHaveLength(12);
+    expect(new Set(icons.map(([, drawn]) => drawn)).size).toBe(12);
+  });
+
+  it("#4657: with no bot yet, Computer use is listed in the Mac app on an engine that offers its Mac, and its page opens there", () => {
+    const at = (connection: Partial<ConnectionState>, device: Partial<ClawtrateBridge>) =>
+      draw("computer-use", true, [CODEX], info, undefined, {
+        ...device,
+        getState: () => ({
+          ...initialState,
+          accounts: ready,
+          bots: [],
+          connection: {
+            ...connectionOf(true),
+            scopes: ["read", "operate", "manage", "owner"],
+            macComputer: true,
+            ...connection,
+          },
+        }),
+      });
+    const macApp = { macPermissions: { read: async () => ({}), open: () => {} } };
+    const html = at({}, macApp);
+    expect(nav(html)).toContain("Computer use");
+    expect(html).toContain('data-testid="computer-use"');
+    // Not on Linux, in a browser, on another computer, nor where the engine offers no Mac.
+    const added = { name: "studio", host: "studio", current: true, here: "this Mac" };
+    for (const other of [
+      at({ macComputer: false }, {}),
+      at({}, {}),
+      at({ otherComputer: added } as Partial<ConnectionState>, macApp),
+      at({ macComputer: false }, macApp),
+    ])
+      expect(nav(other)).not.toContain("Computer use");
+  });
+
+  it("#4654: searching quiet hours with notifications off leaves focus on the page's title, the switch in view", () => {
+    // Notifications off: the quiet hours' switch is there, switched off.
+    const html = draw("notifications", true, [CODEX], info, undefined, macWith(false));
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="quiet-hours-switch"/);
+    // A disabled control doesn't take focus: the page's title does, without scrolling the switch away.
+    const focused: string[] = [];
+    const disabled = {
+      scrollIntoView: () => focused.push("switch in view"),
+      focus: () => {},
+    } as unknown as HTMLElement;
+    const title = {
+      focus: (options?: FocusOptions) =>
+        focused.push(options?.preventScroll ? "title, not scrolled" : "title"),
+    } as unknown as HTMLElement;
+    focusAtRow(disabled, title);
+    expect(focused).toEqual(["switch in view", "title, not scrolled"]);
+  });
+
+  it("#4654: a row that takes focus keeps it", () => {
+    const focused: string[] = [];
+    const row = {
+      scrollIntoView: () => focused.push("row in view"),
+      focus: () => {
+        focused.push("row");
+        (document as { activeElement: unknown }).activeElement = row;
+      },
+    } as unknown as HTMLElement;
+    const title = { focus: () => focused.push("title") } as unknown as HTMLElement;
+    focusAtRow(row, title);
+    expect(focused).toEqual(["row in view", "row"]);
+    (document as { activeElement: unknown }).activeElement = null;
+  });
+});
+
+describe("#4654: every way into Settings still lands on its page", () => {
+  // Each place that opens Settings at a page: chat, search, menus and notices.
+  const PAGES: Array<[SettingsSection, string]> = [
+    ["accounts", "Providers"],
+    ["usage", "Usage"],
+    ["access", "Connections"],
+    ["teams", "Bot teams"],
+    ["gateway", "Computers"],
+    ["general", "General"],
+    ["appearance", "Appearance"],
+    ["computer-use", "Computer use"],
+    ["allowed", "Allowed without asking"],
+    ["updates", "Updates"],
+    ["advanced", "Advanced"],
+    ["voice", "Voice"],
+  ];
+
+  it.each(PAGES)("#4654: opening Settings at %s shows %s", (section, title) => {
+    // Voice is a page only on a host that has it, as is what leads there; Bot teams only on an
+    // engine that keeps them; Connections only where there is something to connect, here Slack.
+    const slack = {
+      ...macWith(),
+      getState: () => ({
+        ...initialState,
+        connection: { ...connectionOf(true), botTeams: true },
+        accounts: { ...ready, accounts: [CODEX] },
+        serviceLinks: {
+          reviewed: 0,
+          offered: ["slack" as const],
+          reachable: true,
+          links: [],
+          cannotLink: [],
+          linking: null,
+        },
+      }),
+    };
+    const html = draw(section, true, [CODEX], info, undefined, slack, { botTeams: true });
+    expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
+  });
+
+  it("#4654: every page the app opens Settings at is one of them", () => {
+    const opened = new Set<string>();
+    const walk = (dir: URL) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const at = new URL(entry.name + (entry.isDirectory() ? "/" : ""), dir);
+        if (entry.isDirectory()) walk(at);
+        else if (/\.tsx?$/.test(entry.name))
+          for (const [, section] of readFileSync(at, "utf8").matchAll(
+            /(?:onOpenSettings|openSettings)\??\.?\("([a-z]+)"/g,
+          ))
+            opened.add(section!);
+      }
+    };
+    walk(new URL("../src/", import.meta.url));
+    walk(new URL("../../../apps/desktop/src/", import.meta.url));
+    expect([...opened].sort()).toEqual([
+      "access",
+      "accounts",
+      "appearance",
+      "gateway",
+      "teams",
+      "updates",
+      "voice",
+    ]);
+    for (const section of opened) expect(PAGES.map(([id]) => id)).toContain(section);
   });
 });

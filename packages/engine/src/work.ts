@@ -25,6 +25,7 @@ import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
 import {
+  CantAskEveryTimeError,
   checkRules,
   engineToolPrompt,
   OWN_SETTINGS_FOLDERS,
@@ -47,6 +48,7 @@ import type {
 } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { isDeviceName as isWindowsDevice, walk } from "./bots/files.ts";
+import { CANT_ASK_REFUSED } from "./devices/roles.ts";
 import { prepareHome } from "./home.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
 import {
@@ -827,6 +829,8 @@ export interface WorkSessionAsked {
   instructions: string;
   /** The bot's own setting; none runs as the agent's program does by default. */
   permissionMode?: PermissionMode;
+  /** Every change is asked about, whatever this computer's program is set to. */
+  asksEveryTime?: boolean;
   /**
    * The subscription the turn was sent for. This computer runs only its own sign-in of each agent,
    * named by the agent's kind; any other is refused here, never swapped for one.
@@ -953,6 +957,8 @@ export function startWork(options: WorkOptions): Work {
         served: Served;
         /** The home said in its welcome that it takes a move of this computer's bots. */
         moves: boolean;
+        /** The home said there too that a bot moved to it keeps its weekly limit. */
+        movesWeekLimit: boolean;
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -1041,6 +1047,10 @@ export function startWork(options: WorkOptions): Work {
       if (body.fast !== undefined) {
         if (typeof body.fast !== "boolean") throw new Said(REFUSED);
         asked.fast = body.fast;
+      }
+      if (body.asksEveryTime !== undefined) {
+        if (typeof body.asksEveryTime !== "boolean") throw new Said(REFUSED);
+        asked.asksEveryTime = body.asksEveryTime;
       }
       if (body.permissionMode !== undefined) {
         if (!isMode(body.permissionMode)) throw new Said(REFUSED);
@@ -1427,12 +1437,19 @@ export function startWork(options: WorkOptions): Work {
           leaving: false,
           served: serving,
           moves: frame.moves === true,
+          movesWeekLimit: frame.movesWeekLimit === true,
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
-        const offered = [...agents]
-          .filter(([kind]) => isOffered(kind))
-          .map(([kind, adapter]) => [kind, adapter.capabilities()]);
-        out({ kind: "agents", agents: Object.fromEntries(offered) });
+        // Read each time it is said: what a program can be held to goes by its last look.
+        const offered = () =>
+          Object.fromEntries(
+            [...agents]
+              .filter(([kind]) => isOffered(kind))
+              .map(([kind, adapter]) => [kind, adapter.capabilities()]),
+          );
+        // This computer tells its program to ask when the home's `open` says so (`asksEveryTime`).
+        const asksWhenTold = true;
+        out({ kind: "agents", agents: offered(), asksWhenTold });
         // Then what each one's own sign-in here is, once looked at, and again whenever the home
         // asks: it moves a bot here only onto one signed in (#2534). One look at a time.
         let looking = false;
@@ -1442,7 +1459,7 @@ export function startWork(options: WorkOptions): Work {
           void signInsHere(agents, env, home, signal).then((signIns) => {
             looking = false;
             if (link?.socket === socket && Object.keys(signIns).length > 0)
-              out({ kind: "agents", agents: Object.fromEntries(offered), signIns });
+              out({ kind: "agents", agents: offered(), asksWhenTold, signIns });
           });
         };
         look();
@@ -1519,6 +1536,7 @@ export function startWork(options: WorkOptions): Work {
         joinKey(joined),
         botIds,
         linked.version,
+        linked.movesWeekLimit,
       );
     },
     async open(asked, own = {}, link) {
@@ -1577,6 +1595,7 @@ export function startWork(options: WorkOptions): Work {
           instructions: asked.instructions,
           env: { ...env },
           ...(permissionMode && { permissionMode }),
+          ...(asked.asksEveryTime === true && { asksEveryTime: true }),
           ...(resumes && { resumeSessionId }),
           ...(model !== undefined && { model }),
           ...(effort !== undefined && { effort }),
@@ -1604,7 +1623,11 @@ export function startWork(options: WorkOptions): Work {
           });
           pending.then(
             (value) => (cancel(), resolve(value)),
-            (error: unknown) => (cancel(), reject(error)),
+            (error: unknown) => {
+              cancel();
+              const cant = error instanceof CantAskEveryTimeError;
+              reject(cant ? new Said(CANT_ASK_REFUSED) : error);
+            },
           );
         });
         const why = refused();

@@ -73,7 +73,11 @@ const TRY_AGAIN = { label: "Try again", send: "update", filled: true } as const;
  * A check the engine gave no answer: it has no such call (switched off, or from before it), this
  * device may not use it, or the connection went. Then nothing is offered but the command.
  */
-const NO_ANSWER: readonly EngineUpdateFailure[] = ["not-available", "not-allowed", "not-connected"];
+export const NO_ANSWER: readonly EngineUpdateFailure[] = [
+  "not-available",
+  "not-allowed",
+  "not-connected",
+];
 
 /**
  * Whether the card asks the engine first: it is behind and nothing is known of its update. Update
@@ -138,8 +142,14 @@ export function engineCard(
       case "updating":
         return {
           title: `Updating the engine on ${on}…`,
-          line: "Downloading and checking the new version.",
-          actions: [],
+          line: update.waitsForBots
+            ? "Waiting for the bots to finish before restarting. Updating now stops them."
+            : "Downloading and checking the new version.",
+          // Not while the connection is lost: Update now couldn't reach the engine.
+          actions:
+            update.waitsForBots && state.connection.status === "connected"
+              ? [{ label: "Update now", send: "now" }]
+              : [],
           busy: true,
         };
       case "restarting":

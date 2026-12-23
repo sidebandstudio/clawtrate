@@ -36,6 +36,17 @@
   color: var(--text-faint);
 }
 
+/* A code to type: large, in two halves. */
+.other-sheet p.own-mark-code {
+  margin: 14px 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-title);
+  line-height: 1.2;
+  text-align: center;
+  color: var(--text);
+  user-select: text;
+}
+
 /* Copy code first, Make a new code at the other end; Remove first, Done at the other end. */
 .phone-sheet .b-actions.phone-sheet-foot {
   justify-content: space-between;
@@ -55,6 +66,11 @@
 /* The phone joined: the mark, then what it can do, arriving in place. */
 .phone-sheet-joined {
   animation: phone-joined-in 180ms ease-out;
+}
+
+/* With nothing under it, Done keeps the room the code's sheet has above its buttons. */
+.phone-sheet-joined > p.phone-sheet-scan:last-child {
+  margin-bottom: 14px;
 }
 
 .phone-sheet-mark {

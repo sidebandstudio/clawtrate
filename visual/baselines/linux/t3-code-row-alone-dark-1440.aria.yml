@@ -1,0 +1,7 @@
+- region "Connections":
+  - heading "Connections" [level=3]
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - text: T3 Code Lets every bot read your T3 Code threads, write in them and start new ones.
+    - switch "T3 Code" [checked]
+  - status

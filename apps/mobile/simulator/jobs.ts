@@ -2,7 +2,8 @@
 // that no earlier job names. The Duo and pull request jobs have explicit lists.
 //
 //   node apps/mobile/simulator/jobs.ts engine-<job>     one nightly job
-//   node apps/mobile/simulator/jobs.ts duo              the Duo checks
+//   node apps/mobile/simulator/jobs.ts duo-<job>        one job of the Duo checks
+//   node apps/mobile/simulator/jobs.ts duo              all of them, for a run here
 //   node apps/mobile/simulator/jobs.ts pr               the pull request checks
 //   node apps/mobile/simulator/jobs.ts check <start>    one or more title prefixes joined with ' + '
 
@@ -46,7 +47,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-618:", // 3
   ],
   [
-    "on the engine: F-003 F-009:", // 24, connecting, can't reach and Machines
+    "on the engine: F-003 F-009:", // 21, connecting, can't reach and Machines
     "on the engine: on iPhone, long names:", // 23
     "on the engine: F-043: on iPhone", // 15
     "on the engine: sends a file:", // 14
@@ -54,6 +55,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-427:", // 3
   ],
   [
+    "on the engine: #4771:", // 29, F-003 F-009's check at the largest text size
     "on the engine: F-673:", // 10
     "on the engine: on iPhone at the largest text size", // 9
     "on the engine: New bot's set-up ask:", // 8
@@ -144,31 +146,44 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-068 F-073 F-097 F-106:", // not timed
     "on the engine: #3736:", // not timed
     "on the engine: #4531:", // not timed
+    "on the engine: #4647:", // not timed
   ],
 ];
 
-export const DUO_CHECKS = [
-  "#3369: on the engine: open Duo",
-  "on the engine: F-622:",
-  "on the engine: F-622 F-665:",
-  "on the engine: F-622 F-668:",
-  "on the engine: F-622 F-693:",
-  "on the engine: F-666:",
-  "on the engine: F-667:",
-  "on the engine: F-675:",
-  "on the engine: F-678:",
-  "on the engine: F-684:",
-  "on the engine: F-685:",
-  "on the engine: F-686:",
-  "on the engine: F-687:",
-  "on the engine: F-695 F-696:",
-  "on the engine: #3602:",
-  "#3823:",
-  "#3824: on the engine:",
-] as const;
+// The Duo's checks by job. The numbers are the most minutes of three hosted runs. A check that only
+// unfolds is skipped there, and takes no time.
+export const DUO_JOBS: readonly (readonly string[])[] = [
+  [
+    "on the engine: F-678:", // 30
+    "on the engine: F-675:", // 12
+    "on the engine: F-622 F-665:", // 11
+    "on the engine: F-685:", // 11
+    "on the engine: F-684:", // 10
+    "on the engine: F-622 F-693:", // 9
+    "on the engine: F-622:", // 8
+    "on the engine: #3602:", // 5
+    "#3369: on the engine: open Duo", // only unfolded
+    "on the engine: F-666:", // only unfolded
+    "on the engine: F-667:", // only unfolded
+    "on the engine: F-695 F-696:", // only unfolded
+    "#4632:", // only unfolded
+  ],
+  [
+    "#3824: on the engine:", // more than 71, its own limit is 90
+    "#3823:", // 4
+    "on the engine: F-686:", // 3
+    "on the engine: F-622 F-668:", // 2
+    "on the engine: F-687:", // 2
+  ],
+];
 
-export function duoPattern(): string {
-  return `^${escape(SUITE)} > (?:${DUO_CHECKS.map(escape).join("|")})`;
+export const DUO_CHECKS: readonly string[] = DUO_JOBS.flat();
+
+/** The checks of the Duo job `job`, or all the Duo's. */
+export function duoPattern(job?: number, jobs = DUO_JOBS): string {
+  if (job !== undefined && jobs[job - 1] === undefined)
+    throw new Error("Invalid Duo job " + job + " of " + jobs.length);
+  return `^${escape(SUITE)} > ${any(job === undefined ? jobs.flat() : jobs[job - 1]!)}`;
 }
 
 // Each pull request exercises setup, available controls, a reply and Stop.
@@ -240,9 +255,10 @@ function selectedTitles(): string[] {
 if (import.meta.main) {
   const [first, start] = process.argv.slice(2);
   if (first === "duo") console.log(duoPattern());
+  else if (first?.startsWith("duo-")) console.log(duoPattern(Number(first.slice(4))));
   else if (first === "pr") console.log(prPattern());
   else if (first?.startsWith("engine-")) console.log(enginePattern(Number(first.slice(7))));
-  else if (first !== "check") throw new Error("Expected pr, duo, check or engine-<job>");
+  else if (first !== "check") throw new Error("Expected pr, duo, duo-<job>, check or engine-<job>");
   else
     try {
       console.log(checkPattern(start ?? "", selectedTitles()));

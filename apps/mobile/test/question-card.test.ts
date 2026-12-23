@@ -472,6 +472,33 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(line().props.numberOfLines).toBe(1);
   });
 
+  it.each(["tapped", "typed"] as const)(
+    "#3220: a %s answer says Sending… until the task's record ends the card, so the card never shows ready again as it leaves",
+    async (how) => {
+      const asking = await askedOnEngine();
+      const drawn = await asking.draw();
+      const came: unknown[] = [];
+      asking.chat.held.hold((frame) => {
+        came.push(frame.t);
+        return frame.t === "task.events";
+      });
+      if (how === "tapped") await press(option(drawn, "A"));
+      else {
+        await act(async () => one(drawn, "composer-field").props.onChangeText("Coast weekend"));
+        await press(one(drawn, "send"));
+      }
+      // The engine took the answer and its list caught up; the task's record hasn't come yet.
+      await settle(
+        () => came.includes("result") && came.lastIndexOf("shell") > came.indexOf("result"),
+      );
+      await sleep(20);
+      expect(textOf(one(drawn, "question-sending"))).toBe("Sending…");
+      expect(option(drawn, "A").props.accessibilityState).toMatchObject({ disabled: true });
+      await act(() => asking.chat.held.release());
+      await settle(() => all(drawn, "question-card").length === 0);
+    },
+  );
+
   it("#3273: an expanded question stays open when its answer row remounts", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();

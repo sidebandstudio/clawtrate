@@ -42,6 +42,7 @@ import {
 import {
   agents,
   answering,
+  closesAfter,
   boxTransport,
   doorCode,
   engineBox,
@@ -109,6 +110,7 @@ async function app(
   joinWaitMs?: number,
   /** Where it runs; by default this computer has no engine's folder of its own. */
   runsHere: RunsHere = runsBeside({ home: join(tempDir("beside-"), "none") }),
+  giveUpMs?: number,
 ) {
   const computers = await withOtherComputer({
     local,
@@ -129,6 +131,7 @@ async function app(
     ...(open ? { open } : {}),
     ...(restartRetryMs === undefined ? {} : { restartRetryMs }),
     ...(joinWaitMs === undefined ? {} : { joinWaitMs }),
+    ...(giveUpMs === undefined ? {} : { giveUpMs }),
   });
   onTestFinished(() => runtime.close());
   return runtime;
@@ -290,17 +293,24 @@ const REMOVED = { state: "removed", lingering: null, lingerOffCommand: null };
 /** The join's own wait, which only these tests end. */
 const JOIN_WAIT = 20_001;
 /** An engine whose devices with a code from its control socket wait for a yes, after its first. */
-const WAITING = { waitForYes: "always", control: { platform: process.platform } } as const;
+const WAITING = {
+  waitForYes: "always",
+  administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+  control: { platform: process.platform },
+} as const;
 const count = (calls: string[], call: string) => calls.filter((each) => each === call).length;
 
 describe("a machine whose engine has this app wait for a yes", () => {
   /** An Add that waits there, past the join's own wait, with a device there that may answer. */
-  async function waiting() {
-    const wait = heldWaits(JOIN_WAIT);
-    const { told, open } = tellsOfWait(throughSocket);
+  async function waiting({ leaving, by }: { leaving?: () => Promise<void>; by?: string } = {}) {
+    // What is let go of there would wait the second: it isn't needed.
+    const wait = heldWaits(JOIN_WAIT, 2_000);
+    const { told, open } = tellsOfWait(
+      leaving ? closesAfter(throughSocket, leaving) : throughSocket,
+    );
     const made = await added({ pair: "door" }, undefined, WAITING, open, JOIN_WAIT);
     const tablet = await answering(made.box.owner, made.box.engine.port);
-    made.runtime.add("box");
+    made.runtime.add("box", by);
     await told;
     wait.pass(JOIN_WAIT);
     return { ...made, tablet };
@@ -309,6 +319,13 @@ describe("a machine whose engine has this app wait for a yes", () => {
   it("#4124: an Add goes on past the join's own wait, no other starts meanwhile, and a yes there finishes it", async () => {
     const { fake, runtime, tablet } = await waiting();
     expect(runOf(runtime.client.state)).toMatchObject({ step: "connect", status: "running" });
+    expect(runtime.client.state.connection.machine?.setup).toEqual({
+      join: {
+        expiresAt: expect.any(Number),
+        command: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+        way: "here",
+      },
+    });
     expect(runtime.add("attic")).toEqual({ state: "busy" });
     expect(await runtime.connect(engineLink("127.0.0.1:1", PHONE_CODE))).toMatchObject({
       kind: "failed",
@@ -324,18 +341,57 @@ describe("a machine whose engine has this app wait for a yes", () => {
   });
 
   it.each(["a no", "a forward that drops"] as const)(
-    "#4124: %s while an Add waits stops it as a refused code does, and its forward closes",
+    "#4124: %s while an Add waits stops it and says so, and its forward closes",
     async (end) => {
       const { box, fake, runtime, tablet } = await waiting();
       if (end === "a no") await tablet.says(false);
       else await fake.drop();
       const run = await ended(runtime);
       expect(run.status).toBe("stopped");
-      expect(run.results.connect).toEqual({ state: "connect-failed", at: "pair" });
+      expect(run.results.connect).toEqual({
+        state: end === "a no" ? "join-declined" : "join-closed",
+      });
+      expect(runtime.client.state.connection.machine?.setup).toBeUndefined();
       await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
       await until(box.owner.store, (state) => state.joining === undefined);
       expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
       expect(fake.codes).toHaveLength(1);
+    },
+  );
+
+  it("#4124: Cancel while an Add waits ends the wait there at once, and the next add starts", async () => {
+    const { box, fake, runtime } = await waiting();
+    await answerOtherComputerCommand({ type: "otherComputerCancel" }, runtime, () => true);
+    const run = await ended(runtime);
+    expect(run.results.connect).toEqual({ state: "join-cancelled" });
+    await until(box.owner.store, (state) => state.joining === undefined);
+    await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
+    expect(runtime.add("box")).toEqual({ state: "started" });
+    await until(box.owner.store, (state) => state.joining?.requests.length === 1);
+  });
+
+  it("#4124: an Add's wait ends as Cancel ends it once the page that pressed Add is gone", async () => {
+    const { box, runtime } = await waiting({ by: "window-one" });
+    runtime.setup.leave();
+    const run = await ended(runtime);
+    expect(run.results.connect).toEqual({ state: "join-cancelled" });
+    await until(box.owner.store, (state) => state.joining === undefined);
+  });
+
+  it.each(["Cancel", "a quit"])(
+    "#4124: a yes that crosses %s of an Add's wait leaves no device there",
+    async (by) => {
+      let says = async () => {};
+      const crossed = vi.fn(() => says());
+      const { box, fake, runtime, tablet } = await waiting({ leaving: crossed });
+      says = () => tablet.says(true);
+      if (by === "Cancel") runtime.setup.cancel();
+      // What a quit waits for.
+      await runtime.close();
+      // The yes was given before that wait was over, not after.
+      expect(crossed.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
+      expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+      expect(count(fake.calls, "close")).toBe(1);
     },
   );
 
@@ -641,6 +697,30 @@ describe("a machine reached over SSH", () => {
       return each.every((row) => row?.status === "done") && each;
     });
     expect(done.map((row) => row?.unread)).toEqual([false, true]);
+  });
+
+  it("#4730: tells the machine's engine it reads the mark on a bot's notes, as it pairs and once it is kept", async () => {
+    /** What each socket to the machine said, in the order dialled: how it was let in, and of the mark. */
+    const said: { pairs?: boolean; progress?: unknown }[] = [];
+    const { fake, runtime } = await inUse({}, 20, undefined, (socketPath, url) => {
+      const socket = throughSocket(socketPath, url);
+      const send = socket.send.bind(socket);
+      const mine: (typeof said)[number] = {};
+      said.push(mine);
+      socket.send = (data) => {
+        const frame = JSON.parse(String(data));
+        if (frame.t === "hello") mine.pairs = frame.pair !== undefined;
+        if (frame.kind === "connection.understands" && "progress" in frame.payload)
+          mine.progress = frame.payload.progress;
+        send(data);
+      };
+      return socket;
+    });
+    expect(said).toEqual([{ pairs: true, progress: true }]);
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    await onMachine(runtime);
+    expect(said.at(-1)).toEqual({ pairs: false, progress: true });
   });
 
   it("reconnects at once on Try now, not waiting for its next try", async () => {
@@ -1581,6 +1661,19 @@ describe("a machine reached over SSH", () => {
       expect(await ask(runtime)).toEqual({ kind: "refused", ...refused });
     });
 
+    it("#4551: names the engine's key in its link, and says when that key is missing", async () => {
+      const { fake, runtime } = await inUse();
+      const key = "madeupKEY".padEnd(42, "q") + "A";
+      fake.say.phone = {
+        stdout: `${JSON.stringify({ code: PHONE_CODE, host: PHONE_HOST, expiresAt: "2026-12-10T12:05:00.000Z", key })}\n`,
+      };
+      expect(await ask(runtime)).toMatchObject({
+        link: engineLink(PHONE_HOST, PHONE_CODE, undefined, key),
+      });
+      fake.say.phone = { code: 1, stdout: '{"refused":"key-gone"}\n' };
+      expect(await ask(runtime)).toEqual({ kind: "no-key", why: "gone" });
+    });
+
     it("keeps the engine running first on Try again, which makes its Tailscale entry, then asks again", async () => {
       const { fake, runtime } = await inUse();
       fake.say.phone = { code: 1, stdout: '{"refused":"tunnel"}\n' };
@@ -1908,9 +2001,13 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
    * back once `back` resolves, with the forward up all along. Each dial of the machine is counted,
    * and when it went (`at`); one made while `away.held` goes nowhere, as one to an engine that
    * isn't back yet. `retryFirstMs` is the first of the usual waits, `restartRetryMs` the wait
-   * between dials while it restarts.
+   * between dials while it restarts, `giveUpMs` when the app stops trying over SSH.
    */
-  async function updating({ retryFirstMs = 20, restartRetryMs = 20 } = {}) {
+  async function updating({
+    retryFirstMs = 20,
+    restartRetryMs = 20,
+    giveUpMs,
+  }: { retryFirstMs?: number; restartRetryMs?: number; giveUpMs?: number } = {}) {
     const local = await thisMac();
     const back = Promise.withResolvers<void>();
     const box = await engineBox({
@@ -1929,7 +2026,17 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
       away.at.push(performance.now());
       return throughSocket(away.held ? nowhere : socketPath, url);
     };
-    const runtime = await app(local, fake.transport, store, retryFirstMs, dial, restartRetryMs);
+    const runtime = await app(
+      local,
+      fake.transport,
+      store,
+      retryFirstMs,
+      dial,
+      restartRetryMs,
+      undefined,
+      undefined,
+      giveUpMs,
+    );
     runtime.add("box");
     expect((await ended(runtime)).status).toBe("done");
     await onMachine(runtime);
@@ -2083,6 +2190,34 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
     // In at a later dial, through the same forward: no new SSH connection, nothing pressed.
     await onMachine(runtime);
     await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    expect(forwardsOf(fake)).toBe(1);
+  });
+
+  it("#3873: dials again through the forward it holds after a Retry that Tailscale's check held unanswered, and is back with no press", async () => {
+    // The check outlasts the app's own tries, as its ten minutes do.
+    const { box, fake, runtime, away } = await updating({ giveUpMs: 0 });
+    const back = Promise.withResolvers<void>();
+    const restarted = box.restart(back.promise);
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    const answered = Promise.withResolvers<"approved" | "expired">();
+    fake.say.check = {
+      link: "https://login.tailscale.com/a/0example1",
+      answered: answered.promise,
+    };
+    const id = runtime.client.state.botHomeId!;
+    await runtime.retryBotHome(id);
+    await until(
+      runtime.client.store,
+      (state) => state.connection.machine?.check?.state === "waiting",
+    );
+    // The dial that was due meanwhile met the try under way, and nobody answers the check.
+    await pause(200);
+    answered.resolve("expired");
+    await until(runtime.client.store, () => runtime.tries(id)?.goOn === false);
+    await dials(away, 1);
+    back.resolve();
+    await restarted;
+    await onMachine(runtime);
     expect(forwardsOf(fake)).toBe(1);
   });
 

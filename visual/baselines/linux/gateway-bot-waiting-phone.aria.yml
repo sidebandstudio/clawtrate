@@ -10,6 +10,10 @@
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "main's chats"
+          - button "main, waiting for you, unread, primary bot": main
+          - button "More for main"
+        - listitem:
           - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
           - button "More for Otto"
@@ -40,10 +44,6 @@
           - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
           - button "More for Pip"
-        - listitem:
-          - button "main's chats"
-          - button "main, waiting for you, unread, primary bot": main
-          - button "More for main"
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands

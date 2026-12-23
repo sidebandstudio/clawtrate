@@ -17,23 +17,23 @@ export const FIXTURE_BETA_NOTES: Array<{ version: string; items: string[] }> = [
   {
     version: "0.2.0-beta.20261116.1",
     items: [
-      "Settings shows what an update adds (#457)",
-      "The download page lists what each beta added (#456)",
-      "Conversations hide a bot's thinking unless you turn it on (#447)",
+      "Settings shows what an update adds",
+      "The download page lists what each beta added",
+      "Conversations hide a bot's thinking unless you turn it on",
     ],
   },
   {
     version: "0.1.1-beta.20261115.4",
     items: [
-      "iPhone Settings can show chats from Discord, Telegram and others (#441)",
-      "Holding a message on a touch screen opens its actions (#380)",
+      "iPhone Settings can show chats from Discord, Telegram and others",
+      "Holding a message on a touch screen opens its actions",
     ],
   },
   {
     version: "0.1.0-beta.20261115.1",
     items: [
-      "Pictures a bot makes appear in the conversation (#364)",
-      "Provider limits show the share used and reset in larger type (#373)",
+      "Pictures a bot makes appear in the conversation",
+      "Provider limits show the share used and reset in larger type",
     ],
   },
 ];
@@ -43,9 +43,9 @@ export const FIXTURE_BETA_NOTES: Array<{ version: string; items: string[] }> = [
  * the offered build, one skipped, and the running build.
  */
 export const FIXTURE_SHORT_NOTES: Array<{ version: string; items: string[] }> = [
-  { version: "0.2.4", items: ["Settings shows the build's date and commit (#438)"] },
-  { version: "0.2.3", items: ["The download page lists what each beta added (#456)"] },
-  { version: "0.2.2", items: ["Pictures a bot makes appear in the conversation (#364)"] },
+  { version: "0.2.4", items: ["Settings shows the build's date and commit"] },
+  { version: "0.2.3", items: ["The download page lists what each beta added"] },
+  { version: "0.2.2", items: ["Pictures a bot makes appear in the conversation"] },
 ];
 
 /** A build's date and commit, for `build=1` (F-561); an invented commit. */
@@ -130,7 +130,9 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
         : after === "unconfirmed"
           ? "0.3.0"
           : runningVersion;
-  const supportsRestart = kind === "ready" || kind === "offered" || kind === "inspecting";
+  // `signed=1`: a build that can install updates itself, in any state.
+  const supportsRestart =
+    kind === "ready" || kind === "offered" || kind === "inspecting" || params.get("signed") === "1";
   function installFor(state: DesktopUpdateState): DesktopUpdateSnapshot["install"] {
     if (kind === "inspection-failed" && state.kind === "verified")
       return {

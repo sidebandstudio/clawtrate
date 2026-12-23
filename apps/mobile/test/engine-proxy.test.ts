@@ -35,6 +35,71 @@ it("reads each text message the app sends through it, short, long or in pieces",
   expect(proxy.sent).toEqual(whole);
 });
 
+it("#4790: holds the app's next message of a kind, and what the engine sends, until let go", async () => {
+  const engine = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  closing.push(() => new Promise((resolve) => engine.close(resolve)));
+  await once(engine, "listening");
+  const heard: string[] = [];
+  const sockets: WebSocket[] = [];
+  /** Resolves once the engine answered a message sent past the proxy: what passed before is there. */
+  const past = async () => {
+    const direct = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await once(direct, "open");
+    const answer = once(direct, "message");
+    direct.send("past");
+    await answer;
+    direct.terminate();
+  };
+  engine.on("connection", (socket) => {
+    sockets.push(socket);
+    socket.on("message", (data) => {
+      if (String(data) !== "past") heard.push(String(data));
+      socket.send(`got ${String(data)}`);
+    });
+  });
+  const { port } = engine.address() as AddressInfo;
+  const proxy = new EngineProxy(`ws://127.0.0.1:${port}/ws`, "record");
+  closing.push(() => proxy.cut());
+  const app = new WebSocket(await proxy.start());
+  closing.push(() => app.terminate());
+  const told: string[] = [];
+  app.on("message", (data) => told.push(String(data)));
+  await once(app, "open");
+  const [ping, short, long] = [
+    JSON.stringify({ kind: "ping" }),
+    JSON.stringify({ kind: "message.send", text: "short" }),
+    // Longer than a socket reads at once: its start may go, and never its end.
+    JSON.stringify({ kind: "message.send", text: "x".repeat(300_000) }),
+  ];
+  const all: string[] = [];
+  const said: string[] = [];
+  for (const message of [short, long]) {
+    // Asked for, the hold waits for its message: the connection is live until then.
+    proxy.holdFrom("message.send");
+    app.send(ping);
+    all.push(ping);
+    said.push(`got ${ping}`);
+    await expect.poll(() => told).toEqual(said);
+    expect(proxy.holding).toBe(false);
+
+    app.send(message);
+    app.send(ping);
+    await expect.poll(() => proxy.sent).toEqual([...all, message, ping]);
+    expect(proxy.holding).toBe(true);
+    await new Promise((resolve) => sockets[0]!.send("news", resolve));
+    await past();
+    expect(heard).toEqual(all);
+    expect(told).toEqual(said);
+
+    proxy.release();
+    all.push(message, ping);
+    said.push("news", `got ${message}`, `got ${ping}`);
+    await expect.poll(() => told).toEqual(said);
+    expect(heard).toEqual(all);
+    expect(proxy.holding).toBe(false);
+  }
+});
+
 it("#3707: pairing keeps the address on the code across a reconnect and saves no messages", async () => {
   const engine = new WebSocketServer({ port: 0, host: "127.0.0.1" });
   closing.push(() => new Promise((resolve) => engine.close(resolve)));

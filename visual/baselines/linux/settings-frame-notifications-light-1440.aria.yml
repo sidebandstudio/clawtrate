@@ -1,0 +1,61 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+      - button "Notifications"
+      - button "Voice"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Computer use"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Notifications":
+  - heading "Notifications" [level=3]
+  - group "This Mac":
+    - heading "This Mac" [level=4]
+    - text: Notifications on this Mac
+    - button "About Notifications on this Mac"
+    - text: Get an alert when a bot needs you or finishes.
+    - switch "Notifications on this Mac" [checked]
+    - text: Quiet hours
+    - button "About Quiet hours"
+    - text: Pause notifications during these hours.
+    - switch "Quiet hours"
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - text: Juniper
+    - switch "Juniper" [checked]
+    - text: Marlow
+    - switch "Marlow" [checked]
+    - text: Otto
+    - switch "Otto" [checked]
+    - text: Pip
+    - switch "Pip" [checked]
+    - text: Quartermaster of the Family Calendar and Errands
+    - switch "Quartermaster of the Family Calendar and Errands" [checked]
+  - group "Your iPhone":
+    - heading "Your iPhone" [level=4]
+    - text: Phone notifications Set on the iPhone, in Clawtrate's Settings.
+  - status
+- status

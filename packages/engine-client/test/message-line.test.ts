@@ -312,6 +312,24 @@ describe("what the line keeps of the engine's record", () => {
     expect(messaged(applyEvents(sent, [cancelled]))).toEqual({ ...SENT, outcome: "stopped" });
   });
 
+  it("#4322: the engine's word that the bot's run didn't finish is no reply; the answer that comes later is", () => {
+    const failed = applyEvents(holding([]), [
+      changed({ status: "completed", asked: ASK, ...STARTED }),
+      event("handoff.target", { taskId: "j2", targetState: "open", targetEnd: "failed" }),
+    ]);
+    const came = (record: TaskRecord, ordinal: number, more: Record<string, unknown> = {}) =>
+      applyEvents(record, [
+        event("message.sent", {
+          ...{ messageId: `b${ordinal}`, role: "person", text: "It is shut.", ordinal },
+          ...{ fromBot: "june", fromTask: "j2", ...more },
+        }),
+      ]);
+    const told = came(failed, 2, { unfinished: { kind: "run-unfinished" } });
+    expect(told.messages.at(-1)).toMatchObject({ unfinished: { kind: "run-unfinished" } });
+    expect(messaged(told)).toEqual({ ...SENT, outcome: "failed" });
+    expect(messaged(came(told, 3))).toEqual({ ...SENT, replied: true });
+  });
+
   it("#3844: a request longer than a step keeps shows its start, up to a whole word, and says so", () => {
     const long = "gate ".repeat(1_000).trim();
     const line = messaged(

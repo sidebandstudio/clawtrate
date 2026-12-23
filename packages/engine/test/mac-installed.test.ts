@@ -14,7 +14,7 @@ const signal = new AbortController().signal;
 
 // The only two executables are stand-ins in a new folder. The console returns a state and
 // the driver accepts one private session. Neither has a way to see or operate the desktop.
-function desktop(held?: HeldKeyboard) {
+function desktop(held?: HeldKeyboard, waits?: () => boolean) {
   const folder = tempDir("installed-computer-");
   const state = join(folder, "state");
   const log = join(folder, "commands");
@@ -50,6 +50,10 @@ if (role === "session") {
 process.stdin.on("data", data => {
   const command = String(data);
   if (/^[kp]/.test(command)) return console.log("clear");
+  if (command === "u") {
+    if (status() === "used") record("used?");
+    return console.log("0 0 0 0 0 0 " + (status() === "used" ? "0.100" : "60.000"));
+  }
   if (command === "f") {
     record("front?");
     return console.log(status() === "front" ? "driver" : "other");
@@ -63,7 +67,7 @@ process.stdin.on("data", data => {
   record(command);
   if (status() === "waiting" && command === "s") return;
   if (status() === "dialog" && command === "i") return console.log("dialog");
-  console.log(["dialog", "during", "confirmation", "failure", "front"].includes(status()) ? "ready" : status());
+  console.log(["dialog", "during", "confirmation", "failure", "front", "used"].includes(status()) ? "ready" : status());
 });`,
   );
   stub(
@@ -110,7 +114,7 @@ if (args[0] === "serve") {
   const stop = vi.fn();
   const show = vi.fn();
   const host = windowlessComputer(
-    (end) => installedComputer("test.desktop", folder, end, held),
+    (end) => installedComputer("test.desktop", folder, end, held, waits),
     show,
   );
   const begin = () => host.activity!({ kind: "bot", name: "Bo", stop });
@@ -143,6 +147,27 @@ describe.runIf(process.platform !== "win32")(
       expect(commands().filter((entry) => entry === "s")).toHaveLength(1);
       expect(commands()).not.toContain("driver");
     });
+
+    it.each([
+      ["an engine that knows it", true, "person"],
+      ["an older engine", false, "confirmed"],
+    ] as const)(
+      "#4626: the signed helper says that the person uses the Mac, and the app holds the bot for %s",
+      async (_, knows, status) => {
+        const { host, commands, change, begin } = desktop(undefined, () => knows);
+        begin();
+        expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+        change("used");
+        expect(await host.perform(key, signal)).toEqual({ status });
+        expect(commands().includes("used?")).toBe(knows);
+        expect(commands().includes("press_key")).toBe(!knows);
+        // A device in control is the person's own.
+        const control = host.controller!();
+        await control.perform(shot, signal);
+        expect(await control.perform(click, signal)).toEqual({ status: "confirmed" });
+        control.close();
+      },
+    );
 
     it("#4583: a bot's first picture gives a person writing in Clawtrate the keyboard back, once", async () => {
       const back = vi.fn();

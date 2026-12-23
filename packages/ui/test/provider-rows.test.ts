@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { ProviderRow } from "../src/bots/ProvidersSection.tsx";
+import { ProviderRow } from "../src/settings/ProvidersPage.tsx";
 
 const READ = { gatewayId: "engine", target: 1, connectedAt: 9 };
 const NOW = 1_795_000_000_000;
@@ -70,7 +70,8 @@ function row(account: GatewayAccount, bots = 1, siblings: readonly GatewayAccoun
       children: createElement(ProviderRow, {
         account,
         siblings,
-        bots,
+        on: Array.from({ length: bots }, (_, at) => `bot-${at}`),
+        bots: [],
         computer: "Harbor",
         now: NOW,
         onOpen: () => {},
@@ -99,7 +100,7 @@ describe("an added subscription's row says its own sign-in, never its agent's", 
     expect(row(byId(rows, "claude:work"))).toEqual({
       line: "Clawtrate can’t reach this sign-in.",
       warn: true,
-      spoken: "Your Claude plan · Work, Clawtrate can’t reach this sign-in. Open.",
+      spoken: "Claude Code · Work, Clawtrate can’t reach this sign-in. Open.",
       signIn: "unreachable",
     });
   });
@@ -109,7 +110,7 @@ describe("an added subscription's row says its own sign-in, never its agent's", 
     expect(row(byId(rows, "claude:work"))).toEqual({
       line: "Not on Harbor",
       warn: true,
-      spoken: "Your Claude plan · Work, Not on Harbor. Open.",
+      spoken: "Claude Code · Work, Not on Harbor. Open.",
       signIn: "not-found",
     });
   });
@@ -118,9 +119,9 @@ describe("an added subscription's row says its own sign-in, never its agent's", 
     const rows = accounts([own("claude"), work("ready")], agent("not-found"));
     expect(row(byId(rows, "claude:claude")).line).toBe("Not on Harbor");
     expect(row(byId(rows, "claude:work"))).toEqual({
-      line: "Claude Code · 1 bot",
+      line: null,
       warn: false,
-      spoken: "Your Claude plan · Work, Claude Code · 1 bot, Signed in. Open.",
+      spoken: "Claude Code · Work, 1 bot, Signed in. Open.",
       signIn: "ready",
     });
   });
@@ -130,7 +131,7 @@ describe("an added subscription's row says its own sign-in, never its agent's", 
     expect(row(byId(rows, "claude:work"))).toEqual({
       line: "Sign-in status unknown",
       warn: false,
-      spoken: "Your Claude plan · Work, Sign-in status unknown. Open.",
+      spoken: "Claude Code · Work, Sign-in status unknown. Open.",
       signIn: "unknown",
     });
   });
@@ -140,7 +141,7 @@ describe("an added subscription's row says its own sign-in, never its agent's", 
     expect(row(byId(rows, "claude:work"))).toEqual({
       line: "Not checked yet",
       warn: false,
-      spoken: "Your Claude plan · Work, Not checked yet. Open.",
+      spoken: "Claude Code · Work, Not checked yet. Open.",
       signIn: "unchecked",
     });
   });
@@ -151,19 +152,19 @@ describe("an added subscription's row says its own sign-in, never its agent's", 
       {
         line: "Signed out",
         warn: true,
-        spoken: "Your Claude plan · Work, Signed out. Open.",
+        spoken: "Claude Code · Work, Signed out. Open.",
         signIn: "not-signed-in",
       },
       {
         line: "Signed out · 1 bot",
         warn: true,
-        spoken: "Your Claude plan · Work, Signed out · 1 bot. Open.",
+        spoken: "Claude Code · Work, Signed out · 1 bot. Open.",
         signIn: "not-signed-in",
       },
       {
         line: "Signed out · 2 bots",
         warn: true,
-        spoken: "Your Claude plan · Work, Signed out · 2 bots. Open.",
+        spoken: "Claude Code · Work, Signed out · 2 bots. Open.",
         signIn: "not-signed-in",
       },
     ]);
@@ -202,9 +203,9 @@ describe("an added subscription's row says its own sign-in, never its agent's", 
       agent("unknown"),
     ]) {
       expect(row(byId(accounts([own("claude"), work()], found), "claude:work"))).toEqual({
-        line: "Claude Code · 1 bot",
+        line: null,
         warn: false,
-        spoken: "Your Claude plan · Work, Claude Code · 1 bot. Open.",
+        spoken: "Claude Code · Work, 1 bot. Open.",
         signIn: null,
       });
     }
@@ -213,7 +214,7 @@ describe("an added subscription's row says its own sign-in, never its agent's", 
       {
         line: "Not on Harbor",
         warn: true,
-        spoken: "Your Claude plan · Work, Not on Harbor. Open.",
+        spoken: "Claude Code · Work, Not on Harbor. Open.",
         signIn: null,
       },
     );

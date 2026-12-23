@@ -245,7 +245,7 @@ describe("the app on an engine", () => {
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
     // "@" lists the engine's bots.
     expect(await runtime.send({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual([
-      { kind: "bot", name: "Ada", description: null, insert: "@Ada" },
+      { kind: "bot", name: "Ada", description: null, insert: "@Ada", botId },
     ]);
     // The engine stays connected: a refusal is the command's alone.
     expect(runtime.client.state.connection.status).toBe("connected");
@@ -395,6 +395,30 @@ describe("the app on an engine", () => {
     );
     expect(idle.client.linkTasks([key])).toEqual([]);
     idle.client.stop();
+  });
+
+  it("#4325: tells the engine it lists the files a bot asks to send another bot", async () => {
+    const sent: string[] = [];
+    const phone = engineClient(
+      (url) => {
+        const socket = new WebSocket(url);
+        const send = socket.send.bind(socket);
+        socket.send = (data: string) => {
+          sent.push(data);
+          send(data);
+        };
+        return socket as never;
+      },
+      hint.url,
+      { credential: hint.credential },
+      new AttachmentStore({ newId: randomUUID }),
+    );
+    await phone.client.connect({ url: hint.url });
+    const said = () =>
+      sent.map((data) => JSON.parse(data)).find(({ kind }) => kind === "connection.understands");
+    await vi.waitFor(() => expect(said()).toBeDefined());
+    expect(said().payload).toMatchObject({ files: true });
+    phone.client.stop();
   });
 
   it("keeps drafts in memory", () => {

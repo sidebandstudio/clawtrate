@@ -1,0 +1,457 @@
+// "Set up a task" in Settings › Connections (#4249), on the fixture's stand-in accounts
+// (apps/desktop/src/fixture/connections.ts): the row under the connected apps, a job, its bot and
+// account, the access it is missing, and the account's page after. Wide and at phone width, dark
+// and light.
+
+import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
+
+const title = (page: Page) => page.locator("#b-section-title");
+const start = (page: Page) => page.getByRole("button", { name: "Set up a task", exact: true });
+const card = (page: Page) => page.getByTestId("connections-task");
+const heading = (page: Page) => card(page).getByRole("heading");
+const press = (page: Page, name: string) =>
+  card(page).getByRole("button", { name, exact: true }).click();
+const select = (page: Page, name: string) =>
+  card(page).getByRole("combobox", { name, exact: true });
+const access = (page: Page, name: string) =>
+  page.getByTestId("connections-account").getByRole("switch", { name, exact: true });
+
+/**
+ * Settings › Connections open on its list, from Otto's chat, where the engine offers Google: a job
+ * is listed only there.
+ */
+async function connections(
+  page: Page,
+  scene: string,
+  theme: "dark" | "light" = "dark",
+  more = "",
+  google = "mail,calendar",
+) {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=${scene}&google=${google}${more}`,
+    theme,
+  );
+  await page.keyboard.press("ControlOrMeta+,");
+  await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
+  await expect(page.getByTestId("connections")).toBeVisible();
+}
+
+/** The access a job is missing, for the bot and account chosen first or named. */
+async function review(page: Page, job: string, bot?: string) {
+  await start(page).click();
+  await press(page, job);
+  if (bot) await select(page, "Bot").selectOption({ label: bot });
+  await press(page, "Review access");
+  await expect(heading(page)).toHaveText("Review access");
+}
+
+/** The fixture's accounts as they are after `change`, as if the engine said so now. */
+const setAccounts = (page: Page, change: "desk-away" | "pip-reads" | "pip-off") =>
+  page.evaluate((what) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connections: {
+        reviewed: state.connections!.reviewed + 1,
+        accounts: state.connections!.accounts.map((each) =>
+          each.id !== "account-desk"
+            ? each
+            : what === "desk-away"
+              ? { ...each, state: "needs-reconnect" as const }
+              : {
+                  ...each,
+                  bots:
+                    what === "pip-off"
+                      ? []
+                      : [{ botId: "pip", allowed: ["read" as const], renew: [], stored: true }],
+                },
+        ),
+      },
+    }));
+  }, change);
+
+type Host = {
+  clawtrateFixture: {
+    invoke: (command: BridgeCommand) => Promise<unknown>;
+    setState: (change: (state: ClawtrateState) => ClawtrateState) => void;
+  };
+  was: ClawtrateState["connections"];
+};
+
+/** After the first access goes through, the next one's answer comes with the connection gone
+ * (`dropped`), or with desk needing to sign in again (`away`). */
+const secondFails = (page: Page, how: "dropped" | "away") =>
+  page.evaluate((ends) => {
+    const w = window as unknown as Host;
+    const { clawtrateFixture: host } = w;
+    const invoke = host.invoke.bind(host);
+    let sent = 0;
+    host.invoke = async (command) => {
+      if (command.type !== "setGoogleAccess" || ++sent !== 2) return invoke(command);
+      host.setState((state) => {
+        const { connections, ...rest } = state;
+        w.was = connections;
+        if (ends === "dropped") return rest;
+        return {
+          ...rest,
+          connections: {
+            reviewed: connections!.reviewed + 1,
+            accounts: connections!.accounts.map((each) =>
+              each.id === "account-desk"
+                ? { ...each, state: "needs-reconnect" as const, offered: [], bots: [] }
+                : each,
+            ),
+          },
+        };
+      });
+      throw new Error(
+        ends === "dropped" ? "The engine didn't confirm it." : "The bot or account has changed.",
+      );
+    };
+  }, how);
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`Set up a task ${theme} ${size.name}`, () => {
+      test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
+      const name = (state: string) => `set-up-task-${state}-${theme}-${size.name}.png`;
+
+      test("#4249: a job, its bot and account, and the access it is missing, each on its own step", async ({
+        page,
+      }) => {
+        await connections(page, "on", theme);
+        await expect(page.getByRole("group", { name: "Get started" })).toContainText(
+          "Choose a job and review the access it needs.",
+        );
+        await picture(page, name("list"));
+
+        await start(page).click();
+        await expect(heading(page)).toHaveText("Set up a task");
+        await expect(card(page)).toContainText("Sending stays as it is.");
+        await picture(page, name("jobs"));
+
+        await press(page, "Prepare email drafts");
+        await expect(heading(page)).toHaveText("Prepare email drafts");
+        await expect(heading(page)).toBeFocused();
+        // The chat open behind Settings is Otto's.
+        await expect(select(page, "Bot")).toHaveValue("otto");
+        await expect(select(page, "Account")).toHaveValue("account-desk");
+        // Each row's name stays whole on one line, clear of its menu, and the two menus line up.
+        const rows = await card(page)
+          .locator(".sp-row")
+          .evaluateAll((all) =>
+            all.map((row) => {
+              const words = document.createRange();
+              words.selectNodeContents(row.querySelector(".sp-title")!);
+              const { height, right } = words.getBoundingClientRect();
+              const { left, width } = row.querySelector("select")!.getBoundingClientRect();
+              return { height, clear: left - right, left, width };
+            }),
+          );
+        expect(rows).toHaveLength(2);
+        const [botRow, accountRow] = rows;
+        expect(accountRow!.height).toBe(botRow!.height);
+        expect(accountRow!.clear).toBeGreaterThanOrEqual(8);
+        expect(botRow!.clear).toBeGreaterThanOrEqual(8);
+        expect(accountRow!.left).toBeCloseTo(botRow!.left, 0);
+        expect(accountRow!.width).toBeCloseTo(botRow!.width, 0);
+        await picture(page, name("pick"));
+
+        await press(page, "Review access");
+        await expect(card(page)).toContainText("Otto · desk@example.com");
+        await expect(card(page).getByTestId("task-read")).toContainText(
+          "Reads messages without asking each time.",
+        );
+        await expect(card(page).getByTestId("task-draft")).toContainText(
+          "Write drafts in Gmail without sending them.",
+        );
+        await expect(card(page)).toContainText("Sending permissions won't change.");
+        await picture(page, name("review"));
+
+        await press(page, "Allow access");
+        await expect(card(page)).toHaveCount(0);
+        await expect(title(page)).toBeFocused();
+        await expect(page.getByTestId("access-said")).toHaveText("Access updated for Otto.");
+        await expect(page.getByRole("tab", { name: "Otto" })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+        await expect(access(page, "Read Gmail")).toBeChecked();
+        await expect(access(page, "Save drafts")).toBeChecked();
+        await expect(access(page, "Read calendar")).not.toBeChecked();
+        await expect(page.getByTestId("access-send")).toHaveText("Off");
+        await picture(page, name("updated"));
+      });
+
+      test("#4249: with nothing missing it says so, and shows the account's page", async ({
+        page,
+      }) => {
+        await connections(page, "granted", theme);
+        await review(page, "Check availability");
+        await expect(card(page).getByTestId("task-all-on")).toHaveText(
+          "Everything Otto needs is already on.",
+        );
+        await expect(card(page).getByRole("button", { name: "Allow access" })).toHaveCount(0);
+        await picture(page, name("all-on"));
+        await press(page, "View settings");
+        await expect(title(page)).toBeFocused();
+        await expect(access(page, "Read calendar")).toBeChecked();
+        await expect(page.getByTestId("access-said")).toHaveCount(0);
+      });
+
+      test("#4249: a permission the sign-in doesn't hold is added before the access is", async ({
+        page,
+      }) => {
+        await connections(page, "lost", theme);
+        await review(page, "Prepare email drafts");
+        await expect(card(page).getByTestId("task-draft")).toContainText(
+          "This account doesn't give this permission.",
+        );
+        await expect(card(page).getByRole("button", { name: "Allow access" })).toHaveCount(0);
+        await picture(page, name("add"));
+        await press(page, "Add permission, Save drafts");
+        await page.getByRole("button", { name: "Continue with Google" }).click();
+        await expect(card(page).getByTestId("task-note")).toHaveText(
+          "Save drafts added. Bots can't use it until you turn it on.",
+        );
+        await expect(heading(page)).toBeFocused();
+        await press(page, "Allow access");
+        await expect(access(page, "Save drafts")).toBeChecked();
+      });
+
+      test("#4249: when only some of it goes through, it says what is on and lists the rest", async ({
+        page,
+      }) => {
+        await connections(page, "on", theme, "&changes=1");
+        await review(page, "Prepare email drafts", "Pip");
+        await press(page, "Allow access");
+        await expect(card(page).getByRole("alert")).toHaveText(
+          "Read Gmail is on for Pip, but Save drafts isn't. The bot or the account changed just now. Check it, then allow access again.",
+        );
+        await expect(card(page).getByTestId("task-read")).toHaveCount(0);
+        await expect(card(page).getByTestId("task-draft")).toBeVisible();
+        await picture(page, name("part"));
+      });
+    });
+  }
+}
+
+test("#4249: Back returns to the row or button it came from, and Escape to the row that opened it", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  await start(page).focus();
+  await page.keyboard.press("Enter");
+  await press(page, "Check availability");
+  await press(page, "Review access");
+  await expect(heading(page)).toBeFocused();
+  await press(page, "Back");
+  await expect(card(page).getByRole("button", { name: "Review access" })).toBeFocused();
+  await press(page, "Back");
+  await expect(card(page).getByRole("button", { name: "Check availability" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(card(page)).toHaveCount(0);
+  await expect(start(page)).toBeFocused();
+  await expect(title(page)).toHaveText("Connections");
+});
+
+test("#4249: by bot, the bot whose page was opened last is chosen first", async ({ page }) => {
+  await connections(page, "mixed");
+  await page.getByRole("radio", { name: "By bot" }).click();
+  await start(page).click();
+  await press(page, "Check availability");
+  await expect(select(page, "Bot")).toHaveValue("otto");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("connections-by-bot").getByRole("button", { name: /^Pip/ }).click();
+  await page.keyboard.press("Escape");
+  await start(page).click();
+  await press(page, "Check availability");
+  await expect(select(page, "Bot")).toHaveValue("pip");
+  // Pip reads club's calendar already, and desk's not.
+  await press(page, "Review access");
+  await expect(card(page).getByTestId("task-calendar-read")).toBeVisible();
+  await press(page, "Back");
+  await select(page, "Account").selectOption("account-club");
+  await press(page, "Review access");
+  await expect(card(page).getByTestId("task-all-on")).toBeVisible();
+});
+
+test("#4249: access that changed while it was reviewed says so, and lists what is missing now", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  await review(page, "Prepare email drafts", "Pip");
+  await card(page).getByRole("button", { name: "Allow access" }).focus();
+  await setAccounts(page, "pip-reads");
+  await expect(card(page).getByTestId("task-note")).toHaveText(
+    "This access changed while you were looking. Review it again.",
+  );
+  await expect(card(page).getByTestId("task-read")).toHaveCount(0);
+  await expect(card(page).getByTestId("task-draft")).toBeVisible();
+  await expect(heading(page)).toBeFocused();
+});
+
+test("#4249: access turned off elsewhere after a refusal says it changed, in the refusal's place", async ({
+  page,
+}) => {
+  await connections(page, "on", "dark", "&changes=1");
+  await review(page, "Prepare email drafts", "Pip");
+  await press(page, "Allow access");
+  await expect(card(page).getByTestId("task-failed")).toBeVisible();
+  await setAccounts(page, "pip-off");
+  await expect(card(page).getByTestId("task-read")).toBeVisible();
+  await expect(card(page).getByRole("alert")).toHaveText(
+    "This access changed while you were looking. Review it again.",
+  );
+});
+
+test("#4249: a connection that drops partway through still says what is on, once it's back", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  await review(page, "Prepare email drafts", "Pip");
+  await secondFails(page, "dropped");
+  await press(page, "Allow access");
+  await expect(card(page)).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  await page.evaluate(() => {
+    const { clawtrateFixture, was } = window as unknown as Host;
+    clawtrateFixture.setState((state) => ({ ...state, ...(was && { connections: was }) }));
+  });
+  await expect(page.getByTestId("access-address")).toHaveText("desk@example.com");
+  await expect(page.getByTestId("access-answer")).toHaveText(
+    "Read Gmail is on for Pip. No answer came, so this may not have gone through. Check the access shown here before trying again.",
+  );
+  await expect(access(page, "Read Gmail")).toBeChecked();
+  await expect(access(page, "Save drafts")).not.toBeChecked();
+  // It goes once all that was asked is on, or with the next change there.
+  await access(page, "Read calendar").click();
+  await expect(page.getByTestId("access-answer")).toHaveCount(0);
+});
+
+test("#4249: the last account needing to sign in again partway through is said on its page", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  await review(page, "Prepare email drafts", "Pip");
+  await secondFails(page, "away");
+  await press(page, "Allow access");
+  await expect(card(page)).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  await expect(page.getByTestId("access-answer")).toHaveText(
+    "Access isn't on for Pip. Sign in to desk@example.com again, then allow access.",
+  );
+  await expect(page.getByTestId("access-notice")).toContainText(
+    "This account needs to sign in again",
+  );
+});
+
+test("#4249: with another account to choose, what an Allow left to say stays on the card", async ({
+  page,
+}) => {
+  await connections(page, "mixed");
+  await review(page, "Prepare email drafts", "Otto");
+  await secondFails(page, "away");
+  await press(page, "Allow access");
+  await expect(heading(page)).toHaveText("Prepare email drafts");
+  await expect(card(page).getByRole("alert")).toHaveText([
+    "Access isn't on for Otto. Sign in to desk@example.com again, then allow access.",
+    "That bot or account can't be used now. Choose again.",
+  ]);
+  await expect(select(page, "Account")).toHaveValue("account-club");
+});
+
+test("#4249: with nothing left to set up the card closes itself, and the keyboard goes to the title", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  await review(page, "Prepare email drafts", "Pip");
+  await setAccounts(page, "desk-away");
+  await expect(card(page)).toHaveCount(0);
+  await expect(start(page)).toHaveCount(0);
+  await expect(title(page)).toHaveText("Connections");
+  await expect(title(page)).toBeFocused();
+});
+
+test("#4249: an account that needs to sign in again can't be chosen, and says why", async ({
+  page,
+}) => {
+  await connections(page, "mixed");
+  await review(page, "Check availability", "Otto");
+  await setAccounts(page, "desk-away");
+  await expect(card(page).getByTestId("task-note")).toHaveText(
+    "That bot or account can't be used now. Choose again.",
+  );
+  await expect(select(page, "Account")).toHaveValue("account-club");
+  const desk = select(page, "Account").getByRole("option", { name: /desk@example.com/ });
+  await expect(desk).toHaveText("desk@example.com · Needs to sign in again");
+  await expect(desk).toBeDisabled();
+});
+
+test("#4249: access from before the bot's setup changed is listed as missing, and turned on", async ({
+  page,
+}) => {
+  await connections(page, "stale");
+  await review(page, "Check availability");
+  await expect(card(page).getByTestId("task-calendar-read")).toContainText(
+    "Turned off when Otto's setup changed. Once it's on, Otto reads without asking each time.",
+  );
+  await press(page, "Allow access");
+  await expect(access(page, "Read calendar")).toBeChecked();
+});
+
+test("#4249: a job no account can be used for isn't listed, and with none there is no way to start", async ({
+  page,
+}) => {
+  await connections(page, "disconnected");
+  await expect(start(page)).toHaveCount(0);
+  await expect(
+    page.getByText("Access to an account is separate for every bot. A new bot starts with none."),
+  ).toHaveCount(1);
+  // Nor where the engine doesn't say it offers Google: it takes no Allow there.
+  await connections(page, "on", "dark", "", "");
+  await expect(page.getByRole("button", { name: /desk@example.com/ })).toBeVisible();
+  await expect(start(page)).toHaveCount(0);
+  await connections(page, "calendar", "dark", "", "mail");
+  await start(page).click();
+  await expect(card(page).getByRole("button", { name: "Check availability" })).toHaveCount(0);
+  await press(page, "Prepare email drafts");
+  // Club holds the calendar alone, which isn't offered here, so mail can't be added to it.
+  await expect(select(page, "Account").getByRole("option")).toHaveText(["desk@example.com"]);
+});
+
+for (const [bot, send, missing] of [
+  ["Pip", "ask", ["task-read"]],
+  ["Otto", "off", ["task-read", "task-draft"]],
+] as const)
+  test(`#4249: where sending can be on Ask, setting up a task neither lists nor changes it for a bot that has it on ${send}`, async ({
+    page,
+  }) => {
+    await connections(page, "asking", "dark", "&sendchoice=on");
+    await start(page).click();
+    await expect(card(page)).toContainText("Read Gmail and save drafts. Sending stays as it is.");
+    await press(page, "Prepare email drafts");
+    await select(page, "Bot").selectOption({ label: bot });
+    await press(page, "Review access");
+    const rows = card(page).getByTestId("task-missing");
+    await expect(rows.locator(".sp-row")).toHaveCount(missing.length);
+    for (const each of missing) await expect(rows.getByTestId(each)).toBeVisible();
+    await expect(card(page)).toContainText("Sending permissions won't change.");
+    await press(page, "Allow access");
+    await expect(access(page, "Read Gmail")).toBeChecked();
+    await expect(access(page, "Save drafts")).toBeChecked();
+    await expect(page.getByTestId("access-send")).toHaveValue(send);
+  });

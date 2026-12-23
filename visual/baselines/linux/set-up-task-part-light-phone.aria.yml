@@ -1,0 +1,30 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com Pip has access":
+      - text: Google, desk@example.com desk@example.com
+      - img "Pip has access"
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Set up a task": Set up a task Choose a job and review the access it needs.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
+  - dialog "Review access":
+    - heading "Review access" [level=2]
+    - button "Close"
+    - paragraph: Pip · desk@example.com
+    - alert: Read Gmail is on for Pip, but Save drafts isn't. The bot or the account changed just now. Check it, then allow access again.
+    - text: Save drafts Write drafts in Gmail without sending them.
+    - paragraph: Sending permissions won't change.
+    - button "Back"
+    - button "Allow access"
+  - status
+- status

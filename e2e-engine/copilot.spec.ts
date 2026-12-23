@@ -149,7 +149,7 @@ test("not on the computer, GitHub Copilot's row in What your bots run on is unde
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
-    await page.getByText("Your bots live here").click();
+    await page.getByText("This device").click();
     await settings.locator('[data-page="agents"]').first().click();
     const agentsPage = page.getByTestId("first-run");
     await agentsPage.getByRole("button", { name: "More agents" }).click();
@@ -182,7 +182,7 @@ test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask 
   try {
     await engine.open(page);
     await makeBot(page, "Cora", "copilot:copilot", async (choice) => {
-      await expect(choice).toContainText("Through GitHub Copilot on this Mac.");
+      await expect(choice).toContainText("GitHub Copilot");
       await picture(page, "new-bot");
     });
 
@@ -219,10 +219,10 @@ test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask 
 
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "Subscriptions", exact: true }).click();
+    await settings.getByRole("button", { name: "Providers", exact: true }).click();
     await expect(page.getByTestId("providers")).toContainText("GitHub Copilot");
     await picture(page, "providers");
-    await settings.getByRole("button", { name: "Your plan", exact: true }).click();
+    await settings.getByRole("button", { name: "Usage", exact: true }).click();
     // One line, and no "No limits reported" above it; OpenCode and Kiro, not on this Mac, aren't named.
     const never = page.getByTestId("limit-never");
     await expect(never).toHaveText("GitHub Copilot doesn't report its limits.");

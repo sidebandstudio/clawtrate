@@ -21,7 +21,7 @@ type EngineTier = keyof typeof ENGINE_TIERS;
 function welcome(engineId: string, tier: EngineTier): Welcome {
   return {
     t: "welcome",
-    ...(tier === "owner" && { connections: true as const }),
+    ...(tier === "owner" && { connections: true as const, unknownAccounts: true as const }),
     replyQuotes: true,
     pushKinds: true,
     routineRestore: true,
@@ -30,6 +30,7 @@ function welcome(engineId: string, tier: EngineTier): Welcome {
     briefRoutines: true,
     routineGuards: true,
     pageRevisions: true,
+    handTo: {},
     protocol: ENGINE_PROTOCOL,
     engineId,
     startId: "start-fixture-0001",

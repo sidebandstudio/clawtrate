@@ -6,7 +6,6 @@ import { ScriptedAgent } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createTurnRunner, Live, type Effect, type EngineRecord } from "../src/index.ts";
-import { SCHEMA_VERSION } from "../src/schema.ts";
 import { ALREADY_READ, ARCHIVED } from "../src/turns/commands.ts";
 import {
   HANDED_CLOSE,
@@ -127,6 +126,12 @@ function handing() {
 }
 
 describe("a person's message handed to another bot (#4324)", () => {
+  it("#4324: the message this task keeps is named first among what the hand-off made, as a sent message is", () => {
+    const e = handing();
+    const { kept, result } = e.hand();
+    expect(result.receipt.made[0]).toBe(kept.id);
+  });
+
   it("#4324: it opens a task of the other bot with the person's own message, and the task it came from keeps it with no turn", () => {
     const e = handing();
     const { boTask, kept, result } = e.hand();
@@ -793,7 +798,7 @@ describe("the migration that keeps a person's hand-offs (#4324)", () => {
       INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id, stop, reply_back)
         VALUES ('first', '${taskId}', 'turn-1', 'message_bot', 'bo', 'bo-turn', 'pending', 2),
                ('second', '${taskId}', 'turn-1', 'start_task', 'bot-1', NULL, NULL, 1);
-      UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';
+      UPDATE meta SET value = '95' WHERE key = 'schema_version';
     `);
     db.close();
     const record = testRecord(path, { newId: randomUUID });

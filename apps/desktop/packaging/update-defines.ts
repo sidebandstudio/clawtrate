@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
+import { chatDefines } from "../../../packages/engine/src/chat/service-config.ts";
 import { TEAM_ID_PATTERN, VERSION_PATTERN } from "../../../packages/engine/src/version.ts";
 import { buildAddressProblem } from "../src/main/update/address.ts";
 import type {
@@ -79,6 +80,10 @@ export function engineDefines(
   const pkg = feed === undefined ? null : enginePackage(feed, read(feed), version, proof);
   return {
     ...(version === undefined ? {} : { __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(version) }),
+    ...chatDefines(
+      env.CLAWTRATE_ENGINE_CHAT_URL?.trim() || undefined,
+      env.CLAWTRATE_ENGINE_DISCORD_KEY?.trim() || undefined,
+    ),
     __CLAWTRATE_ENGINE_TEAM_ID__: JSON.stringify(team),
     __CLAWTRATE_ENGINE_PACKAGE__: pkg === null ? "null" : JSON.stringify(JSON.stringify(pkg)),
   };

@@ -16,6 +16,22 @@ export class SignInNeededError extends Error {
   override readonly name = "SignInNeededError";
 }
 
+/**
+ * The agent's program, as it is on this computer now, can't be held to `answersOnly`: a session
+ * asked for with it isn't opened.
+ */
+export class CantAnswerOnlyError extends Error {
+  override readonly name = "CantAnswerOnlyError";
+}
+
+/**
+ * The agent's program, as it is on this computer now, can't be held to `asksEveryTime`: a session
+ * asked for with it isn't opened.
+ */
+export class CantAskEveryTimeError extends Error {
+  override readonly name = "CantAskEveryTimeError";
+}
+
 /** The PATH of `env`, whatever the case of its name. */
 export const pathOf = (env: Readonly<Record<string, string>>): string =>
   Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";

@@ -2,6 +2,9 @@
 // handlers, so any socket with the browser's shape fits: a browser's, React Native's, or `ws`.
 import type { ServerFrame } from "@clawtrate/engine/wire";
 
+/** How this device's request to be marked as the owner's own ended (`device.mark.ended`). */
+export type MarkEnd = Extract<ServerFrame, { t: "device.mark.ended" }>["end"];
+
 /** A handler the client sets; each socket calls it with its own event. */
 type Handler = ((event: never) => void) | null;
 
@@ -29,6 +32,17 @@ const numbers = (frame: Members, keys: readonly string[]) =>
   keys.every((key) => Number.isSafeInteger(frame[key]));
 const arrays = (frame: Members, keys: readonly string[]) =>
   keys.every((key) => Array.isArray(frame[key]) && (frame[key] as unknown[]).every(isObject));
+
+/** Every way a request to be marked as the owner's own ends. */
+const MARK_ENDS: ReadonlySet<unknown> = new Set<MarkEnd>([
+  "marked",
+  "declined",
+  "failed",
+  "gone",
+  "expired",
+  "wrong",
+  "replaced",
+]);
 
 /** What each frame must hold for the client to fold it. */
 const CHECKS: Record<string, (frame: Members) => boolean> = {
@@ -77,6 +91,10 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
     numbers(f, ["expiresAt"]) && (f.command === undefined || strings(f, ["command"])),
   "join.ended": (f) => f.end === "declined" || f.end === "expired",
   "device.paired": (f) => strings(f, ["codeId", "deviceId", "name"]) && numbers(f, ["pairedAt"]),
+  "device.mark.ended": (f) => MARK_ENDS.has(f.end),
+  // An engine from before `app` leaves it out.
+  "device.marked": (f) =>
+    strings(f, ["deviceId", "name"]) && (f.app === undefined || typeof f.app === "boolean"),
   "bot.purged": (f) =>
     strings(f, ["botId"]) &&
     (f.folder === undefined || f.folder === "trash" || f.folder === "deleted") &&
@@ -84,6 +102,9 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
       (isObject(f.copy) &&
         strings(f.copy, ["failure"]) &&
         (f.copy.file === undefined || strings(f.copy, ["file"])))),
+  "computers.request": (f) =>
+    strings(f, ["requestId", "action"]) &&
+    (f.computer === undefined || typeof f.computer === "string"),
   pong: () => true,
 };
 

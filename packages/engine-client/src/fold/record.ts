@@ -8,6 +8,7 @@ import type {
   Message,
   ServerFrame,
   StoredEvent,
+  T3Call,
   Task,
   Turn,
   WorkItem,
@@ -48,6 +49,11 @@ export interface TaskRecord {
    * among its turn's items is not known.
    */
   begun?: Readonly<Record<string, number>>;
+  /**
+   * What the engine kept of a call of its T3 Code tools whose own item hasn't come yet, by its turn
+   * and its item (`itemKey`): the item takes it as it comes.
+   */
+  t3Calls?: Readonly<Record<string, T3Call>>;
 }
 
 /**
@@ -77,7 +83,8 @@ const withCommandIds = (messages: readonly Message[]): Message[] =>
 
 /**
  * A record from a snapshot; streamed text the snapshot does not hold yet is kept. Its calls are
- * the snapshot's, which says what each is now; an engine before calls sends none.
+ * the snapshot's, which says what each is now; an engine before calls sends none. One sent on top of
+ * everything before it (`upToDate`) leaves the older messages loaded here as they are.
  */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
   const { sequence, task, turns, items, requests, earlier } = frame;
@@ -86,7 +93,7 @@ export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
   // What this client saw begin stays known through a snapshot taken again.
   const begun = held?.begun === undefined ? {} : { begun: held.begun };
   const calls = frame.calls === undefined ? {} : { calls: keptCalls(frame.calls) };
-  return settleLive({
+  const now = settleLive({
     sequence,
     task,
     messages,
@@ -98,6 +105,7 @@ export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
     ...begun,
     ...calls,
   });
+  return frame.upToDate && held?.task && task ? withEarlier(now, held) : now;
 }
 
 /** The page before a record's oldest message, as the engine's `task.history` reads it. */
@@ -287,6 +295,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const asked = item.asked === undefined ? undefined : hide(item.asked);
   const askedBot = item.askedBot === undefined ? undefined : hide(item.askedBot);
   const askedFiles = hiddenIn(item.askedFiles, hide);
+  const t3Call = hiddenIn(item.t3Call, hide);
   const refusedFiles = hiddenIn(item.refusedFiles, hide);
   const result =
     title === item.title &&
@@ -296,6 +305,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
     asked === item.asked &&
     askedBot === item.askedBot &&
     askedFiles === item.askedFiles &&
+    t3Call === item.t3Call &&
     refusedFiles === item.refusedFiles
       ? item
       : {
@@ -307,6 +317,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
           ...(asked === undefined ? {} : { asked }),
           ...(askedBot === undefined ? {} : { askedBot }),
           ...(askedFiles === undefined ? {} : { askedFiles }),
+          ...(t3Call === undefined ? {} : { t3Call }),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
         };
   cache.set(item, result);

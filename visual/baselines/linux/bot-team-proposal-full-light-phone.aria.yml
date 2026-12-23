@@ -1,0 +1,80 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Bartholomew-of-the-uninterruptedly-long-harbour-name 1, Disk almost full on the media box. Show details.": Bartholomew-of-the-uninterruptedly-long-harbour-name 1
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:35 PM
+    - group "You":
+      - paragraph: Set up a bot team to look for a home with me
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - 'region "New bot team: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"':
+      - 'heading "New bot team: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" [level=3]'
+      - paragraph: Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every
+      - list:
+        - listitem: Bartholomew-of-the-uninterruptedly-long-harbour-name 1 Lead Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+        - listitem: Bartholomew-of-the-uninterruptedly-long-harbour-name 2 Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+        - listitem: Bartholomew-of-the-uninterruptedly-long-harbour-name 3 Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+        - listitem: Bartholomew-of-the-uninterruptedly-long-harbour-name 4 Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+        - listitem: Bartholomew-of-the-uninterruptedly-long-harbour-name 5 Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+        - listitem: Bartholomew-of-the-uninterruptedly-long-harbour-name 6 Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+      - button "Review"
+    - dialog "Review team":
+      - heading "Review team" [level=2]
+      - button "Close"
+      - paragraph: Suggested by Bartholomew-of-the-uninterruptedly-long-harbour-name 1
+      - text: Team name
+      - textbox "Team name":
+        - /placeholder: e.g. Real estate
+        - text: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      - text: Shared goal
+      - textbox "Shared goal":
+        - /placeholder: What should the team deliver?
+        - text: Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every
+      - 'button "Lead bot: Bartholomew-of-the-uninterruptedly-long-harbour-name 1"': Bartholomew-of-the-uninterruptedly-long-harbour-name 1
+      - radiogroup "Messages":
+        - heading "Messages" [level=3]
+        - radio "Through the lead" [checked]
+        - text: Through the lead Bartholomew-of-the-uninterruptedly-long-harbour-name 1 answers you. The others' answers are one press away.
+        - radio "Team chat"
+        - text: Team chat Bartholomew-of-the-uninterruptedly-long-harbour-name 1 answers you, and everyone's answers stand in the chat. Uses more of your plans.
+      - text: Bartholomew-of-the-uninterruptedly-long-harbour-name 1
+      - textbox "Bartholomew-of-the-uninterruptedly-long-harbour-name 1":
+        - /placeholder: Give Bartholomew-of-the-uninterruptedly-long-harbour-name 1 a job
+        - text: Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+      - text: Bartholomew-of-the-uninterruptedly-long-harbour-name 2
+      - textbox "Bartholomew-of-the-uninterruptedly-long-harbour-name 2":
+        - /placeholder: Give Bartholomew-of-the-uninterruptedly-long-harbour-name 2 a job
+        - text: Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+      - text: Bartholomew-of-the-uninterruptedly-long-harbour-name 3
+      - textbox "Bartholomew-of-the-uninterruptedly-long-harbour-name 3":
+        - /placeholder: Give Bartholomew-of-the-uninterruptedly-long-harbour-name 3 a job
+        - text: Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+      - text: Bartholomew-of-the-uninterruptedly-long-harbour-name 4
+      - textbox "Bartholomew-of-the-uninterruptedly-long-harbour-name 4":
+        - /placeholder: Give Bartholomew-of-the-uninterruptedly-long-harbour-name 4 a job
+        - text: Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+      - text: Bartholomew-of-the-uninterruptedly-long-harbour-name 5
+      - textbox "Bartholomew-of-the-uninterruptedly-long-harbour-name 5":
+        - /placeholder: Give Bartholomew-of-the-uninterruptedly-long-harbour-name 5 a job
+        - text: Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+      - text: Bartholomew-of-the-uninterruptedly-long-harbour-name 6
+      - textbox "Bartholomew-of-the-uninterruptedly-long-harbour-name 6":
+        - /placeholder: Give Bartholomew-of-the-uninterruptedly-long-harbour-name 6 a job
+        - text: Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices. Compare prices.
+      - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+      - button "Edit members"
+      - button "Create team"
+    - group "Bartholomew-of-the-uninterruptedly-long-harbour-name 1":
+      - paragraph: Have a look at who does what before you save it.
+    - status
+  - button "Attach files"
+  - textbox "Message Bartholomew-of-the-uninterruptedly-long-harbour-name 1"
+  - button "Send" [disabled]
+  - status
+- status

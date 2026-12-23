@@ -1,6 +1,7 @@
 // A device that joins with a code from the control socket waits for a yes from a device already
 // connected, once the engine's start says so.
 import { readdirSync, readFileSync } from "node:fs";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
@@ -13,8 +14,8 @@ import {
 } from "../src/index.ts";
 import { HELLO_DEADLINE_MS } from "../src/server.ts";
 import { migrateTo, MIGRATIONS } from "../src/schema.ts";
-import { recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { addPerson, recordPath, testRecord } from "./helpers.ts";
+import { connect, manualClock, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 let ids = 0;
 
@@ -295,6 +296,28 @@ describe("#4124: who answers", () => {
     expect(await names(other.peer)).toEqual(["MacBook", "Studio"]);
   });
 
+  it("#3617: with a team, only the owner's device answers one that waits to join, and is shown that it may", async () => {
+    const path = recordPath();
+    const { port, doorCode } = await engine("always", testRecord(path));
+    const { id, peer } = await device(port, (await doorCode()).code, false);
+    const db = new DatabaseSync(path);
+    addPerson(db);
+    db.close();
+    const waits = await pair(port, (await doorCode()).code, { name: "Studio", here: false });
+    const listed = await joining(peer, 1);
+    expect(listed?.letIn).toBe(false);
+    const [request] = listed!.requests;
+    for (const yes of [true, false])
+      expect(await answer(peer, request!.id, yes)).toEqual({
+        refused: "Only the owner can do this.",
+      });
+    await markOwn(await owner(port), peer, id);
+    peer.send({ t: "follow", stream: "shell" });
+    expect((await joining(peer, 1))?.letIn).toBe(true);
+    expect(await answer(peer, request!.id, true)).toEqual({ value: null });
+    expect(await waits.peer.next()).toMatchObject({ t: "welcome" });
+  });
+
   it("#4124: a device that hasn't said where it runs can't say yes", async () => {
     const { port, doorCode } = await engine("always");
     const unsaid = await device(port, (await doorCode()).code);
@@ -368,6 +391,26 @@ describe("#4124: who answers", () => {
       refused: "That device isn't waiting any more.",
     });
     expect(await names(first.peer)).toEqual(["MacBook"]);
+  });
+
+  it("#4124: a yes to a device that is leaving opens nothing", async () => {
+    const { port, doorCode } = await engine("always");
+    const first = await device(port, (await doorCode()).code, false);
+    const { peer } = await pair(port, (await doorCode()).code, { name: "Studio" });
+    const requestId = (await joining(first.peer, 1))!.requests[0]!.id;
+    // It said it closes, and hasn't yet: once the engine answered that, its own close waits on it.
+    await read(peer);
+    const raw = (peer.socket as unknown as { _socket: Socket })._socket;
+    raw.allowHalfOpen = true;
+    raw.end = () => raw;
+    const heard = new Promise((done) => raw.once("data", done));
+    peer.socket.close();
+    await heard;
+    expect(await answer(first.peer, requestId, true)).toEqual({
+      refused: "That device isn't waiting any more.",
+    });
+    expect(await names(first.peer)).toEqual(["MacBook"]);
+    raw.destroy();
   });
 
   it("#4124: a yes is for one request, and the first of a yes and a no stands", async () => {

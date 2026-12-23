@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   AcpAdapter,
+  CantAskEveryTimeError,
   CodexAdapter,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
@@ -98,6 +99,8 @@ import {
 } from "../src/work.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import type { ComputerHost } from "../src/computer.ts";
+import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
+import { addPerson } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // The switch is read again as each of the home's frames comes, as well as when the machine's home
@@ -208,7 +211,7 @@ function homeAgent(opened: OpenSessionInput[], reply: { text: string }): AgentAd
 async function machineAndHome(
   machineAgent: AgentAdapter,
   set: string | null = "subscription_chosen = 1",
-  before?: (me: Peer, taskId: string, botId: string) => Promise<void>,
+  before?: (me: Peer, taskId: string, botId: string, port: number) => Promise<void>,
   options: {
     first?: AgentAdapter;
     computerHost?: ComputerHost;
@@ -225,7 +228,12 @@ async function machineAndHome(
     const running = await startEngine({
       home: engineHome,
       remoteTurns: true,
-      google: { clientId: "test", groups: ["mail", "calendar"], keychain: memoryKeychain() },
+      google: {
+        clientId: "test",
+        clientSecret: "made-up",
+        groups: ["mail", "calendar"],
+        keychain: memoryKeychain(),
+      },
       ownerSecret: SECRET,
       agents: new Map([["codex", agent]]),
       env: { ONLY_AT_HOME: "home-value" },
@@ -262,7 +270,7 @@ async function machineAndHome(
   });
   const task = await command(first.me, "task.create", { botId, title: "Plan" });
   const taskId = (task.made as string[])[0]!;
-  await before?.(first.me, taskId, botId);
+  await before?.(first.me, taskId, botId, first.running.port);
   await first.running.close();
   if (set !== null) {
     const db = new DatabaseSync(join(engineHome, "record.sqlite"));
@@ -805,7 +813,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await command(me, "bot.update", { botId, model: "gpt-x" })).toMatchObject({ ok: true });
     expect(await call("set_bot_model", { subscription: "codex", model: "default" })).toMatchObject({
       error: false,
-      text: "Pip now runs on your ChatGPT plan, Codex's own choice of model.",
+      text: "Pip now runs on Codex, with the model Codex picks.",
     });
     expect(
       await call("set_bot_model", { bot: "Pip", subscription: "codex", model: "default" }),
@@ -831,7 +839,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
     expect(
       (await call("set_bot_model", { bot: "Ada", subscription: "codex", model: "default" })).text,
-    ).toMatch(/^Ada now runs on your ChatGPT plan, Codex's own choice of model\./);
+    ).toMatch(/^Ada now runs on Codex, with the model Codex picks\./);
   });
 
   it("#2531: at home a bot keeps the profile, other bots' jobs, linked tasks and their work in briefs", async () => {
@@ -1510,7 +1518,11 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const reply = "w".repeat(256 * 1024);
     const replies = KEPT_A_TURN / reply.length + 2;
     const program = scripted(
-      Array.from({ length: replies }, () => ({ type: "say", pieces: [reply] }) as const),
+      // Each its own: the same words right after themselves are written once.
+      Array.from(
+        { length: replies },
+        (_, at) => ({ type: "say", pieces: [`${at} ${reply}`] }) as const,
+      ),
     );
     let closed = false;
     const agent: AgentAdapter = {
@@ -1867,6 +1879,47 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
   });
 
+  it("#4320: a rule about one tool goes to the program there, and home hears which tools it can't hold one for", async () => {
+    const tools = ["mcp__mail", "mcp__mail__read"];
+    const report = { type: "tools" as const, tools, unheld: [], unheldTools: ["mcp__mail__a_b"] };
+    const agent = scripted([report, { type: "say", pieces: ["Hi."] }]);
+    const at = await machineAndHome(agent);
+    const rules = { deny: ["mcp__mail__read", "mcp__mail__a-b"] };
+    expect(await command(at.me, "bot.update", { botId: at.botId, rules })).toMatchObject({
+      ok: true,
+    });
+    await at.send("Hello.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect(agent.opened[0]!.rules).toEqual(rules);
+    expect(await botNow(at.me, "Pip")).toMatchObject({
+      tools,
+      ruleStatus: { deny: { mcp__mail__read: "bypassable", "mcp__mail__a-b": "not-enforced" } },
+    });
+  });
+
+  it("#4320: a Stop ends a turn whose session is still opening there at once, and it is closed once it opens", async () => {
+    const opens = Promise.withResolvers<void>();
+    const inner = scripted([{ type: "say", pieces: ["Never."] }]);
+    const close = vi.fn();
+    const openSession = vi.fn(async (input: OpenSessionInput) => {
+      await opens.promise;
+      const session = await inner.openSession(input);
+      session.subscribe(
+        (event) => event.type === "session" && event.status === "closed" && close(),
+      );
+      return session;
+    });
+    const capabilities = () => inner.capabilities();
+    const at = await machineAndHome({ kind: "scripted", capabilities, openSession });
+    await at.send("Hello.");
+    await settle(() => expect(openSession).toHaveBeenCalledOnce());
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "stopped" }]));
+    opens.resolve();
+    await settle(() => expect(close).toHaveBeenCalled());
+  });
+
   it("#2531: a session there is told only of the bots its bot can message", async () => {
     const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
     const there: string[] = [];
@@ -1960,6 +2013,31 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(lines).toEqual([carriedOnLine("codex")]);
   });
 
+  it("#4322: a bot there asked from a bot team's open chat is given what was said in it", async () => {
+    const agent = scripted([{ type: "say", pieces: ["There."] }]);
+    let chat = "";
+    const at = await machineAndHome(agent, undefined, async (me, _taskId, botId) => {
+      const make = async (kind: string, payload: Frame) =>
+        ((await command(me, kind, payload)).made as string[])[0]!;
+      const lead = await make("bot.create", { name: "Ada", job: "Leads.", agent: "codex" });
+      await settle(async () => expect(await botNow(me, "Ada")).toMatchObject({ status: "ready" }));
+      const members = [{ botId: lead }, { botId }];
+      const team = { name: "Homes", leadBotId: lead, members, route: "open" };
+      chat = await make("botTeam.chat", { teamId: await make("botTeam.create", team) });
+      await make("message.send", { taskId: chat, text: "The launch is on Friday." });
+      await settle(async () =>
+        expect((await snapshot(me, chat)).turns).toMatchObject([{ status: "finished" }]),
+      );
+    });
+    const asked = { taskId: chat, botId: at.botId, text: "Is it ready?" };
+    expect(await command(at.me, "task.handTo", asked)).toMatchObject({ ok: true });
+    await settle(() => expect(agent.started).toHaveLength(1));
+    const { text, context } = agent.started[0]!;
+    expect(text).toBe("Is it ready?");
+    expect(context).toMatch(/\[The person, [^\]]+\]\n> The launch is on Friday\./u);
+    expect(context).toMatch(/\[The bot Ada, [^\]]+\]\n> At home/u);
+  });
+
   it("#4332: a turn there whose conversation is too long goes on in a new one there, handed what was said", async () => {
     const capabilities = { permissionModes: [...MODES] };
     const full = new ScriptedAgent({
@@ -2022,6 +2100,79 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await at.send("Plan the launch.");
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     expect(agent.opened[0]!.rules).toEqual(rules);
+  });
+
+  it("#3617: a Member's turn there asks before every change, and isn't run on a machine whose program is an older version, or can't be told to", async () => {
+    const turns: ScriptStep[][] = [[{ type: "say", pieces: ["Planned."] }]];
+    const modes = [...MODES];
+    const scripted = () => new ScriptedAgent({ turns, capabilities: { permissionModes: modes } });
+    const { asksEveryTime: _not, ...before } = scripted().capabilities();
+    /** A program whose version the machine knows only once it has looked, and each time again. */
+    const versioned = (program: { can: boolean; known?: boolean }, opens?: () => void) => {
+      const agent = scripted();
+      const open = agent.openSession.bind(agent);
+      return Object.assign(agent, {
+        capabilities: () => ({ ...before, asksEveryTime: program.known === true }),
+        look: async () => {
+          program.known = program.can;
+          return { found: true, signedIn: true } as const;
+        },
+        openSession: async (input: OpenSessionInput) => {
+          opens?.();
+          if (!program.can) throw new CantAskEveryTimeError();
+          return open(input);
+        },
+      });
+    };
+    const run = async (agent: ScriptedAgent, sends = true) => {
+      let token = "";
+      const at = await machineAndHome(
+        agent,
+        "subscription_chosen = 1",
+        async (me, _taskId, _botId, port) => {
+          const { value } = await ask(me, "call", "device.code.create");
+          const { code } = value as { code: string };
+          const phone = await connect(port);
+          phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Sam's" } });
+          const { device } = await until(phone, (frame) => frame.t === "welcome");
+          token = String((device as Frame).token);
+        },
+        {
+          record: (db) => {
+            addPerson(db);
+            db.exec("UPDATE devices SET person_id = 'sam' WHERE name = 'Sam''s'");
+          },
+        },
+      );
+      const sam = await connect(at.running.port);
+      sam.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+      await until(sam, (frame) => frame.t === "welcome");
+      const payload = { taskId: at.taskId, text: "Plan the week." };
+      const sent = await command(sam, "message.send", payload);
+      expect(sent).toMatchObject(sends ? { ok: true } : { ok: false, reason: CANT_ASK_REFUSED });
+      return at;
+    };
+    const newer = versioned({ can: true });
+    const there = await run(newer);
+    await settle(async () => expect(await there.turns()).toMatchObject([{ status: "finished" }]));
+    expect(newer.opened.map((each) => [each.permissionMode, each.asksEveryTime])).toEqual([
+      ["ask", true],
+    ]);
+
+    // A machine on an earlier version of Clawtrate says nothing of it.
+    const silent = Object.assign(scripted(), { capabilities: () => before });
+    for (const agent of [silent, versioned({ can: false })]) {
+      expect(await (await run(agent, false)).turns()).toEqual([]);
+      expect(agent.opened).toEqual([]);
+    }
+
+    // Its program is an older one by the time the session opens.
+    const program = { can: true };
+    const changed = versioned(program, () => (program.can = false));
+    const not = await run(changed);
+    await settle(async () => expect(await not.turns()).toMatchObject([{ status: "failed" }]));
+    expect(JSON.stringify(await not.turns())).toContain(CANT_ASK_REFUSED);
+    expect(changed.opened).toEqual([]);
   });
 
   it("#2531: the home holds the bot's rules on its own tools, whatever the program there does with them", async () => {
@@ -2539,6 +2690,63 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     expect(agent.started).toHaveLength(1);
   });
 
+  it("#2532: a routine due just after its machine's link was lost waits for it rather than being skipped", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Planned."] }]);
+    const at = await machineAndHome(agent);
+    // Long after the home's start, so only the lost link counts.
+    at.clock.advance(3_600_000);
+    await at.drop();
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "once", at: at.clock.now() + 30_000 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    const runs = async () =>
+      ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs;
+    at.clock.advance(30_000);
+    await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
+    expect(agent.started).toEqual([]);
+    await at.back();
+    await settle(async () =>
+      expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
+  it("#2532: a routine due once its machine has connected, before it says what its agents can do, waits for that rather than being skipped", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Planned."] }]);
+    const at = await machineAndHome(agent);
+    await at.drop();
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    const runs = async () =>
+      ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs;
+    // The machine's session, welcomed, that says nothing more.
+    const machine = await connect(at.running.port);
+    machine.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      credential: readWork(at.work).home!.token,
+    });
+    expect(await machine.next()).toMatchObject({ t: "welcome" });
+    at.clock.advance(3_600_000);
+    await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
+    expect(agent.started).toEqual([]);
+    machine.socket.close();
+    await at.back();
+    await settle(async () =>
+      expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
   it("#2532: a question left open outlives a machine's cut-off until it is answered, and an approval can't be granted after it", async () => {
     const agent = sessionsOf(
       [
@@ -2600,6 +2808,25 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
 });
 
 describe("the home's remote adapter", () => {
+  it("#3617: a machine whose program can ask before every change, but that doesn't say it tells it to, can't", async () => {
+    const hub = createMachineHub({ names: () => [] });
+    const link = hub.link("machine-1", () => {});
+    const agents = { codex: { ...CODEX_THERE, asksEveryTime: true } };
+    const bot = { botId: "pip", agent: "codex", subscription: "codex" } as const;
+    for (const [said, can] of [
+      [{}, false],
+      [{ asksWhenTold: "yes" }, false],
+      [{ asksWhenTold: true }, true],
+    ] as const) {
+      link.receive({ kind: "agents", agents, ...said });
+      await hub.canAskEveryTimeNow("machine-1", "codex");
+      expect(hub.canAskEveryTime("machine-1", "codex")).toBe(can);
+      // What a turn goes by, just before it runs.
+      const adapter = hub.adapter("machine-1", bot)!;
+      expect(adapter.capabilities().asksEveryTime === true).toBe(can);
+    }
+  });
+
   /** A hub linked to one machine, with every frame it sent kept. */
   const linked = (hub = createMachineHub({ names: () => [{ id: "otto", name: "Otto" }] })) => {
     const sent: Payload[] = [];

@@ -432,6 +432,20 @@ describe("#3365: whether the engine keeps briefs", () => {
       ...more,
     }) as Extract<ServerFrame, { t: "welcome" }>;
 
+  it("#4124: what this device may do with Google accounts and phones' codes is what its engine says", () => {
+    const said = (more = {}) => {
+      const { googleAccounts, phoneCodes } = welcomed(initialState.connection, welcome(more), 0);
+      return { googleAccounts, phoneCodes };
+    };
+    // Not known before any hello.
+    expect(initialState.connection.googleAccounts).toBeUndefined();
+    expect(said()).toEqual({ googleAccounts: false, phoneCodes: false });
+    expect(said({ connections: true, phoneCodes: true })).toEqual({
+      googleAccounts: true,
+      phoneCodes: true,
+    });
+  });
+
   it("#3365: is its welcome's `briefs`, and false for an engine from before", () => {
     expect(welcomed(initialState.connection, welcome({ briefs: true }), 0).briefs).toBe(true);
     expect(welcomed(initialState.connection, welcome(), 0).briefs).toBe(false);

@@ -11,6 +11,7 @@ import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
 import { modelsOf } from "./bots/words.ts";
 import { UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
+import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./help-context.tsx";
@@ -19,6 +20,7 @@ import {
   gatewayStamp,
   type ComputerUseChange,
   isTerminal,
+  refusedWeekLimit,
   type Bot,
   type OutgoingMessage,
   type Run,
@@ -34,7 +36,6 @@ import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import {
-  messageDrawn,
   botOfSession,
   endingOf,
   folderExplains,
@@ -50,17 +51,19 @@ import {
   type Resend,
 } from "./live.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
-import { useShowCommands, useShowThinking } from "./preferences.ts";
+import { useShowCommands } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { WithLinkSites } from "./LinkSites.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { useMessageEnv, useMessageTranscript } from "./Messages.tsx";
+import { MessageUnit, useMessageEnv, useMessageTranscript } from "./Messages.tsx";
 import { BriefReply } from "./brief/BriefReply.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { transcriptInSync } from "./live-flags.ts";
+
+const NOT_SENT_AGAIN = "Couldn't send it again.";
 
 /** Your message while the engine holds it, with what is known about its delivery. */
 export function OutgoingBubble({
@@ -195,11 +198,16 @@ export function RunReply({ run }: { run: Run }) {
   const item = run.textItemId
     ? transcript?.items.find((each) => each.id === run.textItemId)
     : undefined;
+  // Whole, it can be answered and reacted to like every other message, while the run goes on (#4730).
+  const messageId = item?.messageId;
+  const message = messageId ? { messageId, role: "assistant" as const, text: run.text } : null;
   const brief = item && drawnBrief(item);
   if (item && brief)
     return (
       <WholeReply id={id}>
-        <BriefReply brief={brief} sentAt={item.timestamp} />
+        <MessageUnit message={message}>
+          <BriefReply brief={brief} sentAt={item.timestamp} />
+        </MessageUnit>
       </WholeReply>
     );
   // Cut off only if the reply was not complete when the run stopped or failed.
@@ -214,16 +222,18 @@ export function RunReply({ run }: { run: Run }) {
   );
   return (
     <WholeReply id={id}>
-      <WithLinkSites>
-        {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
-            gateway cut short is drawn as text, as its saved row is. */}
-        {gatewayCut ? (
-          bubble(run.text)
-        ) : (
-          <WithDrafts text={run.text} messageId={null} bubble={bubble} />
-        )}
-        {gatewayCut && <LiveCutNotice />}
-      </WithLinkSites>
+      <MessageUnit message={gatewayCut ? null : message}>
+        <WithLinkSites>
+          {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
+              gateway cut short is drawn as text, as its saved row is. */}
+          {gatewayCut ? (
+            bubble(run.text)
+          ) : (
+            <WithDrafts text={run.text} messageId={null} bubble={bubble} />
+          )}
+          {gatewayCut && <LiveCutNotice />}
+        </WithLinkSites>
+      </MessageUnit>
       {cut && <IncompleteCaption />}
     </WholeReply>
   );
@@ -282,9 +292,9 @@ function HandoffList({ lines }: { lines: readonly HandoffLine[] }) {
       {lines.map((line) =>
         "stopped" in line ? (
           <li key="stopped">
-            Stopped with it:{" "}
+            Also stopped:{" "}
             {line.stopped.map((each, index) => (
-              <Fragment key={each.taskId}>
+              <Fragment key={each.botId}>
                 {index === 0 ? "" : index === line.stopped.length - 1 ? " and " : ", "}
                 <span data-testid="stop-handoff" data-bot-id={each.botId} data-outcome="stopped">
                   {each.text}
@@ -417,10 +427,9 @@ function RunEndingCard({
   // The failed call the turn ended on stands above the card with its reason (#3339).
   const reasonInView = useReasonInView(run.id);
   // Review work goes only where there is something to go to (#3888): a step the conversation draws,
-  // which with Show commands off is only the failed call a run stays in view with, and a reply as
-  // the conversation draws it (`messageDrawn`).
+  // which with Show commands off is only the failed call a run stays in view with, and a reply
+  // the conversation holds.
   const [commandsShown] = useShowCommands();
-  const [thinkingShown] = useShowThinking();
   const keptCall = useKeptCall(run.id);
   const target = run.recovery?.target;
   const reviewable =
@@ -432,21 +441,34 @@ function RunEndingCard({
               (step.id === target.id || step.toolCallId === target.id) &&
               step.toolCallId === keptCall,
           ))
-      : target?.kind === "reply" &&
-        transcript.items.some(
-          (item) =>
-            item.id === target.id &&
-            messageDrawn(item, { commands: commandsShown, thinking: thinkingShown }),
-        );
+      : target?.kind === "reply" && transcript.items.some((item) => item.id === target.id);
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+  /** Try again refused at the bot's weekly limit. */
+  const [atLimit, setAtLimit] = useState<AtWeekLimit | null>(null);
+  const beforeRetry = () => {
+    setRetryError(null);
+    setAtLimit(null);
+    setRetrying(true);
+  };
+  const retryRefused = (error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    const refused = refusedWeekLimit(error);
+    if (refused) setAtLimit({ refused, reason });
+    else setRetryError(reason);
+  };
   const [retrying, setRetrying] = useState(false);
   // A used-up card stands only until its reset: then the not-run card shows, with Try again. Its
-  // clock wakes at that reset, the turn's or its subscription's own mark's, whichever comes first.
+  // clock wakes at that reset, the turn's or its subscription's own mark's, whichever comes first,
+  // and as the week a weekly limit refused it in ends.
   const usageLimited = run.error?.kind === "usage-limit";
-  const now = useNowUntil(
-    usageLimited ? [run.error?.resetsAt, ranOn(run, accounts.accounts)?.out?.until] : [],
-  );
+  const now = useNowUntil([
+    ...(usageLimited ? [run.error?.resetsAt, ranOn(run, accounts.accounts)?.out?.until] : []),
+    atLimit?.refused.resetsAt,
+  ]);
+  // While the limit refuses it, Try again would only be refused again: the refusal's own buttons
+  // stand in its place.
+  const refusing = useStillRefused(atLimit?.refused, bots, now);
   const [computerUseResult, setComputerUseResult] = useState<ComputerUseChange | null>(null);
   const [changingComputerUse, setChangingComputerUse] = useState(false);
   // The latest Computer Use press: a failed Put back or Turn it back on says so while still off.
@@ -510,15 +532,13 @@ function RunEndingCard({
     // Only a run whose message never reached its agent offers to send it again.
     const messageId = restart === undefined || restart.sendAgain ? run.anchorItemId : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
-    const sendAgain = () => {
+    const sendAgain = (pastWeek = false) => {
       if (behind || !messageId) return;
-      setRetryError(null);
-      setRetrying(true);
+      beforeRetry();
+      const past = pastWeek && { pastWeekLimit: true as const };
       void bridge
-        .invoke({ type: "sendAgain", key: taskKey, messageId })
-        .catch((error: unknown) =>
-          setRetryError(error instanceof Error ? error.message : String(error)),
-        )
+        .invoke({ type: "sendAgain", key: taskKey, messageId, ...past })
+        .catch(retryRefused)
         .finally(() => setRetrying(false));
     };
     return (
@@ -527,15 +547,16 @@ function RunEndingCard({
         <div>
           <p>
             <b>{restart?.title ?? `${bot.name} stopped when Clawtrate restarted.`}</b>
-            {messageId && (
+            {messageId && !refusing && (
               <>
                 {" "}
                 <button
+                  ref={retryRef}
                   type="button"
                   className="button"
                   data-size="sm"
                   disabled={retrying || behind}
-                  onClick={sendAgain}
+                  onClick={() => sendAgain()}
                 >
                   Try again
                 </button>
@@ -562,6 +583,18 @@ function RunEndingCard({
           )}
           {handoffs.length > 0 && <HandoffList lines={handoffs} />}
           {retryError && <p data-testid="retry-error">Couldn't send it again: {retryError}</p>}
+          {atLimit && (
+            <WeekLimitRefusal
+              at={atLimit}
+              title={NOT_SENT_AGAIN}
+              replaces
+              announce={announce}
+              fallbackFocus={retryRef}
+              disabled={retrying || behind}
+              onSend={() => sendAgain(true)}
+              onOver={() => setAtLimit(null)}
+            />
+          )}
         </div>
       </div>
     );
@@ -699,22 +732,24 @@ function RunEndingCard({
   const retry = again === null ? planned.retry : null;
   if (resentAway) return null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
-  const tryAgain = () => {
+  const tryAgain = (pastWeek = false) => {
     if (!resend || behind) return;
-    setRetryError(null);
-    setRetrying(true);
+    beforeRetry();
+    const past = pastWeek && { pastWeekLimit: true as const };
     const again = notRun
       ? bridge.invoke({
           type: "retryNotRun",
           key: taskKey,
           runId: run.id,
           stamp: gatewayStamp(connection),
+          ...past,
         })
       : resend.kind === "again"
         ? bridge.invoke({
             type: "sendAgain",
             key: taskKey,
             messageId: resend.messageId,
+            ...past,
           })
         : resend.kind === "retained"
           ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId })
@@ -726,12 +761,20 @@ function RunEndingCard({
               attachmentIds: [],
               ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
             });
-    void again
-      .catch((error: unknown) =>
-        setRetryError(error instanceof Error ? error.message : String(error)),
-      )
-      .finally(() => setRetrying(false));
+    void again.catch(retryRefused).finally(() => setRetrying(false));
   };
+  const refusedAtLimit = atLimit && (
+    <WeekLimitRefusal
+      at={atLimit}
+      title={NOT_SENT_AGAIN}
+      replaces
+      announce={announce}
+      fallbackFocus={retryRef}
+      disabled={retrying || behind}
+      onSend={() => tryAgain(true)}
+      onOver={() => setAtLimit(null)}
+    />
+  );
   // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
   // the first-run page at that agent's row. Once the record shows that agent ready, it says so,
   // with Try again.
@@ -764,15 +807,17 @@ function RunEndingCard({
             {retryError}
           </p>
         )}
-        {(ready ? resend !== null : connection.canManage) && (
+        {ready && refusedAtLimit}
+        {(ready ? resend !== null && !refusing : connection.canManage) && (
           <div className="fr-acts">
             <button
+              ref={retryRef}
               type="button"
               className="button"
               data-size="sm"
               data-variant="primary"
               disabled={ready && (retrying || behind)}
-              onClick={ready ? tryAgain : () => requestAgentsPage(agent)}
+              onClick={ready ? () => tryAgain() : () => requestAgentsPage(agent)}
             >
               {ready ? "Try again" : missing ? FR.setUp : FR.signIn}
             </button>
@@ -793,7 +838,19 @@ function RunEndingCard({
         binding={binding}
         accounts={accounts}
         connection={connection}
-        retry={resend ? { send: tryAgain, busy: retrying, error: retryError, held: behind } : null}
+        retry={
+          resend
+            ? {
+                send: () => tryAgain(),
+                busy: retrying,
+                error: retryError,
+                atLimit: refusedAtLimit,
+                refusing,
+                button: retryRef,
+                held: behind,
+              }
+            : null
+        }
       />
     );
   }
@@ -1076,6 +1133,7 @@ function RunEndingCard({
         undo ||
         (turnBackOn && canManage)) && (
         <div className="turn-error-actions">
+          {refusedAtLimit}
           {connectAccount && (
             <button
               type="button"
@@ -1111,7 +1169,7 @@ function RunEndingCard({
             </button>
           )}
           {!tryFirst && (repeated ? ways.slice(0, 1) : ways).map(wayButton)}
-          {resend && (
+          {resend && !refusing && (
             <button
               ref={retryRef}
               type="button"
@@ -1127,7 +1185,7 @@ function RunEndingCard({
                 behind ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
               }
-              onClick={tryAgain}
+              onClick={() => tryAgain()}
             >
               Try again
             </button>

@@ -24,6 +24,7 @@ import { servedType } from "../src/tools/send-file.ts";
 import {
   FILE_TYPES,
   ENGINE_PROTOCOL,
+  KEPT_FILE_DAYS,
   MAX_CONNECTION_UPLOADS,
   MAX_ENGINE_UPLOADS,
   MAX_UNSENT_FILE_BYTES,
@@ -55,6 +56,7 @@ vi.mock("../src/wire/scopes.ts", async (actual) => {
 });
 
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 /** The first bytes of a PNG, and a few more: a made-up picture. */
 const PICTURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6]);
 const TEXT = Buffer.from("made-up notes for a test\n");
@@ -74,10 +76,11 @@ async function engine(
     home?: string;
     turns?: ScriptStep[][];
     capabilities?: Partial<AgentCapabilities>;
+    clock?: ReturnType<typeof manualClock>;
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-files-"), "home");
-  const clock = manualClock();
+  const clock = options.clock ?? manualClock();
   let released = false;
   const held: (() => void)[] = [];
   const agent = new ScriptedAgent({
@@ -599,6 +602,124 @@ describe("an end said again", () => {
     expect((await again(aged)).value).toEqual(aged.end.value);
     clock.advance((PUT_FILE_KEEP_MINUTES + 2) * MINUTE);
     expect(await again(aged)).toMatchObject(NOT_OPEN);
+  });
+});
+
+describe("#4791: the files of a message that waits to be sent again", () => {
+  /** A task whose bot is busy, and a message waiting behind with `names`, taken back. */
+  const takenBack = async (peer: Peer, names: string[]) => {
+    const { botId, taskId } = await botAndTask(peer);
+    await command(peer, "message.send", { taskId, text: "Please wait" });
+    const files: string[] = [];
+    for (const name of names) files.push(await putFile(peer, taskId, name, Buffer.from(name)));
+    const waiting = { taskId, text: "Then this", files, queue: true };
+    const { made } = await command(peer, "message.send", waiting);
+    const messageId = (made as string[])[0];
+    expect(await command(peer, "queued.take-back", { messageId })).toMatchObject({ ok: true });
+    return { botId, taskId, files };
+  };
+  const there = async (peer: Peer, taskId: string, fileId: string) =>
+    "bytes" in (await readAll(peer, taskId, fileId));
+
+  it("#4791: a taken-back message's files stay an hour, a day and 30 days, over a restart, and go with a send", async () => {
+    const first = await engine({ turns: [HOLD] });
+    const before = await owner(first.engine.port);
+    const { taskId, files } = await takenBack(before, ["seeds.txt", "beds.txt"]);
+    const onlyPut = await putFile(before, taskId, "only-put.txt", TEXT);
+    first.clock.advance((PUT_FILE_KEEP_MINUTES + 1) * MINUTE);
+    expect(await there(before, taskId, onlyPut)).toBe(false);
+    for (const id of files) expect(await there(before, taskId, id)).toBe(true);
+    first.release();
+    await first.engine.close();
+
+    const { engine: next, clock, home } = await engine({ home: first.home, clock: first.clock });
+    const peer = await owner(next.port);
+    clock.advance(DAY);
+    for (const id of files) expect(await there(peer, taskId, id)).toBe(true);
+    clock.advance((KEPT_FILE_DAYS - 2) * DAY);
+    const sent = await command(peer, "message.send", { taskId, text: "Then this", files });
+    expect(sent).toMatchObject({ ok: true });
+    // Sent, they are the message's for good.
+    clock.advance(2 * KEPT_FILE_DAYS * DAY);
+    const message = messagesOf(await snapshot(peer, taskId)).find(
+      (each) => each.text === "Then this",
+    );
+    expect((message?.files as Frame[]).map((file) => file.id)).toEqual(files);
+    for (const id of files) expect(await there(peer, taskId, id)).toBe(true);
+    expect(listed(join(home, "files"))).toHaveLength(2);
+  });
+
+  it("#4791: they go after 30 days, and a message that names one is refused whole", async () => {
+    const { home, engine: running, clock } = await engine({ turns: [HOLD] });
+    const peer = await owner(running.port);
+    const { taskId, files } = await takenBack(peer, ["seeds.txt"]);
+    clock.advance(KEPT_FILE_DAYS * DAY + 2 * MINUTE);
+    expect(await there(peer, taskId, files[0]!)).toBe(false);
+    expect(listed(join(home, "files"))).toEqual([]);
+    const count = messagesOf(await snapshot(peer, taskId)).length;
+    expect(await command(peer, "message.send", { taskId, text: "Then this", files })).toMatchObject(
+      {
+        ok: false,
+        reason: FILE_NOT_HERE,
+      },
+    );
+    expect(messagesOf(await snapshot(peer, taskId))).toHaveLength(count);
+  });
+
+  it("#4791: one taken off the message goes at once, and all go with their task", async () => {
+    const { home, engine: running } = await engine({ turns: [HOLD] });
+    const peer = await owner(running.port);
+    const { taskId, files } = await takenBack(peer, ["seeds.txt", "beds.txt"]);
+    expect(await call(peer, "file.drop", { fileId: files[0] })).toMatchObject({ ok: true });
+    expect(listed(join(home, "files"))).toHaveLength(1);
+    expect(await there(peer, taskId, files[1]!)).toBe(true);
+    expect(await command(peer, "task.delete", { taskId })).toMatchObject({ ok: true });
+    expect(await there(peer, taskId, files[1]!)).toBe(false);
+    expect(listed(join(home, "files"))).toEqual([]);
+  });
+
+  it("#4791: a refused message's files, asked to be kept, stay as long, and only in their own task", async () => {
+    const { engine: running, clock } = await engine({ turns: [HOLD] });
+    const peer = await owner(running.port);
+    const { botId, taskId } = await botAndTask(peer);
+    const other = await newTask(peer, botId);
+    const files = [
+      await putFile(peer, taskId, "seeds.txt", TEXT),
+      await putFile(peer, taskId, "beds.txt", PICTURE),
+    ];
+    const theirs = await putFile(peer, other, "theirs.txt", TEXT);
+    const keep = (fileIds: unknown, inTask = taskId) =>
+      call(peer, "file.keep", { taskId: inTask, fileIds });
+    // All of them, or none: one of another task, one gone, one twice.
+    for (const [fileIds, reason] of [
+      [[files[0], theirs], FILE_NOT_HERE],
+      [["no-such-file"], FILE_NOT_HERE],
+      [[files[0], files[0]], "A file is named twice."],
+      ["seeds.txt", "A message's files are named by their ids."],
+    ] as const) {
+      expect(await keep(fileIds)).toMatchObject({ ok: false, reason });
+    }
+    expect(await keep(files, "no-such-task")).toMatchObject({ ok: false });
+    expect(await keep(files)).toMatchObject({ ok: true, value: { kept: files } });
+
+    clock.advance((PUT_FILE_KEEP_MINUTES + 1) * MINUTE);
+    expect(await there(peer, other, theirs)).toBe(false);
+    // Refused again days later, they are kept from then.
+    clock.advance((KEPT_FILE_DAYS - 1) * DAY);
+    expect(await keep(files)).toMatchObject({ ok: true });
+    clock.advance((KEPT_FILE_DAYS - 1) * DAY);
+    expect(await command(peer, "message.send", { taskId, text: "Now", files })).toMatchObject({
+      ok: true,
+    });
+    expect(await keep(files)).toMatchObject({ ok: false, reason: FILE_NOT_HERE });
+
+    const reader = await connect(running.port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: READER });
+    await reader.next();
+    expect(await call(reader, "file.keep", { taskId, fileIds: files })).toMatchObject({
+      ok: false,
+      reason: "not allowed",
+    });
   });
 });
 
