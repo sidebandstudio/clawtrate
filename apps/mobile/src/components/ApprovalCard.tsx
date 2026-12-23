@@ -24,6 +24,7 @@ import { macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH } from "../theme/index.ts";
+import { FileNames } from "./FileNames.tsx";
 import { MailCard } from "./MailCard.tsx";
 import { RequestFrame } from "./QuestionCard.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -117,6 +118,7 @@ export function ApprovalCard({
           {tag}
         </Txt>
         <Txt color="text-muted">{outcome}</Txt>
+        <FileNames files={card.plugin?.files} />
         {callText}
       </RequestFrame>
     );
@@ -178,6 +180,7 @@ export function ApprovalCard({
       <Txt testID="approval-title" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
         {title}
       </Txt>
+      <FileNames files={card.plugin?.files} />
       {reason && (
         <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
           {redact(reason)}
