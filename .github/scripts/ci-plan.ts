@@ -212,6 +212,8 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
+  // Built and run by test/windows.test.ts with the Microsoft compiler.
+  "apps/desktop/test/windows/**",
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/agents/test/windows-attachments.test.ts",

@@ -1,6 +1,17 @@
 import { execFileSync } from "node:child_process";
 import type * as ChildProcesses from "node:child_process";
-import { beforeEach, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  buildComputerHelper,
+  checkComputerHelper,
+  COMPILE,
+  compileWindows,
+  readImage,
+} from "../apps/desktop/packaging/windows/computer-helper.ts";
 import {
   mainWindowTitle,
   taskbarOverlayDescription,
@@ -207,3 +218,123 @@ it.runIf(process.platform === "win32")(
   },
   40_000,
 );
+
+// The Windows computer helper (#2880), built with the Microsoft compiler on the runner. None of
+// these cases sends input. The helper is never told which processes are Clawtrate's, so every
+// place input could land is unknown, and every send also names a display that can't be current:
+// each is refused before SendInput.
+describe.runIf(process.platform === "win32")("the Windows computer helper", () => {
+  const TOKEN = "0123456789abcdef0123456789abcdef";
+  const NO_DISPLAY = "5000 4294967295 1 1 1";
+  let folder: string;
+  let helper: string;
+  let rules: string;
+  let real: typeof ChildProcesses;
+
+  beforeAll(async () => {
+    real = await vi.importActual<typeof ChildProcesses>("node:child_process");
+    // The build runs cl through execFileSync, which this file replaces with a stand-in.
+    vi.mocked(execFileSync).mockImplementation(real.execFileSync);
+    folder = mkdtempSync(join(tmpdir(), "computer-helper-"));
+    helper = join(folder, "computer-helper.exe");
+    rules = join(folder, "computer-helper-rules.exe");
+    buildComputerHelper(helper);
+    compileWindows(
+      join(import.meta.dirname, "../apps/desktop/test/windows/computer-helper-rules.c"),
+      rules,
+      COMPILE,
+      [],
+    );
+  }, 300_000);
+  afterAll(() => {
+    if (folder) rmSync(folder, { recursive: true, force: true });
+  });
+
+  /** The helper on pipes, asked one line at a time. */
+  function start() {
+    const child = real.spawn(helper, [], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const lines: string[] = [];
+    const waiting: ((line: string) => void)[] = [];
+    let errors = "";
+    child.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      const next = waiting.shift();
+      if (next) next(line);
+      else lines.push(line);
+    });
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    const ask = (line: string) =>
+      new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error(`no answer to ${line.split(" ")[0]}`)),
+          10_000,
+        );
+        waiting.push((answer) => {
+          clearTimeout(timer);
+          resolve(answer);
+        });
+        child.stdin.write(line + "\n");
+      });
+    return { child, ask, exited, lines, errors: () => errors };
+  }
+
+  it("#2880: the computer helper builds with every protection the build asks for", () => {
+    const bytes = readFileSync(helper);
+    expect(readImage(bytes).machine).toBe(0x8664);
+    expect(checkComputerHelper(bytes)).toEqual([]);
+  });
+
+  it("#2880: the computer helper's rules hold under the Microsoft compiler", () => {
+    const run = real.spawnSync(rules, [], { encoding: "utf8", timeout: 120_000 });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+  }, 150_000);
+
+  it("#2880: the computer helper answers and refuses on the runner, and sends no input", async () => {
+    const { ask, child, exited, lines, errors } = start();
+    expect(await ask("check")).toMatch(
+      /^(ready \d+ [1-9]\d* [1-9]\d* [1-9]\d*|service|locked|dialog|display|unknown)$/,
+    );
+    expect(await ask("use")).toMatch(/^use (\d+ \d+|unknown)$/);
+    expect(await ask("land keyboard")).toBe("land unknown");
+    expect(await ask("land 1 1")).toBe("land unknown");
+    expect(await ask("mark")).toBe("marked");
+    const send = (token: string, generation: number) =>
+      `send ${token} ${generation} ${NO_DISPLAY} key 65`;
+    expect(await ask(send(TOKEN, 1))).toBe("refused cancelled"); // nothing armed yet
+    expect(await ask(`arm ${TOKEN} 5`)).toBe("armed");
+    expect(await ask(send("f".repeat(32), 5))).toBe("refused token");
+    expect(await ask(send(TOKEN, 4))).toBe("refused token");
+    // Armed and current, it is still refused, by the desktop, the session or the display.
+    expect(await ask(send(TOKEN, 5))).toMatch(/^refused (service|session|locked|dialog|display)$/);
+    expect(await ask(`send ${TOKEN} 5 ${NO_DISPLAY} click 0 0 left 1`)).toMatch(
+      /^refused (service|session|locked|dialog|display)$/,
+    );
+    expect(await ask("cancel")).toBe("cancelled");
+    expect(await ask(send(TOKEN, 5))).toBe("refused cancelled");
+    // An arm must name a newer generation. Anything else ends the helper, unanswered.
+    child.stdin.write(`arm ${TOKEN} 5\n`);
+    expect(await exited).toBe(3);
+    expect(lines).toEqual([]);
+    expect(errors()).toBe("");
+  }, 60_000);
+
+  it("#2880: the computer helper exits at the end of input and at any line it doesn't expect, and sends no input", async () => {
+    const cases: [string, number][] = [
+      ["", 0],
+      ["check\n", 0],
+      ["bogus\n", 2],
+      ["check\r\n", 2],
+      ["check \n", 2],
+      ["a".repeat(8449), 2],
+      [`send ${TOKEN} 1 ${NO_DISPLAY} key 1\n`, 2],
+      [`arm ${TOKEN} 2\narm ${TOKEN} 1\n`, 3],
+    ];
+    for (const [input, code] of cases) {
+      const { child, exited, errors } = start();
+      child.stdin.end(input);
+      expect(await exited, JSON.stringify(input.slice(0, 40))).toBe(code);
+      expect(errors()).toBe("");
+    }
+  }, 120_000);
+});
