@@ -335,7 +335,8 @@ it("#309: only a copy refused for a quote in its folder says to run the new inst
   );
   expect(offer.actions).toEqual(["Check for updates"]);
   expect(offer.html).toContain(steps);
-  // Another copy or a per-machine install is involved in the other refusals, so they don't say it.
+  // The others involve another copy or a machine-wide install, or Clawtrate can't confirm where
+  // the installer would write, so they don't say it.
   for (const [reason] of restartFailures)
     expect(render({ kind: "handoff-failed", version: "1.1.0", reason }).html).not.toMatch(
       /download\/windows|run it/,
