@@ -1,5 +1,6 @@
 // The Windows installer's handoff, with the PowerShell helper replaced: what it is given and how
-// its answer becomes the restart's outcome. The helper itself runs on Windows in the upgrade trial.
+// its answer becomes the restart's outcome. The helper's install guard runs on Windows in
+// windows-install-guard.test.ts, and the whole update in the upgrade trial.
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -108,6 +109,12 @@ it("#309: the pinned installer picks its destination from its own key, elevating
   expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false });
   expect(config.nsis).not.toHaveProperty("guid");
   expect(config.win?.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
+  // The key comes from the app id alone: no Windows app id of its own and no key in the include.
+  expect(config.win).not.toHaveProperty("appId");
+  expect(config.nsis).toMatchObject({ include: "packaging/installer.nsh" });
+  expect(
+    readFileSync(join(import.meta.dirname, "../../packaging/installer.nsh"), "utf8"),
+  ).not.toMatch(/INSTALL_REGISTRY_KEY|APP_GUID/);
 });
 
 it("#309: the helper reads the key the pinned installer registers, for the folder the app runs from", async () => {
@@ -148,25 +155,29 @@ it("#309: the helper checks the registration last, with the bytes held, before i
   const run = runner("started");
   await windowsInstaller(run, perUser).launch(file, new AbortController().signal, () => {});
   const [script] = run.mock.calls[0]!;
-  const guard = script.indexOf('if (!InPlace(key, app)) return "elsewhere";');
+  const guard = script.indexOf('if (!InPlace(machine, user, key, app)) return "elsewhere";');
   expect(guard).toBeGreaterThan(script.indexOf("ComputeHash"));
   expect(guard).toBeLessThan(script.indexOf("Process.Start"));
-  // Any per-machine value refuses, read before the per-user one, in the installer's view, unexpanded.
+  // The guard gets the computer's two hives in the installer's view. What it decides from them
+  // runs on Windows against hives of the test's own in windows-install-guard.test.ts.
   expect(script).toContain(
-    "if (Location(RegistryHive.LocalMachine, key, out kind) != null) return false;",
+    "using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))",
   );
-  expect(script.indexOf("RegistryHive.LocalMachine")).toBeLessThan(
-    script.indexOf("RegistryHive.CurrentUser"),
+  expect(script).toContain(
+    "using (var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))",
   );
-  expect(script).toContain("RegistryKey.OpenBaseKey(hive, RegistryView.Registry64)");
-  expect(script).toContain("RegistryValueOptions.DoNotExpandEnvironmentNames");
-  expect(script).toContain("kind != RegistryValueKind.String");
-  // Folders compare by volume and file index, never by how a path is spelled.
-  expect(script).toContain("return running != null && running == Folder((string)user);");
-  expect(script).toContain("CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)");
-  expect(script).not.toMatch(/ToLower|ToUpper|StartsWith|EndsWith|GetFullPath|Equals\(|Compare\(/);
-  // Anything it can't read refuses.
-  expect(script).toMatch(/\} catch \{\s+return false;\s+\}/);
+  // Those are the only hives it opens, and it is handed them in that order.
+  expect(script.match(/RegistryHive\.|RegistryView\.|InPlace\(/g)).toEqual([
+    "InPlace(",
+    "RegistryHive.",
+    "RegistryView.",
+    "RegistryHive.",
+    "RegistryView.",
+    "InPlace(",
+  ]);
+  expect(script).toContain(
+    "public static bool InPlace(RegistryKey machine, RegistryKey user, string key, string app)",
+  );
 });
 
 it("#309: a copy the installer wouldn't update in place is refused before anything starts or quits", async () => {

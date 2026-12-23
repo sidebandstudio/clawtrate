@@ -473,6 +473,18 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      # Skipped elsewhere: the update helper's install guard, cut from the helper's own script and
+      # run in Windows PowerShell against registrations in hives of the test's own, loaded from
+      # files in its temporary folder, and folders made there. The computer's registry is only
+      # read, at a key nobody has, and nothing is started. A run that skips a case passes, so the
+      # count is checked: each of the 33 must run and pass.
+      - name: Check the update helper's install guard on Windows
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/update/windows-install-guard.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\install-guard.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\install-guard.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 33 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 33 cases of the update helper's install guard on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
       # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
       # Windows PowerShell open the copies, and PowerShell holds some open while their task is

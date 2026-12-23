@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { WINDOWS_PATHS, WINDOWS_PACKAGE_PATHS } from "../.github/scripts/ci-plan.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
@@ -51,6 +52,10 @@ const STEPS: { step: string; uses: string[] }[] = [
   },
   {
     step: "vitest run ./apps/desktop/test/update/windows-download-acl.test.ts",
+    uses: ["vitest.config.ts"],
+  },
+  {
+    step: "vitest run ./apps/desktop/test/update/windows-install-guard.test.ts",
     uses: ["vitest.config.ts"],
   },
   {
@@ -103,6 +108,41 @@ describe("the windows job's gate", () => {
   it("runs the job when the changes job says so", () => {
     for (const [name] of jobs)
       expect(workflow.jobs[name]!.if).toBe(`needs.changes.outputs.${name} == 'true'`);
+  });
+
+  it("#309: the install guard's step fails unless each of the guard's cases ran and passed", () => {
+    const path = "apps/desktop/test/update/windows-install-guard.test.ts";
+    const steps = workflow.jobs.windows!.steps.filter((step) => step.run?.includes(path));
+    expect(steps).toHaveLength(1);
+    const step = steps[0]!;
+    const run = step.run!;
+    // Each case is one entry of the file's cases, run by it.each, or one plain it().
+    const source = ts.createSourceFile(
+      path,
+      readFileSync(join(ROOT, path), "utf8"),
+      ts.ScriptTarget.Latest,
+    );
+    let cases = 0;
+    let plain = 0;
+    const visit = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && node.name.getText(source) === "cases")
+        cases = (node.initializer as ts.ArrayLiteralExpression).elements.length;
+      if (ts.isCallExpression(node) && node.expression.getText(source) === "it") plain++;
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    expect(source.text).toContain("it.each(cases)(");
+    const count = cases + plain;
+    expect(cases).toBeGreaterThan(0);
+    // A skipped case passes vitest, so the step reads its report and checks the count.
+    const report = /--reporter=json --outputFile\.json="([^"]+)"/.exec(run)?.[1];
+    expect(report).toBeDefined();
+    expect(run).toContain(`$ran = Get-Content -Raw "${report}" | ConvertFrom-Json`);
+    expect(run).toContain(
+      `if ($ran.numPassedTests -ne ${count} -or $ran.numFailedTests -ne 0) {\n  throw "Expected the ${count} cases`,
+    );
+    expect(step).not.toHaveProperty("continue-on-error");
+    expect(workflow.jobs.windows).not.toHaveProperty("continue-on-error");
   });
 
   it("names what each of the job's steps uses", () => {

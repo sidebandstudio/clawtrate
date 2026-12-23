@@ -15,9 +15,12 @@
 // assistedInstaller.nsh and installer.nsi). Any per-machine registration makes a silent run
 // elevate and update that copy, and remove the per-user one beside it. So just before the start,
 // the helper requires what it can prove updates the running copy in place: no per-machine
-// registration, and a per-user one naming the folder this app runs from, compared by volume and
-// file index rather than by spelling. Anything else is refused. Signed builds never get here
-// (update/build-info.ts).
+// registration, and a per-user one naming the folder this app runs from. The two must be the same
+// folder by volume and file index, and the registration must be spelled so the installer's own
+// running-app check, a prefix test that ignores case (allowOnlyOneInstallerInstance.nsh), finds
+// this app. Anything else is refused. That keeps the installer per user, so anything able to
+// change the update folder or this registration could already change the installed app. Signed
+// builds never get here (update/build-info.ts).
 
 import type { UpdateInstallRefusal } from "@clawtrate/core";
 import { win32 } from "node:path";
@@ -59,20 +62,19 @@ public static class UpdateLaunch {
     uint creation, uint flags, IntPtr template);
   [DllImport("kernel32")] static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
   [DllImport("kernel32")] static extern uint GetFileType(SafeFileHandle handle);
-  // A folder's volume and file index, following links, or null. Long, short and volume
-  // spellings of one folder open the same one.
+  // A folder's volume and file index, following links, or null. A file system that reports
+  // index 0 has no index to compare, so it gives null too.
   static string Folder(string path) {
     using (var handle = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
       Info info;
       if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info)
-          || (info.attributes & 0x10) == 0) return null;
+          || (info.attributes & 0x10) == 0 || (info.indexHigh == 0 && info.indexLow == 0)) return null;
       return info.volume + "." + info.indexHigh + "." + info.indexLow;
     }
   }
-  // The InstallLocation the installer reads with SetRegView 64, unexpanded, or null.
-  static object Location(RegistryHive hive, string key, out RegistryValueKind kind) {
+  // The InstallLocation under one hive's key, unexpanded, or null.
+  static object Location(RegistryKey root, string key, out RegistryValueKind kind) {
     kind = RegistryValueKind.Unknown;
-    using (var root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64))
     using (var found = root.OpenSubKey(key)) {
       if (found == null) return null;
       var value = found.GetValue("InstallLocation", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
@@ -81,23 +83,24 @@ public static class UpdateLaunch {
     }
   }
   // A plain string naming a whole path, from a drive's root or a share, never a relative one.
-  static bool Whole(object value, RegistryValueKind kind) {
-    var path = value as string;
+  static bool Whole(string path, RegistryValueKind kind) {
     if (kind != RegistryValueKind.String || path == null || path.Length < 3) return false;
     if (path[0] == '\\\\' && path[1] == '\\\\') return true;
     return ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
       && path[1] == ':' && path[2] == '\\\\';
   }
   // True only when the installer will update the copy in the folder app, in place and for this
-  // user alone. Anything it can't read counts against it.
-  static bool InPlace(string key, string app) {
+  // user alone, given the hives it reads: machine for HKLM and user for HKCU. Anything it can't
+  // read counts against it.
+  public static bool InPlace(RegistryKey machine, RegistryKey user, string key, string app) {
     try {
       RegistryValueKind kind;
-      if (Location(RegistryHive.LocalMachine, key, out kind) != null) return false;
-      var user = Location(RegistryHive.CurrentUser, key, out kind);
-      if (!Whole(user, kind)) return false;
+      if (Location(machine, key, out kind) != null) return false;
+      var path = Location(user, key, out kind) as string;
+      if (!Whole(path, kind)) return false;
+      if (!(app.TrimEnd('\\\\') + "\\\\").StartsWith(path, StringComparison.CurrentCultureIgnoreCase)) return false;
       var running = Folder(app);
-      return running != null && running == Folder((string)user);
+      return running != null && running == Folder(path);
     } catch {
       return false;
     }
@@ -115,8 +118,12 @@ public static class UpdateLaunch {
         using (var hash = SHA512.Create()) {
           if (Convert.ToBase64String(hash.ComputeHash(file)) != sha512) return "changed";
         }
-        // Last, so the registration is read just before the start.
-        if (!InPlace(key, app)) return "elsewhere";
+        // Last, so the registration is read just before the start. Both hives in the 64-bit view,
+        // as the installer reads them after SetRegView 64.
+        using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+        using (var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64)) {
+          if (!InPlace(machine, user, key, app)) return "elsewhere";
+        }
         // The shell starts it without this helper's handles, so its output pipe closes now.
         var start = new ProcessStartInfo(path, args);
         start.UseShellExecute = true;
