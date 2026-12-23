@@ -18,6 +18,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   BackIcon,
   DownloadIcon,
@@ -43,10 +44,12 @@ import { ConnectionRow, connectionPage } from "./ConnectionsList.tsx";
 import {
   ChooseChannel,
   LinkingDialog,
+  Means,
   MoreSheet,
   MoveConfirm,
   ownLinkAt,
   PickBot,
+  TurnOnConfirm,
 } from "./ServiceDialogs.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import {
@@ -72,8 +75,19 @@ type Over =
   | { unlink: string }
   | { channel: string }
   | { place: string; to: ServiceLinkChannel }
+  // Asked for the bot that answers there and the place it is, as they were.
+  | { turnOn: "use" | "read"; link: string; botId: string; placeId: string }
   | "more"
   | null;
+
+/** The command behind each of a link's switches. */
+const SET = { use: "setServiceLinkUse", read: "setServiceLinkRead" } as const;
+
+/** A link's switch on its page, or the button in its place while Slack is asked. */
+const switchAt = (which: "use" | "read", linkId: string) => {
+  const at = `[data-testid="${which}-${CSS.escape(linkId)}"]`;
+  return `button${at}, ${at} button`;
+};
 
 /** Where the links are, by service and workspace, in the order the engine lists them. */
 export function serviceGroups(state: ServiceLinksState | undefined) {
@@ -164,8 +178,9 @@ export function useServiceLinks({
   });
 
   // A question stays only while its link is there.
+  const turnOn = over !== null && typeof over === "object" && "turnOn" in over ? over : null;
   const overLink =
-    over !== null && typeof over === "object"
+    over !== null && typeof over === "object" && !("turnOn" in over)
       ? "pick" in over
         ? over.pick
         : "move" in over
@@ -176,7 +191,22 @@ export function useServiceLinks({
               ? over.place
               : over.unlink
       : null;
-  const overHeld = overLink === null || links?.links.some((each) => each.id === overLink);
+  // Before a switch goes on: only while there is that switch, off, for that bot in that place.
+  const turning =
+    turnOn && bots.some((bot) => bot.id === turnOn.botId)
+      ? links?.links.find(
+          (each) =>
+            each.id === turnOn.link &&
+            each.botId === turnOn.botId &&
+            each.placeId === turnOn.placeId &&
+            each.by === null &&
+            each.trouble === null &&
+            each[turnOn.turnOn] === "off",
+        )
+      : undefined;
+  const overHeld = turnOn
+    ? turning !== undefined
+    : overLink === null || links?.links.some((each) => each.id === overLink);
   useEffect(() => {
     if (!overHeld) setOver(null);
   }, [overHeld]);
@@ -236,6 +266,11 @@ export function useServiceLinks({
   useEffect(() => {
     if (overPage) return () => landOnTitle();
   }, [overPage]);
+  // The question gives it back to its switch, or to the Cancel that stands there meanwhile.
+  const turnOnAt = turnOn && switchAt(turnOn.turnOn, turnOn.link);
+  useEffect(() => {
+    if (turnOnAt) return () => landOnTitle(turnOnAt);
+  }, [turnOnAt]);
 
   if (!links || offered.length === 0) return { rows: null, page: null };
 
@@ -520,16 +555,24 @@ export function useServiceLinks({
     live.length > 0 && live.every((each) => each.direct && each.audience === "private");
   const asked = (id: string) => group.links.find((each) => each.id === id);
 
+  // Either switch. Turning it on asks first; turning it off asks nothing.
+  const flip = (which: "use" | "read", link: ServiceLink, on: boolean) => {
+    const { id: linkId, botId, placeId } = link;
+    const bot = botName(botId);
+    if (busy) return;
+    if (on) return setOver({ turnOn: which, link: linkId, botId, placeId });
+    void run(
+      () => bridge.invoke({ type: SET[which], linkId, on, reviewed, stamp }),
+      which === "use"
+        ? SERVICE_WORDS.ownToolsOff(bot, service)
+        : SERVICE_WORDS.readOff(bot, placeName(link)),
+    ).then(() => landOnTitle(switchAt(which, linkId)));
+  };
+
   // Read channel, on a public Slack channel alone: a switch, or waiting for Slack's permission.
-  const readRow = (link: ServiceLink, bot: string) => {
+  const readRow = (link: ServiceLink) => {
     if (link.read === null) return null;
     const place = placeName(link);
-    const set = (on: boolean) =>
-      void run(
-        () => bridge.invoke({ type: "setServiceLinkRead", linkId: link.id, on, reviewed, stamp }),
-        // Turning it on is said once Slack has answered, by the switch itself.
-        on ? null : SERVICE_WORDS.readOff(bot, place),
-      );
     if (link.read === "asking")
       return (
         <SettingsRow
@@ -543,7 +586,7 @@ export function useServiceLinks({
             className="button"
             data-size="sm"
             disabled={busy}
-            onClick={() => set(false)}
+            onClick={() => flip("read", link, false)}
           >
             {SERVICE_WORDS.cancel}
           </button>
@@ -553,20 +596,18 @@ export function useServiceLinks({
     return (
       <div className="cx-use" data-icon="">
         <SettingsSwitchRow
+          info={<InfoTip id={means} about={SERVICE_WORDS.readName} describes={false} />}
           icon={<EyeIcon />}
           title={SERVICE_WORDS.readName}
           line={SERVICE_WORDS.readLine(place)}
           on={link.read === "on"}
           busy={busy}
-          describedBy={means}
           testId={`read-${link.id}`}
-          onToggle={() => set(link.read !== "on")}
+          onToggle={() => flip("read", link, link.read !== "on")}
         />
-        <ul className="cx-means" id={means}>
-          {SERVICE_WORDS.readMeans(place).map((each) => (
-            <li key={each}>{each}</li>
-          ))}
-        </ul>
+        <InfoCard id={means} block>
+          <Means lines={SERVICE_WORDS.readMeans(place)} />
+        </InfoCard>
       </div>
     );
   };
@@ -645,7 +686,7 @@ export function useServiceLinks({
       return (
         <Fragment key={link.id}>
           {row}
-          {readRow(link, bot)}
+          {readRow(link)}
           <SettingsOpenRow
             icon={<HashIcon />}
             title={SERVICE_WORDS.chooseName}
@@ -668,34 +709,22 @@ export function useServiceLinks({
         <div className="cx-use">
           <SettingsSwitchRow
             title={SERVICE_WORDS.ownTools(bot)}
-            line={codex ? SERVICE_WORDS.useCodex : undefined}
+            info={
+              codex ? undefined : (
+                <InfoTip id={means} about={SERVICE_WORDS.ownTools(bot)} describes={false} />
+              )
+            }
+            line={codex ? SERVICE_WORDS.useCodex : SERVICE_WORDS.useLine}
             on={on}
             disabled={codex}
             busy={busy}
-            describedBy={codex ? undefined : means}
             testId={`use-${link.id}`}
-            onToggle={() =>
-              void run(
-                () =>
-                  bridge.invoke({
-                    type: "setServiceLinkUse",
-                    linkId: link.id,
-                    on: !on,
-                    reviewed,
-                    stamp,
-                  }),
-                on
-                  ? SERVICE_WORDS.ownToolsOff(bot, service)
-                  : SERVICE_WORDS.ownToolsOn(bot, service),
-              )
-            }
+            onToggle={() => flip("use", link, !on)}
           />
           {!codex && (
-            <ul className="cx-means" id={means}>
-              {SERVICE_WORDS.useMeans[service].map((each) => (
-                <li key={each}>{each}</li>
-              ))}
-            </ul>
+            <InfoCard id={means} block>
+              <Means lines={SERVICE_WORDS.useMeans[service]} />
+            </InfoCard>
           )}
         </div>
       </Fragment>
@@ -717,6 +746,12 @@ export function useServiceLinks({
     over !== null && typeof over === "object" && "place" in over ? asked(over.place) : undefined;
   // The question asked closes with its answer; one opened since stays.
   const answered = () => setOver((now) => (now === over ? null : now));
+  const turnItOn = (which: "use" | "read", { id: linkId, botId }: ServiceLink) =>
+    void run(
+      () => bridge.invoke({ type: SET[which], linkId, on: true, reviewed, stamp }),
+      // Read channel's is said once Slack has answered, by the switch itself.
+      which === "use" ? SERVICE_WORDS.ownToolsOn(botName(botId), service) : null,
+    ).then(answered);
   const place = () => {
     if (!placing || over === null || typeof over !== "object" || !("place" in over)) return;
     const { id: linkId, botId } = placing;
@@ -917,6 +952,24 @@ export function useServiceLinks({
               busy={busy}
               fallbackFocus={moreButton}
               onMove={place}
+              onCancel={() => setOver(null)}
+            />
+          )}
+          {turnOn && turning && (
+            <TurnOnConfirm
+              service={service}
+              title={
+                turnOn.turnOn === "use"
+                  ? SERVICE_WORDS.askUse(botName(turning.botId), service)
+                  : SERVICE_WORDS.askRead(botName(turning.botId), placeName(turning))
+              }
+              lines={
+                turnOn.turnOn === "use"
+                  ? SERVICE_WORDS.useMeans[service]
+                  : SERVICE_WORDS.readMeans(placeName(turning))
+              }
+              busy={busy}
+              onTurnOn={() => turnItOn(turnOn.turnOn, turning)}
               onCancel={() => setOver(null)}
             />
           )}
