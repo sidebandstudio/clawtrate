@@ -1,0 +1,30 @@
+// The few parts of Cloudflare's runtime the Worker uses, by hand: its own types would replace the
+// ones the rest of the repository is checked with.
+
+export interface WorkerSocket {
+  send(text: string): void;
+  close(code?: number, reason?: string): void;
+  /** Kept with the socket while its object rests. */
+  serializeAttachment(value: unknown): void;
+  deserializeAttachment(): unknown;
+}
+export interface ObjectStorage {
+  /** The SQLite-backed store's own calls, done when they return. */
+  kv: {
+    get(key: string): unknown;
+    put(key: string, value: unknown): void;
+    delete(key: string): boolean;
+    list(options: { prefix: string }): Iterable<[string, unknown]>;
+  };
+  setAlarm(time: number): Promise<void>;
+}
+export interface ObjectState {
+  storage: ObjectStorage;
+  waitUntil(work: Promise<unknown>): void;
+  acceptWebSocket(socket: WorkerSocket): void;
+  getWebSockets(): WorkerSocket[];
+}
+export interface ObjectNamespace {
+  idFromName(name: string): unknown;
+  get(id: unknown): { fetch(url: string, init: RequestInit): Promise<Response> };
+}

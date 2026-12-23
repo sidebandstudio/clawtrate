@@ -102,6 +102,7 @@ Receive Slack's events and Discord's commands over HTTPS. The only Slack Web API
 - `oauth.v2.access` to finish authorization and `auth.revoke` to revoke the installation token;
 - `chat.postMessage`, `chat.postEphemeral`, `chat.update` and `chat.delete` for the app's own posts, and `agents.sessions.setStatus` for the working line;
 - `views.open` to ask what the bot should do with a chosen message;
+- `files.info` to find the address of a file the linked person sent or chose, and Slack's own link to a file of a reply;
 - `files.getUploadURLExternal` and `files.completeUploadExternal` to send a reply's files;
 - `users.conversations`, `conversations.history` and `conversations.replies` for a linked channel while Read channel is on.
 
