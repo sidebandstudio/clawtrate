@@ -396,13 +396,17 @@ test("#103: Enter or Escape an input method takes in Find leaves the match and F
   const count = page.getByTestId("find-bar").getByRole("status");
   await expect(count).toHaveText(/^1 of \d+$/);
   const total = (await count.textContent())!.replace("1 of ", "");
-  for (const key of ["Enter", "Escape"])
-    await cdp.send("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      key,
-      code: key,
-      windowsVirtualKeyCode: 229,
-    });
+  for (const [key, own] of [
+    ["Enter", 13],
+    ["Escape", 27],
+  ] as const)
+    for (const windowsVirtualKeyCode of [229, own])
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key,
+        code: key,
+        windowsVirtualKeyCode,
+      });
   await settle(page);
   await expect(count).toHaveText(`1 of ${total}`);
   await expect(field).toBeFocused();

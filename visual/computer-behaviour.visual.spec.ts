@@ -922,19 +922,21 @@ test.describe("the full view on the phone (section 18, On the phone)", () => {
     const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
-    await cdp.send("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      key: "Enter",
-      code: "Enter",
-      windowsVirtualKeyCode: 229,
-      modifiers: mac ? 4 : 2,
-    });
-    await cdp.send("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      key: "Escape",
-      code: "Escape",
-      windowsVirtualKeyCode: 229,
-    });
+    for (const windowsVirtualKeyCode of [229, 13])
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode,
+        modifiers: mac ? 4 : 2,
+      });
+    for (const windowsVirtualKeyCode of [229, 27])
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode,
+      });
     await settle(page);
     expect(await sentOf(page, "computerRelease")).toEqual([]);
     expect((await pane(page))?.control.status).toBe("granted");

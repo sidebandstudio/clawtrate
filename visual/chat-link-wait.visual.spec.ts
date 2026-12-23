@@ -511,17 +511,20 @@ test("#103: Cmd/Ctrl+Enter an input method takes in a quote's comment leaves a l
   const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
-  await cdp.send("Input.dispatchKeyEvent", {
-    type: "rawKeyDown",
-    key: "Enter",
-    code: "Enter",
-    windowsVirtualKeyCode: 229,
-    modifiers: mac ? 4 : 2,
-  });
-  await settle(page);
-  expect(await sent(page)).toEqual([]);
-  await expect(input(page)).toHaveValue(LINKED);
-  await expect(comment).toHaveValue("に");
+  // 229: the input method took the key. 13: it let the key through while it still composes.
+  for (const windowsVirtualKeyCode of [229, 13]) {
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "rawKeyDown",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode,
+      modifiers: mac ? 4 : 2,
+    });
+    await settle(page);
+    expect(await sent(page)).toEqual([]);
+    await expect(input(page)).toHaveValue(LINKED);
+    await expect(comment).toHaveValue("に");
+  }
 
   // Pressed anew once the comment is written, it does what it did: nothing in the comment while
   // the draft has words, and outside it the draft goes.
