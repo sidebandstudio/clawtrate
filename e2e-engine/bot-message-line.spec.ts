@@ -77,6 +77,33 @@ test("#3844: Pip asks June: the line names June and the exact request while June
   expect(`${given.text}\n${given.context ?? ""}`).not.toContain("Steps:");
 });
 
+test("#4887: Open in June puts a long message in the middle as it is drawn, not as it is written", async ({
+  page,
+}) => {
+  const pip = await e.bot("Pip");
+  const june = await e.bot("June");
+  await openMain(page, e, "Pip");
+  const berths = Array.from({ length: 60 }, (_, at) => `| ${at + 1} | free |`).join("\n");
+  const list = `these berths:\n\n| Berth | Tonight |\n| --- | --- |\n${berths}`;
+  await send(page, `Steps: message June and wait about ${list}; reply June has them.`);
+  await expect(said(page, "June has them.")).toHaveCount(1);
+  await firstTurn(e, await startedTask(e, e.mainTask(pip), june), "finished");
+
+  await lines(page).locator(":scope > summary").click();
+  await lines(page).getByRole("button", { name: "Open this message in June's task" }).click();
+  const received = page.getByTestId("received-card");
+  await expect(received.locator("table")).toBeVisible();
+  await expect(received.locator(":scope > summary")).toBeFocused();
+  // Put in the middle again now, it stays where it is.
+  const moved = await received.evaluate((card) => {
+    const scroller = card.closest('[data-testid="transcript"]')!;
+    const top = scroller.scrollTop;
+    card.scrollIntoView({ block: "center" });
+    return [top > 0, Math.abs(scroller.scrollTop - top) <= 1];
+  });
+  expect(moved).toEqual([true, true]);
+});
+
 test("#3844: words Pip says before it asks June never take the line away: it shows while June works, once June answered and after a reload", async ({
   page,
 }) => {
