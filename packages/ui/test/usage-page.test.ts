@@ -1,0 +1,290 @@
+// The Usage page's numbers, prices and chart geometry (#4655).
+import type { GatewayAccount, UsageHistory, UsageHistoryRow } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import {
+  bucketName,
+  countedFromLine,
+  drawnLines,
+  limitColumns,
+  linePath,
+  money,
+  OTHERS,
+  scaleTop,
+  shortCount,
+  TONES,
+  tonesOf,
+  untilReset,
+  usageReport,
+  valueText,
+  windowTitle,
+  type ChartLine,
+} from "../src/settings/usage-chart.ts";
+import { providerName, providerPlan } from "../src/bots/runs-on-words.ts";
+import { apiEquivalent, priceOf, PRICE_SOURCES, PRICES } from "../src/usage/prices.ts";
+
+const tokens = (input: number, cached: number, output: number) => ({
+  input,
+  cached,
+  output,
+  total: input + cached + output,
+});
+
+describe("#4655: API prices", () => {
+  it("#4655: a model's price is found by its API id, whatever its case or release date", () => {
+    expect(priceOf("claude", "claude-opus-5-5")).toEqual({ input: 4, cached: 0.2, output: 20 });
+    expect(priceOf("claude", "claude-sonnet-5-6")).toEqual({ input: 2, cached: 0.1, output: 10 });
+    expect(priceOf("claude", "Claude-Sonnet-4-5-20250929")).toEqual(
+      PRICES.claude["claude-sonnet-4-5"],
+    );
+    expect(priceOf("codex", "gpt-6.2-sol")).toEqual({ input: 2, cached: 0.1, output: 10 });
+  });
+
+  it("#4655: no price for an agent's default, an alias, a larger context or another agent", () => {
+    expect(priceOf("codex", null)).toBeNull();
+    expect(priceOf("claude", "sonnet")).toBeNull();
+    expect(priceOf("claude", "claude-sonnet-5-6[1m]")).toBeNull();
+    expect(priceOf("claude", "claude-haiku-5-5")).toBeNull();
+    expect(priceOf("opencode", "gpt-6.2-sol")).toBeNull();
+  });
+
+  it("#4655: every price names its source page and the day it was read", () => {
+    for (const source of Object.values(PRICE_SOURCES)) {
+      expect(source.url).toMatch(/^https:\/\//);
+      expect(source.read).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    }
+  });
+
+  it("#4655: the API equivalent says how much of the use the prices cover", () => {
+    const result = apiEquivalent([
+      { agent: "codex", model: "gpt-6.2-sol", tokens: tokens(1_000_000, 2_000_000, 100_000) },
+      { agent: "codex", model: null, tokens: tokens(700_000, 200_000, 0) },
+    ]);
+    // 1M × $2 + 2M × $0.10 + 0.1M × $10 = $3.20, on 3.1M of 4M tokens.
+    expect(result?.usd).toBeCloseTo(3.2, 6);
+    expect(result?.covered).toBeCloseTo(3.1 / 4, 6);
+    expect(apiEquivalent([{ agent: "codex", model: null, tokens: tokens(5, 5, 5) }])).toBeNull();
+  });
+
+  it("#4655: a cost the program reported is used as it is, and only the rest is priced", () => {
+    const result = apiEquivalent([
+      {
+        agent: "claude",
+        model: "claude-sonnet-5-6",
+        tokens: tokens(3_000_000, 0, 0),
+        costed: { usd: 7, tokens: tokens(1_000_000, 0, 0) },
+      },
+      // No published price: what its program reported still counts, and covers those tokens.
+      {
+        agent: "claude",
+        model: "claude-haiku-5-5",
+        tokens: tokens(1_000_000, 0, 0),
+        costed: { usd: 1, tokens: tokens(1_000_000, 0, 0) },
+      },
+    ]);
+    // $7 as reported, 2M × $2 at the published price, and $1 as reported.
+    expect(result).toEqual({ usd: 12, covered: 1 });
+  });
+});
+
+const row = (more: Partial<UsageHistoryRow>): UsageHistoryRow => ({
+  bucket: 0,
+  botId: "a",
+  agent: "codex",
+  account: "codex:codex",
+  model: "gpt-6.2-sol",
+  runs: 1,
+  counted: 1,
+  partly: 0,
+  unreported: 0,
+  tokens: { read: 1_000_000, reread: 0, written: 0 },
+  ...more,
+});
+const silent = { counted: 0, unreported: 1, tokens: { read: 0, reread: 0, written: 0 } };
+const history = (rows: UsageHistoryRow[], more: Partial<UsageHistory> = {}): UsageHistory => ({
+  range: "7d",
+  starts: [0, 1000, 2000, 3000],
+  countedFrom: null,
+  rows,
+  ...more,
+});
+const all = { figure: "total", grouping: "account", accounts: null } as const;
+
+describe("#4655: what isn't known is never 0", () => {
+  it("#4655: a day whose runs reported nothing is a gap; a day with no runs is 0", () => {
+    const { lines, none } = usageReport(history([row({}), row({ bucket: 1, ...silent })]), all);
+    expect(lines[0]!.values).toEqual([1_000_000, null, 0]);
+    expect(lines[0]!.missing).toEqual([null, "unreported", null]);
+    expect(lines[0]!.total).toBe(1_000_000);
+    expect(none.total).toBeNull();
+  });
+
+  it("#4655: a day that reported only in part keeps what it reported", () => {
+    const { lines } = usageReport(history([row({}), row(silent)]), all);
+    expect(lines[0]!.values[0]).toBe(1_000_000);
+  });
+
+  it("#4655: a day before counting began is unknown for every line", () => {
+    const { lines } = usageReport(history([row({ bucket: 1 })], { countedFrom: 1000 }), all);
+    expect(lines[0]!.values).toEqual([null, 1_000_000, 0]);
+    expect(lines[0]!.missing[0]).toBe("uncounted");
+  });
+
+  it("#4655: work of a model with no price has no API equivalent, and its tokens stay", () => {
+    const used = history([
+      row({}),
+      row({ bucket: 1, model: null }),
+      row({ botId: "b", model: null }),
+    ]);
+    const cost = usageReport(used, { ...all, figure: "cost" });
+    expect(cost.lines[0]!.values).toEqual([2, null, 0]);
+    expect(cost.lines[0]!.missing[1]).toBe("unpriced");
+    expect(cost.cost?.covered).toBeCloseTo(1 / 3, 6);
+    expect(cost.none.cost).toBeNull();
+    // Bot b had only such work: no total, after the bots that have one.
+    expect(cost.bots.map(({ key, total, none }) => [key, total, none])).toEqual([
+      ["a", 2, null],
+      ["b", null, "unpriced"],
+    ]);
+    expect(usageReport(used, all).bots.map(({ total }) => total)).toEqual([2_000_000, 1_000_000]);
+  });
+
+  it("#4655: when nothing reported its use, no figure is known, and it isn't called unpriced", () => {
+    const { none, lines } = usageReport(history([row(silent)]), { ...all, figure: "cost" });
+    expect(none).toEqual({ total: "unreported", cost: "unreported", cached: "unreported" });
+    expect(lines[0]).toMatchObject({ total: null, none: "unreported" });
+  });
+
+  it("#4655: with no runs at all the figures are 0, which is known", () => {
+    const { none, tokens: counted } = usageReport(history([]), all);
+    expect(none).toEqual({ total: null, cost: null, cached: null });
+    expect(counted.totals.total).toBe(0);
+  });
+
+  it("#4655: the accounts chosen and one bot's page leave out the rest", () => {
+    const used = history([
+      row({}),
+      row({ botId: "b", account: "claude:claude", agent: "claude", ...silent }),
+    ]);
+    expect(usageReport(used, { ...all, accounts: ["claude:claude"] }).none.total).toBe(
+      "unreported",
+    );
+    expect(usageReport(used, { ...all, bot: "a" }).lines.map((line) => line.key)).toEqual([
+      "codex:codex",
+    ]);
+  });
+
+  it("#4655: past six lines the smallest are one, known where any of them is", () => {
+    const line = (key: string, values: (number | null)[]): ChartLine => ({
+      key,
+      agent: "codex",
+      values,
+      missing: values.map((value) => (value === null ? "unreported" : null)),
+      total: 1,
+      none: null,
+    });
+    const seven = [..."abcdefg"].map((key) => line(key, key === "f" ? [null, null] : [1, null]));
+    const drawn = drawnLines(
+      seven,
+      ({ key }) => key,
+      () => 1,
+    );
+    expect(drawn.map(({ key }) => key)).toEqual(["a", "b", "c", "d", "e", OTHERS]);
+    expect(drawn.at(-1)).toMatchObject({
+      name: "2 others",
+      values: [1, null],
+      missing: [null, "unreported"],
+      tone: 0,
+    });
+    expect(
+      drawnLines(
+        seven.slice(1),
+        ({ key }) => key,
+        () => 1,
+      ),
+    ).toHaveLength(6);
+  });
+});
+
+describe("#4655: colours, windows and names", () => {
+  it("#4655: a line keeps its colour whatever is chosen, and no two shown share one", () => {
+    const order = [..."abcdefgh"];
+    expect(["a", "b"].map(tonesOf(order, ["a", "b"]))).toEqual([1, 2]);
+    expect(tonesOf(order, ["b"])("b")).toBe(2);
+    const shown = ["a", "b", "c", "g", "h"];
+    const tones = shown.map(tonesOf(order, shown));
+    expect(new Set(tones).size).toBe(shown.length);
+    expect(Math.max(...tones)).toBeLessThanOrEqual(TONES);
+  });
+
+  it("#4655: the short window and the week have columns; any other window is under its plan", () => {
+    expect(["5-hour", "3-day", "1-hour", "Weekly", "Opus"].map(windowTitle)).toEqual([
+      "5 hours",
+      "3 days",
+      "1 hour",
+      "Weekly",
+      "Opus",
+    ]);
+    expect(limitColumns(["Opus", "Weekly", "5 hours", "3 days"])).toEqual(["5 hours", "Weekly"]);
+    expect(limitColumns(["Weekly", "Opus"])).toEqual(["Weekly"]);
+    expect(limitColumns(["Monthly", "Monthly", "Opus", "Daily"])).toEqual(["Monthly", "Opus"]);
+  });
+
+  it("#4655: a subscription is its program, with a name only where a person gave one", () => {
+    const account = (id: string, label: string, plan?: string) =>
+      ({ id, provider: id.split(":")[0]!, label, plan }) as GatewayAccount;
+    const own = account("codex:codex", "Default", "pro");
+    const work = account("codex:work", "Work", "plus");
+    expect(providerName(own, [own, work])).toBe("Codex");
+    expect(providerName(work, [own, work])).toBe("Codex\u00a0·\u00a0Work");
+    expect(providerPlan(own)).toBe("ChatGPT Pro");
+    expect(providerPlan(account("claude:claude", "Default", "max"))).toBe("Claude Max");
+    expect(providerPlan(account("claude:claude", "Default"))).toBeNull();
+  });
+});
+
+describe("#4655: the chart", () => {
+  it("#4655: an unknown bucket is a gap in the line, never 0", () => {
+    const { line, area } = linePath([1, 2, null, 3, null, 4, 5], 10);
+    expect(line.match(/M/g)).toHaveLength(3);
+    // The lone value between two unknown ones is a dot; it has no area.
+    expect(line).toContain("h0.01");
+    expect(area.match(/Z/g)).toHaveLength(2);
+    expect(linePath([null, null], 10).line).toBe("");
+  });
+
+  it("#4655: the scale tops out at a round number above the largest value", () => {
+    expect(scaleTop(703_000)).toBe(800_000);
+    expect(scaleTop(0)).toBe(1);
+    expect(scaleTop(3.3)).toBe(4);
+  });
+
+  it("#4655: figures read short, the table full, an unknown as a dash", () => {
+    expect(shortCount(25_200_000)).toBe("25.2M");
+    expect(shortCount(17_230_000)).toBe("17.23M");
+    expect(shortCount(840_000)).toBe("840K");
+    expect(valueText("total", 1_234_567, true)).toBe("1,234,567");
+    expect(valueText("cached", null)).toBe("–");
+    expect(valueText("cost", 76.06)).toBe("$76.06");
+    expect(money(0.001)).toBe("<$0.01");
+  });
+
+  it("#4655: buckets are named in the person's time zone", () => {
+    const at = Date.UTC(2026, 10, 2, 4, 30);
+    expect(bucketName(at, "day", "America/New_York")).toBe("Nov 1");
+    expect(bucketName(at, "day", "Asia/Tokyo")).toBe("Nov 2");
+    expect(bucketName(at, "hour", "UTC")).toBe("4 AM");
+  });
+
+  it("#4655: a range reaching before counting began says from when it counts", () => {
+    expect(countedFromLine(Date.UTC(2026, 9, 17, 15))).toBe(
+      "Counted from Oct 17, when Clawtrate started keeping this.",
+    );
+  });
+
+  it("#4655: a reset says how long until it comes", () => {
+    const now = Date.UTC(2026, 11, 22, 12);
+    expect(untilReset(now + (2 * 60 + 19) * 60_000, now)).toBe("2h 19m");
+    expect(untilReset(now + (5 * 24 + 7) * 3_600_000, now)).toBe("5d 7h");
+    expect(untilReset(now + 30_000, now)).toBe("1m");
+  });
+});

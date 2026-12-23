@@ -1,0 +1,78 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Usage":
+  - heading "Usage" [level=3]
+  - button "All providers"
+  - radiogroup "Usage range":
+    - radio "24h"
+    - radio "7d"
+    - radio "30d" [checked]
+    - radio "90d"
+  - group "Choose a metric to chart":
+    - button "Total tokens 33.45M" [pressed]
+    - button "API equivalent $48.94 Prices cover 93% of tokens"
+    - button "Cached input 20.74M"
+    - button "About how usage is calculated"
+  - button "Filter to Codex": Codex
+  - button "Filter to Claude Code": Claude Code
+  - radiogroup "Compare usage by":
+    - radio "Providers" [checked]
+    - radio "Bots"
+  - slider "Inspect daily total tokens. Use the arrow keys.": "29"
+  - text: Daily · Oct 18 – Nov 16
+  - button "View data"
+  - group "Plan limits":
+    - heading "Plan limits" [level=4]
+    - button "How resets work"
+    - text: Codex ChatGPT Pro 79% in 2h 19m
+    - 'meter "Codex, 5 hours: 79% left, resets in 2h 19m"'
+    - text: 36% in 2d 20h
+    - 'meter "Codex, Weekly: 36% left, resets in 2d 20h"'
+    - button "Open Codex"
+    - text: Claude Code Claude Max 58% in 1h 14m
+    - 'meter "Claude Code, 5 hours: 58% left, resets in 1h 14m"'
+    - text: 72% in 5d 7h
+    - 'meter "Claude Code, Weekly: 72% left, resets in 5d 7h"'
+    - button "Open Claude Code"
+    - text: Opus 9% in 3d 18h
+    - 'meter "Claude Code, Opus: 9% left, resets in 3d 18h"'
+    - text: Weekly 88% in 20h 0m
+    - 'meter "Claude Code, Weekly: 88% left, resets in 20h 0m"'
+    - text: 3 days Awaiting new reading
+  - group "By bot":
+    - heading "By bot" [level=4]
+    - text: Total tokens
+    - button "Pip, Codex, 9.15M. Open its usage.": Pip Codex 9.15M
+    - button "Otto, Codex, 9.14M. Open its usage.": Otto Codex 9.14M
+    - button "Marlow, Claude Code, 8.13M. Open its usage.": Marlow Claude Code 8.13M
+    - button "Juniper, Claude Code, 6.15M. Open its usage.": Juniper Claude Code 6.15M
+    - button "Deleted bots, Codex, 876K. Open its usage.": Deleted bots Codex 876K
+  - paragraph: Only activity recorded by Clawtrate is included. The API equivalent isn't a bill.
+  - status
+- status

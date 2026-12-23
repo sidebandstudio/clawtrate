@@ -261,6 +261,14 @@ export const ClockIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A table: View data. */
+export const RowsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.25" />
+    <path d="M2.25 6.1h11.5M2.25 9.9h11.5" />
+  </Icon>
+);
+
 export const ShieldIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="m8 2.25 4.75 1.75v3.9c0 2.7-1.9 4.9-4.75 5.85-2.85-.95-4.75-3.15-4.75-5.85V4L8 2.25ZM6 8l1.5 1.5 2.75-3" />
