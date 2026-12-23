@@ -713,7 +713,7 @@ test.describe("calls of another tool server's tools", () => {
 
   /**
    * The latest turn's line, opened. These checks show commands, since only then does a finished
-   * turn draw its steps, in place, and its line (#3888).
+   * turn draw its line (#3888), which opens to its steps (#4730).
    */
   async function openLastRun(page: Page) {
     const line = transcript(page).getByTestId("run-line").last();

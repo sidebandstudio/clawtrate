@@ -317,6 +317,14 @@ export function failedCallKept(
   engine: boolean,
 ): { callId: string; reasonShown: boolean } | null {
   if (!isTerminal(run.state) || !callsClawtrateTool(run, ctx, engine)) return null;
+  return failedCallEndedOn(run, ctx);
+}
+
+/** A run's last call, when it failed (`failedCallKept`). */
+export function failedCallEndedOn(
+  run: Run,
+  ctx: ReadingContext,
+): { callId: string; reasonShown: boolean } | null {
   const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
   if (last?.status !== "failed") return null;
   const reasonShown = Boolean(lineOf(callFromStep(last, run), ctx).detail);

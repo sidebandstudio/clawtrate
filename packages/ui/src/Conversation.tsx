@@ -127,7 +127,6 @@ import {
 } from "./Composer.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
-  callsClawtrateTool,
   callsWithoutRow,
   currentRun,
   folderExplains,
@@ -157,7 +156,7 @@ import {
 import {
   ActionScope,
   ItemFeed,
-  LiveActions,
+  WorkingLine,
   RunFeed,
   RunLine,
   showAction,
@@ -215,7 +214,7 @@ import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
-import { JUMP_OPENED, openFoldsAround } from "./folds.ts";
+import { JUMP_OPENED, openedLine, openFoldsAround, runOfWorkingLine } from "./folds.ts";
 import { NewerContext, NewerNote, type Newer } from "./search/found.tsx";
 import {
   awayFrom,
@@ -913,8 +912,9 @@ const TranscriptView = memo(function TranscriptView({
   // What the reader has just opened stays in view (section 18): following the
   // end never pushes the line of a card, a fold or a row they opened above the
   // top of the view. That line is held at the top instead, and the reader is
-  // no longer following.
-  const opened = useRef<HTMLDetailsElement | null>(null);
+  // no longer following. So is a run's working line, known by its run: the
+  // line the run ends with takes its place (#4730).
+  const opened = useRef<HTMLDetailsElement | { run: string } | null>(null);
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -922,8 +922,18 @@ const TranscriptView = memo(function TranscriptView({
       const details = event.target as HTMLDetailsElement;
       if (details.open && details.contains(document.activeElement)) opened.current = details;
     };
+    // Before the press opens it: the block it opens to is then drawn under a line already held.
+    const onPress = (event: Event) => {
+      const line = (event.target as Element).closest('.status-line[aria-expanded="false"]');
+      const run = runOfWorkingLine(line);
+      if (run) opened.current = { run };
+    };
     element.addEventListener("toggle", onToggle, true);
-    return () => element.removeEventListener("toggle", onToggle, true);
+    element.addEventListener("click", onPress, true);
+    return () => {
+      element.removeEventListener("toggle", onToggle, true);
+      element.removeEventListener("click", onPress, true);
+    };
   }, []);
   const followsEnd = useCallback(() => {
     const element = scroller.current;
@@ -943,9 +953,7 @@ const TranscriptView = memo(function TranscriptView({
       setAtEnd(false);
       return;
     }
-    const held = opened.current;
-    const line =
-      held?.isConnected && held.open ? (held.querySelector(":scope > summary") ?? held) : null;
+    const line = openedLine(opened.current, element);
     const inner = element.firstElementChild;
     const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
     const lineTop = () => element.getBoundingClientRect().top + band;
@@ -1764,6 +1772,8 @@ type LiveOptions = {
   leaving: { key: string; run: Run } | null;
 };
 
+const actionsOf = (run: Run) => run.steps.filter((step) => step.kind === "tool").length;
+
 const renderRunReply = (each: Run) => <RunReply run={each} />;
 
 export function buildLive(
@@ -1987,8 +1997,6 @@ export function buildLive(
   const sending = active ? null : sendingLineFor(transcript, options.connected);
   if (active) {
     status = statusLineFor(active, transcript, options);
-    // Read as the status line reads it: with what the gateway said of the task's tools.
-    const reading = { ...options.reading, ...readingContextOf(transcript) };
     const running = status.callId;
     // A wait this tier can't answer. The gateway doesn't send it the request; the engine does.
     if (
@@ -2012,33 +2020,30 @@ export function buildLive(
     }
     signature.push(status.phrase, status.thought ?? "");
     statusRows.push(
-      <StatusLine
+      <WorkingLine
         key={`status-${active.id}`}
+        taskKey={task.key}
+        run={active}
+        // Read as the status line reads it: with what the gateway said of the task's tools.
+        callId={
+          phraseCallOf(active, { ...options.reading, ...readingContextOf(transcript) })?.id ?? null
+        }
         bot={bot}
         view={status}
         onShow={running ? () => options.onShowAction(running) : null}
-        actions={active.steps.filter((step) => step.kind === "tool").length}
-        {...(callsClawtrateTool(active, reading, options.engine === true)
-          ? {
-              folded: {
-                taskKey: task.key,
-                runId: active.id,
-                body: (
-                  <LiveActions
-                    runId={active.id}
-                    callId={phraseCallOf(active, reading)?.id ?? null}
-                  />
-                ),
-              },
-            }
-          : {})}
+        actions={actionsOf(active)}
       />,
     );
   } else if (sending) {
     // Your message on its way where nothing runs: its run's line takes this place once it shows.
     signature.push(sending.phrase);
     statusRows.push(<StatusLine key="status-sending" bot={bot} view={sending} onShow={null} />);
-  } else if (options.leaving) {
+  } else if (
+    options.leaving &&
+    !(options.engine && !options.quiet && actionsOf(options.leaving.run))
+  ) {
+    // With commands shown on the engine, the finished line of a run with actions takes its working
+    // line's place at once (#4730).
     statusRows.push(
       <LeavingStatusLine
         key={options.leaving.key}

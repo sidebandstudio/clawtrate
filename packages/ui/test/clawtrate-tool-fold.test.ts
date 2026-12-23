@@ -1,7 +1,7 @@
 // A run that called a recognized Clawtrate tool folds its actions: while it runs they are under
 // its live row, which opens in place to the action it is on (two lines: what it acts on in bold,
 // then one plain sentence) and the earlier ones; once it ends, under one line, "2 actions · 0:04",
-// with a chevron. A call waiting for the person stays in view; so does a failed call the run ended
+// with a chevron. A call waiting for the person stays in view; so does the call a run failed
 // on. Every name and text is invented.
 
 import {
@@ -26,7 +26,7 @@ import {
   RunLineView,
   type ActionEnv,
 } from "../src/actions/ActionCards.tsx";
-import { quietFeed, viewGroups, type FeedRef } from "../src/actions/feed.tsx";
+import { blockFeed, quietFeed, type FeedRef } from "../src/actions/feed.tsx";
 import { callsClawtrateTool, statusLineFor } from "../src/live.ts";
 import { StatusLine } from "../src/StatusLine.tsx";
 
@@ -185,12 +185,13 @@ describe("what stays in view in a folded run", () => {
     groups.map((group) => (group.type === "action" ? group.call!.id : group.type));
 
   it("with commands shown, its actions fold like commands hidden, all but a waiting call", () => {
-    const groups = groupFeed<FeedRef>([action(read), action(waiting)], {});
-    const shown = viewGroups(groups, { commands: true, thinking: false, live: true }).shown;
-    expect(names(shown)).toEqual([read.id, waiting.id]);
-    const folded = viewGroups(groups, { commands: false, thinking: false, live: true });
-    expect(names(folded.shown)).toEqual([waiting.id]);
-    expect(names(folded.hidden)).toEqual([read.id]);
+    const entries = [action(read), action(waiting)];
+    const shown = blockFeed([entries], { thinking: false, live: true });
+    expect(names(shown.shown[0]!)).toEqual([waiting.id]);
+    expect(names(shown.block)).toEqual([read.id]);
+    const hidden = quietFeed(groupFeed<FeedRef>(entries, {}), true);
+    expect(names(hidden.shown)).toEqual([waiting.id]);
+    expect(names(hidden.hidden)).toEqual([read.id]);
   });
 
   it("a failed call the run ended on stays in view with its error; an earlier one folds", () => {
@@ -302,8 +303,7 @@ describe("a folded run's line", () => {
     );
     expect(summary(one).props["aria-label"]).toBe("Rendered “Tide tables” · Clawtrate · 0:04");
     expect(text(summary(one))).toBe("Rendered “Tide tables”0:04");
-    // A call that failed keeps the pill: the call itself stays in view with its error, and the
-    // line never counts it (#3888).
+    // A call that failed keeps the pill: the closed line never says it failed (#3888, #4730).
     const failed = drawn(
       createElement(RunLineView, {
         runId: "run-1",

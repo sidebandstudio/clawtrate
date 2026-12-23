@@ -286,7 +286,8 @@ test("F-065: on a narrow column a wide table scrolls inside its bubble", async (
 test("F-088: the bot's progress narration shows as short separate bubbles, in order, with its action cards between", async ({
   page,
 }) => {
-  // The cards between the bubbles: with "Show commands" on (conversation.md, 7.11).
+  // The cards between the bubbles: with "Show commands" on (conversation.md, 7.11), in history that
+  // holds its calls and no run, as a gateway gives it. An engine's are the run's block (#4730).
   await openFixture(page, `scene=main&${PIP_WEEK}&commands=show`, "light");
   await atTop(page);
   const turn = page.getByTestId("transcript-turn").nth(1);

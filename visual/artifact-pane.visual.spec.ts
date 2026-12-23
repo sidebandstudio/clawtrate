@@ -12,6 +12,7 @@ import {
   expect,
   hold,
   openFixture,
+  openRunActions,
   OTTO_DISK,
   pressRowSettled,
   release,
@@ -232,6 +233,7 @@ test.describe("artifact pane behaviour", () => {
     await page.getByRole("button", { name: "Close work panel" }).click();
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
     // The bot's write step names the PDF it wrote in its workspace: Open file opens that.
+    await openRunActions(page);
     const step = page.locator('.transcript [data-call="call_write_1"]');
     await step.locator(":scope > summary").click();
     await step.getByRole("button", { name: "Open reviews-draft.pdf in the Work pane" }).click();
