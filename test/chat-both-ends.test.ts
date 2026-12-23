@@ -19,6 +19,8 @@ const WAYS: {
   card: (text: string, note?: string) => string[];
   /** Before that, where looking takes a press. */
   ready?: string[];
+  /** After Stop, in a channel. */
+  stopped: string[];
   /** The post its file is in. */
   posted: string;
   /** After Don't post. */
@@ -34,6 +36,7 @@ const WAYS: {
     card: (text, note) => [
       `(only you) ${text} [Only you can see this.${note ? ` ${note}` : ""}] [Post] [Don't post]`,
     ],
+    stopped: [],
     posted: "<https://team.slack.com/files/U0BOT/F0UP1/F0UP1.pdf|F0UP1.pdf>",
     dont: [],
     unlinked: [],
@@ -44,6 +47,7 @@ const WAYS: {
     own: (text) => `(only you) ${text}`,
     working: { own: ["(only you) (thinking)"], channel: ["(only you) (thinking)"] },
     card: (text, note) => [`(only you) ${text}${note ? `\n-# ${note}` : ""} [Post] [Don't post]`],
+    stopped: [],
     posted: "(plan.txt)",
     dont: [],
     unlinked: [
@@ -60,6 +64,7 @@ const WAYS: {
       `The answer is ready. Only ${PERSON} can look at it first. [See it]`,
       `(only you) ${text}${note ? `\n-# ${note}` : ""} [Post] [Don't post]`,
     ],
+    stopped: ["No answer was posted."],
     posted: "(plan.txt)",
     dont: ["No answer was posted."],
     unlinked: ["No bot of yours is linked here. You can link one in Clawtrate, in Settings."],
@@ -76,7 +81,8 @@ describe.each(WAYS)("$name", ({ at, own, working, card, ready, posted, dont, unl
     /** From a question in the channel to the card with its answer. */
     const looks = async (lines: string[]) => {
       if (ready) {
-        await soon(() => expect(person.sees("channel")).toContain(ready[0]));
+        const all = (from: string[]) => from.filter((line) => line === ready[0]);
+        await soon(() => expect(all(person.sees("channel"))).toEqual(all(lines)));
         await person.presses("See it", "channel");
       }
       await sees(lines, "channel");
@@ -175,6 +181,24 @@ describe.each(WAYS)("$name", ({ at, own, working, card, ready, posted, dont, unl
     await sees([...now, "Cedar says it is off."], "channel");
   });
 
+  it("#4187: another bot chosen in Clawtrate answers there from then on, and the first one's card posts nothing", async () => {
+    const { ends, person, sees, looks } = await begins();
+    const linkId = await ends.link(person, "channel");
+    const before = person.sees("channel");
+    await person.types("Is the light on?", "channel");
+    await looks([...before, ...card(ANSWER)]);
+    ends.answer = () => "Cedar says it is off.";
+    await ends.engine.call("bot", { linkId, was: "maple", botId: "cedar" });
+    await person.presses("Post", "channel");
+    await ends.world.host.settled();
+    expect(person.sees("channel")).not.toContain(ANSWER);
+    const now = person.sees("channel");
+    await person.types("Is the light on?", "channel");
+    await looks([...now, ...card("Cedar says it is off.")]);
+    await person.presses("Post", "channel");
+    await sees([...now, "Cedar says it is off."], "channel");
+  });
+
   it("#4187: while a channel is being linked, using the app in another one changes nothing", async () => {
     const { ends, person, sees } = await begins();
     const { request, placeId } = await person.allows("channel");
@@ -242,9 +266,25 @@ describe.each(WAYS)("$name", ({ at, own, working, card, ready, posted, dont, unl
   });
 });
 
+it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's sign-in there ended", async () => {
+  const ends = await bothEnds();
+  const { engine, world } = ends;
+  const linkId = await ends.link(atSlack(ends), "own");
+  world.slack.next("auth.revoke", { status: 503 });
+  await engine.call("unlink", { linkId });
+  await soon(() => expect(world.slack.refused).toEqual(["auth.revoke"]));
+  await world.host.settled();
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ trouble: "cleanup" }]));
+  // The service tries again by itself.
+  world.pass(2 * 60_000);
+  await world.host.tick();
+  await soon(() => expect(engine.links()?.links).toEqual([]));
+  expect(world.slack.of("auth.revoke")).toHaveLength(1);
+});
+
 describe.each(WAYS.filter(({ name }) => name !== "Discord's command"))(
   "$name",
-  ({ at, working }) => {
+  ({ at, stopped, working }) => {
     it.each(["own", "channel"] as const)(
       "#4187: Stop ends a run while the bot works, and nothing comes of it (%s)",
       async (where) => {
@@ -262,7 +302,8 @@ describe.each(WAYS.filter(({ name }) => name !== "Discord's command"))(
         );
         await soon(() => expect(ends.given).toHaveLength(1));
         await person.stops!(thread, where);
-        await soon(() => expect(person.sees(where)).toEqual(before));
+        const after = where === "own" ? [] : [...before, ...stopped];
+        await soon(() => expect(person.sees(where).toSorted()).toEqual(after.toSorted()));
         await soon(async () => {
           const [task] = ends.engine.tasks();
           const { turns } = await ends.engine.snapshot(task!.id);
