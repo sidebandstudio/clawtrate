@@ -916,6 +916,18 @@ function staticReplyOf(
       break;
     }
   }
+  // Words with a message or a card after them while the turn goes on stay where they were said: as
+  // the turn's reply they would be drawn at its end, under what came after them (#4730).
+  if (
+    turn.endedAt === null &&
+    (record.messages
+      .slice(at + 1)
+      .some((each) => drawn.has(each.id) && (each.turnId === turn.id || each.turnId === null)) ||
+      (turnIndexes.requestsByTurn.get(turn.id) ?? EMPTY_REQUESTS).some(
+        (request) => request.createdAt >= last.createdAt,
+      ))
+  )
+    return null;
   return first ? { messageId: last.id, text: last.text, whole: true, first } : null;
 }
 

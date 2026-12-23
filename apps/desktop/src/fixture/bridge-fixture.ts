@@ -760,6 +760,8 @@ export function createFixtureBridge(
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
+    /** `paired=none`: no paired devices, as before any phone joined. `paired=mac`: another Mac alone. */
+    paired?: string | null;
     /** A task's own model and effort (`?taskmodel=`, `task-model.ts`). */
     taskModel?: string | null;
     /**
@@ -2201,22 +2203,26 @@ export function createFixtureBridge(
         const removal: PhoneCodeRemoval = { kind: "removed" };
         return removal as unknown as BridgeResultFor<C>;
       }
-      // Paired devices: one phone, connected. A scene with its own list answers these itself.
+      // Paired devices: one phone, connected, unless `paired=` says otherwise. A scene with its own
+      // list answers these itself.
       case "pairedDevices": {
         sent.push({ ...command });
         const now = Date.now();
         const read: PairedDevicesRead = {
           kind: "listed",
           stamp: { gatewayId: "fixture-engine", target: 0, hello: 1, list: 1 },
-          devices: [
-            {
-              id: "device-iphone",
-              name: "iPhone",
-              createdAt: now - 3 * 86_400_000,
-              lastSeenAt: now,
-              connected: true,
-            },
-          ],
+          devices:
+            options.paired === "none"
+              ? []
+              : [
+                  {
+                    id: "device-iphone",
+                    name: options.paired === "mac" ? "Studio-Mac" : "iPhone",
+                    createdAt: now - 3 * 86_400_000,
+                    lastSeenAt: now,
+                    connected: true,
+                  },
+                ],
           self: null,
         };
         return read as unknown as BridgeResultFor<C>;

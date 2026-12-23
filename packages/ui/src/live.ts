@@ -441,10 +441,10 @@ export function liveThought(run: Run): string | null {
 }
 
 /**
- * The first line of the run's latest progress note while nothing of the run came after it: with
- * the notes folded into the run's list, the status line says it in place of the work's kind.
+ * The first line of the run's latest progress note while nothing of the run came after it, for the
+ * iPhone, which folds a marked note into the run's work. The Mac draws every note as a message.
  */
-export function liveNote(run: Run, transcript: Transcript): string | null {
+function liveNote(run: Run, transcript: Transcript): string | null {
   if (run.text.trim()) return null;
   const last = transcript.items.findLast((item) => item.runId === run.id);
   if (!last?.progress) return null;
@@ -487,8 +487,8 @@ export function statusLineFor(
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
   const found = phraseCallOf(run, ctx);
   const call = found && options.readCall ? options.readCall(found) : found;
-  // Unset on the iPhone, which has no switches and keeps its notes in the run's work.
-  const note = options.quiet !== false && !options.thinking ? liveNote(run, transcript) : null;
+  // Only for the iPhone, which has no switches: the Mac's note stands in the chat, right above.
+  const note = options.quiet === undefined ? liveNote(run, transcript) : null;
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -648,7 +648,7 @@ export function statusLineName(
   shows: boolean,
 ): string {
   const words = view.state === "waiting" ? "waiting for you" : view.state;
-  // A progress note is a sentence of its own, often with its stop.
+  // On the iPhone the phrase can be a note's first line, often with its stop.
   const phrase = sentence(view.phrase);
   if (shows) return `${bot.name}, ${words}: ${phrase} Show the action.`;
   return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${phrase}`}`;
@@ -1063,15 +1063,6 @@ export function failedTurnTitle(bot: string, earlier: boolean): string {
 function callIds(run: Run): Set<string> {
   return new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
 }
-
-/**
- * Whether the conversation draws a message as a row of its own (#3888): a progress note only while
- * Show commands or Show thinking is on. Anything that offers to go to a message asks the same.
- */
-export const messageDrawn = (
-  item: Pick<TranscriptItem, "progress">,
-  shown: { commands: boolean; thinking: boolean },
-): boolean => !item.progress || shown.commands || shown.thinking;
 
 /** A row of the run's own, by id: it holds one of the run's calls, or it is the run's error row. */
 function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boolean {

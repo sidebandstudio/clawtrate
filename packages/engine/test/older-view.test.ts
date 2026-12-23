@@ -499,3 +499,110 @@ describe("#3145: a message's quotes, to a connection that hasn't said it reads t
     expect(quoted(e.record().snapshot(taskId).messages as unknown as Frame[])).toMatchObject(kept);
   });
 });
+
+describe("#4730: the mark on a bot's progress notes goes only to an app that asks for it", () => {
+  const NOTE = "I'm reading the plant list first.";
+  const ANSWER = "The fern needs water.";
+
+  /** Ada's task, her note said and marked in a turn still going. */
+  function noted(e: ReturnType<typeof engine>) {
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    e.ok("message.send", { taskId, text: "Which plant needs water?" });
+    const turnId = e.turns(taskId)[0]!.id;
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    const say = (messageId: string, text: string) =>
+      e.ok("turn.message", { turnId, messageId, text, whole: true });
+    const mark = (messageId: string) =>
+      e.ok("turn.progress", { turnId, messageIds: [messageId], progress: true });
+    return { taskId, turnId, say, mark };
+  }
+  async function two(e: ReturnType<typeof engine>) {
+    const { port } = await serve(e.record());
+    const older = await owner(port);
+    const current = await owner(port);
+    expect((await understands(current, { progress: true })).value).toMatchObject({
+      progress: true,
+    });
+    return { port, older, current };
+  }
+  /** What a bot's messages say, each with its mark if it was sent one. */
+  const said = (messages: unknown) =>
+    (messages as Frame[])
+      .filter((each) => each.role === "bot")
+      .map((each) => [each.text, each.progress]);
+
+  it("#4730: a snapshot and a page of history: every word for both, the mark for the one that asked", async () => {
+    const e = engine();
+    const { taskId, turnId, say, mark } = noted(e);
+    say("note", NOTE);
+    mark("note");
+    say("answer", ANSWER);
+    e.ok("turn.end", { turnId, status: "finished" });
+    e.ok("message.send", { taskId, text: "Thanks" });
+    const last = e.record().snapshot(taskId).messages.at(-1)!.id;
+    const { older, current } = await two(e);
+    const page = async (peer: Peer) => {
+      const id = `h${++calls}`;
+      peer.send({ t: "read", id, kind: "task.history", payload: { taskId, before: last } });
+      return ((await next(peer, "answer")).value as { messages: Frame[] }).messages;
+    };
+    const plain = [
+      [NOTE, undefined],
+      [ANSWER, undefined],
+    ];
+    const marked = [
+      [NOTE, true],
+      [ANSWER, undefined],
+    ];
+    expect(said((await follow(older, taskId)).messages)).toEqual(plain);
+    expect(said(await page(older))).toEqual(plain);
+    expect(said((await follow(current, taskId)).messages)).toEqual(marked);
+    expect(said(await page(current))).toEqual(marked);
+    expect(said(e.record().snapshot(taskId).messages)).toEqual(marked);
+  });
+
+  it("#4730: live and in a catch-up, the event that marks a note reaches only the one that asked", async () => {
+    const e = engine();
+    const { taskId, turnId, say, mark } = noted(e);
+    const { port, older, current } = await two(e);
+    const before = e.record().snapshot(taskId).sequence;
+    await follow(older, taskId);
+    await follow(current, taskId);
+    say("note", NOTE);
+    mark("note");
+    say("answer", ANSWER);
+    e.ok("turn.end", { turnId, status: "finished" });
+    const kindsUntilEnd = async (peer: Peer) => {
+      const kinds: string[] = [];
+      while (!kinds.includes("turn.ended"))
+        kinds.push(...(await events(peer)).map((event) => event.kind));
+      return kinds;
+    };
+    const plain = await kindsUntilEnd(older);
+    expect(plain.filter((kind) => kind === "message.progress")).toEqual([]);
+    const marked = await kindsUntilEnd(current);
+    expect(marked.filter((kind) => kind === "message.progress")).toHaveLength(1);
+    // Only the mark is left out.
+    expect(marked.filter((kind) => kind !== "message.progress")).toEqual(plain);
+
+    const caughtUp = async (peer: Peer) =>
+      ((await follow(peer, taskId, before)).events as StoredEvent[]).map((event) => event.kind);
+    expect(await caughtUp(await owner(port))).toEqual(plain);
+    const again = await owner(port);
+    await understands(again, { progress: true });
+    expect(await caughtUp(again)).toEqual(marked);
+  });
+
+  it("#4730: a mark taken back reaches an app that didn't ask too, which can hold one from an engine before this", async () => {
+    const e = engine();
+    const { taskId, turnId, say, mark } = noted(e);
+    say("note", NOTE);
+    mark("note");
+    const { older } = await two(e);
+    await follow(older, taskId);
+    e.ok("turn.progress", { turnId, messageIds: ["note"], progress: false });
+    expect(await events(older)).toMatchObject([
+      { kind: "message.progress", payload: { messageIds: ["note"], progress: false } },
+    ]);
+  });
+});

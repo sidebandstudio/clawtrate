@@ -1071,7 +1071,7 @@ for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
         for (const [version, line] of [
           ["1.1.0", "Clawtrate 1.1.0 is running."],
           ["0.1.0", "Clawtrate 0.1.0 is running, not 1.1.0. Check for updates to try again."],
-          ["unreadable", "Clawtrate couldn't read the running version."],
+          ["unreadable", "Clawtrate couldn't confirm that it restarted into 1.1.0."],
           [
             "1.2.0",
             "Clawtrate 1.2.0 is running. Clawtrate couldn't confirm that it restarted into 1.1.0.",

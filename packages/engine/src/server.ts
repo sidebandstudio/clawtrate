@@ -25,7 +25,7 @@ import type { KeptWork } from "./keep-work.ts";
 import { allowedBy } from "./turns/speaker.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
-import { viewEvent, viewHeld } from "./older-view.ts";
+import { sentTo, viewEvent, viewHeld } from "./older-view.ts";
 import type { FollowResult, Payload, Snapshot, StoredEvent } from "./types.ts";
 import {
   AGENTS,
@@ -209,7 +209,12 @@ export interface EngineServerOptions {
 
 type Answered =
   | { value: unknown }
-  | { refused: string; kind?: AskEndKind | RefusalKind; connectionId?: string };
+  | {
+      refused: string;
+      kind?: AskEndKind | RefusalKind;
+      connectionId?: string;
+      botIds?: string[];
+    };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
   payload: Payload,
@@ -327,6 +332,12 @@ interface Connection {
    * in its words (`older-view.ts`). Fixed as `retries` is.
    */
   files: boolean;
+  /**
+   * It asked which of a bot's words were on the way to its answer (`connection.understands` with
+   * `progress`), before anything of a task was sent to it; otherwise no message is marked to it
+   * (`older-view.ts`). Fixed as `retries` is.
+   */
+  progress: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -914,6 +925,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             reason: answered.refused,
             ...(answered.kind !== undefined && { kind: answered.kind }),
             ...(answered.connectionId !== undefined && { connectionId: answered.connectionId }),
+            ...(answered.botIds !== undefined && { botIds: answered.botIds }),
           }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
@@ -1020,6 +1032,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.files !== undefined && typeof payload.files !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.progress !== undefined && typeof payload.progress !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -1049,6 +1064,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.files !== undefined) {
       connection.files = payload.files;
     }
+    if (!connection.delivered && payload.progress !== undefined) {
+      connection.progress = payload.progress;
+    }
     if (payload.computers === true) carries(connection);
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
@@ -1069,6 +1087,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.quotes === undefined ? {} : { quotes: connection.quotes }),
         ...(payload.mail === undefined ? {} : { mail: connection.mail }),
         ...(payload.files === undefined ? {} : { files: connection.files }),
+        ...(payload.progress === undefined ? {} : { progress: connection.progress }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -1153,7 +1172,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (result.mode === "events") {
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
-      const sent = events.map((event) => eventFor(event, connection));
+      const sent = events
+        .filter((event) => sentTo(event, connection))
+        .map((event) => eventFor(event, connection));
       return send(connection, { t: "task.events", taskId, events: sent });
     }
     sendSnapshot(connection, taskId, result.snapshot);
@@ -1393,6 +1414,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // A machine's own bots may be moved here on its link (`move.ts`).
       ...(scopes.includes("work") && { moves: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
+      ...(Object.hasOwn(readTable, "library.own") &&
+        scopes.includes("read") && { library: true as const }),
       ...(options.macComputer &&
         scopes.includes("manage") && {
           macComputer: true as const,
@@ -1620,6 +1643,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       quotes: false,
       mail: false,
       files: false,
+      progress: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };
@@ -1931,8 +1955,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const last = connection.tasks.get(event.taskId);
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
+      if (!sentTo(event, connection)) continue;
       const taskId = event.taskId;
-      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}`;
+      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}`;
       // A call's start says whether it is each person's own.
       let text = event.kind === "call.started" ? undefined : texts.get(key);
       if (text === undefined) {

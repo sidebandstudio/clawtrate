@@ -1,4 +1,5 @@
-// Line icons drawn for this app: a 16px grid and a 1.6px round stroke.
+// Line icons drawn for this app: a 16px grid and a 1.6px round stroke. Settings' list draws its own on
+// a 24px grid with a finer stroke; those marked Lucide are its icons, unchanged (tools/credits).
 
 import type { SVGProps } from "react";
 
@@ -19,6 +20,18 @@ function Icon({ children, className, ...props }: IconProps) {
     >
       {children}
     </svg>
+  );
+}
+
+/** An icon of Settings' list, on a 24px grid (app.css draws its stroke). */
+function Icon24({ className, ...props }: IconProps) {
+  return (
+    <Icon
+      viewBox="0 0 24 24"
+      className={className ? `icon-24 ${className}` : "icon-24"}
+      strokeWidth={1.82}
+      {...props}
+    />
   );
 }
 
@@ -107,11 +120,12 @@ export const PlusIcon = (props: IconProps) => (
 );
 
 export const SettingsIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M2.75 5h5.5M11.75 5h1.5M2.75 11h1.5M7.75 11h5.5" />
-    <circle cx="10" cy="5" r="1.75" />
-    <circle cx="6" cy="11" r="1.75" />
-  </Icon>
+  <Icon24 {...props}>
+    <path d="M3 6h5m5 0h8M3 12h10m5 0h3M3 18h3m5 0h10" />
+    <circle cx="10.4" cy="6" r="2.2" />
+    <circle cx="15.5" cy="12" r="2.2" />
+    <circle cx="8.4" cy="18" r="2.2" />
+  </Icon24>
 );
 
 /** A gear: the desktop's Settings button (docs/design/titlebar.md). */
@@ -303,10 +317,12 @@ export const TimerIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Lucide shield-check: what each bot may do. */
 export const ShieldIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="m8 2.25 4.75 1.75v3.9c0 2.7-1.9 4.9-4.75 5.85-2.85-.95-4.75-3.15-4.75-5.85V4L8 2.25ZM6 8l1.5 1.5 2.75-3" />
-  </Icon>
+  <Icon24 {...props}>
+    <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+    <path d="m9 12 2 2 4-4" />
+  </Icon24>
 );
 
 export const ExternalIcon = (props: IconProps) => (
@@ -515,13 +531,15 @@ export const SendIcon = (props: IconProps) => (
 
 /** Settings › Appearance: a painter's palette. */
 export const PaletteIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M8 1.75a6.25 6.25 0 1 0 0 12.5c1.05 0 1.4-.9.85-1.75-.8-1.2.05-2.6 1.45-2.6h1.8c1.35 0 2.15-.9 2.15-2.4C14.25 4.3 11.25 1.75 8 1.75Z" />
-    <circle cx="4.9" cy="8.9" r=".55" fill="currentColor" />
-    <circle cx="5.9" cy="5.75" r=".55" fill="currentColor" />
-    <circle cx="9" cy="4.85" r=".55" fill="currentColor" />
-    <circle cx="11.45" cy="6.85" r=".55" fill="currentColor" />
-  </Icon>
+  <Icon24 {...props}>
+    <path d="M20.7 14.1c-.9 1.4-2.5 2.1-4.4 2.1h-1.1a2.3 2.3 0 0 0-2.2 3c.4 1.5-.2 2.8-2 2.6A9.9 9.9 0 1 1 21.8 12a4.3 4.3 0 0 1-1.1 2.1Z" />
+    <g fill="currentColor" stroke="none">
+      <circle cx="6.7" cy="12.6" r="1.35" />
+      <circle cx="9.2" cy="8.2" r="1.35" />
+      <circle cx="14.3" cy="7.9" r="1.35" />
+      <circle cx="17.4" cy="11.4" r="1.35" />
+    </g>
+  </Icon24>
 );
 
 export const SunIcon = (props: IconProps) => (
@@ -594,51 +612,87 @@ export const CaptionsIcon = (props: IconProps) => (
   </Icon>
 );
 
-/** A bell: notifications. */
+/** Lucide bell: notifications. */
 export const BellIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M3.25 11.75h9.5c-.9-.8-1.25-2-1.25-3.75V6.5a3.5 3.5 0 0 0-7 0V8c0 1.75-.35 2.95-1.25 3.75ZM6.6 13.75a1.5 1.5 0 0 0 2.8 0" />
-  </Icon>
+  <Icon24 {...props}>
+    <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+    <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
+  </Icon24>
 );
 
-/** Three blocks and a fourth being added: the agent programs the bots run on. */
+/** Lucide blocks: the agent programs the bots run on. */
 export const BlocksIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <rect x="2" y="2" width="4.67" height="4.67" rx="1.33" />
-    <rect x="2" y="9.33" width="4.67" height="4.67" rx="1.33" />
-    <rect x="9.33" y="9.33" width="4.67" height="4.67" rx="1.33" />
-    <path d="M9.33 4.33h4.67M11.67 2v4.67" />
-  </Icon>
+  <Icon24 {...props}>
+    <rect width="7" height="7" x="14" y="3" rx="1" />
+    <path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3" />
+  </Icon24>
 );
 
 /** A line that rises over a base line: how much was used over time. */
 export const TrendIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="m2 10.67 3.33-4 3.34 2.66L13.33 3.33M2 13.33h12" />
-  </Icon>
+  <Icon24 {...props}>
+    <path d="m3 16 5-6 5 4 7-9M3 20h18" />
+  </Icon24>
 );
 
 /** One block joined to two others: what the bots are connected to. */
 export const NodesIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <rect x="1.33" y="6" width="4" height="4" rx="1.2" />
-    <rect x="10.67" y="2" width="4" height="4" rx="1.2" />
-    <rect x="10.67" y="10" width="4" height="4" rx="1.2" />
-    <path d="M5.33 8H6a2 2 0 0 0 2-2 2 2 0 0 1 2-2h.67M5.33 8H6a2 2 0 0 1 2 2 2 2 0 0 0 2 2h.67" />
-  </Icon>
+  <Icon24 {...props}>
+    <rect x="2" y="9" width="6" height="6" rx="1.8" />
+    <rect x="16" y="3" width="6" height="6" rx="1.8" />
+    <rect x="16" y="15" width="6" height="6" rx="1.8" />
+    <path d="M8 12h1a3 3 0 0 0 3-3 3 3 0 0 1 3-3h1M8 12h1a3 3 0 0 1 3 3 3 3 0 0 0 3 3h1" />
+  </Icon24>
 );
 
 /** A screen on its stand: the computers the bots live on. */
 export const DevicesIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <rect x="1.33" y="2.67" width="13.33" height="8.67" rx="1.5" />
-    <path d="M5.67 13.67h4.67M8 11.33v2.34" />
-  </Icon>
+  <Icon24 {...props}>
+    <rect x="2" y="4" width="20" height="13" rx="2.2" />
+    <path d="M8.5 20.5h7M12 17v3" />
+  </Icon24>
 );
 
 /** The command key's loop: settings for people who want more. */
 export const CommandIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M6 6V3.8A2.2 2.2 0 1 0 3.8 6h8.4A2.2 2.2 0 1 0 10 3.8v8.4a2.2 2.2 0 1 0 2.2-2.2H3.8A2.2 2.2 0 1 0 6 12.2Z" />
-  </Icon>
+  <Icon24 {...props}>
+    <path d="M9 9V5.7A3.3 3.3 0 1 0 5.7 9h12.6A3.3 3.3 0 1 0 15 5.7v12.6a3.3 3.3 0 1 0 3.3-3.3H5.7A3.3 3.3 0 1 0 9 18.3z" />
+  </Icon24>
+);
+
+/** A screen with a pointer on it: the bots that may use their Mac. */
+export const ScreenPointerIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M9 18H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v6M7 21h4M12 10l9 6-4 .7-1.3 4.7Z" />
+  </Icon24>
+);
+
+/** Lucide audio-lines: a voice. */
+export const AudioLinesIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M2 10v3" />
+    <path d="M6 6v11" />
+    <path d="M10 3v18" />
+    <path d="M14 8v7" />
+    <path d="M18 5v13" />
+    <path d="M22 10v3" />
+  </Icon24>
+);
+
+/** Lucide refresh-ccw, two arrows in a circle: updates. */
+export const UpdatesIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+    <path d="M16 16h5v5" />
+  </Icon24>
+);
+
+/** Lucide arrow-left: the way back out of Settings, and from a page to its list. */
+export const ArrowBackIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="m12 19-7-7 7-7" />
+    <path d="M19 12H5" />
+  </Icon24>
 );

@@ -31,6 +31,7 @@
 //   &connections=on, &connections=granted …         Settings' Connections on the engine (connections.ts)
 //   &sendchoice=on, &sendchoice=elsewhere         Off or Ask for a bot's email there (connections.ts)
 //   &services=linked, &services=confirm …           Slack and Discord in Connections (service-links.ts)
+//   &paired=none, &paired=mac                      the engine lists no paired device, or another Mac
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
 import {
@@ -220,6 +221,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   wifi: params.get("wifi"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
+  paired: params.get("paired"),
   taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",
   desktopHanded: params.get("handed") === "desktop",

@@ -1,0 +1,25 @@
+/* Settings › Voice (VoicePage.tsx), on the shared parts (parts.css). Colours are the theme's. */
+
+/* A small tag after the row's title while the feature is in testing. */
+.voice-tag {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-size: var(--text-xs, 12px);
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* An "i" opened inside the card, under its row. */
+.voice-page .sp-card > .info-tip-card {
+  margin: 0 22px 14px;
+  border-top: 0;
+}
+
+@media (max-width: 687px) {
+  .voice-page .sp-card > .info-tip-card {
+    margin-inline: 16px;
+  }
+}

@@ -32,6 +32,7 @@ import {
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
+import { titleWords } from "./question-draft.ts";
 import { stopAskingOutcome, stopAskingWords } from "./stop-asking-words.ts";
 import type { RawContent } from "./raw.ts";
 import { timeOf, tookOf } from "./raw-format.ts";
@@ -575,7 +576,7 @@ export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undef
 /** The card's accessible name. */
 export function questionName(card: QuestionCard, botName: string): string {
   const first = card.questions[0];
-  return `${botName} asks: ${first?.question || first?.header || "a question"}`;
+  return `${botName} asks: ${(first && titleWords(card, first)) || "a question"}`;
 }
 
 // Messaged cards --------------------------------------------------------------------

@@ -33,9 +33,10 @@ import {
   LIBRARY_COPY_UNWRITABLE,
   LIBRARY_PLACE_MAX_MS,
   libraryCopyTaken,
+  type OwnSkill,
 } from "../src/library/copies.ts";
 import { forgetLibraryBot, libraryLeftKey } from "../src/library/forget.ts";
-import { createLibrary } from "../src/library/library.ts";
+import { createLibrary, libraryOwnSkill, type SkillStanding } from "../src/library/library.ts";
 import { LIBRARY_KEEP_MS } from "../src/library/rows.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
@@ -133,6 +134,17 @@ function open(home: string) {
     why: (skillId: string, botId = "bot-2") => {
       const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(libraryLeftKey(botId));
       return row && (JSON.parse(String(row.value)) as Record<string, string>)[skillId];
+    },
+    /** How the skill stands with each bot, as the list says it. */
+    stands: async (skillId: string) => {
+      const answer = await library.readers["library.skills"]({});
+      const { skills } = valueOf<{ skills: { id: string; bots: SkillStanding[] }[] }>(answer);
+      return skills.find((skill) => skill.id === skillId)!.bots;
+    },
+    /** The bots' own skills, as `bot/name`. */
+    owns: async (payload: Record<string, unknown> = {}) => {
+      const answer = await library.readers["library.own"](payload);
+      return valueOf<{ skills: OwnSkill[] }>(answer).skills;
     },
     on: (skillId: string) =>
       valueOf<{ on: string[] }>(library.readers["library.skill"]!({ skillId }) as Answer).on,
@@ -542,8 +554,8 @@ describe("a shared skill in the folder of each bot it is on for", () => {
       await at.run();
       expect(existsSync(join(at.folder(), own, "SKILL.md")), own).toBe(true);
       expect(at.why(at.tide.id), own).toBeUndefined();
-      valueOf(at.call("library.switch", { skillId: at.tide.id, botId: "bot-2", on: true }));
       rmSync(join(at.folder(), own), { recursive: true });
+      valueOf(at.call("library.switch", { skillId: at.tide.id, botId: "bot-2", on: true }));
       await at.run();
       expect(at.skills(), own).toEqual(copy("One."));
     }
@@ -617,6 +629,138 @@ describe("a shared skill in the folder of each bot it is on for", () => {
     expect(readdirSync(at.folder(), { recursive: true })).toEqual(before);
     forgetLibraryBot(at.db, "bot-2");
     expect(at.why(at.tide.id)).toBeUndefined();
+  });
+});
+
+describe("a bot's own skill of a shared one's name", () => {
+  it("#4321: switching on, or sharing, is refused with the bots that have one, wherever it is kept and alike or not, and changes nothing", async () => {
+    for (const own of ["skills/tide", "skills/Tide", ...PLACES.map((place) => `${place}/tide`)]) {
+      for (const text of ["Mine.\n", main("One.")]) {
+        const at = setUp();
+        at.off();
+        await at.run();
+        at.put(`${own}/SKILL.md`, text);
+        if (text !== "Mine.\n") at.put(`${own}/scripts/read.sh`, "echo tide\n", 0o755);
+        linkBotSkills(join(at.home, "bots"), "bot-2");
+        const refused = { refused: libraryOwnSkill(["Two"], "tide"), kind: "own-skill" };
+        const on = { skillId: at.tide.id, botId: "bot-2", on: true };
+        expect(at.call("library.switch", on), own).toEqual({ ...refused, botIds: ["bot-2"] });
+        expect(at.on(at.tide.id), own).toEqual(["bot-1"]);
+        valueOf(at.call("library.delete", { skillId: at.tide.id }));
+        const share = { botId: "bot-1", name: "tide", botIds: ["bot-2"] };
+        expect(at.call("library.share", share), own).toEqual({ ...refused, botIds: ["bot-2"] });
+        expect((await at.library.readers["library.skills"]({})) as Answer).toEqual({
+          value: { skills: [] },
+        });
+        await at.run();
+        expect(readFileSync(join(at.folder(), own, "SKILL.md"), "utf8"), own).toBe(text);
+        expect(at.archived(), own).toEqual({});
+        // Once it is gone, nothing is in the way.
+        rmSync(join(at.folder(), own), { recursive: true });
+        expect(at.call("library.share", share), own).toHaveProperty("value");
+      }
+    }
+  });
+
+  it("#4321: the question names every bot that has one", () => {
+    const rule = "own skill named tide. A bot can have only one skill of that name.";
+    expect(libraryOwnSkill(["Wren"], "tide")).toBe(`Wren already has its ${rule}`);
+    expect(libraryOwnSkill(["Wren", "Otto"], "tide")).toBe(
+      `Wren and Otto already have their ${rule}`,
+    );
+    expect(libraryOwnSkill(["Wren", "Otto", "Pip"], "tide")).toBe(
+      `Wren, Otto and Pip already have their ${rule}`,
+    );
+  });
+
+  it("#4321: an old shared copy the bot still has is no skill of its own: after delete and new, and after a rename, nothing is asked", async () => {
+    for (const how of ["delete", "rename"] as const) {
+      const at = setUp();
+      await at.run();
+      if (how === "delete") valueOf(at.call("library.delete", { skillId: at.tide.id }));
+      else at.rename("boat");
+      const fresh = { name: "tide", description: "Another.", text: "New.", botIds: ["bot-2"] };
+      expect(at.call("library.share", fresh), how).toHaveProperty("value");
+      await at.run();
+      expect(at.skills()["tide/SKILL.md"], how).toContain("New.");
+    }
+  });
+});
+
+describe("what an app is told of each bot and the shared skills", () => {
+  it("#4321: a skill is on from the bot's next run until its folder has the current version, and a copy not yet taken out is still listed, off", async () => {
+    const at = setUp();
+    const two = async () => (await at.stands(at.tide.id)).find((each) => each.botId === "bot-2");
+    expect(await two()).toEqual({ botId: "bot-2", on: true, current: false, changed: false });
+    await at.run();
+    expect(await two()).toMatchObject({ on: true, current: true });
+    at.edit("Two.");
+    expect(await two()).toMatchObject({ on: true, current: false });
+    await at.run();
+    at.off();
+    expect(await two()).toEqual({ botId: "bot-2", on: false, current: true, changed: false });
+    // Off, its copy is still no skill of the bot's own.
+    expect(await at.owns()).toEqual([]);
+    await at.run();
+    expect(await two()).toBeUndefined();
+  });
+
+  it("#4321: past what one read looks at, whether a copy was changed isn't known, and the next read goes on from there", async () => {
+    const at = setUp();
+    await at.run();
+    const room = at.library.copies.lookRoom();
+    room.read.files = 0;
+    const has = { id: at.tide.version, name: "tide", hash: "x" };
+    expect(at.library.copies.isChanged("bot-2", { has, placing: null }, room)).toBeNull();
+    // Looked at once, it is known again from its listing alone, until a file of it changes.
+    expect((await at.stands(at.tide.id))[1]).toMatchObject({ changed: false });
+    const known = {
+      ...has,
+      hash: String(at.db.prepare("SELECT hash FROM library_versions").get()!.hash),
+    };
+    expect(at.library.copies.isChanged("bot-2", { has: known, placing: null }, room)).toBe(false);
+    at.put("skills/tide/scripts/read.sh", "echo another\n", 0o755);
+    expect(at.library.copies.isChanged("bot-2", { has: known, placing: null }, room)).toBeNull();
+    expect((await at.stands(at.tide.id))[1]).toMatchObject({ changed: true });
+  });
+
+  it("#4321: the bots' own skills come in one read, with where each is and what it's for, for one bot if asked, and none of a bot on another computer", async () => {
+    const at = setUp();
+    at.put("skills/moon/SKILL.md", main("Up.", "moon"), 0o644, "bot-1");
+    at.put(`${PLACES[0]}/sun/SKILL.md`, "Shines.\n");
+    mkdirSync(join(at.folder(), "skills/empty"), { recursive: true });
+    // No skills: a loose file, and a link to one.
+    writeFileSync(join(at.folder(), "skills/README.md"), "Read me.\n");
+    symlinkSync(join(at.folder("bot-1"), "skills/moon"), join(at.folder(), "skills/moon"));
+    const hash = expect.stringMatching(/^[0-9a-f]{64}$/);
+    const moon = { botId: "bot-1", name: "moon", editable: true, hash };
+    const sun = { botId: "bot-2", name: "sun", editable: false, description: "", hash };
+    expect(await at.owns()).toEqual([expect.objectContaining(moon), sun]);
+    expect((await at.owns())[0]!.description).not.toBe("");
+    expect(await at.owns({ botId: "bot-2" })).toEqual([sun]);
+    expect(await at.library.readers["library.own"]({ botId: "bot-9" })).toEqual({
+      refused: "No such bot.",
+    });
+    at.db.exec("UPDATE bots SET works_on = 'there' WHERE id = 'bot-2'");
+    expect((await at.owns()).map((each) => each.botId)).toEqual(["bot-1"]);
+    expect((await at.stands(at.tide.id)).map((each) => each.botId)).toEqual(["bot-1"]);
+  });
+
+  it("#4321: a run that starts while the skills are read gives no false word of a change, nor a copy as the bot's own", async () => {
+    for (const kind of ["library.skills", "library.own"] as const) {
+      const at = setUp();
+      await at.run();
+      at.edit("Two.");
+      at.put("skills/a/SKILL.md", "First.\n");
+      at.put("skills/b/SKILL.md", "Second.\n");
+      const reading = at.library.readers[kind]({});
+      await at.run();
+      const { skills } = valueOf<{ skills: { name: string; bots?: SkillStanding[] }[] }>(
+        await reading,
+      );
+      if (kind === "library.own") expect(skills.map(({ name }) => name)).toEqual(["a", "b"]);
+      else expect(skills[0]!.bots!.map(({ changed }) => changed)).toEqual([false, false]);
+    }
   });
 });
 

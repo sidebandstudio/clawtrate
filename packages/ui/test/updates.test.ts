@@ -130,7 +130,7 @@ const failures = {
   "not-configured": "This copy can't check for updates: no update source is set up for it.",
   "no-updater": "This copy can't check for updates: no update source is set up for it.",
   "no-file-for-this-system": "The update source has no file for this system.",
-  "invalid-version": "This build's version couldn't be read. It can't check for updates.",
+  "invalid-version": "This build can't check for updates.",
   "unsupported-system": "This build can't check for updates on this system.",
   "artifact-changed": null,
   unreachable: null,
@@ -362,7 +362,7 @@ it.each([
     "1.5.0",
     "Clawtrate 1.5.0 is running. Clawtrate couldn't confirm that it restarted into 2.0.0.",
   ],
-  ["unconfirmed", null, "Clawtrate couldn't read the running version."],
+  ["unconfirmed", null, "Clawtrate couldn't confirm that it restarted into 2.0.0."],
 ] as const)("F-231: reports the observed %s version %s", (kind, running, line) => {
   expect(
     render(

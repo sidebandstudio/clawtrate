@@ -554,6 +554,8 @@ export type TaskAsking = {
   live?: true;
   /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
   stopAsking?: true;
+  /** A question's `prompt` is its words: the engine has read its Markdown. */
+  inWords?: true;
 };
 
 export type Task = {

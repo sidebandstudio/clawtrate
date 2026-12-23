@@ -234,6 +234,7 @@ const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["quiet hours", "notifications", "quiet-hours-switch"],
   ["dictate", "voice", "dictate-switch"],
   ["dictation", "voice", "dictate-switch"],
+  ["microphone", "voice", "dictate-switch"],
   ["your phone", "gateway", "settings-your-phone"],
   ["your iPhone", "gateway", "settings-your-phone"],
 ];
