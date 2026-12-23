@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EVENTS_A_DAY } from "../../src/installation-room.ts";
 import { HEARD_A_DAY } from "../../src/listener/listener.ts";
 import { ASK_MS, DAY_REQUESTS, FULL_AT } from "../../src/day.ts";
-import { DAY, MINUTE } from "../../src/room.ts";
+import { DAY, KEEP_MS, MINUTE } from "../../src/room.ts";
 import { LINES } from "../../src/words.ts";
 import { engineKey, type StandInEngine } from "../stand-ins.ts";
 import { APP, FACE, ORIGIN } from "../world.ts";
@@ -1296,6 +1296,18 @@ describe("A line whose message Discord never told of", () => {
     expect(texts()).toEqual(["canary-settled"]);
     expect(buttons()).not.toContain("new-chat");
     expect([kept("offer:"), kept("untold:")]).toEqual([[], []]);
+  });
+
+  it("#4187: an offer of a new chat that nobody pressed is forgotten in the end", async () => {
+    const { engine, delivery } = await direct(null);
+    await server.world.host.settled();
+    await server.send(engine, delivery, { as: "status", status: "done" });
+    await server.send(engine, delivery, offer);
+    await minute();
+    expect(kept("offer:")).toHaveLength(1);
+    server.world.pass(KEEP_MS);
+    await server.world.host.tick();
+    expect(kept("offer:")).toEqual([]);
   });
 
   it("#4187: such an offer goes a minute later where Discord didn't answer as it was settled", async () => {

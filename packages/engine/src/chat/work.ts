@@ -69,20 +69,32 @@ export function hasAccountsToClose(state: StateView, turnId: string): boolean {
   );
 }
 
-/** The approvals open in the chats of these events that the closing of those accounts changes. */
+/**
+ * The approvals open in the chats of these events that the closing of those accounts changes: also
+ * one that already speaks of them, when the bot may use none by now.
+ */
 export const cardsOverAccounts = (state: StateView, events: readonly NewEvent[]): AgentRequest[] =>
   [...new Set(events.flatMap(({ taskId }) => taskId ?? []))]
+    .filter((taskId) => state.outside(taskId) === undefined)
     .flatMap((taskId) => state.openRequests(taskId))
-    .filter(({ kind, turnId }) => kind === "approval" && hasAccountsToClose(state, turnId));
+    .filter(
+      ({ action, id, kind, turnId }) =>
+        kind === "approval" &&
+        (action?.closesAccounts ||
+          id.startsWith(ACCOUNT_CARD) ||
+          hasAccountsToClose(state, turnId)),
+    );
 
 /**
- * What the cards of `cardsOverAccounts` become once the events are written and closed the accounts:
- * each still open says so from the same commit on. The card that asks for one of the accounts closes,
- * as no yes to it could be kept. An email's own card stays as it is, as its Send still sends it.
+ * What the cards of `cardsOverAccounts` become once the events are written and closed the accounts
+ * for good: each still open says so from the same commit on. The card that asks for one of the
+ * accounts closes, as no yes to it could be kept. An email's own card stays as it is, as its Send
+ * still sends it. Someone else's message that waits for its turn changes none, as it can be taken
+ * back; once it runs, the run these cards are of is over.
  */
 export const accountsClosedOn = (state: StateView, cards: readonly AgentRequest[]): NewEvent[] =>
   cards.flatMap(({ action, id, taskId, turnId }) => {
-    if (action?.mail !== undefined || accountsClosedBy(state, turnId) === undefined) return [];
+    if (action?.mail !== undefined || state.outside(taskId) === undefined) return [];
     if (state.request(turnId, id)?.status !== "open") return [];
     const payload = { turnId, requestId: id };
     const said = { kind: "request.accounts-closed", taskId, payload };

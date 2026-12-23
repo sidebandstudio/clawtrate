@@ -180,9 +180,12 @@ async function open({ team = false, before }: { team?: boolean; before?: Before 
       ) as ScriptStep[][];
       const sessionId = `session-${f.opened.length}`;
       const capabilities = { canSteer: true };
-      const session = await new ScriptedAgent({ turns, sessionId, capabilities }).openSession(
-        input,
-      );
+      const session = await new ScriptedAgent({
+        turns,
+        sessionId,
+        capabilities,
+        clock,
+      }).openSession(input);
       const start = session.startTurn.bind(session);
       return Object.assign(session, {
         startTurn: (turn: Parameters<typeof start>[0]) => {
@@ -1088,6 +1091,81 @@ it("#4187: with no account to close, or in another Owner's chat, a yes to one ca
     expect(says(f, taskId, other)).toEqual(QUIET);
     await f.over(turnId);
   }
+});
+
+it("#4187: a card that speaks of the accounts says they are closed also when the bot may use none by then", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, [calendar()]);
+  await f.card(turnId);
+  const [first, other] = [beside(f, turnId, COMMAND, "first"), beside(f, turnId, WEB, "other")];
+  f.grant("calendar-read", "off");
+  expect(says(f, taskId, other)).toEqual(CLOSES);
+  expect(f.answer(turnId, first, "allow_once")).toBeNull();
+  expect(says(f, taskId, other)).toEqual(SAYS_CLOSED);
+  expect(says(f, taskId, f.asked)).toEqual({ ...SAYS_CLOSED, status: "closed" });
+  await f.over(turnId);
+});
+
+it("#4187: someone else's message that waits for its turn changes no card, as it can still be taken back", async () => {
+  const { f, linked } = await atWork({ team: true });
+  const { turnId, taskId } = f.ask(linked, [calendar()]);
+  await f.card(turnId);
+  const other = beside(f, turnId, COMMAND);
+  const { receipt } = f.commit("message.send", { taskId, text: "And mine?" }, SAM);
+  const waiting = f.record.view((state) => state.turnOfMessage(receipt.made[0]!))!;
+  expect(waiting.status).toBe("queued");
+  const asWere = () => {
+    expect(says(f, taskId, other)).toEqual(CLOSES);
+    expect(says(f, taskId, f.asked)).toEqual(QUIET);
+  };
+  asWere();
+  f.commit("queued.cancel", { messageId: receipt.made[0]! }, SAM);
+  asWere();
+  expect(f.answer(turnId, f.asked, "allow_request")).toBeNull();
+  await f.over(turnId);
+  expect(f.calls(turnId)[0]!.status).toBe("completed");
+});
+
+it("#4187: a yes that closes the accounts is said on the other cards also while such a message waits", async () => {
+  const { f, linked } = await atWork({ team: true });
+  const { turnId, taskId } = f.ask(linked, [calendar()]);
+  await f.card(turnId);
+  const [first, other] = [beside(f, turnId, COMMAND, "first"), beside(f, turnId, WEB, "other")];
+  const { receipt } = f.commit("message.send", { taskId, text: "And mine?" }, SAM);
+  expect(f.answer(turnId, first, "allow_once")).toBeNull();
+  f.commit("queued.cancel", { messageId: receipt.made[0]! }, SAM);
+  expect(says(f, taskId, other)).toEqual(SAYS_CLOSED);
+  expect(says(f, taskId, f.asked)).toEqual({ ...SAYS_CLOSED, status: "closed" });
+  await f.over(turnId);
+});
+
+it("#4187: once the card for an account closed with the accounts, the run's time counts on", async () => {
+  const { f, linked } = await atWork();
+  f.commit("settings.set", { turnLimitMinutes: 3 });
+  const { turnId, taskId } = f.ask(linked, [
+    calendar(),
+    { type: "work", id: "build", kind: "command", title: "make", status: "running" },
+    { type: "pause", ms: 60 * 60_000 },
+  ]);
+  await f.card(turnId);
+  expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
+  await vi.waitFor(
+    () => expect(f.record.snapshot(taskId).items.map(({ id }) => id)).toContain("build"),
+    WAIT,
+  );
+  f.clock.advance(4 * 60_000);
+  await f.over(turnId);
+  expect(f.record.view((state) => state.turn(turnId))).toMatchObject({ stopReason: "limit" });
+});
+
+it("#4187: an agent's program can't say on a card of its own that the accounts are closed", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
+  await f.card(turnId);
+  const other = beside(f, turnId, { ...COMMAND, accountsClosed: true });
+  expect(says(f, taskId, other)).toEqual(CLOSES);
+  await f.press(turnId, "decline").catch(() => f.answer(turnId, "card-run", "decline"));
+  await f.over(turnId);
 });
 
 it("#4187: an email's card stays as it is once the accounts are closed, and Send still sends that email", async () => {

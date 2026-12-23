@@ -504,9 +504,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     // The card closed under the call that waits on it.
     const asksControl = (event.payload.action as RequestAction | undefined)?.macControl;
     if (
-      event.kind === "request.changed" &&
-      (event.payload.stopAsking === "changed" ||
-        (asksControl && event.payload.status === "dismissed"))
+      event.kind === "request.closed" ||
+      (event.kind === "request.changed" &&
+        (event.payload.stopAsking === "changed" ||
+          (asksControl && event.payload.status === "dismissed")))
     )
       waiters.get(`${turnId}\n${requestId}`)?.resolve(undefined);
     if (!["turn.stopping", "turn.ended", "task.deleted"].includes(event.kind)) return;

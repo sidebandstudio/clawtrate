@@ -19,6 +19,7 @@ import { useRef, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import { alwaysAllowedLine } from "../../../../packages/ui/src/bots/rule-words.ts";
 import {
+  accountsLine,
   allowLabel,
   resolvedView,
   sendableDecisions,
@@ -207,6 +208,7 @@ export function ApprovalCard({
     }
   };
   const always = decisions.has("allow-always");
+  const ends = accountsLine(card, bot.name);
   const answer = (decision: ApprovalDecision, label: string, testID: string, primary = false) => (
     <Button
       testID={testID}
@@ -250,6 +252,11 @@ export function ApprovalCard({
         </View>
       )}
       {asks && !mayChange(connection) && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
+      {ends && (
+        <Txt testID="approval-ends" size={S["text-sm"]} color="text-muted">
+          {redact(ends)}
+        </Txt>
+      )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
         {(!asks || mayChange(connection)) &&
           decisions.has("allow-once") &&

@@ -342,11 +342,7 @@ export function approvalView(
       : question
         ? allows.join(" ") || null
         : (headline && card.action?.reason) || null,
-    ends: card.accountsClosed
-      ? ACCOUNTS_CLOSED
-      : card.action?.closesAccounts
-        ? `If you allow this, ${own} can't use your accounts in this chat any more.`
-        : null,
+    ends: accountsLine(card, own),
     warnings: approvalWarnings(card),
     exact,
     message,
@@ -396,6 +392,17 @@ function possessive(name: string): string {
 
 /** On a card the person's connected accounts were closed under. */
 const ACCOUNTS_CLOSED = "This chat can't use your accounts any more.";
+
+/** What a yes to the card does to the person's connected accounts, or that they closed meanwhile. */
+export function accountsLine(
+  { accountsClosed, action }: Pick<ApprovalCard, "accountsClosed" | "action">,
+  bot: string,
+): string | null {
+  if (accountsClosed) return ACCOUNTS_CLOSED;
+  return action?.closesAccounts
+    ? `If you allow this, ${bot} can't use your accounts in this chat any more.`
+    : null;
+}
 
 /** Characters of a command the summary shows; the full request holds the rest. */
 export const SUMMARY_COMMAND_CHARS = 72;

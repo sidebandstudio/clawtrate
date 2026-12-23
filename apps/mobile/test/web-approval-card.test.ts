@@ -58,6 +58,7 @@ async function drawn(
   prompt: string,
   answered = false,
   redact = (text: string) => text,
+  more: Partial<AgentRequest> = {},
 ) {
   const request: AgentRequest = {
     id: "a1",
@@ -73,6 +74,7 @@ async function drawn(
     status: answered ? "answered" : "open",
     answer: answered ? { optionId: "allow_once" } : null,
     createdAt: 1,
+    ...more,
   };
   const connection = {
     ...initialState.connection,
@@ -208,5 +210,20 @@ describe("#4918: a command on iPhone", () => {
     expect(answered.text("approval-call")).toBe(command);
     const change = await drawn({ kind: "file_change", paths: ["beds.csv"] }, "Write: beds.csv");
     expect(change.text("approval-asked")).toBeUndefined();
+  });
+});
+
+describe("#4187: what a yes does to the person's connected accounts", () => {
+  const COMMAND = { kind: "command", command: "ls" } as const;
+  const as = (text: string) => text;
+
+  it("#4187: the card says that a yes closes them for the chat, and once they are closed, that they are", async () => {
+    const yes = await drawn({ ...COMMAND, closesAccounts: true }, "ls");
+    expect(yes.text("approval-ends")).toBe(
+      "If you allow this, Wren can't use your accounts in this chat any more.",
+    );
+    const closed = await drawn(COMMAND, "ls", false, as, { accountsClosed: true });
+    expect(closed.text("approval-ends")).toBe("This chat can't use your accounts any more.");
+    expect((await drawn(COMMAND, "ls")).text("approval-ends")).toBeUndefined();
   });
 });
