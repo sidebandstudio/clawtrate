@@ -6,7 +6,15 @@
 
 import type { ClawtrateState, GatewayAccount, GatewayStamp } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { Modal, RefreshControl, ScrollView, TextInput, View, type ViewStyle } from "react-native";
+import {
+  Modal,
+  RefreshControl,
+  ScrollView,
+  TextInput,
+  useWindowDimensions,
+  View,
+  type ViewStyle,
+} from "react-native";
 import {
   botsOn,
   isAgentsOwn,
@@ -29,7 +37,7 @@ import { Button, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay } from "./SelectText.tsx";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 export const PROVIDERS_TITLE = W.section;
 /** Where a signed-out subscription signs in again: the computer, which the phone can't stand in for. */
@@ -67,6 +75,8 @@ export function Providers({
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
+  // At large text Copy fills the row, so a sign-in command goes above it, whole.
+  const stack = stacked(useWindowDimensions().fontScale);
   const { accounts, bots, connection, engineAgents } = state;
   const connected = connection.status === "connected";
   const [pulling, setPulling] = useState(false);
@@ -185,22 +195,27 @@ export function Providers({
             </Txt>
             <View
               style={{
-                flexDirection: "row",
-                alignItems: "center",
+                flexDirection: stack ? "column" : "row",
+                alignItems: stack ? "stretch" : "center",
                 gap: S["space-2"],
-                padding: S["space-2"],
+                padding: stack ? S["space-3"] : S["space-2"],
                 paddingLeft: S["space-3"],
                 borderRadius: S["radius-sm"],
                 backgroundColor: c["bg-inset"],
               }}
             >
-              <Txt size={S["text-sm"]} selectable style={{ flex: 1, fontFamily: FONTS.mono }}>
+              <Txt
+                size={S["text-sm"]}
+                selectable
+                style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
+              >
                 {command}
               </Txt>
               <Button
                 label={FIRST_RUN_WORDS.copy}
                 spoken={`${FIRST_RUN_WORDS.copy} ${command}`}
                 small
+                large={stack}
                 testID={`providers-copy-${agent}`}
                 onPress={() => void copyAndSay(command, copiedWords("command"))}
               />
