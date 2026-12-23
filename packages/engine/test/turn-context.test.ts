@@ -568,11 +568,11 @@ describe("previewing a task's next turn", () => {
       phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
       await until(phone, (frame) => frame.t === "welcome");
 
-      const mine = ((await read(peer, { botId, taskId })) as TurnContext).note;
-      const theirs = ((await read(phone, { botId, taskId })) as TurnContext).note;
+      const mine = (await read(peer, { botId, taskId })) as TurnContext;
+      const theirs = (await read(phone, { botId, taskId })) as TurnContext;
       await turn(peer, taskId, "Go on.");
-      expect(agent.started.at(-1)?.context).toBe(mine);
-      return { mine, theirs };
+      expect(agent.started.at(-1)?.context).toBe(mine.note);
+      return { mine: mine.note, theirs: theirs.note, contexts: { mine, theirs } };
     }
 
     it("#4728: shows one who may not see the person's profile the changed memory without it", async () => {
@@ -600,6 +600,18 @@ describe("previewing a task's next turn", () => {
         expect(theirs).not.toMatch(/Your memory|profile/);
       },
     );
+
+    it("#4728: shows one who may not see the person's profile no line saying it was cut to fit", async () => {
+      const { contexts } = await seenAfter((home) => {
+        writeFileSync(
+          join(home, "profile", "USER.md"),
+          "- Lives in Lisbon.\n".repeat(TURN_PROFILE_MAX_BYTES / 16),
+        );
+      });
+      const LEFT_OUT = "[Left out to fit: the rest of the person's profile.]\n\n";
+      expect(contexts.mine.parts).toContainEqual({ kind: "left-out", text: LEFT_OUT });
+      expect(textOf(contexts.theirs)).not.toMatch(/Left out to fit|Lisbon/);
+    });
 
     it("#4728: a Claude bot's session opens again with the changed text, and its note tells none of it", async () => {
       const bot = await begun("claude");
