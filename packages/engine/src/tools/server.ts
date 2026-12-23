@@ -81,6 +81,7 @@ import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { setMacLevel } from "./mac-level.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
+import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
 import { SETTING_CHANGE_TOOLS } from "./change-setting.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
@@ -152,6 +153,7 @@ export const TOOLS: readonly Tool[] = [
   installAgent,
   signInAgent,
   ...SETTING_CHANGE_TOOLS,
+  ...ASKED_BOT_TOOLS,
   ...UPDATE_TOOLS,
   // Offered with or without an app open: the call says what to open or update (#3873).
   ...COMPUTERS_TOOLS,
@@ -159,7 +161,7 @@ export const TOOLS: readonly Tool[] = [
 
 /**
  * A session on another machine: only its own model, none of this engine's subscriptions or
- * sign-ins, no make_bot, whose bot would work here with this engine's reach, nothing of the bot
+ * sign-ins, no make_bot, copy_bot or delete_bot, whose bots are this engine's own, nothing of the bot
  * teams, whose list names every bot and its job, no send_file, which can't take a file from its
  * folder there (`botFile`), and its own memory without the person's profile.
  */
@@ -173,6 +175,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== installAgent &&
       tool !== signInAgent &&
       !SETTING_CHANGE_TOOLS.includes(tool) &&
+      !ASKED_BOT_TOOLS.includes(tool) &&
       !(UPDATE_TOOLS as readonly Tool[]).includes(tool) &&
       !ACCESS_TOOLS.includes(tool) &&
       !(COMPUTERS_TOOLS as readonly Tool[]).includes(tool) &&

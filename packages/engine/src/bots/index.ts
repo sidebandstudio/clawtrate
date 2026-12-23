@@ -34,9 +34,11 @@ import {
   parseBotSettings,
   PERMISSIONS,
   PICTURE_FILES,
+  withClosedTo,
   withLabel,
   type Bot,
   type BotAgent,
+  type BotClosedTo,
   type BotPermissions,
   type PictureFile,
   type PictureInput,
@@ -195,6 +197,8 @@ export interface NewBot {
    * place of `job`, `instructions`, `instructionsFrom`, `soul` and `picture`.
    */
   copyOf?: string;
+  /** Who may not message it, as the record has it; everyone may by default. */
+  closedTo?: BotClosedTo | null;
   /**
    * With `copyOf`: reads the files the record says the person gave that bot. Each it still has is
    * copied into the new one's `references/`; nothing else of that folder is.
@@ -699,7 +703,7 @@ function* creating(
       input.id === undefined
         ? claimFolder(root, folderFor(name), calls)
         : claimExact(root, input.id, calls);
-    const bot: Bot = { id: claim.id, ...fields };
+    const bot: Bot = { id: claim.id, ...fields, ...withClosedTo(input.closedTo) };
     writeNewFile(temp, "bot.json", botJson(bot));
     flushFolder(temp);
     const into = claim;

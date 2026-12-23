@@ -56,8 +56,8 @@ export function madeLineShows(
   return {
     removing,
     refused,
-    /** The job it was given, in grey under the line, with "…" when it was cut. */
-    job: !settled,
+    /** The job it was given, in grey under the line, with "…" when it was cut; a copy got none. */
+    job: !settled && line.copyOf === undefined,
     open: !settled && listed,
     undo: !settled && refused === null && canChange,
   };

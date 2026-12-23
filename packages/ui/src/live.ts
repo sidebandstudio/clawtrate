@@ -156,6 +156,8 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ],
   ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
+  ["copy_bot", ["copy a bot", "Copying a bot", "Copied a bot"]],
+  ["delete_bot", ["delete a bot", "Deleting a bot", "Deleted a bot"]],
   ["list_bot_teams", ["list your bot teams", "Listing your bot teams", "Listed your bot teams"]],
   ["propose_bot_team", ["propose a bot team", "Proposing a bot team", "Proposed a bot team"]],
   ["remember", ["remember something", "Remembering", "Remembered"]],
