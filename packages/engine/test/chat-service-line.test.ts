@@ -79,7 +79,9 @@ it("#4187: a sign-in Slack never confirmed as ended is said until its person tak
   await engine.call("unlink", { linkId: direct });
   await soon(() => expect(service.links.size).toBe(0));
   await soon(() => expect(engine.links()?.links).toEqual([]));
-  service.frame({ ...unrevoked, workspaceId: "T-other" });
+  service.frame({ ...unrevoked, workspaceId: "W-other" });
+  expect(await service.got(service.deliver("none"))).toBe("gone");
+  expect(engine.links()?.links).toEqual([]);
 
   // Told while the engine was off, and again at each connection.
   await engine.close();

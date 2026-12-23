@@ -194,8 +194,8 @@ export class ChatServices {
         this.#attempts.size > 0 ||
         this.#ending.size > 0 ||
         this.#db
-          .prepare("SELECT 1 FROM chat_service_links WHERE held = 1 OR gone_at > ?")
-          .get(clock.now() - REVOKED_MS) !== undefined,
+          .prepare("SELECT 1 FROM chat_service_links WHERE held = 1 OR gone_at IS NOT NULL")
+          .get() !== undefined,
       ready: (ready) => this.#ready(ready),
       heard: (frame) => this.#heard(frame),
       changed: options.changed,

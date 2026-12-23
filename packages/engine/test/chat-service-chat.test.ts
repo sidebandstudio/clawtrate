@@ -125,8 +125,13 @@ it('#4187: "new chat" begins one, in any case, and is no message to the bot', as
   expect(service.texts().filter((text) => text.startsWith("New chat"))).toHaveLength(1);
   await soon(() => expect(engine.tasks()).toHaveLength(2));
   expect(seen[1]).not.toContain("Is the light on?");
-  service.deliver(linkId, { threadId: "100.2", text: "Start a new chat about boats" });
+  service.deliver(linkId, { threadId: "100.1", text: "new chat", eventId: typed });
+  service.deliver(linkId, { threadId: "100.1", text: "And then?" });
   await soon(() => expect(seen).toHaveLength(3));
+  expect(engine.tasks()).toHaveLength(2);
+  expect(service.texts().filter((text) => text.startsWith("New chat"))).toHaveLength(1);
+  service.deliver(linkId, { threadId: "100.2", text: "Start a new chat about boats" });
+  await soon(() => expect(seen).toHaveLength(4));
 });
 
 it("#4187: in a channel, the line about a new chat is the person's alone", async () => {

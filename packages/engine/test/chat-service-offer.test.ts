@@ -61,6 +61,8 @@ it("#4187: the button begins a new chat with the same request and nothing else, 
   expect(f.threadId).toBe("100.1");
   // Asked for again by the same turn, it is still one line.
   f.services.offerNewChat(f.turns[0]!.id, LINE);
+  // Someone else's press doesn't use it up.
+  expect(await f.service.got(f.press({ senderId: "U9" }))).toBe("refused");
   const [one, two] = [f.press(), f.press()];
   expect(await f.service.got(one)).toBe("running");
   expect(await f.service.got(two)).toBe("duplicate");

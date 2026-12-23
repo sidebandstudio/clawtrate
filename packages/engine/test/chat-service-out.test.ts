@@ -1,7 +1,10 @@
 // A bot's answer on its way to Slack (#4187): whole, in order, each part at most once, whatever
 // happens to the line or the engine on the way. Stand-ins only, on loopback.
 import type { ChatSend, ChatSendOutcome } from "@clawtrate/core/chat-service";
+import { cpSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { chatEngine, chatService, soon } from "./chat-service-stand-in.ts";
 
 const LONG = ["First part. ".repeat(800).trim(), "Second part. ".repeat(800).trim()].join("\n\n");
@@ -48,8 +51,9 @@ it("#4187: a post whose answer was lost is never sent again, and is in Clawtrate
 });
 
 it("#4187: after a part that surely failed nothing follows, and what is missing goes when the person asks", async () => {
+  const three = `${LONG}\n\n${"Third part. ".repeat(800).trim()}`;
   const service = await chatService();
-  const engine = await chatEngine(service, { answer: () => LONG });
+  const engine = await chatEngine(service, { answer: () => three });
   const linkId = await engine.link();
   service.sending = once(
     { outcome: "failed", why: "slow-down" },
@@ -59,9 +63,10 @@ it("#4187: after a part that surely failed nothing follows, and what is missing 
   await soon(() => expect(posts(service.sends)).toHaveLength(2));
   await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
   expect(service.texts()).toHaveLength(1);
+  expect(posts(service.sends)).toHaveLength(2);
 
   await expect(engine.call("again", { seq: 1 })).resolves.toEqual({ outcome: "posted" });
-  expect(service.texts().join("\n\n").replace(/\s+/g, " ")).toBe(LONG.replace(/\s+/g, " "));
+  expect(service.texts().join("\n\n").replace(/\s+/g, " ")).toBe(three.replace(/\s+/g, " "));
   // Each word is there once, and there is nothing more to send.
   await expect(engine.call("again", { seq: 1 })).rejects.toThrow("already settled");
 });
@@ -82,7 +87,11 @@ it("#4187: an answer ready while the service is away waits for it and goes once"
   const linkId = await engine.link();
   service.deliver(linkId);
   await soon(() => expect(engine.links()?.reachable).toBe(false));
-  await soon(() => expect(engine.opened).toHaveLength(1));
+  await soon(async () => {
+    const [task] = engine.tasks();
+    expect((await engine.snapshot(task!.id)).turns).toMatchObject([{ status: "finished" }]);
+  });
+  expect(service.sends.filter(isPost)).toEqual([]);
   service.away = false;
   engine.clock.advance(5_000);
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
@@ -97,6 +106,23 @@ it("#4187: a restart after a post was sent and before its answer never posts it 
   await soon(() => expect(posts(service.sends)).toHaveLength(1));
   await first.close();
   const second = await chatEngine(service, { home: first.home });
+  await soon(() => expect(second.links()?.reachable).toBe(true));
+  await expect(second.call("again", { seq: 1 })).rejects.toThrow("already settled");
+  expect(posts(service.sends)).toHaveLength(1);
+});
+
+it("#4187: an engine cut off while a post was on its way never posts it again", async () => {
+  const service = await chatService();
+  const first = await chatEngine(service);
+  const linkId = await first.link();
+  service.sending = once("silent");
+  service.deliver(linkId);
+  await soon(() => expect(posts(service.sends)).toHaveLength(1));
+  // What is on the disk at that moment is all the next one has.
+  const home = join(tempDir("chat-cut-off-"), "home");
+  cpSync(first.home, home, { recursive: true });
+  await first.close();
+  const second = await chatEngine(service, { home });
   await soon(() => expect(second.links()?.reachable).toBe(true));
   await expect(second.call("again", { seq: 1 })).rejects.toThrow("already settled");
   expect(posts(service.sends)).toHaveLength(1);

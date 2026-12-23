@@ -166,8 +166,7 @@ export interface ChatFinished {
 }
 /**
  * The shared place of a link being made: where the person first mentioned the app, and when. It
- * stays the first one until `link` or `cancel`. Sent again after each `ready` until then. One for a
- * mention in another place since is sent too, once: the engine keeps the first and says so.
+ * stays the first one until `link` or `cancel`. Sent again after each `ready` until then.
  */
 export interface ChatPlaceSeen {
   t: "place";
@@ -218,7 +217,7 @@ export type ChatDelivery = ChatServicePlace & {
   );
 /**
  * Post and Don't post stand on a card, "Start a new chat" on an offer. "See it" stands on the line
- * a Discord thread shows for a card, and its press brings the address to show the card at.
+ * a Discord thread shows for a card, and its press brings the `reply` to show that card with.
  */
 export type ChatPress = "post" | "dont" | "new-chat" | "see";
 export interface ChatGot {
@@ -310,8 +309,9 @@ export interface ChatSend {
      */
     | { as: "offer"; card: string; text: string }
     /**
-     * Settled, here or in Clawtrate: a card goes. `posted` is false after Don't post, or once the
-     * copy its person could see ran out. An offer keeps its line, `text`, and loses its button.
+     * Settled, here or in Clawtrate: a card goes. An offer keeps its line, `text`, and loses its
+     * button. `posted` is false after Don't post, or once the copy its person could see ran out.
+     * The service does nothing with `posted`, except for a line with "See it".
      */
     | { as: "card-gone"; card: string; text?: string; posted?: boolean }
     /** The working line and its Stop, or that it waits for the person in Clawtrate, or neither. */

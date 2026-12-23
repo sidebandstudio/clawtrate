@@ -136,6 +136,27 @@ const written = (at = Date.now()) => {
   return { eventId: id, threadId: id };
 };
 
+it("#4187: an answer whose address went with a restart is in Clawtrate alone", async () => {
+  const f = await linked(DISCORD_DIRECT.placeId);
+  // Late, so it waits for Start, and its address is still good for four minutes.
+  const asked = f.at.interaction({}, Date.now() - 11 * 60_000);
+  f.service.deliver(f.linkId, asked);
+  expect(await f.service.got(asked.eventId)).toBe("waiting");
+  await f.engine.close();
+  const again = await chatEngine(f.service, {
+    home: f.engine.home,
+    config: { origin: f.service.origin, discordKey: f.at.key },
+  });
+  await soon(() => expect(again.links()?.reachable).toBe(true));
+  await again.call("run", { seq: 1 });
+  await soon(async () => {
+    const [task] = again.tasks();
+    expect((await again.snapshot(task!.id)).turns).toMatchObject([{ status: "finished" }]);
+  });
+  await expect(again.call("again", { seq: 1 })).resolves.toEqual({ outcome: "failed" });
+  expect(f.service.texts()).toEqual([]);
+});
+
 it("#4187: a mention in a server is answered on a card first, with no address of its own", async () => {
   const { engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
   const asked = written();

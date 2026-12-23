@@ -70,6 +70,27 @@ it("#4187: Post pressed there and in Clawtrate at once posts once", async () => 
   expect(service.texts()).toHaveLength(1);
 });
 
+it("#4187: once Post was pressed no other press changes what becomes of the answer", async () => {
+  const { card, engine, linkId, service } = await asked();
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  service.sending = ({ what }) =>
+    what.as === "post" ? held.then(() => ({ outcome: "posted" })) : { outcome: "posted" };
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("running");
+  for (const which of ["dont", "post"] as const)
+    expect(await service.got(press(service, linkId, card, which))).toBe("duplicate");
+  release();
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  await soon(() =>
+    expect(service.posted.map(({ what }) => what)).toContainEqual({
+      as: "card-gone",
+      card,
+      posted: true,
+    }),
+  );
+  expect(await engine.waiting()).toEqual([]);
+});
+
 it("#4187: Don't post keeps the answer in Clawtrate alone", async () => {
   const { card, engine, linkId, service } = await asked();
   expect(await service.got(press(service, linkId, card, "dont"))).toBe("running");
@@ -89,7 +110,8 @@ it("#4187: a press for other words, from someone else or for another place posts
   const { card, engine, linkId, service } = await asked();
   for (const over of [{ senderId: "U2" }, { placeId: "C2" }, { workspaceId: "W2" }])
     expect(await service.got(press(service, linkId, card, "post", over))).toBe("duplicate");
-  expect(await service.got(press(service, linkId, "other-words", "post"))).toBe("duplicate");
+  for (const which of ["post", "dont"] as const)
+    expect(await service.got(press(service, linkId, "other-words", which))).toBe("duplicate");
   await expect(engine.call("post", { seq: 1, digest: "other-words" })).rejects.toThrow("settled");
   expect(service.texts()).toEqual([]);
   expect(await engine.waiting()).toHaveLength(1);
