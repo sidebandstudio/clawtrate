@@ -115,6 +115,13 @@ import {
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
+import {
+  BOT_TEAM_GOAL_MAX_CHARS,
+  BOT_TEAM_MAX_BOTS,
+  BOT_TEAM_NAME_MAX_CHARS,
+  BOT_TEAM_ROLE_MAX_CHARS,
+  type BotTeamSettings,
+} from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { JoinAnswer } from "./joining.ts";
@@ -1727,6 +1734,22 @@ export type BridgeCommand =
   | { type: "retryServiceLinks"; stamp: HelloStamp }
   /** The person who made a link ends it: new messages and replies that wait stop. */
   | { type: "unlinkService"; linkId: string; reviewed: number; stamp: HelloStamp }
+  // The bot teams of an engine that keeps them (`ConnectionState.botTeams`), read from the state.
+  /** Makes a bot team, and answers with its id. */
+  | { type: "createBotTeam"; team: BotTeamSettings; stamp: GatewayStamp }
+  /** Changes one as it was read at `revision`: refused after any other change to it. */
+  | {
+      type: "updateBotTeam";
+      teamId: string;
+      revision: number;
+      team: BotTeamSettings;
+      stamp: GatewayStamp;
+    }
+  /** Removes one, kept for an hour for `restoreBotTeam`. Its bots and chats stay. */
+  | { type: "removeBotTeam"; teamId: string; stamp: GatewayStamp }
+  | { type: "restoreBotTeam"; teamId: string; stamp: GatewayStamp }
+  /** The chat to go on with, a task of its lead's: made when the team has none. */
+  | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -2238,6 +2261,11 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   changeServiceLinkPlace: void;
   retryServiceLinks: void;
   unlinkService: void;
+  createBotTeam: { teamId: string };
+  updateBotTeam: void;
+  removeBotTeam: void;
+  restoreBotTeam: void;
+  openBotTeamChat: { key: string };
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   /** Null from an engine that doesn't keep it. */
@@ -3097,6 +3125,26 @@ function allowedAction(value: unknown): AllowedAction {
 function botId(value: unknown): string {
   if (typeof value !== "string" || !BOT_ID_PATTERN.test(value)) throw new Error("invalid bot id");
   return value;
+}
+
+/** A bot team as New team and Edit team send it. What each part may be is the engine's to refuse. */
+function botTeamSettings(value: unknown): BotTeamSettings {
+  const { name, goal, example, leadBotId, members } = record(value, "team");
+  if (!Array.isArray(members) || members.length > BOT_TEAM_MAX_BOTS)
+    throw new Error("invalid team");
+  return {
+    name: shortText(name, BOT_TEAM_NAME_MAX_CHARS * 2, "team name"),
+    goal: shortText(goal, BOT_TEAM_GOAL_MAX_CHARS * 2, "goal"),
+    example: shortText(example, BOT_TEAM_GOAL_MAX_CHARS * 2, "example task"),
+    leadBotId: botId(leadBotId),
+    members: members.map((each) => {
+      const member = record(each, "team");
+      return {
+        botId: botId(member.botId),
+        role: shortText(member.role, BOT_TEAM_ROLE_MAX_CHARS * 2, "role"),
+      };
+    }),
+  };
 }
 
 /** The most runs a day a bot's limit can be, as the engine holds it. */
@@ -5801,6 +5849,28 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     }
+    case "createBotTeam":
+      return {
+        type: command.type,
+        team: botTeamSettings(command.team),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "updateBotTeam":
+      return {
+        type: command.type,
+        teamId: id(command.teamId, "team"),
+        revision: count(command.revision, Number.MAX_SAFE_INTEGER, "revision"),
+        team: botTeamSettings(command.team),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "removeBotTeam":
+    case "restoreBotTeam":
+    case "openBotTeamChat":
+      return {
+        type: command.type,
+        teamId: id(command.teamId, "team"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "removeGoogleAccess": {
       // Refused, never dropped: one that names an ability, a mode or anything else is not this one.
       const fields = ["type", "connectionId", "botId", "reviewed", "stamp"];

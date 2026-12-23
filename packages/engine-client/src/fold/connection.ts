@@ -89,6 +89,7 @@ export function welcomed(
     canOperate: operate,
     replyQuotes: frame.replyQuotes === true,
     pushKinds: frame.pushKinds === true,
+    botTeams: frame.botTeams !== undefined,
     routineRestore: frame.routineRestore === true,
     routineGuards: frame.routineGuards === true,
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
