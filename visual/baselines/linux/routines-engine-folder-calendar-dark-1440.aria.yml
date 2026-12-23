@@ -1,0 +1,158 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- main "Routines":
+  - button "Back to conversation"
+  - heading "Routines" [level=1]
+  - button "New routine"
+  - group "Routine views":
+    - button "Schedule"
+    - button "Calendar" [pressed]
+    - button "History"
+  - combobox "Bots":
+    - option "All bots" [selected]
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto"
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - status: November 2026
+  - radiogroup "Show":
+    - radio "Day"
+    - radio "3 days"
+    - radio "Week" [checked]
+  - button "Previous 7 days"
+  - button "Today"
+  - button "Next 7 days"
+  - button "Monday, November 16, 2026, 2 routines":
+    - text: Mon
+    - strong: "16"
+  - button "Tuesday, November 17, 2026, 1 routine":
+    - text: Tue
+    - strong: "17"
+  - button "Wednesday, November 18, 2026, 1 routine":
+    - text: Wed
+    - strong: "18"
+  - button "Thursday, November 19, 2026, 1 routine":
+    - text: Thu
+    - strong: "19"
+  - button "Friday, November 20, 2026, 1 routine":
+    - text: Fri
+    - strong: "20"
+  - button "Saturday, November 21, 2026, 0 routines":
+    - text: Sat
+    - strong: "21"
+  - button "Sunday, November 22, 2026, 0 routines":
+    - text: Sun
+    - strong: "22"
+  - group "Routines by day":
+    - heading "Today Nov 16" [level=3]
+    - button "New routine on Monday, November 16, 2026"
+    - list "Today Nov 16":
+      - listitem:
+        - button "Morning digest, Marlow, Mon Nov 16 8:00 AM, ran":
+          - time: 8:00 AM
+          - strong: Morning digest
+          - text: Ran
+      - listitem:
+        - button "Plan the week, Pip, Mon Nov 16 4:40 PM, waits for Pip's folder":
+          - time: 4:40 PM
+          - strong: Plan the week
+          - text: Not run yet
+    - heading "Tuesday Nov 17" [level=3]
+    - button "New routine on Tuesday, November 17, 2026"
+    - list "Tuesday Nov 17":
+      - listitem:
+        - button "Morning digest, Marlow, Tue Nov 17 8:00 AM":
+          - time: 8:00 AM
+          - strong: Morning digest
+          - text: Marlow
+    - heading "Wednesday Nov 18" [level=3]
+    - button "New routine on Wednesday, November 18, 2026"
+    - list "Wednesday Nov 18":
+      - listitem:
+        - button "Morning digest, Marlow, Wed Nov 18 8:00 AM":
+          - time: 8:00 AM
+          - strong: Morning digest
+          - text: Marlow
+    - heading "Thursday Nov 19" [level=3]
+    - button "New routine on Thursday, November 19, 2026"
+    - list "Thursday Nov 19":
+      - listitem:
+        - button "Morning digest, Marlow, Thu Nov 19 8:00 AM":
+          - time: 8:00 AM
+          - strong: Morning digest
+          - text: Marlow
+    - heading "Friday Nov 20" [level=3]
+    - button "New routine on Friday, November 20, 2026"
+    - list "Friday Nov 20":
+      - listitem:
+        - button "Morning digest, Marlow, Fri Nov 20 8:00 AM":
+          - time: 8:00 AM
+          - strong: Morning digest
+          - text: Marlow
+    - heading "Saturday Nov 21" [level=3]
+    - button "New routine on Saturday, November 21, 2026"
+    - list "Saturday Nov 21":
+      - listitem: Nothing scheduled.
+    - heading "Sunday Nov 22" [level=3]
+    - button "New routine on Sunday, November 22, 2026"
+    - list "Sunday Nov 22":
+      - listitem: Nothing scheduled.
+  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - status
+- status

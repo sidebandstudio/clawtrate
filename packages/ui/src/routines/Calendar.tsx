@@ -23,6 +23,7 @@ import {
   viewerZone,
   wallMinutes,
 } from "./schedule.ts";
+import { waitingSince } from "./words.ts";
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -33,6 +34,8 @@ type Chip = {
   past: boolean;
   failed: boolean;
   running: boolean;
+  /** Due then, and waiting for its bot's folder since. */
+  waits?: true;
 };
 
 function startOfDay(ms: number): number {
@@ -202,6 +205,18 @@ export function Calendar({
         failed: false,
         running: true,
       });
+    const due = routine.nextRunAt;
+    if (due !== null && due >= from && due < to)
+      if (waitingSince(routine, ownerOf(bots, routine.botId), now) !== null)
+        chips.push({
+          key: `next:${routine.id}:${due}`,
+          routine,
+          at: due,
+          past: false,
+          failed: false,
+          running: false,
+          waits: true,
+        });
     if (frequent(routine)) continue;
     for (const at of occurrences(routine, Math.max(from, now), to))
       chips.push({
@@ -395,6 +410,7 @@ export function Calendar({
                 })}
                 {mine.map((chip) => {
                   const bot = ownerOf(bots, chip.routine.botId);
+                  const waits = chip.waits ? `, waits for ${bot.name}'s folder` : "";
                   const outcome = chip.running
                     ? ", running"
                     : chip.past
@@ -414,9 +430,10 @@ export function Calendar({
                         data-testid="occurrence"
                         data-past={chip.past || undefined}
                         data-outcome={chip.failed ? "failed" : undefined}
+                        data-waits={chip.waits}
                         data-minute={wallMinutes(chip.at, viewer)}
-                        aria-label={`${chip.routine.name}, ${bot.name}, ${label} ${timeName(chip.at)}${outcome}`}
-                        title={`${timeName(chip.at)}${later}`}
+                        aria-label={`${chip.routine.name}, ${bot.name}, ${label} ${timeName(chip.at)}${outcome}${waits}`}
+                        title={`${timeName(chip.at)}${later}${waits}`}
                         onClick={() => onOpen(chip.routine.id)}
                       >
                         <time className="r-event-time" dateTime={new Date(chip.at).toISOString()}>
@@ -432,6 +449,8 @@ export function Calendar({
                             <span data-tone="danger">Failed</span>
                           ) : chip.past ? (
                             "Ran"
+                          ) : chip.waits ? (
+                            "Not run yet"
                           ) : (
                             bot.name
                           )}
