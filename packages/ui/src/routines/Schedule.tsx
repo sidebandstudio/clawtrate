@@ -14,7 +14,7 @@ import { AT_A_TIME, draftOf } from "./draft.ts";
 import { ENGINE_RUN, scheduleWords, viewerZone, when } from "./schedule.ts";
 import { TemplateArt } from "./TemplateArt.tsx";
 import { ROUTINE_TEMPLATES, type RoutineTemplate } from "./templates.ts";
-import { ordered, zoneOf } from "./words.ts";
+import { folderWaitWords, ordered, waitingSince, zoneOf } from "./words.ts";
 
 const DAY = 86_400_000;
 
@@ -132,8 +132,16 @@ function RowLine({ routine, bot, now }: { routine: Routine; bot: string; now: nu
   );
 }
 
-/** The row's name for a screen reader: everything its two lines and its mark say. */
-export function rowLabel(routine: Routine, bot: string, now: number): string {
+/**
+ * The row's name for a screen reader: everything its two lines and its mark say. `since`: when it
+ * was due, for one that waits for its bot's folder (`waitingSince`).
+ */
+export function rowLabel(
+  routine: Routine,
+  bot: string,
+  now: number,
+  since: string | null = null,
+): string {
   const waiting = routine.waitingSessionKey ? ", waiting for you" : "";
   const made = routine.madeBy === "bot" ? `, made by ${bot}` : "";
   if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
@@ -147,9 +155,11 @@ export function rowLabel(routine: Routine, bot: string, now: number): string {
     return `${routine.name}, ${bot}${waiting}, paused, ${how}${skipped}${made}`;
   }
   const next =
-    routine.nextRunAt === null
-      ? ", no next run"
-      : `, next run ${when(routine.nextRunAt, now, viewerZone())}`;
+    since !== null
+      ? `, was due ${since}`
+      : routine.nextRunAt === null
+        ? ", no next run"
+        : `, next run ${when(routine.nextRunAt, now, viewerZone())}`;
   return `${routine.name}, ${bot}${waiting}, ${how}${next}, ${lastWords(routine, now).toLowerCase()}${made}`;
 }
 
@@ -219,6 +229,7 @@ export function ScheduleList({
   actions,
   onOpen,
   onOpenTask,
+  onOpenBot,
   onMenu,
   announce,
 }: {
@@ -231,6 +242,8 @@ export function ScheduleList({
   actions: RoutineActions;
   onOpen: (id: string) => void;
   onOpenTask: (botId: string, key: string) => void;
+  /** The bot's main chat. */
+  onOpenBot: (botId: string) => void;
   /** The row's menu, at a point or under its More button. */
   onMenu: (routine: Routine, at: { x: number; y: number }, trigger?: HTMLElement) => void;
   announce: (text: string) => void;
@@ -255,6 +268,7 @@ export function ScheduleList({
             {rows.map((routine) => {
               const owner = ownerOf(routine.botId);
               const time = rowTime(routine, now);
+              const since = waitingSince(routine, owner, now);
               return (
                 <li key={routine.id} data-testid="routine-row">
                   <div
@@ -265,7 +279,7 @@ export function ScheduleList({
                     <button
                       type="button"
                       className="r-row-main"
-                      aria-label={rowLabel(routine, owner.name, now)}
+                      aria-label={rowLabel(routine, owner.name, now, since)}
                       title={routine.name}
                       onClick={() => onOpen(routine.id)}
                       onContextMenu={(event: MouseEvent) => {
@@ -336,6 +350,23 @@ export function ScheduleList({
                         data-size="sm"
                         data-variant="primary"
                         onClick={() => onOpenTask(routine.botId, routine.waitingSessionKey!)}
+                      >
+                        Open chat
+                      </button>
+                    </div>
+                  )}
+                  {since !== null && (
+                    <div
+                      className="r-row-note r-run-status"
+                      role="status"
+                      data-testid="routine-folder-wait"
+                    >
+                      <span>{folderWaitWords(since, owner.name)}</span>
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        onClick={() => onOpenBot(routine.botId)}
                       >
                         Open chat
                       </button>

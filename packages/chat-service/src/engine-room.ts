@@ -18,6 +18,9 @@ import {
   type ChatFinished,
   type ChatFromService,
   type ChatGot,
+  type ChatRead,
+  type ChatReadCall,
+  type ChatReadsOn,
   type ChatSend,
   type ChatSendOutcome,
   type ChatServiceName,
@@ -37,7 +40,7 @@ import type {
   RoomHost,
   Run,
 } from "./room.ts";
-import { createSlack, record, SLACK_SCOPES, stableId } from "./slack.ts";
+import { createSlack, READ_SCOPES, record, SLACK_SCOPES, stableId } from "./slack.ts";
 
 /** What the host remembers with a socket, also while the room rests. */
 export interface SocketState {
@@ -113,6 +116,8 @@ export const CLOSED = {
 
 interface Link {
   installationId: string;
+  /** Its person lets the bot read its channel. The installation holds it too, and has to agree. */
+  reads?: true;
 }
 interface Request {
   service: ChatServiceName;
@@ -129,6 +134,8 @@ interface Request {
   /** Begun without a new sign-in: the link that says who it is, and where that is. */
   through?: { linkId: string; installationId: string };
   shared?: { place: ChatServicePlace; at: number; later?: true };
+  /** Begun to let this link's channel be read, and for nothing else. */
+  read?: { linkId: string; installationId: string };
 }
 /** What became of a workspace's sign-in after its last link, which was this engine's, went. */
 interface Left {
@@ -166,6 +173,17 @@ interface Sent {
   at: number;
   /** Absent while the call is under way: a room that finds it so can't know what came of it. */
   outcome?: ChatSendOutcome;
+}
+
+/** What Slack said after someone allowed the app there. */
+interface SlackSignIn {
+  token: string;
+  botUserId: string;
+  senderId: string;
+  workspaceId: string;
+  appId: string | null;
+  workspace: string;
+  scopes: string[];
 }
 
 type Refusal = Extract<ChatAnswer, { ok: false }>["why"];
@@ -340,6 +358,12 @@ export class EngineRoom implements EnginePort {
       links: kept.list("link:").map(([name]) => name.slice("link:".length)),
       ended: ended.map(([name, { why }]) => ({ linkId: name.slice("ended:".length), why })),
       stopped: stopped.map(([, { linkId, threadId }]) => ({ linkId, threadId })),
+      ...(this.#parts.settings.slack?.reads && {
+        reads: true as const,
+        reading: kept
+          .list<Link>("link:")
+          .flatMap(([name, { reads }]) => (reads ? name.slice("link:".length) : [])),
+      }),
     });
     for (const [name, request] of kept.list<Request>("request:"))
       if (request.shared) this.#sendPlace(name.slice("request:".length), request.shared);
@@ -691,6 +715,21 @@ export class EngineRoom implements EnginePort {
         if (request) await this.#drop(secret, request);
         return null;
       }
+      case "read-on":
+        return this.#readOn(frame.linkId);
+      case "read-off": {
+        const linkId = String(frame.linkId);
+        for (const [name, { read }] of kept.list<Request>("request:"))
+          if (read?.linkId === linkId) kept.delete(name);
+        const link = kept.get<Link>(`link:${linkId}`);
+        if (!link) return null;
+        // Here first: from now on nothing that Slack still answers is passed on.
+        this.#setReads(linkId, false);
+        await this.#parts.installation(link.installationId).readOff(this.#id, linkId);
+        return null;
+      }
+      case "read":
+        return this.#read(frame);
       case "send":
         return this.#send(frame);
       default:
@@ -715,8 +754,10 @@ export class EngineRoom implements EnginePort {
     const { settings } = this.#parts;
     if ((service !== "slack" && service !== "discord") || !settings[service])
       throw new Refused("refused");
-    const { request, until } = this.#begin({ service, stage: "new" });
-    return { request, url: `${settings.origin}/link/${request}`, until };
+    return this.#withPage(this.#begin({ service, stage: "new" }));
+  }
+  #withPage({ request, until }: ChatBegun): ChatStarted {
+    return { request, url: `${this.#parts.settings.origin}/link/${request}`, until };
   }
   #begin(given: Omit<Request, "until">): ChatBegun {
     if (this.#host.kept.list("request:").length >= MAX_REQUESTS || !this.#count("starts"))
@@ -762,6 +803,88 @@ export class EngineRoom implements EnginePort {
     throw new Refused("refused");
   }
 
+  // --- Reading a channel -----------------------------------------------------------------------
+
+  #setReads(linkId: string, on: boolean): boolean {
+    const { kept } = this.#host;
+    const link = kept.get<Link>(`link:${linkId}`);
+    if (!link) return false;
+    if ((link.reads === true) === on) return true;
+    const { installationId } = link;
+    kept.put(`link:${linkId}`, { installationId, ...(on && { reads: true }) } satisfies Link);
+    return true;
+  }
+  #readOn(linkId: unknown): ChatStarted {
+    const { slack } = this.#parts.settings;
+    const { kept } = this.#host;
+    const link = token(linkId) ? kept.get<Link>(`link:${linkId}`) : undefined;
+    if (!slack?.reads || !token(linkId) || !link?.installationId.startsWith("slack:"))
+      throw new Refused("refused");
+    // The one before it was given up.
+    for (const [name, { read }] of kept.list<Request>("request:"))
+      if (read?.linkId === linkId) kept.delete(name);
+    const read = { linkId, installationId: link.installationId };
+    return this.#withPage(this.#begin({ service: "slack", stage: "new", read }));
+  }
+  /**
+   * Only the link's own person, in its own workspace, with both permissions. The sign-in Slack gave
+   * is that of the whole workspace, so it is taken in and held as any other: it takes the place of
+   * the one before, and only one nobody needs is ended.
+   */
+  async #finishRead(
+    name: string,
+    { linkId, installationId }: NonNullable<Request["read"]>,
+    until: number,
+    signIn: SlackSignIn,
+  ): Promise<ChatReadsOn> {
+    const { senderId, scopes, workspaceId } = signIn;
+    const room = this.#parts.installation(`slack:${workspaceId}`);
+    const given = { ...signIn, engineId: this.#id, request: name, until, reads: true as const };
+    if (!(await room.install(given))) throw new Refused("refused");
+    try {
+      if (installationId !== `slack:${workspaceId}`) throw new Refused("not-yours");
+      const found = READ_SCOPES.every((one) => scopes.includes(one));
+      const channel = found ? await room.readOn(this.#id, linkId, senderId) : null;
+      if (channel === null) throw new Refused("refused");
+      if (channel === false) throw new Refused("not-yours");
+      // Given up, turned off or unlinked while Slack was answering.
+      const stands = this.#host.kept.get(`request:${this.#secret(name)}`) !== undefined;
+      if (stands && this.#setReads(linkId, true)) return { reading: linkId, name: channel };
+      await room.readOff(this.#id, linkId);
+      throw new Refused("expired");
+    } finally {
+      await room.release(this.#id, name).catch(() => {});
+    }
+  }
+  #read(frame: Record<string, unknown>): Promise<ChatRead> {
+    const { after, before, linkId, of, threadId } = frame;
+    const { settings } = this.#parts;
+    if (
+      !settings.slack?.reads ||
+      !token(linkId) ||
+      (of !== "channel" && of !== "thread") ||
+      (of === "thread" ? !stableId(threadId) : threadId !== null) ||
+      !stableId(before) ||
+      (after !== undefined && (of !== "thread" || !stableId(after)))
+    )
+      throw new Refused("refused");
+    const link = this.#host.kept.get<Link>(`link:${linkId}`);
+    if (!link?.reads) return Promise.resolve({ messages: null, why: "off" });
+    if (!this.#count("calls")) throw new Refused("full");
+    return this.#parts
+      .installation(link.installationId)
+      .read(this.#id, frame as unknown as ChatReadCall)
+      .then((read): ChatRead =>
+        this.#host.kept.get<Link>(`link:${linkId}`)?.reads ? read : { messages: null, why: "off" },
+      );
+  }
+  async readOver(linkId: string): Promise<void> {
+    if (!this.#host.kept.get<Link>(`link:${linkId}`)?.reads) return;
+    this.#setReads(linkId, false);
+    const socket = this.#socket();
+    if (socket) this.#frame(socket, { t: "read-over", linkId });
+  }
+
   /** A request's own part, when it is this engine's. */
   #secret(request: unknown): string {
     if (typeof request !== "string") throw new Refused("refused");
@@ -805,7 +928,7 @@ export class EngineRoom implements EnginePort {
       request.service === "slack"
         ? `https://slack.com/oauth/v2/authorize?${new URLSearchParams({
             client_id: settings.slack!.clientId,
-            scope: SLACK_SCOPES.join(","),
+            scope: [...SLACK_SCOPES, ...(request.read ? READ_SCOPES : [])].join(","),
             redirect_uri: back,
             state: `${name}.${state}`,
           })}`
@@ -851,11 +974,12 @@ export class EngineRoom implements EnginePort {
       stage: "returned",
       code: digest(code),
       ...(sealed === false ? { admin } : { sealed }),
+      ...(request.read && { read: request.read }),
     } satisfies Request);
     return { code };
   }
 
-  async #finish(name: unknown, code: unknown): Promise<ChatFinished> {
+  async #finish(name: unknown, code: unknown): Promise<ChatFinished | ChatReadsOn> {
     const secret = this.#secret(name);
     const request = this.#request(name);
     if (request.stage === "finished") throw new Refused("used");
@@ -866,14 +990,24 @@ export class EngineRoom implements EnginePort {
       throw new Refused(request.admin === true ? "admin" : "refused");
     }
     const until = this.#parts.now() + REQUEST_MS;
-    const { service } = request;
+    const { read, service } = request;
     this.#host.kept.put(`request:${secret}`, {
       service,
       until,
       stage: "finished",
+      ...(read && { read }),
     } satisfies Request);
     this.#wake(until);
     const theirs = await this.#parts.seal.open(request.sealed, `request ${secret}`);
+    if (read) {
+      try {
+        const signIn = theirs === null ? null : await this.#slackSignIn(theirs);
+        if (!signIn || signIn === "admin") throw new Refused(signIn ?? "refused");
+        return await this.#finishRead(name as string, read, until, signIn);
+      } finally {
+        this.#host.kept.delete(`request:${secret}`);
+      }
+    }
     const finished =
       theirs !== null &&
       (await (service === "slack"
@@ -894,11 +1028,8 @@ export class EngineRoom implements EnginePort {
     return finished;
   }
 
-  async #finishSlack(
-    request: string,
-    code: string,
-    until: number,
-  ): Promise<ChatFinished | "admin" | null> {
+  /** The sign-in behind a code of Slack's, which works once. */
+  async #slackSignIn(code: string): Promise<SlackSignIn | "admin" | null> {
     const { settings } = this.#parts;
     const { clientId, clientSecret } = settings.slack!;
     const slack = createSlack(this.#parts.fetch);
@@ -909,7 +1040,7 @@ export class EngineRoom implements EnginePort {
     );
     if (!answer.ok)
       return answer.ok === false && answer.why === "permission-missing" ? "admin" : null;
-    const { access_token, app_id, bot_user_id, team, authed_user, is_enterprise_install } =
+    const { access_token, app_id, bot_user_id, scope, team, authed_user, is_enterprise_install } =
       answer.value;
     const appId = stableId(app_id);
     const workspaceId = stableId(record(team)?.id);
@@ -930,19 +1061,32 @@ export class EngineRoom implements EnginePort {
       if (!ended) this.#parts.log("A Slack sign-in wasn't revoked.");
       return null;
     }
-    const place = await this.#parts.installation(`slack:${workspaceId}`).install({
+    const workspace = record(team)?.name;
+    return {
       token: access_token,
       botUserId,
       senderId,
       workspaceId,
-      engineId: this.#id,
-      request,
-      until,
-    });
-    const workspace = record(team)?.name;
+      appId,
+      workspace: typeof workspace === "string" ? workspace.slice(0, 200) : "",
+      scopes: typeof scope === "string" ? scope.split(",") : [],
+    };
+  }
+
+  async #finishSlack(
+    request: string,
+    code: string,
+    until: number,
+  ): Promise<ChatFinished | "admin" | null> {
+    const signIn = await this.#slackSignIn(code);
+    if (!signIn || signIn === "admin") return signIn;
+    const { appId, workspace, workspaceId } = signIn;
+    const place = await this.#parts
+      .installation(`slack:${workspaceId}`)
+      .install({ ...signIn, engineId: this.#id, request, until });
     return (
       place && {
-        workspace: typeof workspace === "string" ? workspace.slice(0, 200) : "",
+        workspace,
         person: "",
         ...(appId && { appId }),
         places: [{ place, name: "" }],

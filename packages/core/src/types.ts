@@ -2768,6 +2768,11 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
    */
   read: "off" | "asking" | "on" | null;
   /**
+   * Why the last try to turn that on changed nothing, until the next one. `other-account`: it was
+   * another account at Slack than the one that linked it.
+   */
+  readEnded?: "expired" | "admin" | "refused" | "other-account";
+  /**
    * Why the bot no longer answers there. `app-removed`, `sign-in-ended`, `permission-missing` and
    * `place-gone` are the channel service's own answers. `moved`: its person linked the place from
    * another engine. `ended`: the service has the link no more and said no reason. `cleanup`:
@@ -2848,6 +2853,8 @@ export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
    * these accounts first. `canAllow`: allowing them for a request there ends that.
    */
   readFirst?: { accounts: string[]; canAllow: boolean };
+  /** The bot was given the last messages of the channel, or of the message's thread, to write it. */
+  read?: "channel" | "thread";
 }
 
 /** Why a reply isn't there, as the channel service says it. */

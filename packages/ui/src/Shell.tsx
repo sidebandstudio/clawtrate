@@ -444,6 +444,8 @@ export function Shell({
   // Settings takes the main pane too, Work included.
   const settingsShown = settings !== null;
   const drawerOpen = panelOpen && overlay && !routines && !settingsShown;
+  // The same once a file gives the whole window back: over all of it, the pane measures as docked.
+  const drawerBack = drawerOpen || (panelOpen && workWide && drawerAfter);
   // Settings takes the keyboard from the chat it covers as it opens: a key pressed before its own
   // control takes focus (a frame later) never reaches the hidden composer.
   useLayoutEffect(() => {
@@ -1823,7 +1825,7 @@ export function Shell({
           term: term.trim(),
         });
         // As a drawer Work closes, so the message can be seen.
-        if (drawerOpen) {
+        if (drawerBack) {
           keepFocus.current = true;
           setPanel(false);
         }
@@ -1858,7 +1860,7 @@ export function Shell({
       selection,
       openDetail,
       onePane,
-      drawerOpen,
+      drawerBack,
       setPanel,
       state.routines,
       state.tasksByBot,
@@ -2135,7 +2137,7 @@ export function Shell({
   // "Show in chat" on a handed-over file in the pane: its row, scrolled to and filled for 1.6 s.
   const showArtifact = useCallback(
     (rowId: string) => {
-      const fromDrawer = drawerOpen;
+      const fromDrawer = drawerBack;
       const still = stillOnMachine;
       const reveal = () => {
         if (!still()) return;
@@ -2156,7 +2158,7 @@ export function Shell({
           still,
         );
       };
-      if (drawerOpen) {
+      if (drawerBack) {
         keepFocus.current = true;
         setPanel(false);
         requestAnimationFrame(() => requestAnimationFrame(reveal));
@@ -2165,7 +2167,7 @@ export function Shell({
         requestAnimationFrame(reveal);
       }
     },
-    [drawerOpen, setPanel, stillOnMachine, sayInChat],
+    [drawerBack, setPanel, stillOnMachine, sayInChat],
   );
   /** Bring a question's card into view and focus it: that question's own, when it is named. */
   const showQuestion = useCallback(
@@ -2440,14 +2442,14 @@ export function Shell({
   // alone, its composer keeping focus. The file is one press away on the message's own card.
   const onWorkWide = useCallback(
     (next: boolean, asked = false) => {
-      if (asked && drawerOpen) {
+      if (asked && drawerBack) {
         keepFocus.current = true;
         setPanel(false);
         return;
       }
       setWorkWide(next);
     },
-    [drawerOpen, setPanel],
+    [drawerBack, setPanel],
   );
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
@@ -2513,6 +2515,8 @@ export function Shell({
       <ThemePanelNotice />
     </>
   );
+  /** Why a change to the computers didn't happen: in the rail, or in the pane that hides it. */
+  const computerNotice = <ComputerNotice />;
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
   // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
@@ -2605,7 +2609,7 @@ export function Shell({
               {!(cover && onePane) && (
                 <>
                   <JoinNotice />
-                  <ComputerNotice />
+                  {!railHidden && computerNotice}
                 </>
               )}
             </>
@@ -2638,7 +2642,12 @@ export function Shell({
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
-        {noticeSlot && studioNotice}
+        {noticeSlot && (
+          <div className="shell-notices">
+            {studioNotice}
+            {computerNotice}
+          </div>
+        )}
         {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
             Settings shows the rail at its own width when it is only pictures: no edge then either. */}
         {railWidth !== null && !wideShown && !settingsWide && (
@@ -2694,7 +2703,14 @@ export function Shell({
                     <WorkLinksContext.Provider value={workLinks}>
                       <Conversation
                         onCalling={onCalling}
-                        aboveComposer={aboveComposer && studioNotice}
+                        aboveComposer={
+                          aboveComposer && (
+                            <>
+                              {studioNotice}
+                              {computerNotice}
+                            </>
+                          )
+                        }
                         confirmations={confirmations}
                         machine={lastVerified}
                         revealing={reveal !== null && reveal.key === taskKey}

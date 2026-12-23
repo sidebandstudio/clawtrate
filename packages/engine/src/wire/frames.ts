@@ -344,8 +344,18 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   use: "off" | "on" | "codex" | null;
   /** Its program is too old for `use`: it can't be turned on, and nothing works there, till updated. */
   needsUpdate?: true;
-  /** Whether the bot may read the channel: no engine offers it yet. */
-  read: null;
+  /**
+   * Whether the bot may read the last messages of its linked public Slack channel, or of the thread
+   * a message is in, when that needs them (`serviceLinks.read`). `asking`: Slack is open in the
+   * browser for its permission. Null in any other place, for a bot on another computer, and where
+   * the channel service can't.
+   */
+  read: "off" | "asking" | "on" | null;
+  /**
+   * Why turning it on last changed nothing. `other-account`: someone else's account at Slack was
+   * used. Only on this connection's person's own, until they turn it on or off again.
+   */
+  readEnded?: "expired" | "admin" | "refused" | "other-account";
   /**
    * Why it doesn't answer there. `moved`: its person linked the place from another engine.
    * `ended`: the service has it no more and said no reason. `cleanup`: unlinked here, and the
@@ -463,6 +473,8 @@ export interface ServiceWaiting {
    * them for a request there ends that. A new chat always does.
    */
   readFirst?: { accounts: string[]; canAllow?: true };
+  /** Its bot was given the last messages of the channel, or of the message's thread, to write it. */
+  read?: "channel" | "thread";
 }
 
 /** A brief's sections, in the order they are read. */
@@ -2359,6 +2371,8 @@ export const BOT_NAME_CHANGED = "That bot was renamed since its name was read.";
 export const SETTING_UNDO_UNFINISHED = "the change couldn't be saved. Try again.";
 /** Why `bot.update` with `labelWas` is refused: the label is no longer the one the field opened on. */
 export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
+/** Why `bot.update` with `effortWas` is refused: the effort is no longer the one the menu showed. */
+export const BOT_EFFORT_CHANGED = "That bot's effort changed since it was read.";
 /** Why `computer.input` that would land in Clawtrate is refused. The device keeps control. */
 export const MAC_OWN_WINDOW = "Clawtrate can't be used through the screen. Use it on this device.";
 

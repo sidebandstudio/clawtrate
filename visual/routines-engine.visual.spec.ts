@@ -9,7 +9,7 @@ import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
 
 const view = (page: Page) => page.getByTestId("routines-view");
 
-type RunScene = "held" | "waiting" | "file" | "failed" | "skipped" | "limited";
+type RunScene = "held" | "waiting" | "file" | "failed" | "skipped" | "limited" | "folder";
 
 async function onEngine(page: Page, scene?: RunScene) {
   await page.evaluate((scene) => {
@@ -62,6 +62,7 @@ async function onEngine(page: Page, scene?: RunScene) {
         };
       }
       if (command.type !== "readRoutineRuns") return answer;
+      if (scene === "folder") return { nextOffset: null, runs: [] };
       const { runs, nextOffset } = answer as RoutineRuns;
       if (scene === "held") {
         const [latest, previous] = runs;
@@ -121,6 +122,11 @@ async function onEngine(page: Page, scene?: RunScene) {
     // The engine's check-ins are its routines: no bot has check-ins of its own.
     clawtrateFixture.setState(({ checkIns: _, ...state }) => ({
       ...state,
+      bots: state.bots.map((bot) =>
+        scene === "folder" && bot.id === "pip"
+          ? { ...bot, missingFolder: "/Volumes/Work/Clawtrate/bots/pip" }
+          : bot,
+      ),
       // The engine inside this app: its owner, on this Mac.
       connection: {
         ...state.connection,
@@ -168,6 +174,23 @@ async function onEngine(page: Page, scene?: RunScene) {
                     notRun: "run-limit" as const,
                   }
                 : {}),
+              // A one-time routine due an hour ago, its bot's folder missing since.
+              ...(paused && scene === "folder"
+                ? {
+                    enabled: true,
+                    nextRunAt: Date.now() - 3_600_000,
+                    schedule: {
+                      kind: "at" as const,
+                      at: new Date(Date.now() - 3_600_000).toISOString(),
+                      expr: null,
+                      tz: null,
+                      everyMs: null,
+                      name: null,
+                    },
+                    lastRunAt: null,
+                    lastStatus: null,
+                  }
+                : {}),
             };
           }),
       },
@@ -196,6 +219,39 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(view(page).getByTestId("check-in-summary")).toHaveCount(0);
       await expect(view(page).getByTestId("routines-local")).toBeVisible();
       await picture(page, `routines-engine-list-dark-${size.name}.png`);
+    });
+
+    test("#5030: a one-time routine that waits for its bot's folder says so on its row and its page, and leads to the bot's chat", async ({
+      page,
+    }) => {
+      await routines(page, phone, "folder");
+      const waits = view(page).getByTestId("routine-folder-wait");
+      await expect(waits).toContainText(/^Was due today at .+ It runs once Pip's folder is back\./);
+      await picture(page, `routines-engine-folder-dark-${size.name}.png`);
+      await view(page)
+        .getByTestId("routine-row")
+        .filter({ hasText: "Plan the week" })
+        .locator(".r-row-main")
+        .click();
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
+      const state = view(page).getByTestId("routine-state");
+      await expect(state).toContainText("It runs once Pip's folder is back.");
+      await picture(page, `routines-engine-folder-page-dark-${size.name}.png`);
+      await state.getByRole("button", { name: "Open chat" }).click();
+      await expect(page.getByTestId("missing-folder")).toBeVisible();
+    });
+
+    test("#5030: the calendar has that routine at the time it was due, and says it hasn't run yet", async ({
+      page,
+    }) => {
+      await routines(page, phone, "folder");
+      await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+      const due = view(page).getByTestId("occurrence").filter({ hasText: "Plan the week" });
+      await expect(due.getByText("Not run yet")).toBeVisible();
+      await picture(page, `routines-engine-folder-calendar-dark-${size.name}.png`);
     });
 
     test("a routine's page", async ({ page }) => {

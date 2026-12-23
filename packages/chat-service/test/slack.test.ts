@@ -1059,7 +1059,7 @@ describe("what leaves for Slack", () => {
       left += 1;
       return Response.json({ ok: true });
     }) as typeof fetch);
-    for (const method of ["conversations.history", "users.list", "constructor"])
+    for (const method of ["conversations.list", "users.list", "constructor"])
       await expect(slack(method as SlackMethod, {}, {})).rejects.toThrow("isn't on the list");
     expect(left).toBe(0);
   });

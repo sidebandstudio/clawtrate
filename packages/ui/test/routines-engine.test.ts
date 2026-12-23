@@ -259,6 +259,87 @@ describe("the Routines page on the engine", () => {
     expect(gone).not.toContain("task-9");
   });
 
+  /** Noon on Wed, Dec 16, 2026 here, a one-time routine due at 9:00 that day, and its bot's folder. */
+  const folderGone = () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 16, 12) });
+    onTestFinished(() => void vi.useRealTimers());
+    answer([]);
+    const due = new Date(2026, 11, 16, 9).getTime();
+    const schedule = {
+      kind: "at" as const,
+      at: new Date(due).toISOString(),
+      everyMs: null,
+      expr: null,
+      tz: null,
+      name: null,
+    };
+    const once: Routine = { ...routine("r3", "Water the figs", true), schedule, nextRunAt: due };
+    /** The Schedule tab, the routine's page or the calendar, its words with plain spaces. */
+    const shown = (each: Routine[], nav: Partial<RoutinesNav> = {}, missing = true) =>
+      view(
+        {
+          ...stateOf(each),
+          bots: [missing ? { ...bot, missingFolder: "/Volumes/Work/bots/otto" } : bot],
+        },
+        nav,
+      )
+        .replaceAll("&#x27;", "'")
+        .replaceAll("\u202f", " ");
+    return { once, shown };
+  };
+  const WAITS = "Was due today at 9:00 AM. It runs once Otto's folder is back.";
+
+  it("#5030: a one-time routine due while its bot's folder is missing says since when it waits, on its row, its page and the calendar", () => {
+    const { once, shown } = folderGone();
+    const list = shown([once]);
+    expect(list).toContain(WAITS);
+    expect(list).toContain("Open chat");
+    expect(list).toMatch(/aria-label="Water the figs, Otto, [^"]*, was due today at 9:00 AM, /);
+    expect(list).not.toContain("next run");
+    const page = shown([once], { routine: "r3" });
+    expect(page).toContain(WAITS);
+    expect(page).toContain("Open chat");
+    expect(page).toContain(">No runs yet.<");
+    expect(page).not.toContain("Next run");
+    const day = shown([once], { mode: "day" });
+    expect(day).toMatch(
+      /aria-label="Water the figs, Otto, Wed Dec 16 9:00 AM, waits for Otto's folder"/,
+    );
+    expect(day).toContain(">Not run yet<");
+    // One due days ago says its date.
+    const old = new Date(2026, 11, 3, 9).getTime();
+    expect(shown([{ ...once, nextRunAt: old }])).toContain("Was due Dec 3 at 9:00 AM.");
+  });
+
+  it("#5030: the line is gone once the routine ran, its time was moved, or it was paused or deleted", () => {
+    const { once, shown } = folderGone();
+    expect(shown([once])).toContain(WAITS);
+    const later = new Date(2026, 11, 17, 9).getTime();
+    const ran = { enabled: false, nextRunAt: null, lastRunAt: Date.now(), lastStatus: "ok" };
+    for (const now of [ran, { nextRunAt: later }, { enabled: false, nextRunAt: null }]) {
+      const each = { ...once, ...now } as Routine;
+      for (const nav of [{}, { routine: "r3" }, { mode: "day" as const }]) {
+        const html = shown([each], nav);
+        // A day's list has only what ran on it or is to come.
+        if (!("mode" in nav)) expect(html).toContain("Water the figs");
+        expect(html).not.toMatch(/Was due|waits for|Not run yet/iu);
+      }
+    }
+    expect(shown([])).not.toContain("Was due");
+  });
+
+  it("#5030: a repeating routine, and one whose bot has its folder, are as they were", () => {
+    const { once, shown } = folderGone();
+    expect(shown([once])).toContain(WAITS);
+    const { schedule } = routine("r1", "Morning check", true);
+    const repeating = { ...once, schedule };
+    for (const nav of [{}, { routine: "r3" }, { mode: "day" as const }]) {
+      expect(shown([repeating], nav)).toBe(shown([repeating], nav, false));
+      expect(shown([once], nav, false)).not.toMatch(/was due|waits for|Not run yet/iu);
+    }
+    expect(shown([once], { routine: "r3" }, false)).toContain("Next run");
+  });
+
   it("leaves out what the engine doesn't keep on a routine's page", () => {
     const facts = (html: string) => [...html.matchAll(/<dt>([^<]+)<\/dt>/g)].map(([, dt]) => dt);
     expect(facts(view(stateOf(LISTED), { routine: "r1" }))).toEqual(["Schedule", "Next run"]);

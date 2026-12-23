@@ -28,8 +28,9 @@ export const ANA = "U0ANA";
 
 export async function createWorld({
   origin = ORIGIN,
+  reads,
   ...more
-}: { listenerKey?: string; origin?: string } = {}) {
+}: { listenerKey?: string; origin?: string; reads?: true } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "chat-service-"));
   const discord = createDiscordStandIn();
   const slack = createSlackStandIn(discord.fetch);
@@ -49,6 +50,7 @@ export async function createWorld({
           clientId: "stand-in-client",
           clientSecret: "stand-in-client-secret",
           signingSecret: SIGNING_SECRET,
+          ...(reads && { reads }),
         },
         discord: {
           applicationId: APP,

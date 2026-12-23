@@ -188,6 +188,19 @@ export interface ChatReady {
    * it ends what it has there, an answer that is ready included. Said again until its next frame.
    */
   stopped: { linkId: string; threadId: string }[];
+  /** This service lets a bot read the last messages of its linked Slack channel, where it may. */
+  reads?: true;
+  /** With `reads`: the links it holds that for. What only one end has as on is off at both. */
+  reading?: string[];
+}
+/**
+ * Slack no longer lets the app read this link's channel: the app was removed from it, it is private,
+ * archived or gone, or the permission is. The link itself goes on. An engine that was away reads it
+ * from `reading`.
+ */
+export interface ChatReadOver {
+  t: "read-over";
+  linkId: string;
 }
 /**
  * After the last link of a workspace went: Slack never confirmed the end of the app's sign-in there.
@@ -253,7 +266,72 @@ export type ChatCall =
    */
   | { t: "call"; id: string; kind: "end"; linkId: string }
   | { t: "call"; id: string; kind: "cancel"; request: string }
+  /**
+   * The person of `linkId`, a shared Slack channel, wants its bot to be able to read it. Answered
+   * with an address, as `start` is, where Slack asks for what the app has and for reading public
+   * channels. The code that comes back goes in a `finish`, which is answered with `ChatReadsOn`. A
+   * sign-in by anyone else is answered `not-yours`, and one without the permission `refused`: then
+   * nothing has changed for the link. Refused where the service doesn't say `reads`.
+   */
+  | { t: "call"; id: string; kind: "read-on"; linkId: string }
+  /** Off, or what `read-on` began is given up. A read under way is answered with nothing of it. */
+  | { t: "call"; id: string; kind: "read-off"; linkId: string }
+  | ChatReadCall
   | ChatSend;
+
+/**
+ * One read, for one question the linked person asked there. That it is for one is the engine's to
+ * keep. The service checks the link, that its channel may be read, and the form of each part.
+ */
+export interface ChatReadCall {
+  t: "call";
+  id: string;
+  kind: "read";
+  linkId: string;
+  of: ChatReadOf;
+  /** The thread to read, by its first message; null for the channel. */
+  threadId: string | null;
+  /** The question's own time. Only what came before it is read. */
+  before: string;
+  /** For a thread alone: the time of the last message given before, to go on after it. */
+  after?: string;
+}
+export type ChatReadOf = "channel" | "thread";
+/** The most messages of one read, which is Slack's own bound. */
+export const CHAT_READ_MAX = 15;
+/** Slack lets the app read so often, for each workspace and each of `ChatReadOf`. */
+export const CHAT_READ_EVERY_MS = 60_000;
+/** All the words of one read together, in UTF-8, and those of one message in characters. */
+export const CHAT_READ_MAX_BYTES = 48 * 1024;
+export const CHAT_READ_TEXT_MAX = 4_000;
+export interface ChatReadsOn {
+  reading: string;
+  /** The channel's name, with no `#`. */
+  name: string;
+}
+/**
+ * One message of a read, with no id of a person. `by` is `you` for the linked person, `app` for the
+ * app itself, else a number that is one person's within this one answer.
+ */
+export interface ChatReadMessage {
+  /** Slack's own time of it. */
+  at: string;
+  by: "you" | "app" | number;
+  text: string;
+  /** Its text goes on, and isn't given. */
+  cut?: true;
+  /** The names of its files. */
+  files?: string[];
+}
+/**
+ * What a read gave, oldest first: the last messages of a channel, or a thread's from its beginning
+ * or from `after` on. `more`: the thread goes on after them. `left`: how many of the oldest were
+ * left out, as all of them together were too long. None at all, with `why`, where nothing was read:
+ * `slow-down` when the workspace was read less than a minute ago, `off` when this link may not.
+ */
+export type ChatRead =
+  | { messages: ChatReadMessage[]; more?: true; left?: number }
+  | { messages: null; why: "slow-down" | "off" | "no-answer" };
 
 export interface ChatRevoking {
   revoking: true;
@@ -497,7 +575,15 @@ export type ChatAnswer =
       t: "answer";
       id: string;
       ok: true;
-      value: ChatStarted | ChatBegun | ChatFinished | ChatSendOutcome | ChatRevoking | null;
+      value:
+        | ChatStarted
+        | ChatBegun
+        | ChatFinished
+        | ChatSendOutcome
+        | ChatRevoking
+        | ChatReadsOn
+        | ChatRead
+        | null;
     }
   | {
       t: "answer";
@@ -516,5 +602,6 @@ export type ChatFromService =
   | ChatHere
   | ChatRevoked
   | ChatUnrevoked
+  | ChatReadOver
   | ChatAnswer;
 export type ChatFromEngine = ChatSignIn | ChatGot | ChatHere | ChatCall;

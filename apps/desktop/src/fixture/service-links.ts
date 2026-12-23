@@ -11,6 +11,7 @@
 //   update     as linked, with Claude Code too old to let Otto use its tools
 //   channel    as linked, and Quartermaster answers in Slack's #desk too
 //   read       as channel, with Read channel on
+//   unread     as channel, with the last try to turn that on out of time
 //   asking     as channel, and Slack open in the browser for Read channel's permission
 //   mention    as linked, and Clawtrate mentioned in Slack's #desk: to choose a bot and link
 //   unnamed    the same, in a channel Slack gave no name for
@@ -64,6 +65,7 @@ const SCENES = [
   "update",
   "channel",
   "read",
+  "unread",
   "asking",
   "mention",
   "unnamed",
@@ -283,6 +285,11 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
       return { ...base, links: [SLACK, DESK, DISCORD] };
     case "read":
       return { ...base, links: [SLACK, { ...DESK, read: "on" }, DISCORD] };
+    case "unread":
+      return {
+        ...base,
+        links: [SLACK, { ...DESK, readEnded: "expired" }, DISCORD],
+      };
     case "asking":
       return { ...base, links: [SLACK, { ...DESK, read: "asking" }, DISCORD] };
     case "mention":
@@ -492,7 +499,7 @@ export function servicesCommand(
       put({
         links: links.links.map((each) =>
           each.id === command.linkId
-            ? { ...each, botId: command.botId, use: each.use && "off" }
+            ? { ...each, botId: command.botId, use: each.use && "off", read: each.read && "off" }
             : each,
         ),
       });
@@ -506,9 +513,11 @@ export function servicesCommand(
       return Promise.resolve();
     case "setServiceLinkRead":
       put({
-        links: links.links.map((each) =>
-          each.id === command.linkId ? { ...each, read: command.on ? "on" : "off" } : each,
-        ),
+        links: links.links.map((each) => {
+          if (each.id !== command.linkId) return each;
+          const { readEnded: _why, ...link } = each;
+          return { ...link, read: command.on ? "on" : "off" };
+        }),
       });
       return Promise.resolve();
     case "readServiceChannels":

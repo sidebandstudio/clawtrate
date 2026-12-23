@@ -17,6 +17,7 @@ export const SERVICE_NAMES: Record<ChatServiceName, string> = {
 };
 
 const EXPIRED = { title: "The time ran out", line: "Nothing was linked." };
+const ADMIN = "Your Slack admin has to approve Clawtrate first";
 
 export const SERVICE_WORDS = {
   /** Said before the service opens, as `docs/engine-v2.md` gives it. */
@@ -87,10 +88,21 @@ export const SERVICE_WORDS = {
   /** Before Slack's own page opens. */
   askRead: (bot: string, place: string) => `Let ${bot} read ${place}?`,
   /** What Slack will ask, and what the switch means: in the question, and behind the "i". */
-  readMeans: (place: string) => [
-    `Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only ${place}.`,
+  readMeans: (bot: string, place: string) => [
+    `Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. ${bot} reads only ${place}: its last messages, and only when you ask something that needs them.`,
+    "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
   ],
+  /** Behind the "i" alone, after those. */
+  readMore: (bot: string, place: string) =>
+    `Once ${bot} has read ${place} in a chat, it can't use your accounts there. Turning this off stops the reading at once. Slack keeps the permission until Clawtrate is removed there.`,
   readAsking: "Waiting for Slack in your browser",
+  /** Why it is still off after a try to turn it on. */
+  readEnded: {
+    expired: `${EXPIRED.title}, so it's still off.`,
+    admin: `${ADMIN}.`,
+    refused: "Couldn't turn it on.",
+    "other-account": "That was another Slack account, so it's still off.",
+  },
   readOff: (bot: string, place: string) => `${bot} no longer reads ${place}`,
   chooseName: "Choose channel",
   chooseLine: "Only this channel is linked.",
@@ -216,7 +228,7 @@ export const SERVICE_WORDS = {
   lateReturn:
     "That was too late, so nothing new was linked. To link a bot, start again here with Add app.",
   unlinked: "Unlinked. Linking again starts over.",
-  adminTitle: "Your Slack admin has to approve Clawtrate first",
+  adminTitle: ADMIN,
   adminLine: "No link was made. Once they approve it, press Add to Slack again.",
   noBots: "Your bots run on Codex. Not available here yet.",
   noBotsNow: "None of your bots can be linked right now.",

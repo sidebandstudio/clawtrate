@@ -76,6 +76,8 @@ export interface ChatOutOptions {
   failed: (linkId: string, why: string) => void;
   /** A post is there, so the link can post. */
   went: (linkId: string) => void;
+  /** What stands with an answer its bot wrote after a read there (`reading.ts`); else empty. */
+  written: (seq: number) => string;
 }
 
 /** One post of a reply: some of its words, or files. */
@@ -88,16 +90,18 @@ const digestOfPiece = (piece: Piece): string =>
 export function postedOf(
   { audience, files, service, text }: Pick<ChatReply, "audience" | "files" | "service" | "text">,
   alone: boolean,
+  written: string,
 ): { text: string; go: TaskFile[]; stay: TaskFile[] } {
   const { go, stay } = filesGoing(service, alone, files);
   // Said to its person alone; for a place others read, the card said it.
-  const said = stay.length > 0 && (alone || audience === "private") ? staysLine(stay) : "";
-  return { text: [withoutTables(text), said].filter(Boolean).join("\n\n"), go, stay };
+  const said =
+    alone || audience === "private" ? [written, stay.length > 0 ? staysLine(stay) : ""] : [];
+  return { text: [withoutTables(text), ...said].filter(Boolean).join("\n\n"), go, stay };
 }
 
 /** A reply in the posts it takes. */
-function piecesOf(reply: ChatReply, alone: boolean): Piece[] {
-  const { go, text } = postedOf(reply, alone);
+function piecesOf(reply: ChatReply, alone: boolean, written: string): Piece[] {
+  const { go, text } = postedOf(reply, alone, written);
   const { service } = reply;
   const parts = splitAnswer(text, CHAT_PART_MAX[service], (part) => chatLength(service, part));
   return [
@@ -166,7 +170,7 @@ export class ChatOut {
   /** `ChatOptions.post`: every post that isn't there yet, after what its thread still has to say. */
   readonly post: ChatPost = (reply, { seq, holds }) => {
     const { db } = this.#options;
-    const pieces = piecesOf(reply, this.#options.alone(seq));
+    const pieces = piecesOf(reply, this.#options.alone(seq), this.#options.written(seq));
     transaction(db, () => {
       const had = db.prepare("SELECT part, digest, state FROM chat_posts WHERE seq = ?").all(seq);
       if (had.length === 0) {
