@@ -681,6 +681,7 @@ export const STEP: Bound = flagged<Step>()({
     files: list(MAX_BOT_MESSAGE_FILES, messageFile, { pool: "messageFiles" }),
     outcome: ENUM,
     refusal: text(MAX_FILES_REFUSAL_CHARS),
+    going: FLAG,
     replied: FLAG,
   }),
   startedTask: ID,

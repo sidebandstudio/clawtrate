@@ -30,6 +30,7 @@ import {
   type SentThreadLink,
   storedRunPrefix,
   type TaskCall,
+  type TaskStatus,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
@@ -689,11 +690,16 @@ function incomingOf(
 }
 
 /** The tasks the state lists, by their bot's id, each by its key: its id. */
-type Listed = Readonly<Record<string, readonly { key: string }[]>>;
+type Listed = Readonly<Record<string, readonly { key: string; status?: TaskStatus }[]>>;
+
+/** The task's run is still to end, as the list says it. */
+export const isGoing = (status: TaskStatus | undefined): boolean =>
+  status === "queued" || status === "running" || status === "waiting";
 
 type ListedIndex = {
   ownerByTask: Map<string, string>;
   keysByBot: Map<string, Set<string>>;
+  going: Set<string>;
 };
 
 const listedIndexCache = new WeakMap<Listed, ListedIndex>();
@@ -717,17 +723,19 @@ function listedIndexOf(tasks: Listed): ListedIndex {
   if (index === undefined) {
     const ownerByTask = new Map<string, string>();
     const keysByBot = new Map<string, Set<string>>();
+    const going = new Set<string>();
     for (const id of Object.keys(tasks)) {
       const list = tasks[id]!;
       const keys = new Set<string>();
       for (let i = 0; i < list.length; i += 1) {
-        const key = list[i]!.key;
+        const { key, status } = list[i]!;
         keys.add(key);
+        if (isGoing(status)) going.add(key);
         if (!ownerByTask.has(key)) ownerByTask.set(key, id);
       }
       keysByBot.set(id, keys);
     }
-    index = { ownerByTask, keysByBot };
+    index = { ownerByTask, keysByBot, going };
     listedIndexCache.set(tasks, index);
   }
   return index;
@@ -818,6 +826,7 @@ function messagedOf(
         ? undefined
         : "unlisted";
   const replied = repliedFrom.has(taskId) || item.targetEnd === "replied";
+  const going = !replied && item.targetEnd === undefined && listedIndex.going.has(taskId);
   return {
     botId,
     name: name ?? "another bot",
@@ -826,6 +835,7 @@ function messagedOf(
     ...(unavailable ? { unavailable } : {}),
     ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
     ...(replied ? { replied: true as const } : outcomeOf(item)),
+    ...(going && { going: true as const }),
   };
 }
 

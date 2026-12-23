@@ -260,6 +260,12 @@ export type Step = {
      * task as the one it came from (the record's `fromTask`), its own "Message from" line.
      */
     replied?: true;
+    /**
+     * What was asked is still out: the task list has that task queued, at work or waiting on the
+     * person, and no reply or end of its run is recorded here. Absent when the list doesn't hold it.
+     * The list doesn't say what a task is at work for: one used again later counts until it is idle.
+     */
+    going?: true;
   };
   /**
    * On the engine, a `start_task` call that started a task of the bot's own: that task, which
