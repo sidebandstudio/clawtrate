@@ -19,7 +19,7 @@
         - listitem: Otto sent Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales.
         - listitem:
           - text: Marlow
-          - paragraph: Only Noor can send this email.
+          - paragraph: Only Noor can send this email. You can still choose Don't send in Marlow.
       - button "Open this message in Marlow's task": Open in Marlow
     - group: Messaged Pip · When can 14 Willow Lane be toured this week? Sent
     - group "Otto":
