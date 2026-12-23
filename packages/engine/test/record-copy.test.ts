@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -24,6 +24,7 @@ import {
   copyWith,
   EXPIRED_LOOK_MS,
   isCopyOf,
+  isOwnCopy,
   KEPT_MS,
   keptUntil,
   removeCopies,
@@ -34,10 +35,22 @@ import {
   SWITCH_FILE,
   WRITTEN_FILE,
 } from "../src/record-copy.ts";
-import { openDatabase } from "../src/schema.ts";
+import {
+  clearAttempt,
+  markOpened,
+  MAX_FAILED_STARTS,
+  OPENED_KEY,
+  openedFor,
+  openForStart,
+  readAttempt,
+} from "../src/record-switch.ts";
+import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
 import { readableDate } from "../src/update.ts";
+import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
 import { manualClock, SECRET } from "./socket.ts";
+
+const BEFORE = SCHEMA_VERSION - 1;
 
 const DAY = 24 * 60 * 60_000;
 /** When the copies in these tests are made. */
@@ -563,6 +576,92 @@ describe("what the update writes", () => {
     expect(links(folder)).toEqual([kept.link]);
     expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
     expect(recordSchema(folder)).toBe(50);
+  });
+});
+
+describe("a copy and a record whose file ids round to one Number", () => {
+  it("are told apart: the fourth start after three that ended puts the copy back, and a restart migrates again", () => {
+    const folder = join(tempDir("record-copy-ids-"), "home");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const path = join(folder, "record.sqlite");
+    // A record from the release before the last migration, opened to apps there, with a setting.
+    openDatabase(path).close();
+    const old = new DatabaseSync(path);
+    old.exec(`${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';
+      INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${BEFORE}');
+      INSERT OR REPLACE INTO settings (id, turn_limit_minutes) VALUES (1, 7);`);
+    old.close();
+    const read = () => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        return {
+          schema: Number(
+            db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value,
+          ),
+          mark: openedFor(db),
+          turnLimit: db.prepare("SELECT turn_limit_minutes AS m FROM settings WHERE id = 1").get()
+            ?.m,
+        };
+      } finally {
+        db.close();
+      }
+    };
+    const start = (now: number) => {
+      const opened = openForStart(folder, { version: "2.0.0", now });
+      return { opened, done: () => (opened.db.close(), opened.lock.release()) };
+    };
+    // Three starts that migrate and end before they commit.
+    for (let now = 1; now <= MAX_FAILED_STARTS; now += 1) {
+      const { opened, done } = start(now);
+      expect(opened.mode).toBe("closed");
+      done();
+    }
+    const copy = readAttempt(folder)!.copy;
+    // A file of another's, named like a copy but never listed, whose id rounds to theirs too.
+    const theirs = copyName(BEFORE, MADE);
+    writeFileSync(join(folder, theirs), "theirs");
+    // NTFS ids past 2^53, as Node gives them in its Number form: 2^54 for the copy, 2^54 + 1 for
+    // the record and 2^54 + 2 for the other file, one Number. The bigint form is the system's own.
+    const rounded = new Map([
+      [inoOf(folder, copy), Number(2n ** 54n)],
+      [inoOf(folder, "record.sqlite"), Number(2n ** 54n + 1n)],
+      [inoOf(folder, theirs), Number(2n ** 54n + 2n)],
+    ]);
+    const { lstatSync: real } = fs;
+    fs.lstatSync = ((at: string, options?: NodeFs.StatSyncOptions) => {
+      const found = real(at, options);
+      if (!found || options?.bigint === true || dirname(String(at)) !== folder) return found;
+      const ino = rounded.get(real(at, { bigint: true }).ino);
+      if (ino !== undefined) (found as { ino: number }).ino = ino;
+      return found;
+    }) as typeof fs.lstatSync;
+    syncBuiltinESMExports();
+    onTestFinished(() => {
+      fs.lstatSync = real;
+      syncBuiltinESMExports();
+    });
+    expect(lstatSync(join(folder, copy)).ino).toBe(lstatSync(path).ino);
+    expect(lstatSync(join(folder, theirs)).ino).toBe(lstatSync(path).ino);
+    // The fourth puts the copy back and holds the record, as it was before the migration.
+    const fourth = start(MAX_FAILED_STARTS + 1);
+    expect(fourth.opened.mode).toBe("held");
+    fourth.done();
+    expect(read()).toEqual({ schema: BEFORE, mark: BEFORE, turnLimit: 7 });
+    expect(existsSync(join(folder, copy))).toBe(false);
+    expect(readAttempt(folder)).toMatchObject({ failures: MAX_FAILED_STARTS, held: true });
+    // A deliberate restart migrates again from a copy of its own, and commits.
+    const fifth = start(MAX_FAILED_STARTS + 2);
+    expect(fifth.opened.mode).toBe("closed");
+    expect(readAttempt(folder)).toMatchObject({ failures: 1, from: BEFORE, to: SCHEMA_VERSION });
+    expect(isOwnCopy(folder, readAttempt(folder)!.copy)).toBe(true);
+    markOpened(fifth.opened.db, SCHEMA_VERSION);
+    clearAttempt(folder);
+    fifth.done();
+    const sixth = start(MAX_FAILED_STARTS + 3);
+    expect(sixth.opened.mode).toBe("open");
+    sixth.done();
+    expect(read()).toEqual({ schema: SCHEMA_VERSION, mark: SCHEMA_VERSION, turnLimit: 7 });
+    expect(readFileSync(join(folder, theirs), "utf8")).toBe("theirs");
   });
 });
 

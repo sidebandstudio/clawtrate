@@ -200,10 +200,16 @@ const stillMade = (home: string, entry: Written): boolean =>
   entry.id !== undefined &&
   (entry.kind === "temp" ? tempIdOf(home, entry.name) : idOf(home, entry.name)) === entry.id;
 
-/** Whether `a` and `b` in `home` are both names of one file. */
+/**
+ * Whether `a` and `b` in `home` are both names of one file. By the ids as bigints: NTFS ids past
+ * 2^53 round as Numbers, and two files can come out as one.
+ */
 function oneFile(home: string, a: string, b: string): boolean {
   try {
-    const [first, second] = [lstatSync(join(home, a)), lstatSync(join(home, b))];
+    const [first, second] = [
+      lstatSync(join(home, a), { bigint: true }),
+      lstatSync(join(home, b), { bigint: true }),
+    ];
     return (
       first.isFile() && second.isFile() && first.dev === second.dev && first.ino === second.ino
     );
