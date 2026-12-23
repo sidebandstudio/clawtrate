@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { OWN_MARK } from "../menu-rows.ts";
+import { SKILLS_WORDS } from "../settings/skills-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { usePageDraft, type DraftKind } from "./page-drafts.ts";
 import { SKILLS_GROUP } from "./settings-sections.ts";
@@ -27,6 +28,7 @@ export function SkillsSection({
   name,
   agent,
   commandsRev,
+  runs,
   admin,
   connection,
   removed,
@@ -41,6 +43,8 @@ export function SkillsSection({
   agent: string;
   /** The bot's `commandsRev`: the list is read again when its agent reports a new one. */
   commandsRev: number;
+  /** The bot's running tasks: read again as one starts or ends, which is when shared skills come. */
+  runs: string;
   admin: boolean;
   connection: ConnectionState;
   removed: RemovedSkill | null;
@@ -63,7 +67,7 @@ export function SkillsSection({
     return () => {
       live = false;
     };
-  }, [bridge, botId, commandsRev, removed, reads]);
+  }, [bridge, botId, commandsRev, runs, removed, reads]);
 
   const undo = async (skill: RemovedSkill) => {
     setUndoing(true);
@@ -86,6 +90,9 @@ export function SkillsSection({
 
   const own = skills?.own ?? [];
   const theirs = skills?.agent ?? [];
+  const left = skills?.left ?? [];
+  const whyOf = (skill: string) => left.find((each) => each.name === skill)?.why;
+  const missing = left.filter((each) => !own.some((skill) => skill.name === each.name));
   return (
     // A heading and its rows, as More and Manage are: not one of the six sections.
     <div className="b-skills" data-testid="bot-skills">
@@ -93,7 +100,7 @@ export function SkillsSection({
         {SKILLS_GROUP}
       </h3>
       {skills === null && !error && <p role="status">Loading skills…</p>}
-      {skills !== null && own.length + theirs.length > 0 && (
+      {skills !== null && own.length + theirs.length + missing.length > 0 && (
         <dl className="facts">
           {own.map((skill) => (
             <div key={`own-${skill.name}`}>
@@ -106,13 +113,23 @@ export function SkillsSection({
                 <span className="b-open-body">
                   <span className="b-row-main">
                     <span>{skill.name}</span>
+                    {whyOf(skill.name) && <small>{whyOf(skill.name)}</small>}
                   </span>
                   <span className="b-open-value">
-                    <span>{`${name}${OWN_MARK}`}</span>
+                    <span>{skill.shared ? SKILLS_WORDS.shared : `${name}${OWN_MARK}`}</span>
                   </span>
                 </span>
                 <ChevronIcon />
               </button>
+            </div>
+          ))}
+          {missing.map((skill) => (
+            <div key={`left-${skill.name}`} className="b-row" data-skill-source="shared">
+              <dt className="b-row-main">
+                <span>{skill.name}</span>
+                <small>{skill.why}</small>
+              </dt>
+              <dd>{SKILLS_WORDS.shared}</dd>
             </div>
           ))}
           {theirs.map((skill) => (
@@ -126,7 +143,7 @@ export function SkillsSection({
           ))}
         </dl>
       )}
-      {skills !== null && own.length === 0 && theirs.length === 0 && (
+      {skills !== null && own.length + theirs.length + missing.length === 0 && (
         <p className="b-hint">No skills yet.</p>
       )}
       {skills !== null && skills.agent === null && (

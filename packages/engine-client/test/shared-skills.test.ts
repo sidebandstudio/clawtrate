@@ -1,9 +1,11 @@
 // The skills bots share, through the bridge's commands, on a real engine in this process: what
 // Settings › Skills reads and what each press there does.
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { refusedOwnSkill, type BridgeCommand, type SkillLibrary } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { MAX_SKILL_LEFT_CHARS } from "../src/commands/shared-skills.ts";
 import { RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until } from "./engine.ts";
 
@@ -197,6 +199,67 @@ describe("the skills bots share, through the bridge", () => {
       text: "Ask which harbor.\n",
     });
     expect((await list()).shared[0]!.bots[0]).toMatchObject({ botId: ada, changed: true });
+  });
+
+  it("#4860: a skill that didn't reach a bot says why in the list and on the bot's own page, until a run brought it", async () => {
+    const said = [{ type: "say" as const, pieces: ["Done."] }];
+    const { address, home } = await engine([said, said]);
+    const me = await peer(address);
+    const otto = await bot(me, "Otto");
+    const from = { description: "Reads the tide.", text: "Ask which harbor.\n" };
+    const share = { name: "tide", from, botIds: [otto], stamp: stamp(me.client) };
+    await me.apply({ type: "shareSkill", ...share });
+    const run = async () => {
+      const { key } = await me.apply({ type: "createTask", botId: otto, text: "Hi", label: null });
+      await until(me.client, ({ transcripts }) => transcripts[key]?.runs[0]?.state === "completed");
+    };
+    const looks = async (as = me) => {
+      const { shared } = await as.apply({ type: "listSharedSkills" });
+      const { left } = await as.apply({ type: "listBotSkills", botId: otto });
+      return [shared[0]!.bots[0], left] as const;
+    };
+    const waits = { botId: otto, on: true, current: false, changed: false };
+    expect(await looks()).toEqual([waits, undefined]);
+
+    const skills = join(home, "bots", otto, "skills");
+    mkdirSync(skills);
+    chmodSync(skills, 0o555);
+    await run();
+    chmodSync(skills, 0o755);
+    const [standing, left] = await looks();
+    const why = standing!.left!;
+    expect(why).toMatch(/^[A-Z].*\.$/);
+    expect(standing).toEqual({ ...waits, left: why });
+    expect(left).toEqual([{ name: "tide", why }]);
+
+    // Another engine's answer: too long, no words, and none, as an older one sends it.
+    for (const [sent, shown] of [
+      ["x".repeat(5000), "x".repeat(MAX_SKILL_LEFT_CHARS)],
+      [7, undefined],
+      [undefined, undefined],
+    ]) {
+      const other = await peer(address, {
+        reshape: (frame) => {
+          const { skills } = (frame.value ?? {}) as { skills?: { bots?: { left?: unknown }[] }[] };
+          for (const skill of skills ?? []) for (const each of skill.bots ?? []) each.left = sent;
+        },
+      });
+      await connected(other.client);
+      const [seen, its] = await looks(other);
+      expect(seen).toEqual({ ...waits, ...(shown !== undefined && { left: shown }) });
+      expect(its).toEqual(shown === undefined ? undefined : [{ name: "tide", why: shown }]);
+    }
+
+    await run();
+    expect(await looks()).toEqual([{ ...waits, current: true }, undefined]);
+    // Its copy is in the bot's folder beside the bot's own, and is said to be shared.
+    mkdirSync(join(skills, "moon"));
+    writeFileSync(join(skills, "moon", "SKILL.md"), "Look up.\n");
+    const { own } = await me.apply({ type: "listBotSkills", botId: otto });
+    expect(own.toSorted((a, b) => a.name.localeCompare(b.name))).toEqual([
+      { name: "moon", editable: true },
+      { name: "tide", editable: true, shared: true },
+    ]);
   });
 
   it("#4321: a deleted skill leaves every bot for a list of its own, and comes back on for them; the same one on two bots is joined without a question", async () => {

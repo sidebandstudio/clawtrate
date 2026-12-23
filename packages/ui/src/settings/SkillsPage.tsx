@@ -1728,7 +1728,7 @@ function BotRow({
       : on && !standing!.current
         ? theirs
           ? W.hasOwn(theirs.name)
-          : W.nextRun
+          : (standing!.left ?? W.nextRun)
         : standing && !on
           ? W.offNextRun
           : !on && theirs

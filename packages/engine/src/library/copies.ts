@@ -71,18 +71,19 @@ import {
 /** Once a run's start has taken this long over copies, the rest wait for the bot's next run. */
 export const LIBRARY_PLACE_MAX_MS = 2_000;
 
-export const libraryCopyTaken = (name: string): string =>
-  `This bot has a skill of its own named ${name}, so the shared one wasn't copied. The shared one comes once the bot's own is renamed or removed.`;
+// These are read in an app, on any computer: "the bot's computer" is the one this engine runs on.
+export const LIBRARY_COPY_TAKEN =
+  "This bot has its own skill with this name. Rename or remove it to get the shared one.";
 export const LIBRARY_COPY_DISK_FULL =
-  "This computer's disk is full, so this skill couldn't be copied to the bot. The bot's next run tries again.";
+  "The bot's computer has no disk space left, so this skill wasn't copied. The next run tries again.";
 export const LIBRARY_COPY_UNWRITABLE =
-  "The bot's skills folder couldn't be changed, so its copy of this skill was left as it was. The bot's next run tries again.";
+  "Clawtrate can't write to this bot's skills folder, so this skill isn't up to date there. The next run tries again.";
 export const LIBRARY_COPY_NAME =
-  "This skill has a file or folder name this computer can't use, so it wasn't copied to the bot.";
+  "A file or folder in this skill has a name the bot's computer can't use, so it wasn't copied.";
 export const LIBRARY_COPY_CHANGING =
-  "The bot's copy of this skill was changing as its run started, so it was left as it was. The bot's next run tries again.";
-export const LIBRARY_COPY_MISSING =
-  "Some of this skill's files are missing, so it wasn't copied to the bot.";
+  "This bot's copy was being changed as its run started, so it was left alone. The next run tries again.";
+export const LIBRARY_COPY_MISSING = "Some of this skill's files are missing, so it wasn't copied.";
+/** Kept, and not told: nothing is wrong, and the app says "From its next run". */
 export const LIBRARY_COPY_LATER =
   "Copying took too long, so this skill comes with a later run of the bot.";
 
@@ -160,6 +161,8 @@ export interface LibraryCopies {
   ): "same" | "another" | undefined;
   /** What an Undo that leaves the skill on brings the bot at its next run; nothing if it can't. */
   returning(botId: string, copy: BotCopy): { itsCopy?: OwnAside | undefined; keepsName: boolean };
+  /** Why the bot's last run didn't bring it the skill, as one sentence, while that still holds. */
+  leftWhy(botId: string, copy: BotCopy): string | undefined;
   lookRoom(): LookRoom;
   /**
    * Whether the bot's copy was changed since it was given: null when that can't be told now, or not
@@ -500,7 +503,7 @@ export function createCopies(options: {
     // In its own copy's place it takes nobody's name.
     const stays = (at: string) => own?.entries.some((entry) => entry.at === at) !== true;
     if (old !== next.name && takenBy(botId, next.name, old ? [old] : []).some(stays))
-      throw new CopyLeft(libraryCopyTaken(next.name));
+      throw new CopyLeft(LIBRARY_COPY_TAKEN);
     // First: what stands at the name is known for the bot's own from here on (`settle`).
     if (own !== undefined) rows.setOwn(skillId, botId, own);
     rows.placing(skillId, botId, next.id);
@@ -594,10 +597,9 @@ export function createCopies(options: {
     }
     if ("build" in ran) return ran;
     giveBack(botId, skillId);
-    const { on, now: next } = rows.copy(skillId, botId);
+    const { on } = rows.copy(skillId, botId);
     // Undone with the skill still on: its own keeps the name again.
-    if (on && ran.versionId === null && undone.length > 0)
-      throw new CopyLeft(libraryCopyTaken(next.name));
+    if (on && ran.versionId === null && undone.length > 0) throw new CopyLeft(LIBRARY_COPY_TAKEN);
     return ran;
   };
   const settleCopy = (
@@ -767,7 +769,8 @@ export function createCopies(options: {
           ran.push(yield* settling(botId, skillId, pace, room));
         } catch (error) {
           if (error instanceof Stopped) return;
-          left.set(skillId, whyLeft(error));
+          // By version: what is wrong with one says nothing of the next, also one edited since.
+          left.set(rows.copy(skillId, botId).now.id, whyLeft(error));
           ran.push(asItIs(botId, skillId, true));
         }
       }
@@ -840,6 +843,19 @@ export function createCopies(options: {
       } catch {
         return { keepsName: false }; // Its folder can't be looked at.
       }
+    },
+    leftWhy(botId, copy) {
+      const why = rows.leftWhy(copy.skillId, botId);
+      if (why === undefined) return undefined;
+      try {
+        // Its own of that name keeps it out, whatever did as the run started; unless it gives way.
+        const gives = givesWay(rows.owns(botId)[copy.skillId], copy);
+        const own = takenBy(botId, copy.now.name, rows.copyNames(botId));
+        if (!gives && own.length > 0) return LIBRARY_COPY_TAKEN;
+      } catch {
+        // Its folder can't be looked at.
+      }
+      return why === LIBRARY_COPY_TAKEN || why === LIBRARY_COPY_LATER ? undefined : why;
     },
     lookRoom: () => ({
       listed: { listed: SKILLS_LISTED_MAX, files: 0, bytes: 0 },

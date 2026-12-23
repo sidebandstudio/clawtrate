@@ -3261,13 +3261,15 @@ function count(value: unknown, max: number, what: string): number {
 
 /** A bot's rules as `setBotRules` gives them: what the engine takes, which checks each name. */
 /**
- * A bot's skills on the engine. `own`: its own, from its folder; `editable` for one in its
- * `skills/`, which Settings can save and remove. `agent`: its agent program's skills, as the agent
+ * A bot's skills on the engine. `own`: those in its folder; `editable` for one in its `skills/`,
+ * which Settings can save and remove, and `shared` for its copy of a shared one. `agent`: its agent program's skills, as the agent
  * last reported them, or null before it has reported any.
  */
 export type BotSkills = {
-  own: { name: string; editable: boolean }[];
+  own: { name: string; editable: boolean; shared?: true }[];
   agent: { name: string; description: string | null }[] | null;
+  /** The shared skills the bot's last run didn't bring it, each with why. */
+  left?: { name: string; why: string }[];
 };
 
 /**
@@ -3290,6 +3292,8 @@ export type SkillStanding = {
   current: boolean;
   /** It changed the skill for itself; null when the engine doesn't know. */
   changed: boolean | null;
+  /** Why the bot's last run didn't bring it, as the engine says it (#4860). */
+  left?: string;
 };
 
 /** A skill several bots follow. `hash` is alike for skills alike in every file. */

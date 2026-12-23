@@ -4,6 +4,7 @@
 //
 // Settings › Skills (#4321), with an engine that keeps the skills bots share:
 //   &skills=shared   two shared ones, one of them changed by a bot, and what each bot has of its own
+//   &skills=left     as shared, with one that didn't reach two of its bots, each saying why
 //   &skills=own      only the bots' own
 //   &skills=none     no skill at all
 import type {
@@ -78,10 +79,12 @@ export const LIBRARY_COMMANDS: readonly string[] = [
   "restoreSharedSkill",
 ] satisfies LibraryCommand["type"][];
 
-export type SkillsParam = "shared" | "own" | "none";
+export type SkillsParam = "shared" | "left" | "own" | "none";
 export const skillsParam = (params: URLSearchParams): SkillsParam | null => {
   const value = params.get("skills");
-  return value === "shared" || value === "own" || value === "none" ? value : null;
+  return value === "shared" || value === "left" || value === "own" || value === "none"
+    ? value
+    : null;
 };
 
 const TRIP_COSTS = `# Trip costs
@@ -135,6 +138,12 @@ const OWN: Record<string, [string, string, string][]> = {
   ],
 };
 
+/** The engine's longest sentence for why a skill didn't reach a bot. */
+const LEFT_LONGEST =
+  "Clawtrate can't write to this bot's skills folder, so this skill isn't up to date there. The next run tries again.";
+const LEFT_OWN =
+  "This bot has its own skill with this name. Rename or remove it to get the shared one.";
+
 const hashOf = (text: string) => [...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 export function skillCommands(
@@ -158,14 +167,15 @@ export function skillCommands(
   let made = 0;
   const written = (name: string, description: string, text: string) =>
     kept(joinSkill("", name, { description, body: text }));
-  if (param === "shared" || param === "own")
+  if (param !== null && param !== "none")
     for (const [botId, skills] of Object.entries(OWN))
       for (const [name, ...rest] of skills) of(botId).own.set(name, written(name, ...rest));
   const standing = (botId: string, more: Partial<SkillStanding> = {}): [string, SkillStanding] => [
     botId,
     { botId, on: true, current: true, changed: false, ...more },
   ];
-  if (param === "shared") {
+  if (param === "shared" || param === "left") {
+    const left = param === "left" ? { left: LEFT_LONGEST } : {};
     shared.set("trip-costs", {
       name: "trip-costs",
       now: written("trip-costs", "Adds up what a trip cost, from its receipts", TRIP_COSTS),
@@ -185,9 +195,21 @@ export function skillCommands(
       name: "tide-table",
       now: written("tide-table", "Reads the tide table of a harbor", "Ask which harbor."),
       files: {},
-      bots: new Map([standing("otto"), standing("quartermaster", { current: false })]),
+      bots: new Map([
+        standing("otto", { ...(param === "left" && { current: false, ...left }) }),
+        standing("quartermaster", { current: false, ...left }),
+      ]),
       copies: new Map(),
     });
+    // One whose name a bot has a skill of its own by.
+    if (param === "left")
+      shared.set("backup-check", {
+        name: "backup-check",
+        now: written("backup-check", "Checks last night's backup", "Look at its log."),
+        files: {},
+        bots: new Map([standing("otto", { current: false, left: LEFT_OWN })]),
+        copies: new Map(),
+      });
   }
   /** What each change an Undo can take back was before it, by what the Undo names. */
   const before = new Map<string, () => void>();
@@ -364,11 +386,17 @@ export function skillCommands(
     const taken = (name: string) =>
       [...bot.own.keys()].some((each) => each.toLowerCase() === name.toLowerCase());
     switch (command.type) {
-      case "listBotSkills":
+      case "listBotSkills": {
+        const missed = [...shared.values()].flatMap(({ name, bots: on }) => {
+          const why = on.get(command.botId)?.left;
+          return why === undefined ? [] : [{ name, why }];
+        });
         return {
           own: [...bot.own.keys()].map((name) => ({ name, editable: true })),
           agent: [],
+          ...(missed.length > 0 && { left: missed }),
         };
+      }
       case "readBotSkill": {
         const skill = bot.own.get(command.name);
         if (!skill) throw new Error("That bot has no such skill.");

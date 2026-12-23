@@ -278,6 +278,41 @@ describe("Settings › Skills", () => {
     expect(page.shown()).toContain("What for.");
   });
 
+  it("#4860: a bot a skill didn't reach says the engine's sentence for why, and the usual again once a run brought it, with the page open", async () => {
+    const why = "This computer's disk is full.";
+    const library = {
+      shared: [
+        shared(
+          "tide",
+          ...[stands("wren"), stands("otto", { current: false, left: why })],
+          ...[stands("pip", { current: false }), stands("june", { changed: true, left: why })],
+        ),
+      ],
+      own: [],
+    };
+    const page = await mount(library);
+    await page.open("shared:s-tide");
+    expect(page.row("otto")).toContain(why);
+    expect(page.row("otto")).not.toContain(W.nextRun);
+    expect(page.row("pip")).toContain(W.nextRun);
+    // One that follows its own changes waits for nothing.
+    expect(page.row("june")).toContain(W.follows);
+    const bots = (more: Partial<SkillStanding>) =>
+      (library.shared[0]!.bots[1] = stands("otto", more));
+    // Edited since: the next run brings that one.
+    bots({ current: false });
+    await page.focus();
+    expect(page.row("otto")).toContain(W.nextRun);
+    bots({ current: false, left: why });
+    await page.focus();
+    expect(page.row("otto")).toContain(why);
+    // Its run starts, and brings it.
+    bots({});
+    const tasksByBot = { otto: [{ key: "t-1", status: "running" }] };
+    await page.become({ ...stateOf(BOTS), tasksByBot } as unknown as ClawtrateState);
+    expect(page.row("otto")).toBe("Otto");
+  });
+
   it("#4321: turning a bot's own skill on for another bot shares it, and the page goes on as the shared one's", async () => {
     const page = await mount(
       { shared: [], own: [own("wren", "tide")] },
