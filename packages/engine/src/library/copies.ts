@@ -11,7 +11,8 @@
 // file, before it is touched, and once more after it moved aside, when no write by its name can reach
 // it. One that isn't the version it was given stays where it is while the skill is on, and moves to
 // the bot's archive once it is off or deleted. A skill of the bot's own under a shared skill's name,
-// in any case, in `skills/` or where the agents' programs look, keeps the name.
+// in any case, in `skills/` or where the agents' programs look, keeps the name, unless a person said
+// it gives way (`OwnMove`): then it stands aside in the archive while the shared one is on.
 //
 // Nothing here fails a run: why a copy isn't as it should be is kept for the bot (`libraryLeftKey`).
 import { randomUUID } from "node:crypto";
@@ -51,7 +52,18 @@ import {
 import type { EngineRecord } from "../record.ts";
 import type { FileStore } from "../tools/files.ts";
 import type { From } from "../turns/speaker.ts";
-import { versionHash, type BotCopy, type CopyRan, type LibraryRows } from "./rows.ts";
+import {
+  agreedNow,
+  comingBack,
+  givesWay,
+  staysAside,
+  versionHash,
+  type BotCopy,
+  type CopyRan,
+  type LibraryRows,
+  type OwnAside,
+  type OwnMove,
+} from "./rows.ts";
 
 /** Once a run's start has taken this long over copies, the rest wait for the bot's next run. */
 export const LIBRARY_PLACE_MAX_MS = 2_000;
@@ -114,8 +126,18 @@ const tempName = (what: "new" | "old" | "gone", name: string): string =>
   `.${what}-${name}.${randomUUID()}.tmp`;
 
 export interface LibraryCopies {
-  /** Whether the bot has a skill of its own by the name, none that is a copy of a shared one. */
-  hasOwn(botId: string, name: string): boolean;
+  /**
+   * What the bot has of its own at the name of a skill whose current version has this `hash`: nothing,
+   * the very same skill, or another one. `changed`: or a copy of the shared skill it changed. A copy
+   * of any shared skill is none of its own.
+   */
+  ownAt(
+    botId: string,
+    skill: { id?: string; name: string; hash: string },
+    changed: boolean,
+  ): "same" | "another" | undefined;
+  /** What an Undo that leaves the skill on brings the bot at its next run; nothing if it can't. */
+  returning(botId: string, copy: BotCopy): { itsCopy?: OwnAside | undefined; keepsName: boolean };
   lookRoom(): LookRoom;
   /**
    * Whether the bot's copy was changed since it was given: null when that can't be told now, or not
@@ -194,26 +216,29 @@ export function createCopies(options: {
   const givenOf = ({ has, placing }: Pick<BotCopy, "has" | "placing">): string[] =>
     [has, placing].flatMap((version) => (version === null ? [] : [version.hash]));
 
-  /** Whether the bot has something of its own at the name, in any case, wherever its skills are kept. */
-  const isTaken = (botId: string, name: string, except: readonly string[] = []): boolean => {
+  /** What the bot has of its own at the name, in any case, wherever its skills are kept. */
+  const takenBy = (botId: string, name: string, except: readonly string[] = []): string[] => {
     const folder = folderOf(botId);
-    return [["skills"], ...SKILL_PLACES].some((place) => {
+    return [["skills"], ...SKILL_PLACES].flatMap((place) => {
       let at: string;
       try {
         const folders = walk(folder, place, false);
-        if (folders === undefined) return false;
+        if (folders === undefined) return [];
         at = folders.at(-1)!.path;
       } catch (error) {
         if (place.length === 1) throw error;
-        return false; // A link in the way of a place: nothing goes through it.
+        return []; // A link in the way of a place: nothing goes through it.
       }
-      return readdirSync(at).some(
-        (each) =>
-          folded(each) === folded(name) &&
-          (place.length === 1 ? !except.includes(each) : !isEngineSkillEntry(at, place, each)),
-      );
+      return readdirSync(at)
+        .filter(
+          (each) =>
+            folded(each) === folded(name) &&
+            (place.length === 1 ? !except.includes(each) : !isEngineSkillEntry(at, place, each)),
+        )
+        .map((each) => [...place, each].join("/"));
     });
   };
+  const isTaken = (botId: string, name: string): boolean => takenBy(botId, name).length > 0;
 
   /** The engine's links to a skill that left go, unless they lead to another one, as in another case. */
   const unlink = (botId: string, name: string) => {
@@ -233,11 +258,110 @@ export function createCopies(options: {
     confirmFolders([...skills, ...to]);
     renameSync(join(skills.at(-1)!.path, from), join(to.at(-1)!.path, as));
   };
-  const archiveName = (botId: string, name: string): string => {
+  const isArchived = (botId: string, as: string): boolean =>
+    entryAt(join(folderOf(botId), "archive", "skills", as)) !== undefined;
+  const archiveName = (botId: string, name: string, given: readonly string[] = []): string => {
     for (let at = Math.floor(now()); ; at++) {
       const as = `${name}-${at}`;
-      if (entryAt(join(folderOf(botId), "archive", "skills", as)) === undefined) return as;
+      if (!given.includes(as) && !isArchived(botId, as)) return as;
     }
+  };
+
+  /** `own` with each that gives way as `copy.now` is put, and its name in the archive to be. */
+  const givingWay = (botId: string, copy: BotCopy, own: OwnMove, seen: Held): OwnMove => {
+    const { has, now: next } = copy;
+    // A start cut short may have moved some already.
+    const entries = own.entries.filter(({ as }) => isArchived(botId, as));
+    const add = (at: string, more: { copy?: string } = {}) => {
+      const given = entries.map((entry) => entry.as);
+      entries.push({ at, as: archiveName(botId, basename(at), given), ...more, last: true });
+    };
+    if (agreedNow(own, copy)) {
+      for (const at of takenBy(botId, next.name, rows.copyNames(botId))) add(at);
+    }
+    if (seen === "changed") add(`skills/${has!.name}`, { copy: has!.id });
+    const had = seen !== "none" && has !== null && folded(has.name) === folded(next.name);
+    const places = [...new Set([...own.places, ...entries.map(({ at }) => at)])];
+    return { ...own, had: own.had ?? had, entries, places };
+  };
+  /** Moves one between its place in the bot's folder and the archive, itself and never through a link. */
+  const moveOwn = (botId: string, { at, as }: OwnAside, out: boolean) => {
+    const place = walk(folderOf(botId), at.split("/").slice(0, -1), true)!;
+    const kept = walk(folderOf(botId), ["archive", "skills"], true)!;
+    confirmFolders([...place, ...kept]);
+    const [here, there] = [join(place.at(-1)!.path, basename(at)), join(kept.at(-1)!.path, as)];
+    renameSync(out ? here : there, out ? there : here);
+  };
+  /** Moves what gives way to the archive; `moved` has what did, also when one can't. */
+  const standAside = (botId: string, own: OwnMove, moved: OwnAside[] = []) => {
+    for (const entry of own.entries) {
+      if (isArchived(botId, entry.as)) continue;
+      moveOwn(botId, entry, true);
+      moved.push(entry);
+      // Before the new one is there, which another case of its name would find.
+      unlink(botId, basename(entry.at));
+    }
+  };
+  /** Whether the bot has something of the name again where one stood, `made` aside, which makes room. */
+  const isTakenAgain = (botId: string, own: OwnMove, entry: OwnAside, made?: string): boolean => {
+    // Those that stood there side by side do again, beside a shared one too.
+    const beside = [...own.places, ...rows.copyNames(botId).map((name) => `skills/${name}`)];
+    return takenBy(botId, basename(entry.at), made === undefined ? [] : [made]).some(
+      (at) => folded(at) === folded(entry.at) || !beside.includes(at),
+    );
+  };
+  /**
+   * What an Undo that leaves the skill on brings at the bot's next run: `itsCopy`, the copy it had
+   * changed, once its place is free; `keepsName`, one of its own at the shared one's name, which had
+   * no shared one beside it.
+   */
+  const returning = (botId: string, copy: BotCopy, own = rows.owns(botId)[copy.skillId]) => {
+    const back = copy.on ? comingBack(own).filter(({ as }) => isArchived(botId, as)) : [];
+    const [itsCopy] = back.filter(
+      (entry) => entry.copy !== undefined && !isTakenAgain(botId, own!, entry, copy.has?.name),
+    );
+    const keepsName =
+      own?.had === false &&
+      back.some(
+        (entry) => entry.copy === undefined && folded(basename(entry.at)) === folded(copy.now.name),
+      );
+    return { itsCopy, keepsName };
+  };
+  /**
+   * Puts back what no longer stands aside, each by its own name and exactly where it was; one whose
+   * name the bot has taken again waits in the archive until it is free. What isn't in the archive is
+   * back already, from a start cut short, or never left.
+   */
+  const giveBack = (botId: string, skillId: string) => {
+    const own = rows.owns(botId)[skillId];
+    if (own === undefined) return;
+    const copy = rows.copy(skillId, botId);
+    // Off, a changed copy is where one goes.
+    let left = own.entries.filter(
+      ({ as, copy: was }) => isArchived(botId, as) && (copy.on || was === undefined),
+    );
+    let taken: string | undefined;
+    // Its changed copy first: its row is there already (`settleCopy`), and it stood there last.
+    for (const entry of left.toSorted((a, b) => Number(!a.copy) - Number(!b.copy))) {
+      if (staysAside(own, entry, copy)) continue;
+      const name = basename(entry.at);
+      if (isTakenAgain(botId, own, entry)) {
+        taken = name;
+        continue;
+      }
+      // The engine's links of that name, made again as the run goes on: one may stand in its place, or
+      // lead to a skill that has gone.
+      unlinkSkill(folderOf(botId), name);
+      moveOwn(botId, entry, false);
+      left = left.filter((each) => each !== entry);
+    }
+    // What a person agreed to and this run couldn't do is for the next one.
+    const isToDo = own.move === "out" && copy.on;
+    const isBack = comingBack(own).some((entry) => left.includes(entry));
+    const move = isToDo ? "out" : isBack ? "back" : "away";
+    const next = { ...own, move, entries: left } as const;
+    rows.setOwn(skillId, botId, isToDo || left.length > 0 ? next : undefined);
+    if (taken !== undefined) throw new CopyLeft(skillBackTaken(taken));
   };
   /**
    * Moves an unchanged copy out of the way, compared once more there, where nothing finds it by its
@@ -306,17 +430,24 @@ export function createCopies(options: {
     }
   };
 
-  /** Puts the skill's current version in place of `old`, the bot's unchanged copy, if any. */
-  const put = (botId: string, copy: BotCopy, old: string | undefined): boolean => {
+  /**
+   * Puts the skill's current version in place of `old`, the bot's unchanged copy, if any, and of what
+   * gives way (`own`), if a person said so.
+   */
+  const put = (botId: string, copy: BotCopy, old: string | undefined, own?: OwnMove): boolean => {
     const { skillId, now: next } = copy;
     // In its own copy's place it takes nobody's name.
-    if (old !== next.name && isTaken(botId, next.name, old ? [old] : []))
+    const stays = (at: string) => own?.entries.some((entry) => entry.at === at) !== true;
+    if (old !== next.name && takenBy(botId, next.name, old ? [old] : []).some(stays))
       throw new CopyLeft(libraryCopyTaken(next.name));
+    // First: what stands at the name is known for the bot's own from here on (`settle`).
+    if (own !== undefined) rows.setOwn(skillId, botId, own);
     rows.placing(skillId, botId, next.id);
     const skills = skillsOf(botId);
     const at = skills.at(-1)!.path;
     const temp = build(botId, skills, next);
     let gone: string | undefined;
+    const moved: OwnAside[] = [];
     try {
       if (old !== undefined) {
         gone = moveAside(botId, skills, old, givenOf(copy));
@@ -326,12 +457,14 @@ export function createCopies(options: {
         }
       }
       try {
+        if (own !== undefined) standAside(botId, own, moved);
         confirmFolders(skills);
         renameSync(temp, join(at, next.name));
       } catch (error) {
         // The bot runs with what it had.
         if (gone !== undefined) renameSync(gone, join(at, old!));
         gone = undefined;
+        for (const entry of moved.reverse()) moveOwn(botId, entry, false);
         throw error;
       }
       confirmFolders(skills);
@@ -364,28 +497,61 @@ export function createCopies(options: {
     return true;
   };
 
-  /** One skill as it should be in the bot's folder, and what is there then. */
+  /** One skill as it should be in the bot's folder, with what stood aside for it, and what is there. */
   const settle = (botId: string, skillId: string, late: boolean, room: Room): CopyRan => {
+    const own = rows.owns(botId)[skillId];
+    const undone = comingBack(own);
+    // Undone before a run moved any, or a start cut short had put them back.
+    if (own?.move === "back" && !undone.some(({ as }) => isArchived(botId, as)))
+      giveBack(botId, skillId);
+    let ran: CopyRan;
+    try {
+      ran = settleCopy(botId, skillId, late, room);
+    } catch (error) {
+      // What keeps the shared one out holds back none of its own that no longer stands aside.
+      if (own?.move === "away") {
+        // First: where no copy is now, its own isn't taken for one.
+        asItIs(botId, skillId, true);
+        try {
+          giveBack(botId, skillId);
+        } catch {
+          // The first reason is the one to tell.
+        }
+      }
+      throw error;
+    }
+    giveBack(botId, skillId);
+    const { on, now: next } = rows.copy(skillId, botId);
+    // Undone with the skill still on: its own keeps the name again.
+    if (on && ran.versionId === null && undone.length > 0)
+      throw new CopyLeft(libraryCopyTaken(next.name));
+    return ran;
+  };
+  const settleCopy = (botId: string, skillId: string, late: boolean, room: Room): CopyRan => {
     let copy = rows.copy(skillId, botId);
+    let own = rows.owns(botId)[skillId];
     if (copy.placing !== null) {
+      const at = `skills/${copy.placing.name}`;
+      // Its own, the same in every file, may still stand there.
+      const still = own?.entries.some((entry) => entry.at === at && !isArchived(botId, entry.as));
       // A start cut short had renamed it into place.
-      if (isOneOf(held(botId, copy.placing.name), [copy.placing.hash])) {
+      if (!still && isOneOf(held(botId, copy.placing.name), [copy.placing.hash])) {
         if (copy.has !== null && copy.has.name !== copy.placing.name) unlink(botId, copy.has.name);
         rows.placed(skillId, botId, copy.placing.id);
       } else rows.placing(skillId, botId, null);
       copy = rows.copy(skillId, botId);
+      own = rows.owns(botId)[skillId];
     }
-    const { has, now: next, on } = copy;
-    const current = has?.id === next.id;
-    let seen = has === null ? "none" : held(botId, has.name, on && current ? room : undefined);
-    if (typeof seen === "object" && !isOneOf(seen, givenOf(copy))) {
-      // Newer than its row says, as beside a record put back from an older copy.
-      if (on && has!.name === next.name && isOneOf(seen, [next.hash])) {
-        rows.placed(skillId, botId, next.id);
-        return { skillId, versionId: next.id, changed: false };
-      }
-      seen = "changed";
-    }
+    const { now: next, on } = copy;
+    const current = copy.has?.id === next.id;
+    let seen: Held =
+      copy.has === null ? "none" : held(botId, copy.has.name, on && current ? room : undefined);
+    // The current version, whatever its row says: the same files under a later one, or newer than
+    // its row, as beside a record put back from an older copy.
+    const isNext = on && copy.has?.name === next.name && isOneOf(seen, [next.hash]);
+    if (isNext) copy = { ...copy, has: next };
+    const { has } = copy;
+    if (typeof seen === "object" && !isOneOf(seen, givenOf(copy))) seen = "changed";
     const there = (changed: boolean | null): CopyRan => ({
       skillId,
       versionId: has!.id,
@@ -400,16 +566,40 @@ export function createCopies(options: {
       else if (!takeOut(botId, copy, has.name, seen)) throw new CopyLeft(LIBRARY_COPY_CHANGING);
       return { skillId, versionId: null, changed: null };
     }
-    if (seen === "changed") return there(true);
-    if (typeof seen === "object") {
-      if (current) return there(false);
-      if (next.hash === has!.hash && next.name === has!.name) {
-        rows.placed(skillId, botId, next.id); // The same files under a later version.
-        return { skillId, versionId: next.id, changed: false };
+    const { itsCopy, keepsName } = returning(botId, copy, own);
+    if (itsCopy !== undefined || keepsName) {
+      // The shared one it had since makes room: for its changed copy, or its own of that name. A copy
+      // of another name is in nobody's way.
+      const inWay =
+        itsCopy !== undefined || (has !== null && folded(has.name) === folded(next.name));
+      if (has !== null && inWay && !takeOut(botId, copy, has.name, seen)) {
+        throw new CopyLeft(LIBRARY_COPY_CHANGING);
       }
+      if (itsCopy !== undefined) {
+        rows.placed(skillId, botId, itsCopy.copy!);
+        return { skillId, versionId: itsCopy.copy!, changed: true };
+      }
+      if (!inWay && has !== null && seen !== "none") return there(seen === "changed");
+      return { skillId, versionId: null, changed: null };
+    }
+    const giving =
+      own !== undefined && givesWay(own, copy) ? givingWay(botId, copy, own, seen) : undefined;
+    if (seen === "changed") {
+      if (giving === undefined) return there(true);
+      if (late) throw new CopyLeft(LIBRARY_COPY_LATER);
+      put(botId, copy, undefined, giving);
+      return { skillId, versionId: next.id, changed: false };
+    }
+    if (isNext) {
+      if (giving !== undefined) {
+        rows.setOwn(skillId, botId, giving);
+        standAside(botId, giving);
+      }
+      if (!current || giving !== undefined) rows.placed(skillId, botId, next.id);
+      return there(false);
     }
     if (late) throw new CopyLeft(LIBRARY_COPY_LATER);
-    if (!put(botId, copy, seen === "none" ? undefined : has!.name)) return there(true);
+    if (!put(botId, copy, seen === "none" ? undefined : has!.name, giving)) return there(true);
     return { skillId, versionId: next.id, changed: false };
   };
 
@@ -502,13 +692,33 @@ export function createCopies(options: {
   };
 
   return {
-    hasOwn(botId, name) {
+    ownAt(botId, { id, name, hash }, changed) {
       try {
-        return isTaken(botId, name, rows.copyNames(botId));
+        const own = takenBy(botId, name, rows.copyNames(botId));
+        const same = (at: string) =>
+          isOneOf(held(botId, basename(at), undefined, at.split("/").slice(0, -1)), [hash]);
+        if (own.length > 0) return own.every(same) ? "same" : "another";
+        if (id === undefined) return undefined;
+        // Undone, and not back yet.
+        const back = comingBack(rows.owns(botId)[id]);
+        if (back.some((entry) => changed || entry.copy === undefined)) return "another";
+        if (!changed) return undefined;
+        const { has } = rows.copy(id, botId);
+        const seen = has === null ? "none" : held(botId, has.name);
+        return seen === "none" || seen === "empty" || isOneOf(seen, [has!.hash])
+          ? undefined
+          : "another";
       } catch (error) {
         // No folder, or a link in its place: the bot's next run says so.
-        if (error instanceof BotError) return false;
+        if (error instanceof BotError) return undefined;
         throw error;
+      }
+    },
+    returning(botId, copy) {
+      try {
+        return returning(botId, copy);
+      } catch {
+        return { keepsName: false }; // Its folder can't be looked at.
       }
     },
     lookRoom: () => ({
@@ -522,6 +732,16 @@ export function createCopies(options: {
       return seen === "changed" || (typeof seen === "object" && !isOneOf(seen, givenOf(copy)));
     },
     *own(botId, room) {
+      // Asked in the step that looks in the folder: a run may put or take one between two steps.
+      const isOwn = (path: string): boolean => {
+        const name = basename(path);
+        if (path.startsWith("skills/") && rows.copyNames(botId).includes(name)) return false;
+        // What a person agreed gives way is on its way out.
+        return !Object.entries(rows.owns(botId)).some(([skillId, own]) => {
+          const copy = rows.copy(skillId, botId);
+          return givesWay(own, copy) && agreedNow(own, copy) && folded(own.name) === folded(name);
+        });
+      };
       const found: OwnSkill[] = [];
       let paths: string[];
       try {
@@ -536,10 +756,8 @@ export function createCopies(options: {
       }
       for (const path of paths) {
         const name = basename(path);
-        // Asked in the step that looks in the folder: a run may put or take one between two steps.
-        if (path.startsWith("skills/") && rows.copyNames(botId).includes(name)) continue;
         // A loose file or a link is no skill.
-        if (entryAt(join(folderOf(botId), path))?.isDirectory() !== true) continue;
+        if (!isOwn(path) || entryAt(join(folderOf(botId), path))?.isDirectory() !== true) continue;
         const at = look(botId, path.split("/").slice(0, -1), name, room) as {
           seen: Held;
           description?: string | null;

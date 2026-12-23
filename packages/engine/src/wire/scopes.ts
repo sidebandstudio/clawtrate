@@ -213,6 +213,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "library.switch": "manage",
   "library.delete": "manage",
   "library.restore": "manage",
+  "library.undo": "manage",
   // A change a bot made to its own job, instructions or Ask before changes, put back as it was.
   "bot.setting.undo": "manage",
   "task.name.again": "operate",

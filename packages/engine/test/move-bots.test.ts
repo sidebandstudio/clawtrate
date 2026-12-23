@@ -9,10 +9,11 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
@@ -40,6 +41,8 @@ import {
   NOT_OURS,
   OTHER_DISK,
   OTHER_SIGN_IN,
+  skillAside,
+  skillWaits,
   type OwnBots,
 } from "../src/move.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
@@ -980,6 +983,54 @@ describe("moving this computer's bots to the engine it joined", () => {
     const [moved] = await link.running.move([at.wren]);
     const main = await mainOf(at, moved!.botId);
     expect((await messagesOf(at.home.me, main.id))[2]).toEqual({ role: "person", text: long });
+  });
+
+  it("#4321: a bot whose own skill stands aside for a shared one doesn't move until it has it back, and says so", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const own = "---\nname: tide\ndescription: Mine.\n---\n\nMine.\n";
+    const path = putFile(at, "skills/tide/SKILL.md", own);
+    const shared = await ask(at.mac.me, "call", "library.share", {
+      ...{ name: "tide", description: "Reads tides.", text: "Shared." },
+      ...{ botIds: [at.wren], archiveOwn: true },
+    });
+    const { skillId } = shared.value as { skillId: string };
+    /** Asks once more, and waits until the bot answered that and its run is over. */
+    const talk = async (answers: number) => {
+      await command(at.mac.me, "message.send", { taskId: at.mainId, text: "And now?" });
+      await settle(async () => {
+        const { messages, turns } = await snapshot(at.mac.me, at.mainId);
+        expect(messages.filter(({ text }) => text === "Noted.")).toHaveLength(answers);
+        expect(turns.map(({ status }) => status)).toEqual(Array(answers).fill("finished"));
+      });
+    };
+    await talk(2);
+    expect(readFileSync(path, "utf8")).toContain("Shared.");
+
+    const link = at.startLink();
+    await at.allowed();
+    await expect(link.running.move([at.wren])).rejects.toThrow(skillAside("tide"));
+    await stillHere(at);
+    expect(await wrenAtHome(at)).toEqual([]);
+
+    await ask(at.mac.me, "call", "library.switch", { skillId, botId: at.wren, on: false });
+    const newer = join(dirname(path), "../../.claude/skills/tide");
+    rmSync(newer); // The engine's link.
+    putFile(at, ".claude/skills/tide/SKILL.md", "Newer.\n");
+    // Off already, and its name taken again: what helps is another.
+    for (const answers of [undefined, 3]) {
+      if (answers !== undefined) await talk(answers);
+      await expect(link.running.move([at.wren])).rejects.toThrow(skillWaits("tide"));
+    }
+    rmSync(newer, { recursive: true });
+    await talk(4);
+    // Its links are the engine's again: nothing was left in the way.
+    const said = (await messagesOf(at.mac.me, at.mainId)).filter(
+      ({ text }) => !["Remember the plan.", "And now?", "Noted."].includes(text),
+    );
+    expect(said).toEqual([]);
+    const [moved] = await link.running.move([at.wren]);
+    const folder = join(at.work, "bots", at.home.running.engineId, moved!.botId);
+    expect(readFileSync(join(folder, "skills/tide/SKILL.md"), "utf8")).toBe(own);
   });
 
   it("F-713 #2535: a bot whose folder is on another disk is refused before anything is sent", async () => {
