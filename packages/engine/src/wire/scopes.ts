@@ -214,6 +214,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "file.put.end": "operate",
   "file.drop": "operate",
   "agents.look": "read",
+  // Usage opened: each signed-in program whose plan's limits were last read a while ago is asked.
+  "limits.read": "read",
   // It installs a program on the engine's computer; a paired app may.
   "agent.install": "manage",
   // They start and stop a program's own sign-in, which opens a browser on the engine's computer:

@@ -1828,6 +1828,8 @@ const providerLimit = object<ProviderLimit>()({
   windows: list(MAX_LIMIT_WINDOWS, limitWindow),
   error: limitText,
   account: ID,
+  none: FLAG,
+  endedAt: NUMBER,
 });
 /** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
 const settingText = text(MAX_SETTING_PATH_CHARS + 2);

@@ -2,7 +2,7 @@
 // meter, the bars, the period choice, the "Shown only" mark, and the hook that
 // reads a report from the host.
 
-import { rangeFor, type UsagePeriod, type UsageReport } from "@clawtrate/core";
+import { gatewayStamp, rangeFor, type UsagePeriod, type UsageReport } from "@clawtrate/core";
 import {
   useCallback,
   useEffect,
@@ -207,6 +207,26 @@ export function useNow(): number {
     return () => clearInterval(timer);
   }, []);
   return now;
+}
+
+/**
+ * On the engine, asks for the plans' limits once each time Usage opens and on each connection. The
+ * engine asks a program only when its last answer is old; what it says comes with the state.
+ */
+export function useLimitsRead(shown: boolean): void {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const online = connection.status === "connected";
+  const key = JSON.stringify([connection.gatewayId, connection.target, connection.connectedAt]);
+  useEffect(() => {
+    if (!shown || !online) return;
+    // A read that fails changes nothing: the limits last read stay.
+    bridge
+      .invoke({ type: "readUsageLimits", stamp: gatewayStamp(connection) })
+      .catch(() => undefined);
+    // The connection is read through `key`: a read goes once for each connection shown.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridge, key, shown, online]);
 }
 
 /**
