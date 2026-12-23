@@ -12,13 +12,20 @@ import type {
   ChatServiceName,
   ChatServicePlace,
 } from "@clawtrate/core";
-import { KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
+import { DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, sweep } from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
 
 export const EVENTS_A_MINUTE = 30;
+/**
+ * What one person may send in a day. The host gives all of them together 100,000 written rows, and
+ * one message with ten files costs about sixty: nobody can use up more than a fifth.
+ */
+export const EVENTS_A_DAY = 300;
 /** The longest a service may ask to wait before the one second try. */
 const MAX_WAIT_MS = 10_000;
+/** How long someone who read why nothing runs doesn't read it again. */
+export const TOLD_MS = 60 * MINUTE;
 
 export interface Link {
   linkId: string;
@@ -41,7 +48,14 @@ export interface Hold {
   workspaceId: string;
   until: number;
   /** Where the person first mentioned the app while linking. */
-  shared?: { placeId: string; workspaceId: string };
+  shared?: { placeId: string; workspaceId: string; at: number };
+}
+interface Day {
+  at: number;
+  count: number;
+  /** When they last read that theirs is used up, and that everybody's is. */
+  over?: number;
+  full?: number;
 }
 
 const linkKey = (placeId: string, senderId: string) => `link:${placeId}:${senderId}`;
@@ -55,6 +69,8 @@ export abstract class InstallationRoom implements InstallationPort {
   protected readonly events: (key?: string) => boolean;
   /** The calls of one thread go one after the other; another thread's don't wait for them. */
   readonly #lanes = new Map<string, Promise<unknown>>();
+  /** Where each link was last found: a workspace may have many, and each call looks for one. */
+  readonly #names = new Map<string, string>();
 
   constructor(id: string, parts: Parts, host: RoomHost) {
     this.id = id;
@@ -68,16 +84,21 @@ export abstract class InstallationRoom implements InstallationPort {
   ): Promise<ChatServicePlace | null>;
   protected abstract post(link: Link, send: ChatSend): Promise<ChatSendOutcome>;
   abstract fileSource(engineId: string, linkId: string, fileId: string): Promise<FileSource | null>;
-  /** Called when a link or a request went: the last one takes the sign-in with it. */
-  protected async leave(): Promise<void> {}
+  /**
+   * Called when a link or a request went: the last one takes the sign-in with it. Says the workspace
+   * while its service hasn't confirmed that. With `waits` that engine hears once it has.
+   */
+  protected async leave(_engineId?: string, _waits = false): Promise<string | null> {
+    return null;
+  }
   /** False when there is no sign-in to link with. */
   protected ready(): boolean {
     return true;
   }
 
   // One service's own; the other one has nothing to say to it.
-  async slackEvent(_: unknown): Promise<void> {}
-  async slackAction(_: unknown): Promise<void> {}
+  async slackEvent(..._: Parameters<InstallationPort["slackEvent"]>): Promise<void> {}
+  async slackAction(..._: Parameters<InstallationPort["slackAction"]>): Promise<void> {}
   async fileTarget(
     ..._: Parameters<InstallationPort["fileTarget"]>
   ): Promise<null | { url: string; id: string }> {
@@ -91,6 +112,13 @@ export abstract class InstallationRoom implements InstallationPort {
   ): Promise<object | null> {
     return null;
   }
+  async discordHeard(..._: Parameters<InstallationPort["discordHeard"]>): Promise<void> {}
+  async heardFile(
+    ..._: Parameters<InstallationPort["heardFile"]>
+  ): ReturnType<InstallationPort["heardFile"]> {
+    return null;
+  }
+  async heardFileSent(..._: Parameters<InstallationPort["heardFileSent"]>): Promise<void> {}
   async discordFile(
     ..._: Parameters<InstallationPort["discordFile"]>
   ): Promise<null | { url: string; payload: string }> {
@@ -131,7 +159,11 @@ export abstract class InstallationRoom implements InstallationPort {
       at: this.parts.now(),
     } satisfies Link);
     kept.delete(`hold:${request}`);
-    if (before && before.linkId !== linkId) this.tellEnded(before, "moved");
+    if (before && before.linkId !== linkId) {
+      this.tellEnded(before, "moved");
+      // What the one before it showed there is over too.
+      await this.leave();
+    }
     return true;
   }
 
@@ -142,22 +174,29 @@ export abstract class InstallationRoom implements InstallationPort {
     return true;
   }
 
-  async end(engineId: string, linkId: string): Promise<void> {
+  async end(engineId: string, linkId: string): Promise<{ revoking: string } | null> {
     const found = this.find(engineId, linkId);
     if (found) this.host.kept.delete(linkKey(found.placeId, found.senderId));
-    await this.leave();
+    const revoking = await this.leave(engineId, true);
+    return revoking === null ? null : { revoking };
   }
   async release(engineId: string, request: string): Promise<void> {
     if (this.host.kept.get<Hold>(`hold:${request}`)?.engineId === engineId)
       this.host.kept.delete(`hold:${request}`);
-    await this.leave();
+    await this.leave(engineId);
   }
 
   protected find(engineId: string, linkId: string): Link | undefined {
-    return this.host.kept
-      .list<Link>("link:")
-      .map(([, link]) => link)
-      .find((link) => link.linkId === linkId && link.engineId === engineId);
+    const { kept } = this.host;
+    const own = (link?: Link) => link?.linkId === linkId && link.engineId === engineId;
+    const id = `${engineId} ${linkId}`;
+    const known = this.#names.get(id);
+    const link = known === undefined ? undefined : kept.get<Link>(known);
+    if (own(link)) return link;
+    const found = kept.list<Link>("link:").find(([, one]) => own(one));
+    if (found) this.#names.set(id, found[0]);
+    else this.#names.delete(id);
+    return found?.[1];
   }
   /** The person's link in this place. Their private conversation goes by their own id. */
   protected at(placeId: string, senderId: string): Link | undefined {
@@ -190,7 +229,7 @@ export abstract class InstallationRoom implements InstallationPort {
           ...this.place(link.workspaceId, link.placeId, link.senderId, link.audience),
           t: "event",
           linkId: link.linkId,
-          eventId: `ended-${at}`,
+          eventId: `${ENDED}${at}`,
           sentAt: at,
           threadId: "",
           kind: "removed",
@@ -208,23 +247,27 @@ export abstract class InstallationRoom implements InstallationPort {
       .find(([, one]) => one.senderId === senderId && one.until > now);
     return found && [found[0].slice("hold:".length), found[1]];
   }
-  /** Fixes the shared place of a request, once. False when another one was first. */
+  /**
+   * Fixes the shared place of a request, once. False when another one was first: the engine hears
+   * that there was a later one, and not which.
+   */
   protected async choose(
     [request, hold]: [string, Hold],
     placeId: string,
     workspaceId: string,
     at: number,
   ): Promise<boolean> {
-    if (hold.shared) return hold.shared.placeId === placeId;
-    this.host.kept.put(`hold:${request}`, {
-      ...hold,
-      shared: { placeId, workspaceId },
-    } satisfies Hold);
+    const first = hold.shared ?? { placeId, workspaceId, at };
+    const later = first.placeId !== placeId;
+    if (!hold.shared)
+      this.host.kept.put(`hold:${request}`, { ...hold, shared: first } satisfies Hold);
+    else if (!later) return true;
+    const place = this.place(first.workspaceId, first.placeId, hold.senderId, "shared");
     await this.parts
       .engine(hold.engineId)
-      .placeSeen(request, this.place(workspaceId, placeId, hold.senderId, "shared"), at)
+      .placeSeen(request, place, first.at, later)
       .catch(() => {});
-    return true;
+    return !later;
   }
 
   // --- In --------------------------------------------------------------------------------------
@@ -235,6 +278,36 @@ export abstract class InstallationRoom implements InstallationPort {
     if (kept.get(`seen:${id}`) !== undefined) return false;
     kept.put(`seen:${id}`, { at: this.parts.now() });
     this.plan(this.parts.now() + KEEP_MS);
+    return true;
+  }
+  /**
+   * Counts one thing this person sent. In the store, since a room that rests forgets. What came
+   * before isn't counted again, and nothing is written once their day is used up, or everybody's
+   * (`full`).
+   */
+  protected taken(user: string, id: string, full = false): "new" | "before" | "over" | "full" {
+    const { kept } = this.host;
+    if (kept.get(`seen:${id}`) !== undefined) return "before";
+    if (full) return "full";
+    const day = this.#day(user);
+    if (day.count >= EVENTS_A_DAY) return "over";
+    kept.put(`day:${user}`, { ...day, count: day.count + 1 } satisfies Day);
+    this.plan(day.at + DAY);
+    this.first(id);
+    return "new";
+  }
+  #day(user: string): Day {
+    const now = this.parts.now();
+    const day = this.host.kept.get<Day>(`day:${user}`);
+    return day && now - day.at < DAY ? day : { at: now, count: 0 };
+  }
+  /** True once an hour: the person is to read that their day is used up, or everybody's. */
+  protected tellUsedUp(user: string, whose: "over" | "full"): boolean {
+    const day = this.#day(user);
+    const now = this.parts.now();
+    if (now - (day[whose] ?? -Infinity) < TOLD_MS) return false;
+    this.host.kept.put(`day:${user}`, { ...day, [whose]: now } satisfies Day);
+    this.plan(day.at + DAY);
     return true;
   }
   protected hand(engineId: string, delivery: ChatDelivery): Promise<Delivered> {
@@ -256,16 +329,15 @@ export abstract class InstallationRoom implements InstallationPort {
   async send(engineId: string, send: ChatSend): Promise<ChatSendOutcome> {
     const link = this.find(engineId, send.linkId);
     if (!link) return { outcome: "failed", why: "not-linked" };
-    const lane = `${link.linkId} ${send.threadId}`;
-    const before = this.#lanes.get(lane) ?? Promise.resolve();
-    return this.join(
-      lane,
-      before.then(() => {
-        // It may have ended, or have a new face, since this began to wait its turn.
-        const now = this.find(engineId, send.linkId);
-        return now ? this.post(now, send) : { outcome: "failed", why: "not-linked" };
-      }),
-    );
+    return this.turn(`${link.linkId} ${send.threadId}`, async () => {
+      // It may have ended, or have a new face, since this began to wait its turn.
+      const now = this.find(engineId, send.linkId);
+      return now ? this.post(now, send) : { outcome: "failed", why: "not-linked" };
+    });
+  }
+  /** Begins once everything before it in this lane is done. */
+  protected turn<T>(lane: string, work: () => Promise<T>): Promise<T> {
+    return this.join(lane, (this.#lanes.get(lane) ?? Promise.resolve()).then(work));
   }
   /** Whether it ended, or its place moved to another one, while something of it waited. */
   protected over(link: Link): boolean {
@@ -273,26 +345,26 @@ export abstract class InstallationRoom implements InstallationPort {
   }
   /**
    * Once more only where the service said that it took nothing, only while there is time, and only
-   * while the link is still there.
+   * while the link is still there. Null is for a line about no link, or about one that ended.
    */
-  protected async once(link: Link, call: () => Promise<CallAnswer>): Promise<CallAnswer> {
+  protected async once(link: Link | null, call: () => Promise<CallAnswer>): Promise<CallAnswer> {
     const first = await call();
     if (first.ok !== false || first.why !== "slow-down" || first.retryAfterMs === undefined)
       return first;
     if (first.retryAfterMs > MAX_WAIT_MS) return first;
     await wait(first.retryAfterMs);
-    return this.over(link) ? { ok: false, why: "not-linked" } : call();
+    return link && this.over(link) ? { ok: false, why: "not-linked" } : call();
   }
 
   // --- What goes in time -------------------------------------------------------------------------
 
   /** How long each kind of kept id stays. */
-  protected readonly keeps: Record<string, number> = { "seen:": KEEP_MS };
+  protected readonly keeps: Record<string, number> = { "seen:": KEEP_MS, "day:": DAY };
 
-  protected plan(time: number): void {
+  protected plan(time: number, anew = false): void {
     const { kept } = this.host;
     const planned = kept.get<number>("wake");
-    if (planned !== undefined && planned > this.parts.now() && planned <= time) return;
+    if (!anew && planned !== undefined && planned > this.parts.now() && planned <= time) return;
     kept.put("wake", time);
     kept.wakeAt(time);
   }
@@ -300,19 +372,16 @@ export abstract class InstallationRoom implements InstallationPort {
   async wake(): Promise<void> {
     const { kept } = this.host;
     const now = this.parts.now();
-    kept.delete("wake");
-    let next = Infinity;
-    for (const [prefix, keep] of Object.entries(this.keeps))
-      for (const [name, { at }] of kept.list<{ at: number }>(prefix))
-        if (at + keep <= now) kept.delete(name);
-        else next = Math.min(next, at + keep);
-    // The kept ids go together, a few minutes at a time.
-    next = Math.max(next, now + 5 * MINUTE);
-    for (const [name, { until }] of kept.list<Hold>("hold:"))
-      if (until <= now) kept.delete(name);
-      else next = Math.min(next, until);
-    if (next < Infinity) this.plan(Math.max(next, now + 1_000));
-    await this.leave();
+    let next = sweep(kept, this.keeps, now);
+    let engineId: string | undefined;
+    for (const [name, hold] of kept.list<Hold>("hold:"))
+      if (hold.until <= now) {
+        kept.delete(name);
+        engineId = hold.engineId;
+      } else next = Math.min(next, hold.until);
+    if (next < Infinity) this.plan(Math.max(next, now + 1_000), true);
+    else kept.delete("wake");
+    await this.leave(engineId);
   }
 }
 
@@ -325,6 +394,6 @@ export const outcome = (answer: CallAnswer): ChatSendOutcome =>
 
 /** What stands on a button of ours, or null for anything else. */
 export const pressOf = (value: unknown): ChatPress | null =>
-  value === "post" || value === "dont" || value === "new-chat" ? value : null;
+  value === "post" || value === "dont" || value === "new-chat" || value === "see" ? value : null;
 export const cardId = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
