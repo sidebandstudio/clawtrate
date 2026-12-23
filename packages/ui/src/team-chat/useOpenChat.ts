@@ -27,10 +27,13 @@ export function useSameSet(set: ReadonlySet<string> | null): ReadonlySet<string>
   return held.current;
 }
 
-/** The transcript as it was before the words the lead is writing, while only those are new. */
-function useWithoutWriting(transcript: Transcript): Transcript {
+/**
+ * The transcript as it was before the words the lead is writing, while only those are new. In any
+ * other chat (`open` false) it is as given, and nothing is compared.
+ */
+function useWithoutWriting(transcript: Transcript, open: boolean): Transcript {
   const held = useRef(transcript);
-  if (!onlyWriting(held.current, transcript)) held.current = transcript;
+  if (!open || !onlyWriting(held.current, transcript)) held.current = transcript;
   return held.current;
 }
 
@@ -43,7 +46,7 @@ export function useOpenChat(
   const team = task.teamChat?.route === "open" ? task.teamChat : null;
   const since = transcript.items.find((item) => item.timestamp !== null)?.timestamp ?? null;
   const read = useTeamRead(task.key, team !== null, since);
-  const said = useWithoutWriting(transcript);
+  const said = useWithoutWriting(transcript, team !== null);
   const chat = useMemo(
     () => (team === null ? null : openChat(said, task.botId, read)),
     [team, said, task.botId, read],
