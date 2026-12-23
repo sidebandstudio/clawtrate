@@ -2,6 +2,7 @@
 - region "Computers":
   - button "Back to settings"
   - heading "Computers" [level=3]
+  - button "Your iPhone"
   - button "homelabYour bots Over SSH · Connected"
   - text: This Mac Bots here work while this Mac is on.
   - button "Switch"

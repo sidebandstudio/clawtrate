@@ -3,6 +3,7 @@
 // budget; usage by bot and by source, for a period. On the engine it is "Your
 // plan": a card a plan, with how much of it is used and when that resets.
 
+import { USAGE_NAME } from "../settings-meta.ts";
 import {
   budgetPercent,
   currentCount,
@@ -44,7 +45,6 @@ import {
   PARTIAL_COUNT,
   plansOf,
   planState,
-  PLAN_SECTION,
   ROUTINES_SHARE,
   refreshFailed,
   sourceBars,
@@ -909,5 +909,5 @@ export function useUsageSection({
       )}
     </div>
   );
-  return { title: connection.engine ? PLAN_SECTION : "Usage", back: toNav, body, foot: null };
+  return { title: USAGE_NAME, back: toNav, body, foot: null };
 }

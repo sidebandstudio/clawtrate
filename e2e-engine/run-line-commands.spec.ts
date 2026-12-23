@@ -67,7 +67,9 @@ test("#3888: with Show commands off a reply that ran a failed action has no run 
   // The two switches are a section of their own, Advanced, listed right after Updates, both off.
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  const list = page.getByRole("navigation", { name: "Settings" }).locator(".b-nav-item");
+  const list = page
+    .getByRole("navigation", { name: "Settings" })
+    .locator(".b-nav-item > span:first-of-type");
   const names = await list.allInnerTexts();
   expect(names.map((name) => name.trim()).slice(-2)).toEqual(["Updates", "Advanced"]);
   await settings.getByRole("button", { name: "General", exact: true }).click();

@@ -50,7 +50,7 @@ import {
   appComputer,
   installedComputer,
   macPermissions,
-  permissionPane,
+  openPermission,
 } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -1541,14 +1541,15 @@ async function startInterface(): Promise<void> {
     { notifications: systemPreferences },
   );
   ipcMain.handle("clawtrate:low-power:get", (event) => fromAppPage(event) && lowPower);
-  // The two Mac permissions, for Settings (#4657). Reading them never asks macOS for one, and only
-  // the person gives one, in System Settings. Nothing to tell where no bot can use this Mac.
+  // The two Mac permissions, for Settings (#4657). Reading them never asks macOS for one; a press
+  // on one not given does, and opens its page. Only the person gives it there. Nothing to tell
+  // where no bot can use this Mac.
   ipcMain.handle("clawtrate:mac-permissions:get", (event) =>
     macMode && fromAppPage(event) ? macPermissions(helpers(), accessible) : {},
   );
   ipcMain.on("clawtrate:mac-permissions:open", (event, raw: unknown) => {
     if (macMode && fromAppPage(event) && (raw === "recording" || raw === "accessibility"))
-      void shell.openExternal(permissionPane(raw));
+      void openPermission(helpers(), raw, accessible, (url) => shell.openExternal(url));
   });
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);

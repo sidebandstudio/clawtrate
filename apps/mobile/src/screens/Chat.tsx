@@ -2225,7 +2225,9 @@ export function Chat({
   };
 
   const listed = state.tasksByBot[bot.id] ?? [];
-  const taskCount = onTasks && !obscured ? otherTaskCount(bot.id, listed, task.key) : null;
+  // Covered, the chat keeps its rows: the system bar draws More while the next page slides over or
+  // away, and emptied it shows a bare outline (#3220). The offer still turns over with `obscured`.
+  const taskCount = onTasks && !showingInfo ? otherTaskCount(bot.id, listed, task.key) : null;
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
   // either way, and the page keeps clear of it.
   const rail = useVerticalBar();
@@ -2260,7 +2262,7 @@ export function Chat({
     });
   const menu = {
     offer: offer.number,
-    rows: chatMenuRows(taskCount, canShowInfo && !obscured, redact),
+    rows: chatMenuRows(taskCount, !showingInfo && !elsewhere(opened, menuGateway), redact),
   };
   const chooseMore = (choice: ChatMenuChoice) => {
     const now = runtime.client.store.get();

@@ -2,7 +2,7 @@
 // subscription is used up and until when, from the record. Two presses, each one write: Move to
 // another of the agent's that isn't used up, then, once moved, the not-run card's own Try again.
 // Past the reset the not-run card shows as it is, with its Try again. Nothing moves or runs by
-// itself. While it says the subscription is used up, View in Subscriptions opens that
+// itself. While it says the subscription is used up, View in Providers opens that
 // subscription's own page, the one the turn's record names: a way there, never a write.
 
 import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";

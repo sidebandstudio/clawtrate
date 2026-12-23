@@ -1,19 +1,25 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "Usage"
-    - button "Gateway"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - button "Advanced"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+      - button "Notifications"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Accounts"
+      - button "Usage"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Gateway"
+      - button "Updates"
+      - button "Advanced"
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -25,14 +31,5 @@
   - button "About stopping a long reply"
   - text: For replies started on this device.
   - spinbutton "Stop a reply that runs longer than minutes": "50"
-  - heading "Notifications" [level=4]
-  - text: Notifications on this Mac
-  - button "About Notifications on this Mac"
-  - text: System alerts for every bot and task.
-  - switch "Notifications on this Mac" [checked]
-  - text: Quiet hours
-  - button "About Quiet hours"
-  - text: No notifications on this device between two times.
-  - switch "Quiet hours"
   - status
 - status

@@ -862,7 +862,7 @@ describe("the look at the agents' programs", () => {
     const calls = claude.state.calls.length;
     const refused = {
       refused:
-        "Your Claude plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it under Subscriptions.",
+        "Your Claude plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.",
     };
     expect(refused.refused).toBe(homeChangedLine("Your Claude plan\u00a0·\u00a0Work"));
     expect(await call("agents.look", { subscription: work.id })).toEqual(refused);
@@ -1338,7 +1338,7 @@ describe("a sign-in", () => {
     renameSync(moved.home, join(tempDir("before-"), "home"));
     mkdirSync(moved.home);
     expect(await work.signInUntilEnded(moved.id, signal)).toEqual({
-      line: "Your Claude plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it under Subscriptions.",
+      line: "Your Claude plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.",
     });
     // Removed since the bot was told of it: the engine's own sentence, not "can't open a sign-in".
     const { receipt } = record.commit({

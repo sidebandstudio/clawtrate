@@ -375,7 +375,7 @@ test("F-033: while the gateway is still indexing, a search that finds no message
 test("F-033: Enter opens a bot, a task, a routine and a setting where it lives, and closes the palette", async ({
   page,
 }) => {
-  await search(page, "marlow");
+  await search(page, "marlow", `${BASE}&notify=on`);
   await expect(options(page, "bots").first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(palette(page)).toHaveCount(0);
@@ -400,7 +400,7 @@ test("F-033: Enter opens a bot, a task, a routine and a setting where it lives, 
   await page.keyboard.type("quiet hours");
   await page.keyboard.press("Enter");
   const settings = settingsPage(page);
-  await expect(settings.locator("#b-section-title")).toHaveText("General");
+  await expect(settings.locator("#b-section-title")).toHaveText("Notifications");
 });
 
 test("F-033: a message opens in its conversation, scrolled into view and ringed, and the announcer says where", async ({
