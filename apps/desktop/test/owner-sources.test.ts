@@ -85,6 +85,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
+  "apps/desktop/src/main/own-mark-commands.ts:KINDS":
+    "static, the five commands about this device's own mark",
   "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
     "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":

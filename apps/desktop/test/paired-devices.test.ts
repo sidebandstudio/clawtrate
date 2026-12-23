@@ -114,7 +114,7 @@ describe("Paired devices on the host", () => {
     // This app is a paired device: it is told of no mark, and the engine takes none from it.
     expect(new Set(Object.values(await marks()))).toEqual(new Set([undefined]));
     const read = await listed(host);
-    expect(await host.mark(read.stamp, own.id, true, page)).toEqual({
+    expect(await host.mark(read.stamp, own.id, true, undefined, page)).toEqual({
       kind: "failed",
       reason: "not-allowed",
     });
@@ -122,8 +122,24 @@ describe("Paired devices on the host", () => {
     use({ client: box.owner, self: null });
     const writes = counted(box.owner);
     expect((await marks())[phoneA.id]).toBe("alone");
+    // The code that device shows, which only it is given.
+    const phone = await deviceClient(box, phoneA);
+    const { code } = (await phone.call("device.owner.ask", {})) as { code: string };
+    // Another's code, or none, marks nothing.
+    const wrong = code === "AAAAAAAA" ? "BBBBBBBB" : "AAAAAAAA";
+    for (const [given, reason] of [
+      [wrong, "code"],
+      [undefined, "other"],
+    ] as const)
+      expect(await host.mark((await listed(host)).stamp, phoneA.id, true, given, page)).toEqual({
+        kind: "failed",
+        reason,
+      });
+    expect((await marks())[phoneA.id]).toBe("alone");
+    writes.length = 0;
     for (const mine of [true, false]) {
-      expect(await host.mark((await listed(host)).stamp, phoneA.id, mine, page)).toEqual({
+      const given = mine ? code : undefined;
+      expect(await host.mark((await listed(host)).stamp, phoneA.id, mine, given, page)).toEqual({
         kind: "done",
       });
       expect((await marks())[phoneA.id]).toBe(mine ? true : "alone");
@@ -131,11 +147,11 @@ describe("Paired devices on the host", () => {
     expect(writes).toEqual(
       [true, false].map((ownerDevice) => ({
         kind: "device.owner.set",
-        payload: { deviceId: phoneA.id, ownerDevice },
+        payload: { deviceId: phoneA.id, ownerDevice, ...(ownerDevice && { code }) },
       })),
     );
     // On a list read since, nothing is sent.
-    expect(await host.mark(read.stamp, phoneA.id, true, page)).toEqual({ kind: "stale" });
+    expect(await host.mark(read.stamp, phoneA.id, true, code, page)).toEqual({ kind: "stale" });
     expect(writes).toHaveLength(2);
   });
 
@@ -502,6 +518,10 @@ describe("Paired devices from a window: the bridge takes only a whole press", ()
     expect(parseBridgeCommand({ type: "pairedDevices", stamp })).toEqual({ type: "pairedDevices" });
     const mark = { type: "pairedDeviceMark", stamp, deviceId: "d", mine: true };
     expect(parseBridgeCommand({ ...mark, extra: 1 })).toEqual(mark);
+    expect(parseBridgeCommand({ ...mark, code: "ABCD2345" })).toEqual({
+      ...mark,
+      code: "ABCD2345",
+    });
   });
 
   it("refuses one without its list's engine or connection, an empty id, or a name the engine refuses", () => {
@@ -515,6 +535,9 @@ describe("Paired devices from a window: the bridge takes only a whole press", ()
       { type: "pairedDeviceRemove", stamp, deviceId: 7 },
       { type: "pairedDeviceMark", stamp, deviceId: "d" },
       { type: "pairedDeviceMark", stamp, deviceId: "d", mine: "yes" },
+      { type: "pairedDeviceMark", stamp, deviceId: "d", mine: false, code: "ABCD2345" },
+      { type: "pairedDeviceMark", stamp, deviceId: "d", mine: true, code: "ABCD 2345" },
+      { type: "pairedDeviceMark", stamp, deviceId: "d", mine: true, code: 7 },
       { type: "pairedDeviceRename", stamp, deviceId: "d", name: "two\nlines" },
       { type: "pairedDeviceRename", stamp, deviceId: "d", name: "   " },
       { type: "pairedDeviceRename", stamp, deviceId: "d", name: "x".repeat(61) },

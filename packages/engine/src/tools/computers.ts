@@ -26,13 +26,13 @@ export const COMPUTERS_WORDS = {
     `${on(mac)} closed before it answered, so it isn't known whether that happened. ` +
     "Call list_computers before you try again.",
   /**
-   * As for an email's card: `computer` is the engine's computer. Only with an app open there is it
-   * named, since only that app marks a device: an engine alone on a computer has none to go to.
+   * As for an email's card: `computer` is the engine's computer. With the owner's app open there,
+   * that app marks a device; else the device asks for a code itself.
    */
   notTheOwner: (computer: string | undefined, appHere: boolean) =>
     appHere
       ? `Only the owner can ask for this. If that's you, use Clawtrate on ${computer?.trim() || "this bot's computer"}, or mark this device as yours there.`
-      : "Only the owner can ask for this, from a device marked as theirs.",
+      : `Only the owner can ask for this, from a device marked as theirs. If that's you, open Clawtrate on your own computer, go to Settings › Computers, choose ${computer?.trim() || "this bot's computer"} and press Mark as yours.`,
   stopped: "This run was stopped. Nothing was asked.",
   ended: "This run ended before the app answered, so it isn't known whether that happened.",
   notAllowed: (mac: string | undefined) => `${on(mac)} doesn't let a bot do that.`,

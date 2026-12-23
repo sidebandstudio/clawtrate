@@ -46,6 +46,7 @@ export async function answerPairedDeviceCommand<C extends PairedDeviceCommand>(
           command.stamp,
           command.deviceId,
           command.mine,
+          command.code,
           caller,
         )) as Answer;
       default:

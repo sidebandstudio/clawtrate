@@ -16,6 +16,7 @@ import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { errorLine, linkOf, saysNothingSent, t3Args } from "../src/t3code/answers.ts";
 import { findT3, type T3Found } from "../src/t3code/find.ts";
 import { runT3, T3_OUTPUT_BYTES, t3Env } from "../src/t3code/run.ts";
+import { COMPUTERS_WORDS } from "../src/tools/computers.ts";
 import { T3_WORDS, type T3CodeReach } from "../src/tools/t3code.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
@@ -456,7 +457,7 @@ describe("#49: a bot's tools for T3 Code", () => {
     const { device } = await e.pairDevice();
     await e.say(ALL, device);
     expect(replies(await e.ended(1))).toEqual(
-      Array(4).fill("Only the owner can ask for this, from a device marked as theirs."),
+      Array(4).fill(COMPUTERS_WORDS.notTheOwner("Studio", false)),
     );
     expect(() => e.t3.runs()).toThrow();
   });

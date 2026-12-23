@@ -1572,6 +1572,7 @@ const connection = object<ConnectionState>()({
   retryAt: NUMBER,
   connectedAt: NUMBER,
   hello: NUMBER,
+  marksTold: NUMBER,
   clientId: ID,
   restart: ENUM,
   target: NUMBER,
@@ -2583,6 +2584,12 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   botHomeId: ID,
   // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
   botHomes: json(8_388_608),
+  deviceMarked: object<NonNullable<ClawtrateState["deviceMarked"]>>()({
+    id: ID,
+    name: NAME,
+    computer: NAME,
+    app: FLAG,
+  }),
   discovery,
   bots: list(MAX_BOTS, bot),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),
