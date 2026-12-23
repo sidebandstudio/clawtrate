@@ -137,6 +137,33 @@ export function tellsOfWait<Given extends unknown[]>(open: (...given: Given) => 
   };
 }
 
+/**
+ * `open`, whose sockets, once an app on one waits for a yes, close only after `first`: what `first`
+ * does there crosses the app's own close. `stuck`: that close isn't answered, so the socket stays
+ * closing, and still reads, until it is let go of again.
+ */
+export function closesAfter<Given extends unknown[]>(
+  open: (...given: Given) => EngineSocket,
+  first: () => Promise<void>,
+  stuck = false,
+) {
+  return (...given: Given) => {
+    const socket = open(...given);
+    const close = socket.close.bind(socket);
+    let waits = false;
+    (socket as unknown as WebSocket).on("message", (data) => {
+      waits ||= (JSON.parse(String(data)) as { t?: string }).t === "join.waiting";
+    });
+    socket.close = () => {
+      if (!waits) return close();
+      waits = false;
+      if (stuck) Object.defineProperty(socket, "readyState", { get: () => WebSocket.CLOSING });
+      void first().finally(() => stuck || close());
+    };
+    return socket;
+  };
+}
+
 /** A device connected to `owner`'s engine at `port` that runs on another computer: it may say yes. */
 export async function answering(owner: EngineClient, port: number) {
   const { code } = (await owner.call("device.code.create", { host: null })) as { code: string };
@@ -169,6 +196,7 @@ export async function engineBox(
     | "update"
     | "waitForYes"
     | "control"
+    | "administratorCommand"
     | "markTerminal"
     | "markAdministrator"
     | "markProgram"

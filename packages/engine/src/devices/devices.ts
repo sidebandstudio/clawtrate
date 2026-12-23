@@ -91,6 +91,7 @@ export type JoinEnd = "declined" | "expired";
 interface Join extends JoinRequest {
   cancel: () => void;
   ended: (end: JoinEnd) => void;
+  there: () => boolean;
   /** Opens the session and lets the device in. */
   letIn: () => void;
 }
@@ -101,6 +102,8 @@ export interface Asker {
   here?: boolean;
   /** It can show a wait for a yes. */
   waits?: true;
+  /** Whether it is still there to be let in: one that is leaving gets no session. */
+  there?(): boolean;
   ended(end: JoinEnd): void;
   letIn(session: Redeemed): void;
 }
@@ -525,6 +528,7 @@ export function createDevices(options: DevicesOptions): Devices {
         askedAt,
         expiresAt: askedAt + JOIN_WAIT_MS,
         ended: asker.ended,
+        there: () => asker.there?.() ?? true,
         letIn: () => asker.letIn(open(code, name, asker.here)),
         cancel: clock.after(JOIN_WAIT_MS, () => endJoin(join, "expired")),
       };
@@ -548,6 +552,7 @@ export function createDevices(options: DevicesOptions): Devices {
         return undefined;
       }
       unwait(join);
+      if (!join.there()) return NO_SUCH_REQUEST;
       join.letIn();
       return undefined;
     },

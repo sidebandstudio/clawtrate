@@ -5,8 +5,8 @@ import {
   activeRun,
   createStore,
   initialState,
+  isAdministratorCommand,
   MAX_HISTORY_ITEMS,
-  MAX_JOIN_COMMAND_CHARS,
   randomId,
   unansweredSend,
   type ClawtrateState,
@@ -879,7 +879,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         joinWaiting = true;
         stopWatching();
         const { expiresAt, command } = frame;
-        const kept = command !== undefined && command.length <= MAX_JOIN_COMMAND_CHARS;
+        const kept = command !== undefined && isAdministratorCommand(command);
         return connection({ join: { expiresAt, ...(kept && { command }) } });
       }
       case "join.ended":

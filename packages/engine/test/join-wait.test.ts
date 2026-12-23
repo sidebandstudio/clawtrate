@@ -1,6 +1,7 @@
 // A device that joins with a code from the control socket waits for a yes from a device already
 // connected, once the engine's start says so.
 import { readdirSync, readFileSync } from "node:fs";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
@@ -390,6 +391,26 @@ describe("#4124: who answers", () => {
       refused: "That device isn't waiting any more.",
     });
     expect(await names(first.peer)).toEqual(["MacBook"]);
+  });
+
+  it("#4124: a yes to a device that is leaving opens nothing", async () => {
+    const { port, doorCode } = await engine("always");
+    const first = await device(port, (await doorCode()).code, false);
+    const { peer } = await pair(port, (await doorCode()).code, { name: "Studio" });
+    const requestId = (await joining(first.peer, 1))!.requests[0]!.id;
+    // It said it closes, and hasn't yet: once the engine answered that, its own close waits on it.
+    await read(peer);
+    const raw = (peer.socket as unknown as { _socket: Socket })._socket;
+    raw.allowHalfOpen = true;
+    raw.end = () => raw;
+    const heard = new Promise((done) => raw.once("data", done));
+    peer.socket.close();
+    await heard;
+    expect(await answer(first.peer, requestId, true)).toEqual({
+      refused: "That device isn't waiting any more.",
+    });
+    expect(await names(first.peer)).toEqual(["MacBook"]);
+    raw.destroy();
   });
 
   it("#4124: a yes is for one request, and the first of a yes and a no stands", async () => {

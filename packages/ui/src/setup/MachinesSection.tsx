@@ -43,11 +43,13 @@ import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringParts.tsx";
 import { hereOf } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { JoinCancel, JoinWaiting } from "../JoinWait.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
   AgainFailed,
   againLabel,
   againOf,
+  type Again,
   EndedCard,
   OtherPhone,
   otherState,
@@ -57,7 +59,7 @@ import {
   useBusyLine,
   useCheckLine,
   useCodeAddUnderWay,
-  useCodeLeft,
+  useCodeAgain,
   useHeldPress,
   useOpenOtherComputer,
   useSetupElsewhere,
@@ -406,7 +408,7 @@ function AwayCard({
   machine: Machine;
   connection: ConnectionState;
   check: MachineCheck | null;
-  again: ReturnType<typeof againOf>;
+  again: Again;
   /** This computer's bots, as its row names them; null while none are known, and for any other. */
   bots?: string | null;
   /** Why its session ended, said once it has; null when a removal made here ended it. */
@@ -419,7 +421,7 @@ function AwayCard({
 }) {
   const bridge = useBridge();
   const switchTo = useSwitch();
-  const cancelAgain = useCancelAgain();
+  const cancelAgain = useCancelAgain(machine.kind === "code");
   const ended = machine.state === "ended";
   const failed = ended && onConnectAgain ? again.failed : null;
   const own = useCheckLine(connection, check);
@@ -509,9 +511,15 @@ function AwayCard({
           <CommandLine command={failed.code} label="Copy command" />
         </div>
       )}
+      {again.join && <JoinWaiting join={again.join} computer={machine.name} />}
       {under && (
         <div className="settings-card-row other-actions">
-          {again.cancels && button(W.cancel, () => cancelAgain(machine.homeId))}
+          {again.cancels &&
+            (machine.kind === "code" ? (
+              <JoinCancel onCancel={() => cancelAgain(machine.homeId)} size="sm" />
+            ) : (
+              button(W.cancel, () => cancelAgain(machine.homeId))
+            ))}
           {main}
         </div>
       )}
@@ -842,17 +850,9 @@ export function MachinePage({
     machine.kind === "ssh"
       ? keptMachines(connection).find((each) => !each.id || each.id === machine.homeId)
       : undefined;
-  const pasted = useCodeAddUnderWay()?.again?.homeId;
-  const codeFailed = useCodeLeft(machine.kind === "code" ? machine.homeId : undefined);
+  const codeAgain = useCodeAgain(machine.kind === "code" ? machine.homeId : undefined);
   const tailscale = machine.how === "tailscale";
-  const again =
-    machine.kind === "ssh"
-      ? againOf(connection, entry, here, tailscale)
-      : {
-          connecting: pasted !== undefined && pasted === machine.homeId,
-          cancels: false,
-          failed: codeFailed,
-        };
+  const again = machine.kind === "ssh" ? againOf(connection, entry, here, tailscale) : codeAgain;
   // Its entry's last write is left, now or since an earlier launch: only Remove is offered.
   const onlyRemove =
     machine.kind !== "here" &&

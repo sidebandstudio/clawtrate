@@ -1739,6 +1739,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(frame.here !== undefined && { here: frame.here }),
         ...(frame.waits && { waits: true }),
         ended: (end) => cut(connection, { t: "join.ended", end }),
+        there: () => connection.socket.readyState === WebSocket.OPEN,
         letIn,
       });
       if ("refused" in redeemed) return refuse(connection, redeemed.refused);

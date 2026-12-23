@@ -2396,7 +2396,9 @@ export function createFixtureBridge(
     },
     openLink(raw) {
       const id = ++linksOpened;
-      const delivery = servicesBack(id, raw, state) ?? deliverChatLink(id, raw);
+      const delivery = raw.startsWith("clawtrate://pair?")
+        ? { id, status: "pair" as const, link: raw }
+        : (servicesBack(id, raw, state) ?? deliverChatLink(id, raw));
       for (const listener of linkListeners) listener(delivery);
     },
     badge: null,

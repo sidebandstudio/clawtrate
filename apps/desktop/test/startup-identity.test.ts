@@ -557,6 +557,7 @@ describe("this Mac's background engine as the app starts", () => {
       store: { ...(store as object) },
       left: () => {},
       attach: () => {},
+      quit: async () => {},
     }));
     vi.doMock("../src/host/this-mac.ts", () => ({ openThisMac }));
     vi.doMock("../src/engine/mode.ts", async (importOriginal) => ({
@@ -1042,6 +1043,30 @@ it("#4249: a Google sign-in is looked at again on a new page, a closed window, a
   ).toBe(1);
   expect(looks(() => commit(window, PAGE))).toBe(1);
   expect(looks(() => close(window))).toBe(1);
+});
+
+it("#4124: a page that reloads, crashes or goes leaves the change to the computers it pressed for", async () => {
+  const machines = await import("../src/host/machines.ts");
+  const { withMachines } = machines;
+  let leave = vi.fn();
+  vi.spyOn(machines, "withMachines").mockImplementation(async (options) => {
+    const made = await withMachines(options);
+    leave = vi.spyOn(made.setup, "leave");
+    return made;
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const window = await startWith("darwin", []);
+  leave.mockClear();
+  commit(window, PAGE);
+  expect(leave).toHaveBeenCalledTimes(1);
+  moveWithin(window, `${PAGE}#here`);
+  expect(leave).toHaveBeenCalledTimes(1);
+  window.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  expect(leave).toHaveBeenCalledTimes(2);
+  window.webContents.emit("destroyed");
+  expect(leave).toHaveBeenCalledTimes(3);
 });
 
 it("#4249: a Google command from an old window snapshot is answered with a kind", async () => {

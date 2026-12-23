@@ -4,6 +4,7 @@
 // engine's own key, which the device pins and checks on every connection there. Any link may name
 // that key as `&key=<pin>`, for a device that checks it whatever carries its connection. It is told
 // from a gateway's setup code by its form alone.
+import type { JoinWait } from "@clawtrate/core";
 
 /** The start every engine link has, and no gateway setup code has. */
 const PREFIX = /^clawtrate:\/\/pair\?/i;
@@ -75,6 +76,19 @@ export type EngineLink = {
   pin?: string;
   key?: string;
 };
+
+/**
+ * How a device that uses `link` reaches its engine (`JoinWait.way`). The engine gives out no address
+ * by itself but its name on Tailscale (under `ts.net`), so any other is its owner's.
+ */
+export const wayOf = ({ host, loopback, pin }: EngineLink): JoinWait["way"] =>
+  loopback
+    ? "here"
+    : pin !== undefined
+      ? "lan"
+      : /\.ts\.net$/i.test(computerOf(host))
+        ? undefined
+        : "own-address";
 
 /** The link for a host and code, a pin and a key when there are, as the engine's `pairLink` writes it. */
 export const engineLink = (host: string, code: string, pin?: string, key?: string): string =>
