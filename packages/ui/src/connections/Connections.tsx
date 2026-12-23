@@ -15,11 +15,13 @@ import type {
 } from "@clawtrate/core";
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { BACKGROUND_WORDS } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { BackIcon, HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { chatBotId } from "../selection.ts";
+import { SettingsPage } from "../settings/parts.tsx";
 import {
   AccountPage,
   AccountsDialog,
@@ -127,11 +129,14 @@ export function useConnectionsSection({
   back,
   announce,
   shown,
+  notYet,
 }: {
   bots: readonly Bot[];
   back: ReactNode;
   announce: (text: string) => void;
   shown: boolean;
+  /** This Mac's background bots can't use accounts yet: that line is all it has. */
+  notYet: boolean;
 }): SectionView {
   const bridge = useBridge();
   const land = useLanding();
@@ -651,6 +656,20 @@ export function useConnectionsSection({
       onClose={() => setOver(null)}
     />
   );
+
+  if (notYet)
+    return {
+      title: ACCESS_WORDS.section,
+      back,
+      body: (
+        <SettingsPage>
+          <p className="cx-line" data-testid="access-not-yet">
+            {BACKGROUND_WORDS.googleNotYet}
+          </p>
+        </SettingsPage>
+      ),
+      foot: null,
+    };
 
   const crumb = (
     <button

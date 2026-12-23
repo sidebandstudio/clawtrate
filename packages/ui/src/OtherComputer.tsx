@@ -44,7 +44,7 @@ import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { KEY_WORDS } from "./EngineKey.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
-import { usePressOnAsk } from "./PhoneCodeSheet.tsx";
+import { PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
@@ -1764,18 +1764,30 @@ export function EndedCard({
 /** A phone's code for the other computer, and where its sharing is turned off. */
 export function OtherPhone({
   other,
+  sharingOff = <p className="settings-note">{OTHER_WORDS.doneThere(other.name)}</p>,
   ask,
   onAsked,
 }: {
-  other: OtherComputer;
+  other: Pick<OtherComputer, "name">;
+  /** What says how its sharing is turned off. */
+  sharingOff?: ReactNode;
   /** Settings › Your iPhone's press (`usePressOnAsk`). */
   ask: number;
   onAsked: () => void;
 }) {
   const bridge = useBridge();
-  const [code, setCode] = useState<{ link: string } | "asking" | "failed" | KeyMissing | null>(
-    null,
-  );
+  const [code, setCode] = useState<
+    { link: string; expiresAtMs: number } | "asking" | "failed" | "expired" | KeyMissing | null
+  >(null);
+  const made = typeof code === "object" && code !== null && "link" in code ? code : null;
+  const noKey = typeof code === "object" && code !== null && "why" in code ? code : null;
+  // A code past its time is no use: Make a code takes its place.
+  useEffect(() => {
+    if (made === null) return;
+    const left = Math.max(0, made.expiresAtMs - Date.now());
+    const timer = setTimeout(() => setCode("expired"), left);
+    return () => clearTimeout(timer);
+  }, [made]);
   // One ask at a time, from the button or Your iPhone, until it settles: state alone lags a render.
   const asking = useRef(false);
   const make = () => {
@@ -1787,19 +1799,10 @@ export function OtherPhone({
       setCode(next);
     };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
-      (answer) =>
-        settled(
-          answer.kind === "made"
-            ? { link: answer.link }
-            : answer.kind === "no-key"
-              ? answer
-              : "failed",
-        ),
+      (answer) => settled(answer.kind === "made" || answer.kind === "no-key" ? answer : "failed"),
       () => settled("failed"),
     );
   };
-  const made = typeof code === "object" && code !== null && "link" in code ? code : null;
-  const noKey = typeof code === "object" && code !== null && "why" in code ? code : null;
   usePressOnAsk(ask, made === null && code !== "asking", make, onAsked);
   return (
     <>
@@ -1807,7 +1810,11 @@ export function OtherPhone({
         <div className="settings-card-row">
           <span className="settings-card-text">
             <span className="settings-card-title">{OTHER_WORDS.phone}</span>
-            <small>{OTHER_WORDS.phoneLine(other.name)}</small>
+            {code === "expired" ? (
+              <small role="status">{PHONE_SHEET_WORDS.expired}</small>
+            ) : (
+              <small>{OTHER_WORDS.phoneLine(other.name)}</small>
+            )}
           </span>
           {made === null && (
             <button
@@ -1832,7 +1839,7 @@ export function OtherPhone({
           </p>
         )}
       </div>
-      <p className="settings-note">{OTHER_WORDS.doneThere(other.name)}</p>
+      {sharingOff}
     </>
   );
 }

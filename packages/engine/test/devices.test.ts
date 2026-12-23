@@ -30,7 +30,7 @@ import {
 import { computerView } from "../src/tools/computer-view.ts";
 import { virtualScreen } from "../src/tools/virtual-screen.ts";
 import { ConnectionItem } from "../src/connections/log.ts";
-import { createDevices } from "../src/devices/devices.ts";
+import { createDevices, MAX_LIVE_CODES } from "../src/devices/devices.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -1099,6 +1099,92 @@ describe("a session's end", () => {
     await hello(port, token);
     clock.advance(DEVICE_SESSION_TTL_MS + 1);
     expect(await untilPong(watcher)).toEqual([{ on: true, devices: 0 }]);
+  });
+});
+
+/** An engine served with a tunnel whose host is `host()`, looked up as each code is made. */
+async function withTunnel(host: () => string | undefined | Promise<string | undefined>) {
+  const record = testRecord();
+  const shell = { on: false, available: true, looking: false, working: false, command: "" };
+  const server = await serve(record, {
+    clock: manualClock(),
+    tunnel: {
+      shell: () => shell,
+      subscribe: () => () => {},
+      followed() {},
+      host: () => "engine.tailnet.example",
+      freshHost: async () => host(),
+    },
+  });
+  return { port: server.port, me: await owner(server.port) };
+}
+
+describe("a phone's code asked for on the engine's own computer", () => {
+  const NONE = "No phone can reach this computer yet.";
+
+  it("#4124: names the tunnel's host once it serves the engine, and is refused before", async () => {
+    let host: string | undefined;
+    const { port, me } = await withTunnel(() => host);
+    const app = await paired(port, (await makeCode(me)).code, { name: "Studio Mac" });
+    const { peer, frame } = await hello(port, app.token);
+    expect(frame).toMatchObject({ t: "welcome", phoneCodes: true });
+    const phone = { phone: true };
+    expect(await ask(peer, "call", "device.code.create", phone)).toEqual({ refused: NONE });
+    host = "engine.tailnet.example";
+    expect(await ask(peer, "call", "device.code.create", phone)).toMatchObject({ value: { host } });
+    // Asked for without it, a code is for the host the device came in by, as ever.
+    expect(await makeCode(peer)).toMatchObject({ host: `127.0.0.1:${port}` });
+    // It goes with nothing else, and makes no work code.
+    for (const [kind, payload] of [
+      ["device.code.create", { phone: true, host }],
+      ["device.code.create", { phone: "yes" }],
+      ["machine.code.create", phone],
+    ] as const)
+      expect(await ask(peer, "call", kind, payload)).toEqual({
+        refused: "Only a host may be given.",
+      });
+  });
+
+  it("#4124: a device in by another host is told of no such codes, and gets one for its own host alone", async () => {
+    const host = "engine.tailnet.example";
+    const { port, me } = await withTunnel(() => "other.tailnet.example");
+    const far = await paired(port, (await makeCode(me, { host })).code, { host });
+    const { peer, frame } = await hello(port, far.token, host);
+    expect(frame).toMatchObject({ t: "welcome" });
+    expect(frame).not.toHaveProperty("phoneCodes");
+    expect(await ask(peer, "call", "device.code.create", { phone: true })).toMatchObject({
+      value: { host },
+    });
+  });
+
+  it("#4124: the owner and a device that may not manage are told of no such codes", async () => {
+    const record = testRecord();
+    const reader = narrowSession(record, ["read"]);
+    const { port } = await setUp(record);
+    expect((await hello(port, reader)).frame).not.toHaveProperty("phoneCodes");
+    expect((await hello(port, SECRET)).frame).not.toHaveProperty("phoneCodes");
+  });
+
+  it("#4124: a device removed while the host was looked up gets no code, and none is made", async () => {
+    let looked!: () => void;
+    let found!: (host: string) => void;
+    const looking = new Promise<void>((resolve) => (looked = resolve));
+    const answer = new Promise<string>((resolve) => (found = resolve));
+    const { port, me } = await withTunnel(() => (looked(), answer));
+    const app = await paired(port, (await makeCode(me, { host: null })).code);
+    const { peer } = await hello(port, app.token);
+    peer.send({ t: "call", id: "late", kind: "device.code.create", payload: { phone: true } });
+    await looking;
+    await ask(me, "call", "device.revoke", { deviceId: app.id });
+    // As many codes as may be alive: one more would push out the oldest.
+    const oldest = await makeCode(me, { host: null });
+    for (let more = 1; more < MAX_LIVE_CODES; more++) await makeCode(me, { host: null });
+    found("engine.tailnet.example");
+    await peer.closed;
+    // The late ask is over by the time the engine answers another.
+    await ask(me, "read", "devices.list");
+    expect(peer.texts.join("\n")).not.toContain('"code"');
+    await paired(port, oldest.code);
   });
 });
 

@@ -95,6 +95,8 @@ export function welcomed(
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
     macAccessOnly: frame.macAccessOnly === true && frame.scopes.includes("manage"),
     virtualScreen: frame.virtualScreen === true && frame.scopes.includes("manage"),
+    googleAccounts: frame.connections === true,
+    phoneCodes: frame.phoneCodes === true,
     calls: frame.calls === true,
     briefs: frame.briefs === true,
     briefRoutines: frame.briefRoutines === true,

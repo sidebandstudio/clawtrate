@@ -1680,18 +1680,24 @@ export async function withOtherComputer(
         ? null
         : { client: current(), self: focused?.kept.device.id ?? local.joined?.device() ?? null },
     async phoneCode() {
-      const remote = focused?.client;
+      // The app open on this Mac's background engine has no computer in use beside it.
+      const own = focused === null && local.joined ? localClient : null;
+      const remote = focused?.client ?? own;
       if (remote?.state.connection.status !== "connected") return { kind: "failed" };
+      // This app reaches that engine at an address no phone can use: it asks for one that a phone can.
+      const here = own !== null || (focused !== null && isHere(focused.kept));
+      const phone = here && remote.state.connection.phoneCodes === true;
       try {
-        const made = (await remote.call("device.code.create", {})) as {
+        const made = (await remote.call("device.code.create", phone ? { phone } : {})) as {
           code: string;
           host: string;
           expiresAt: number;
+          pin?: string;
           key?: string;
         };
         return {
           kind: "made",
-          link: engineLink(made.host, made.code, undefined, made.key),
+          link: engineLink(made.host, made.code, made.pin, made.key),
           expiresAtMs: made.expiresAt,
         };
       } catch (error) {

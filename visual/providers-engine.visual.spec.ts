@@ -2325,6 +2325,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expectGreyRefusal(page8, "That path leads to another folder now.");
     });
 
+    test("#4124: a moved folder on this Mac's background bots says they can't confirm it yet", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, false, false, true);
+      await settings.locator('[data-account="claude:work"]').click();
+      const top = settings.getByTestId("subscription").getByTestId("home-changed");
+      await expect(top).toHaveText("Its folder has moved or changed.Confirm");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            scopes: ["read", "operate", "manage"],
+            backgroundEngine: { state: "open", app: "on" },
+          },
+        }));
+      });
+      await expect(top).toHaveText(
+        "Its folder has moved or changed, and bots that run in the background can't confirm it yet. Choose another subscription for the bots on it.",
+      );
+      await expect(top.getByRole("button")).toHaveCount(0);
+      await picture(page, `providers-home-changed-background-dark-${size.name}.png`);
+    });
+
     test("a chat's moved-folder line opens Subscriptions on the subscription the turn was to run on", async ({
       page,
     }) => {

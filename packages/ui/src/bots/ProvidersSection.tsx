@@ -18,6 +18,7 @@ import type {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
+import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, CheckIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
@@ -93,7 +94,7 @@ export function useProvidersSection({
     void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [open, connection.engine, connection.status, bridge]);
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
-  const { engineAgents, usage } = useClawtrateState();
+  const { engineAgents, usage, botHomes } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(initialShown);
   // The ask this page was last opened for, once; its way back holds until the page is left.
   const [answered, setAnswered] = useState<typeof asked>(null);
@@ -701,7 +702,9 @@ export function useProvidersSection({
             <div className="settings-card-row">
               <span className="settings-card-text">
                 <small id="b-home-changed" data-tone="warn">
-                  {W.homeChanged}
+                  {notYetOf(connection, botHomes).folder
+                    ? BACKGROUND_WORDS.folderNotYet
+                    : W.homeChanged}
                 </small>
               </span>
               {confirmButton(account, "b-home-changed")}
