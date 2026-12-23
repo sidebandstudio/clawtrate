@@ -19,6 +19,7 @@ import { throughSocket } from "../../src/host/machine-socket.ts";
 import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
 import {
   listOf,
+  NOT_FOUND,
   REMOVED,
   SAVE_FAILED,
   sealedComputerStore,
@@ -1270,14 +1271,19 @@ describe("#654: a person's own launch on Windows", () => {
     await third.close();
     expect(readFileSync(kept.computer).equals(listed)).toBe(true);
 
-    // Secure storage away: a pairing lasts only while the app runs, and the file is as it was.
+    // Secure storage away: the computers the file keeps aren't listed, so none of them can be
+    // removed; a pairing lasts only while the app runs, and the file is as it was.
     storage.failing = false;
     storage.available = false;
     const fourth = await host(local, kept, nowhere, undefined, kept.box);
     expect(await fourth.connect(await dawn.link())).toEqual({ kind: "connected" });
     const d = fourth.client.state.botHomeId!;
+    expect(await fourth.forget(a)).toEqual(NOT_FOUND);
+    expect(await alder.devices()).toHaveLength(1);
     await fourth.close();
     expect(readFileSync(kept.computer).equals(listed)).toBe(true);
+    // Dawn still lets that session in after the quit, and nothing here keeps a record to end it.
+    expect(await dawn.devices()).toHaveLength(1);
 
     storage.available = true;
     const fifth = await host(local, kept, nowhere, undefined, kept.box);
@@ -1287,8 +1293,34 @@ describe("#654: a person's own launch on Windows", () => {
     const ids = fifth.client.state.botHomes!.map((home) => home.id);
     expect(ids).not.toContain(b);
     expect(ids).not.toContain(d);
+    expect(await dawn.devices()).toHaveLength(1);
     await fifth.close();
     expectNothingPlain(kept, tokens);
+  });
+
+  it("secure storage gone while the app runs: removing a computer the file keeps says it failed and changes nothing, here or there; once it is back, the removal lands", async () => {
+    const local = await thisMac();
+    const storage = windowsSafeStorage();
+    const kept = windowsProfile(storage);
+    const { alder, birch, a, b, onAlder, onBirch } = await pairedTwo(local, kept);
+    const before = await keptDevices(kept);
+    const listed = readFileSync(kept.computer);
+
+    const second = await host(local, kept, nowhere, undefined, kept.box);
+    await homesOf(second, [a, b]);
+    storage.available = false;
+    expect(await second.forget(b)).toEqual(SAVE_FAILED);
+    expect(readFileSync(kept.computer).equals(listed)).toBe(true);
+    expect(await birch.devices()).toEqual([onBirch]);
+    expect(await alder.devices()).toEqual([onAlder]);
+    expect(homeIds(second)).toEqual(expect.arrayContaining([a, b]));
+
+    storage.available = true;
+    expect(await second.forget(b)).toEqual(REMOVED);
+    expect(await birch.devices()).toEqual([]);
+    expect(await alder.devices()).toEqual([onAlder]);
+    expect(await keptDevices(kept)).toEqual(before.filter(({ id }) => id !== onBirch));
+    await second.close();
   });
 
   it("a removal Windows refuses while another program holds the list's file says it failed and changes nothing; tried again once the file is let go, it lands and ends that session there", async () => {
