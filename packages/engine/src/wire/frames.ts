@@ -3175,8 +3175,9 @@ export type ServerFrame =
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
       /**
-       * It keeps calls: `call.start`, `call.end`, `call.heard` and `call.feedback`, and `call` on
-       * `message.send`. An app offers a call only after this welcome.
+       * A call can be started here (`call.start`) and said in (`call` on `message.send`). An app
+       * offers a call only after this welcome. An engine with calls off leaves it out, refuses a
+       * start, and still takes `call.end`, `call.heard` and `call.feedback` for one from before.
        */
       calls?: true;
       /**
