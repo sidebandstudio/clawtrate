@@ -6,7 +6,12 @@
 import type { ApprovalCard as Approval, ApprovalMail, Bot, GatewayStamp } from "@clawtrate/core";
 import { useRef, useState } from "react";
 import { View } from "react-native";
-import { mailRows, mailShown, mailWords } from "../../../../packages/ui/src/cards/mail-words.ts";
+import {
+  mailRows,
+  mailShown,
+  mailWords,
+  PRESS_LOST,
+} from "../../../../packages/ui/src/cards/mail-words.ts";
 import { useMachine } from "../machine.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
@@ -53,7 +58,11 @@ export function MailCard({
         shownDigest: null,
       });
     } catch (reason) {
-      setError(refusalWords(reason, redact));
+      setError(
+        reason instanceof Error && reason.name === "OutcomeUnknownError"
+          ? PRESS_LOST
+          : refusalWords(reason, redact),
+      );
     } finally {
       pending.current = false;
       setBusy(false);
