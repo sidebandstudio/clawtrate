@@ -18,6 +18,7 @@ import type { ConnectionCapability } from "./wire/frames.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
+import { accountsClosedOn, cardsOverAccounts } from "./chat/work.ts";
 import { shellImport } from "./import/record.ts";
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
@@ -99,6 +100,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedKind:
     row.refused_kind === "active-run" ||
     row.refused_kind === "undo-blocked" ||
+    row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
     row.refused_kind === "week-limit"
       ? row.refused_kind
@@ -653,18 +655,16 @@ export class EngineRecord {
       )
       .all();
     for (const effect of running) {
-      const {
-        botId,
-        at: when,
-        removedBy,
-        makeId,
-      } = JSON.parse(String(effect.payload_json)) as Payload;
+      const { botId, at: when, ...asked } = JSON.parse(String(effect.payload_json)) as Payload;
       const bot = this.view((state) => state.bot(String(botId)));
       if (!bot) continue;
       const result = movedBefore(root, bot.id, Number(when), bot.createdAt);
       if (!result) continue;
       const id = String(effect.effect_id);
-      const payload = { botId, work: "remove", ...result, removedBy, makeId };
+      // As the work's own report carries them (`report` in `bots/work.ts`).
+      const { removedBy, makeId, requestId, deletedBy } = asked;
+      const said = { removedBy, makeId, requestId, deletedBy };
+      const payload = { botId, work: "remove", ...result, ...said };
       this.#commit({ id: reportCommandId(id), kind: "bot.settle", payload, at }, () => {
         settle(this.#db, id, result.ok ? "succeeded" : "failed", at, result.failure);
       });
@@ -803,6 +803,7 @@ export class EngineRecord {
     }
     const unmarked = sentUnmarked(command, decision.events);
     const using = chatsStillUsing(state, decision.events, unmarked);
+    const cards = cardsOverAccounts(state, decision.events);
     const changed = settingsChanged(state, command, decision.events);
     // Who sent a client's messages and routines is the server's word, never the payload's.
     const events = [...decision.events, ...changed].map((event) =>
@@ -824,6 +825,7 @@ export class EngineRecord {
       const said = { messageId: this.#newId(), role: "system", status: "whole", ordinal, ...ended };
       events.push(this.#append(command, { kind: "message.sent", taskId, payload: said }));
     }
+    events.push(...accountsClosedOn(state, cards).map((event) => this.#append(command, event)));
     // An email's card that ended without its email going keeps no files, in the same commit.
     events.push(...endedCardFiles(db, events).map((event) => this.#append(command, event)));
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);

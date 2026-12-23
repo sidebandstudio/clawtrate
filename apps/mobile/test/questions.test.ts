@@ -394,6 +394,14 @@ describe("a folded card (F-113, F-302)", () => {
     expect(noteOf({ state: "completed", outcomeKnown: true })).toBe("Closed: the run ended");
     expect(CLOSED_UNKNOWN).toBe("Closed: how it ended isn't known");
   });
+
+  it("#4187: closed with the person's accounts, says that the chat can't use them any more", () => {
+    const closed = card({ status: "closed", raw: { kind: "approval", accountsClosed: true } });
+    for (const state of ["running", "completed"] as const)
+      expect(settledLines(closed, { state, outcomeKnown: true })[0]!.note).toBe(
+        "This chat can't use your accounts any more.",
+      );
+  });
 });
 
 describe("what VoiceOver hears and what is scrubbed", () => {

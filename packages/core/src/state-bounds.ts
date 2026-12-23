@@ -975,6 +975,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
+  accountsClosed: FLAG,
   byOwner: FLAG,
   ruleAsked: FLAG,
   declineLabel: NAME,
@@ -1150,6 +1151,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     makeId: ID,
     job: text(MAX_REPLY_PREVIEW_CHARS),
     jobCut: FLAG,
+    copyOf: NAME,
     undone: FLAG,
   }),
   "bot-renamed": object<Extract<EngineLine, { kind: "bot-renamed" }>>()({

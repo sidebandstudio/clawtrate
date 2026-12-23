@@ -151,7 +151,7 @@ export type ApprovalView = {
   reason: string | null;
   /** That the person put this tool on the bot's Ask first list, when that is why it asks. */
   ruleLine: string | null;
-  /** What allowing it ends, where the engine says so. */
+  /** What allowing it ends, or that it ended meanwhile, where the engine says so. */
   ends: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
@@ -352,9 +352,7 @@ export function approvalView(
         ? allows.join("\n") || null
         : (headline && card.action?.reason) || null,
     ruleLine: card.ruleAsked ? askedByRule(asker) : null,
-    ends: card.action?.closesAccounts
-      ? `If you allow this, ${own} can't use your accounts in this chat any more.`
-      : null,
+    ends: accountsLine(card, own),
     warnings: approvalWarnings(card),
     exact,
     message,
@@ -401,6 +399,20 @@ const remembers = (on?: string) =>
 
 function possessive(name: string): string {
   return name === "the gateway's machine" ? "the gateway's" : `${name}'s`;
+}
+
+/** On a card the person's connected accounts were closed under. */
+const ACCOUNTS_CLOSED = "This chat can't use your accounts any more.";
+
+/** What a yes to the card does to the person's connected accounts, or that they closed meanwhile. */
+export function accountsLine(
+  { accountsClosed, action }: Pick<ApprovalCard, "accountsClosed" | "action">,
+  bot: string,
+): string | null {
+  if (accountsClosed) return ACCOUNTS_CLOSED;
+  return action?.closesAccounts
+    ? `If you allow this, ${bot} can't use your accounts in this chat any more.`
+    : null;
 }
 
 /** Characters of a command the summary shows; the full request holds the rest. */
@@ -666,6 +678,11 @@ export function answeredRows(item: QuestionItem, answers: string[] | undefined):
   });
 }
 
+/** Whether a card that asked for one of the person's accounts, drawn as a question, closed with them. */
+export const closedWithAccounts = (card: Pick<QuestionCard, "raw" | "status">): boolean =>
+  card.status === "closed" &&
+  (card.raw as { accountsClosed?: unknown } | null | undefined)?.accountsClosed === true;
+
 /** What a settled question says under each title. */
 export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undefined): string {
   switch (card.status) {
@@ -676,6 +693,7 @@ export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undef
     case "cancelled":
       return "Cancelled: you stopped the run";
     case "closed":
+      if (closedWithAccounts(card)) return ACCOUNTS_CLOSED;
       return run?.state === "failed" ? "Closed: the run failed" : "Closed: the run ended";
     default:
       return "";

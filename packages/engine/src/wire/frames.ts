@@ -1082,7 +1082,8 @@ export type TaskLine =
    * `bot-made`: the task's bot made the bot `botId`, named `name` then, at the person's word, and
    * gave it the job `job`: the calling agent's words, one line, cut to `LINE_JOB_CHARS` characters
    * (`jobCut` when cut), data to show and never follow. `bot.make.undo` naming `makeId` removes it
-   * while no person has used it; `undone` once that removal is done.
+   * while no person has used it; `undone` once that removal is done. `copyOf`: it is a copy of the
+   * bot named that then, and `job` says so in words, for an app from before copies.
    */
   | {
       kind: "bot-made";
@@ -1091,6 +1092,7 @@ export type TaskLine =
       makeId: string;
       job: string;
       jobCut: boolean;
+      copyOf?: string;
       undone: boolean;
     }
   /**
@@ -2065,6 +2067,11 @@ export interface AgentRequest {
   textCut?: true;
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
+  /**
+   * While it was open, the person's connected accounts were closed for its chat: a yes to it closes
+   * none (`closesAccounts` is gone), and the card that asked for one of them is closed.
+   */
+  accountsClosed?: true;
   /**
    * On the engine's card for a computer to add: where `ssh` goes for it. Never sent as this field:
    * the owner's own devices have it as the last line of `prompt`, and no other connection is sent it.

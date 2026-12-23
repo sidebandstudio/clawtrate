@@ -1,0 +1,9 @@
+- region "Otto wants to run a command. Needs approval.":
+  - heading "Otto wants to run a command" [level=2]
+  - paragraph:
+    - code: df -h /srv
+  - paragraph: To see how full the disks are.
+  - group: Details
+  - paragraph: This chat can't use your accounts any more.
+  - button "Allow"
+  - button "Don't allow"

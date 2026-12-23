@@ -2015,6 +2015,8 @@ describe("#3617: what each role may ask for", () => {
         "rename_subscription",
         "remove_subscription",
         "set_run_time_limit",
+        "copy_bot",
+        "delete_bot",
         "check_for_update",
         "update_clawtrate",
         "cancel_update",

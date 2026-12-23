@@ -111,6 +111,25 @@ function Note({ children, testID }: { children: string; testID?: string }) {
   );
 }
 
+/** The gateway's own words for a failure, one step down from the app's sentence. */
+function LimitsDetails({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
+      <Button
+        testID="usage-limits-details"
+        label={open ? "Hide details" : "Details"}
+        variant="quiet"
+        small
+        onPress={() => setOpen(!open)}
+        // Its words line up with the sentence above.
+        style={{ paddingHorizontal: 0 }}
+      />
+      {open && <Note testID="usage-limits-message">{text}</Note>}
+    </View>
+  );
+}
+
 /** A limit is a capacity, as iOS draws one; a bot's share of the usage is progress along it. */
 export function Bar({
   width,
@@ -791,9 +810,9 @@ export function Usage({
             <Note testID="usage-limits-not-yet">{NOT_YET.limits}</Note>
           ) : fresh?.limits?.status === "error" ? (
             <>
-              <Note>{`${on === undefined ? LIMITS_ERROR : limitsErrorOn(on)} ${fresh.limits.message}`}</Note>
+              <Note>{on === undefined ? LIMITS_ERROR : limitsErrorOn(on)}</Note>
+              <LimitsDetails text={fresh.limits.message} />
               <Button
-                variant="quiet"
                 label={TRY_AGAIN}
                 onPress={() => retry(false, true)}
                 testID="usage-limits-retry"

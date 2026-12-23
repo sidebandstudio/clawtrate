@@ -11,9 +11,9 @@
 // - Its tools are a list of its own, and any other is refused.
 // - Each request leaves one line in its chat: where it came from and what was allowed.
 import { DECLINES, WEB_TOOLS } from "@clawtrate/agents";
-import type { AgentRequest, StateView } from "../types.ts";
+import type { AgentRequest, NewEvent, StateView } from "../types.ts";
 import { ENGINE_RULES } from "../rules.ts";
-import { SERVICE_NAMES } from "../turns/speaker.ts";
+import { accountsClosedBy, SERVICE_NAMES, workIn } from "../turns/speaker.ts";
 import type { ChatService, ConnectionCapability } from "../wire/frames.ts";
 import type { Outside } from "./tables.ts";
 
@@ -54,6 +54,52 @@ export const CLOSED: Record<Outside, string> = {
   command: "This chat has run a command, so it can't use your accounts any more.",
   words: "This chat has read something someone else wrote, so it can't use your accounts any more.",
 };
+
+/**
+ * Whether the turn is real work whose person has a connected account the bot could still use in its
+ * chat, so that something there can close it.
+ */
+export function hasAccountsToClose(state: StateView, turnId: string): boolean {
+  const work = workIn(state, turnId);
+  return (
+    work !== undefined &&
+    work.person === state.ownerPerson() &&
+    accountsClosedBy(state, turnId) === undefined &&
+    state.usesOwnersAccounts(state.task(state.turn(turnId)!.taskId)?.botId ?? "")
+  );
+}
+
+/**
+ * The approvals open in the chats of these events that the closing of those accounts changes: also
+ * one that already speaks of them, when the bot may use none by now.
+ */
+export const cardsOverAccounts = (state: StateView, events: readonly NewEvent[]): AgentRequest[] =>
+  [...new Set(events.flatMap(({ taskId }) => taskId ?? []))]
+    .filter((taskId) => state.outside(taskId) === undefined)
+    .flatMap((taskId) => state.openRequests(taskId))
+    .filter(
+      ({ action, id, kind, turnId }) =>
+        kind === "approval" &&
+        (action?.closesAccounts ||
+          id.startsWith(ACCOUNT_CARD) ||
+          hasAccountsToClose(state, turnId)),
+    );
+
+/**
+ * What the cards of `cardsOverAccounts` become once the events are written and closed the accounts
+ * for good: each still open says so from the same commit on. The card that asks for one of the
+ * accounts closes, as no yes to it could be kept. An email's own card stays as it is, as its Send
+ * still sends it. Someone else's message that waits for its turn changes none, as it can be taken
+ * back; once it runs, the run these cards are of is over.
+ */
+export const accountsClosedOn = (state: StateView, cards: readonly AgentRequest[]): NewEvent[] =>
+  cards.flatMap(({ action, id, taskId, turnId }) => {
+    if (action?.mail !== undefined || state.outside(taskId) === undefined) return [];
+    if (state.request(turnId, id)?.status !== "open") return [];
+    const payload = { turnId, requestId: id };
+    const said = { kind: "request.accounts-closed", taskId, payload };
+    return id.startsWith(ACCOUNT_CARD) ? [said, { ...said, kind: "request.closed" }] : [said];
+  });
 
 /** The engine's words to the bot in a run of this kind, in place of what it says of all its tools. */
 export const workRules = (service: ChatService): string =>

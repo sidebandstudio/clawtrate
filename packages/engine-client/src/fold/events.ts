@@ -1111,6 +1111,16 @@ export const PROJECT: Record<string, Projector> = {
         ? { ...request, status: "closed" }
         : request,
     ),
+  /** The person's accounts were closed for the chat of an open card: no yes to it does that now. */
+  "request.accounts-closed": (record, event) =>
+    editRequest(record, event.payload, ({ action, ...request }) => {
+      const { closesAccounts: _, ...rest } = action ?? {};
+      return {
+        ...request,
+        ...(action !== undefined && { action: rest as RequestAction }),
+        accountsClosed: true,
+      };
+    }),
   /** The task and all it held are gone from the engine. */
   "task.deleted": (record) => ({
     ...record,

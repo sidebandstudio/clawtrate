@@ -11,7 +11,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { INSTALL_CALL, isInstallKey } from "./agents/install-line.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
-import { BOT_DECIDERS, type BotRow } from "./bots/record.ts";
+import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
 import { ENGINE_CARD } from "./chat/tables.ts";
 import { isComputerName, renameUndone } from "./computer-renames.ts";
 import { SETTING_CHANGE_CHANGED_SINCE, settingKey } from "./setting-written.ts";
@@ -80,6 +80,8 @@ export interface SettingEntry {
   final?: true;
   /** How Undo puts `was` back, for a setting whose own command only ever takes away. */
   putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision;
+  /** Whether `putBack` only starts work, whose own report marks the line undone once it is done. */
+  readonly putBackLater?: true;
   /**
    * Whether the change gives the bot more access than it has, which always asks on a card, or less,
    * which never asks only because the bot asks before changes. Absent for a setting of neither. One
@@ -221,6 +223,22 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
   },
   ...ACCESS_SETTINGS,
+  /**
+   * A bot deleted with `delete_bot`: `of` is its id. Only its line and Undo go through here: the
+   * tool's own command deletes it (`bot.delete`), and `deletionLines` says what became of it.
+   */
+  [BOT_DELETED]: {
+    command: "bot.remove",
+    place: "the bot's settings",
+    read(state, of) {
+      const bot = state.bot(of);
+      return bot && (bot.status === "removed" ? "removed" : "here");
+    },
+    write: (of) => ({ botId: of }),
+    putBack: deletionUndone,
+    putBackLater: true,
+    words: () => undefined,
+  },
 };
 
 /** The entry and what it is of, for a line's key; undefined for one this engine doesn't know. */
@@ -233,16 +251,24 @@ export function settingOf(
   return entry && { entry, setting, of: key.slice(at + 1) };
 }
 
+/** The cards of a change that is no setting of the table above, each by the command it stands for. */
+const OTHER_CARDS: Readonly<Record<string, string>> = { "bot-copied": "bot.duplicate" };
+
 /**
  * The command, or for an agent's install the call, whose right a change of the setting `key` and
  * its Undo need; none for one unknown. A computer's name is put back by the person's app, with the
  * right of the Undo itself.
  */
-export const settingCommand = (key: string): string | undefined => {
+export function settingCommand(key: string): string | undefined {
   if (isComputerName(key)) return "setting.undo";
+  if (isInstallKey(key)) return INSTALL_CALL;
   if (key === UPDATE_KEY) return UPDATE_CALL;
-  return isInstallKey(key) ? INSTALL_CALL : settingOf(key)?.entry.command;
-};
+  const setting = key.slice(0, key.indexOf(":"));
+  return (
+    settingOf(key)?.entry.command ??
+    (Object.hasOwn(OTHER_CARDS, setting) ? OTHER_CARDS[setting] : undefined)
+  );
+}
 
 /** An engine's own card, as its other tools', so a yes to it lets nothing into its chat (`letInByYes`). */
 const CARD = `${ENGINE_CARD}setting:`;
@@ -278,7 +304,7 @@ export interface SettingChangeView {
     changeId: string,
   ): { messageId: string; taskId: string; change: SettingChange } | undefined;
   /** The lines of the setting `key` that can still be undone: not undone, and none newer. */
-  settingLinesOpen(key: string): { messageId: string; taskId: string }[];
+  settingLinesOpen(key: string): { changeId: string; messageId: string; taskId: string }[];
 }
 
 export function settingChangeView(db: DatabaseSync): SettingChangeView {
@@ -301,13 +327,17 @@ export function settingChangeView(db: DatabaseSync): SettingChangeView {
     settingLinesOpen: (key) =>
       db
         .prepare(
-          `SELECT id, task_id FROM messages
+          `SELECT id, task_id, json_extract(change_json, '$.changeId') AS change_id FROM messages
            WHERE change_json IS NOT NULL AND json_extract(change_json, '$.setting') = ?
              AND json_extract(change_json, '$.undone') = 0
              AND json_extract(change_json, '$.replacedBy') IS NULL`,
         )
         .all(key)
-        .map((row) => ({ messageId: String(row.id), taskId: String(row.task_id) })),
+        .map((row) => ({
+          changeId: String(row.change_id),
+          messageId: String(row.id),
+          taskId: String(row.task_id),
+        })),
   };
 }
 
@@ -323,6 +353,12 @@ export function runOf(
   if (turn?.taskId !== task.id || turn.status !== "running" || turn.stopRequested) return RUN_OVER;
   return { bot, task, turn };
 }
+
+/** Why the run changes nothing that only a person or a routine of theirs may ask for. */
+export const notBegun = (state: StateView, turn: Turn): { refused: string } | undefined =>
+  personBegan(state, turn) || state.message(turn.messageId)?.checkInId != null
+    ? undefined
+    : NOT_ASKED;
 
 export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
   /**
@@ -344,12 +380,8 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
         : undefined;
     if (entry === undefined || typeof of !== "string") return NO_SUCH_SETTING;
     if (!ownersTurn(state, turn.id)) return { refused: settingNotTheOwner(entry.place) };
-    if (
-      entry.access !== undefined &&
-      !personBegan(state, turn) &&
-      state.message(turn.messageId)?.checkInId == null
-    )
-      return NOT_ASKED;
+    const unasked = entry.access === undefined ? undefined : notBegun(state, turn);
+    if (unasked !== undefined) return unasked;
     const from = entry.read(state, of);
     if (from === undefined) return NO_SUCH_SETTING;
     if (isDeepStrictEqual(from, to)) return { events: [], effects: [] };
@@ -388,7 +420,8 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
    * marks its line undone in the same commit, with the sentence that says what is back. Refused for
    * a line that isn't there or is undone, once a newer write of the setting stands, and when the
    * setting isn't what the change set. A computer's name is its app's: `putBack`, which only the
-   * server says, once that app has put the old one back.
+   * server says, once that app has put the old one back. One put back by work is marked
+   * once that is done.
    */
   "setting.undo"(state, command, newId) {
     const { changeId, putBack } = command.payload;
@@ -413,7 +446,7 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
     const put =
       entry.putBack?.(state, of, change.from, command.id) ??
       own(state, command, entry, entry.write(of, change.from, change.to, state), newId);
-    if ("refused" in put) return put;
+    if ("refused" in put || entry.putBackLater) return put;
     const words = entry.words(state, of, change.from, change.to);
     if (words === undefined) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
     const undone: NewEvent = {

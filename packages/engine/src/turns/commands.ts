@@ -19,7 +19,7 @@ import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
-import { ONLY_THEIRS } from "../chat/work.ts";
+import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
@@ -27,7 +27,6 @@ import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
 import { firstMessageOf } from "./first-message.ts";
 import {
-  accountsClosedBy,
   asksForWords,
   carried,
   type From,
@@ -2222,8 +2221,7 @@ const RUNNER: Record<string, Decider> = {
       const why = macControlRefusal(state, turn);
       if (why !== undefined) return { refused: why };
     }
-    const person = workIn(state, turn.id)?.person;
-    const work = person !== undefined;
+    const work = workIn(state, turn.id) !== undefined;
     const standing = standingAnswer(state, turn, command.payload);
     const asked = action as RequestAction | undefined;
     // With a Member's words in the turn, and in real work, no yes is offered that its program would go
@@ -2250,14 +2248,11 @@ const RUNNER: Record<string, Decider> = {
     }
     // Said on the card while there is an account of theirs to close.
     if (
-      work &&
       asked !== undefined &&
       kind === "approval" &&
       status === "open" &&
       letInByYes({ id: String(requestId), kind, action: asked }) !== undefined &&
-      accountsClosedBy(state, turn.id) === undefined &&
-      person === state.ownerPerson() &&
-      state.usesOwnersAccounts(state.task(turn.taskId)?.botId ?? "")
+      hasAccountsToClose(state, turn.id)
     )
       shown = { ...asked, closesAccounts: true };
     const offered = once ? options.filter((each) => !ALLOW_ON.has(each?.id)) : options;

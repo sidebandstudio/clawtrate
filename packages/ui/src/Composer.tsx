@@ -1754,7 +1754,7 @@ export function Composer({
       } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
         if (target === focusRef.current) return;
         event.preventDefault();
-        if (dictation && event.repeat) return;
+        if (event.repeat) return;
         void sendAs(view.mode);
       } else if (event.key.toLowerCase() === "i" && !event.shiftKey) {
         event.preventDefault();
@@ -2261,12 +2261,21 @@ export function Composer({
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.shiftKey && !command(event)) return; // a new line
     event.preventDefault();
-    // A held Enter that pressed Done may still be repeating after focus returns here.
-    if (dictation && event.repeat) return;
+    // A held Enter that pressed Done, sent a message or opened a link may still be repeating as
+    // focus comes here with words in the field: sending them takes a new press.
+    if (event.repeat) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
     // Where the engine steers, Option-Enter can't queue: it sends as Enter does.
     else if (event.altKey && decided !== "steer") void sendAs("queue");
     else void sendAs(view.mode);
+  };
+
+  // Nor does a key held since before the window came forward press what sends the draft: its first
+  // repeat here would, at once for Enter and as it is let go for Space.
+  const onHeldKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (!event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
+    if ((event.target as Element).closest(".send-button, .menu, .week-refusal"))
+      event.preventDefault();
   };
 
   const addFiles = useCallback((list: FileList | File[]) => {
@@ -2744,7 +2753,7 @@ export function Composer({
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
 
   return (
-    <footer className="composer" data-testid="composer" data-keeps-words="">
+    <footer className="composer" data-testid="composer" data-keeps-words="" onKeyDown={onHeldKey}>
       {connected && quoteWrap && gatewayId && !reading && (
         <QuoteAction
           wrap={quoteWrap}
