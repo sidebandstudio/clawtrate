@@ -383,10 +383,28 @@ export async function macPermissions(
   };
 }
 
-/** Where System Settings keeps one of them. */
-export const permissionPane = (permission: "recording" | "accessibility"): string =>
-  "x-apple.systempreferences:com.apple.preference.security?" +
-  (permission === "recording" ? "Privacy_ScreenCapture" : "Privacy_Accessibility");
+/**
+ * At a person's press alone: the page in System Settings for one of them. macOS lists an app there
+ * only once it has asked, so for one not given the signed helper asks first and opens the page.
+ * One given already, or a helper that can't ask, opens the page as it is.
+ */
+export async function openPermission(
+  helpers: string,
+  permission: "recording" | "accessibility",
+  accessible: () => boolean,
+  open: (url: string) => Promise<void>,
+): Promise<void> {
+  if ((await macPermissions(helpers, accessible))[permission] === false) {
+    const helper = macPipe({ paired: join(helpers, "ClawtrateConsole") }, "check");
+    const said = await helper.read(permission === "recording" ? "r" : "a");
+    helper.close();
+    if (said === "accessibility" || said === "recording") return;
+  }
+  await open(
+    "x-apple.systempreferences:com.apple.preference.security?" +
+      (permission === "recording" ? "Privacy_ScreenCapture" : "Privacy_Accessibility"),
+  );
+}
 
 /** The desktop's driver and preview share the app's Mac permissions. */
 export function appComputer(
@@ -408,7 +426,7 @@ export function appComputer(
     },
     outsideClawtrate(helper),
     (signal) => startDriver(join(helpers, "cua-driver"), signal, { appId }),
-    (permission) => open(permissionPane(permission)),
+    (permission) => openPermission(helpers, permission, accessible, open),
     false,
     keyboardOf(held, helper),
   );

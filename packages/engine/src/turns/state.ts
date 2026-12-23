@@ -24,6 +24,7 @@ import type {
 } from "../types.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
+import { keepRunUse } from "./use.ts";
 import {
   recoveryOf,
   type ReferenceRead,
@@ -929,6 +930,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     );
     keepRecovery(db, turnId, event.payload.recovery);
     keepUsed(db, event);
+    keepRunUse(db, event);
     attemptTo(db, turnId, "ended", event.occurredAt);
     // Whatever the turn left open ends with it, but a question: it never expires.
     db.prepare(
