@@ -1262,6 +1262,18 @@ it("F-627: the setup button can be pressed beside the bot's existing reply", asy
   }
 });
 
+it("#4899: a refused setup ask says why above its button, in the engine's words", async () => {
+  const { client } = await phone();
+  try {
+    const refused = "Otto has used its 1,000 tokens this week. New work can start on Monday.";
+    const drawn = await draw(client, { state: "unasked", ask: vi.fn(), refused });
+    expect(one(drawn, "setup-ask-refused").children).toEqual([refused]);
+    expect(one(drawn, "ask-to-set-up")).toBeDefined();
+  } finally {
+    client.stop();
+  }
+});
+
 describe("a task deleted while its chat is open beside the list", () => {
   it("F-278: the chat goes once the list no longer has the task, its message sheet with it, and a late choice on that sheet does nothing", async () => {
     const step = deferred<void>();
