@@ -460,6 +460,15 @@ describe("the plan", () => {
     expect(pr(["packages/engine/test/windows-attachments.test.ts"]).windows).toBe(true);
     expect(pr(["packages/engine/test/windows-upgrade-recovery.test.ts"]).windows).toBe(true);
     expect(pr(["packages/engine/test/waited-handoff.ts"]).windows).toBe(true);
+    for (const file of [
+      "packages/engine/test/windows-older-records.test.ts",
+      "packages/engine/test/migrating-start-flush.test.ts",
+      "packages/engine/test/record-copy.test.ts",
+      "packages/engine/test/fixtures/waited-handoff-74.json",
+    ])
+      expect(pr([file]).windows, file).toBe(true);
+    // The fixture's other reader is not in the Windows job.
+    expect(pr(["packages/engine/test/record-at.test.ts"]).windows).toBe(false);
     expect(pr(["test/temp-dir.ts"])["e2e-engine"]).toBe(true);
   });
 
@@ -1123,7 +1132,13 @@ describe("what the skipped jobs run", () => {
       ],
       macos: [...tests("macos"), ...updates, ...app],
       "macos-package": app,
-      windows: [...tests("windows"), ...updates, ...app],
+      // The older records' check reads its fixture by path.
+      windows: [
+        ...tests("windows"),
+        ...updates,
+        ...app,
+        "packages/engine/test/fixtures/waited-handoff-74.json",
+      ],
       "windows-package": ["playwright.packaged.config.ts", ...tracked("e2e-packaged/*.ts"), ...app],
       engine: [...tracked("packages/engine/scripts/*.ts"), "packages/engine/src/bin.ts", ...app],
       "e2e-engine": e2eEngineEntries,

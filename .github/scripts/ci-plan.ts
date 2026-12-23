@@ -217,11 +217,16 @@ export const WINDOWS_PATHS = [
   "packages/agents/test/windows-attachments.test.ts",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/windows-upgrade-recovery.test.ts",
+  "packages/engine/test/windows-older-records.test.ts",
+  "packages/engine/test/migrating-start-flush.test.ts",
+  "packages/engine/test/record-copy.test.ts",
   "packages/engine/test/files.test.ts",
   "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
   "packages/engine/test/socket.ts",
   "packages/engine/test/waited-handoff.ts",
+  // The older records' check reads it by path.
+  "packages/engine/test/fixtures/waited-handoff-74.json",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the

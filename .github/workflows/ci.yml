@@ -493,14 +493,29 @@ jobs:
       # The desktop app's engine on a home a real engine ran, its record made again at the schema
       # before the last migration: migrated and opened with the same data on two launches, a start
       # whose note is refused followed by one that finishes, and its process killed while closed,
-      # once and three times in a row, until the next start puts its own copy back and holds. The
-      # count is checked, as above: each of the 4 must run and pass.
+      # once and three times in a row, until the next start puts its own copy back and holds. Then
+      # records from schemas 96, 74, 78 and 80 upgraded and opened twice, each run counted once;
+      # the flushes of a migrating start through handles Windows lets write, and failures of each;
+      # and the copies and their clean-up. Each file runs whole. A run that skips a case passes, so
+      # the step reads each file's report: at least one case, every case passed, and all 4 of each
+      # Windows file's.
       - name: Check a start that migrates an older record on Windows
         run: |
-          pnpm exec vitest run ./packages/engine/test/windows-upgrade-recovery.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\upgrade-recovery.json"
+          pnpm exec vitest run ./packages/engine/test/windows-upgrade-recovery.test.ts ./packages/engine/test/windows-older-records.test.ts ./packages/engine/test/migrating-start-flush.test.ts ./packages/engine/test/record-copy.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\upgrade-recovery.json"
           $ran = Get-Content -Raw "$env:RUNNER_TEMP\upgrade-recovery.json" | ConvertFrom-Json
-          if ($ran.numPassedTests -ne 4 -or $ran.numFailedTests -ne 0) {
-            throw "Expected the 4 cases of a start that migrates an older record on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          $cases = [ordered]@{
+            "packages/engine/test/windows-upgrade-recovery.test.ts" = 4
+            "packages/engine/test/windows-older-records.test.ts" = 4
+            "packages/engine/test/migrating-start-flush.test.ts" = $null
+            "packages/engine/test/record-copy.test.ts" = $null
+          }
+          foreach ($file in $cases.Keys) {
+            $found = @($ran.testResults | Where-Object { ($_.name -replace '\\', '/').EndsWith("/$file") })
+            $all = @($found | ForEach-Object { $_.assertionResults })
+            $passed = @($all | Where-Object { $_.status -eq "passed" })
+            if ($found.Count -ne 1 -or $found[0].status -ne "passed" -or $all.Count -eq 0 -or $passed.Count -ne $all.Count -or ($null -ne $cases[$file] -and $all.Count -ne $cases[$file])) {
+              throw "Expected each case of $file to run and pass on Windows; $($passed.Count) of $($all.Count) passed."
+            }
           }
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6

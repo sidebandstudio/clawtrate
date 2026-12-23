@@ -3,8 +3,9 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { WINDOWS_PATHS, WINDOWS_PACKAGE_PATHS } from "../.github/scripts/ci-plan.ts";
+import { plan, WINDOWS_PATHS, WINDOWS_PACKAGE_PATHS } from "../.github/scripts/ci-plan.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -34,6 +35,32 @@ const APP = [
 
 function stepText(step: Step): string {
   return [step.name, step.uses, step.with?.name, step.run].filter(Boolean).join("\n");
+}
+
+/** The cases a test file declares: each `it(...)`, and each row of an `it.each([...])(...)`. */
+function casesIn(file: string): number {
+  const source = ts.createSourceFile(
+    file,
+    readFileSync(join(ROOT, file), "utf8"),
+    ts.ScriptTarget.Latest,
+  );
+  let count = 0;
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      const { expression: called } = node;
+      if (ts.isIdentifier(called) && called.text === "it") count += 1;
+      if (
+        ts.isCallExpression(called) &&
+        called.expression.getText(source) === "it.each" &&
+        ts.isArrayLiteralExpression(called.arguments[0]!)
+      ) {
+        count += called.arguments[0].elements.length;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return count;
 }
 
 const STEPS: { step: string; uses: string[] }[] = [
@@ -135,7 +162,7 @@ describe("the windows job's gate", () => {
       if (!matching.length) continue;
       const tests = matching.flatMap(
         (step) =>
-          (step.run ?? "").match(/\S+\.test\.ts/g)?.map((f) => f.replace(/^\.\//, "")) ?? [],
+          (step.run ?? "").match(/[\w./-]+\.test\.ts/g)?.map((f) => f.replace(/^\.\//, "")) ?? [],
       );
       const files = entry.uses.flatMap((path) => {
         const found = tracked(path);
@@ -159,6 +186,46 @@ describe("the windows job's gate", () => {
       (file) => /\bwin32\b/.test(readFileSync(join(ROOT, file), "utf8")) && !covered.has(file),
     );
     expect(missing, `shared core/ui source files mentioning win32 left out of ${name}`).toEqual([]);
+  });
+
+  it("#312: runs each check of a start that migrates an older record whole, and fails unless every case of each passes", () => {
+    const step = workflow.jobs.windows!.steps.find((each) =>
+      each.run?.includes("windows-upgrade-recovery.test.ts"),
+    )!;
+    expect(step).not.toHaveProperty("if");
+    expect(step).not.toHaveProperty("continue-on-error");
+    const [command, report] = step.run!.split("\n");
+    const files = [...command!.matchAll(/ \.\/(\S+\.test\.ts)/g)].map(([, file]) => file!);
+    expect(command).toBe(
+      `pnpm exec vitest run ${files.map((file) => `./${file}`).join(" ")} --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\\upgrade-recovery.json"`,
+    );
+    expect(report).toBe(
+      `$ran = Get-Content -Raw "$env:RUNNER_TEMP\\upgrade-recovery.json" | ConvertFrom-Json`,
+    );
+    // The report's cases for each file the run names, and no other: a Windows file's count is
+    // every case it declares, so one skipped or missing fails the step.
+    const counts = Object.fromEntries(
+      [...step.run!.matchAll(/^ +"(\S+\.test\.ts)" = (\d+|\$null)$/gm)].map(([, file, count]) => [
+        file!,
+        count === "$null" ? undefined : Number(count),
+      ]),
+    );
+    expect(Object.keys(counts)).toEqual(files);
+    expect(counts).toEqual({
+      "packages/engine/test/windows-upgrade-recovery.test.ts": 4,
+      "packages/engine/test/windows-older-records.test.ts": 4,
+      "packages/engine/test/migrating-start-flush.test.ts": undefined,
+      "packages/engine/test/record-copy.test.ts": undefined,
+    });
+    for (const [file, count] of Object.entries(counts))
+      if (count !== undefined) expect(casesIn(file), file).toBe(count);
+    // Each file found once, run whole, with at least one case and every case passed.
+    expect(step.run).toContain(
+      `if ($found.Count -ne 1 -or $found[0].status -ne "passed" -or $all.Count -eq 0 -or $passed.Count -ne $all.Count -or ($null -ne $cases[$file] -and $all.Count -ne $cases[$file])) {`,
+    );
+    // A change to any of them, or to the fixture the older records' check reads, runs the job.
+    for (const file of [...files, "packages/engine/test/fixtures/waited-handoff-74.json"])
+      expect(plan({ event: "pull_request", files: [file] }).plan.windows, file).toBe(true);
   });
 
   it("lists no path that matches nothing", () => {
