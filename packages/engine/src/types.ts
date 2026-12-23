@@ -186,6 +186,8 @@ export interface StateView
    */
   messageBotReply(sourceTaskId: string, taskId: string): Message[];
   message(id: string): Message | undefined;
+  /** The lines that say an add or a removal of a computer goes on (`computer-adds.ts`), in no order. */
+  computersGoingOn(): { id: string; taskId: string; text: string }[];
   /** The receipt kept for the command `commandId`, if one came. */
   receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt"> | undefined;
   /**

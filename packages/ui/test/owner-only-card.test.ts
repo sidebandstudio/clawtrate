@@ -9,6 +9,7 @@ import { approvalCard } from "../../engine-client/src/fold/cards.ts";
 import type { AgentRequest } from "../../engine/src/wire/frames.ts";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
+import { approvalView } from "../src/cards/model.ts";
 
 type Instance = {
   type: unknown;
@@ -119,6 +120,21 @@ it("#4299: on another device a card only the owner can allow offers Deny alone, 
   await card.press("deny");
   expect(card.sent).toEqual(["deny"]);
   await card.close();
+});
+
+it("#3873: a card in lines asks on its first and says what a yes does under it, with nothing to open", () => {
+  const prompt =
+    "Add mini-2 to your computers\nClawtrate connects to it over SSH.\nAddress: box.example";
+  const view = (change: Partial<AgentRequest>) =>
+    approvalView(approvalCard(request(change), null), [], undefined);
+  expect(view({ ownerOnly: true, prompt })).toMatchObject({
+    title: "Add mini-2 to your computers",
+    reason: "Clawtrate connects to it over SSH.\nAddress: box.example",
+    saysAll: true,
+  });
+  // One in a single line, and lines without the owner's mark, are shown as before.
+  expect(view({ ownerOnly: true }).saysAll).toBe(false);
+  expect(view({ prompt }).saysAll).toBe(false);
 });
 
 it.each([["this computer"], [null]])(

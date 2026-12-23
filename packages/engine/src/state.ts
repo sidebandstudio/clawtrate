@@ -1,6 +1,8 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { ENGINE_ID, readMeta, writeMeta } from "./schema.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
+import { GOES_ON } from "./computer-adds.ts";
+import { REMOVE_GOES_ON } from "./computer-removals.ts";
 import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { CHANGE_PROJECTORS, changesView } from "./bots/changes.ts";
 import { MAC_LEVEL_PROJECTORS } from "./bots/mac-level.ts";
@@ -508,6 +510,7 @@ const SQL_USES_OWNERS = `SELECT 1 FROM connection_grants AS g
              AND g.since >= MAX(b.bot_sequence, b.grant_since) LIMIT 1`;
 // The copy a task keeps of a person's message handed to another bot shows its links, and reaches
 // nothing: they were that bot's to read.
+const SQL_LINES_GOING_ON = "SELECT id, task_id, text FROM messages WHERE id >= ? AND id < ?";
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
              JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
                AND messages.handed_to_json IS NULL
@@ -559,6 +562,15 @@ export function stateView(
     message(id) {
       const row = stmt(db, SQL_MESSAGE_BY_ID).get(id);
       return row === undefined ? undefined : toMessages(db, [row])[0];
+    },
+    computersGoingOn() {
+      return [GOES_ON, REMOVE_GOES_ON]
+        .flatMap((prefix) => stmt(db, SQL_LINES_GOING_ON).all(prefix, `${prefix}\uffff`))
+        .map((row) => ({
+          id: String(row.id),
+          taskId: String(row.task_id),
+          text: String(row.text),
+        }));
     },
     receipt(commandId) {
       const row = stmt(db, SQL_RECEIPT).get(commandId);

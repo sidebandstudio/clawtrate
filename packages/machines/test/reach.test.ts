@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   KNOWN_HOSTS_FILES_LIMIT,
+  placeOf,
   reach,
   readResolved,
   SSH_PHRASES,
@@ -36,6 +37,21 @@ const failing = (
 const withRun = (run: Partial<Answer>): Table => ({ ...ALL_GOOD, run: { [TRUE_COMMAND]: run } });
 const methods = (transport: ReturnType<typeof fakeTransport>) =>
   transport.calls.map((call) => call.method);
+
+describe("placeOf", () => {
+  it("#3873: says where ssh goes for a name without going there, and nothing when ssh can't say", async () => {
+    const transport = fakeTransport({ resolve: { stdout: RESOLVED } });
+    expect(await placeOf(transport, "studio")).toEqual({
+      ...{ user: "sam", hostName: "studio.example.com", port: 22 },
+    });
+    expect(methods(transport)).toEqual(["resolve"]);
+    for (const resolve of [{ code: 255 }, { code: null, timedOut: true }, { stdout: "" }])
+      expect(await placeOf(fakeTransport({ resolve }), "studio")).toBeNull();
+    const none = fakeTransport({});
+    expect(await placeOf(none, "-studio")).toBeNull();
+    expect(none.calls).toEqual([]);
+  });
+});
 
 describe("reach", () => {
   it("reaches a box the settings know, as their user, without a lookup", async () => {

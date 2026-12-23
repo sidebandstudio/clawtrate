@@ -104,7 +104,9 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
         (f.copy.file === undefined || strings(f.copy, ["file"])))),
   "computers.request": (f) =>
     strings(f, ["requestId", "action"]) &&
-    (f.computer === undefined || typeof f.computer === "string") &&
+    [f.computer, f.found, f.address, f.kind].every(
+      (each) => each === undefined || typeof each === "string",
+    ) &&
     [f.name, f.was].every((each) => each == null || typeof each === "string"),
   pong: () => true,
 };

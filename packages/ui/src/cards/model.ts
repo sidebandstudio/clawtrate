@@ -30,6 +30,7 @@ import {
   firstUnseen,
   MAX_PLUGIN_DETAIL_CHARS,
   MAX_TITLE_CHARS,
+  ownersLines,
   shownExactly,
   startedTaskOf,
   WEB_ASK_CHARS,
@@ -142,7 +143,10 @@ export type ApprovalView = {
   asked: { text: string; address: boolean; command?: true } | null;
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
-  /** Why the agent says it asks, when it gave a reason; or what a yes to one of the engine's own cards does. */
+  /**
+   * Why the agent says it asks, when it gave a reason; or what a yes to one of the engine's own
+   * cards does, a line for each thing it says.
+   */
   reason: string | null;
   /** What allowing it ends, where the engine says so. */
   ends: string | null;
@@ -169,6 +173,8 @@ export type ApprovalView = {
    * call behind Details, and "Always allow" the engine's own, with no form.
    */
   engine: boolean;
+  /** One of the engine's own cards to its owner, whose words say all of it: it has no Details. */
+  saysAll: boolean;
   /**
    * The bot asks for a setting of its own, its Ask before changes off or control of its Mac:
    * `notHere` where only another person may.
@@ -193,7 +199,7 @@ export function approvalView(
         ? macControlWords(asker, on)
         : null;
   // The engine's own question to its owner: the question on its first line, then what a yes allows.
-  const [question, ...allows] = card.byOwner ? (card.plugin?.title ?? "").split("\n") : [];
+  const [question, ...allows] = ownersLines(card, card.plugin?.title ?? "");
   // A plugin's request names its action in the plugin's own words, shown as sent in the summary;
   // an engine request whose call the engine recorded, in the shared plain words.
   const headline =
@@ -340,7 +346,7 @@ export function approvalView(
     reason: asks
       ? asks.line
       : question
-        ? allows.join(" ") || null
+        ? allows.join("\n") || null
         : (headline && card.action?.reason) || null,
     ends: card.action?.closesAccounts
       ? `If you allow this, ${own} can't use your accounts in this chat any more.`
@@ -361,6 +367,7 @@ export function approvalView(
     },
     noun: card.kind === "exec" ? "command" : "action",
     engine: headline !== null || asks !== null || !!question,
+    saysAll: !!question,
     ...(asks && { ownSetting: { notHere: asks.notHere } }),
   };
 }

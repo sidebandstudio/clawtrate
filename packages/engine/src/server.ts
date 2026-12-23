@@ -1230,7 +1230,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     given: T,
     to: Connection,
   ): T => {
-    const held = viewHeld(given, to);
+    const held = viewHeld(given, to, isOwners(to.scopes ?? [], to.deviceId));
     if (held.calls === undefined || held.calls.length === 0) return held;
     const calls = record.view((state) =>
       held.calls!.map((call) => ({ ...call, yours: isYours(to, state.callStartedBy(call.id)) })),
@@ -1315,7 +1315,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     !isOwnersLine(payload.line) || viewerOf(to).owner;
   /** An event as the connection is sent it: a request's or a message's with its people now. */
   const eventFor = (given: StoredEvent, to: Connection, viewer = eventViewer(given, to)) => {
-    const event = viewEvent(given, to);
+    const event = viewEvent(given, to, isOwners(to.scopes ?? [], to.deviceId));
     if (event.kind === "call.started") {
       const yours = isYours(to, given.payload.startedBy as string | null);
       return { ...event, payload: { ...event.payload, yours } };
@@ -3098,7 +3098,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (!sentTo(event, connection) || !isSent(event, connection)) continue;
       const taskId = event.taskId;
       const viewer = eventViewer(event, connection);
-      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${JSON.stringify(viewer)}`;
+      const { scopes = [], deviceId } = connection;
+      const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
+      const key = `${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${JSON.stringify(viewer)}`;
       // A call's start says whether it is each person's own.
       let text = event.kind === "call.started" ? undefined : texts.get(key);
       if (text === undefined) {

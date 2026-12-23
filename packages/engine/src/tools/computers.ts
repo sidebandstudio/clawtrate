@@ -3,10 +3,12 @@
 // its button calls (`computer-requests.ts`). The app decides what it does: these tools only ask and
 // word its answer. Only the owner's own words in a running turn let a call ask at all.
 import { z } from "zod";
+import { notAdded } from "../computer-adds.ts";
 import {
   type ComputerAction,
   type ComputerAnswer,
   type ComputerOutcome,
+  type ComputerRemoval,
   type ListedComputer,
 } from "../computer-requests.ts";
 import { COMPUTER_NAME_WORDS } from "../computer-renames.ts";
@@ -70,6 +72,46 @@ export const COMPUTERS_WORDS = {
   sameName: (name: string) => `It is called ${name} already. Nothing was changed.`,
   notSaved: (name: string, mac: string | undefined) =>
     `${on(mac)} couldn't save the new name. It is still called ${name}.`,
+  /** What a yes does stands under what is asked. The address goes beside it (`AgentRequest.address`). */
+  addCard: (name: string) =>
+    `Add ${name} to your computers\nClawtrate connects to it over SSH, and installs itself there ` +
+    "if it isn't yet.",
+  /** The name isn't in the app's list now, or is none a list could have given. */
+  notFoundThere: (mac: string | undefined) =>
+    `That isn't one of the computers found on ${mac ?? YOUR_MAC}. Call list_computers for the ones ` +
+    "that can be added.",
+  addElsewhere: (mac: string | undefined) =>
+    `A computer is added in ${on(mac)}, under Settings › Computers. A bot on another computer ` +
+    "can't add one yet.",
+  /**
+   * What a yes to a removal does. Its own name stands first, where the person called it something
+   * else, and then whether the app shows its bots now.
+   */
+  removeCard: ({ name, kind, ownName, shown }: ComputerRemoval, mac: string | undefined) =>
+    [
+      kind === "ssh" ? `Remove Clawtrate from ${name}` : `Take ${name} off your computers`,
+      ...(ownName === undefined ? [] : [`Its own name is ${ownName}.`]),
+      kind === "ssh"
+        ? `Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on ${name}.`
+        : `Its bots keep working there. ${on(mac)} no longer shows them.`,
+      ...(shown ? [`${on(mac)} is showing ${name} now, and leaves it.`] : []),
+      kind === "ssh"
+        ? `This can't be undone, but adding ${name} again brings its bots back.`
+        : `This can't be undone, but you can add ${name} again with a new code.`,
+    ].join("\n"),
+  /** Its card would read the same as another's. */
+  alike: (name: string) =>
+    `Several of your computers are called ${name}. Remove the one you mean in Settings › Computers.`,
+  removeElsewhere: (mac: string | undefined) =>
+    `A computer is removed in ${on(mac)}, under Settings › Computers. A bot on another computer ` +
+    "can't remove one yet.",
+  removed: (said: string) => `${said} The task shows a line saying so. It can't be undone.`,
+  addNeedsPerson: (name: string, installed: boolean | undefined, mac: string | undefined) =>
+    `${notAdded(name, installed)} It asks for something only the person can give, such as a password ` +
+    `or a check of its key. They can add it in ${on(mac)}, under Settings › Computers.`,
+  notAdded: (said: string, mac: string | undefined) =>
+    `${said} ${on(mac)} shows more when the person adds it there, under Settings › Computers.`,
+  added: (said: string) => `${said} The task shows a line saying so.`,
   renamed: (said: string) => `${said} The task shows a line saying so, and the person can undo it.`,
 } as const;
 
@@ -100,7 +142,7 @@ export function notOwnersLine({
  * Why a call can't ask the app now, or the turn's words, newest first, when it may: as
  * `sign_in_agent`'s check, but the owner's words on a device they marked count as theirs too.
  */
-function computersRefusal(
+export function computersRefusal(
   context: ToolContext,
 ): { refused: string } | { words: readonly string[] } {
   const { turnId } = context;
@@ -116,16 +158,9 @@ function computersRefusal(
   return { words };
 }
 
-/** Asks the owner's app, until it answers, its connection goes, or the turn stops or ends. */
-async function asked(
-  action: ComputerAction,
-  computer: string | undefined,
-  context: ToolContext,
-): Promise<ComputerOutcome> {
-  const may = computersRefusal(context);
-  if ("refused" in may) return refuse(may.refused);
-  const { computers, turnId } = context;
-  if (computers === undefined) return refuse(COMPUTERS_WORDS.noApp(undefined));
+/** Aborts once the call or its turn stops or ends; `release` as soon as nothing waits for that. */
+export function whileAsked(context: ToolContext): { signal: AbortSignal; release(): void } {
+  const { turnId } = context;
   const over = new AbortController();
   const ended = () => over.abort();
   if (context.signal.aborted) ended();
@@ -137,12 +172,31 @@ async function asked(
         ((kind === "turn.stopping" || kind === "turn.ended") && payload.turnId === turnId),
     )
     .then(ended);
+  return {
+    signal: over.signal,
+    release() {
+      context.signal.removeEventListener("abort", ended);
+      ended();
+    },
+  };
+}
+
+/** Asks the owner's app, until it answers, its connection goes, or the turn stops or ends. */
+async function asked(
+  action: ComputerAction,
+  computer: string | undefined,
+  context: ToolContext,
+): Promise<ComputerOutcome> {
+  const may = computersRefusal(context);
+  if ("refused" in may) return refuse(may.refused);
+  const { computers } = context;
+  if (computers === undefined) return refuse(COMPUTERS_WORDS.noApp(undefined));
+  const { signal, release } = whileAsked(context);
   try {
     // A list asks the app the owner's newest word came from, as far as this engine remembers.
-    return await computers.ask(action, computer, over.signal, may.words);
+    return await computers.ask(action, computer, signal, may.words);
   } finally {
-    context.signal.removeEventListener("abort", ended);
-    over.abort();
+    release();
   }
 }
 
@@ -156,7 +210,7 @@ function refusalOf(answer: ComputerAnswer, mac: string | undefined): string | un
 }
 
 /** The outcome's answer, or the tool's refusal for every other end, `gone` once the app has gone. */
-function answerOf(
+export function answerOf(
   outcome: ComputerOutcome,
   gone: (mac: string | undefined) => string,
 ): { answer: ComputerAnswer; mac: string | undefined } {
@@ -286,8 +340,5 @@ export const renameComputer = defineTool({
   },
 });
 
-/**
- * Offered to every session at home, with or without an app open: the call says what to open or
- * update. Never on a machine's session, where Settings tools aren't either.
- */
-export const COMPUTERS_TOOLS = [listComputers, connectComputerAgain, renameComputer] as const;
+/** With `add_computer` and `remove_computer`, the tools for the person's computers (`COMPUTERS_TOOLS`). */
+export const LISTED_COMPUTER_TOOLS = [listComputers, connectComputerAgain, renameComputer] as const;

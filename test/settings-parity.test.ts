@@ -21,7 +21,7 @@ import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
 import { ACCESS_TOOLS } from "../packages/engine/src/tools/access-settings.ts";
 import { SETTING_CHANGE_TOOLS } from "../packages/engine/src/tools/change-setting.ts";
-import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/computers.ts";
+import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/remove-computer.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { SETTINGS_TOOLS as SUBSCRIPTION_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
@@ -73,7 +73,7 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 43;
+const NOT_YET = 40;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
@@ -410,7 +410,7 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
   it("#4093: every engine tool is a Settings tool or one listed as something else", () => {
     const settingsTools = SETTINGS_TOOLS.map((tool) => tool.name);
     expect(sorted(OFFERED.map((tool) => tool.name))).toEqual(
-      sorted([...settingsTools, ...Object.values(parity.hostTools), ...parity.otherTools]),
+      sorted([...settingsTools, ...new Set(Object.values(parity.hostTools)), ...parity.otherTools]),
     );
   });
 

@@ -2019,6 +2019,8 @@ describe("#3617: what each role may ask for", () => {
         "set_mac_level",
         "connect_computer_again",
         "rename_computer",
+        "add_computer",
+        "remove_computer",
         "list_computers",
         "sign_in_agent",
         "list_t3_threads",

@@ -29,8 +29,11 @@
     "writeMemory": "replace_memory"
   },
   "hostTools": {
+    "machineAdd": "add_computer",
     "machineConnectAgain": "connect_computer_again",
+    "machineRemove": "remove_computer",
     "machinesFound": "list_computers",
+    "otherComputerForget": "remove_computer",
     "otherComputerRename": "rename_computer"
   },
   "notYet": [
@@ -47,16 +50,13 @@
     "importStop",
     "importUndo",
     "installAgent",
-    "machineAdd",
     "machineForget",
     "machinePhoneRemove",
-    "machineRemove",
     "machineVerify",
     "moveAllow",
     "moveBot",
     "moveBots",
     "otherComputerConnect",
-    "otherComputerForget",
     "otherComputerPhoneCode",
     "pairedDeviceRemove",
     "pairedDeviceRename",

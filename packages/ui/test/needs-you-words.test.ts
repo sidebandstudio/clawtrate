@@ -99,6 +99,19 @@ describe("#3783: a row of what needs you", () => {
     expect(change()).toBe("Fern waits until you allow or decline it.");
   });
 
+  it("#3873: a card in lines for the owner leads with its first, then says the rest, or where it can be allowed", () => {
+    const prompt = "Add mini-2 to your computers\nClawtrate connects to it over SSH.";
+    const words = (more = {}, on?: string) =>
+      needsYouWords(row(asking("a", "approval", prompt, more)), false, on);
+    expect(words({ ownerOnly: true })).toMatchObject({
+      decision: "Add mini-2 to your computers",
+      change: "Clawtrate connects to it over SSH.",
+    });
+    expect(words({ ownerOnly: true }, "Studio").change).toBe(
+      "Fern waits until you allow it on Studio.",
+    );
+  });
+
   it("#4657: a View only bot's request says it would see the Mac, and one for more that it would control it", () => {
     const words = (action: Partial<ApprovalAction>, on?: string) =>
       needsYouWords(
