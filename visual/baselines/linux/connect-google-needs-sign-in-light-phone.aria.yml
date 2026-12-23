@@ -1,0 +1,11 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: desk@example.com Google account
+  - button "Switch, desk@example.com": Switch
+  - text: This account needs to sign in again No bot can use desk@example.com until it's signed in again.
+  - button "Sign in again"
+  - status
+- status

@@ -2,15 +2,15 @@
 // there, and under them removing all of its access. The switches, Send email, Remove and what each
 // of the account's other states says are the account page's own.
 
-import type { Bot, GoogleAbility, GoogleAccount } from "@clawtrate/core";
+import type { Bot, GoogleAbility, GoogleAccount, GoogleOffer } from "@clawtrate/core";
 import { useId, useLayoutEffect, useRef } from "react";
 import { Confirm } from "../bots/Dialog.tsx";
 import { ShieldIcon } from "../icons.tsx";
 import { SettingsCard, SettingsPage, SettingsRow } from "../settings/parts.tsx";
-import { AbilityRows, AccessEnd, landOnTab, type SendChoice } from "./AccountPage.tsx";
+import { AbilityRows, AccessEnd, useLanding, type SendChoice } from "./AccountPage.tsx";
 import { BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { GoogleMark } from "./parts.tsx";
-import { ACCESS_WORDS, accountState, listed } from "./words.ts";
+import { ACCESS_WORDS, accountState, googleOff, googleOffWords, listed } from "./words.ts";
 
 export function BotPage({
   bot,
@@ -19,6 +19,7 @@ export function BotPage({
   answerOn,
   notRemoved,
   sendFor,
+  offer,
   onToggle,
   onRemove,
   onRemoveAll,
@@ -32,6 +33,7 @@ export function BotPage({
   /** What Remove all left, or got no answer about, each account's in a sentence. */
   notRemoved: readonly { accountId: string; text: string }[];
   sendFor: (account: GoogleAccount) => SendChoice | null;
+  offer: GoogleOffer | undefined;
   onToggle: (account: GoogleAccount, ability: GoogleAbility, on: boolean) => void;
   onRemove: (account: GoogleAccount) => void;
   onRemoveAll: (accounts: readonly GoogleAccount[]) => void;
@@ -49,6 +51,7 @@ export function BotPage({
             busy={busy}
             answer={answerOn(account)}
             send={sendFor(account)}
+            offer={offer}
             onToggle={(ability, on) => onToggle(account, ability, on)}
             onRemove={() => onRemove(account)}
           />
@@ -88,6 +91,7 @@ function BotOnAccount({
   busy,
   answer,
   send,
+  offer,
   onToggle,
   onRemove,
 }: {
@@ -96,11 +100,12 @@ function BotOnAccount({
   busy: boolean;
   answer: string | null;
   send: SendChoice | null;
+  offer: GoogleOffer | undefined;
   onToggle: (ability: GoogleAbility, on: boolean) => void;
   onRemove: () => void;
 }) {
   const id = useId();
-  const state = accountState(account);
+  const state = accountState(account, offer);
   return (
     <div
       className="cx-panel cx-bot-account"
@@ -118,7 +123,14 @@ function BotOnAccount({
         />
         {state === null ? (
           <div className="cx-permissions cx-bot-rows">
-            <AbilityRows account={account} bot={bot} busy={busy} send={send} onToggle={onToggle} />
+            <AbilityRows
+              account={account}
+              bot={bot}
+              busy={busy}
+              send={send}
+              offer={offer}
+              onToggle={onToggle}
+            />
           </div>
         ) : (
           state.title !== null && (
@@ -131,8 +143,20 @@ function BotOnAccount({
           {answer}
         </p>
       )}
+      {state === null && googleOff(account, offer) && (
+        <p className="cx-line" data-testid="access-off">
+          {googleOffWords}
+        </p>
+      )}
       {state === null ? (
-        <AccessEnd account={account} bot={bot} busy={busy} send={send} onRemove={onRemove} />
+        <AccessEnd
+          account={account}
+          bot={bot}
+          busy={busy}
+          send={send}
+          offer={offer}
+          onRemove={onRemove}
+        />
       ) : (
         state.title === null && (
           <p className="cx-line" data-testid="access-update">
@@ -158,12 +182,13 @@ function RemoveAllRow({
 }) {
   const id = useId();
   const ref = useRef<HTMLButtonElement>(null);
+  const land = useLanding();
   useLayoutEffect(() => {
     const button = ref.current;
     return () => {
-      if (button && document.activeElement === button) queueMicrotask(() => landOnTab(null));
+      if (button && document.activeElement === button) queueMicrotask(() => land(null));
     };
-  }, []);
+  }, [land]);
   return (
     <button
       ref={ref}

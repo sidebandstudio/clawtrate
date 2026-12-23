@@ -320,9 +320,7 @@ if (isEngineUpdateScene(engineScene))
 // The engine owner's Google accounts in Settings' Connections (`connections=`).
 const connectionsName = params.get("connections");
 if (isConnectionsScene(connectionsName))
-  bridge.setState((state) =>
-    connectionsScene(connectionsName, state, params.get("sendchoice") === "on"),
-  );
+  bridge.setState((state) => connectionsScene(connectionsName, state, params));
 // Past calls with the open task's bot (`calls=`), on an engine that keeps them.
 if (params.has("calls"))
   bridge.setState((state) =>

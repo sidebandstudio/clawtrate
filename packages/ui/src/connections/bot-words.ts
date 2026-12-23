@@ -1,6 +1,6 @@
 // The words of Settings › Connections by bot: the choice above the list, the one line that says
 // what a bot can use across the Google accounts, and removing all of its access.
-import type { GoogleAbility, GoogleAccount } from "@clawtrate/core";
+import type { GoogleAbility, GoogleAccount, GoogleOffer } from "@clawtrate/core";
 import { ACCESS_WORDS, allowedFor, holds, listed, renewFor, sendOf } from "./words.ts";
 
 export const BY_WORDS = {
@@ -34,15 +34,20 @@ export type BotLine = { text: string; google: boolean; amber: boolean };
 /**
  * What a bot can use, across the accounts: only what is in effect, an ability set to Allow or an
  * Ask to send. With none, access turned off as the bot's setup changed says that. An account that
- * stops being connected keeps no grant, so it gives none. Null while no engine has said, or from
- * one that can't say which grants work.
+ * stops being connected keeps no grant, so it gives none. Where the engine offers nothing of
+ * Google, that is said of what it holds. Null while no engine has said, or from one that can't say
+ * which grants work.
  */
 export function botLine(
   accounts: readonly GoogleAccount[] | undefined,
   botId: string,
+  offer?: GoogleOffer,
 ): BotLine | null {
   if (!accounts || accounts.some((each) => !each.grantsKnown)) return null;
-  const connected = accounts.filter((each) => each.confirmed && each.state === "connected");
+  const confirmed = accounts.filter((each) => each.confirmed);
+  if (offer?.groups.length === 0 && confirmed.some((each) => holds(each, botId)))
+    return { text: ACCESS_WORDS.googleOff, google: true, amber: false };
+  const connected = confirmed.filter((each) => each.state === "connected");
   const services = new Set(
     connected.flatMap((each) => [
       ...allowedFor(each, botId).map((ability) => SERVICE[ability]),

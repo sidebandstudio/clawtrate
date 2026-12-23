@@ -2527,6 +2527,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         state: ENUM,
         confirmed: FLAG,
         offered: list(3, ENUM),
+        held: list(3, ENUM),
         grantsKnown: FLAG,
         bots: list(
           MAX_BOTS,
