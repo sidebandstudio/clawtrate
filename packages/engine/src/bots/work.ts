@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import { ownSettingsOnly } from "@clawtrate/agents";
+import { leftToAsk, ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
@@ -365,13 +365,15 @@ export type BotSettings = Pick<
 /**
  * How a ready bot runs, from the record alone; undefined when it is not ready. It runs on its
  * subscription, or on its agent's default when that subscription is not of its agent. The one
- * source of these settings: a resolved setup is built from it and checked against it.
+ * source of these settings: a resolved setup is built from it and checked against it. A tool its
+ * rules turn off is refused, so it isn't among those the bot asks about.
  */
 export function botSettingsOf(state: StateView, botId: string): BotSettings | undefined {
   const bot = state.bot(botId);
   if (bot?.status !== "ready") return undefined;
   const named = state.subscription(bot.subscription);
   const subscription = named?.agent === bot.agent ? named : undefined;
+  const askFirst = leftToAsk(bot.askFirst, bot.rules?.deny ?? []);
   return {
     agent: bot.agent,
     subscription: subscription?.id ?? bot.agent,
@@ -381,7 +383,7 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
     fast: bot.fast,
     permissions: bot.permissions === "full" ? "full-access" : "ask",
     ...(bot.rules === null ? {} : { botRules: bot.rules }),
-    ...(bot.askFirst.length > 0 && { askFirst: bot.askFirst }),
+    ...(askFirst.length > 0 && { askFirst }),
   };
 }
 

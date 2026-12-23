@@ -10,7 +10,6 @@ import {
   cleanText,
   ProgramNotFoundError,
   notHeldLine,
-  leftToAsk,
   notAsked,
   RULES_ENFORCED,
   isAboutServer,
@@ -2670,11 +2669,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     // A bot never runs without its rules: one its agent's program can't hold stops the turn.
     // A connected tool is asked about by its adapter, on another machine by one that says it can.
-    // One its rules turn off is refused, and needs no asking about.
-    const { askFirst: listed = [], ...setup } = bot;
-    const { botRules } = setup;
-    const askFirst = leftToAsk(listed, botRules?.deny ?? []);
-    bot = askFirst.length > 0 ? { ...setup, askFirst } : setup;
+    const { botRules, askFirst = [] } = bot;
     const held = asksHeld(bot.agent);
     const unruled = botRules ? unenforced(botRules, RULES_ENFORCED[bot.agent] ?? []) : [];
     const asks = asksHeld(bot.agent, adapter.capabilities());
