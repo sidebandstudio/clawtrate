@@ -1944,7 +1944,12 @@ export function Chat({
         {inChat && tryAgain("chat-try-again")}
       </Empty>
     );
-  } else if (!transcript || (transcript.status === "loading" && !hasConversation)) {
+  } else if (
+    // A task the engine lists with no messages opens on its empty chat, not a loading view that
+    // its record then replaces as the page slides in (#3220).
+    !task.noMessages &&
+    (!transcript || (transcript.status === "loading" && !hasConversation))
+  ) {
     body = (
       <View
         accessibilityLabel={W.loading}
