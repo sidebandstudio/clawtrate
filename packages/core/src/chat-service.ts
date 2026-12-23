@@ -282,7 +282,8 @@ export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId" | "reply"
 
 /**
  * One post at most, for ever: the service consumes `sendId` before it calls the provider, and gives
- * a repeat the outcome it kept. It never tries a post again by itself.
+ * a repeat the outcome it kept. It never tries a post again by itself. `card-gone` is no post and
+ * names its card: its id isn't kept, and a repeat of it changes nothing.
  */
 export interface ChatSend {
   t: "call";

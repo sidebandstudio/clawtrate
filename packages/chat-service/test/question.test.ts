@@ -22,52 +22,52 @@ type Measured = [alone: number[], everything: number[]];
 const COST = {
   slack: {
     plain: [
-      [1, 4.15, 41, 9],
-      [1, 4.25, 46.1, 13.7],
+      [1, 4.15, 39, 8],
+      [1, 4.25, 43, 10.7],
     ],
     reads: [
-      [2, 6.15, 48, 10],
-      [2, 7.25, 65.1, 21.5],
+      [2, 6.15, 46, 9],
+      [2, 7.25, 62, 18.5],
     ],
     gives: [
-      [2, 8.2, 67, 14],
-      [2, 8.3, 74.05, 20.7],
+      [2, 8.2, 63, 12],
+      [2, 8.3, 69, 16.7],
     ],
     posts: [
-      [2, 8.3, 81, 18],
-      [2, 9.4, 102.3, 32.7],
+      [2, 8.3, 77, 16],
+      [2, 9.4, 97, 28.7],
     ],
   },
   discord: {
     plain: [
       [1, 4.15, 41, 10],
-      [1, 5.25, 52.95, 20.7],
+      [1, 5.25, 63.45, 19.7],
     ],
     reads: [
       [2, 6.15, 49, 12],
-      [2, 8.25, 73.95, 32.5],
+      [2, 8.25, 84.45, 30.5],
     ],
     gives: [
       [2, 8.15, 54, 14],
-      [2, 9.25, 66.95, 25.7],
+      [2, 9.25, 77.45, 24.7],
     ],
     posts: [
-      [2, 7.25, 65, 16],
-      [2, 8.35, 80, 29.7],
+      [2, 7.25, 64, 14],
+      [2, 8.35, 88.5, 25.7],
     ],
   },
   listener: {
     mention: [
-      [0, 0, 0, 0],
-      [0, 0, 0, 0],
+      [2, 17.75, 128, 31],
+      [2, 18.85, 194, 48],
     ],
     direct: [
-      [0, 0, 0, 0],
-      [0, 0, 0, 0],
+      [0, 7.35, 43, 11],
+      [0, 7.45, 47.35, 14.7],
     ],
   },
 } satisfies Record<string, Record<string, Measured>>;
-/** Less than one request or one written row more for each question. */
+/** Less than one request or one written row for each question. */
 const SPARE = [0, 0.5, 5, 0.5];
 
 let world: World;
@@ -124,13 +124,13 @@ const measure = async (question: () => Promise<void>) => {
     written,
   ]);
 };
-/** A cheaper one passes too: then its numbers above can come down. */
-const costsAtMost = async (question: () => Promise<void>, most: Measured) => {
+/** Fails for a cheaper one too: then its numbers above come down. */
+const expectCost = async (question: () => Promise<void>, known: Measured) => {
   const cost = await measure(question);
-  const over = cost.flatMap((one, i) =>
-    one.filter((n, kind) => n > most[i]![kind]! + SPARE[kind]!),
+  const other = cost.flatMap((one, i) =>
+    one.filter((n, kind) => Math.abs(n - known[i]![kind]!) > SPARE[kind]!),
   );
-  expect(over, `measured ${JSON.stringify(cost)}`).toEqual([]);
+  expect(other, `measured ${JSON.stringify(cost)}`).toEqual([]);
 };
 const send = async (threadId: string, what: object, reply?: string) => {
   const answer = await engine.call({
@@ -211,7 +211,7 @@ describe("one question in Slack", () => {
 
   it("#4187: plain", async () => {
     await world.link(engine);
-    await costsAtMost(async () => answered(await ask()), COST.slack.plain);
+    await expectCost(async () => answered(await ask()), COST.slack.plain);
   });
 
   it("#4187: with a file, which the bot reads", async () => {
@@ -223,7 +223,7 @@ describe("one question in Slack", () => {
       await read(id);
       await answered(thread);
     };
-    await costsAtMost(question, COST.slack.reads);
+    await expectCost(question, COST.slack.reads);
   });
 
   it("#4187: answered with a file", async () => {
@@ -238,7 +238,7 @@ describe("one question in Slack", () => {
       await send(thread, { as: "files", files: [id] });
       await send(thread, DONE);
     };
-    await costsAtMost(question, COST.slack.gives);
+    await expectCost(question, COST.slack.gives);
   });
 
   it("#4187: in a channel, with Post", async () => {
@@ -266,7 +266,7 @@ describe("one question in Slack", () => {
       await send(mention.ts, ANSWER);
       await send(mention.ts, { as: "card-gone", card, posted: true });
     };
-    await costsAtMost(question, COST.slack.posts);
+    await expectCost(question, COST.slack.posts);
   });
 });
 
@@ -296,7 +296,7 @@ describe("one command at Discord", () => {
       const { threadId, reply } = await ask();
       await answered(threadId, reply);
     };
-    await costsAtMost(question, COST.discord.plain);
+    await expectCost(question, COST.discord.plain);
   });
 
   it("#4187: with a file, which the bot reads", async () => {
@@ -307,7 +307,7 @@ describe("one command at Discord", () => {
       await read(id);
       await answered(threadId, reply);
     };
-    await costsAtMost(question, COST.discord.reads);
+    await expectCost(question, COST.discord.reads);
   });
 
   it("#4187: answered with a file", async () => {
@@ -324,7 +324,7 @@ describe("one command at Discord", () => {
       expect(await file.json()).toEqual({ outcome: "posted" });
       await send(threadId, DONE, reply);
     };
-    await costsAtMost(question, COST.discord.gives);
+    await expectCost(question, COST.discord.gives);
   });
 
   it("#4187: in a server, with Post", async () => {
@@ -339,7 +339,7 @@ describe("one command at Discord", () => {
       await send(threadId, ANSWER, reply);
       await send(threadId, { as: "card-gone", card, posted: true }, reply);
     };
-    await costsAtMost(question, COST.discord.posts);
+    await expectCost(question, COST.discord.posts);
   });
 });
 
@@ -384,7 +384,7 @@ describe("one message to the app's bot at Discord", () => {
       await send(thread, ANSWER);
       expect(server.gateway.texts(thread)).toEqual([ANSWER.text]);
     };
-    await costsAtMost(question, COST.listener.mention);
+    await expectCost(question, COST.listener.mention);
     expect(server.gateway.texts(CHANNEL)).toEqual([]);
   });
 
@@ -396,6 +396,6 @@ describe("one message to the app's bot at Discord", () => {
       await answered(DIRECT);
       expect(server.gateway.texts(DIRECT).at(-1)).toBe(ANSWER.text);
     };
-    await costsAtMost(question, COST.listener.direct);
+    await expectCost(question, COST.listener.direct);
   });
 });

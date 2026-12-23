@@ -113,6 +113,18 @@ describe("A mention in a server", () => {
     expect(server.theirs().at(-1)!.call).toBe(`DELETE /webhooks/${APP}/T/messages/@original`);
   });
 
+  it("#4187: a card said to be gone twice, before the post and after it, changes nothing", async () => {
+    const { delivery, engine, thread } = await ready();
+    const gone = { as: "card-gone", card: "card-1", posted: true };
+    const say = () => server.send(engine, delivery, gone, { sendId: "gone-1" });
+    await say();
+    await say();
+    await server.send(engine, delivery, { as: "post", text: "canary-answer" });
+    await say();
+    expect(server.gateway.texts(thread)).toEqual(["canary-answer"]);
+    expect(server.world.host.everything()).not.toContain('"key":"send:gone-1"');
+  });
+
   it("#4187: Don't post leaves 'No answer was posted.' and no button", async () => {
     const at = await ready();
     await see(at);
@@ -574,6 +586,26 @@ describe("A direct message", () => {
     expect(server.gateway.texts(DIRECT)).toEqual(["canary-there"]);
     await server.send(engine, delivery, { as: "status", status: "done" });
     expect(server.gateway.texts(DIRECT)).toEqual(["canary-there"]);
+  });
+
+  it("#4187: a late repeat of 'done' leaves the line of the next question", async () => {
+    const engine = await direct();
+    const texts = () => server.gateway.texts(DIRECT);
+    const ask = async (words: string) => {
+      const message = server.direct(words);
+      server.gateway.happen("MESSAGE_CREATE", message);
+      const delivery = await engine.seen("event", (one) => one.eventId === message.id);
+      await soon(() => expect(texts()).toEqual([LINES.working(FACE.name)]));
+      return delivery;
+    };
+    const first = await ask("canary-one");
+    const done = () =>
+      server.send(engine, first, { as: "status", status: "done" }, { sendId: "done-1" });
+    await done();
+    expect(texts()).toEqual([]);
+    await ask("canary-two");
+    expect(await done()).toMatchObject({ value: { outcome: "posted" } });
+    expect(texts()).toEqual([LINES.working(FACE.name)]);
   });
 
   it("#4187: gets the plain line once everybody's day is used up, and starts nothing", async () => {

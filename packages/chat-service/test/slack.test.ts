@@ -431,8 +431,9 @@ describe("a visible sign", () => {
 });
 
 describe("a post", () => {
+  const own = engineKey();
   const ready = async () => {
-    const engine = await world.engine();
+    const engine = await world.engine({}, own);
     const linkId = await world.link(engine);
     await world.post(world.event(world.direct("go")));
     const { threadId } = await engine.seen("event");
@@ -447,7 +448,7 @@ describe("a post", () => {
         what: { as: "post", text },
         ...more,
       });
-    return { engine, linkId, send };
+    return { engine, linkId, send, threadId };
   };
 
   it("#4187: is made once for each id, whatever became of the first try", async () => {
@@ -463,6 +464,40 @@ describe("a post", () => {
       { value: { outcome: "posted" } },
     ]);
     expect(world.slack.of("chat.postMessage")).toHaveLength(2);
+  });
+
+  it("#4187: in a private conversation leaves no note of its thread, which nobody would read", async () => {
+    const { send } = await ready();
+    expect(await send("one")).toMatchObject({ value: { outcome: "posted" } });
+    expect(world.host.everything()).toContain('"key":"send:one"');
+    expect(world.host.everything()).not.toContain('"key":"thread:');
+  });
+
+  it("#4187: a late repeat of 'done' doesn't end the next question of its thread", async () => {
+    const { engine, send, threadId } = await ready();
+    const done = { what: { as: "status", status: "done" } };
+    expect(await send("done-1", "", done)).toMatchObject({ value: { outcome: "posted" } });
+    await world.post(world.event(world.direct("and then?", { thread_ts: threadId })));
+    await engine.seen("event", (one) => "text" in one && one.text === "and then?");
+    await world.host.settled();
+    await world.restart();
+    const again = await world.engine({}, own);
+    const late = { kind: "send", sendId: "done-1", linkId: "link-1", threadId, at: world.now() };
+    expect(await again.call({ ...late, ...done })).toMatchObject({ value: { outcome: "posted" } });
+    const signs = world.slack.of("agents.sessions.setStatus").map(({ body }) => body.status);
+    expect(signs).toEqual(["processing", "active", "processing"]);
+  });
+
+  it("#4187: a card that is gone is said by its own id, so a repeat changes nothing", async () => {
+    const { send } = await ready();
+    const offer = { what: { as: "offer", card: "card-1", text: "A new chat?" } };
+    expect(await send("offer", "", offer)).toMatchObject({ value: { outcome: "posted" } });
+    const gone = { what: { as: "card-gone", card: "card-1", text: "A new chat began." } };
+    expect(await send("gone", "", gone)).toMatchObject({ value: { outcome: "posted" } });
+    expect(await send("gone", "", gone)).toMatchObject({ value: { why: "too-late" } });
+    expect(world.slack.of("chat.update")).toHaveLength(1);
+    expect(world.slack.of("chat.postMessage")).toHaveLength(1);
+    expect(world.host.everything()).not.toContain('"key":"send:gone"');
   });
 
   it("#4187: is tried once more only where Slack said it took nothing", async () => {

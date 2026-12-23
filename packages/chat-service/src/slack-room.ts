@@ -237,7 +237,7 @@ export class SlackRoom extends InstallationRoom {
     const came = this.taken(user, `${channel}-${ts}`, full);
     if (came === "before") return;
     if (came !== "new") return this.host.background(this.#usedUp(came, spot, link));
-    if (thread !== ts) this.#answered(channel, thread);
+    if (thread !== ts) this.#answered(spot.audience, channel, thread);
     if (!link) return this.host.background(this.#stranger(spot, ts));
     // Only a message to the app itself says which conversation is theirs. A press says nothing of
     // someone from outside, so the link remembers that too.
@@ -567,7 +567,7 @@ export class SlackRoom extends InstallationRoom {
         const answer = await this.once(link, () =>
           this.#call("chat.postMessage", { channel, text, ...inThread, ...look }),
         );
-        if (answer.ok !== false && thread) this.#answered(channel, thread);
+        if (answer.ok !== false) this.#answered(link.audience, channel, thread);
         return outcome(answer);
       }
       case "files": {
@@ -586,7 +586,7 @@ export class SlackRoom extends InstallationRoom {
             unfurl_media: true,
           }),
         );
-        if (answer.ok !== false && thread) this.#answered(channel, thread);
+        if (answer.ok !== false) this.#answered(link.audience, channel, thread);
         return outcome(answer);
       }
       case "card": {
@@ -740,8 +740,9 @@ export class SlackRoom extends InstallationRoom {
     return { links };
   }
 
-  /** A thread with a reply is one people look into. */
-  #answered(channel: string, thread: string): void {
+  /** A thread with a reply is one people look into. A private conversation is one thread anyway. */
+  #answered(audience: Spot["audience"], channel: string, thread: string | null): void {
+    if (audience === "private" || thread === null) return;
     this.host.kept.put(`thread:${channel}:${thread}`, { at: this.parts.now() });
     this.plan(this.parts.now() + KEEP_MS);
   }

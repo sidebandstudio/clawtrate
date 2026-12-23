@@ -723,14 +723,17 @@ export class EngineRoom implements EnginePort {
       throw new Refused("refused");
     const under = this.#sending.get(sendId);
     if (under) return under;
-    const link = this.#consume({ sendId, at }, linkId);
+    // It names its card, so said again it changes nothing. Any other one could: a "done" said late
+    // would end the next question of its thread.
+    const keep = record(frame.what)!.as !== "card-gone";
+    const link = this.#consume({ sendId, at }, linkId, keep);
     if ("outcome" in link) return link;
     const work = this.#parts
       .installation(link.installationId)
       .send(this.#id, frame as unknown as ChatSend)
       .catch((): ChatSendOutcome => ({ outcome: "uncertain" }))
       .then((outcome) => {
-        this.#settle(sendId, outcome);
+        if (keep) this.#settle(sendId, outcome);
         this.#sending.delete(sendId);
         return outcome;
       });
@@ -740,7 +743,11 @@ export class EngineRoom implements EnginePort {
   }
 
   /** Uses up a send's id, before anything leaves. Else what became of it, or why it may not go. */
-  #consume({ sendId, at }: { sendId: string; at: number }, linkId: string): Link | ChatSendOutcome {
+  #consume(
+    { sendId, at }: { sendId: string; at: number },
+    linkId: string,
+    keep = true,
+  ): Link | ChatSendOutcome {
     const { kept } = this.#host;
     const before = kept.get<Sent>(`send:${sendId}`);
     // The room stopped while this one was under way, so what came of it is unknown for ever.
@@ -752,6 +759,7 @@ export class EngineRoom implements EnginePort {
     const link = kept.get<Link>(`link:${linkId}`);
     if (!link) return { outcome: "failed", why: "not-linked" };
     if (!this.#count("calls")) return { outcome: "failed", why: "slow-down" };
+    if (!keep) return link;
     kept.put(`send:${sendId}`, { at: now } satisfies Sent);
     this.#wake(now + KEEP_MS);
     return link;
