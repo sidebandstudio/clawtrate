@@ -1247,10 +1247,14 @@ async function prepareLocked(
   if (problem) stop(`${problem} Nothing was built.`);
   // Both are set, or neither: one alone is a problem above.
   const early = !!given[EARLY_GROUPS]?.trim() && !given[EARLY_CLIENT_ID]?.trim();
-  if (early && !namedGroups(given[EARLY_GROUPS]).length)
-    stop(
-      `${EARLY_GROUPS} names no group: Google sign-in needs mail, calendar or both. Nothing was built.`,
-    );
+  if (early) {
+    // Each one named has to be known: a mistyped one would otherwise only be missing from the beta.
+    const named = given[EARLY_GROUPS]!.split(",").filter((group) => group.trim());
+    if (!named.length || namedGroups(given[EARLY_GROUPS]).length !== named.length)
+      stop(
+        `${EARLY_GROUPS} has to name mail, calendar or both, and nothing else. Nothing was built.`,
+      );
+  }
   const read = readSecrets(runner, early ? EARLY_NAMES : []);
   if (!read.ok) {
     stop(
@@ -1261,7 +1265,11 @@ async function prepareLocked(
   // On a copy: neither the environment nor the caller's object gets them.
   if (early) {
     given = { ...given };
-    for (const name of EARLY_NAMES) given[EARLY_SECRETS[name]] = secrets[name];
+    for (const name of EARLY_NAMES) {
+      const value = secrets[name]!.trim();
+      if (/[\s\p{Cc}]/u.test(value)) stop(`${name} has a space or line break. Nothing was built.`);
+      given[EARLY_SECRETS[name]] = value;
+    }
   }
   if (runner("git", ["status", "--porcelain"]).stdout.trim())
     stop("Commit or remove local changes first: a release is built from a clean checkout.");

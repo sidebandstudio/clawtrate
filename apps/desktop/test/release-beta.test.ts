@@ -200,7 +200,11 @@ let output: string[];
 beforeEach(() => {
   output = [];
   for (const stream of ["log", "error"] as const)
-    vi.spyOn(console, stream).mockImplementation((text) => void output.push(String(text)));
+    // An error as the console prints it: with its cause and what else it carries.
+    vi.spyOn(console, stream).mockImplementation(
+      (text) =>
+        void output.push(text instanceof Error ? inspect(text, { depth: null }) : String(text)),
+    );
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -3834,13 +3838,13 @@ copyFileSync(file, ${JSON.stringify(module)});
     },
   );
 
-  it.each(["calender", " , ", "gmail,drive"])(
-    "#4941: early groups that name no group (%j) stop the release before the vault is asked",
+  it.each(["calender", " , ", "gmail,drive", "mail,calender", "Calendar"])(
+    "#4941: early groups that aren't mail, calendar or both (%j) stop the release before the vault is asked",
     async (groups) => {
       const { ended, asked, seen } = await release({ [GROUPS]: groups });
       expect(ended).toBe(1);
       expect(output).toEqual([
-        `${GROUPS} names no group: Google sign-in needs mail, calendar or both. Nothing was built.`,
+        `${GROUPS} has to name mail, calendar or both, and nothing else. Nothing was built.`,
       ]);
       expect(asked).toEqual([]);
       expect(seen.map(({ tool }) => tool)).toEqual(["ps -o"]);
@@ -3873,6 +3877,21 @@ copyFileSync(file, ${JSON.stringify(module)});
       expect(output).toEqual([
         `The vault has no value for ${missing.join(", ")}. Add ${missing.length > 1 ? "them" : "it"} and run again. Nothing was built.`,
       ]);
+      expect([...new Set(seen.map(({ tool }) => tool))]).toEqual(["ps -o", "fleet secret"]);
+    },
+  );
+
+  it.each([
+    ["GOOGLE_CLAWTRATE_EARLY_CLIENT_ID", "early-client\nmade-up-early"],
+    ["GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET", "made-up early"],
+    ["GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET", "made-up\0early"],
+  ])(
+    "#4941: %s with a space or line break in the vault stops the release before it builds, naming no value (%j)",
+    async (name, value) => {
+      const held = { ...SECRETS, ...PAIR, [name]: value };
+      const { ended, seen } = await release({ [GROUPS]: "calendar" }, held);
+      expect(ended).toBe(1);
+      expect(output).toEqual([`${name} has a space or line break. Nothing was built.`]);
       expect([...new Set(seen.map(({ tool }) => tool))]).toEqual(["ps -o", "fleet secret"]);
     },
   );
