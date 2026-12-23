@@ -38,7 +38,7 @@ import {
   type ReactNode,
 } from "react";
 import { Creature } from "./Avatar.tsx";
-import { backgroundStopped } from "./background-engine.ts";
+import { backgroundShown, backgroundStopped } from "./background-engine.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
@@ -1860,6 +1860,8 @@ export function OtherPhone({
   onAsked: () => void;
 }) {
   const bridge = useBridge();
+  const { connection, botHomes } = useClawtrateState();
+  const keyWords = KEY_WORDS[backgroundShown(connection, botHomes) ? "background" : "there"];
   const [code, setCode] = useState<
     { link: string; expiresAtMs: number } | "asking" | "failed" | "expired" | KeyMissing | null
   >(null);
@@ -1919,7 +1921,7 @@ export function OtherPhone({
         )}
         {(code === "failed" || noKey) && (
           <p className="form-error" role="alert">
-            {noKey ? KEY_WORDS.there[noKey.why](other.name) : OTHER_WORDS.problems.phone}
+            {noKey ? keyWords[noKey.why](other.name) : OTHER_WORDS.problems.phone}
           </p>
         )}
       </div>

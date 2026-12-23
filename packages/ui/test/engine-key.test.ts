@@ -252,4 +252,45 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
       if (why === "gone") await act(() => shown.unmount());
     }
   });
+
+  it("#4124: this Mac's background engine names Terminal alone, on each screen that adds a device, and another computer keeps its words", async () => {
+    const command = "make a new key with clawtrate-engine pair --new-key in Terminal";
+    const backgroundEngine = { state: "open", launcher: true, app: "on" } as const;
+    const background: ConnectionState = { ...theirs, backgroundEngine };
+    const other: OtherComputer = {
+      name: "studio",
+      host: "studio.example.net",
+      current: true,
+      here: "this Mac",
+    };
+    const elsewhere: ConnectionState = { ...background, otherComputer: other };
+    for (const why of ["gone", "unreadable"] as const) {
+      const said = KEY_WORDS.background[why]();
+      expect(said).toContain(command);
+      expect(said).not.toContain("in Clawtrate");
+      const noKey = { kind: "no-key", why };
+      const phone = (name: string) =>
+        createElement(OtherPhone, { other: { name }, ask: 0, onAsked() {} });
+      const add = (home: string) => createElement(AddPage, { home, onSsh() {} });
+      for (const [page, answers, connection, words] of [
+        [phone("this Mac"), { otherComputerPhoneCode: [noKey] }, background, said],
+        [add("This Mac"), { workCode: [noKey] }, background, said],
+        [
+          phone("studio"),
+          { otherComputerPhoneCode: [noKey] },
+          elsewhere,
+          KEY_WORDS.there[why]("studio"),
+        ],
+        [add("studio"), { workCode: [noKey] }, elsewhere, KEY_WORDS.there[why]("studio")],
+      ] as const) {
+        await mount(page, answers as unknown as Parameters<typeof mount>[1], connection);
+        await press("Make a code");
+        expect(text()).toContain(words);
+        expect(buttons()).not.toContain("Make a new key");
+        await act(() => shown.unmount());
+      }
+      expect(refusalOf(`key-${why}`, "This Mac", true)).toEqual({ line: [said], button: "again" });
+      expect(refusalOf(`key-${why}`, "studio").line).toEqual([KEY_WORDS.there[why]("studio")]);
+    }
+  });
 });

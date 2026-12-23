@@ -405,7 +405,7 @@ export function foldShell(
   // Whether this computer joined another engine, and its last move there.
   const work = shell.work;
   const sameWork = JSON.stringify(work) === JSON.stringify(state.engineWork);
-  // The devices waiting for a yes, to a connection that may change settings, while any waits.
+  // The devices waiting for a yes, to a connection that may change settings.
   const joining = shell.joining && {
     letIn: shell.joining.letIn === true,
     requests: shell.joining.requests.map(({ id, codeId, name, askedAt, expiresAt }) => ({
@@ -415,6 +415,9 @@ export function foldShell(
       askedAt,
       expiresAt,
     })),
+    ...(shell.joining.answered && {
+      answered: { id: shell.joining.answered.id, yes: shell.joining.answered.yes },
+    }),
   };
   const sameJoining = JSON.stringify(joining) === JSON.stringify(state.joining);
   // The local network: whether it is on and listens, and, to the engine's owner alone, why it

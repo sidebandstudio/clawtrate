@@ -61,8 +61,16 @@ export type JoinRequest = {
   expiresAt: number;
 };
 
-/** The devices that wait, and whether this connection may say yes. Any of them may say no. */
-export type Joining = { letIn: boolean; requests: JoinRequest[] };
+/**
+ * The devices that wait, the longest waiting first, and whether this connection may say yes. Any of
+ * them may say no. `answered`: the last request answered, on any device: one that went without it
+ * ended by itself. There while a device that joins would wait, though none does.
+ */
+export type Joining = {
+  letIn: boolean;
+  requests: JoinRequest[];
+  answered?: { id: string; yes: boolean };
+};
 
 /** The most devices an engine keeps waiting at once (`MAX_WAITING_JOINS`). */
 export const MAX_JOIN_REQUESTS = 5;

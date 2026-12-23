@@ -6,6 +6,7 @@
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useState } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
+import { backgroundShown } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime } from "../format.ts";
@@ -223,7 +224,8 @@ const joinCommand = (code: Extract<WorkCode, { kind: "made" }>) =>
  */
 export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
+  const { connection, botHomes } = useClawtrateState();
+  const keyWords = KEY_WORDS[backgroundShown(connection, botHomes) ? "background" : "there"];
   const [code, setCode] = useState<WorkCode | null>(null);
   const [asking, setAsking] = useState(false);
   const [askingKey, setAskingKey] = useState(false);
@@ -253,9 +255,7 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
             {code?.kind === "failed" ? (
               <small role="alert">{W.codeFailed}</small>
             ) : noKey ? (
-              <small role="alert">
-                {makesKey ? keyLine(noKey) : KEY_WORDS.there[noKey.why](home)}
-              </small>
+              <small role="alert">{makesKey ? keyLine(noKey) : keyWords[noKey.why](home)}</small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
             ) : (

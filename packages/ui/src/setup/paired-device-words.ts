@@ -25,11 +25,12 @@ const UNSURE: Record<DeviceAction, (name: string) => string> = {
 
 export const PAIRED_WORDS = {
   group: "Paired devices",
+  unfamiliar: "Remove any you don't know.",
   connected: "Connected",
   lastSeen: (when: string) => `Last seen ${when}`,
-  /** When it paired, and for a tie at the second the end of its id: devices of one name told apart. */
-  paired: (when: string, idEnd: string | null) =>
-    idEnd === null ? `Paired ${when}` : `Paired ${when} · ID ending ${idEnd}`,
+  /** When it joined, and for a tie at the second the end of its id: devices of one name told apart. */
+  joined: (when: string, idEnd: string | null) =>
+    idEnd === null ? `Joined ${when}` : `Joined ${when} · ID ending ${idEnd}`,
   /** A device as its row's buttons and the confirmation name it: its name, then that detail. */
   which: (name: string, detail: string | null) =>
     detail === null ? name : `${name}, ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`,
@@ -70,8 +71,12 @@ export const PAIRED_WORDS = {
   iPhoneNoCode: "This iPhone can't be marked as yours yet. It needs a newer version of the app.",
   markYes: "Yes, it's mine",
   removeTitle: (name: string) => `Remove ${name}?`,
-  removeLine: (which: string, machine: string) =>
-    `${which} will no longer open the bots on ${machine}. To use it again, pair it with a new code.`,
+  /** `which` tells it from another, or is its `name` alone. */
+  removeLine: (which: string, name: string, machine: string) =>
+    `${which}${which === name ? "" : ","} will no longer open the bots on ${machine}. To use it again, pair it with a new code.`,
+  /** Removing the last other device, where only another one or the administrator lets this app in. */
+  removeLastOther: (machine: string) =>
+    `This is the last device that could let this app back in. Without it, only the administrator's command on ${machine} can.`,
   // The announcer, on a confirmed result only.
   removed: (name: string) => `Removed ${name}`,
   renamed: (name: string) => `Renamed to ${name}`,

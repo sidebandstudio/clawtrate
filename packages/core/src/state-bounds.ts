@@ -2820,6 +2820,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         expiresAt: NUMBER,
       }),
     ),
+    answered: object<NonNullable<Joining["answered"]>>()({ id: ID, yes: FLAG }),
   }),
   engineWork: object<EngineWork>()({
     joined: FLAG,

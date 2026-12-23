@@ -14,6 +14,8 @@ import {
 } from "../../../apps/desktop/src/host/paired-devices.ts";
 import { EngineRefusal } from "../../engine-client/src/index.ts";
 
+import { fullDate } from "../src/format.ts";
+
 // The renderer the phone app's tests use, taken from where it is installed.
 type Instance = {
   props: Record<string, unknown> & { children?: unknown };
@@ -58,7 +60,7 @@ const AT = Date.UTC(2026, 0, 1, 12, 11, 10);
  * connection, as a rename elsewhere would make it), each write counted with the connection it
  * went on, and writes held until `release` while `hold` is set.
  */
-function engine(marks: Record<string, object> = {}) {
+function engine(marks: Record<string, object> = {}, self: string | null = null) {
   const connection = {
     status: "connected",
     gatewayId: "engine-A",
@@ -107,7 +109,7 @@ function engine(marks: Record<string, object> = {}) {
       if (refuse !== null) throw new EngineRefusal(refuse);
     },
   } as unknown as DevicesOn["client"];
-  const host = pairedDevicesHost(() => ({ client, self: null }));
+  const host = pairedDevicesHost(() => ({ client, self }));
   bridge = {
     invoke: async (command: {
       type: string;
@@ -217,6 +219,37 @@ const reconnect = async (at: Engine) => {
   at.connection.connectedAt++;
   await rerender(at);
 };
+
+describe("who is let in", () => {
+  it("#4124: each device says when it joined, and the list says to remove any that isn't known", async () => {
+    await mount(engine());
+    const text = JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON());
+    expect(text).toContain("Remove any you don't know.");
+    expect(text).toContain(`Connected · Joined ${fullDate(AT)}`);
+    expect(text.match(/Joined /g)).toHaveLength(2);
+  });
+
+  it("#4124: removing the last other device says beforehand what lets this app back in, where one waits", async () => {
+    const line = "Without it, only the administrator's command on this Mac can.";
+    const asked = async (self: string | null, needsWayBack: boolean) => {
+      const at = engine({}, self);
+      await act(async () => {
+        tree = create(
+          createElement(PairedDevices, { ...view(at, "this Mac").props, needsWayBack }),
+        );
+      });
+      await openRemove();
+      const said = JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON());
+      await act(() => tree!.unmount());
+      tree = null;
+      return said.includes(line);
+    };
+    expect(await asked("tablet-1", true)).toBe(true);
+    expect(await asked("tablet-1", false)).toBe(false);
+    // This app is no device there, or not the only other one.
+    expect(await asked(null, true)).toBe(false);
+  });
+});
 
 describe("a press belongs to the list it was made on", () => {
   it("an ordinary remove on one live connection: once, with the list's stamp, said, read again", async () => {
@@ -407,7 +440,7 @@ describe("#4146: the owner's own devices", () => {
     expect(all("device-mark-confirm")).toEqual([]);
     // Its row, read again, begins with Yours; and Not mine asks nothing.
     const said = () => textOf(row("phone-1").findAllByType("small")[0]!);
-    expect(said()).toBe("Yours · Connected");
+    expect(said()).toMatch(/^Yours · Connected · Joined /);
     expect(textOf(mark())).toBe("Not mine");
     marks["phone-1"] = { mayMark: "alone" };
     await press(mark());
@@ -417,7 +450,7 @@ describe("#4146: the owner's own devices", () => {
       { deviceId: "phone-1", ownerDevice: false },
     ]);
     expect(at.said[1]).toBe("Phone isn't marked as yours any more");
-    expect(said()).toBe("Connected");
+    expect(said()).toMatch(/^Connected · Joined /);
   });
 
   it("#4146: with a team the question says what else it gives", async () => {
@@ -466,7 +499,7 @@ describe("#4146: the owner's own devices", () => {
     const at = engine(marks);
     await mount(at);
     const smalls = () => row("phone-1").findAllByType("small").map(textOf);
-    expect(smalls()).toContain("Yours · Connected");
+    expect(smalls()[0]).toMatch(/^Yours · Connected · Joined /);
     expect(smalls().join()).not.toContain("newer version");
     const mark = within(row("phone-1"), "device-mark")[0]!;
     expect(textOf(mark)).toBe("Not mine");
@@ -520,11 +553,11 @@ describe("devices of the same name in the confirmation", () => {
       (id) => within(row(id), "device-remove")[0]!.props["aria-label"] as string,
     );
     expect(labels[0]).not.toBe(labels[1]);
-    expect(labels[1]).toMatch(/^Remove Phone, paired /);
+    expect(labels[1]).toMatch(/^Remove Phone, joined /);
     await openRemove("tablet-1");
     const line = one("device-remove-confirm").findAllByProps({ id: "device-remove-line" })[0]!;
     expect(textOf(line)).toBe(
-      `${labels[1]!.replace(/^Remove /, "")} will no longer open the bots on homelab. To use it again, pair it with a new code.`,
+      `${labels[1]!.replace(/^Remove /, "")}, will no longer open the bots on homelab. To use it again, pair it with a new code.`,
     );
     await confirmRemove();
     expect(at.writes()).toEqual([["device.revoke@1", { deviceId: "tablet-1" }]]);
@@ -536,7 +569,7 @@ describe("devices of the same name in the confirmation", () => {
     await mount(at);
     const mark = within(row("tablet-1"), "device-mark")[0]!;
     const which = String(mark.props["aria-label"]).replace("This is mine: ", "");
-    expect(which).toMatch(/^Phone, paired /);
+    expect(which).toMatch(/^Phone, joined /);
     await press(mark);
     const title = one("device-mark-confirm").findAllByProps({ id: "device-mark-title" })[0]!;
     expect(textOf(title)).toBe(`Is ${which}, yours?`);

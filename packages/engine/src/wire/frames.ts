@@ -3513,11 +3513,8 @@ export interface Shell {
   runsOnItsOwn?: boolean;
   /** This computer's moves to the engine it joined, for the app; absent from an engine without them. */
   work?: ShellWork;
-  /**
-   * The devices waiting for a yes, to a connection with `manage`, and whether it may say yes
-   * itself; absent while none waits. Any of them may say no.
-   */
-  joining?: { letIn: boolean; requests: JoinRequest[] };
+  /** The devices waiting for a yes, to a connection with `manage`; absent while none would wait. */
+  joining?: ShellJoining;
   /**
    * While an update an app asked for waits for turns to end before it restarts the engine
    * (`engine.update`); absent otherwise, and from an engine from before it. It goes once the wait
@@ -3529,6 +3526,16 @@ export interface Shell {
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
   ownersDevice?: true;
+}
+
+/** The devices waiting for a yes, as connected devices are shown them. Any of them may say no. */
+export interface ShellJoining {
+  /** Whether this connection may say yes. */
+  letIn: boolean;
+  /** The longest waiting first; empty while a device that joins would wait and none does. */
+  requests: JoinRequest[];
+  /** The last request answered, on any device, since the engine started. */
+  answered?: { id: string; yes: boolean };
 }
 
 /** A device that gave a code and waits for a yes, as connected devices are shown it. */
