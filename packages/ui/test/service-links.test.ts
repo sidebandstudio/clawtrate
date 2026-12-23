@@ -3,6 +3,7 @@ import type { ServiceLink, ServiceLinksState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { groupNeeds, serviceGroups } from "../src/connections/ServiceLinks.tsx";
 import {
+  askUseMeans,
   endedNote,
   movedWords,
   noBotsLine,
@@ -161,6 +162,11 @@ describe("#4187: Slack and Discord in Connections", () => {
       ...useMeans.discord,
       "Whoever runs your Slack workspace may be able to read this chat.",
     ]);
+    expect(askUseMeans("slack")).toEqual([
+      "It asks on your own device before a change, a command, a web address or an email, and the first time a request uses a connected account.",
+      ...useMeans.slack.slice(1),
+    ]);
+    expect(askUseMeans("discord")).toEqual(askUseMeans("slack").slice(0, 3));
     expect(askRead("Otto", "#desk")).toBe("Let Otto read #desk?");
     expect(readMeans("#desk")).toHaveLength(2);
   });

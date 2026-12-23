@@ -70,6 +70,11 @@ const USE_MEANS = [
   "Settings, other bots, saved logins and the computer's screen are never used from there.",
   "Whoever runs your Slack workspace may be able to read this chat.",
 ];
+/** The same in the question, whose first sentence stands without the row. */
+const ASK_MEANS = [
+  "It asks on your own device before a change, a command, a web address or an email, and the first time a request uses a connected account.",
+  ...USE_MEANS.slice(1),
+];
 const READ_MEANS = [
   "Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only #desk.",
   "Once it has read the channel, accounts stay closed for the rest of that chat.",
@@ -95,6 +100,16 @@ const goes = (page: Page, what: "link" | "bot" | "connection") =>
       return { ...state, serviceLinks: { ...serviceLinks, links } };
     });
   }, what);
+
+/** Every row on the links' card starts its words in one place. */
+const aligned = async (page: Page) => {
+  const starts = await page
+    .getByTestId("service-links")
+    .locator(".sp-words")
+    .evaluateAll((rows) => rows.map((each) => Math.round(each.getBoundingClientRect().x)));
+  expect(starts.length).toBeGreaterThan(1);
+  expect(new Set(starts).size).toBe(1);
+};
 
 /** What the switches asked the engine for, oldest first. */
 const switched = (page: Page) =>
@@ -241,7 +256,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(ask.getByRole("heading")).toHaveText(
           "Let Otto use its tools and accounts from Slack?",
         );
-        await expect(ask.getByRole("listitem")).toHaveText(USE_MEANS);
+        await expect(ask.getByRole("listitem")).toHaveText(ASK_MEANS);
         await picture(page, name("use-ask"));
         await ask.getByRole("button", { name: "Cancel" }).click();
         await expect(ask).toHaveCount(0);
@@ -288,6 +303,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(codex).toBeDisabled();
         await expect(codex).toHaveAttribute("aria-checked", "false");
         await expect(codex).toHaveAccessibleDescription("Not possible with Codex yet.");
+        await aligned(page);
         await picture(page, name("nouse"));
       });
 
@@ -332,6 +348,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(
           page.getByText("To link a channel, mention Clawtrate there, then choose the bot here."),
         ).toBeVisible();
+        await aligned(page);
         await picture(page, name("channel"));
       });
 

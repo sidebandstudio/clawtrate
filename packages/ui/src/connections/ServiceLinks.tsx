@@ -21,6 +21,7 @@ import { Confirm } from "../bots/Dialog.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   BackIcon,
+  BlocksIcon,
   DownloadIcon,
   EyeIcon,
   FileIcon,
@@ -53,6 +54,7 @@ import {
 } from "./ServiceDialogs.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import {
+  askUseMeans,
   endedNote,
   movedWords,
   noBotsLine,
@@ -79,9 +81,6 @@ type Over =
   | { turnOn: "use" | "read"; link: string; botId: string; placeId: string }
   | "more"
   | null;
-
-/** The command behind each of a link's switches. */
-const SET = { use: "setServiceLinkUse", read: "setServiceLinkRead" } as const;
 
 /** A link's switch on its page, or the button in its place while Slack is asked. */
 const switchAt = (which: "use" | "read", linkId: string) => {
@@ -562,7 +561,14 @@ export function useServiceLinks({
     if (busy) return;
     if (on) return setOver({ turnOn: which, link: linkId, botId, placeId });
     void run(
-      () => bridge.invoke({ type: SET[which], linkId, on, reviewed, stamp }),
+      () =>
+        bridge.invoke({
+          type: which === "use" ? "setServiceLinkUse" : "setServiceLinkRead",
+          linkId,
+          on,
+          reviewed,
+          stamp,
+        }),
       which === "use"
         ? SERVICE_WORDS.ownToolsOff(bot, service)
         : SERVICE_WORDS.readOff(bot, placeName(link)),
@@ -594,7 +600,7 @@ export function useServiceLinks({
       );
     const means = `${meansId}-read-${link.id}`;
     return (
-      <div className="cx-use" data-icon="">
+      <div className="cx-use">
         <SettingsSwitchRow
           info={<InfoTip id={means} about={SERVICE_WORDS.readName} describes={false} />}
           icon={<EyeIcon />}
@@ -708,6 +714,7 @@ export function useServiceLinks({
         {row}
         <div className="cx-use">
           <SettingsSwitchRow
+            icon={<BlocksIcon />}
             title={SERVICE_WORDS.ownTools(bot)}
             info={
               codex ? undefined : (
@@ -748,7 +755,14 @@ export function useServiceLinks({
   const answered = () => setOver((now) => (now === over ? null : now));
   const turnItOn = (which: "use" | "read", { id: linkId, botId }: ServiceLink) =>
     void run(
-      () => bridge.invoke({ type: SET[which], linkId, on: true, reviewed, stamp }),
+      () =>
+        bridge.invoke({
+          type: which === "use" ? "setServiceLinkUse" : "setServiceLinkRead",
+          linkId,
+          on: true,
+          reviewed,
+          stamp,
+        }),
       // Read channel's is said once Slack has answered, by the switch itself.
       which === "use" ? SERVICE_WORDS.ownToolsOn(botName(botId), service) : null,
     ).then(answered);
@@ -965,7 +979,7 @@ export function useServiceLinks({
               }
               lines={
                 turnOn.turnOn === "use"
-                  ? SERVICE_WORDS.useMeans[service]
+                  ? askUseMeans(service)
                   : SERVICE_WORDS.readMeans(placeName(turning))
               }
               busy={busy}

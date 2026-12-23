@@ -92,8 +92,11 @@ export const SERVICE_WORDS = {
   useLine: "It asks on your own device before a change, a command, a web address or an email.",
   askUse: (bot: string, service: ChatServiceName) =>
     `Let ${bot} use its tools and accounts from ${SERVICE_NAMES[service]}?`,
+  /** First in that question, which stands without the row: the row's line and `useMeans`' first in one. */
+  askFirst:
+    "It asks on your own device before a change, a command, a web address or an email, and the first time a request uses a connected account.",
   turnOn: "Turn on",
-  /** What else the switch means: in the question before it goes on, and behind the "i". */
+  /** What else the switch means, behind the "i" beside the row's own line. */
   useMeans: {
     slack: [
       "The first use of a connected account in a request asks too.",
@@ -215,6 +218,12 @@ export const SERVICE_WORDS = {
   unlinkDone: (bot: string, where: string) => `${bot} unlinked from ${where}`,
   removedBot: "A removed bot",
 } as const;
+
+/** Everything the switch means, in the question before it goes on. */
+export const askUseMeans = (service: ChatServiceName): string[] => [
+  SERVICE_WORDS.askFirst,
+  ...SERVICE_WORDS.useMeans[service].slice(1),
+];
 
 /** Where a page's links are: the workspace or server by name, or the person's own Discord messages. */
 export function workspaceTitle(link: ServiceLinkPlace): string {

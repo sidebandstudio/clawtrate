@@ -8,7 +8,8 @@
   gap: 8px;
 }
 
-.sp-icon:has(> .cx-link-face),
+/* Every mark on the links' card is as wide as a bot's face, so the rows' words start in one place. */
+.sp-card:has(.cx-link-face) .sp-icon,
 .sp-icon > .cx-link-face {
   width: 28px;
 }
@@ -33,13 +34,9 @@
   color: var(--text-muted);
 }
 
+/* It starts at its row's words. */
 .cx-use > .info-tip-card {
-  margin: 0 22px 17px;
-}
-
-/* Under a row with an icon, the card starts at its words. */
-.cx-use[data-icon] > .info-tip-card {
-  margin-left: 57px;
+  margin: 0 22px 17px 64px;
 }
 
 @container sp-page (max-width: 600px) {
@@ -50,21 +47,13 @@
   }
 
   .cx-use > .info-tip-card {
-    margin: 0 18px 15px;
-  }
-
-  .cx-use[data-icon] > .info-tip-card {
-    margin-left: 50px;
+    margin: 0 18px 15px 57px;
   }
 }
 
 @media (max-width: 687px) {
   .cx-use > .info-tip-card {
-    margin-inline: 16px;
-  }
-
-  .cx-use[data-icon] > .info-tip-card {
-    margin-left: 48px;
+    margin-inline: 55px 16px;
   }
 
   /* What a service will ask for is a long sentence: its buttons go under it. */
