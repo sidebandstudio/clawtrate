@@ -56,7 +56,9 @@ const HOME = "";
 
 /**
  * Works on and Runs on, as a section of the profile's form: once a machine works for this engine,
- * and only to a connection that manages it. Its move sheet goes outside the form's host: a modal in
+ * and only to a connection that manages it. Where the engine doesn't say its bots can work on one
+ * (`botsElsewhere`), it lists only the machine this bot is set to work on, for the way back, and
+ * shows nothing for a bot at home. Its move sheet goes outside the form's host: a modal in
  * a row of the form opens only while that row is drawn, and the row under Runs on can be past the
  * screen's edge.
  */
@@ -68,7 +70,9 @@ export function useWhereItWorks(
 ) {
   const { c } = useTheme();
   const { redact } = useRuntime();
-  const machines = state.workMachines ?? [];
+  const machines = (state.workMachines ?? []).filter(
+    (each) => state.botsElsewhere || each.id === bot.worksOn,
+  );
   // The machine the sheet moves it to (null: this engine's computer); undefined with no sheet.
   const [moving, setMoving] = useState<string | null | undefined>(undefined);
   const [moved, setMoved] = useState<{ botId: string; machine: string } | null>(null);
