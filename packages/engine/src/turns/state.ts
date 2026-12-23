@@ -55,6 +55,14 @@ const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId
     'stop', stop)) FROM (SELECT task_id, bot_id, stop FROM handoffs
     WHERE handoffs.source_turn_id = turns.id AND stop IS NOT NULL ORDER BY rowid))`;
 
+/**
+ * The latest attempt at what the handoff `h` asked for: its first turn, or the last retry of it
+ * after a plan's limit (`askedInTeam`).
+ */
+export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS first
+    JOIN turns AS latest ON latest.task_id = first.task_id AND latest.message_id = first.message_id
+    WHERE first.id = ${h}.turn_id ORDER BY latest.rowid DESC LIMIT 1)`;
+
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
     'why', why, 'retryTurnId', retry_turn_id) FROM retries WHERE retries.turn_id = turns.id)`;

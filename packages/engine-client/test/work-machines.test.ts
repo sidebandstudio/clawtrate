@@ -1,8 +1,11 @@
 // Settings › Computers on the engine: the computers that run its bots, as a real engine in this
 // process sends them with the shell, a code for another to join, and Remove.
 import { ENGINE_PROTOCOL } from "@clawtrate/engine";
+import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
+import { WORK_MACHINE_COMMANDS } from "../src/commands/work-machines.ts";
+import { EngineRefusal } from "../src/index.ts";
 import { connected, engine, peer } from "./engine.ts";
 
 /** A computer that joins the engine at `address` with `code`, its socket open until the test ends. */
@@ -67,5 +70,23 @@ describe("the computers that run the engine's bots", () => {
         { name: "MacBook Air", connected: false, lastSeenAt: expect.any(Number) },
       ]),
     );
+  });
+});
+
+describe("#4551: a work code while the engine's own key is missing", () => {
+  it.each([
+    [KEY_GONE, { kind: "no-key", why: "gone" }],
+    [KEY_UNREADABLE, { kind: "no-key", why: "unreadable" }],
+    ["Something else.", { kind: "failed" }],
+  ])("#4551: says so by its kind: %s", async (reason, answer) => {
+    const client = {
+      state: { connection: { canManage: true } },
+      call: () => Promise.reject(new EngineRefusal(reason)),
+    };
+    const ask = WORK_MACHINE_COMMANDS.workCode as unknown as (
+      command: { type: "workCode" },
+      session: { client: typeof client },
+    ) => Promise<unknown>;
+    expect(await ask({ type: "workCode" }, { client })).toEqual(answer);
   });
 });

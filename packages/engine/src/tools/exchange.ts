@@ -6,6 +6,7 @@ import { toMessages } from "../state.ts";
 import { cutForWire } from "../tasks/state.ts";
 import { askedOfCall, keptInput } from "../turns/call-asked.ts";
 import { replyWords } from "../turns/commands.ts";
+import { latestAttempt } from "../turns/state.ts";
 import { REPLY_GIVEN } from "../turns/task-result.ts";
 import type { Reader } from "../types.ts";
 import { MAX_REPLY_CHARS } from "./message-bot.ts";
@@ -24,25 +25,25 @@ type Row = Record<string, unknown>;
 type Asked = ExchangePlace & { reply: boolean; row: Row };
 
 /**
- * The requests the task's bot made of the other, each with when it was sent and when its first turn
- * ended with something to say: that is its reply, as the call that waited is given it. The turns
+ * The requests the task's bot made of the other, each with when it was sent and when its first turn,
+ * or a retry of it, ended with something to say: that is its reply, as the call that waited is given it. The turns
  * lead to them by their index. A request a Stop took back before the other bot read it is none.
  * Once the other bot's task is deleted, what is left is what this task kept: the call's own words,
  * and the copy of a reply that came back by itself. A reply the call waited for has no copy: only
  * that it was given (`reply_back`).
  */
-export const REQUESTS = `SELECT h.rowid AS n, h.task_id, h.turn_id, h.source_turn_id, h.reply_back,
+export const REQUESTS = `SELECT h.rowid AS n, h.task_id, ${latestAttempt("h")} AS turn_id, h.source_turn_id, h.reply_back,
     t.id IS NULL AS gone,
     CASE WHEN t.id IS NOT NULL THEN
       (SELECT created_at FROM messages WHERE task_id = h.task_id ORDER BY ordinal LIMIT 1)
     ELSE (SELECT coalesce(started_at, ended_at) FROM items
       WHERE turn_id = h.source_turn_id AND started_task_id = h.task_id) END AS sent_at,
     CASE WHEN t.id IS NOT NULL THEN
-      (SELECT r.ended_at FROM turns r WHERE r.id = h.turn_id AND r.status = 'finished'
+      (SELECT r.ended_at FROM turns r WHERE r.id = ${latestAttempt("h")} AND r.status = 'finished'
         AND EXISTS (SELECT 1 FROM messages m WHERE m.task_id = h.task_id AND m.turn_id = r.id
           AND m.role = 'bot' AND (trim(m.text) <> '' OR m.file_json IS NOT NULL)))
     ELSE (SELECT created_at FROM messages WHERE task_id = h.source_task_id
-      AND from_task = h.task_id ORDER BY ordinal LIMIT 1) END AS replied_at
+      AND from_task = h.task_id AND line_json IS NULL ORDER BY ordinal LIMIT 1) END AS replied_at
   FROM turns s JOIN handoffs h ON h.source_turn_id = s.id LEFT JOIN tasks t ON t.id = h.task_id
   WHERE s.task_id = ? AND h.source_task_id = s.task_id AND h.tool = 'message_bot' AND h.bot_id = ?
     AND h.stop IS NOT 'cancelled'`;
@@ -75,7 +76,8 @@ function wordsOf(
   if (row.gone === 1) {
     if (reply) {
       const copy = db
-        .prepare("SELECT text FROM messages WHERE task_id = ? AND from_task = ? ORDER BY ordinal")
+        .prepare(`SELECT text FROM messages WHERE task_id = ? AND from_task = ? AND line_json IS NULL
+           ORDER BY ordinal`)
         .get(taskId, at);
       const text = String(copy?.text ?? "");
       // `cutAtWord` cut it as it came back, keeping at least half, and says so with its last mark.

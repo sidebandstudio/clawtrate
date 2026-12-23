@@ -38,6 +38,8 @@
     - button "About Show microphone"
     - text: Dictated text appears as a draft for review.
     - switch "Show microphone"
-    - paragraph: Speech stays on this device.
+  - group "Privacy":
+    - heading "Privacy" [level=4]
+    - button "Where speech goes": Where speech goes Speech stays on this device.
   - status
 - status

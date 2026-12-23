@@ -33,6 +33,8 @@ import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
 import { NotificationsPage } from "./settings/NotificationsPage.tsx";
 import { VoicePage } from "./settings/VoicePage.tsx";
+import { useLanguages } from "./speech-languages.ts";
+import { useSpokenReplies } from "./call-offered.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -45,12 +47,14 @@ import { CreditsPane } from "./CreditsPane.tsx";
 import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
 import { UpdatesPage } from "./settings/UpdatesPage.tsx";
 import {
   ArrowBackIcon,
   AudioLinesIcon,
   BellIcon,
   BlocksIcon,
+  BookIcon,
   ChevronIcon,
   CommandIcon,
   DevicesIcon,
@@ -136,6 +140,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return <NodesIcon />;
     case "usage":
       return <TrendIcon />;
+    case "skills":
+      return <BookIcon />;
     case "gateway":
       return engine ? <DevicesIcon /> : <ShieldIcon />;
     case "allowed":
@@ -288,6 +294,7 @@ export function Settings({
   // Settings is two parts, the list and the section: in the shell they stand in different places.
   const navRef = useRef<HTMLElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  const openedAtRef = useRef(initialRow);
   const parts = () => [navRef.current, sectionRef.current];
   /** The first element in Settings that matches: the section's first, then the list's. */
   const find = (selector: string) =>
@@ -306,11 +313,15 @@ export function Settings({
   );
   // A page is listed only where it has something in it: notifications and Dictate are the host's.
   const bridge = useBridge();
+  const replies = useSpokenReplies(connection);
+  // Asked for as Settings opens: Voice then has its Language row from the start.
+  useLanguages(bridge.speech?.languages);
   const shown = {
     access: accessShown,
     computerUse: computerUseShown(useClawtrateState()),
+    skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
-    voice: bridge.speech?.choice !== undefined,
+    voice: bridge.speech?.choice !== undefined || replies,
   };
   const [section, setSectionState] = useState<Section>(
     () => initialSection ?? (engine ? "usage" : "accounts"),
@@ -318,6 +329,9 @@ export function Settings({
   // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
   const computerUseLeft = computerUseGone(useClawtrateState());
   if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
+  // The bots now live on an engine that keeps no shared skills.
+  if (section === "skills" && skillsGone(connection))
+    setSectionState(engine ? "usage" : "accounts");
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -604,6 +618,13 @@ export function Settings({
     announce,
     shown: sectionShown && section === "access",
   });
+  const skillsSection = useSkillsSection({
+    bots,
+    toNav,
+    announce,
+    shown: sectionShown && section === "skills",
+    onClose,
+  });
   const pageBack = (
     <button
       type="button"
@@ -688,13 +709,15 @@ export function Settings({
         return {
           title: "Voice",
           back: toNav,
-          body: <VoicePage announce={announce} />,
+          body: <VoicePage announce={announce} openedAtRef={openedAtRef} />,
           foot: null,
         };
       case "appearance":
         return { title: "Appearance", back: toNav, body: <AppearanceSection />, foot: null };
       case "usage":
         return engine ? usagePage : usageSection;
+      case "skills":
+        return skillsSection;
       case "access":
         return connections;
       case "computer-use":

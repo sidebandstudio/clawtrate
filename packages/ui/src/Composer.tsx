@@ -84,7 +84,7 @@ import {
   placeWords,
   type DictationView,
 } from "./dictation.ts";
-import { DictationBar, DictationNote, useSpeechOn } from "./Dictation.tsx";
+import { DictationBar, DictationNote, setDictatingNow, useSpeechOn } from "./Dictation.tsx";
 import {
   composerFor,
   couldNotStart,
@@ -979,6 +979,11 @@ export function Composer({
     reportDictation?.(listening);
     return () => reportDictation?.(false);
   }, [listening, reportDictation]);
+  // Settings covers this composer and leaves it listening: its page asks whether it does.
+  useLayoutEffect(() => {
+    setDictatingNow(listening);
+    return () => setDictatingNow(false);
+  }, [listening]);
   useEffect(() => {
     if (onCall) dictation?.clearLine();
   }, [onCall, dictation]);

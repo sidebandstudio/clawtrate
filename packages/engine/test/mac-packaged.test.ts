@@ -9,6 +9,8 @@ import { macConnection } from "../src/mac/connection.ts";
 import { DEFAULT_FEED } from "../src/version.ts";
 import { withMacArchive } from "../src/mac/download.ts";
 import { packagedMac } from "../src/mac/packaged.ts";
+import { computerTool } from "../src/tools/computer.ts";
+import type { ToolContext } from "../src/tools/tool.ts";
 import { macSocket } from "./mac-session.ts";
 
 const build = vi.hoisted(() => ({ enabled: false, team: "", version: "", feed: "" }));
@@ -125,9 +127,9 @@ it("#3348: a Mac check alone never wakes the app or downloads an installer", asy
     "display",
   ] as const) {
     inspect.mockResolvedValue(state);
-    expect(await host.installation!.inspect(signal)).toBe(state === "missing" ? "failed" : state);
+    expect(await host.installation!.inspect(signal)).toBe(state === "missing" ? "absent" : state);
     expect(await host.perform({ action: "check" }, signal)).toEqual({
-      status: state === "missing" ? "failed" : state,
+      status: state === "missing" ? "absent" : state,
     });
   }
   expect(host.preview).toBeUndefined();
@@ -143,7 +145,7 @@ it("#3348: the installed connection never offers a download or a viewer, includi
   const { host, inspect, install, open } = fixture();
   const signal = new AbortController().signal;
   inspect.mockResolvedValue("missing");
-  expect(await host.installation!.inspect(signal)).toBe("failed");
+  expect(await host.installation!.inspect(signal)).toBe("absent");
   expect(host.installation!.install).toBeUndefined();
   expect(host.controller).toBeUndefined();
   expect(host.preview).toBeUndefined();
@@ -151,6 +153,43 @@ it("#3348: the installed connection never offers a download or a viewer, includi
   expect(withMacArchive).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
 });
+
+it.each([
+  [
+    "missing",
+    "Clawtrate isn't installed on studio. Put it in the Applications folder there and open it once, then ask again.",
+  ],
+  ["failed", "Computer use is unavailable on studio."],
+] as const)(
+  "#4747: a bot on a background engine whose Mac answers %s is told so, with no card, app or installer",
+  async (answer, text) => {
+    Object.assign(build, { version: "0.3.0", feed: DEFAULT_FEED });
+    const { host, inspect, install, open } = fixture();
+    inspect.mockResolvedValue(answer);
+    const { tool } = computerTool(host, () => "studio");
+    const commit = vi.fn();
+    const state = {
+      bot: () => ({ name: "Ada", canUseMac: true }),
+      canUseMac: () => true,
+      message: () => undefined,
+    };
+    const context = {
+      record: {
+        snapshot: () => ({ turns: [{ id: "turn", status: "running" }] }),
+        view: (read: (now: typeof state) => unknown) => read(state),
+      },
+      taskId: "task",
+      botId: "ada",
+      signal: new AbortController().signal,
+      commit,
+    } as unknown as ToolContext;
+    await expect(tool.run({ action: "screenshot" }, context)).rejects.toThrow(text);
+    expect(commit).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
+    expect(withMacArchive).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  },
+);
 
 it("#3348: the packaged engine uses the installed app and local Stop retires that session", async () => {
   const { host, open, menu, close, perform, picture } = fixture();

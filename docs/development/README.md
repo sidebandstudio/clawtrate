@@ -7,7 +7,7 @@ How to run Clawtrate from a checkout. [CONTRIBUTING.md](../../CONTRIBUTING.md) c
 - [The iOS app](ios.md): what building the iOS app needs, the Simulator build and its checks.
 - [Packaging](packaging.md): building the desktop app for macOS and Windows, signing, and the logo and icons.
 - [Desktop releases](releases.md) covers cutting, publishing and withdrawing a Mac beta, release candidates for Stable and Beta, signing checks and the owner's signed trial.
-- [The channel service](chat-service.md): the service between Slack or Discord and an engine, its settings and its tests. Nothing connects to it yet.
+- [The channel service](chat-service.md): the service between Slack or Discord and an engine, the listener for Discord's mentions, their settings and their tests. Nothing connects to it yet.
 - [The push sender](push-sender.md): running the service that takes the engine's notifications to APNs against a stand-in, its settings and its tests.
 
 ## Setup

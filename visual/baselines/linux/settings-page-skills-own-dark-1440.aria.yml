@@ -1,0 +1,47 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+      - button "Skills"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Skills":
+  - heading "Skills" [level=3]
+  - button "New skill"
+  - searchbox "Find a skill"
+  - paragraph: Open a skill and turn on another bot. Both then follow one text, and you change it in one place.
+  - group "Each bot's own":
+    - heading "Each bot's own" [level=4]
+    - button "packing-list": packing-list Juniper and Pip have the same one, every file alike.
+    - button "weekly-note Marlow's own": weekly-note Not the same as Quartermaster of the Family Calendar and Errands's own. Marlow's own
+    - button "weekly-note Quartermaster of the Family Calendar and Errands's own": weekly-note Not the same as Marlow's own. Quartermaster of the Family Calendar and Errands's own
+    - button "proofread Marlow's own"
+    - button "backup-check Otto's own"
+    - button "disk-report Otto's own"
+    - button "seat-map Pip's own"
+    - button "trip-costs Pip's own"
+    - button "birthday-list Quartermaster of the Family Calendar and Errands's own"
+  - status
+- status

@@ -50,6 +50,9 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "botTeam.update": "manage",
   "botTeam.remove": "manage",
   "botTeam.restore": "manage",
+  // Its chat is a task of its lead's, opened and stopped as any task is.
+  "botTeam.chat": "operate",
+  "botTeam.stop": "operate",
   "import.start": "manage",
   "import.stop": "manage",
   "import.undo.task": "manage",
@@ -266,6 +269,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // alone, as for the tunnel, never a paired device away from it.
   "lan.on": "owner",
   "lan.off": "owner",
+  // It makes a new key for the engine, which no device paired before knows: as for the network.
+  "key.renew": "owner",
   // The engine's own update from its signed feed, which names nothing else: a paired app, a phone
   // among them, may ask for it, as it may install an agent's program. Only the update itself runs
   // anything, and it stops the bots' running turns only when asked to (`now`). Only while the

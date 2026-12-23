@@ -4,13 +4,7 @@
 // it. The call belongs to the task: opening another task or bot, or closing the window, hangs up;
 // a window hidden or behind another keeps it. Only the meter and the Clawling move, on transform
 // alone, and they hold still under reduced motion.
-import type {
-  Bot,
-  CallSpeechSource,
-  ConnectionState,
-  Transcript,
-  TranscriptItem,
-} from "@clawtrate/core";
+import type { Bot, ConnectionState, Transcript, TranscriptItem } from "@clawtrate/core";
 import {
   createContext,
   useContext,
@@ -19,7 +13,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -27,6 +20,7 @@ import { Avatar } from "./Avatar.tsx";
 import { useBridge } from "./bridge.tsx";
 import { useClippedText } from "./clipped-text.ts";
 import { CallLines, CallRowContext, type CallRowScope } from "./CallRow.tsx";
+import { useOffered } from "./call-offered.ts";
 import { CALL_OFF, createCallSession, METER_BARS, type CallView } from "./call-session.ts";
 import {
   botAnswering,
@@ -39,10 +33,11 @@ import {
   callTime,
   type CallOffer,
 } from "./calls.ts";
-import { DictationNote } from "./Dictation.tsx";
+import { ChangeLanguage, DictationNote } from "./Dictation.tsx";
 import { CaptionsIcon, CloseIcon, HangUpIcon, MicIcon } from "./icons.tsx";
 import { currentRun } from "./live.ts";
 import { stillMotion } from "./rail-motion.ts";
+import { voiceSettings } from "./voice-settings.ts";
 
 export type CallScope = {
   offer: Exclude<CallOffer, { shown: false }>;
@@ -65,18 +60,6 @@ const CallViewContext = createContext<CallView>(CALL_OFF);
 
 /** This window's call in the open task, for the composer: null where Call isn't offered. */
 export const useCall = () => useContext(CallContext);
-
-const noOffer = () => () => {};
-
-/**
- * Whether the host offers calls: where it checks the device first, only once it has said yes. Read
- * inside the call scope, so Call comes into its place with nothing around it made again.
- */
-function useOffered(speech: CallSpeechSource | undefined): boolean {
-  const offered = speech?.offered;
-  const on = () => offered?.on() ?? true;
-  return useSyncExternalStore(offered?.subscribe ?? noOffer, on, on);
-}
 
 type On = Exclude<CallView, { phase: "off" }>;
 
@@ -122,6 +105,7 @@ export function CallProvider({
       invoke: ((command: Parameters<typeof bridge.invoke>[0]) =>
         invokeRef.current(command)) as typeof bridge.invoke,
       onChange: (view) => setShown({ owner, view }),
+      settings: () => voiceSettings(voice).forCall(),
     });
     return { owner, made };
     // The bridge's invoke is read through its ref; a session lives as long as its task and sources.
@@ -680,6 +664,7 @@ export function CallNote() {
         : line.kind === "dropped"
           ? CALL_WORDS.dropped
           : CALL_SCREEN_WORDS.failed(line.message)}
+      {line.kind === "failed" && line.language && <ChangeLanguage />}
     </p>
   );
 }

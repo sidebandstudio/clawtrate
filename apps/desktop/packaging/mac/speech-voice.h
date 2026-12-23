@@ -10,6 +10,8 @@
 
 /** Never asks for a microphone or permission to use a personal voice. */
 BOOL hasLocalVoice(void);
+/** The names a person can choose from: installed Apple voices of the Mac's own voice's language. */
+NSArray<NSString *> *localVoices(void);
 id<ReplyVoice> localVoice(void);
 /** Read one JSON request from the app. Closing the pipe cancels the reading. */
 int readReply(id<ReplyVoice> voice);

@@ -39,6 +39,7 @@ import { MODEL_COMMANDS } from "./commands/models.ts";
 import { MOVE_COMMANDS } from "./commands/move-bots.ts";
 import { JOIN_COMMANDS } from "./commands/joining.ts";
 import { ROUTINE_COMMANDS } from "./commands/routines.ts";
+import { SKILL_COMMANDS } from "./commands/skills.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
 import { USAGE_COMMANDS } from "./commands/usage.ts";
@@ -118,6 +119,7 @@ export const ANSWERED: Handlers = {
   ...BOT_COMMANDS,
   ...BOT_ADMIN_COMMANDS,
   ...BOT_COPY_COMMANDS,
+  ...SKILL_COMMANDS,
   ...LINE_COMMANDS,
   ...ACCOUNT_COMMANDS,
   ...AGENT_COMMANDS,

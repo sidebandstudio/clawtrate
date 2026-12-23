@@ -42,7 +42,8 @@ export type CallLine =
   | { kind: "ended" }
   | { kind: "dropped" }
   | { kind: "refused"; what: SpeechAccess }
-  | { kind: "failed"; message: string };
+  /** `language`: the chosen one is gone from the device, so the line leads to the choice. */
+  | { kind: "failed"; message: string; language?: true | undefined };
 
 export type CallPhase = "calling" | "listening" | "working" | "speaking";
 
@@ -109,6 +110,10 @@ type Reply = { messageId: string; text: string };
 type Reading = { reply: Reply; playback: VoicePlayback | null };
 type SpokenSend = { messageId?: string; observed?: string };
 type Active = {
+  /** What it was asked to read its replies with, still looked for on the device while a promise. */
+  chosen: VoiceSettings | Promise<VoiceSettings>;
+  /** What it reads them with, known before the engine is asked for the call. */
+  settings?: VoiceSettings;
   asked: boolean;
   disconnected?: boolean;
   endedWhileStarting?: TaskCall;
@@ -156,7 +161,7 @@ export function createCallSession({
   voice,
   invoke,
   onChange,
-  settings = { voice: null, pace: 1 },
+  settings = () => ({ voice: null, pace: 1 }),
   now = Date.now,
 }: {
   key: string;
@@ -164,7 +169,8 @@ export function createCallSession({
   voice: VoiceSource;
   invoke: ClawtrateBridge["invoke"];
   onChange: (view: CallView) => void;
-  settings?: VoiceSettings;
+  /** How its replies are read, asked once as each call starts. A promise never rejects. */
+  settings?: () => VoiceSettings | Promise<VoiceSettings>;
   now?: () => number;
 }): CallSession {
   let view: CallView = CALL_OFF;
@@ -343,14 +349,22 @@ export function createCallSession({
         case "refused":
           return end(mine, { kind: "refused", what: event.what });
         case "failed":
-          return end(mine, { kind: "failed", message: event.message });
+          return end(mine, { kind: "failed", message: event.message, language: event.language });
       }
     });
   };
 
   const ask = (mine: Active) => {
     mine.asked = true;
-    void invoke({ type: "startCall", key, voice: settings.voice, pace: settings.pace }).then(
+    const { chosen } = mine;
+    if (!(chosen instanceof Promise)) return begin(mine, chosen);
+    // Hung up meanwhile: there is no call to make.
+    void chosen.then((settings) => current === mine && begin(mine, settings));
+  };
+
+  const begin = (mine: Active, settings: VoiceSettings) => {
+    mine.settings = settings;
+    void invoke({ type: "startCall", key, ...settings }).then(
       ({ callId }) => {
         if (mine.disconnected) return;
         if (mine.endedWhileStarting?.id === callId)
@@ -402,7 +416,7 @@ export function createCallSession({
 
   const read = (mine: Active, open: Reading) => {
     const events = reports<VoiceEvent>();
-    open.playback = voice.speak(open.reply.text, settings, events.report);
+    open.playback = voice.speak(open.reply.text, mine.settings!, events.report);
     let starting = true;
     events.deliver((event) => {
       if (current !== mine || reading !== open || view.phase === "off") return;
@@ -432,6 +446,7 @@ export function createCallSession({
         return;
       }
       const mine: Active = {
+        chosen: settings(),
         asked: false,
         early: [],
         taken: new Set(),

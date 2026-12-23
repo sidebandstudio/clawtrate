@@ -48,6 +48,19 @@ export async function checkDictate(page: Page) {
   await expect(choice).toHaveAttribute("aria-checked", "false");
   await choice.click();
   await expect(choice).toHaveAttribute("aria-checked", "true");
+  // A chosen language that is gone by the press: it is named, and the line leads to the choice.
+  const language = page.getByRole("combobox", { name: "Language" });
+  await language.selectOption({ label: "Deutsch" });
+  await expect(language).toHaveValue("de-DE");
+  await page.keyboard.press("Escape");
+  await mic.click();
+  await expect(line).toContainText(
+    "This Mac can’t recognize German (Germany). Choose another language.",
+  );
+  await line.getByRole("button", { name: "Change language" }).click();
+  await expect(language).toBeFocused();
+  await language.selectOption("");
+  await expect(language).toHaveValue("");
   await page.keyboard.press("Escape");
   await expect(mic).toBeVisible();
   await expect(page.getByTestId("composer").getByTestId("call")).toHaveCount(0);

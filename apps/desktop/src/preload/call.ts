@@ -2,6 +2,9 @@ import type { CallSpeechSource, SpeechEvent, VoiceEvent, VoiceSource } from "@cl
 import type { IpcRenderer } from "electron";
 import type { CallReport } from "../main/call-listen.ts";
 
+/** What the page is told when a sample is asked for during a call. */
+const SAMPLE_IN_CALL = "The sample can’t play during a call.";
+
 /**
  * A call's listening and voice, in the isolated world. The page never sees an IPC event. Whether
  * this Mac can hold a call is the main process's to say: this keeps its word, off until it answers.
@@ -19,9 +22,16 @@ export function desktopCall(
   let hearing:
     | { id: number; report: (event: SpeechEvent) => void; paused?: (() => void) | undefined }
     | undefined;
-  let reading:
-    | { id: number; upTo: number; length: number; report: (event: VoiceEvent) => void }
-    | undefined;
+  type Reading = {
+    id: number;
+    upTo: number;
+    length: number;
+    report: (event: VoiceEvent) => void;
+  };
+  /** A call's reply and Settings' sample, each on its own: one never takes the other's reports. */
+  const readings: { speak?: Reading | undefined; sample?: Reading | undefined } = {};
+  /** The lists of voices asked for and not yet answered. */
+  const lists = new Map<number, (names: readonly string[] | null) => void>();
   let stopped: ((why: string | null) => void) | undefined;
   let offered = false;
   let asked = false;
@@ -35,7 +45,7 @@ export function desktopCall(
   const over = () => {
     on = false;
     hearing = undefined;
-    reading = undefined;
+    readings.speak = undefined;
   };
   ipc.on("clawtrate:call-heard", (_event, id: number, update: CallReport) => {
     const mine = hearing;
@@ -49,17 +59,42 @@ export function desktopCall(
     mine.report(update);
   });
   ipc.on("clawtrate:call-read", (_event, id: number, update: VoiceEvent) => {
-    const mine = reading;
+    const as = readings.sample?.id === id ? "sample" : "speak";
+    const mine = readings[as];
     if (mine?.id !== id) return;
     if (update.kind === "spoken") mine.upTo = update.upTo;
     if (update.kind === "done") mine.upTo = mine.length;
-    if (update.kind === "done" || update.kind === "failed") reading = undefined;
+    if (update.kind === "done" || update.kind === "failed") readings[as] = undefined;
     mine.report(update);
+  });
+  ipc.on("clawtrate:call-voices", (_event, id: number, names: readonly string[] | null) => {
+    lists.get(id)?.(names);
+    lists.delete(id);
   });
   ipc.on("clawtrate:call-stopped", (_event, why: string | null) => {
     over();
     stopped?.(why);
   });
+  const read =
+    (command: "speak" | "sample"): VoiceSource["speak"] =>
+    (text, settings, report) => {
+      const mine: Reading = { id: ++sequence, upTo: 0, length: text.length, report };
+      if (command === "sample" && on) {
+        report({ kind: "failed", message: SAMPLE_IN_CALL });
+        return { stop: () => 0 };
+      }
+      readings[command] = mine;
+      send(command, mine.id, text, settings.voice, settings.pace);
+      return {
+        stop() {
+          if (readings[command] === mine) {
+            readings[command] = undefined;
+            send("quiet", mine.id);
+          }
+          return mine.upTo;
+        },
+      };
+    };
   return {
     speech: {
       listen(report) {
@@ -124,25 +159,16 @@ export function desktopCall(
       },
     },
     voice: {
-      speak(text, settings, report) {
-        const mine: NonNullable<typeof reading> = {
-          id: ++sequence,
-          upTo: 0,
-          length: text.length,
-          report,
-        };
-        reading = mine;
-        send("speak", mine.id, text, settings.voice, settings.pace);
-        return {
-          stop() {
-            if (reading === mine) {
-              reading = undefined;
-              send("quiet", mine.id);
-            }
-            return mine.upTo;
-          },
-        };
-      },
+      speak: read("speak"),
+      sample: read("sample"),
+      voices: () =>
+        new Promise((resolve, reject) => {
+          const id = ++sequence;
+          lists.set(id, (names) =>
+            names ? resolve(names) : reject(new Error("The voices couldn’t be read.")),
+          );
+          send("voices", id);
+        }),
     },
   };
 }

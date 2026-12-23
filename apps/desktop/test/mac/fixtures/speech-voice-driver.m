@@ -56,6 +56,10 @@ int main(int argc, char **argv) {
             puts("{\"available\":true}");
             return 0;
         }
+        if (argc == 2 && !strcmp(argv[1], "--voices")) {
+            puts("{\"voices\":[\"Amélie\",\"Tom\"]}");
+            return 0;
+        }
         return readReply([TestVoice new]);
     }
 }
