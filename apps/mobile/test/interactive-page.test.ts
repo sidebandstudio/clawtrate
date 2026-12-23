@@ -419,12 +419,12 @@ it("#4229: a revision that can't be read leaves the version before it drawn, say
   chat.set(items(first));
   const page = await mount(first);
   await page.say({ ready: true });
-  await page.say({ height: 240 });
+  await page.say({ height: 300 });
   await page.say({ started: true });
   await act(async () => chat.set(items(first, second)));
 
   expect(opens()).toEqual([opened("plan-1")]);
-  expect(page.height()).toBe(240);
+  expect(page.height()).toBe(300);
   expect(page.button("interactive-page-failed").props.children).toBe("Couldn't read it.");
   chat.unreadable.clear();
   await act(async () => page.button("interactive-page-retry").props.onPress({ nativeEvent: {} }));
@@ -449,7 +449,7 @@ it("#4229: what a replaced version says late is never taken as the revision's", 
   chat.set(items(first));
   const page = await mount(first);
   await page.say({ ready: true });
-  await page.say({ height: 240 });
+  await page.say({ height: 300 });
   await page.say({ started: true });
   await act(async () => chat.set(items(first, second)));
   const row = await mount(second);
@@ -461,7 +461,7 @@ it("#4229: what a replaced version says late is never taken as the revision's", 
   expect(row.drawn.toJSON()).toBeNull();
   expect(opens()).toEqual([opened("trip-1"), opened("trip-2")]);
   expect(page.button("interactive-page-loading").props.children).toBe(PAGE_WORDS.loading);
-  expect(page.height()).toBe(240);
+  expect(page.height()).toBe(300);
 
   await page.say({ started: true });
   expect(row.button("interactive-page-revised")).toBeTruthy();
