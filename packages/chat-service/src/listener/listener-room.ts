@@ -37,6 +37,8 @@ export class ListenerRoom implements ListenerPort {
   readonly #heard: () => boolean;
   /** Each file on its way, by its call: tells it that another piece may go. */
   readonly #more = new Map<string, () => void>();
+  /** What closes each socket that doesn't sign in. */
+  readonly #late = new Map<string, ReturnType<typeof setTimeout>>();
   readonly #files = new Set<{ installationId: string; engineId: string; done: Promise<void> }>();
 
   constructor(parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
@@ -59,9 +61,12 @@ export class ListenerRoom implements ListenerPort {
     const { origin } = this.#parts.settings;
     this.#frame(socket, { t: "hello", protocol: CHAT_PROTOCOL, origin, nonce });
     // In memory: nothing is written for a socket that may be anyone's.
-    setTimeout(() => {
+    const { id } = socket.state;
+    const late = setTimeout(() => {
+      this.#late.delete(id);
       if (!socket.state?.signed) socket.close(CLOSED.refused, "no sign-in");
     }, SIGN_IN_MS);
+    this.#late.set(id, late);
   }
 
   async message(socket: RoomSocket, data: unknown): Promise<void> {
@@ -87,7 +92,8 @@ export class ListenerRoom implements ListenerPort {
     // Not taken: the listener sends it again when it comes back.
     if (!this.#heard()) return socket.close(CLOSED.busy, "busy");
     try {
-      await this.#parts.installation(`discord:${heard.user}`).discordHeard(heard);
+      const full = await this.#parts.day.full();
+      await this.#parts.installation(`discord:${heard.user}`).discordHeard(heard, full);
       this.#frame(socket, { t: "taken", id: heard.id });
     } catch {
       this.#parts.log("A message wasn't taken.");
@@ -118,6 +124,9 @@ export class ListenerRoom implements ListenerPort {
         this.#lost();
       }
     socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now() };
+    // Left alone it would keep the room awake for the rest of its time, after each connection.
+    clearTimeout(this.#late.get(state.id));
+    this.#late.delete(state.id);
     this.#frame(socket, { t: "ready" });
   }
 

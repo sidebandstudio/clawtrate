@@ -69,8 +69,9 @@ export interface Room {
   host: RoomHost;
   link(placeId: string, senderId: string): Link | undefined;
   links(): Link[];
-  taken(user: string, id: string): "new" | "before" | "over";
+  taken(user: string, id: string, full: boolean): "new" | "before" | "over" | "full";
   tellUsedUp(user: string): boolean;
+  tellFull(user: string): boolean;
   events(linkId: string): boolean;
   named(files: unknown[]): ChatServiceFile[];
   hand(link: Link, delivery: Omit<ChatDelivery, "service">): Promise<Delivered>;
@@ -119,8 +120,8 @@ export class Mentions {
 
   // --- In --------------------------------------------------------------------------------------
 
-  /** Taken once this returns; the work goes on after. */
-  heard(message: Heard): void {
+  /** Taken once this returns; the work goes on after. `full`: everybody's day is used up. */
+  heard(message: Heard, full: boolean): void {
     const { id, user, channel, server } = message;
     const room = this.#room;
     const known = server !== null && this.#kept.get<{ placeId: string }>(threadKey(channel));
@@ -128,9 +129,14 @@ export class Mentions {
     const theirs = link && (server === null || link.workspaceId === server);
     // Nothing is kept of someone without a link, not even that they were here.
     if (!theirs) return room.host.background(this.#stranger(message));
-    const came = room.taken(user, id);
+    const came = room.taken(user, id, full);
     if (came === "new") room.host.background(this.#take(link, message, Boolean(known)));
-    else if (came === "over" && room.tellUsedUp(user)) room.host.background(this.#usedUp(message));
+    else if (came === "over" && room.tellUsedUp(user))
+      room.host.background(
+        this.#usedUp(message, server === null ? LINES.today() : LINES.serverCouldnt()),
+      );
+    else if (came === "full" && room.tellFull(user))
+      room.host.background(this.#usedUp(message, LINES.full("Discord")));
   }
 
   /** One line an hour for someone with no link here. In a server everyone can read it. */
@@ -139,8 +145,7 @@ export class Mentions {
     await this.#call({ call: "post", channel, content, hourly: user });
   }
 
-  async #usedUp({ channel, server }: Heard): Promise<void> {
-    const content = server === null ? LINES.today() : LINES.serverCouldnt();
+  async #usedUp({ channel }: Heard, content: string): Promise<void> {
     await this.#call({ call: "post", channel, content });
   }
 
@@ -176,7 +181,7 @@ export class Mentions {
 
     const files = this.#room.named(message.files);
     const words = { text: message.text, files };
-    const answer = this.#room.hand(link, {
+    const delivery: Omit<ChatDelivery, "service"> = {
       t: "event",
       installationId: `discord:${user}`,
       workspaceId: link.workspaceId,
@@ -191,10 +196,16 @@ export class Mentions {
       ...(message.forwarded
         ? { kind: "ask", ...words, own: false, question: "" }
         : { kind: "message", ...words }),
+    };
+    // The line stands before anything the engine sends for it, however quick its bot is.
+    const { answer, quick } = await this.#room.turn(lane(linkId, thread), async () => {
+      const answer = this.#room.hand(link, delivery);
+      const quick = await Promise.race([answer, wait(QUICK_MS).then(() => null)]);
+      if (quick === null || quick === "running") await this.#newLine(link, thread, "working");
+      else if (quick === "waiting") await this.#newLine(link, thread, "waiting");
+      return { answer, quick };
     });
-    const quick = await Promise.race([answer, wait(QUICK_MS).then(() => null)]);
-    if (quick === null || quick === "running")
-      await this.#room.turn(lane(linkId, thread), () => this.#newLine(link, thread, "working"));
+    if (quick === "waiting") return;
     const result = quick ?? (await answer);
     if (result === "running") return;
     if (result === "not-linked") this.#room.drop(link);

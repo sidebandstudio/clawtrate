@@ -1,13 +1,11 @@
 // What one person, one stranger and one engine can cost in a day. The host gives everyone together
 // 100,000 written and five million read rows, and none of them may use up a fifth of either.
-import type { ChatStarted } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CALLS_A_DAY, CALLS_A_MINUTE } from "../src/engine-room.ts";
 import { EVENTS_A_DAY } from "../src/installation-room.ts";
 import { DAY, MINUTE } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
-import type { StandInEngine } from "./stand-ins.ts";
-import { APP, createWorld, FACE, type World } from "./world.ts";
+import { APP, createWorld, type World } from "./world.ts";
 
 const WRITTEN = 20_000;
 const READ = 1_000_000;
@@ -34,18 +32,6 @@ const later = async (ms: number) => {
   world.pass(ms);
   await world.host.tick();
   await world.host.settled();
-};
-const linkDiscord = async (engine: StandInEngine, person: string) => {
-  const started = await engine.call({ kind: "start", service: "discord" });
-  const { request, url } = (started as { value: ChatStarted }).value;
-  const { there, cookie } = await world.open(url);
-  world.discord.people.set("code-1", { id: person, global_name: "Bea" });
-  const query = new URLSearchParams({ code: "code-1", state: there!.searchParams.get("state")! });
-  const back = await world.get(`/discord/return?${query}`, { cookie });
-  const code = /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
-  expect(await engine.call({ kind: "finish", request, code })).toMatchObject({ ok: true });
-  const link = { kind: "link", linkId: "link-1", request, placeId: person, face: FACE };
-  expect(await engine.call(link)).toMatchObject({ ok: true });
 };
 /** A day's messages, evenly spread over a little less than a day. */
 const STEP = DAY / (EVENTS_A_DAY + 20);
@@ -101,7 +87,7 @@ describe("one day", () => {
     async () => {
       const engine = await world.engine({ got: () => "waiting" });
       const person = "800000000000000001";
-      await linkDiscord(engine, person);
+      await world.linkDiscord(engine, person);
       const ask = async (i: number) => {
         const attachments = Array.from({ length: 10 }, (_, n) => ({
           id: `4${String(i * 10 + n).padStart(17, "0")}`,

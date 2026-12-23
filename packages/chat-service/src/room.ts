@@ -48,6 +48,8 @@ export interface Parts {
   engine(id: string): EnginePort;
   installation(id: string): InstallationPort;
   listener: ListenerPort;
+  /** What everybody together has used of the host's day. */
+  day: { full(): Promise<boolean> };
 }
 
 export interface RoomHost {
@@ -83,6 +85,8 @@ export interface EnginePort {
   ended(removed: ChatRemoved): Promise<void>;
   /** Slack never confirmed the end of this workspace's sign-in, whose last link was this engine's. */
   unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
+  /** It has, or the sign-in is someone else's now, after `end` said that it hadn't yet. */
+  revoked(service: ChatServiceName, workspaceId: string): Promise<void>;
   /** The first place of a request. `later`: the person has mentioned the app in another one since. */
   placeSeen(request: string, place: ChatServicePlace, at: number, later: boolean): Promise<void>;
   openLink(request: string, cookie: string | null): Promise<LinkRequest | null>;
@@ -121,19 +125,21 @@ export interface InstallationPort {
     face: ChatFace;
   }): Promise<boolean>;
   face(engineId: string, linkId: string, face: ChatFace): Promise<boolean>;
-  end(engineId: string, linkId: string): Promise<void>;
+  /** The workspace whose sign-in went with this link, while its service hasn't confirmed that. */
+  end(engineId: string, linkId: string): Promise<{ revoking: string } | null>;
   release(engineId: string, request: string): Promise<void>;
   send(engineId: string, send: ChatSend): Promise<ChatSendOutcome>;
-  /** Taken once it returns; the work goes on after. */
-  slackEvent(envelope: unknown): Promise<void>;
-  slackAction(payload: unknown): Promise<void>;
+  /** Taken once it returns; the work goes on after. `full`: everybody's day is used up. */
+  slackEvent(envelope: unknown, full: boolean): Promise<void>;
+  slackAction(payload: unknown, full: boolean): Promise<void>;
   /** What Discord is answered at once. `signed` is what it sent, byte for byte. */
   discordInteraction(
     interaction: unknown,
     signed: { body: string; signature: string; timestamp: string },
+    full: boolean,
   ): Promise<object | null>;
   /** A mention or a direct message, from the listener. Taken once it returns. */
-  discordHeard(message: Heard): Promise<void>;
+  discordHeard(message: Heard, full: boolean): Promise<void>;
   /** The person took the app away at the service, at this time. */
   removed(at: number): Promise<void>;
   /** Where a file named by a delivery is read, for the one request that asks. */
@@ -203,6 +209,20 @@ export function sweep(kept: Kept, keeps: Record<string, number>, now: number): n
   if (next.length > 0) kept.put("due", due);
   else kept.delete("due");
   return Math.min(Infinity, ...next);
+}
+
+/**
+ * Work that is given up after `ms`. The limit goes with the work: a timer that stays behind keeps
+ * its room awake, and the host counts that time.
+ */
+export async function within<T>(ms: number, work: (over: AbortSignal) => Promise<T>): Promise<T> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), ms);
+  try {
+    return await work(limit.signal);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

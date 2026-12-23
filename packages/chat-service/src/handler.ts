@@ -19,6 +19,7 @@ import { NOT_ALLOWED, record, stableId } from "./slack.ts";
 import { PAGES } from "./words.ts";
 
 export { EngineRoom, type RoomSocket, type SocketState } from "./engine-room.ts";
+export { DAY_REQUESTS, DayMeter, DayRoom, type DayPort } from "./day.ts";
 export { ListenerRoom } from "./listener/listener-room.ts";
 export type { InstallationRoom } from "./installation-room.ts";
 export type * from "./room.ts";
@@ -231,7 +232,8 @@ export function createHandler(parts: Parts): Handler {
     // The room has taken it when this returns. Without that Slack sends it again.
     if (workspace) {
       const room = parts.installation(`slack:${workspace}`);
-      await (kind === "events" ? room.slackEvent(sent) : room.slackAction(sent));
+      const full = await parts.day.full();
+      await (kind === "events" ? room.slackEvent(sent, full) : room.slackAction(sent, full));
     }
     return answer(200);
   };
@@ -276,7 +278,7 @@ export function createHandler(parts: Parts): Handler {
       user &&
       (await parts
         .installation(`discord:${user}`)
-        .discordInteraction(sent, { body: raw, signature, timestamp }));
+        .discordInteraction(sent, { body: raw, signature, timestamp }, await parts.day.full()));
     return said ? Response.json(said) : answer(400);
   };
 

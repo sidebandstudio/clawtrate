@@ -83,8 +83,9 @@ export class DiscordRoom extends InstallationRoom {
       host,
       link: (placeId, senderId) => this.at(placeId, senderId),
       links: () => host.kept.list<Link>("link:").map(([, link]) => link),
-      taken: (user, one) => this.taken(user, one),
+      taken: (user, one, full) => this.taken(user, one, full),
       tellUsedUp: (user) => this.tellUsedUp(user),
+      tellFull: (user) => this.tellFull(user),
       events: (linkId) => this.events(linkId),
       named: (files) => this.#named(files),
       hand: (link, delivery) =>
@@ -95,11 +96,12 @@ export class DiscordRoom extends InstallationRoom {
       plan: (time) => this.plan(time),
     });
   }
-  override async discordHeard(message: Heard): Promise<void> {
-    if (this.id === `discord:${message.user}`) this.#mentions.heard(message);
+  override async discordHeard(message: Heard, full: boolean): Promise<void> {
+    if (this.id === `discord:${message.user}`) this.#mentions.heard(message, full);
   }
-  protected override async leave(): Promise<void> {
+  protected override async leave(): Promise<null> {
     this.host.background(this.#mentions.tidy());
+    return null;
   }
   /** Ends once all of it is done, as a room is deleted then when it keeps nothing. */
   override async wake(): Promise<void> {
@@ -133,6 +135,7 @@ export class DiscordRoom extends InstallationRoom {
   override async discordInteraction(
     given: unknown,
     signed: { body: string; signature: string; timestamp: string },
+    full: boolean,
   ): Promise<object | null> {
     const action = record(given);
     const data = record(action?.data);
@@ -145,12 +148,13 @@ export class DiscordRoom extends InstallationRoom {
     const workspace = stableId(action.guild_id) ?? "@me";
     const now = this.parts.now();
     const say = (content: string) => ({ type: 4, data: quiet(content, PRIVATE) });
+    const usedUp = { over: LINES.today, full: () => LINES.full("Discord") };
 
     if (action.type === 2 && data.name === "clawtrate") {
       const hold = this.holding(user);
       if (!hold || workspace === "@me") return say(LINES.notLinked());
-      const came = this.taken(user, id);
-      if (came !== "new") return came === "over" ? say(LINES.today()) : null;
+      const came = this.taken(user, id, full);
+      if (came !== "new") return came === "before" ? null : say(usedUp[came]());
       const chosen = await this.choose(hold, channel, workspace, now);
       return say(chosen ? LINES.chosen() : LINES.chosenElsewhere());
     }
@@ -161,11 +165,14 @@ export class DiscordRoom extends InstallationRoom {
     const link = pressed?.link ?? this.at(channel, user) ?? this.at(user, user);
     // Nothing is written for someone who has no link.
     if (!link) return say(LINES.notLinked());
-    const came = this.taken(user, id);
+    // A press on a card is about an answer that is there already.
+    const begins = action.type !== 3 || String(data.custom_id).startsWith("new-chat ");
+    const came = this.taken(user, id, full && begins);
     if (came === "before") return null;
-    // Then too a stop goes through.
-    if (came === "over" && !(pressed?.what.kind === "stop" && this.#lateStops(pressed.threadId)))
-      return say(LINES.today());
+    // On a used up day too a stop goes through.
+    const late =
+      came === "over" && pressed?.what.kind === "stop" && this.#lateStops(pressed.threadId);
+    if (came !== "new" && !late) return say(usedUp[came]());
     const what = pressed?.what ?? this.#what(action, data);
     if (!what) return null;
     const bot = link.face.name;

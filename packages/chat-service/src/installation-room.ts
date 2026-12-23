@@ -12,10 +12,10 @@ import type {
   ChatServiceName,
   ChatServicePlace,
 } from "@clawtrate/core";
+import { dayOf } from "./day.ts";
 import { DAY, ENDED, KEEP_MS, minuteLimit, sweep } from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
-import type { Heard } from "./listener/protocol.ts";
 
 export const EVENTS_A_MINUTE = 30;
 /**
@@ -53,6 +53,8 @@ interface Day {
   at: number;
   count: number;
   told?: true;
+  /** The host's day on which they heard that everybody's is used up. */
+  full?: number;
 }
 
 const linkKey = (placeId: string, senderId: string) => `link:${placeId}:${senderId}`;
@@ -81,16 +83,21 @@ export abstract class InstallationRoom implements InstallationPort {
   ): Promise<ChatServicePlace | null>;
   protected abstract post(link: Link, send: ChatSend): Promise<ChatSendOutcome>;
   abstract fileSource(engineId: string, linkId: string, fileId: string): Promise<FileSource | null>;
-  /** Called when a link or a request went: the last one takes the sign-in with it. */
-  protected async leave(_engineId?: string): Promise<void> {}
+  /**
+   * Called when a link or a request went: the last one takes the sign-in with it. Says the workspace
+   * while its service hasn't confirmed that. With `waits` that engine hears once it has.
+   */
+  protected async leave(_engineId?: string, _waits = false): Promise<string | null> {
+    return null;
+  }
   /** False when there is no sign-in to link with. */
   protected ready(): boolean {
     return true;
   }
 
   // One service's own; the other one has nothing to say to it.
-  async slackEvent(_: unknown): Promise<void> {}
-  async slackAction(_: unknown): Promise<void> {}
+  async slackEvent(..._: Parameters<InstallationPort["slackEvent"]>): Promise<void> {}
+  async slackAction(..._: Parameters<InstallationPort["slackAction"]>): Promise<void> {}
   async fileTarget(
     ..._: Parameters<InstallationPort["fileTarget"]>
   ): Promise<null | { url: string; id: string }> {
@@ -104,7 +111,7 @@ export abstract class InstallationRoom implements InstallationPort {
   ): Promise<object | null> {
     return null;
   }
-  async discordHeard(_: Heard): Promise<void> {}
+  async discordHeard(..._: Parameters<InstallationPort["discordHeard"]>): Promise<void> {}
   async heardFile(
     ..._: Parameters<InstallationPort["heardFile"]>
   ): ReturnType<InstallationPort["heardFile"]> {
@@ -162,10 +169,11 @@ export abstract class InstallationRoom implements InstallationPort {
     return true;
   }
 
-  async end(engineId: string, linkId: string): Promise<void> {
+  async end(engineId: string, linkId: string): Promise<{ revoking: string } | null> {
     const found = this.find(engineId, linkId);
     if (found) this.host.kept.delete(linkKey(found.placeId, found.senderId));
-    await this.leave(engineId);
+    const revoking = await this.leave(engineId, true);
+    return revoking === null ? null : { revoking };
   }
   async release(engineId: string, request: string): Promise<void> {
     if (this.host.kept.get<Hold>(`hold:${request}`)?.engineId === engineId)
@@ -269,11 +277,13 @@ export abstract class InstallationRoom implements InstallationPort {
   }
   /**
    * Counts one thing this person sent. In the store, since a room that rests forgets. What came
-   * before isn't counted again, and nothing is written once their day is used up.
+   * before isn't counted again, and nothing is written once their day is used up, or everybody's
+   * (`full`).
    */
-  protected taken(user: string, id: string): "new" | "before" | "over" {
+  protected taken(user: string, id: string, full = false): "new" | "before" | "over" | "full" {
     const { kept } = this.host;
     if (kept.get(`seen:${id}`) !== undefined) return "before";
+    if (full) return "full";
     const day = this.#day(user);
     if (day.count >= EVENTS_A_DAY) return "over";
     kept.put(`day:${user}`, { ...day, count: day.count + 1 } satisfies Day);
@@ -291,6 +301,15 @@ export abstract class InstallationRoom implements InstallationPort {
     const day = this.#day(user);
     if (day.told) return false;
     this.host.kept.put(`day:${user}`, { ...day, told: true } satisfies Day);
+    return true;
+  }
+  /** The same for everybody's day. */
+  protected tellFull(user: string): boolean {
+    const day = this.#day(user);
+    const today = dayOf(this.parts.now());
+    if (day.full === today) return false;
+    this.host.kept.put(`day:${user}`, { ...day, full: today } satisfies Day);
+    this.plan(day.at + DAY);
     return true;
   }
   protected hand(engineId: string, delivery: ChatDelivery): Promise<Delivered> {

@@ -1,9 +1,10 @@
 import type { ChatDelivery } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVENTS_A_MINUTE } from "../src/installation-room.ts";
-import { createSlack, toSlackText, type SlackMethod } from "../src/slack.ts";
+import { createDiscord, DISCORD_TIMEOUT_MS } from "../src/discord.ts";
+import { createSlack, SLACK_TIMEOUT_MS, toSlackText, type SlackMethod } from "../src/slack.ts";
 import { LINES } from "../src/words.ts";
-import { engineKey } from "./stand-ins.ts";
+import { engineKey, type StandInEngine } from "./stand-ins.ts";
 import { ANA, createWorld, FACE, TEAM, type World } from "./world.ts";
 
 let world: World;
@@ -321,6 +322,40 @@ describe("a visible sign", () => {
     expect(world.slack.of("agents.sessions.setStatus")).toEqual([]);
   });
 
+  it("#4187: a bot that is done at once leaves no sign that it still works", async () => {
+    const sent: Promise<unknown>[] = [];
+    const say = (what: object, { linkId, threadId }: ChatDelivery) =>
+      sent.push(
+        engine.call({
+          kind: "send",
+          sendId: world.sendId(),
+          linkId,
+          threadId,
+          at: world.now(),
+          what,
+        }),
+      );
+    // All of it leaves before the engine has even said that it runs.
+    const engine: StandInEngine = await world.engine({
+      got: (delivery) => {
+        say({ as: "post", text: "done" }, delivery);
+        say({ as: "status", status: "done" }, delivery);
+        return "running";
+      },
+    });
+    await world.link(engine);
+    world.slack.calls.length = 0;
+    await world.post(world.event(world.direct("quick")));
+    await engine.seen("event");
+    await Promise.all(sent);
+    await world.host.settled();
+    expect(world.slack.calls.map(({ body, method }) => body.status ?? method)).toEqual([
+      "processing",
+      "chat.postMessage",
+      "active",
+    ]);
+  });
+
   it("#4187: an engine that says nothing is given up in time, and its late word starts nothing", async () => {
     const engine = await world.engine({ got: () => null });
     const linkId = await world.link(engine);
@@ -430,8 +465,9 @@ describe("a visible sign", () => {
 });
 
 describe("a post", () => {
+  const own = engineKey();
   const ready = async () => {
-    const engine = await world.engine();
+    const engine = await world.engine({}, own);
     const linkId = await world.link(engine);
     await world.post(world.event(world.direct("go")));
     const { threadId } = await engine.seen("event");
@@ -446,7 +482,7 @@ describe("a post", () => {
         what: { as: "post", text },
         ...more,
       });
-    return { engine, linkId, send };
+    return { engine, linkId, send, threadId };
   };
 
   it("#4187: is made once for each id, whatever became of the first try", async () => {
@@ -462,6 +498,40 @@ describe("a post", () => {
       { value: { outcome: "posted" } },
     ]);
     expect(world.slack.of("chat.postMessage")).toHaveLength(2);
+  });
+
+  it("#4187: in a private conversation leaves no note of its thread, which nobody would read", async () => {
+    const { send } = await ready();
+    expect(await send("one")).toMatchObject({ value: { outcome: "posted" } });
+    expect(world.host.everything()).toContain('"key":"send:one"');
+    expect(world.host.everything()).not.toContain('"key":"thread:');
+  });
+
+  it("#4187: a late repeat of 'done' doesn't end the next question of its thread", async () => {
+    const { engine, send, threadId } = await ready();
+    const done = { what: { as: "status", status: "done" } };
+    expect(await send("done-1", "", done)).toMatchObject({ value: { outcome: "posted" } });
+    await world.post(world.event(world.direct("and then?", { thread_ts: threadId })));
+    await engine.seen("event", (one) => "text" in one && one.text === "and then?");
+    await world.host.settled();
+    await world.restart();
+    const again = await world.engine({}, own);
+    const late = { kind: "send", sendId: "done-1", linkId: "link-1", threadId, at: world.now() };
+    expect(await again.call({ ...late, ...done })).toMatchObject({ value: { outcome: "posted" } });
+    const signs = world.slack.of("agents.sessions.setStatus").map(({ body }) => body.status);
+    expect(signs).toEqual(["processing", "active", "processing"]);
+  });
+
+  it("#4187: a card that is gone is said by its own id, so a repeat changes nothing", async () => {
+    const { send } = await ready();
+    const offer = { what: { as: "offer", card: "card-1", text: "A new chat?" } };
+    expect(await send("offer", "", offer)).toMatchObject({ value: { outcome: "posted" } });
+    const gone = { what: { as: "card-gone", card: "card-1", text: "A new chat began." } };
+    expect(await send("gone", "", gone)).toMatchObject({ value: { outcome: "posted" } });
+    expect(await send("gone", "", gone)).toMatchObject({ value: { why: "too-late" } });
+    expect(world.slack.of("chat.update")).toHaveLength(1);
+    expect(world.slack.of("chat.postMessage")).toHaveLength(1);
+    expect(world.host.everything()).not.toContain('"key":"send:gone"');
   });
 
   it("#4187: is tried once more only where Slack said it took nothing", async () => {
@@ -522,6 +592,46 @@ describe("a removal", () => {
     expect(await again.call({ kind: "end", linkId })).toMatchObject({ ok: true, value: null });
   });
 
+  it("#4187: an unlink says while Slack still holds the sign-in, and the engine hears once it doesn't", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const end = { kind: "end", linkId: await world.link(engine) };
+    world.slack.next("auth.revoke", { status: 500 }, { status: 500 });
+    expect(await engine.call(end)).toMatchObject({ ok: true, value: { revoking: true } });
+    // The same after a lost answer.
+    expect(await engine.call(end)).toMatchObject({ ok: true, value: { revoking: true } });
+    engine.socket.terminate();
+    for (let i = 0; i < 2; i += 1) {
+      world.pass(15 * 60_000);
+      await world.host.tick();
+      await world.host.settled();
+    }
+    expect(world.host.everything()).not.toContain("sign-in");
+    const again = await world.engine({}, own);
+    const over = await again.seen("revoked");
+    expect(over).toEqual({ t: "revoked", service: "slack", workspaceId: TEAM });
+    expect(await again.call(end)).toMatchObject({ ok: true, value: null });
+    expect(again.frames.filter(({ t }) => t === "unrevoked")).toEqual([]);
+  });
+
+  it("#4187: nor does it wait any longer once the workspace is linked again, only begun isn't enough", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const linkId = await world.link(engine);
+    world.slack.next("auth.revoke", { status: 500 });
+    expect(await engine.call({ kind: "end", linkId })).toMatchObject({ value: { revoking: true } });
+    const other = await world.engine();
+    const { request, finished } = await world.signIn(other, "U0BEN");
+    await world.host.settled();
+    expect(engine.frames.filter(({ t }) => t === "revoked")).toEqual([]);
+    const { placeId } = finished.places[0]!.place;
+    const link = { kind: "link", linkId: "link-2", request, placeId, face: FACE };
+    expect(await other.call(link)).toMatchObject({ ok: true });
+    expect(await engine.seen("revoked")).toMatchObject({ workspaceId: TEAM });
+    // That one's own end is its own matter.
+    expect(await other.call({ kind: "end", linkId: "link-2" })).toMatchObject({ value: null });
+  });
+
   it("#4187: the engine hears when Slack never confirmed the end of the sign-in, also later", async () => {
     const own = engineKey();
     const engine = await world.engine({}, own);
@@ -553,6 +663,36 @@ describe("what leaves for Slack", () => {
     for (const method of ["conversations.history", "users.list", "constructor"])
       await expect(slack(method as SlackMethod, {}, {})).rejects.toThrow("isn't on the list");
     expect(left).toBe(0);
+  });
+
+  it("#4187: each call ends in time, and leaves no timer that would keep a room awake", async () => {
+    vi.useFakeTimers();
+    let answers = true;
+    const send = (async (_: string, { signal }: RequestInit) => {
+      if (answers) return Response.json({ ok: true, id: "1" });
+      return new Promise((_resolve, reject) =>
+        signal!.addEventListener("abort", () => reject(new Error("over"))),
+      );
+    }) as typeof fetch;
+    const calls = {
+      [SLACK_TIMEOUT_MS]: () => createSlack(send)("files.info", {}, {}),
+      1_200: () => createSlack(send)("files.info", {}, { timeoutMs: 1_200 }),
+      [DISCORD_TIMEOUT_MS + 1]: () => createDiscord(send)("me", {}),
+    };
+    try {
+      for (const [most, call] of Object.entries(calls)) {
+        answers = true;
+        expect(await call()).toMatchObject({ ok: true });
+        expect(vi.getTimerCount()).toBe(0);
+        answers = false;
+        const late = call();
+        await vi.advanceTimersByTimeAsync(Number(most));
+        expect(await late).toEqual({ ok: null });
+        expect(vi.getTimerCount()).toBe(0);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("#4187: a bot's words can't address anyone or hide an address", () => {
