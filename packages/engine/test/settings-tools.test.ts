@@ -839,7 +839,7 @@ describe("a bot adds a named subscription", () => {
     s.ended(next);
     s.asked();
     expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toContain(
-      "Added your ChatGPT plan\u00a0·\u00a0Side",
+      "Added Codex\u00a0·\u00a0Side",
     );
   });
 
