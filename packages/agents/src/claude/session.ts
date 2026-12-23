@@ -425,7 +425,8 @@ export class ClaudeSession implements AgentSession {
         const turnId = this.#turnOf(options.agentID);
         const answer = await this.#asks.decide(turnId, toolName, toolInput, options);
         if (answer.behavior === "deny") return answer;
-        if (refusalNow(input) !== undefined) {
+        // A helper can have ended while its card waited.
+        if (refusalNow(input) !== undefined || this.#turnOf(options.agentID) !== turnId) {
           return {
             behavior: "deny",
             message: "The session can no longer act.",

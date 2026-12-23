@@ -467,12 +467,19 @@ describe("A mention in a server", () => {
     expect(JSON.stringify(server.gateway.asked)).not.toContain(FACE.name);
   });
 
-  it("#4187: a run that a change in Clawtrate ended leaves the fixed line, with nothing to look up", async () => {
-    const { delivery, engine } = await mentioned();
+  it("#4187: a run that a change in Clawtrate ended leaves its line saying that no answer was posted, also when the listener was away", async () => {
+    const { delivery, engine, listener } = await mentioned();
     const thread = delivery.threadId;
     await soon(() => expect(server.gateway.texts(thread)).toEqual([LINES.serverWorking()]));
+    listener.stop();
+    await listener.done;
     await server.send(engine, delivery, { as: "status", status: "failed", why: "changed" });
-    expect(server.gateway.texts(thread)).toEqual(["Clawtrate couldn't answer this."]);
+    await server.world.host.settled();
+    expect(server.gateway.texts(thread)).toEqual([LINES.serverWorking()]);
+    await server.ready(server.listen());
+    server.world.pass(MINUTE);
+    await server.world.host.tick();
+    expect(server.gateway.texts(thread)).toEqual(["No answer was posted."]);
   });
 
   it("#4187: after Stop the line says so too when the wait for it ends a little early by the clock", async () => {

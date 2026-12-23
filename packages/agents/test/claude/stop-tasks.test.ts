@@ -699,9 +699,12 @@ describe("a helper in a session kept to the bot's folder", () => {
     const { session, heard } = await kept(p);
     await begin(p, session, "t1");
     await two(p);
+    const asked = await call(p, "WebFetch", page, "nested");
     p.query().say(notified("nested"));
     p.query().say(notified("helper"));
     await flush();
+    await session.respond({ requestId: asked.id, answer: { optionId: "allow_once" } });
+    expect(await asked.answer).toMatchObject({ behavior: "deny" });
     await refused(p, heard);
     expect((await call(p, "WebFetch", page)).decision).toBe("ask");
     await session.close();

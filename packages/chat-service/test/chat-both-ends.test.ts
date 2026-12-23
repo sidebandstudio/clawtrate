@@ -118,7 +118,7 @@ const WAYS: {
       own: [SIGNED_OUT],
       channel: [`Clawtrate couldn't answer this. ${PERSON} can see why in Clawtrate.`],
     },
-    changed: { own: [CHANGED], channel: ["Clawtrate couldn't answer this."] },
+    changed: { own: [CHANGED], channel: ["No answer was posted."] },
     away: {
       own: [AWAY],
       channel: ["Clawtrate can't answer this right now. The answer comes later."],
