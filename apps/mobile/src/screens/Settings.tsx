@@ -138,13 +138,9 @@ import {
 } from "../presentation/engine-update.ts";
 import { Usage, USAGE_TITLE } from "./Usage.tsx";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
-import {
-  noPlanLimits,
-  planCard,
-  plansOf,
-  PLAN_SECTION,
-} from "../../../../packages/ui/src/usage/words.ts";
+import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
+import { toldPlans } from "../presentation/usage.ts";
 import { useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
 import type { ModifierConfig } from "@expo/ui/swift-ui/modifiers";
@@ -1134,7 +1130,7 @@ export function Settings({
   const matches = (words: string) => terms.every((term) => words.toLowerCase().includes(term));
   // On the engine, Usage is the plans: its title, and a row a plan on top of Settings.
   const usageTitle = engine ? PLAN_SECTION : USAGE_TITLE;
-  const plans = engine && !sample ? plansOf(state.accounts.accounts, state.usage?.limits) : [];
+  const plans = engine && !sample ? toldPlans(state.accounts.accounts, state.usage?.limits) : [];
   const planRows = plans.filter(({ name }) => matches(`${redact(name)} plan usage limits reset`));
   const showUsage = plans.length === 0 && matches(`${usageTitle} usage limits`);
   const subscriptions =

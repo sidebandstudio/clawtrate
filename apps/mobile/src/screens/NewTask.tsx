@@ -1,6 +1,7 @@
 // A new task's chat before the task exists (visual-language.md, section 8, "A new task with no
 // messages"): the bot's avatar and name and what Send does, with the composer ready where
-// the connection writes, and the read-only line with its request for access where it doesn't.
+// the connection writes, and the read-only line with its request for access where it doesn't. With
+// a team, for a bot that takes no message of a Member's, a line says why in the composer's place.
 // The first message creates the task by core's rules (`createTask`): one task however often Send
 // is pressed. While core creates it, the message shows with what became of it
 // (`creationRow`): refused, Send again under the same key or Dismiss; not known, core's warning
@@ -235,7 +236,24 @@ export function NewTask({
         </ScrollView>
       </View>
       <KeyboardPadding automaticOffset={navBar}>
-        {writes ? (
+        {writes && bot.cantChat ? (
+          <View
+            testID="cant-chat"
+            accessible
+            style={{
+              marginHorizontal: S["space-4"],
+              marginBottom: S["space-2"],
+              paddingHorizontal: S["space-4"],
+              paddingVertical: S["space-3"],
+              borderRadius: 24,
+              backgroundColor: c["bg-bubble"],
+            }}
+          >
+            <Txt size={S["text-sm"]} color="text-muted">
+              {COMPOSER_WORDS.cantChat}
+            </Txt>
+          </View>
+        ) : writes ? (
           <Composer
             bot={bot}
             taskKey={null}

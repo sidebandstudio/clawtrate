@@ -61,7 +61,6 @@ import {
   limitWords,
   noLimitsLine,
   PERIODS,
-  plansOf,
   quietAgents,
   ROUTINES_SHARE,
   silentLimit,
@@ -81,7 +80,7 @@ import { Button, Txt } from "../components/ui.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { NOT_YET } from "../not-available.ts";
-import { noLimitsFor } from "../presentation/usage.ts";
+import { noLimitsFor, toldPlans } from "../presentation/usage.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -180,7 +179,7 @@ function PlanList({
   now: number;
 }) {
   const { redact } = useRuntime();
-  const plans = plansOf(accounts, limits);
+  const plans = toldPlans(accounts, limits);
   const never = quietAgents(limits.providers, agents);
   // A window without its own time is as of the limits' time, when they have one.
   const read = limits.updatedAt;
@@ -232,9 +231,11 @@ function PlanList({
           </View>
         );
       })}
-      {plans.length === 0 && never.length === 0 && (
-        <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
-      )}
+      {plans.length === 0 &&
+        never.length === 0 &&
+        !limits.providers.some((each) => each.notTold) && (
+          <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
+        )}
       {never.length > 0 && <Note testID="usage-limits-never">{noLimitsLine(never)}</Note>}
       {plans.length > 0 && <Note testID="usage-routines-share">{ROUTINES_SHARE}</Note>}
     </>

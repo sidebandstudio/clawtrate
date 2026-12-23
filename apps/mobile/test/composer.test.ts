@@ -5,6 +5,7 @@
 
 import {
   MAX_ERROR_JSON_CHARS,
+  type Bot,
   type BridgeCommand,
   type ClawtrateState,
   type OutgoingMessage,
@@ -21,6 +22,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
+import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { Avatar } from "../src/components/Avatar.tsx";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
@@ -172,6 +174,8 @@ type Drawn = {
 };
 type Screen = {
   task?: Task;
+  /** New task's bot, in place of `BOT`. */
+  bot?: Bot;
   /** A task just created here: the chat opens with the field focused. */
   autoFocus?: boolean;
   newTask?: boolean;
@@ -206,6 +210,7 @@ async function draw(
   const backs: number[] = [];
   function Live({
     task,
+    bot,
     newTask,
     backMenu,
     autoFocus,
@@ -221,7 +226,7 @@ async function draw(
     return newTask
       ? createElement(NewTask, {
           state,
-          bot: BOT,
+          bot: bot ?? BOT,
           choices: state.connection.engine ? state.bots : undefined,
           ...(backMenu && { backMenu: { menu: { offer: 1, rows: [] }, choose: () => {} } }),
           onBack: () => void backs.push(1),
@@ -848,6 +853,23 @@ describe("a new task on the engine (F-282)", () => {
     expect(drawn.drafts.get(draftKey(chat.me.client.state.connection, "new:otto"))).toBe("");
     // The task being made is not the message sent: the new task's chat says Sent when it is.
     expect(native.announced).toEqual(["Sending"]);
+  });
+
+  it("#3617: for a bot that takes no message of a Member's, New task says why in the message box's place", async () => {
+    const chat = await engineChat([]);
+    // The bot as a Member's app lists it (`Bot.cantChat`, engine-team-may.test.ts).
+    const drawn = await drawOn(chat, { newTask: true, bot: { ...chat.bot(), cantChat: true } });
+    expect(texts(drawn, "cant-chat")).toEqual([CANT_ASK_REFUSED]);
+    expect(all(drawn, "composer-field")).toEqual([]);
+    expect(all(drawn, "send")).toEqual([]);
+    expect(all(drawn, "read-only")).toEqual([]);
+  });
+
+  it("#3617: with one person on the engine, New task has its message box", async () => {
+    const chat = await engineChat([]);
+    const drawn = await drawOn(chat, { newTask: true, bot: chat.bot() });
+    expect(all(drawn, "cant-chat")).toEqual([]);
+    expect(field(drawn).props).toMatchObject({ placeholder: "Ask Otto" });
   });
 
   it("takes a tap on a creation's button at once while the keyboard is up, as the chat does", async () => {

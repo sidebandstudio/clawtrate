@@ -62,6 +62,7 @@ export function canChooseTaskModel(state: ClawtrateState, stamp: GatewayStamp): 
   );
 }
 
+/** Whether the task's model can be chosen here: never on a Member's chat that isn't theirs. */
 export function taskModelHere(
   state: ClawtrateState,
   task: TaskModelTarget,
@@ -72,7 +73,7 @@ export function taskModelHere(
     canChooseTaskModel(state, stamp) &&
     state.connection.connectedAt === connectedAt &&
     !!state.tasksByBot[task.botId]?.some(
-      (row) => row.key === task.key && row.sessionId === task.sessionId,
+      (row) => row.key === task.key && row.sessionId === task.sessionId && !row.cantChange,
     )
   );
 }
