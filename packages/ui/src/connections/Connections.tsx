@@ -390,7 +390,7 @@ export function useConnectionsSection({
   const sendFor = (of: GoogleAccount, who: Bot): SendChoice | null =>
     sendOffered
       ? {
-          canAsk: state.connection.googleMail === true,
+          canAsk: state.connection.google?.groups.includes("mail") === true,
           reviewed,
           onChoose: (mode, seen) => chooseSend(of, who, mode, seen),
         }

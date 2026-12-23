@@ -171,7 +171,12 @@ export function connectionsScene(
       bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, name: LONG_NAME } : bot)),
     }),
     ...(scene === "botless" && { bots: [] }),
-    connection: { ...state.connection, engine: true, computer: "Devbox", googleMail },
+    connection: {
+      ...state.connection,
+      engine: true,
+      computer: "Devbox",
+      ...(googleMail && { google: { groups: ["mail"], disconnect: false } }),
+    },
     connections,
   };
 }
