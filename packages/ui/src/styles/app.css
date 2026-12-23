@@ -5045,6 +5045,11 @@ button.settings-card-open:hover {
   font-size: var(--text-sm);
 }
 
+/* A routine's runs start under its name, past its clock. */
+.task-list > li[data-run] > .task {
+  padding-left: 33px;
+}
+
 .task-list .archived-group {
   margin-top: 6px;
 }

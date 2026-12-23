@@ -66,7 +66,16 @@ import {
 } from "../src/lan/lan.ts";
 import type { ShellLan } from "../src/wire/frames.ts";
 import { keyConnect } from "./key-session.ts";
-import { connect, heldAfter, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  freePort,
+  heldAfter,
+  manualClock,
+  owner,
+  SECRET,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 /** An IPv4 address from its parts. */
 const dotted = (...parts: number[]) => parts.join(".");
@@ -100,26 +109,6 @@ function standInBonjour(): Stand {
     },
   };
   return stand;
-}
-
-let nextPort = 20_000 + (process.pid % 10_000);
-/**
- * A port nothing listens on, another each time, and below every system's range of ports handed out
- * at random, as `DEFAULT_LAN_PORT` is. An engine lets its port go when it closes and takes it again
- * at its next start: one from that range could go to any server a test starts in between (#4261).
- */
-async function freePort(): Promise<number> {
-  for (;;) {
-    const port = nextPort++;
-    const server = createServer();
-    const free = await new Promise<boolean>((resolve) => {
-      server.once("error", () => resolve(false));
-      server.listen(port, "127.0.0.1", () => resolve(true));
-    });
-    if (!free) continue;
-    await new Promise((resolve) => server.close(resolve));
-    return port;
-  }
 }
 
 interface Started {

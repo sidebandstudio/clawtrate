@@ -21,7 +21,6 @@ import {
   signedOut,
   signedOutLine,
   subscriptionGroups,
-  subscriptionName,
 } from "./runs-on-words.ts";
 import { firstModel, stateWord } from "./words.ts";
 
@@ -65,7 +64,7 @@ export function SubscriptionRow({
   const line =
     account && lineOf(account, bindings.filter((each) => each.account === account.id).length);
   const logo = account ? engineAgentLogo(account.provider) : null;
-  const name = account ? subscriptionName(account, siblings) : null;
+  const name = account ? providerName(account, siblings) : null;
   return (
     <div>
       <button

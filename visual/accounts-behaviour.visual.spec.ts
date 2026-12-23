@@ -150,7 +150,7 @@ test("F-472: Create writes the bot on the account chosen, with its model and eff
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  await page.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+  await page.getByRole("radio", { name: /^Codex/ }).click();
   await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
   // A model with no levels offers no effort: Model takes the row.
   await page.getByTestId("model-select").click();
@@ -346,7 +346,7 @@ async function newBotOnWork(page: Page, query: string) {
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  await page.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+  await page.getByRole("radio", { name: /^Codex/ }).click();
 }
 
 test("F-478: a menu that lost focus to the page never takes it back from the control Tab moved to", async ({
@@ -454,11 +454,11 @@ test("F-533: what was typed for one provider goes when another provider's accoun
   await field.fill("gpt-9-preview");
   // Another agent's account, with the field still open: the field, its text and its error go,
   // and its one model is said in words.
-  await page.getByRole("radio", { name: /^Your Claude plan/ }).click();
+  await page.getByRole("radio", { name: /^Claude Code/ }).click();
   await expect(field).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByTestId("model-plain")).toHaveText("Claude Code picks");
-  await page.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+  await page.getByRole("radio", { name: /^Codex/ }).click();
   await page.getByTestId("model-select").click();
   await page.getByRole("menuitem", { name: "Use another model…" }).click();
   await expect(field).toHaveValue("");
@@ -466,7 +466,7 @@ test("F-533: what was typed for one provider goes when another provider's accoun
   // A note for an id typed under one agent goes too.
   await typeModel(page, "gpt-9-preview");
   await expect(page.getByTestId("model-typed-line")).toBeVisible();
-  await page.getByRole("radio", { name: /^Your Claude plan/ }).click();
+  await page.getByRole("radio", { name: /^Claude Code/ }).click();
   await expect(page.getByTestId("model-typed-line")).toHaveCount(0);
   await page.getByTestId("create").click();
   expect((await sent(page)).find((each) => each.type === "createBot")).toMatchObject({
@@ -614,9 +614,7 @@ test("a read-only connection shows a bot's settings with every value, and change
   );
   await onEngine(page, { listed: true });
   const settings = page.getByTestId("bot-settings");
-  await expect(
-    settings.getByRole("button", { name: /^Runs on, Your ChatGPT plan\b/ }),
-  ).toBeVisible();
+  await expect(settings.getByRole("button", { name: /^Runs on, Codex\b/ })).toBeVisible();
   await expect(page.getByTestId("model-select")).toBeDisabled();
   await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
   await expect(page.getByTestId("effort-select")).toBeDisabled();

@@ -35,10 +35,14 @@ type FakeContents = {
 };
 type FakeWindow = {
   bounds: Partial<Rectangle>;
-  webContents: FakeContents;
+  webContents: FakeContents & { crashed: boolean };
   minimized: boolean;
   visible: boolean;
+  fullScreen: boolean;
+  focused: boolean;
   closed: boolean;
+  close(): void;
+  show(): void;
   listeners: Map<string, Listener>;
 };
 
@@ -110,6 +114,8 @@ vi.mock("electron", () => {
     static fromWebContents = () => null;
     minimized = false;
     visible = false;
+    fullScreen = false;
+    focused = false;
     bounds: Partial<Rectangle>;
     closed = false;
     listeners = new Map<string, Listener>();
@@ -118,6 +124,10 @@ vi.mock("electron", () => {
       isLoadingMainFrame: () => false,
       executeJavaScript: async (): Promise<unknown> => null,
       getZoomFactor: () => 1,
+      crashed: false,
+      isCrashed() {
+        return this.crashed;
+      },
       heard: new Map<string, Listener[]>(),
       send: (channel: string, ...data: unknown[]) =>
         calls.push(`send ${channel}${data.length > 0 ? " with data" : ""}`),
@@ -142,16 +152,56 @@ vi.mock("electron", () => {
       for (const listener of recorded.events.get("web-contents-created") ?? [])
         listener({}, this.webContents);
     }
+    // Every listener for an event, in the order given, as one.
     on(name: string, listener: Listener) {
-      this.listeners.set(name, listener);
+      const before = this.listeners.get(name);
+      this.listeners.set(
+        name,
+        before
+          ? (...args) => {
+              before(...args);
+              return listener(...args);
+            }
+          : listener,
+      );
       return this;
     }
     once(name: string, listener: Listener) {
-      return this.on(name, listener);
+      let done = false;
+      return this.on(name, (...args) => {
+        if (done) return;
+        done = true;
+        return listener(...args);
+      });
     }
+    // As the person closes it: the app may keep it, put away.
     close() {
-      close(this);
+      let kept = false;
+      this.listeners.get("close")?.({ preventDefault: () => (kept = true) });
+      if (kept) return;
+      this.closed = true;
+      this.listeners.get("closed")!();
       emit("window-all-closed");
+    }
+    destroy() {
+      this.closed = true;
+      this.listeners.get("closed")!();
+      emit("window-all-closed");
+    }
+    hide() {
+      calls.push("hide");
+      this.visible = false;
+      this.listeners.get("hide")?.();
+    }
+    isFullScreen() {
+      return this.fullScreen;
+    }
+    setFullScreen(on: boolean) {
+      calls.push(`full screen ${on}`);
+      this.fullScreen = on;
+    }
+    isFocused() {
+      return this.focused;
     }
     isDestroyed() {
       return this.closed;
@@ -1687,9 +1737,9 @@ function askForWindow(): void {
   emit("activate", {}, false);
 }
 
-/** The window closes and the app stays open, as on macOS. */
+/** The window closes for good, kept by nothing, and the app stays open, as on macOS. */
 function close(window: FakeWindow): void {
-  window.listeners.get("close")?.();
+  window.listeners.get("close")?.({ preventDefault() {} });
   window.closed = true;
   window.listeners.get("closed")!();
 }
@@ -1961,10 +2011,13 @@ describe("quitting with bots on this Mac", () => {
         cancelId: 2,
       }),
     );
-    expect(window.closed).toBe(true);
+    // Put away (#4760): the Dock icon brings the same window back.
+    expect(window.closed).toBe(false);
+    expect(recorded.calls).toContain("hide");
     expect(recorded.quits).toBe(0);
     emit("activate");
-    expect(recorded.windows).toHaveLength(2);
+    expect(recorded.windows).toHaveLength(1);
+    expect(window.visible).toBe(true);
     expect(recorded.runtimeUse).not.toContain("engine.stop");
   });
 
@@ -2165,6 +2218,68 @@ describe("the desktop window's size and position", () => {
 });
 
 describe("#4755: the Dock icon once the last window has closed", () => {
+  /** This Mac has nothing to keep going: its app works with another computer. */
+  const elsewhere = () =>
+    recorded.store!.update((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        otherComputer: { current: true, name: "Office", host: "office.test", here: "this Mac" },
+      },
+    }));
+
+  it("#4760: on a Mac closing the window never quits, also with nothing to keep going there", async () => {
+    const window = await startWith("darwin", []);
+    elsewhere();
+    await vi.waitFor(() => expect(recorded.tray).toBeNull());
+    window.close();
+    expect(recorded.quits).toBe(0);
+    expect(recorded.dockVisible).toBe(true);
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(1);
+    expect(window.visible).toBe(true);
+  });
+
+  it.each(["win32", "linux"] as const)("#4760: on %s closing the last window quits", async (os) => {
+    const window = await startWith(os, []);
+    close(window);
+    emit("window-all-closed");
+    expect(recorded.quits).toBe(1);
+  });
+
+  it("#4760: with the window closed, Quit stops the engine and leaves nothing in the menu bar", async () => {
+    const window = await startWith("darwin", []);
+    expect(recorded.tray).not.toBeNull();
+    window.close();
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    expect(recorded.tray).toBeNull();
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(1);
+  });
+
+  it.each([
+    ["stays with its Dock icon", true, 0],
+    ["quits when opened at login and never since", false, 1],
+  ] as const)(
+    "#4760: once a session using this Mac ends with no window and nothing else to do, the app %s",
+    async (_what, dock, quits) => {
+      const make = vi.spyOn(await import("../src/main/menu-bar-item.ts"), "createMenuBarItem");
+      const window = await startWith("darwin", []);
+      const item = make.mock.results[0]!.value;
+      make.mockRestore();
+      elsewhere();
+      item.activity({ kind: "watching", name: "Desk", stop() {} });
+      close(window);
+      emit("window-all-closed");
+      recorded.dockVisible = dock;
+      item.activity(null);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(recorded.quits).toBe(quits);
+    },
+  );
+
   it("#4755: closing the window leaves Clawtrate in the Dock, and a press on its icon opens the window again", async () => {
     const window = await startWith("darwin", []);
     close(window);
@@ -2188,6 +2303,130 @@ describe("#4755: the Dock icon once the last window has closed", () => {
     expect(recorded.dockVisible).toBe(true);
     expect(recorded.quits).toBe(0);
   });
+});
+
+describe("#4760: the window the person closes on a Mac is put away", () => {
+  /** A Mac app started, its window shown. */
+  async function shown() {
+    const window = await startWith("darwin", []);
+    await window.listeners.get("ready-to-show")!();
+    return window;
+  }
+
+  it("#4760: closing keeps the same window, and the Dock icon, a second launch and a link bring it back; a minimized one stays in the Dock", async () => {
+    const window = await shown();
+    for (const back of [
+      () => emit("activate", {}, false),
+      () => emit("second-instance", {}, [MAC_APP], "/"),
+      () => emit("open-url", { preventDefault() {} }, link("Back")),
+    ]) {
+      window.close();
+      expect(window.closed).toBe(false);
+      expect(window.visible).toBe(false);
+      back();
+      expect(window.visible).toBe(true);
+    }
+    expect(recorded.windows).toHaveLength(1);
+    expect(recorded.quits).toBe(0);
+    window.minimized = true;
+    recorded.calls.length = 0;
+    emit("activate", {}, true);
+    expect(recorded.calls).toEqual([]);
+  });
+
+  it("#4760: a window in full screen leaves it first, and is hidden once it has", async () => {
+    const window = await shown();
+    window.fullScreen = true;
+    recorded.calls.length = 0;
+    window.close();
+    expect(recorded.calls).toEqual(["full screen false"]);
+    window.listeners.get("leave-full-screen")!();
+    expect(recorded.calls).toEqual(["full screen false", "hide"]);
+  });
+
+  it("#4760: nobody reads a window put away, so a reply notifies, also while it leaves full screen", async () => {
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    const window = await shown();
+    const { focused } = start.mock.calls[0]![0];
+    start.mockRestore();
+    window.focused = true;
+    expect(focused()).toBe(true);
+    window.fullScreen = true;
+    window.close();
+    expect(focused()).toBe(false);
+    emit("activate", {}, false);
+    expect(focused()).toBe(true);
+  });
+
+  it("#4760: the menu's commands reach the window shown, never one put away, and again once macOS shows it by its own menus", async () => {
+    const window = await shown();
+    const newTask = recorded.menu
+      .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+      .find((item) => item.label === "New Task")!.click as () => void;
+    recorded.calls.length = 0;
+    newTask();
+    expect(recorded.calls).toEqual(["send clawtrate:shortcut with data"]);
+    window.close();
+    recorded.calls.length = 0;
+    newTask();
+    expect(recorded.calls).toEqual([]);
+    // The Window menu or the Dock icon's menu shows it, with no word to the app first.
+    window.show();
+    recorded.calls.length = 0;
+    newTask();
+    expect(recorded.calls).toEqual(["send clawtrate:shortcut with data"]);
+  });
+
+  it("#4760: an update that installs with the window put away opens none after it, and closes it", async () => {
+    const window = await shown();
+    window.close();
+    emit("before-quit-for-update");
+    expect(readFileSync(join(dataDir, "closed-for-update"), "utf8")).toMatch(/^\d+ dock$/);
+    window.close();
+    expect(window.closed).toBe(true);
+  });
+
+  it("#4760: Quit with the window put away quits, and closes it", async () => {
+    const window = await shown();
+    window.close();
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    window.close();
+    expect(window.closed).toBe(true);
+  });
+
+  it("#4760: as the Mac shuts down, closing the window closes it", async () => {
+    const window = await shown();
+    emit("shutdown");
+    window.close();
+    expect(window.closed).toBe(true);
+  });
+
+  it("#4760: a page that has gone closes its window: put away, or as the person closes it, and the Dock opens a new one", async () => {
+    const away = await shown();
+    away.close();
+    away.webContents.crashed = true;
+    away.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    expect(away.closed).toBe(true);
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(2);
+    const next = recorded.windows[1]!;
+    next.webContents.crashed = true;
+    next.close();
+    expect(next.closed).toBe(true);
+    expect(recorded.quits).toBe(0);
+  });
+
+  it.each(["win32", "linux"] as const)(
+    "#4760: on %s closing the window closes it, and the app quits",
+    async (os) => {
+      const window = await startWith(os, []);
+      window.close();
+      expect(window.closed).toBe(true);
+      expect(recorded.quits).toBe(1);
+    },
+  );
 });
 
 describe("Clawtrate links and the window once the app quits", () => {

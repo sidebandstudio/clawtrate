@@ -6053,6 +6053,11 @@ export type BridgeSession = {
   openTasks(): ReadonlySet<string>;
   /** This viewer's pane in `state.computer.panes`, once it showed the Computer tab: the only one its snapshots carry. */
   computerViewer(): string | null;
+  /**
+   * The window is put away (#4760): nobody reads what it holds open, so a reply there is left
+   * unread, until it is back. A session that can't say so leaves it as it is.
+   */
+  away?(on: boolean): void;
   dispose(): void;
 };
 

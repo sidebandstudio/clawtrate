@@ -1,8 +1,9 @@
-// What a subscription is called, for the place it stands in: the one function the engine, the app
-// and the phone name one with.
+// What a subscription is called: in the engine's sentences, and in the phone's own lists for the
+// place it stands in.
 import { describe, expect, it } from "vitest";
 import {
   ownPart,
+  programNameOf,
   subscriptionNameOf,
   type NamedSubscription,
 } from "../src/wire/subscription-name.ts";
@@ -21,6 +22,14 @@ const named = (name: string, agent = "codex"): NamedSubscription => ({
 });
 
 describe("a subscription's name", () => {
+  it("#4656: the engine's sentences name its program, then the name the person gave it", () => {
+    expect(programNameOf("codex", null)).toBe("Codex");
+    expect(programNameOf("claude", "Work")).toBe("Claude Code\u00a0·\u00a0Work");
+    expect(programNameOf("claude", "Your Claude plan")).toBe(
+      "Claude Code\u00a0·\u00a0Your Claude plan",
+    );
+  });
+
   it("#4425: it has its capital at a start and a small letter inside a sentence", () => {
     expect(subscriptionNameOf("codex", "Work", "start")).toBe("Your ChatGPT plan\u00a0·\u00a0Work");
     expect(subscriptionNameOf("codex", "Work", "inside")).toBe(

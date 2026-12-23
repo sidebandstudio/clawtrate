@@ -38,11 +38,15 @@ import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -1645,15 +1649,14 @@ const NET: Net = {
 /** How many times a new draft is read before its publishing stops. */
 const DRAFT_READS = 4;
 
-/** A file's bytes through its public address, following GitHub's redirect unless told not to, or why not. */
-async function download(
+/** Read the feed address itself. A 404 at the other end of a redirect proves nothing. */
+async function downloadFeed(
   net: Net,
   url: string,
   ms: number,
-  follow = true,
 ): Promise<{ ok: true; body: Buffer } | { ok: false; status: number | null; reason: string }> {
   try {
-    const response = await net.get(url, AbortSignal.timeout(ms), follow);
+    const response = await net.get(url, AbortSignal.timeout(ms), false);
     if (response.status >= 300 && response.status < 400)
       return { ok: false, status: response.status, reason: `a redirect (HTTP ${response.status})` };
     if (!response.ok)
@@ -1676,8 +1679,7 @@ export async function readSite(
   ms = net.requestMs,
   url = BETA_FEED_URL,
 ): Promise<SiteReading> {
-  // The configured address itself, with no redirect followed: a 404 elsewhere proves nothing.
-  const got = await download(net, url, ms, false);
+  const got = await downloadFeed(net, url, ms);
   if (!got.ok)
     return got.status === 404 ? { kind: "absent" } : { kind: "inconclusive", reason: got.reason };
   const text = got.body.toString("utf8");
@@ -1722,17 +1724,105 @@ function isBetaTag(tag: string): boolean {
   }
 }
 
+/** The file in the release state folder where publishing remembers earlier betas' signers. */
+export const SIGNERS_FILE = "beta-signers.json";
+
+/** A latest-mac.json GitHub listed by this id and digest, and the team it named when read. */
+interface Signer {
+  id: number;
+  digest: string;
+  team: string;
+}
+
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * The signers remembered in `file`, by asset id, or why none can be used: only a plain file
+ * of this user's that only they can read, holding well-formed entries and nothing else.
+ */
+function rememberedSigners(file: string): Map<number, Signer> | string {
+  let text: string;
+  let fd: number;
+  try {
+    // Not through a link, and without waiting on anything that is not a plain file.
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? "there are none yet"
+      : "it could not be opened";
+  }
+  try {
+    const found = fstatSync(fd);
+    const uid = process.getuid?.();
+    if (!found.isFile() || (uid !== undefined && found.uid !== uid) || (found.mode & 0o077) !== 0)
+      return "it is not a plain file of yours that only you can read";
+    text = readFileSync(fd, "utf8");
+  } catch {
+    return "it could not be read";
+  } finally {
+    closeSync(fd);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return "it is not JSON";
+  }
+  const entries = (parsed as { signers?: unknown } | null)?.signers;
+  if (!Array.isArray(entries)) return "it holds no list of signers";
+  const signers = new Map<number, Signer>();
+  for (const entry of entries) {
+    const { id, digest, team } = (entry ?? {}) as Partial<Signer>;
+    if (
+      !Number.isSafeInteger(id) ||
+      id! <= 0 ||
+      signers.has(id!) ||
+      typeof digest !== "string" ||
+      !DIGEST.test(digest) ||
+      typeof team !== "string" ||
+      !TEAM_ID.test(team)
+    )
+      return "one of its entries is not an asset id, a digest and a team";
+    signers.set(id!, { id: id!, digest, team });
+  }
+  return signers;
+}
+
+/** Writes `signers` to `file` whole or not at all, readable by this user only, or says why not. */
+function rememberSigners(file: string, signers: readonly Signer[]): void {
+  const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(temporary, `${JSON.stringify({ signers })}\n`, { mode: 0o600, flag: "wx" });
+    renameSync(temporary, file);
+  } catch (error) {
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // The folder itself can't be used, so there is nothing of this run's in it.
+    }
+    console.log(
+      `Could not remember the earlier betas' signers in ${file} (${(error as Error).message}): the next release reads them all again.`,
+    );
+  }
+}
+
 /**
  * Every earlier beta on GitHub, published or withdrawn, must carry exactly one
  * uploaded latest-mac.json naming `teamId`. Reads them through the API, so an
  * outage, a missing or unreadable file stops the release; only a listing with
- * no earlier beta is a first release.
+ * no earlier beta is a first release. A file GitHub lists by the id and digest
+ * remembered in the `state` folder, with this beta's own team, is not read
+ * again. A file read must match GitHub's digest before it is remembered,
+ * and one without a digest is read every time. The memory is written anew once
+ * every earlier beta has passed; one that cannot be used only means reading them all.
  */
 function requireSameSigner(
   runner: Run,
   releases: readonly ReleaseRow[],
   tag: string,
   teamId: string,
+  state: string,
 ) {
   // A beta is made a prerelease and stays one when it is withdrawn, which only makes it a draft
   // again: a three-number release that isn't a prerelease is a Stable one, a draft one too, whose
@@ -1744,6 +1834,14 @@ function requireSameSigner(
     console.log("GitHub has no earlier beta: this is the first, so there is no signer to match.");
     return;
   }
+  const file = join(state, SIGNERS_FILE);
+  const remembered = rememberedSigners(file);
+  if (typeof remembered === "string")
+    console.log(
+      `Reading every earlier beta's ${LATEST_MAC_NAME} from GitHub: no signer remembered in ${file} can be used (${remembered}).`,
+    );
+  const signers: Signer[] = [];
+  let read = 0;
   for (const row of earlier) {
     const metadata = row.assets.filter((each) => each.name === LATEST_MAC_NAME);
     const asset = metadata[0];
@@ -1756,17 +1854,35 @@ function requireSameSigner(
       stop(
         `${row.tag_name} has no single uploaded ${LATEST_MAC_NAME}, so its signer is unknown. Nothing was published.`,
       );
-    const got = runner("gh", [
-      "api",
-      "-H",
-      "Accept: application/octet-stream",
-      `repos/${REPOSITORY}/releases/assets/${asset!.id}`,
-    ]);
+    const id = asset!.id!;
+    const digest =
+      typeof asset!.digest === "string" && DIGEST.test(asset!.digest) ? asset!.digest : null;
+    const known =
+      digest === null || typeof remembered === "string" ? undefined : remembered.get(id);
     let team: unknown;
-    try {
-      team = got.status === 0 ? (JSON.parse(got.stdout) as LatestMac).teamIdentifier : undefined;
-    } catch {
-      team = undefined;
+    // Remembered only under the id and the digest GitHub lists now, both together, and only as
+    // this beta's own team: another is read again, so the memory alone never stops a release.
+    if (known !== undefined && known.digest === digest && known.team === teamId) team = known.team;
+    else {
+      read += 1;
+      const got = runner("gh", [
+        "api",
+        "-H",
+        "Accept: application/octet-stream",
+        `repos/${REPOSITORY}/releases/assets/${id}`,
+      ]);
+      // gh writes the file as it came, and the runner reads it as UTF-8: the text parsed is
+      // the file GitHub lists only when its bytes hash to GitHub's digest.
+      const listed =
+        digest === null || `sha256:${sha("sha256", Buffer.from(got.stdout), "hex")}` === digest;
+      try {
+        team =
+          got.status === 0 && listed
+            ? (JSON.parse(got.stdout) as LatestMac).teamIdentifier
+            : undefined;
+      } catch {
+        team = undefined;
+      }
     }
     if (typeof team !== "string" || !TEAM_ID.test(team))
       stop(`Could not read the team of ${row.tag_name} from GitHub. Nothing was published.`);
@@ -1774,7 +1890,12 @@ function requireSameSigner(
       stop(
         `${row.tag_name} is signed by team ${team}, this beta by ${teamId}. Nothing was published.`,
       );
+    if (digest !== null) signers.push({ id, digest, team });
   }
+  rememberSigners(file, signers);
+  console.log(
+    `Read ${LATEST_MAC_NAME} from GitHub this time for ${read} of the ${earlier.length} earlier betas.`,
+  );
   console.log(`Signed by team ${teamId}, as every earlier beta (${earlier.length}).`);
 }
 
@@ -1796,10 +1917,11 @@ export async function publish(
   runner: Run,
   version: string,
   recordSha256: string,
-  net: Net = NET,
-  staging = STAGING,
+  net: Net,
+  places: Pick<Places, "staging" | "state">,
   pin: string | null = LEGACY_BETA_PIN,
 ): Promise<void> {
+  const { staging, state } = places;
   const { plan, notes } = stagedRelease(staging, version, recordSha256);
   const dir = join(staging, version);
   // Again before any upload: the folder may have been staged before this check existed.
@@ -1832,7 +1954,7 @@ export async function publish(
   const tags = githubTags(runner, releases);
   if (tags.includes(plan.tag)) stop(`${plan.tag} already exists on GitHub.`);
   requireNewest(version, tags);
-  requireSameSigner(runner, releases, plan.tag, plan.teamId);
+  requireSameSigner(runner, releases, plan.tag, plan.teamId, state);
   await requireSiteReady(net, releases, pin);
 
   const created = runner(
@@ -1923,12 +2045,7 @@ export async function publish(
   console.log(`Published https://github.com/${REPOSITORY}/releases/tag/${plan.tag}`);
 
   for (const file of plan.files) {
-    const got = await download(net, `${releaseFolder(plan.tag)}${file.name}`, 10 * 60_000);
-    if (
-      !got.ok ||
-      got.body.length !== file.size ||
-      createHash("sha512").update(got.body).digest("base64") !== file.sha512
-    )
+    if (!(await checkPublicFile(net, plan.tag, file)))
       stop(
         `The public ${file.name} is not the prepared file. Withdraw ${version} and investigate.`,
       );
@@ -1950,6 +2067,51 @@ export async function publish(
     );
   console.log(`The Beta feed offers ${version}.`);
   await watchLegacy(runner, net, pin, isPrepared);
+}
+
+/** Count bytes as they arrive so a broken connection still leaves a useful record. */
+async function checkPublicFile(net: Net, tag: string, file: PlannedFile): Promise<boolean> {
+  const url = `${releaseFolder(tag)}${file.name}`;
+  const read = async (ms: number) => {
+    const hash = createHash("sha512");
+    let status = "no HTTP response";
+    let bytes = 0;
+    let reason: string;
+    try {
+      const response = await net.get(url, AbortSignal.timeout(ms), true);
+      status = `HTTP ${response.status}`;
+      if (response.body) {
+        const reader = response.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          hash.update(value);
+        }
+      }
+      if (!response.ok) reason = "request failed";
+      else if (bytes !== file.size) reason = "size differs";
+      else if (hash.digest("base64") !== file.sha512) reason = "SHA-512 differs";
+      else return true;
+    } catch {
+      // A network error can include a signed redirect URL. Keep only the measurements.
+      reason = "download interrupted";
+    }
+    console.log(`  ${file.name}: ${status}, ${bytes} of ${file.size} bytes, ${reason}.`);
+    return false;
+  };
+
+  if (await read(10 * 60_000)) return true;
+  // Only the failed download is repeated. The two minutes include time spent downloading.
+  const deadline = Date.now() + 120_000;
+  for (const delay of [15_000, 30_000, 60_000]) {
+    if (Date.now() + delay >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    if (await read(remaining)) return true;
+  }
+  return false;
 }
 
 /**
@@ -2239,7 +2401,7 @@ export async function main(
       if (!parseVersion(version)) stop(`${version} is not a version.`);
       if (!/^[0-9a-f]{64}$/.test(record))
         stop(`${record} is not the release.json SHA-256 that preparation printed.`);
-      await publish(runner, version, record);
+      await publish(runner, version, record, NET, places);
     } else if (flag === "--withdraw" && version && !record) {
       if (!parseVersion(version)) stop(`${version} is not a version.`);
       await withdraw(runner, version);

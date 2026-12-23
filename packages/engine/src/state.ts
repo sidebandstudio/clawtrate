@@ -630,7 +630,11 @@ export const PROJECTORS: Record<string, Projector> = {
       event.taskId,
       text(event, "botId"),
       text(event, "title"),
-      text(event, "title") === "" ? null : "person",
+      text(event, "title") === ""
+        ? null
+        : event.payload.titleSource === "routine"
+          ? "routine"
+          : "person",
       event.occurredAt,
       event.occurredAt,
       event.sequence,

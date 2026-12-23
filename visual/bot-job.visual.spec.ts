@@ -59,7 +59,7 @@ async function toAccount(page: Page) {
   await dialog(page).getByRole("button", { name: "Next" }).click();
   await expect(dialog(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
   await dialog(page)
-    .getByRole("radio", { name: /^Your ChatGPT plan/ })
+    .getByRole("radio", { name: /^Codex/ })
     .click();
 }
 

@@ -19,6 +19,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
+import { freePort } from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   addressHost,
@@ -442,7 +443,8 @@ describe("#4551: on a real engine that lost its key", () => {
       },
       addresses: () => ["127.0.0.1"],
       bindHost: "127.0.0.1",
-      firstPort: 0,
+      // Its next start takes the same one: no other test may be given it in between (#4773).
+      firstPort: await freePort(),
     };
     const start = async () => {
       const engine = await startEngine({

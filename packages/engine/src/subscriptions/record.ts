@@ -41,7 +41,7 @@ import {
   type LimitWindow,
   type ShellSubscription,
 } from "../wire/frames.ts";
-import { ownPart, subscriptionNameOf, type NamePlace } from "../wire/subscription-name.ts";
+import { ownPart, programNameOf } from "../wire/subscription-name.ts";
 
 export { SUBSCRIPTION_NAME_MAX_CHARS };
 export const DEFAULT_SUBSCRIPTION_NAME = "Default";
@@ -64,16 +64,13 @@ function asNamed(state: SubscriptionView, { id, agent, name, isDefault }: Subscr
   return { id, agent, name: isDefault ? null : name, plan };
 }
 
-/** What Settings calls `subscription`, for the place it stands in (`subscriptionNameOf`). */
-export const subscriptionName = (
-  state: SubscriptionView,
-  subscription: Subscription,
-  place: NamePlace,
-): string => subscriptionNameOf(subscription.agent, ownPartOf(state, subscription), place);
+/** What the engine's sentences call `subscription` (`programNameOf`), one line. */
+export const subscriptionName = ({ agent, name, isDefault }: Subscription): string =>
+  programNameOf(agent, isDefault ? null : cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS));
 
 /**
  * Why nothing started on a subscription whose home is no longer the folder it was, and what to do,
- * naming it as Settings does (`subscriptionName`): for a turn, that it did not run; for a look or a
+ * naming it (`subscriptionName`): for a turn, that it did not run; for a look or a
  * sign-in, the refusal. Never given to an agent's program, but sign_in_agent tells its bot a
  * refused sign-in in these words.
  */
@@ -83,13 +80,11 @@ export function homeChangedLine(name: string, turn = false): string {
 }
 
 /**
- * Why a sign-in is refused while another of `agent`'s runs, with the name Settings gives the
- * subscription that one is for, as inside a sentence; without it when only the agent is known.
+ * Why a sign-in is refused while another of its agent's runs: `name` is the subscription that one
+ * is for (`subscriptionName`), or its agent's program when only that is known.
  */
-export const signingInLine = (agent: BotAgent, name: string | undefined): string => {
-  const whose = name === undefined ? "" : ` for ${name}`;
-  return `${AGENT_NAMES[agent]} is already signing in${whose}. Finish that first.`;
-};
+export const signingInLine = (name: string): string =>
+  `${name} is already signing in. Finish that first.`;
 
 export interface Subscription {
   /** The agent kind for a default one. */
@@ -1124,7 +1119,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           payload: {
             messageId: newId(),
             role: "system",
-            text: `${bot.name} added ${subscriptionNameOf(line.agent, line.name, "inside")}.`,
+            text: `${bot.name} added ${programNameOf(line.agent, line.name)}.`,
             status: "whole",
             ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
             line,
@@ -1154,9 +1149,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         const wasSignedIn =
           signedIn?.(subscription) === true || !state.neverSignedIn(subscription.id);
         if (onIt || used || wasSignedIn)
-          throw new Refusal(
-            ADD_UNDO_REFUSALS.inUse(subscriptionName(state, subscription, "start")),
-          );
+          throw new Refusal(ADD_UNDO_REFUSALS.inUse(subscriptionName(subscription)));
         const removal = { ...command, payload: { subscriptionId: subscription.id } };
         const removed = deciders["subscription.remove"]!(state, removal, newId);
         if ("refused" in removed) return removed;

@@ -14,7 +14,7 @@ import { requestProvidersPage } from "./providers-page.ts";
 import {
   carryOnWith,
   RUNS_ON_WORDS as W,
-  subscriptionName,
+  providerName,
   untilWords,
   type usedUpOf,
 } from "./runs-on-words.ts";
@@ -107,7 +107,7 @@ export function UsedUp({
   const now = useNow();
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const name = subscriptionName(used.account, accounts.accounts);
+  const name = providerName(used.account, accounts.accounts);
   // Moved off it since: the bot's subscription is another now.
   const movedTo =
     binding.account === used.account.id
@@ -142,7 +142,7 @@ export function UsedUp({
   };
   const line =
     movedTo !== undefined
-      ? W.nowRunsOn(botName, subscriptionName(movedTo, accounts.accounts, "inside"))
+      ? W.nowRunsOn(botName, providerName(movedTo, accounts.accounts))
       : used.until === null
         ? W.usedUpForNow(name)
         : W.usedUp(name, untilWords(used.until, now));
@@ -180,7 +180,7 @@ export function UsedUp({
                 disabled={moving}
                 onClick={() => void move()}
               >
-                {W.moveTo(subscriptionName(other, accounts.accounts, "inside"))}
+                {W.moveTo(providerName(other, accounts.accounts))}
               </button>
             )
           )}

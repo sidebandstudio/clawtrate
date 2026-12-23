@@ -97,8 +97,8 @@ describe("what used the plans", () => {
       row("otto", 1, tokens(5)),
     ];
     expect(cards(rows)!.map(({ name, agent }) => [name, agent])).toEqual([
-      ["Your ChatGPT plan", "codex"],
-      ["Your Claude plan", "claude"],
+      ["Codex", "codex"],
+      ["Claude Code", "claude"],
     ]);
     expect(read(rows, "bot", 0)).toEqual([["Otto", "1 run", "100%"]]);
     expect(read(rows, "bot", 1)).toEqual([
@@ -152,13 +152,20 @@ describe("what used the plans", () => {
       row("pip", 1, tokens(1)),
     ];
     expect(cards(rows)!.map(({ name, agent }) => [name, agent])).toEqual([
-      ["Your ChatGPT plan", "codex"],
+      ["Codex", "codex"],
       ["A removed subscription", null],
       ["Codex on Studio", "codex"],
       ["Claude Code on Studio", "claude"],
       ["On another computer", null],
       ["Kiro on Studio", "kiro"],
     ]);
+  });
+
+  it("#4656: a card has its subscription's one name: its program's, then the name a person gave it", () => {
+    const work = { ...account("codex:sub-1", "Work"), label: "Work" };
+    const rows = [row("pip", 1, tokens(1)), row("pip", 1, { ...tokens(1), account: work.id })];
+    const made = planCards({ since: 0, rows }, "bot", NAMES, [...ACCOUNTS, work])!;
+    expect(made.map(({ name }) => name)).toEqual(["Codex", "Codex\u00a0·\u00a0Work"]);
   });
 
   it("#4318: sums by task with its bot, by routine and by source, each with the same runs", () => {
