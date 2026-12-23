@@ -31,6 +31,13 @@ final class ClawtrateSwitchTaps: UIGestureRecognizer, UIGestureRecognizerDelegat
     start = touches.first!.location(in: nil)
   }
 
+  // A drag that strays and comes back is still a drag, not a tap.
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard let at = touches.first?.location(in: nil), hypot(at.x - start.x, at.y - start.y) >= 10
+    else { return }
+    state = .failed
+  }
+
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
     defer { state = .failed }
     guard let pressed, pressed.isEnabled, let end = touches.first?.location(in: nil),
