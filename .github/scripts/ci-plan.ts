@@ -296,6 +296,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/wire/subscription-name.ts",
   // Adding a device says the engine's own two sentences about its key.
   "packages/engine/src/key-words.ts",
+  // Paired devices asks whether one is the owner's in the engine's own words.
+  "packages/engine/src/devices/mark-words.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
@@ -434,7 +436,9 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "apps/desktop/src/main/speech-services.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/sent-attachments-rows.ts",
+  "packages/engine/test/chat-service-stand-in.ts",
   "packages/engine/test/google-server.ts",
+  "packages/engine/test/socket.ts",
   "packages/import/test/make-home.ts",
   "packages/import/test/openclaw-tables.ts",
   "packages/ui/test/docx-fixtures.ts",
@@ -576,6 +580,8 @@ const CLIENT_TESTS = [
   "packages/engine/test/mail-restart.test.ts",
   "packages/engine/test/restart-review.test.ts",
   "packages/engine/test/turn-reads.test.ts",
+  "packages/engine/test/chat-work.test.ts",
+  "packages/engine/test/chat-service-work.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",
 ];

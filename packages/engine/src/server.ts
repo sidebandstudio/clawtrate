@@ -14,6 +14,15 @@ import {
   type WaitForYes,
 } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
+import {
+  markFromTerminal,
+  markRequests,
+  type MarkEnd,
+  type MarkTalk,
+  type MarkWays,
+  type TerminalWay,
+} from "./devices/mark.ts";
+import { sharedCheck } from "./devices/sudo-check.ts";
 import { MAIL_UNSEEN, mailFor, mailRefused, seesMail, type Viewer } from "./devices/people.ts";
 import {
   answerableApproval,
@@ -226,6 +235,13 @@ export interface EngineServerOptions {
   waitForYes?: WaitForYes;
   /** Sent with `join.waiting`: what the administrator types to let a device in with no yes. */
   administratorCommand?: string;
+  /**
+   * Whether the administrator's Terminal can confirm a device as the owner's own here, asked anew
+   * each time (`pair --mine`); with none, it can't. `markProgram` is the program they run then, by
+   * its absolute path.
+   */
+  markTerminal?: () => Promise<TerminalWay>;
+  markProgram?: string;
   /** Get help's: whether the engine's computer is almost out of space (`help.ts`). */
   lowOnSpace?: () => boolean | undefined;
   /**
@@ -284,6 +300,8 @@ export interface ServerOwner {
   lan(): ShellLan | undefined;
   /** Why the engine has no key for a device to check; undefined while it has one. */
   noKey(): string | undefined;
+  /** Talks with `pair --mine` on the administrator's own socket until it ends (`devices/mark.ts`). */
+  markFromTerminal(talk: MarkTalk): void;
 }
 
 export type OwnerCall =
@@ -460,27 +478,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const { calls: callsOn = CALLS } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
-  /** Each email and device whose refused Send is in the account's access log: one entry each. */
-  const refusedSends = new Set<string>();
   /**
    * A Send refused because the caller is not the person who connected the account: kept in the
-   * account's access log, with nothing of the email, once for each email and device, so pressing it
-   * again pushes no older entry out of the log. The account is the one the email's call names, by
+   * account's access log as that device's press, never the bot's own try, with nothing of the email,
+   * once for each email and device (`logRefusedPress`), so pressing it again pushes no older entry
+   * out of the log. The account is the one the email's call names, by
    * its own id, never one found by the address, which another account may have taken since. A card
    * whose call is gone names no account, so nothing is kept for it.
    */
   const refusedSend = (request: AgentRequest, deviceId: string | undefined) => {
-    const key = JSON.stringify([request.turnId, request.id, deviceId ?? null]);
-    if (refusedSends.has(key)) return;
     const target = record.view((state) => {
       const connectionId = record.pendingMail.get(request.id)?.connectionId;
       const botId = state.task(request.taskId)?.botId;
       return connectionId && botId ? { connectionId, botId } : undefined;
     });
     if (target === undefined) return;
-    refusedSends.add(key);
-    const finish = record.beginConnectionAccess({ ...target, capability: "send" });
-    finish({ outcome: "blocked", count: 0, itemIds: [] });
+    const pressedBy = deviceId ?? "owner";
+    record.logRefusedPress({ ...target, requestId: request.id, pressedBy });
   };
   // The record's own reads, then the caller's.
   /** The sockets of the sessions given, or of every device, are told and closed after what is being answered. */
@@ -494,10 +508,32 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }
     });
   const names = computerNames(record.deviceRows(), options.computer?.host);
+  /** Each connection of the device that asked to be marked is told how its request ended. */
+  const markEnded = (id: string, end: MarkEnd): void => {
+    for (const connection of connections)
+      if (connection.deviceId === id && !connection.refused)
+        send(connection, { t: "device.mark.ended", end });
+  };
+  const markTerminal = options.markTerminal ?? (async () => "no" as const);
+  const marks: MarkWays = {
+    requests: markRequests(clock, markEnded),
+    terminal: sharedCheck(markTerminal, () => clock.now()),
+    terminalNow: markTerminal,
+    sends: () => record.view((state) => state.sendGrants().length > 0),
+    ...(options.markProgram !== undefined && { program: options.markProgram }),
+    ownerApp: () =>
+      [...connections].some(
+        (each) =>
+          each.scopes !== undefined &&
+          !each.refused &&
+          isLocalOwner(each, each.scopes, each.deviceId),
+      ),
+  };
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
     ended: (ids, machines) => {
+      for (const id of ids) marks.requests.end(id, "gone");
       closeDevices((id) => ids.includes(id));
       programs?.endSignInsBy(ids);
       sessionsChanged?.();
@@ -507,8 +543,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     sharingChanged: () => queueShell(),
     joinsChanged: () => queueShell(),
     ...(options.waitForYes && { waitForYes: options.waitForYes }),
-    marked: (id) => {
+    marked: (id, ownerDevice) => {
       queueShell();
+      if (ownerDevice) {
+        marks.requests.end(id, "marked");
+        // The owner's other marked devices are told; the device's own connections aren't.
+        const name = devices.name(id) ?? "";
+        for (const connection of connections) {
+          const { deviceId, refused } = connection;
+          if (refused || deviceId === undefined || deviceId === id) continue;
+          if (!devices.ownerApproval(deviceId)()) continue;
+          send(connection, { t: "device.marked", deviceId: id, name, app: marks.ownerApp() });
+        }
+      }
       // Its open emails say anew whether it may send them.
       const open = record.view((state) => state.unansweredMail().map(({ taskId }) => taskId));
       for (const connection of connections) {
@@ -557,6 +604,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     tunnel === undefined ? undefined : () => tunnel.freshHost(),
     lan,
     options.key,
+    marks,
   );
   let closing: Promise<void> | undefined;
   let lastError: unknown;
@@ -601,19 +649,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const personAt = tools?.personAtMac?.task();
+    const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
     const rows =
-      personAt === undefined
+      personAt === undefined && usedIn === undefined
         ? tasks
-        : tasks.map((task) =>
-            task.id === personAt ? { ...task, personAtMac: true as const } : task,
-          );
+        : tasks.map((task) => ({
+            ...task,
+            ...(task.id === personAt && { personAtMac: true as const }),
+            ...(task.id === usedIn && { usesMac: true as const }),
+          }));
+    const told = changesMac(connection) ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
     return shellForKinds(
       {
         t: "shell" as const,
         ...shared,
         // Which machine a bot works on, or a run waits for, goes with the machines alone.
         bots: managing ? bots : bots.map(({ worksOn: _, ...bot }) => bot),
-        tasks: rows.map(({ waitsFor, teamChat, ...task }) => ({
+        tasks: told.map(({ waitsFor, teamChat, ...task }) => ({
           ...task,
           ...(managing && waitsFor !== undefined && { waitsFor }),
           ...(connection.botTeams && teamChat && { teamChat }),
@@ -675,6 +727,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .map(([agent, state]) => ({ agent: agent as BotAgent, state }));
       return { ...machine, agents, ...bringing };
     });
+  const mayCall = (connection: Connection, kind: string): boolean => {
+    const needs = callScope(kind, options.macComputer, options.virtualScreen);
+    return needs !== undefined && connection.scopes?.includes(needs) === true;
+  };
+  /** As `computer.view` answers it. */
+  const watchesMac = (connection: Connection): boolean => mayCall(connection, "computer.view");
+  /** As `computer.set` takes it. */
+  const changesMac = (connection: Connection): boolean => mayCall(connection, "computer.set");
   const seesAccounts = (connection: Connection): boolean =>
     connection.scopes?.includes("owner") === true;
   // A Host header alone cannot make an externally bound listener local. Neither the device-only
@@ -816,7 +876,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : `${from.allowed} ${from.owner} ${from.person ?? ""} ${from.device ?? ""}`;
   };
   const shellKey = (connection: Connection): string =>
-    `${seesAccounts(connection)}|${connection.botTeams}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${letsIn(connection)}|${whoseLinks(connection)}|${[...connection.kinds].sort().join(",")}`;
+    `${seesAccounts(connection)}|${connection.botTeams}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${watchesMac(connection)}|${changesMac(connection)}|${letsIn(connection)}|${whoseLinks(connection)}|${[...connection.kinds].sort().join(",")}`;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -963,6 +1023,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const declines = chosen === DECLINE || chosen === DECLINE_AND_STOP;
           if (request?.ownerOnly && !declines && !scopes.includes("owner"))
             return { t: "result", id, ok: false, reason: "not allowed" };
+          if (request?.byOwner && !declines && !isOwners(scopes, deviceId))
+            return { t: "result", id, ok: false, reason: "not allowed" };
           // Turning a bot's asking off is a change to its settings: whoever may send that may.
           const settings = commandScope("bot.update");
           if (request?.stopAsking && !declines && !(settings && scopes.includes(settings)))
@@ -970,6 +1032,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const permission = request?.action?.computer;
           const mayGrant =
             scopes.includes("owner") || (options.macComputer && scopes.includes("manage"));
+          // Giving a bot control of this Mac is the choice in Settings: whoever may make that may.
+          if (request?.action?.macControl && !declines && !mayGrant)
+            return { t: "result", id, ok: false, reason: "not allowed" };
           if (permission && (permission !== "consent" || !mayGrant))
             return { t: "result", id, ok: false, reason: "not allowed" };
         }
@@ -1477,10 +1542,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
+    if (session !== undefined) markedMeanwhile(connection, session);
     // Only a session with `work`, which no other scope comes with, runs turns.
     if (session !== undefined && given.includes("work")) {
       connection.work = machines?.link(session.id, (body) => send(connection, { t: "work", body }));
       queueShell();
+    }
+  };
+
+  /** A device marked as the owner's is told of the others marked since it was last seen. */
+  const markedMeanwhile = (
+    connection: Connection,
+    { id, seenAt }: { id: string; seenAt: number },
+  ): void => {
+    if (!devices.ownerApproval(id)()) return;
+    for (const deviceId of record.devicesMarkedSince(seenAt)) {
+      if (deviceId === id || !devices.ownerApproval(deviceId)()) continue;
+      const name = devices.name(deviceId) ?? "";
+      send(connection, { t: "device.marked", deviceId, name, app: marks.ownerApp() });
     }
   };
 
@@ -2243,6 +2322,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeMachines = machines?.subscribe(queueShell);
   const unsubscribeUpdates = updates?.subscribe(queueShell);
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
+  const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -2259,7 +2339,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeMachines?.();
     unsubscribeUpdates?.();
     unsubscribePerson?.();
+    unsubscribeSession?.();
     devices.close();
+    marks.requests.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
     keyWay.close();
@@ -2302,6 +2384,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tunnelHost: async () => tunnel?.freshHost(),
       lan: () => lan?.shell(true),
       noKey: () => noKeyOf(options.key)?.refused,
+      markFromTerminal: (talk) =>
+        void markFromTerminal(talk, marks, devices).catch((error: unknown) => {
+          lastError = error;
+        }),
     },
   };
 }

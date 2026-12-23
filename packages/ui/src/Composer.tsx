@@ -21,6 +21,7 @@ import {
   refusedFiles,
   refusedLinkState,
   refusedTaskId,
+  refusedWeekLimit,
   unansweredSend,
   type AttachmentInfo,
   type LinkedThread,
@@ -32,6 +33,7 @@ import {
   type Run,
   type SendLimits,
   type Transcript,
+  type WeekLimitRefused,
   type WorkMachine,
 } from "@clawtrate/core";
 import {
@@ -79,7 +81,7 @@ import {
   MicIcon,
   PlusIcon,
 } from "./icons.tsx";
-import { CallNote, useCall } from "./Call.tsx";
+import { CallNote, useCall, useCallUnsent } from "./Call.tsx";
 import { CALL_SCREEN_WORDS } from "./calls.ts";
 import {
   createDictation,
@@ -102,6 +104,7 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
+import { AnswersNext, TEAM_BOX_WORDS, teamAtRows, type OpenChatBox } from "./team-chat/at-team.tsx";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { Menu, menuInSight, type MenuEntry } from "./Menu.tsx";
 import {
@@ -149,6 +152,7 @@ import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
+import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -343,6 +347,11 @@ export type Notice = {
   retry?: () => void;
   /** Said in full, wrapping where it needs to, rather than cut to one line. */
   wrap?: true;
+  /**
+   * Refused at a bot's weekly limit: Change limit, and Send once anyway, which is `again`, or
+   * what the composer holds sent as it was (`how`).
+   */
+  week?: { refused: WeekLimitRefused } & ({ again: () => void } | { how: SendMode | "new-task" });
 };
 
 // A pure module's, so the phone says it in the same words (`live.ts`).
@@ -588,7 +597,7 @@ export function Composer({
   /** This connection may answer a bot's question: an open one is answered from the box. */
   canAnswer: boolean;
   /** The bot team whose chat this is, and whether any of its bots is at work: Stop ends them all. */
-  team?: { name: string; atWork: boolean } | null;
+  team?: { name: string; atWork: boolean; open?: OpenChatBox | null } | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
@@ -931,6 +940,19 @@ export function Composer({
     },
     [restoreWords, setText, setHandTo],
   );
+  // What was said on a call and refused at the bot's weekly limit: in the box, as typed.
+  const unsent = useCallUnsent();
+  const takenUnsent = useRef<typeof unsent>(null);
+  useEffect(() => {
+    if (!unsent || takenUnsent.current === unsent) return;
+    takenUnsent.current = unsent;
+    restoreMeant({ text: unsent.text, handTo: null }, "failed send");
+    onNotice({
+      title: "Couldn't send this message.",
+      reason: unsent.reason,
+      week: { refused: unsent.refused, how: "send" },
+    });
+  }, [unsent, restoreMeant, onNotice]);
   const putWords = useCallback(
     (words: string) => {
       const { start, end } = dictatedAt.current;
@@ -1171,6 +1193,7 @@ export function Composer({
       : null);
 
   const teamName = team?.name ?? null;
+  const openChat = team?.open ?? null;
   // In a team's chat a helper may work on with the lead's run done.
   const mayStop = view.stoppable !== null || (team?.atWork === true && !view.offline);
   const stoppable = view.stoppable?.id ?? null;
@@ -1193,11 +1216,12 @@ export function Composer({
 
   // One submit sends once: while a send is on its way, another does nothing.
   const submitting = useRef(false);
-  /** The draft goes: a notice that it is still in the composer no longer holds. */
+  /** The draft goes: a notice that it is still in the composer, or was refused, no longer holds. */
   const takeDraft = useCallback(() => {
     submitting.current = true;
     for (const notice of notices)
-      if (notice.title === STILL_IN_COMPOSER) onDismissNotice(notice.id);
+      if (notice.title === STILL_IN_COMPOSER || (notice.week && "how" in notice.week))
+        onDismissNotice(notice.id);
   }, [notices, onDismissNotice]);
 
   // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
@@ -1206,7 +1230,7 @@ export function Composer({
   useImperativeHandle(
     pageRequest,
     () =>
-      async ({ text: words, replyTo, sendId }) => {
+      async ({ text: words, replyTo, sendId, past, again }) => {
         if (
           !connected ||
           bot.missingFolder ||
@@ -1232,14 +1256,17 @@ export function Composer({
             attachmentIds: [],
             sendId,
             ...(replyTo === undefined ? {} : { replyToId: replyTo }),
+            ...(past && { pastWeekLimit: true as const }),
           });
           return { messageId };
         } catch (error) {
           // Sent, and no answer came: its row says so, and it may still turn out to have arrived.
           if (unansweredSend(error)) return { messageId: null };
+          const week = refusedWeekLimit(error);
           onNotice({
             title: "Couldn't send these edits.",
             reason: error instanceof Error ? error.message : String(error),
+            ...(week && { week: { refused: week, again } }),
           });
           return null;
         } finally {
@@ -1253,10 +1280,11 @@ export function Composer({
    * The one send operation: Enter, Send and the menu all come here. The send
    * takes the draft and its files at once, so the field is free for the next
    * words while it goes out and nothing later clears them. If the host
-   * refuses it, the words and files come back, ahead of anything typed since.
+   * refuses it, the words and files come back, ahead of anything typed since. `pastWeek`: Send
+   * once anyway, past its bot's weekly limit.
    */
   const sendAs = useCallback(
-    async (how: SendMode | "new-task", quoteOnly = false) => {
+    async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false) => {
       // While the message goes to another bot, no new task of this one is offered, by its keys too.
       if (how === "new-task" && handTo !== null) return;
       // `/theme` at the very start of the box, with nothing else to send, where the engine can
@@ -1529,7 +1557,10 @@ export function Composer({
       const engineFiles = engine && attachmentIds.length > 0 ? { engineFiles: kept } : {};
       // The chips' tasks, only when there are any: a send without chips is the command it was.
       const linkKeys = sentKeys;
-      const links = linkKeys.length > 0 ? { linkKeys } : {};
+      const links = {
+        ...(linkKeys.length > 0 && { linkKeys }),
+        ...(pastWeek && { pastWeekLimit: true as const }),
+      };
       try {
         if (goingTo !== null) {
           await bridge.invoke({
@@ -1592,8 +1623,11 @@ export function Composer({
         }
         const back = putBack(error);
         send.settle(false);
+        const week = refusedWeekLimit(error);
+        // Beside the limit's buttons stands its own sentence: a missing file says so on its chip.
         const reason =
-          missingFilesReason(back) ?? (error instanceof Error ? error.message : String(error));
+          (week ? null : missingFilesReason(back)) ??
+          (error instanceof Error ? error.message : String(error));
         // A file read may have found the folder gone while this send was on its way.
         const now = bridge.getState().bots.find((each) => each.id === bot.id);
         if (folderExplains(folderWords(now), reason)) return;
@@ -1606,6 +1640,7 @@ export function Composer({
             title:
               how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
             reason,
+            ...(week && { week: { refused: week, how } }),
           });
       } finally {
         submitting.current = false;
@@ -1839,10 +1874,14 @@ export function Composer({
   };
   const queryTooLong = picker !== null && picker.query.length > MAX_MENU_QUERY_CHARS;
   // The app's own `/theme` comes first among the "/" rows, ahead of any agent command so named.
+  // With a skill chosen the message is the lead's to run: "@" then names a bot in its words.
+  const picksBot = openChat !== null && tokens.length === 0;
   const listedRows =
     menuRows?.rows && menuRows.trigger === "/" && themeCommand.on
       ? withThemeRow(menuRows.rows)
-      : menuRows?.rows;
+      : menuRows?.rows && menuRows.trigger === "@" && picksBot && picker
+        ? teamAtRows(menuRows.rows, openChat.botIds, bots, picker.query)
+        : menuRows?.rows;
   const matchedRows =
     picker && !queryTooLong && menuRows?.trigger === picker.trigger && listedRows
       ? listedRows.filter((row) => {
@@ -1929,6 +1968,18 @@ export function Composer({
       return;
     }
     const caret = focusRef.current?.selectionStart ?? text.length;
+    // In a team's open chat a bot named anywhere is the one that answers; its lead does unnamed.
+    if (picksBot && row.kind === "bot") {
+      setText(`${text.slice(0, picker.start)}${text.slice(caret).trimStart()}`);
+      caretAt.current = picker.start;
+      setHandTo(row.botId === bot.id ? null : { ...row, botId: row.botId! });
+      setPicker(null);
+      onAnnounce(
+        row.botId === bot.id ? TEAM_BOX_WORDS.answers(bot.name) : TEAM_BOX_WORDS.goesTo(row.name),
+      );
+      focusRef.current?.focus();
+      return;
+    }
     // A bot chosen at the very start goes in front as the bot the message goes to, its "@" and
     // what was typed after it leaving the words.
     const goesTo = handToOf(row, picker, text, handToOffered && tokens.length === 0 && !handTo);
@@ -1959,7 +2010,8 @@ export function Composer({
   // The message goes to this task's bot after all, the other bot named in front of the words.
   const sendHere = () => {
     if (handTo === null) return;
-    const here = sentHere(handTo, text);
+    // In a team's open chat the lead reads who was asked: nobody is named in front.
+    const here = openChat ? { text, caret: text.length } : sentHere(handTo, text);
     setText(here.text);
     caretAt.current = here.caret;
     setHandTo(null);
@@ -2338,8 +2390,15 @@ export function Composer({
   const asking = view.menu === "hold";
   const holdLabel = view.answers ? "Send answer" : engine ? "Wait" : sendName("hold");
   // Straight to another bot, Send neither steers this task's run nor waits for it.
+  const sendAlone = handTo !== null || view.mode === "send";
   const sendLabel =
-    handTo !== null ? sendName("send") : view.mode === "hold" ? holdLabel : sendName(view.mode);
+    openChat && sendAlone
+      ? TEAM_BOX_WORDS.sendTo(handTo?.name ?? bot.name)
+      : handTo !== null
+        ? sendName("send")
+        : view.mode === "hold"
+          ? holdLabel
+          : sendName(view.mode);
   const shelf = shelfMessages(transcript);
   for (const message of shelf) {
     rows.push(
@@ -2427,14 +2486,26 @@ export function Composer({
         data-testid="hand-to"
       >
         <span className="shelf-text" role="status">
-          {handCarries ? HAND_TO_WORDS.carriesOnly : HAND_TO_WORDS.line(handTo.name, bot.name)}
+          {handCarries
+            ? HAND_TO_WORDS.carriesOnly
+            : openChat
+              ? TEAM_BOX_WORDS.goesTo(handTo.name)
+              : HAND_TO_WORDS.line(handTo.name, bot.name)}
         </span>
-        <button type="button" className="button" data-size="sm" onClick={sendHere}>
-          {HAND_TO_WORDS.instead(bot.name)}
-        </button>
+        {/* In a team's open chat the bot's own chip is the way back. */}
+        {!openChat && (
+          <button type="button" className="button" data-size="sm" onClick={sendHere}>
+            {HAND_TO_WORDS.instead(bot.name)}
+          </button>
+        )}
       </div>,
     );
-  }
+  } else if (openChat?.empty && connected)
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="team-first" data-testid="team-first">
+        <span className="shelf-text">{TEAM_BOX_WORDS.first(bot.name)}</span>
+      </div>,
+    );
   if (attached) {
     rows.push(
       <div className="shelf-row" key="skill-attached" data-testid="skill-attached">
@@ -2481,6 +2552,32 @@ export function Composer({
   }
   const noticeRows: ReactNode[] = [];
   for (const notice of notices) {
+    const { week } = notice;
+    if (week) {
+      const drop = () => onDismissNotice(notice.id);
+      noticeRows.push(
+        <WeekLimitRefusal
+          key={notice.id}
+          shelf
+          at={{ refused: week.refused, reason: notice.reason ?? "" }}
+          title={notice.title}
+          // Nothing is written while the connection is away or this chat not caught up.
+          disabled={!connected || ("how" in week && !canSend)}
+          announce={onAnnounce}
+          fallbackFocus={focusRef}
+          onSend={() => {
+            drop();
+            focusRef.current?.focus();
+            if ("again" in week) week.again();
+            // Only past the limit of the bot it names: what now goes to another is sent as ever.
+            else void sendAs(week.how, false, (handTo?.botId ?? bot.id) === week.refused.botId);
+          }}
+          onOver={drop}
+          onDismiss={() => act(drop)}
+        />,
+      );
+      continue;
+    }
     noticeRows.push(
       <div
         className="shelf-row"
@@ -2616,6 +2713,13 @@ export function Composer({
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   const botsById = new Map(bots.map((each) => [each.id, each]));
   const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
+  const fieldName = reading
+    ? askAboutFile(bot.name)
+    : openChat && handTo !== null && !view.offline
+      ? TEAM_BOX_WORDS.message(handTo.name)
+      : view.placeholder;
+  // In a team's open chat Stop ends everyone, and takes Send's place while there is nothing to send.
+  const stopsAll = openChat !== null && mayStop && !hasContent;
   // On a phone the menu is a sheet from the foot of the screen.
   const touch =
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
@@ -2652,7 +2756,11 @@ export function Composer({
           onDrop={onDrop}
         >
           {pickerOpen && (
-            <div className="composer-menu" data-testid="composer-menu">
+            <div
+              className="composer-menu"
+              data-team={picksBot && picker!.trigger === "@" ? "" : undefined}
+              data-testid="composer-menu"
+            >
               {menuRows?.trigger !== picker!.trigger ||
               menuRows.rows === null ||
               (menuRows.loading && shownRows.length === 0) ? (
@@ -2900,8 +3008,8 @@ export function Composer({
               className="composer-input"
               rows={1}
               value={text}
-              placeholder={reading ? askAboutFile(bot.name) : view.placeholder}
-              aria-label={reading ? askAboutFile(bot.name) : view.placeholder}
+              placeholder={fieldName}
+              aria-label={fieldName}
               aria-describedby={
                 holding !== null ? holdingId : missingFiles.length ? missingId : undefined
               }
@@ -2987,11 +3095,14 @@ export function Composer({
               <button
                 type="button"
                 className="icon-button stop-button"
+                data-all={stopsAll ? "" : undefined}
                 aria-label={stopName}
                 title={`${stopName} (⌘.)`}
                 data-testid="stop"
                 onClick={() => act(stop)}
-              />
+              >
+                {stopsAll && TEAM_BOX_WORDS.stopAll}
+              </button>
             )}
             {dictation && !themeCommand.asking && !onCall && (
               <button
@@ -3035,9 +3146,14 @@ export function Composer({
                 <span>{onCall ? CALL_SCREEN_WORDS.onCall : CALL_SCREEN_WORDS.call}</span>
               </button>
             )}
+            {/* A bot that is gone has no face: Send names it, and nobody else answers. */}
+            {openChat && !stopsAll && (handTo === null || toBot) && (
+              <AnswersNext bot={toBot ?? bot} named={handTo !== null} />
+            )}
             <button
               ref={sendRef}
               type="button"
+              hidden={stopsAll || undefined}
               className="icon-button send-button"
               aria-label={sendLabel}
               aria-description={refusalReason ?? undefined}

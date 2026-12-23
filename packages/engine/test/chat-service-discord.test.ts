@@ -103,6 +103,34 @@ it("#4187: someone else's message the person asks about is told as theirs, not t
   expect(seen[1]!.split("Someone else wrote this in Discord")).toHaveLength(1);
 });
 
+it("#4187: a file on the message that the asked one answers is only named", async () => {
+  const { at, linkId, seen, service } = await linked(DISCORD_DIRECT.placeId);
+  const file = (id: string, filename: string) => ({ id, filename, size: 9 });
+  const about = (author: string) =>
+    at.interaction({
+      data: {
+        type: 3,
+        name: "Ask my bot",
+        target_id: "400000000000000004",
+        resolved: {
+          messages: {
+            "400000000000000004": {
+              content: "Boats leave at nine.",
+              author: { id: DISCORD_DIRECT.senderId },
+              referenced_message: { author: { id: author }, attachments: [file("71", "dock.png")] },
+            },
+          },
+        },
+      },
+    });
+  const asked = about("100000000000000009");
+  service.deliver(linkId, { ...asked, kind: "ask", text: "x", own: true, question: "" } as never);
+  await soon(() => expect(seen).toHaveLength(1));
+  expect(JSON.parse(seen[0]!).text).toBe(
+    "Boats leave at nine.\n\n[\"dock.png\" is someone else's, so the bot isn't given it.]",
+  );
+});
+
 it("#4187: in a server's channel the card is pressed with Discord's own signature on it", async () => {
   const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
   service.deliver(linkId, at.interaction());
@@ -299,6 +327,38 @@ it('#4187: "See it" pressed by someone else, or with no signature, shows nothing
   service.deliver(linkId, { eventId, threadId: eventId, kind: "press", card, press: "see" });
   expect(await service.got(eventId)).toBe("refused");
   expect(sent("card")).toHaveLength(1);
+});
+
+it('#4187: "See it" that can\'t show the answer says that it waits in Clawtrate, unless it is settled by then', async () => {
+  const { engine, press, sent, service } = await mentioned();
+  let release = (): void => {};
+  let held = Promise.resolve();
+  service.sending = ({ reply, what }) =>
+    what.as === "card" && reply !== undefined
+      ? held.then(() => ({ outcome: "failed", why: "too-long" }))
+      : { outcome: "posted" };
+  const said = () => sent("status").flatMap(({ reply, what }) => (reply ? [{ reply, what }] : []));
+  const { reply } = press("see");
+  const waits = [{ reply: reply.token, what: { as: "status", status: "waiting" } }];
+  await soon(() => expect(said()).toEqual(waits));
+  expect(await engine.waiting()).toHaveLength(1);
+
+  held = new Promise<void>((resolve) => (release = resolve));
+  const late = press("see");
+  expect(await service.got(late.eventId)).toBe("running");
+  press("dont");
+  await soon(() => expect(sent("card-gone").map((each) => each.reply)).toContain(late.reply.token));
+  release();
+  const failed = { outcome: "failed", why: "too-long" };
+  await soon(() =>
+    expect([...service.consumed.values()].filter((each) => each.outcome === "failed")).toEqual([
+      failed,
+      failed,
+    ]),
+  );
+  // What comes after it is there by then, so nothing was said before that.
+  await service.got(press("see").eventId);
+  expect(said()).toEqual(waits);
 });
 
 it("#4187: a copy that runs out with no answer says so, and the answer still waits in Clawtrate", async () => {

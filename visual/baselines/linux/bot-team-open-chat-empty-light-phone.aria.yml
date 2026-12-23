@@ -1,0 +1,14 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Real estate, Pip leads. Who can see this?": Real estate
+  - button "Show work panel"
+  - heading "Real estate" [level=1]
+  - heading "Real estate" [level=2]
+  - paragraph: Decide whether a listing is worth a tour and explain the price.
+  - text: Pip answers, or the bot you name with @. Everyone on the team reads this chat.
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send to Pip" [disabled]
+  - status
+- status

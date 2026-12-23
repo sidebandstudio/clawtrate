@@ -50,11 +50,9 @@
     - paragraph: Otto stops answering there, and anything it hasn't answered yet stops.
     - text: Pip
     - button "Change"
-    - term: Slack workspace
-    - definition: Harbour Press
     - term: Who sees the answers
-    - definition: Only you, in your direct messages with Clawtrate
-    - paragraph: Pip can answer from its own files. Its answers go to Slack.
+    - definition: Only you, in your direct messages with Clawtrate in Harbour Press
+    - paragraph: Pip can answer from its own files.
     - button "Cancel"
     - button "Move"
   - status

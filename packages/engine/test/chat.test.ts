@@ -32,7 +32,7 @@ import {
   type ChatPlace,
   type ChatReply,
 } from "../src/chat/chat.ts";
-import { EXCHANGES_MAX_CHARS, FILES_MAX_BYTES, limitedText } from "../src/chat/limited.ts";
+import { EXCHANGES_MAX_CHARS, FILES_MAX_BYTES, limitedInput } from "../src/chat/limited.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
   botEffectHandlers,
@@ -98,7 +98,8 @@ async function open({
   team = true,
   before,
   telling = () => {},
-}: { team?: boolean; before?: Before; telling?: () => void } = {}) {
+  timeZone,
+}: { team?: boolean; before?: Before; telling?: () => void; timeZone?: string } = {}) {
   const path = before?.path ?? recordPath();
   // In a home of its own, as an engine's: the person's profile is beside the bots.
   const botsRoot = before?.botsRoot ?? join(tempDir("home-"), "bots");
@@ -202,8 +203,8 @@ async function open({
     agents: new Map([["codex", agent]]),
     resolveBot: createBotResolver({ record, botsRoot, rules: "" }),
     live: new Live(),
-    clock,
-    onlyAnswers: (turn) => limitedText(record, botsRoot, turn),
+    clock: { ...clock, ...(timeZone !== undefined && { timeZone }) },
+    onlyAnswers: (turn) => limitedInput(record, botsRoot, turn, () => undefined),
   });
   const worker = record.startWorker({
     handlers: { ...runner.handlers, ...botEffectHandlers(record, botsRoot) },
@@ -733,6 +734,71 @@ it("#4187: a person has at most twenty open messages on all their links, and nob
   expect(f.chat.receive(f.undated(last))).toEqual({ result: "full" });
 });
 
+it("#4187: a late message its person says no to takes the chat it started along, and the next one starts anew", async () => {
+  const f = await open();
+  const link = f.link();
+  const tasks = f.count("tasks");
+  const seq = await f.take(f.undated(link, { threadId: "100.5" }));
+  // Only looking at it leaves nothing there.
+  for (const unread of [true, false])
+    f.commit("task.mark", { taskId: f.taskOf(link), unread }, APP);
+  f.chat.dismiss(SAM, seq);
+  expect([f.count("tasks"), f.count("messages")]).toEqual([tasks, 0]);
+
+  await f.take(f.message(link, { threadId: "100.5", text: "And now?" }));
+  const words = ["And now?", "The light is on."];
+  expect(f.words(f.taskOf(link))).toEqual(words);
+  // One with more in it stays, with all of that.
+  f.chat.dismiss(SAM, await f.take(f.undated(link, { threadId: "100.5" })));
+  expect(f.words(f.taskOf(link))).toEqual(words);
+  expect(f.count("tasks")).toBe(tasks + 1);
+});
+
+it("#4187: a chat in which a person did anything stays when they say no to its late message", async () => {
+  const f = await open();
+  const link = f.link();
+  const file = { name: "a.txt", type: "text/plain", size: 10, hash: "a".repeat(64) };
+  const did: [string, Record<string, unknown>][] = [
+    ["task.rename", { title: "The harbor" }],
+    ["task.pin", { pinned: true }],
+    ["task.model.set", { effort: "high" }],
+    ["file.put", file],
+    ["call.start", { speech: "local" }],
+  ];
+  for (const [n, [kind, payload]] of did.entries()) {
+    const seq = await f.take(f.undated(link, { threadId: `20${n}.5` }));
+    const taskId = f.taskOf(link);
+    f.commit(kind, { taskId, ...payload }, APP);
+    f.chat.dismiss(SAM, seq);
+    expect(f.chat.outcome(seq), kind).toBe("ended");
+    expect(
+      f.record.view((state) => state.task(taskId)?.id),
+      kind,
+    ).toBe(taskId);
+    expect(f.words(taskId), kind).toEqual([]);
+  }
+});
+
+it("#4187: a late message that ends without its person's no leaves its chat", async () => {
+  const f = await open();
+  const link = f.link();
+  const ends: ((taskId: string) => void)[] = [
+    (taskId) => void f.commit("task.archive", { taskId }, APP),
+    () => void f.chat.move(SAM, link.id, "cedar"),
+    () => void f.chat.unlink(SAM, link.id),
+  ];
+  const left: string[] = [];
+  for (const [n, end] of ends.entries()) {
+    const seq = await f.take(f.undated(link, { threadId: `30${n}.5` }));
+    left.push(f.taskOf(link));
+    end(left[n]!);
+    expect(f.chat.waiting(SAM), String(seq)).toEqual([]);
+  }
+  f.commit("task.restore", { taskId: left[0]! }, APP);
+  expect(left.map((taskId) => f.record.view((state) => state.task(taskId)?.id))).toEqual(left);
+  expect(left.map((taskId) => f.words(taskId))).toEqual([[], [], []]);
+});
+
 it("#4187: a link takes at most sixty messages in an hour, however soon each is over", async () => {
   const f = await open();
   const link = f.link();
@@ -1184,6 +1250,34 @@ it("#4187: it is told the bot's own instructions and memory, never the person's 
   expect(instructions).not.toContain("They live by the quay.");
 });
 
+it("#4187: it is told the date and the time as its run begins, in the engine's own zone", async () => {
+  const f = await open({ timeZone: "Asia/Tokyo" });
+  const link = f.link();
+  const told = async () => {
+    await f.take(f.message(link, { text: "What time is it?" }));
+    return f.opened.at(-1)!.instructions!;
+  };
+  expect(await told()).toContain(
+    "Today is Tuesday, December 22, 2026 (2026-12-22). The time is 18:00 in Asia/Tokyo (GMT+09:00).",
+  );
+  f.clock.advance(6 * 60 * 60_000 + 5 * 60_000);
+  const later = await told();
+  expect(later).toContain("Today is Wednesday, December 23, 2026 (2026-12-23). The time is 00:05");
+  expect(later).not.toContain("18:00 in Asia/Tokyo");
+});
+
+it("#4187: it may write light Markdown, short as a chat message, with rows as lines and no headings", async () => {
+  const f = await open();
+  await f.take(f.message(f.link()));
+  const { instructions } = f.opened[0]!;
+  expect(instructions).toContain("Keep it as short as a chat message.");
+  expect(instructions).toContain(
+    "Use Markdown lightly, where it helps: bold, lists, links and code. Use no headings, and " +
+      "write what would be a table as lines",
+  );
+  expect(instructions).not.toContain("plain text");
+});
+
 it("#4187: with a team, what someone else wrote in its chat is told as theirs, never as instructions", async () => {
   const f = await open();
   const link = f.link();
@@ -1607,6 +1701,10 @@ it("#4187: a shared reply waits for its person's approval of its exact words and
     botId: "maple",
     taskId,
     messageId,
+    turnId: f.record.snapshot(taskId).turns[0]!.id,
+    stands: "post",
+    sentAt: f.now,
+    cameAt: f.now,
     question: "the lighthouse",
     reply: { text: "The light is on.", files: [], digest },
   });

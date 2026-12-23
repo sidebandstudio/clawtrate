@@ -64,6 +64,7 @@ import {
   type Transport,
 } from "@clawtrate/machines";
 import { windowSession } from "./engine-runtime.ts";
+import { deviceMarks } from "./device-marks.ts";
 import { throughSocket } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import {
@@ -854,6 +855,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     return homes;
   };
   const sidebars = new Map<string, Pick<SavedView, "engineId" | "bots" | "tasksByBot">>();
+  const marks = deviceMarks(() => refresh());
   let previous: BotHome[] | undefined;
   let work: ClawtrateState["workMachines"];
   /** The computers that run the bots, by their shown names; the same list while none changed. */
@@ -867,8 +869,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (JSON.stringify(next) !== JSON.stringify(work)) work = next;
     return { ...state, workMachines: work! };
   };
-  const snapshot = () => {
-    const state = withShownWork(shown());
+  /** With the next device marked as the owner's own to say, on the computer the app calls it. */
+  let saying: ClawtrateState["deviceMarked"];
+  const withMarked = (state: ClawtrateState): ClawtrateState => {
+    const mark = marks.next();
+    if (mark === null) return state;
+    const computer =
+      state.botHomes?.find((home) => home.id === mark.homeId)?.name ??
+      mark.client.state.connection.gatewayName ??
+      "";
+    if (saying?.id !== mark.id || saying.computer !== computer)
+      saying = { id: mark.id, name: mark.name, computer, app: mark.app };
+    return { ...state, deviceMarked: saying };
+  };
+  const snapshot = () => withMarked(withHomes(withShownWork(shown())));
+  const withHomes = (state: ClawtrateState): ClawtrateState => {
     const homes = state.botHomes;
     if (sidebars.size) {
       const clients = homeClients();
@@ -958,6 +973,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             each === client || each === local ? [] : (each.state.connection.gatewayName ?? []),
           ),
         ]);
+    marks.follow(clients);
     keepViews();
     store.set(snapshot());
   };
@@ -1244,6 +1260,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsFiles: true,
       showsMailFiles: true,
       readsProgress: true,
+      showsServiceWaits: true,
     });
 
   /**
@@ -1425,6 +1442,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsFiles: true,
         showsMailFiles: true,
         readsProgress: true,
+        showsServiceWaits: true,
       });
       const outcome = await joined(pairing, url, engineId, signal);
       if (outcome === "in" && paired !== null) {
@@ -2237,6 +2255,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             keepViews();
             return Promise.resolve(undefined as never);
           }
+          if (command.type === "dismissDeviceMarked") {
+            marks.said(command.id);
+            return Promise.resolve(undefined as never);
+          }
           // Each window shows one task. The last one opened across the windows is
           // the one to restore. A sidebar or Search preview changes neither.
           if (command.type === "openSession" && command.preview !== true) {
@@ -2452,13 +2474,16 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     devicesOn: () => {
       const used = inUse();
       if (used === null) return computers.devicesOn();
-      return used.revoked ? null : { client: used.client!, self: used.kept!.device.id };
+      if (used.revoked) return null;
+      const ssh = { homeId: used.id, name: used.name };
+      return { client: used.client!, self: used.kept!.device.id, ssh };
     },
     async close() {
       closed = true;
       const limit = setTimeout(quitWaited.resolve, quitWaitMs);
       atLaunch.giveUp();
       unfollowComputers();
+      marks.stop();
       for (const machine of machines) machine.unfollow();
       computers.client.stop();
       // The last view is written beside the machines' own ending, never before it: a slow disk

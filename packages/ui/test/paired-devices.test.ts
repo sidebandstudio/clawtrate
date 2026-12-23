@@ -79,19 +79,19 @@ describe("what a press's outcome says", () => {
     }
   });
 
-  it("#4146: a device not marked, or still yours, says so, and an outcome not known never claims either", () => {
+  it("#4146: a device not marked, or still marked, says so, and an outcome not known never claims either", () => {
     const refused = { kind: "failed", reason: "other" } as const;
     expect(say(refused, "mark", "Phone", "homelab")?.text).toBe(
       "Clawtrate couldn't mark Phone as yours. Nothing changed.",
     );
     expect(say(refused, "unmark", "Phone", "homelab")?.text).toBe(
-      "Phone is still yours. Clawtrate couldn't change it.",
+      "Phone is still marked as yours. Clawtrate couldn't change it.",
     );
     expect(say({ kind: "unknown" }, "mark", "Phone", "homelab", "listed")?.text).toBe(
       "Clawtrate couldn't confirm whether Phone is marked as yours.",
     );
     expect(say({ kind: "unknown" }, "unmark", "Phone", "homelab", "listed")?.text).toBe(
-      "Clawtrate couldn't confirm whether Phone is still yours.",
+      "Clawtrate couldn't confirm whether Phone is still marked as yours.",
     );
   });
 });

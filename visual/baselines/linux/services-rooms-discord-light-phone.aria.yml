@@ -1,0 +1,17 @@
+- status
+- region "Discord":
+  - button "Back to Connections": Connections
+  - heading "Discord" [level=3]
+  - button "Manage Discord"
+  - text: A Discord server
+  - group "Links":
+    - heading "Links" [level=4]
+    - text: Channel you linked on Dec 22 at 9:02 AM Goes to Pip.
+    - button "Change bot, Channel you linked on Dec 22 at 9:02 AM": Change bot
+    - button "Unlink, Channel you linked on Dec 22 at 9:02 AM": Unlink
+  - group "What a linked bot can do":
+    - heading "What a linked bot can do" [level=4]
+    - text: Answer from its own files Ask my bot On a message in Discord, open its menu, then Apps. You alone see the answer. Send files It reads the pictures and text files you attach yourself. Use its own name Answers in Discord come from Clawtrate and say the bot's name. Answer in a channel Use /ask in a channel. You alone see each answer first.
+    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - status
+- status

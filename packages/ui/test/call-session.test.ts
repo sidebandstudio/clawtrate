@@ -7,8 +7,10 @@ import {
   scriptedVoice,
   type BridgeCommand,
   type ClawtrateBridge,
+  type Run,
   type ScriptedVoice,
   type TaskCall,
+  type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -17,8 +19,11 @@ import {
   QUIET_LINE,
   QUIET_MS,
   type CallLine,
+  type CallRecord,
   type CallView,
 } from "../src/call-session.ts";
+import { NAMED_WORDS } from "../src/call-words.ts";
+import { callWorking, liveReply, unfinishedReplies } from "../src/calls.ts";
 
 const KEY = "agent:otto:disk";
 const start = { type: "startCall", key: KEY, voice: null, pace: 1 };
@@ -72,12 +77,14 @@ function harness({
   startCall = () => Promise.resolve({ callId: "c1" }),
   sendSpoken = () => Promise.resolve({ messageId: "m1" }),
   onChange = () => {},
+  language,
 }: {
   speech?: ReturnType<typeof scriptedCallSpeech>;
   voice?: ScriptedVoice;
   startCall?: () => Promise<{ callId: string }>;
   sendSpoken?: () => Promise<{ messageId: string }>;
   onChange?: (view: CallView) => void;
+  language?: () => Promise<string | null>;
 } = {}) {
   const sent: BridgeCommand[] = [];
   const endings: { microphone: boolean; playing: boolean }[] = [];
@@ -95,6 +102,7 @@ function harness({
     voice,
     invoke: invoke as ClawtrateBridge["invoke"],
     onChange,
+    ...(language && { language }),
   });
   const open = async () => {
     session.start();
@@ -559,6 +567,48 @@ it("#3530: a failed spoken send ends only the live call and releases the listene
   expect(h.sent).toEqual([start, said("Hello"), end]);
 });
 
+const AT_LIMIT = {
+  botId: "otto",
+  botName: "Otto",
+  tokens: 5_000_000,
+  resetsAt: 9_000,
+  mayChange: true,
+};
+const REACHED = "Otto has used its 5M tokens this week. New work can start on Monday.";
+const refusedAtLimit = () => Object.assign(new Error(REACHED), { weekLimit: AT_LIMIT });
+const unsentLine = (text: string): CallLine => ({
+  kind: "failed",
+  message: REACHED,
+  unsent: { text, reason: REACHED, refused: AT_LIMIT },
+});
+
+it("#4659: words refused at the bot's weekly limit end the call and are kept for the message box", async () => {
+  const h = harness({ sendSpoken: () => Promise.reject(refusedAtLimit()) });
+  await h.open();
+  h.speech.say("Hello");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  h.off(unsentLine("Hello"));
+  expect(h.sent).toEqual([start, said("Hello"), end]);
+});
+
+it("#4659: words refused there after the person hung up are kept too, unless another call is on", async () => {
+  for (const another of [false, true]) {
+    const pending = Promise.withResolvers<{ messageId: string }>();
+    const h = harness({ sendSpoken: () => pending.promise });
+    await h.open();
+    h.speech.say("Hello");
+    await run(SAY_WORD_MS + SAY_PAUSE_MS);
+    h.session.hangUp();
+    h.off(ended);
+    if (another) await h.open();
+    pending.reject(refusedAtLimit());
+    await run();
+    if (another) expect(h.session.view()).toMatchObject({ phase: "listening" });
+    else h.off(unsentLine("Hello"));
+    h.session.hangUp();
+  }
+});
+
 it("#3530: another window's call and a missing snapshot never take over this microphone", async () => {
   const h = harness();
   const other = {
@@ -905,34 +955,18 @@ it("#3665: a reply that was cut short is never read, also once its run is forgot
   h.off(ended);
 });
 
-it("#3665: a reply is read once its run is over, and a progress note never is", async () => {
+it("#3665: a note not read by the end of its run never is, and the answer is", async () => {
   const h = harness();
   await h.open();
-  h.speech.say("What's on");
-  await run(2 * SAY_WORD_MS + SAY_PAUSE_MS);
-  const note = reply("n1", "Let me look at your calendar.");
-  const both = [note, reply("r1", "Two meetings.")];
-  const during = (replies: TranscriptItem[], unfinished: string[]) =>
-    h.session.sync({
-      call: call(),
-      replies,
-      unfinished: new Set(unfinished),
-      working: true,
-      asking: false,
-    });
-  // The engine marks a note only when an action follows it.
-  during([note], ["n1"]);
-  during([{ ...note, progress: true }], ["n1"]);
-  during([{ ...note, progress: true }, both[1]!], ["n1", "r1"]);
+  h.sync([
+    { ...reply("n1", "Let me look at your calendar."), progress: true },
+    reply("r1", "Two meetings."),
+  ]);
   await run(5_000);
-  expect(h.voice.spoken).toEqual([]);
-  expect(h.session.view().phase).toBe("working");
-  h.sync([{ ...note, progress: true }, both[1]!]);
   expect(h.voice.spoken).toEqual(["Two meetings."]);
-  await run(1_000);
   expect(h.session.view().phase).toBe("listening");
-  expect(h.voice.spoken).toEqual(["Two meetings."]);
   h.session.hangUp();
+  expect(h.sent).toEqual([start, end]);
   h.off(ended);
 });
 
@@ -1088,6 +1122,553 @@ it("#3665: Unmute starts the ten minutes again, and a call that is over keeps no
   h.session.unmute();
   await run(QUIET_MS - 1);
   expect(h.session.view()).toMatchObject({ phase: "listening", muted: false });
+  h.session.hangUp();
+  h.off(ended);
+});
+
+/** A person's message typed, or said in the call. */
+const typed = (id: string): TranscriptItem => ({
+  id,
+  role: "user",
+  timestamp: 1,
+  blocks: [{ kind: "text", text: id }],
+  model: null,
+  messageId: id,
+});
+const asked = (id: string, extra: Partial<TranscriptItem> = {}): TranscriptItem => ({
+  ...typed(id),
+  callId: "c1",
+  ...extra,
+});
+
+/** The task's messages, runs (id, state, the message it started from) and waiting messages. */
+function transcriptOf(
+  items: TranscriptItem[],
+  runs: [id: string, state: Run["state"], from: string][],
+  outbox: { id: string; runId: string; callId?: string }[] = [],
+) {
+  return {
+    items,
+    runs: runs.map(([id, state, anchorItemId]) => ({ id, state, anchorItemId })),
+    outbox,
+  } as unknown as Pick<Transcript, "items" | "runs" | "outbox">;
+}
+
+/** The call's record as the chat gives it. */
+function recorded(...of: Parameters<typeof transcriptOf>): CallRecord {
+  const transcript = transcriptOf(...of);
+  return {
+    call: call(),
+    replies: transcript.items,
+    unfinished: unfinishedReplies(transcript),
+    working: callWorking(transcript, "c1"),
+  };
+}
+
+it("#4658: once a reply is read the call listens again, while another run of the chat waits or goes, but not while its own does", async () => {
+  let sends = 0;
+  const h = harness({ sendSpoken: () => Promise.resolve({ messageId: `m${++sends}` }) });
+  await h.open();
+  const answer = (id: string, text: string, runId: string) => ({ ...reply(id, text), runId });
+  // A message typed on another device waits behind the call's run.
+  const other = { id: "m9", runId: "t9" };
+  h.speech.say("Hi");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  h.session.sync(
+    recorded(
+      [asked("m1")],
+      [
+        ["t1", "running", "m1"],
+        ["t9", "queued", "m9"],
+      ],
+      [other],
+    ),
+  );
+  expect(h.session.view().phase).toBe("working");
+  const first = [asked("m1"), answer("r1", "One", "t1")];
+  h.session.sync(
+    recorded(
+      first,
+      [
+        ["t1", "completed", "m1"],
+        ["t9", "queued", "m9"],
+      ],
+      [other],
+    ),
+  );
+  expect(h.voice.spoken).toEqual(["One"]);
+  await run(240);
+  expect(h.session.view().phase).toBe("listening");
+  expect(h.speech.hearing).toBe(true);
+  const typing = [...first, typed("m9")];
+  h.session.sync(
+    recorded(typing, [
+      ["t1", "completed", "m1"],
+      ["t9", "running", "m9"],
+    ]),
+  );
+  expect(h.session.view().phase).toBe("listening");
+  expect(h.speech.hearing).toBe(true);
+
+  // Said now, it waits for that run, and the call doesn't listen until its own is over.
+  h.speech.say("Then");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  const mine = { id: "m2", runId: "t2", callId: "c1" };
+  const queued: Parameters<typeof transcriptOf>[1] = [
+    ["t1", "completed", "m1"],
+    ["t9", "running", "m9"],
+    ["t2", "queued", "m2"],
+  ];
+  h.session.sync(recorded(typing, queued, [mine]));
+  expect(h.session.view().phase).toBe("working");
+  const going: Parameters<typeof transcriptOf>[1] = [
+    ["t1", "completed", "m1"],
+    ["t9", "completed", "m9"],
+    ["t2", "running", "m2"],
+  ];
+  h.session.sync(recorded([...typing, asked("m2")], going));
+  expect(h.session.view().phase).toBe("working");
+  expect(h.speech.hearing).toBe(false);
+  const over: typeof going = [
+    ["t1", "completed", "m1"],
+    ["t9", "completed", "m9"],
+    ["t2", "completed", "m2"],
+  ];
+  h.session.sync(recorded([...typing, asked("m2"), answer("r2", "Two", "t2")], over));
+  expect(h.voice.spoken).toEqual(["One", "Two"]);
+  await run(240);
+  expect(h.session.view().phase).toBe("listening");
+  expect(h.speech.hearing).toBe(true);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#4658: a run is the call's when it started from something said in it, or something said in it was steered into it", () => {
+  const working = (...of: Parameters<typeof transcriptOf>) =>
+    callWorking(transcriptOf(...of), "c1");
+  // Typed, or a routine's: not the call's, also while it waits.
+  expect(working([typed("m1")], [["t1", "running", "m1"]])).toBe(false);
+  expect(working([], [["t1", "queued", "m1"]], [{ id: "m1", runId: "t1" }])).toBe(false);
+  // Said in the call, while it waits, goes, waits on the person or stops; not once it is over.
+  for (const state of ["queued", "running", "waiting", "stopping"] as const)
+    expect(working([asked("m1")], [["t1", state, "m1"]])).toBe(true);
+  expect(working([asked("m1")], [["t1", "completed", "m1"]])).toBe(false);
+  expect(working([], [["t1", "queued", "m1"]], [{ id: "m1", runId: "t1", callId: "c1" }])).toBe(
+    true,
+  );
+  // Said in another call.
+  expect(working([asked("m1", { callId: "c0" })], [["t1", "running", "m1"]])).toBe(false);
+  // Steered into a typed run: the call's from then on, but an earlier run's steer is not.
+  const steer = asked("m2", { steered: true });
+  expect(working([typed("m1"), steer], [["t1", "running", "m1"]])).toBe(true);
+  expect(working([steer, typed("m3")], [["t3", "running", "m3"]])).toBe(false);
+});
+
+/** The call's turn as its record goes: replies already whole, and the one being written. */
+function turn(h: ReturnType<typeof harness>) {
+  const items: TranscriptItem[] = [];
+  let live: CallRecord["live"];
+  const cut = new Set<string>();
+  const told = (over: boolean, asking = false) =>
+    h.session.sync({
+      call: call(),
+      replies: [...items],
+      live,
+      cut,
+      unfinished: new Set(over ? [] : items.map((item) => item.id)),
+      working: !over,
+      asking,
+    });
+  return {
+    async begin() {
+      await h.open();
+      h.speech.say("Go");
+      await run(SAY_WORD_MS + SAY_PAUSE_MS);
+      told(false);
+    },
+    /** `text` so far, `stored` of it kept by the engine. */
+    write(id: string, text: string, stored = text.length) {
+      live = { messageId: id, callId: "c1", text, storedUpTo: stored };
+      told(false);
+    },
+    whole(id: string, text: string, extra: Partial<TranscriptItem> = {}) {
+      live = undefined;
+      const at = items.findIndex((item) => item.id === id);
+      items.splice(at < 0 ? items.length : at, 1, { ...reply(id, text), ...extra });
+      told(false);
+    },
+    ask: (open: boolean) => told(false, open),
+    over: () => told(true),
+    /** The run stops or fails in `id`, whose words are closed as they are. */
+    breaks(id: string, text: string) {
+      live = undefined;
+      items.push(reply(id, text));
+      cut.add(id);
+      told(true);
+    },
+  };
+}
+/** Longer than the voice needs for anything here. */
+const LONG = 60_000;
+
+it.each([1, 2, 3, 7, 20, 1000])(
+  "#4658: a reply that comes %i characters at a time is read from its first finished sentence, whole, in order and once",
+  async (size) => {
+    const text =
+      "You have two meetings, e.g. Budget at 3.5 hours. The first is at nine.\n\nDr. Osei moved the second! Anything else";
+    const h = harness();
+    const t = turn(h);
+    await t.begin();
+    for (let upTo = size; upTo < text.length; upTo += size) {
+      t.write("r1", text.slice(0, upTo));
+      await run(50);
+    }
+    t.whole("r1", text);
+    if (size < 20)
+      expect(h.voice.spoken[0]).toBe("You have two meetings, e.g. Budget at 3.5 hours.");
+    await run(LONG);
+    // The last words have no end mark: they wait for the run's end.
+    expect(h.voice.spoken.join(" ")).not.toContain("Anything else");
+    expect(h.session.view().phase).toBe("working");
+    expect(h.speech.hearing).toBe(false);
+    t.over();
+    await run(LONG);
+    expect(h.voice.spoken.join(" ").split(/\s+/)).toEqual(text.split(/\s+/));
+    expect(h.voice.stops).toBe(0);
+    expect(h.session.view().phase).toBe("listening");
+    expect(h.speech.hearing).toBe(true);
+    h.session.hangUp();
+    // Heard whole: nothing is written of it.
+    expect(h.sent).toEqual([start, said("Go"), end]);
+    h.off(ended);
+  },
+);
+
+it("#4658: the first finished sentence is read at once, and everything finished meanwhile as one next piece", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  t.write("r1", "Two are open.");
+  expect(h.voice.spoken).toEqual([]);
+  t.write("r1", "Two are open. The");
+  expect(h.voice.spoken).toEqual(["Two are open."]);
+  expect(h.session.view()).toMatchObject({ phase: "speaking", speaking: "r1" });
+  t.write("r1", "Two are open. The first is old. The second is new. Shall");
+  expect(h.voice.spoken).toHaveLength(1);
+  await run(1_000);
+  expect(h.voice.spoken).toEqual(["Two are open.", "The first is old. The second is new."]);
+  await run(LONG);
+  // Nothing more is finished: the bot works on, and nothing is listened to.
+  expect(h.session.view()).toMatchObject({ phase: "working", speaking: null });
+  expect(h.speech.hearing).toBe(false);
+  t.whole("r1", "Two are open. The first is old. The second is new. Shall I close it?");
+  expect(h.voice.spoken.at(-1)).toBe("Shall I close it?");
+  t.over();
+  await run(LONG);
+  expect(h.voice.spoken).toHaveLength(3);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#4658: early reading stops before a list, which is only named once the run is over", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  const text = "Three are left.\n\n- One. Old\n- Two. New\n\nThat is all.\n\n- Three. Odd\n";
+  for (let upTo = 1; upTo <= text.length; upTo++) t.write("r1", text.slice(0, upTo));
+  t.whole("r1", text);
+  await run(LONG);
+  expect(h.voice.spoken).toEqual(["Three are left."]);
+  t.over();
+  await run(LONG);
+  expect(h.voice.spoken.map((each) => each.trim().replace(/\s+/g, " "))).toEqual([
+    "Three are left.",
+    "I put the list in the chat. That is all.",
+  ]);
+  h.session.hangUp();
+  expect(h.sent.at(-1)).toEqual(end);
+  h.off(ended);
+});
+
+it("#4658: Stop reading ends the whole reply at its place in the record, and the next reply is read", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  t.write("r1", "One is done. Two is", 3);
+  await run(1_000);
+  t.write("r1", "One is done. Two is late. Three", 3);
+  expect(h.voice.spoken).toEqual(["One is done.", "Two is late."]);
+  await run(240);
+  h.session.stopSpeaking();
+  // "One is done. Two": the engine has three characters of it yet, so the rest follows.
+  expect(h.sent.at(-1)).toEqual(heard(3));
+  expect(h.session.view().phase).toBe("working");
+  t.write("r1", "One is done. Two is late. Three is", 15);
+  expect(h.sent.at(-1)).toEqual(heard(3));
+  t.write("r1", "One is done. Two is late. Three is on. Four", 25);
+  expect(h.sent.at(-1)).toEqual(heard(16));
+  const written = h.sent.length;
+  t.whole("r1", "One is done. Two is late. Three is on. Four too.");
+  await run(LONG);
+  expect(h.voice.spoken).toHaveLength(2);
+  t.whole("r2", "Next one.");
+  t.over();
+  await run(LONG);
+  expect(h.voice.spoken.slice(2)).toEqual(["Next one."]);
+  expect(h.sent).toHaveLength(written);
+  h.session.hangUp();
+  expect(h.sent.at(-1)).toEqual(end);
+  h.off(ended);
+});
+
+it("#4658: hanging up in a reply still being written keeps its place, exactly once the engine has it", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  const text = "One is done. Two is late. Three";
+  t.write("r1", text, 5);
+  await run(240);
+  h.session.hangUp();
+  h.off(ended);
+  expect(h.sent.slice(2)).toEqual([heard(3), cut]);
+
+  await t.begin();
+  t.write("r1", text, 5);
+  await run(1_000);
+  h.session.hangUp();
+  expect(h.sent.slice(-2)).toEqual([heard(5), cut]);
+  const live = { messageId: "r1", callId: "c1", text, storedUpTo: 8 };
+  const count = h.sent.length;
+  h.session.settle({ replies: [], live });
+  expect(h.sent).toHaveLength(count);
+  h.session.settle({ replies: [reply("r1", text)] });
+  h.session.settle({ replies: [reply("r1", text)] });
+  expect(h.sent.slice(count)).toEqual([heard(12)]);
+  h.off(ended);
+});
+
+it("#4658: hanging up between two pieces keeps how far the reply was read, and leaves to the engine whether more came", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  t.write("r1", "One is done. Two");
+  await run(LONG);
+  expect(h.session.view().phase).toBe("working");
+  h.session.hangUp();
+  expect(h.sent.slice(2)).toEqual([heard(12), end]);
+  h.off(ended);
+});
+
+it("#4658: hanging up before anything was heard of a reply keeps that nothing was, but of a note", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  t.write("r1", "Two are");
+  h.session.hangUp();
+  expect(h.sent.slice(2)).toEqual([heard(0), end]);
+  h.off(ended);
+
+  // Whole, with no end mark, while its run goes on.
+  const late = harness();
+  const l = turn(late);
+  await l.begin();
+  l.whole("r1", "Two are open");
+  expect(late.voice.spoken).toEqual([]);
+  late.session.hangUp();
+  expect(late.sent.slice(2)).toEqual([heard(0), end]);
+  late.off(ended);
+
+  const noted = harness();
+  const n = turn(noted);
+  await n.begin();
+  n.whole("n1", "Looking", { progress: true });
+  noted.session.mute();
+  n.whole("n2", "Still looking", { progress: true });
+  noted.session.hangUp();
+  expect(noted.sent.slice(2)).toEqual([heard(0, "n1"), cut]);
+  noted.off(ended);
+});
+
+it.each([
+  ["de-DE", "Fertig."],
+  ["zh-TW", "Fertig."],
+  ["en-GB", `Fertig. ${NAMED_WORDS.list}`],
+  ["en", `Fertig. ${NAMED_WORDS.list}`],
+  [null, `Fertig. ${NAMED_WORDS.list}`],
+])("#4658: a call that listens in %s says of a list: %j", async (tag, words) => {
+  const h = harness({ language: () => Promise.resolve(tag) });
+  const t = turn(h);
+  await t.begin();
+  t.whole("r1", "Fertig.\n\n- Eins\n- Zwei\n");
+  t.over();
+  await run(LONG);
+  // With nothing to say of the list, the voice isn't started for it.
+  expect(h.voice.spoken.map((each) => each.trim()).join(" ")).toBe(words);
+  expect(h.voice.spoken).toHaveLength(words === "Fertig." ? 1 : 2);
+  expect(h.session.view().phase).toBe("listening");
+  h.session.hangUp();
+  expect(h.sent.slice(2)).toEqual([end]);
+  h.off(ended);
+});
+
+it("#4658: a note its program marks (Codex) is read as it comes, and one still waiting gives way to a newer note", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  const note = { progress: true } as const;
+  t.whole("n1", "I'll look at the list. It is long.", note);
+  expect(h.voice.spoken).toEqual(["I'll look at the list. It is long."]);
+  t.whole("n2", "Two files are odd.", note);
+  t.whole("n3", "I'm checking the last one.", note);
+  // The one being read is finished, and only the newest waits.
+  expect(h.voice.stops).toBe(0);
+  await run(LONG);
+  expect(h.voice.spoken.slice(1)).toEqual(["I'm checking the last one."]);
+  // The answer begins while one waits: it goes too.
+  t.whole("n4", "I'm nearly there with it.", note);
+  t.whole("n5", "One moment.", note);
+  t.write("r1", "All");
+  await run(LONG);
+  expect(h.voice.spoken.slice(2)).toEqual(["I'm nearly there with it."]);
+  t.whole("r1", "All is well.");
+  t.over();
+  await run(LONG);
+  expect(h.voice.spoken.slice(3)).toEqual(["All is well."]);
+  h.session.hangUp();
+  // What was dropped is no reply that was cut.
+  expect(h.sent).toEqual([start, said("Go"), end]);
+  h.off(ended);
+});
+
+it("#4658: a note known only once an action follows it (Claude Code) is dropped as the answer begins, unless it is being read", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  const first = "I'll look at the list. Then the files.";
+  t.write("n1", first.slice(0, 25));
+  expect(h.voice.spoken).toEqual(["I'll look at the list."]);
+  t.whole("n1", first);
+  t.whole("n1", first, { progress: true });
+  t.whole("n2", "The list is long.");
+  t.whole("n2", "The list is long.", { progress: true });
+  t.write("r1", "Two are open. One");
+  await run(LONG);
+  // The one begun is read to its end, the one waiting never, and the answer comes next.
+  expect(h.voice.spoken).toEqual(["I'll look at the list.", "Then the files.", "Two are open."]);
+  t.whole("r1", "Two are open. One is old.");
+  t.over();
+  await run(LONG);
+  expect(h.voice.spoken.slice(3)).toEqual(["One is old."]);
+  h.session.hangUp();
+  expect(h.sent).toEqual([start, said("Go"), end]);
+  h.off(ended);
+});
+
+it("#4658: words not marked as a note count as the answer, also when more words follow them", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  t.whole("r1", "Two are open.");
+  t.whole("r2", "One is old");
+  t.write("r3", "The other is new. Shall");
+  await run(LONG);
+  expect(h.voice.spoken).toEqual(["Two are open.", "One is old", "The other is new."]);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#4658: a run that stops or fails in a reply ends its reading after the piece being read, at its place", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  t.write("r1", "One is done. Two is late. Three");
+  t.breaks("r1", "One is done. Two is late. Three is");
+  expect(h.voice.spoken).toEqual(["One is done. Two is late."]);
+  await run(LONG);
+  expect(h.voice.stops).toBe(0);
+  expect(h.voice.spoken).toHaveLength(1);
+  expect(h.sent.slice(2)).toEqual([heard(25)]);
+  expect(h.session.view().phase).toBe("listening");
+  h.session.hangUp();
+  expect(h.sent.slice(3)).toEqual([end]);
+  h.off(ended);
+
+  // Between two pieces: at once.
+  const between = harness();
+  const b = turn(between);
+  await b.begin();
+  b.write("r1", "One is done. Two");
+  await run(LONG);
+  b.breaks("r1", "One is done. Two is late. Three");
+  expect(between.voice.spoken).toHaveLength(1);
+  expect(between.sent.slice(2)).toEqual([heard(12)]);
+  expect(between.session.view().phase).toBe("listening");
+  between.session.hangUp();
+  between.off(ended);
+});
+
+it("#4658: a question that opens, and Mute, leave the finished words to be read, and nothing is listened to meanwhile", async () => {
+  const h = harness();
+  const t = turn(h);
+  await t.begin();
+  t.write("r1", "One is done. Two is late. Three");
+  t.whole("r1", "One is done. Two is late. Which first?");
+  t.ask(true);
+  expect(h.session.view()).toMatchObject({ phase: "speaking", asking: true });
+  await run(LONG);
+  expect(h.voice.spoken).toEqual(["One is done. Two is late.", "Which first?"]);
+  expect(h.session.view()).toMatchObject({ phase: "working", asking: true });
+  expect(h.speech.microphoneOn).toBe(false);
+  h.session.mute();
+  t.ask(false);
+  t.write("r2", "Then two it is. Now");
+  await run(LONG);
+  expect(h.voice.spoken.slice(2)).toEqual(["Then two it is."]);
+  expect(h.session.view()).toMatchObject({ phase: "working", muted: true });
+  t.whole("r2", "Then two it is. Now the rest.");
+  t.over();
+  await run(LONG);
+  expect(h.voice.spoken.slice(3)).toEqual(["Now the rest."]);
+  expect(h.speech.microphoneOn).toBe(false);
+  h.session.unmute();
+  expect(h.speech.hearing).toBe(true);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#4658: only the call's own reply is read while it is written, and none of a run being stopped", () => {
+  const writing = (state: Run["state"], extra: Partial<Run> = {}) =>
+    liveReply({
+      runs: [
+        {
+          state,
+          text: "Two are open.",
+          textItemId: "r1",
+          textCall: { id: "c1", storedUpTo: 3 },
+          ...extra,
+        } as Run,
+      ],
+    });
+  const live = { messageId: "r1", callId: "c1", text: "Two are open.", storedUpTo: 3 };
+  expect(writing("running")).toEqual(live);
+  expect(writing("waiting")).toEqual(live);
+  for (const state of ["stopping", "completed", "stopped", "failed"] as const)
+    expect(writing(state)).toBeUndefined();
+  // Typed, a routine's, or not known to be the call's yet.
+  expect(writing("running", { textCall: undefined } as object)).toBeUndefined();
+});
+
+it("#4658: a reply said in another call, or to typed words, is never read while it is written", async () => {
+  const h = harness();
+  await h.open();
+  h.session.sync({
+    call: call(),
+    replies: [],
+    live: { messageId: "r1", callId: "c0", text: "Two are open. One", storedUpTo: 17 },
+    working: true,
+  });
+  await run(1_000);
+  expect(h.voice.spoken).toEqual([]);
   h.session.hangUp();
   h.off(ended);
 });

@@ -717,6 +717,37 @@ describe("#4654: what has moved is found by its old words", () => {
     expect(new Set(icons.map(([, drawn]) => drawn)).size).toBe(12);
   });
 
+  it("#4657: with no bot yet, Computer use is listed in the Mac app on an engine that offers its Mac, and its page opens there", () => {
+    const at = (connection: Partial<ConnectionState>, device: Partial<ClawtrateBridge>) =>
+      draw("computer-use", true, [CODEX], info, undefined, {
+        ...device,
+        getState: () => ({
+          ...initialState,
+          accounts: ready,
+          bots: [],
+          connection: {
+            ...connectionOf(true),
+            scopes: ["read", "operate", "manage", "owner"],
+            macComputer: true,
+            ...connection,
+          },
+        }),
+      });
+    const macApp = { macPermissions: { read: async () => ({}), open: () => {} } };
+    const html = at({}, macApp);
+    expect(nav(html)).toContain("Computer use");
+    expect(html).toContain('data-testid="computer-use"');
+    // Not on Linux, in a browser, on another computer, nor where the engine offers no Mac.
+    const added = { name: "studio", host: "studio", current: true, here: "this Mac" };
+    for (const other of [
+      at({ macComputer: false }, {}),
+      at({}, {}),
+      at({ otherComputer: added } as Partial<ConnectionState>, macApp),
+      at({ macComputer: false }, macApp),
+    ])
+      expect(nav(other)).not.toContain("Computer use");
+  });
+
   it("#4654: searching quiet hours with notifications off leaves focus on the page's title, the switch in view", () => {
     // Notifications off: the quiet hours' switch is there, switched off.
     const html = draw("notifications", true, [CODEX], info, undefined, macWith(false));
@@ -756,6 +787,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
   const PAGES: Array<[SettingsSection, string]> = [
     ["accounts", "Providers"],
     ["usage", "Usage"],
+    ["access", "Connections"],
     ["teams", "Bot teams"],
     ["gateway", "Computers"],
     ["general", "General"],
@@ -769,8 +801,24 @@ describe("#4654: every way into Settings still lands on its page", () => {
 
   it.each(PAGES)("#4654: opening Settings at %s shows %s", (section, title) => {
     // Voice is a page only on a host that has it, as is what leads there; Bot teams only on an
-    // engine that keeps them.
-    const html = draw(section, true, [CODEX], info, undefined, macWith(), { botTeams: true });
+    // engine that keeps them; Connections only where there is something to connect, here Slack.
+    const slack = {
+      ...macWith(),
+      getState: () => ({
+        ...initialState,
+        connection: { ...connectionOf(true), botTeams: true },
+        accounts: { ...ready, accounts: [CODEX] },
+        serviceLinks: {
+          reviewed: 0,
+          offered: ["slack" as const],
+          reachable: true,
+          links: [],
+          cannotLink: [],
+          linking: null,
+        },
+      }),
+    };
+    const html = draw(section, true, [CODEX], info, undefined, slack, { botTeams: true });
     expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
   });
 
@@ -790,6 +838,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
     walk(new URL("../src/", import.meta.url));
     walk(new URL("../../../apps/desktop/src/", import.meta.url));
     expect([...opened].sort()).toEqual([
+      "access",
       "accounts",
       "appearance",
       "gateway",

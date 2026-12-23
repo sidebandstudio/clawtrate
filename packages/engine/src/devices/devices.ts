@@ -17,6 +17,8 @@ import {
   type Sharing,
 } from "../wire/frames.ts";
 import { pushKeyFrom, type PushKey } from "./brief.ts";
+import { MARK_WORDS } from "./mark-words.ts";
+import type { MarkWays } from "./mark.ts";
 import { pushChoicesFrom, type PushChoices } from "./push.ts";
 import type { DeviceRows, Joined } from "./rows.ts";
 
@@ -170,7 +172,7 @@ export interface DevicesOptions {
   /** Read by `redeem` alone. "never" by default. */
   waitForYes?: WaitForYes;
   /** The owner said a device is theirs, or no longer is. */
-  marked?(id: string): void;
+  marked?(id: string, ownerDevice: boolean): void;
 }
 
 /** The host a socket came in by, and whether only a device session may use it. */
@@ -219,7 +221,10 @@ export interface Devices {
    * The session `token` belongs to, while sharing is on, it has not expired and `via` is its
    * host; a use of it.
    */
-  authenticate(token: string, via: Via): { id: string; scopes: Scope[] } | undefined;
+  authenticate(
+    token: string,
+    via: Via,
+  ): { id: string; scopes: Scope[]; seenAt: number } | undefined;
   /**
    * A frame from the session's socket: whether it may be served. One past its time is ended
    * here, before its last use moves. `active` is false for the keep-alive `ping`.
@@ -235,8 +240,16 @@ export interface Devices {
   /** The person of the team the device belongs to; null for the original owner's and nobody's. */
   person(id: string): string | null;
   rename(id: string, name: string): boolean;
-  /** Mark or unmark a live device pairing without changing its scopes or extending its life. */
+  /**
+   * Mark or unmark a live device pairing without changing its scopes or extending its life; what
+   * changes nothing writes nothing.
+   */
   setOwnerDevice(id: string, ownerDevice: boolean): boolean;
+  /**
+   * A live device pairing that may be marked as the owner's own, with its name and when it joined:
+   * nobody's yet, not marked, able to act. Undefined for any other, and while sharing is off.
+   */
+  markable(id: string): { name: string; createdAt: number } | undefined;
   /** Holds only while the same pairing and the same ownership mark remain in force. */
   ownerApproval(id: string): () => boolean;
   /**
@@ -556,8 +569,9 @@ export function createDevices(options: DevicesOptions): Devices {
       let found: Session | undefined;
       for (const session of live()) if (timingSafeEqual(session.hash, hash)) found = session;
       if (found === undefined || !fits(found.host, via)) return undefined;
+      const seenAt = found.lastUse;
       touch(found);
-      return { id: found.id, scopes: [...found.scopes] };
+      return { id: found.id, scopes: [...found.scopes], seenAt };
     },
     use(id, active = true) {
       const session = sessions.get(id);
@@ -591,12 +605,26 @@ export function createDevices(options: DevicesOptions): Devices {
     },
     setOwnerDevice(id, ownerDevice) {
       const session = live().find((each) => each.id === id && !isMachine(each));
-      if (session === undefined || !rows.setOwnerDevice(id, ownerDevice)) return false;
-      const changed = session.ownerDevice !== ownerDevice;
-      if (changed) session.markVersion = (session.markVersion ?? 0) + 1;
+      if (session === undefined) return false;
+      if (session.ownerDevice === ownerDevice) return true;
+      if (!rows.setOwnerDevice(id, ownerDevice)) return false;
+      session.markVersion = (session.markVersion ?? 0) + 1;
       session.ownerDevice = ownerDevice;
-      if (changed) options.marked?.(id);
+      options.marked?.(id, ownerDevice);
       return true;
+    },
+    markable(id) {
+      const session = live().find((each) => each.id === id);
+      if (
+        !sharing ||
+        session === undefined ||
+        isMachine(session) ||
+        session.ownerDevice ||
+        session.personId !== null ||
+        !session.scopes.includes("operate")
+      )
+        return undefined;
+      return { name: session.name, createdAt: session.createdAt };
     },
     ownerApproval(id) {
       const session = sessions.get(id);
@@ -743,7 +771,8 @@ export interface DevicesLan {
  * for a device to check. With no key to show there is no code but one for this computer itself:
  * what brings a client to its loopback, SSH among them, has told the computer already.
  * `phone: true`, from a device on this computer, asks for one a phone can use: made as the owner's
- * with no host, or refused with none.
+ * with no host, or refused with none. `mark` is how a device is marked as the owner's own: with
+ * none, no device may ask.
  */
 export function deviceCalls(
   devices: Devices,
@@ -752,6 +781,7 @@ export function deviceCalls(
   ownHost?: () => Promise<string | undefined>,
   lan?: DevicesLan,
   key?: EngineKey,
+  mark?: MarkWays,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
@@ -871,19 +901,84 @@ export function deviceCalls(
       if (id === undefined || !devices.rename(id, payload.name)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
+    // Only the owner, on the engine's own computer. A mark needs the code that device is shown.
     "device.owner.set"(payload, caller) {
       if (!caller.localOwner || caller.deviceId !== undefined) return { refused: "not allowed" };
       const id = deviceId(payload);
+      const withCode = payload.code !== undefined;
       if (
         typeof payload.ownerDevice !== "boolean" ||
-        Object.keys(payload).some((key) => key !== "deviceId" && key !== "ownerDevice")
+        (withCode && payload.ownerDevice !== true) ||
+        Object.keys(payload).some((key) => !["deviceId", "ownerDevice", "code"].includes(key))
       ) {
         return { refused: "Choose whether this is your device." };
       }
-      if (id === undefined || !devices.setOwnerDevice(id, payload.ownerDevice)) {
-        return { refused: NO_SUCH_DEVICE };
+      if (id === undefined) return { refused: NO_SUCH_DEVICE };
+      if (payload.ownerDevice) {
+        if (!withCode) return { refused: MARK_WORDS.needsCode };
+        if (mark === undefined || devices.markable(id) === undefined)
+          return { refused: NO_SUCH_DEVICE };
+        const taken = mark.requests.takeFor(id, payload.code);
+        if ("left" in taken) return { refused: MARK_WORDS.wrongCode };
+        try {
+          const marked = devices.setOwnerDevice(id, true);
+          taken.told(marked ? "marked" : "gone");
+          return marked ? { value: null } : { refused: NO_SUCH_DEVICE };
+        } catch (error) {
+          taken.told("failed");
+          throw error;
+        }
       }
+      if (!devices.setOwnerDevice(id, false)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
+    },
+    // Whether the calling device is marked as the owner's own, and if not, where its code could be
+    // given: in the administrator's Terminal, or in the owner's app on the engine's own computer.
+    "device.owner.get"(payload, caller) {
+      const id = caller.deviceId;
+      if (id === undefined || mark === undefined) return { refused: MARK_WORDS.onlyDevice };
+      if (Object.keys(payload).length > 0) return { refused: MARK_WORDS.askNothing };
+      const mine = () => devices.ownerApproval(id)();
+      if (mine()) return { value: { mine: true } };
+      const none = { value: { mine: false, terminal: "no", app: false } };
+      if (devices.markable(id) === undefined) return none;
+      return mark.terminal().then((terminal): Answered => {
+        // Marked, removed or given to a person while `sudo` was asked.
+        if (mine()) return { value: { mine: true } };
+        if (devices.markable(id) === undefined) return none;
+        return { value: { mine: false, terminal, app: mark.ownerApp() } };
+      });
+    },
+    "device.owner.drop"(payload, caller) {
+      const id = caller.deviceId;
+      if (id === undefined) return { refused: MARK_WORDS.onlyDevice };
+      if (Object.keys(payload).length > 0) return { refused: MARK_WORDS.askNothing };
+      if (!devices.setOwnerDevice(id, false)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    // The calling device asks to be marked as the owner's own: its code, shown to it alone, and
+    // whether the administrator's Terminal can confirm it here, or the owner's app is there for it.
+    "device.owner.ask"(payload, caller) {
+      const id = caller.deviceId;
+      if (id === undefined || mark === undefined) return { refused: MARK_WORDS.onlyDevice };
+      if (Object.keys(payload).length > 0) return { refused: MARK_WORDS.askNothing };
+      if (devices.markable(id) === undefined) return { refused: MARK_WORDS.notMarkable };
+      return mark.terminal().then((terminal): Answered => {
+        // Removed, marked or given to a person while `sudo` was asked.
+        if (devices.markable(id) === undefined || caller.removed?.() === true)
+          return { refused: MARK_WORDS.notMarkable };
+        const { program } = mark;
+        const shown = terminal === "yes" && program !== undefined ? { program } : {};
+        return {
+          value: {
+            ...mark.requests.ask(id),
+            terminal,
+            app: mark.ownerApp(),
+            name: devices.name(id),
+            ...shown,
+          },
+        };
+      });
     },
     // A device's own push address and its choices, which replace those it gave before: only the
     // calling socket's device, never another's. No answer carries the address back.

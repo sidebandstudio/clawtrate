@@ -11,21 +11,22 @@ import { OTHER_WORDS } from "./OtherComputer.tsx";
 import { OpenSettings } from "./settings-close.ts";
 import "./team-chat.css";
 
-/** The faces a heading has room for. The sheet has every bot. */
-const FACES = 3;
+/** The faces a heading has room for, more where it doesn't say who leads. The sheet has every bot. */
+const FACES = { lead: 3, open: 5 } as const;
 
 export const TEAM_CHAT_WORDS = {
   who: "Who can see this?",
   leads: (lead: string) => `${lead} leads`,
   /**
-   * Who reads what a person writes. What the other bots see is true for every bot in a chat through
-   * the lead, one asked by another helper too, and is said of no other kind.
+   * Who reads what a person writes. In a chat through the lead, what the other bots see is true for
+   * every bot in it, one asked by another helper too.
    */
   sees: (lead: string, goal: boolean, route: TeamChat["route"]) =>
     [
       `Your messages go to ${lead}, or to the bot you name with @.`,
-      route === "lead" &&
-        `Each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`,
+      route === "lead"
+        ? `Each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`
+        : "Everyone on the team reads what is said here, including what a bot found in your accounts.",
       "Joining shares no logins, accounts, memory or other chats.",
     ]
       .filter(Boolean)
@@ -74,7 +75,7 @@ export function TeamHeading({
         <span className="title-pill-faces" aria-hidden="true">
           {rows
             .flatMap((row) => row.bot ?? [])
-            .slice(0, FACES)
+            .slice(0, FACES[chat.route])
             .map((bot) => (
               <Avatar key={bot.id} bot={bot} />
             ))}
@@ -87,7 +88,8 @@ export function TeamHeading({
             <bdi className="title-pill-machine">{machine}</bdi>
           </span>
         )}
-        <span className="title-pill-task">{leads}</span>
+        {/* In an open chat every answer has its bot's name over it. */}
+        {chat.route === "lead" && <span className="title-pill-task">{leads}</span>}
         {savedAt !== null && (
           <span className="title-pill-sync" title={OTHER_WORDS.lastSynced(savedAt)}>
             {OTHER_WORDS.syncing}

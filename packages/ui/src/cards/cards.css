@@ -1962,6 +1962,25 @@ button.draft-head {
   text-wrap: balance;
 }
 
+/* The reply others in Slack or Discord would see (ServiceCard.tsx): all of it, or its start with the
+   button that opens the rest. */
+.card .service-text {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  outline: none;
+}
+
+.card .service-start {
+  margin: 8px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
 /* The files that go with the email, under its text. */
 .card .mail-letter .mail-files {
   margin-top: 10px;

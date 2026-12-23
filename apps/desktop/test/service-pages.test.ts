@@ -1,6 +1,9 @@
+import type { ServicePage } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { ServicePages } from "../src/main/service-pages.ts";
 
+/** Where the question that follows a page's answer stands. */
+const SLACK = { service: "slack", engine: "engine-1" };
 const back = (request: string, code = "c0de") =>
   `clawtrate://chat-link?${new URLSearchParams({ request, code })}`;
 
@@ -9,7 +12,9 @@ function pages() {
   const at = new ServicePages(async (url) => void opened.push(url));
   const page = (request: string) => {
     const finish = vi.fn(async (_code: string) => {});
-    return { url: `https://chat.example/link/${request}`, request, finish };
+    const url = `https://chat.example/link/${request}`;
+    const stands = vi.fn((): ReturnType<ServicePage["stands"]> => "waiting");
+    return { url, request, service: "slack" as const, engine: "engine-1", stands, finish };
   };
   return { at, opened, page };
 }
@@ -20,9 +25,9 @@ describe("#4187: the way to Slack or Discord and back", () => {
     const slack = page("engine.one");
     await at.open(slack);
     expect(opened).toEqual([slack.url]);
-    expect(at.receive(back("engine.one"))).toBe(true);
-    // Its button pressed again only brings the app forward.
-    expect(at.receive(back("engine.one"))).toBe(true);
+    expect(at.receive(back("engine.one"))).toEqual(SLACK);
+    // Its button pressed again only shows the question again.
+    expect(at.receive(back("engine.one"))).toEqual(SLACK);
     expect(slack.finish.mock.calls).toEqual([["c0de"]]);
   });
 
@@ -40,7 +45,7 @@ describe("#4187: the way to Slack or Discord and back", () => {
 
   it("#4187: nothing but the answer to the page opened last is taken", async () => {
     const { at, page } = pages();
-    expect(at.receive(back("engine.one"))).toBe(false);
+    expect(at.receive(back("engine.one"))).toBeNull();
     const [first, second] = [page("engine.one"), page("engine.two")];
     await at.open(first);
     await at.open(second);
@@ -56,9 +61,22 @@ describe("#4187: the way to Slack or Discord and back", () => {
       "clawtrate://chat-link",
       "not a link",
     ])
-      expect(at.receive(raw), raw.slice(0, 80)).toBe(false);
+      expect(at.receive(raw), raw.slice(0, 80)).toBeNull();
     expect(first.finish).not.toHaveBeenCalled();
     expect(second.finish).not.toHaveBeenCalled();
+  });
+
+  it("#4187: a code that comes once the engine went on, its first answer lost, is not sent again", async () => {
+    const { at, page } = pages();
+    const slack = page("engine.one");
+    slack.finish.mockRejectedValueOnce(new Error("not connected"));
+    await at.open(slack);
+    at.receive(back("engine.one"));
+    await Promise.resolve();
+    await Promise.resolve();
+    slack.stands.mockReturnValue("on");
+    expect(at.receive(back("engine.one"))).toEqual(SLACK);
+    expect(slack.finish).toHaveBeenCalledOnce();
   });
 
   it("#4187: only an https page is opened", async () => {
@@ -66,6 +84,6 @@ describe("#4187: the way to Slack or Discord and back", () => {
     for (const url of ["http://chat.example/link/r", "file:///etc/hosts", "clawtrate://chat"])
       await expect(at.open({ ...page("r"), url })).rejects.toThrow("can't be opened");
     expect(opened).toEqual([]);
-    expect(at.receive(back("r"))).toBe(false);
+    expect(at.receive(back("r"))).toBeNull();
   });
 });

@@ -1,5 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
+import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
@@ -27,6 +29,7 @@ import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { keptMadeOn, readMadeOn } from "./made-on.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import { keepRunUse } from "./use.ts";
+import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
   type ReferenceRead,
@@ -108,7 +111,7 @@ export const ITEMS = `SELECT items.*, (SELECT json_object(
     WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id
       AND h.tool = 'message_bot' AND h.source_task_id = items.task_id) THEN 'asked'
     WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id) THEN 'other'
-  END AS asked_handoff FROM items`;
+  END AS asked_handoff, ${T3_CALL_OF_ITEM} FROM items`;
 
 /** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
@@ -254,6 +257,7 @@ export const toItem = (row: Row): WorkItem => ({
   ...(row.files_read_json == null
     ? {}
     : { filesRead: JSON.parse(String(row.files_read_json)) as ReferenceRead[] }),
+  ...(row.t3_call == null ? {} : { t3Call: toT3Call(JSON.parse(String(row.t3_call)) as Row) }),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -279,9 +283,12 @@ export const toRequest = (row: Row): AgentRequest => ({
  */
 function keptDetails(
   json: unknown,
-): Pick<AgentRequest, "action" | "text" | "textCut" | "ownerOnly" | "stopAsking" | "files"> {
+): Pick<
+  AgentRequest,
+  "action" | "text" | "textCut" | "ownerOnly" | "byOwner" | "stopAsking" | "files"
+> {
   if (json == null) return {};
-  const { text, textCut, ownerOnly, stopAsking, files, ...action } = JSON.parse(
+  const { text, textCut, ownerOnly, byOwner, stopAsking, files, ...action } = JSON.parse(
     String(json),
   ) as Record<string, unknown>;
   return {
@@ -289,6 +296,7 @@ function keptDetails(
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
+    ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
     ...(Array.isArray(files) ? { files: files as AskedFile[] } : {}),
   };
@@ -296,12 +304,13 @@ function keptDetails(
 
 /** `action_json` as `keptDetails` reads it, from a request's event. */
 function detailsJson(payload: Record<string, unknown>): string | null {
-  const { action, text, textCut, ownerOnly, stopAsking, files } = payload;
+  const { action, text, textCut, ownerOnly, byOwner, stopAsking, files } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut } : {}),
     ...(ownerOnly === true ? { ownerOnly } : {}),
+    ...(byOwner === true ? { byOwner } : {}),
     // The engine's own mark: never from an action, which an agent's program words.
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),
@@ -344,8 +353,11 @@ type TurnView = Pick<
   | "request"
   | "personSpokeIn"
   | "openRequests"
+  | "requestsOf"
   | "stopAskingCard"
   | "stopAskingRefused"
+  | "macControlCard"
+  | "macControlRefused"
   | "mailAsked"
   | "sendingMail"
   | "unfinishedTurns"
@@ -526,6 +538,34 @@ export function turnView(db: DatabaseSync): TurnView {
                AND messages.created_at >= requests.answered_at)`,
         )
         .get(taskId, STOP_ASKING) !== undefined,
+    macControlCard(botId) {
+      const row = db
+        .prepare(
+          `SELECT requests.* FROM tasks JOIN requests ON requests.task_id = tasks.id
+           WHERE tasks.bot_id = ? AND requests.status = 'open'
+             AND json_extract(requests.action_json, '$.macControl') = 'asked' LIMIT 1`,
+        )
+        .get(botId);
+      return row === undefined ? undefined : toRequest(row);
+    },
+    // A skip keeps no time of its own: its card's stands for it.
+    macControlRefused: (taskId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM requests WHERE task_id = ? AND status IN ('answered', 'skipped')
+             AND json_extract(action_json, '$.macControl') = 'asked'
+             AND COALESCE(json_extract(answer_json, '$.optionId'), '') <> ?
+             AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.task_id = requests.task_id
+               AND messages.role = 'person' AND messages.by_client = 1
+               AND messages.answers_json IS NULL
+               AND messages.created_at >= COALESCE(requests.answered_at, requests.created_at))`,
+        )
+        .get(taskId, GIVE_CONTROL) !== undefined,
+    requestsOf: (turnId) =>
+      db
+        .prepare("SELECT * FROM requests WHERE turn_id = ? ORDER BY rowid")
+        .all(turnId)
+        .map(toRequest),
     openRequests: (taskId) =>
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
@@ -965,6 +1005,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       `UPDATE items SET status = 'interrupted', ended_at = ?
        WHERE turn_id = ? AND status = 'running'`,
     ).run(event.occurredAt, turnId);
+    broughtByCalls(db, String(event.taskId), turnId);
     // An approval the engine's restart closed says so on its own row, every one of them.
     db.prepare(
       `UPDATE requests SET status = 'closed', closed_by_restart = ?
@@ -1187,6 +1228,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);
     }
+    if (event.payload.status !== "running")
+      broughtByCalls(db, String(event.taskId), turnId, value(event, "itemId"));
   },
   /** More of a completed item's changes than its `item.changed` event carries. */
   "item.files"(db, event) {
@@ -1195,7 +1238,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "request.changed"(db, event) {
     const key = [value(event, "turnId"), value(event, "requestId")];
     const action = event.payload.action as RequestAction | undefined;
-    if (event.payload.status === "answered" && action?.macAccess === "granted") {
+    if (
+      event.payload.status === "answered" &&
+      (action?.macAccess === "granted" || action?.macControl === "given")
+    ) {
       db.prepare(
         "UPDATE requests SET action_json = ? WHERE turn_id = ? AND id = ? AND status = 'answered'",
       ).run(JSON.stringify(action), ...key);
@@ -1240,16 +1286,25 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     }
   },
   "request.answered"(db, event) {
-    db.prepare(
-      `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?, answered_by = ?
-       WHERE turn_id = ? AND id = ?`,
-    ).run(
-      JSON.stringify(event.payload.answer),
-      event.occurredAt,
-      speakerColumns(db, event.payload.speaker)[0],
-      value(event, "turnId"),
-      value(event, "requestId"),
-    );
+    const answered = db
+      .prepare(
+        `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?, answered_by = ?
+         WHERE turn_id = ? AND id = ? RETURNING kind, action_json`,
+      )
+      .get(
+        JSON.stringify(event.payload.answer),
+        event.occurredAt,
+        speakerColumns(db, event.payload.speaker)[0],
+        value(event, "turnId"),
+        value(event, "requestId"),
+      );
+    if (answered === undefined) return;
+    broughtByYes(db, String(event.taskId), {
+      id: value(event, "requestId"),
+      kind: answered.kind as AgentRequest["kind"],
+      ...keptDetails(answered.action_json),
+      optionId: (event.payload.answer as { optionId?: unknown } | null)?.optionId,
+    });
   },
   "request.closed"(db, event) {
     db.prepare(

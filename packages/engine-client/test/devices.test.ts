@@ -8,6 +8,7 @@ import {
   PAIR_CODE_REFUSED,
   RETRY_FIRST_MS,
   type DeviceCode,
+  type DeviceMarked,
   type DevicePaired,
   type EngineClient,
   type EngineSocket,
@@ -101,6 +102,52 @@ describe("a device's client", () => {
     // The owner's own refusal is not a device's.
     const stranger = device(address, { credential: "not-the-owners-secret" });
     expect((await ended(stranger.client)).code).toBe("AUTH_TOKEN_MISMATCH");
+  });
+
+  it("#4146: tells a device how its mark ended, and a marked one of each other device marked", async () => {
+    const { address } = await engine([]);
+    const owner = await peer(address);
+    await connected(owner.client);
+    const paired: PairedDevice[] = [];
+    const pair = async (name: string) => {
+      const { code } = (await owner.client.call("device.code.create", {})) as DeviceCode;
+      const made = device(address, { pair: { code, name }, onPaired: (own) => paired.push(own) });
+      await connected(made.client);
+      return { ...made, id: paired.at(-1)!.id };
+    };
+    const mark = async (each: { client: EngineClient; id: string }) => {
+      const { code } = (await each.client.call("device.owner.ask", {})) as { code: string };
+      await owner.client.call("device.owner.set", { deviceId: each.id, ownerDevice: true, code });
+    };
+    const laptop = await pair("Laptop");
+    const ends: string[] = [];
+    const stop = laptop.client.onMarkEnded((end) => ends.push(end));
+    await laptop.client.call("device.owner.ask", {});
+    await mark(laptop);
+    await vi.waitFor(() => expect(ends).toEqual(["replaced", "marked"]));
+    stop();
+
+    // Told live, before anything listens: kept for the first that does, and given once.
+    const tablet = await pair("Tablet");
+    await mark(tablet);
+    await laptop.client.read("devices.list", {});
+    const heard: DeviceMarked[] = [];
+    laptop.client.onDeviceMarked((marked) => heard.push(marked))();
+    expect(heard).toEqual([{ deviceId: tablet.id, name: "Tablet", app: true, missed: false }]);
+    const unheard: DeviceMarked[] = [];
+    laptop.client.onDeviceMarked((marked) => unheard.push(marked));
+    expect(unheard).toEqual([]);
+
+    // One marked while it was away comes right after its next welcome, here put there by hand.
+    laptop.sockets.at(-1)!.socket.terminate();
+    await until(laptop.client, (state) => state.connection.status !== "connected");
+    laptop.clock.advance(RETRY_FIRST_MS);
+    const { socket } = laptop.sockets.at(-1)!;
+    const frame = { t: "device.marked", deviceId: "studio", name: "Studio", app: false };
+    socket.once("message", () => socket.emit("message", JSON.stringify(frame), false));
+    await until(laptop.client, (state) => state.connection.hello === 2);
+    await laptop.client.read("devices.list", {});
+    expect(unheard).toEqual([{ deviceId: "studio", name: "Studio", app: false, missed: true }]);
   });
 
   it("hands each device.paired to a client that holds manage, named by the codeId its code answer carried", async () => {

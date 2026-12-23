@@ -34,6 +34,7 @@
   - text: Harbour Press Slack workspace
   - group "Links":
     - heading "Links" [level=4]
+    - button "Link a channel"
     - text: Your direct messages with Clawtrate Goes to Otto.
     - button "Change bot, Your direct messages with Clawtrate": Change bot
     - button "Unlink, Your direct messages with Clawtrate": Unlink
@@ -41,10 +42,9 @@
     - button "About Let Otto use its tools and accounts"
     - text: It asks on your own device before a change, a command, a web address or an email.
     - switch "Let Otto use its tools and accounts"
-    - paragraph: To link a channel, mention Clawtrate there, then choose the bot here.
   - group "What a linked bot can do":
     - heading "What a linked bot can do" [level=4]
-    - text: Answer from its own files Its answers go to Slack. Ask my bot On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer. Send and get files Up to 32 MB each, both ways. Use its own name Answers in Slack carry the bot's name and one of Clawtrate's pictures. Who sees the answers Only you
+    - text: Answer from its own files Ask my bot On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer. Send files It reads the pictures and text files you attach yourself. Use its own name Answers in Slack carry the bot's name. Who sees the answers Only you
     - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
   - status
 - status

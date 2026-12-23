@@ -117,7 +117,7 @@ export function AllowedSection({
               mac={
                 bot.canUseMac === true
                   ? {
-                      title: macRowTitle(mac ?? machineName(connection)),
+                      title: macRowTitle(mac ?? machineName(connection), bot.macLevel),
                       off: mac === undefined,
                       onRemove: () =>
                         remove(bot, { type: "setBotComputer", on: false }, "Mac access off"),

@@ -1,6 +1,7 @@
 // A finished run on the engine, with Show thinking on, keeps its reasoning where it was in the
 // run: history's rows hold only the bot's words, so the reasoning is drawn from the engine's
-// record, in order with the calls, before the reply. The run is the engine client's fold of a
+// record, in order: before the reply, or with the calls in the run's line where commands are shown
+// (#4730). The run is the engine client's fold of a
 // turn it saw happen. Every name and text is invented.
 
 import {
@@ -14,7 +15,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
-import { ActionScope, ItemFeed } from "../src/actions/feed.tsx";
+import { ActionScope, ItemFeed, RunLine } from "../src/actions/feed.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardScope } from "../src/cards/TranscriptCards.tsx";
 
@@ -125,7 +126,7 @@ function turn(
   return transcriptOf(KEY, record, 5);
 }
 
-/** History's rows drawn with the feed, the run ended, so none is drawn from the engine's run. */
+/** History's rows drawn with the feed, then the run's line, the run ended, so none is drawn from the engine's run. */
 function draw(transcript: Transcript, commands: boolean): string {
   shown.commands = commands;
   const bridge = {
@@ -139,9 +140,10 @@ function draw(transcript: Transcript, commands: boolean): string {
     lost: false,
     readOnly: true,
     ctx: readingContextOf(transcript),
-    children: transcript.items.map((item) =>
-      createElement(ItemFeed, { key: item.id, itemId: item.id }),
-    ),
+    children: [
+      ...transcript.items.map((item) => createElement(ItemFeed, { key: item.id, itemId: item.id })),
+      ...transcript.runs.map((run) => createElement(RunLine, { key: `line-${run.id}`, run })),
+    ],
   });
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
@@ -159,7 +161,7 @@ describe("a finished run on the engine, with Show thinking on", () => {
     expect(html.indexOf(SECOND)).toBeLessThan(html.indexOf(REPLY));
   });
 
-  it("keeps each reasoning between the calls it came between, with Show commands on", () => {
+  it("#4730: keeps each reasoning in order with the calls in the run's line, with Show commands on", () => {
     const html = draw(turn(), true);
     // The reasoning that led to the command is inside its card, which a markup render keeps closed.
     const card = html.indexOf('data-call="i1"');
@@ -167,11 +169,13 @@ describe("a finished run on the engine, with Show thinking on", () => {
     expect(html.indexOf(FIRST)).toBe(-1);
     expect(card).toBeLessThan(html.indexOf('data-thought="reasoning:r2"'));
     expect(html.indexOf(SECOND)).toBeGreaterThan(card);
-    expect(html.indexOf(SECOND)).toBeLessThan(html.indexOf(REPLY));
+    expect(html.indexOf(REPLY)).toBeGreaterThan(-1);
+    expect(html.indexOf(REPLY)).toBeLessThan(html.indexOf(`data-testid="run-line"`));
+    expect(html.indexOf(`data-testid="run-line"`)).toBeLessThan(card);
   });
 
   it("keeps the reasoning after a call before the message the engine placed after that call", () => {
-    const html = draw(
+    const narrated = () =>
       turn(() => [
         reply("b1", NARRATION, 2, 1),
         event("item.changed", {
@@ -183,14 +187,17 @@ describe("a finished run on the engine, with Show thinking on", () => {
           detail: "done",
         }),
         reply("b2", REPLY, 3, 2),
-      ]),
-      true,
-    );
-    const order = ['data-call="i1"', SECOND, NARRATION, 'data-call="i2"', REPLY].map((words) =>
-      html.indexOf(words),
-    );
-    expect(order[0]).toBeGreaterThan(-1);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
+      ]);
+    const inOrder = (html: string, words: string[]) => {
+      const order = words.map((each) => html.indexOf(each));
+      expect(order[0]).toBeGreaterThan(-1);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    };
+    inOrder(draw(narrated(), false), [SECOND, NARRATION, REPLY]);
+    // With commands shown it is inside the call it led to, in the run's line (#4730).
+    const html = draw(narrated(), true);
+    inOrder(html, [NARRATION, REPLY, 'data-testid="run-line"', 'data-call="i1"', 'data-call="i2"']);
+    expect(html).not.toContain(SECOND);
   });
 
   it("#4172: one reasoning before a reply is one Thought line right over it, never two", () => {

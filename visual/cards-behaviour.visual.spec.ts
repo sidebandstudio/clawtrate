@@ -1693,11 +1693,12 @@ async function toReadingLine(line: Locator): Promise<void> {
 test.describe("Messaged T3 Code cards", () => {
   test.use(contextFor(WIDE, "light"));
 
+  // A gateway names a tool late, and its steps stand among the bot's words (#4730).
   test("F-134: when a step becomes the T3 Code card, the reading line holds, and the card is open, with Raw, and focused as the step was", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 640 });
-    await openFixture(page, "commands=show&scene=t3-approval", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=t3-approval", "light");
     // No map from the gateway: the call is an ordinary step until its result names it.
     await historyStep(page, false);
     const step = page.getByTestId("tool-call");
@@ -1726,7 +1727,7 @@ test.describe("Messaged T3 Code cards", () => {
     // The step is now the card: open as the step was, its Raw open, focus on it.
     await expect(step).toHaveCount(0);
     await expect(card).toHaveAttribute("open", "");
-    await expect(card.getByRole("region", { name: "What this Mac sent" })).toBeVisible();
+    await expect(card.getByRole("region", { name: "What the gateway sent" })).toBeVisible();
     await expect(card.locator("summary")).toBeFocused();
   });
 
@@ -1734,7 +1735,7 @@ test.describe("Messaged T3 Code cards", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 640 });
-    await openFixture(page, "commands=show&scene=t3-approval", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=t3-approval", "light");
     // The gateway's map names T3 Code's tool: the card from the call's start, the step not drawn.
     await historyStep(page, true);
     const card = page.getByTestId("t3-card");
@@ -1769,7 +1770,7 @@ test.describe("Messaged T3 Code cards", () => {
   test("F-132 F-134: a T3 Code card read on Raw, with focus on Copy arguments, becomes the ordinary action on its Raw tab with focus on its Copy arguments", async ({
     page,
   }) => {
-    await openFixture(page, "commands=show&scene=t3-approval", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=t3-approval", "light");
     await historyStep(page, true);
     const card = page.getByTestId("t3-card");
     await card.locator("summary").click();
@@ -1789,7 +1790,7 @@ test.describe("Messaged T3 Code cards", () => {
     page,
   }) => {
     // Step to card: the call's action card closed, focus on its line.
-    await openFixture(page, "commands=show&scene=t3-approval", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=t3-approval", "light");
     await historyStep(page, false);
     const step = page.getByTestId("tool-call");
     await step
@@ -1803,7 +1804,7 @@ test.describe("Messaged T3 Code cards", () => {
     await expect(card.locator("summary")).toBeFocused();
 
     // Card to step: the card the map made, closed, focus on its line.
-    await openFixture(page, "commands=show&scene=t3-approval", "light");
+    await openFixture(page, "gateway=on&commands=show&scene=t3-approval", "light");
     await historyStep(page, true);
     await expect(card).toHaveCount(1);
     await card

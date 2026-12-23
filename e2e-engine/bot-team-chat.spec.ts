@@ -85,7 +85,7 @@ test("#4322: a team's chat names the team, takes a helper's approval and questio
   const { teamId } = await viewer.call<{ teamId: string }>({
     type: "createBotTeam",
     team: {
-      ...{ name: "Homes", goal: "Find a flat.", example: "", leadBotId: bots.Pip! },
+      ...{ name: "Homes", goal: "Find a flat.", example: "", leadBotId: bots.Pip!, route: "lead" },
       members: ["Pip", "June", "Otto"].map((name) => ({ botId: bots[name]!, role: "" })),
     },
     stamp: stamp(),

@@ -1,14 +1,16 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
-import type { AgentEvent, Recording } from "../../src/index.ts";
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { CantAskEveryTimeError, type AgentEvent, type Recording } from "../../src/index.ts";
+import type { OpenSessionInput } from "../../src/adapter.ts";
+import { ClaudeAdapter } from "../../src/claude/adapter.ts";
 import { limitWindow } from "../../src/claude/events.ts";
 import { MAX_PICTURE_BYTES } from "../../src/claude/session.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { loadRecording } from "../recordings.ts";
-import { claude, open, play, prompts, Watched } from "./harness.ts";
+import { claude, fakeClaudeFolder, open, play, prompts, saysVersion, Watched } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -257,6 +259,206 @@ describe("the Claude Code adapter, against recordings", () => {
     ]);
     expect(of(watched.events, "work_item").some((item) => item.kind === "thinking")).toBe(true);
     expect(watched.open()).toEqual([]);
+  });
+
+  it("#3617: a session that asks every time runs its own hooks and none set up in Claude Code, with its scheduler off; any other keeps both", async () => {
+    const opened = async (more: Partial<OpenSessionInput>) => {
+      const played = play("tool_call_denied_write/claude_transcript.ndjson", {
+        startProgram: saysVersion(() => "2.1.337"),
+      });
+      await open(played, { permissionMode: "ask", ...more });
+      return played.replay.opened[0]!;
+    };
+    const every = await opened({ asksEveryTime: true });
+    expect(every.settings).toEqual({ fastMode: false, disableAllHooks: true });
+    expect(every.env).toMatchObject({ CLAUDE_CODE_DISABLE_CRON: "1" });
+    const input = {
+      hook_event_name: "PreToolUse",
+      session_id: "s",
+      transcript_path: "/nowhere",
+      cwd: "/nowhere",
+      tool_name: "Bash",
+      tool_input: { command: "git status" },
+      tool_use_id: "tool-1",
+    } as const;
+    const said = ({ hooks }: typeof every) =>
+      hooks!.PreToolUse![0]!.hooks[0]!(input, "tool-1", { signal: new AbortController().signal });
+    expect(await said(every)).toMatchObject({ hookSpecificOutput: { permissionDecision: "ask" } });
+    const ordinary = await opened({});
+    expect(ordinary.settings).toEqual({ fastMode: false });
+    expect(ordinary.env).not.toHaveProperty("CLAUDE_CODE_DISABLE_CRON");
+    expect(await said(ordinary)).toEqual({});
+  });
+
+  /** An adapter on a `claude` of its own, whose version is `at.version`, and each time it was asked. */
+  function versioned(version: string) {
+    const program = fakeClaudeFolder();
+    onTestFinished(() => program.remove());
+    const at = { version, asked: 0 };
+    const { replay } = play("tool_call_denied_write/claude_transcript.ndjson");
+    const adapter = new ClaudeAdapter({
+      run: replay.run,
+      startProgram: saysVersion(() => ((at.asked += 1), at.version)),
+    });
+    const input = { env: { PATH: program.dir }, cwd: "/tmp" };
+    const look = () => adapter.look({ ...input, signal: new AbortController().signal });
+    const can = () => adapter.capabilities().asksEveryTime;
+    /** Another file in the program's place, as an update leaves. */
+    const replace = () => {
+      rmSync(program.path);
+      writeFileSync(program.path, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    };
+    return { adapter, at, can, input, look, program, replace, replay };
+  }
+
+  it.each([
+    { version: "2.1.337", says: true },
+    { version: "2.1.1000", says: true },
+    { version: "2.2.0", says: true },
+    { version: "3.0.0", says: true },
+    { version: "2.1.336", says: "needs-update" },
+    { version: "2.0.400", says: "needs-update" },
+    { version: "1.9.999", says: "needs-update" },
+    { version: "2.1.337-beta.1", says: false },
+    { version: "2.1", says: false },
+    { version: "unknown", says: false },
+  ])(
+    "#3617: Claude Code $version can be held to ask every time: $says",
+    async ({ version, says }) => {
+      const can = says === true;
+      const e = versioned(version);
+      expect(e.can()).toBe("unknown");
+      await e.look();
+      expect(e.can()).toBe(says);
+      expect(await e.adapter.asksEveryTimeNow(e.input)).toBe(can);
+      expect(e.at.asked).toBe(can ? 1 : 2);
+    },
+  );
+
+  it("#3617: a Claude Code changed since it was looked at can't be held to ask every time until its version is read again", async () => {
+    const e = versioned("2.1.337");
+    await e.look();
+    e.replace();
+    expect(e.can()).toBe("unknown");
+    expect(await e.adapter.asksEveryTimeNow(e.input)).toBe(true);
+    expect(e.can()).toBe(true);
+
+    // A no is asked again though the file is the same.
+    e.at.version = "2.1.331";
+    e.replace();
+    expect(await e.adapter.asksEveryTimeNow(e.input)).toBe(false);
+    e.at.version = "2.1.337";
+    expect(await e.adapter.asksEveryTimeNow(e.input)).toBe(true);
+    e.at.version = "2.1.331";
+    e.replace();
+    expect(await e.adapter.asksEveryTimeNow(e.input)).toBe(false);
+    expect(e.can()).toBe("needs-update");
+
+    // Another program, found first now.
+    const other = versioned("2.1.355");
+    const env = { PATH: `${other.program.dir}:${e.program.dir}` };
+    e.at.version = "2.1.355";
+    expect(await e.adapter.asksEveryTimeNow({ ...e.input, env })).toBe(true);
+    expect(e.at.asked).toBe(6);
+
+    e.program.remove();
+    other.program.remove();
+    expect(e.can()).toBe("unknown");
+    expect(await e.adapter.asksEveryTimeNow({ ...e.input, env })).toBe(false);
+  });
+
+  it("#3617: two folders asked at once are each answered by the version there", async () => {
+    const program = fakeClaudeFolder();
+    onTestFinished(() => program.remove());
+    const asked: string[] = [];
+    let both = () => {};
+    const bothAsked = new Promise<void>((resolve) => (both = resolve));
+    const adapter = new ClaudeAdapter({
+      startProgram: (call) => {
+        asked.push(call.cwd!);
+        if (asked.length === 2) both();
+        const { ended, stop } = saysVersion(() => (call.cwd === "/new" ? "2.1.337" : "2.1.331"))(
+          call,
+        );
+        return { ended: bothAsked.then(() => ended), stop };
+      },
+    });
+    const ask = (cwd: string) => adapter.asksEveryTimeNow({ env: { PATH: program.dir }, cwd });
+    expect(await Promise.all(["/old", "/new"].map(ask))).toEqual([false, true]);
+    expect(asked.toSorted()).toEqual(["/new", "/old"]);
+  });
+
+  it("#3617: a session that asks every time isn't opened on an older Claude Code, whatever its last look said, and an ordinary one is", async () => {
+    const e = versioned("2.1.337");
+    await e.look();
+    // The same file, which starts another version now.
+    e.at.version = "2.1.331";
+    const more = { instructions: "", permissionMode: "ask", model: "claude-sonnet-4-6" } as const;
+    const input = { ...e.input, ...more };
+    await expect(e.adapter.openSession({ ...input, asksEveryTime: true })).rejects.toThrow(
+      CantAskEveryTimeError,
+    );
+    expect(e.replay.opened).toEqual([]);
+    expect(e.can()).toBe("needs-update");
+    await e.adapter.openSession(input);
+    expect(e.at.asked).toBe(2);
+  });
+
+  it("#4187: a session is kept to the bot's folder only with every change asked, and never beside an administrator's tool servers", async () => {
+    const at = fakeClaudeFolder();
+    onTestFinished(() => at.remove());
+    const { replay } = play("tool_call_denied_write/claude_transcript.ndjson");
+    const adapter = (managedToolServersPath: string) =>
+      new ClaudeAdapter({
+        run: replay.run,
+        startProgram: saysVersion(() => "2.1.337"),
+        managedToolServersPath,
+      });
+    const input: OpenSessionInput = {
+      env: { PATH: at.dir },
+      cwd: "/tmp",
+      instructions: "",
+      model: "claude-sonnet-4-6",
+      permissionMode: "ask",
+      asksEveryTime: true,
+      ownFolderOnly: true,
+    };
+    const none = join(at.dir, "none.json");
+    expect(adapter(none).capabilities().ownFolderOnly).toBe(true);
+    const { asksEveryTime: _every, ...withoutAsking } = input;
+    const { permissionMode: _mode, ...withoutMode } = input;
+    for (const less of [withoutAsking, withoutMode, { ...input, permissionMode: "full-access" }]) {
+      await expect(adapter(none).openSession(less as OpenSessionInput)).rejects.toThrow(
+        CantAskEveryTimeError,
+      );
+    }
+    await expect(adapter(at.path).openSession(input)).rejects.toThrow(CantAskEveryTimeError);
+    expect(replay.opened).toEqual([]);
+
+    await adapter(none).openSession(input);
+    const [{ hooks, settingSources }] = replay.opened as [(typeof replay.opened)[number]];
+    expect(settingSources).toEqual(["project", "local"]);
+    const says = (tool_name: string, tool_input: Record<string, unknown>) =>
+      hooks!.PreToolUse![0]!.hooks[0]!(
+        {
+          hook_event_name: "PreToolUse",
+          session_id: "s",
+          transcript_path: "/nowhere",
+          cwd: "/tmp",
+          tool_name,
+          tool_input,
+          tool_use_id: "tool-1",
+        },
+        "tool-1",
+        { signal: new AbortController().signal },
+      );
+    // Both hold in the one session: a command and the web ask, and a file elsewhere isn't read.
+    const decision = (permissionDecision: string) => ({
+      hookSpecificOutput: { permissionDecision },
+    });
+    expect(await says("Bash", { command: "git status" })).toMatchObject(decision("ask"));
+    expect(await says("WebSearch", { query: "lunch" })).toMatchObject(decision("ask"));
+    expect(await says("Read", { file_path: "/etc/hosts" })).toMatchObject(decision("deny"));
   });
 
   it("asks for approval in the asking mode, and a decline reaches Claude Code", async () => {

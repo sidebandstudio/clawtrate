@@ -486,6 +486,8 @@ export type RailNotice = {
   tone: "danger" | "info";
   action?: NoticeAction;
   second?: NoticeAction;
+  /** It stays until it is dismissed. */
+  stays?: true;
   /** The engine it is about: shown only while the window is on it. None: on any. */
   on?: string;
   /** Whether it is still so: it goes once it isn't. None: always. */
@@ -622,7 +624,7 @@ export function useActionRunner(announce: (text: string) => void) {
   // It waits while its window isn't in front, and starts its whole time again on return.
   const front = useWindowInFront();
   useEffect(() => {
-    if (!notice || held || !front) return;
+    if (!notice || notice.stays || held || !front) return;
     const ms = notice.action || notice.second ? RAIL_NOTICE_MS.action : RAIL_NOTICE_MS.alone;
     const timer = setTimeout(dismiss, ms);
     return () => clearTimeout(timer);

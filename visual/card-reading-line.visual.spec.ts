@@ -1,5 +1,6 @@
 // An open message card becomes an ordinary action when the result identifies another tool.
-// The approval below it is what the person is reading as the result arrives.
+// The approval below it is what the person is reading as the result arrives. A gateway names a tool
+// late, and its steps stand among the bot's words (#4730): the scene is a gateway's.
 import { expect, test, type Page } from "@playwright/test";
 import { NOW, settle } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
@@ -80,7 +81,7 @@ for (const motion of ["full", "reduced"] as const) {
               await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
               await page.clock.pauseAt(NOW);
               await page.goto(
-                `/?scene=t3-approval&commands=show${motion === "reduced" ? "&motion=reduce" : ""}`,
+                `/?scene=t3-approval&gateway=on&commands=show${motion === "reduced" ? "&motion=reduce" : ""}`,
               );
               const card = page.getByTestId("t3-card");
               const summary = card.locator("summary");

@@ -18,7 +18,7 @@
     - button "Try in chat"
   - group "Collaboration":
     - heading "Collaboration" [level=4]
-    - text: Messages Each bot sends its replies to Pip only.
+    - text: Messages Each bot sends its replies to Pip only. Through the lead
     - button "Ask a bot to change this team": Ask a bot to change this team Review a new goal, lead or role.
   - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
   - status

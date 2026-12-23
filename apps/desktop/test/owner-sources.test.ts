@@ -30,6 +30,8 @@ const ALLOWED: Record<string, string> = {
     "one entry for each engine client the app holds, gone with that client",
   // Static: built once from constants, never grown.
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
+  "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
+    "static, the answers to what waits from Slack and Discord",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
   "packages/core/src/des.ts:IP": "static, DES's initial permutation",
@@ -66,9 +68,25 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-names.ts:NAME_WRITES": "static, the tools that write the name line",
   "packages/core/src/approvals.ts:JOINING_SCRIPTS": "static, the scripts whose letters join",
   "packages/core/src/send-marker.ts:ABORT_WORDS": "static, the gateway's 43 stop words",
+  "packages/core/src/open-chat.ts:OPEN": "static, the states a bot asked in a team's chat works in",
+  "packages/core/src/open-chat.ts:URGENT": "static, the states of a bot, which counts first",
+  "packages/core/src/open-chat.ts:SILENT":
+    "static, the states a bot asked in a team's chat ends in with no answer",
+  "packages/core/src/open-chat.ts:closingsOf>haltedAt":
+    "one drawing of a team's chat, one for each bot its retained Stops name",
+  "packages/core/src/open-chat.ts:openChat>from":
+    "one drawing of a team's chat, MAX_INTER_SESSION entries",
+  "packages/core/src/open-chat.ts:openChat>index":
+    "one drawing of a team's chat, MAX_HISTORY_ITEMS entries",
+  "packages/core/src/open-chat.ts:openChat>stepAt":
+    "one drawing of a team's chat, two for each retained step",
+  "packages/core/src/open-chat.ts:openChat>starts":
+    "one drawing of a team's chat, one for each retained run",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
+  "apps/desktop/src/main/own-mark-commands.ts:KINDS":
+    "static, the five commands about this device's own mark",
   "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
     "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":
@@ -125,7 +143,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/machines.ts:PLACEMENT_PARTS": "static, the five parts of a bot's placement",
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
   "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
-  "packages/core/src/bridge.ts:CHAT_SERVICES": "static, the two services a bot can answer in",
+  "packages/core/src/chat-service.ts:CHAT_SERVICES": "static, the two services a bot can answer in",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
   "packages/core/src/bridge.ts:THERMAL_STATES": "static, the five thermal states a Mac reports",
   "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",

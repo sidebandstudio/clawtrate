@@ -231,6 +231,69 @@
   background: var(--bg-raised);
 }
 
+/* A send refused at the limit (WeekLimitRefusal.tsx): its sentence whole, then its two buttons,
+   under it where there is no room beside it. */
+.week-refusal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  line-height: 1.45;
+}
+
+.week-refusal > .shelf-text {
+  flex: 1 1 240px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.week-refusal-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Its × is at the top right, however the words and the buttons wrap. */
+.week-refusal.shelf-row {
+  position: relative;
+  padding-block: 6px;
+  padding-right: 44px;
+}
+
+.week-refusal.shelf-row > .icon-button {
+  position: absolute;
+  top: 7px;
+  right: 6px;
+}
+
+/* In a failed run's card it leads the card's own row of buttons: its words, or the notice of a
+   change, over them all, and its two buttons among them. */
+.turn-error-actions:has(> .week-refusal, > .rail-notice) {
+  row-gap: 8px;
+  margin-top: 6px;
+}
+
+.turn-error-actions > .week-refusal,
+.turn-error-actions > .week-refusal > .week-refusal-acts {
+  display: contents;
+}
+
+.turn-error-actions > .week-refusal > .shelf-text {
+  flex: 1 0 100%;
+  line-height: 1.45;
+}
+
+.turn-error-actions > .rail-notice {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+/* Over a thread's reply field, clear of it. */
+.thread-reply > .week-refusal,
+.thread-reply > .rail-notice {
+  margin-bottom: 8px;
+}
+
 @media (max-width: 687px) {
   .wl-sheet {
     --edge: 16px;

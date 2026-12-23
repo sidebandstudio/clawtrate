@@ -25,6 +25,7 @@ import {
 import { windowlessComputer } from "@clawtrate/engine/mac";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { freePort } from "../../../packages/engine/test/socket.ts";
 import {
   EnginePortTakenError,
   KILL_WAIT_MS,
@@ -799,7 +800,7 @@ describe("what the app says when its engine can't start", () => {
 
 // The desktop's whole path behind the fakes: the main process's side, the engine's process run in
 // this one on the port it is handed, and the runtime's client.
-function inProcessEngine(home: string) {
+function inProcessEngine(home: string, firstPort?: number) {
   /** Each start's end of the channel, which closes as a process's does when it ends. */
   const ports: FakePort[] = [];
   /** What each start was sent, its secret with it. */
@@ -810,7 +811,8 @@ function inProcessEngine(home: string) {
       postMessage(message: EngineStart, transfer: FakePort[]) {
         ports.push(transfer[0]!);
         starts.push(message);
-        parent.emit("message", { data: message, ports: transfer });
+        const data = message.port === undefined ? { ...message, port: firstPort } : message;
+        parent.emit("message", { data, ports: transfer });
       },
       kill: () => true,
     });
@@ -986,7 +988,8 @@ describe("the desktop app on its engine", () => {
   });
 
   it("after the engine's process ends unasked, starts it again where it was and reconnects", async () => {
-    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+    // One the system gives to nobody: another test's server could take its port in between.
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"), await freePort());
     const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
     onTestFinished(() => desktop.stop());
     const runtime = await desktop.started;

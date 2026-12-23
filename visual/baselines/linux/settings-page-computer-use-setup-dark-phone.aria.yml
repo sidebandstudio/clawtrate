@@ -11,16 +11,34 @@
   - group "Bots on this Mac":
     - heading "Bots on this Mac" [level=4]
     - text: main Ask every time
+    - radiogroup "What main may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
     - switch "main"
     - text: Juniper Ask every time
+    - radiogroup "What Juniper may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
     - switch "Juniper"
     - text: Marlow Ask every time
+    - radiogroup "What Marlow may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
     - switch "Marlow"
     - text: Otto Ask every time
+    - radiogroup "What Otto may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
     - switch "Otto"
     - text: Pip Ask every time
+    - radiogroup "What Pip may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
     - switch "Pip"
     - text: Quartermaster of the Family Calendar and Errands Ask every time
+    - radiogroup "What Quartermaster of the Family Calendar and Errands may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
     - switch "Quartermaster of the Family Calendar and Errands"
   - group "Mac permissions":
     - heading "Mac permissions" [level=4]

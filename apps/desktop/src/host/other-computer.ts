@@ -796,6 +796,7 @@ export function pairByCode(options: {
       showsFiles: true,
       showsMailFiles: true,
       readsProgress: true,
+      showsServiceWaits: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -1185,6 +1186,7 @@ export async function withOtherComputer(
       showsFiles: true,
       showsMailFiles: true,
       readsProgress: true,
+      showsServiceWaits: true,
       liveness: true,
     });
     const remote: Remote = {
@@ -1677,10 +1679,22 @@ export async function withOtherComputer(
         if (!ended(remote)) pairings.set(remote.id, remote.kept.device.id);
       return pairings;
     },
-    devicesOn: () =>
-      focused && ended(focused)
-        ? null
-        : { client: current(), self: focused?.kept.device.id ?? local.joined?.device() ?? null },
+    devicesOn() {
+      if (focused === null) {
+        const self = local.joined?.device() ?? null;
+        return {
+          client: localClient,
+          self,
+          ...(self !== null && { thisMac: { homeId: localId } }),
+        };
+      }
+      if (ended(focused)) return null;
+      const { client, id, kept } = focused;
+      // Its id alone is what an engine says. At this Mac's own address the app's sockets open only at
+      // the engine its control socket names (`dialSameComputer`).
+      const here = isHere(kept) && isLoopback(kept.host);
+      return { client, self: kept.device.id, ...(here && { thisMac: { homeId: id } }) };
+    },
     async phoneCode() {
       // The app open on this Mac's background engine has no computer in use beside it.
       const own = focused === null && local.joined ? localClient : null;

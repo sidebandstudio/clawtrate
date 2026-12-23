@@ -2,7 +2,7 @@
 // an engine of the test's own, with a stand-in of the channel service. No account is real.
 import type { BridgeCommand, ServicePage } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { chatService, DIRECT } from "../../engine/test/chat-service-stand-in.ts";
+import { CHANNEL, chatService, DIRECT, discord } from "../../engine/test/chat-service-stand-in.ts";
 import { NotAvailable } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
@@ -11,14 +11,25 @@ const stampOf = ({ client }: Peer) => {
   return { gatewayId, hello, target };
 };
 
-async function linking() {
+type Change = (frame: Record<string, unknown>) => void;
+/**
+ * `rewrite` changes what the client sends, `reshape` what it is sent (`peer`). `both`: the engine
+ * offers Discord too.
+ */
+async function linking({
+  both = false,
+  ...changes
+}: { rewrite?: Change; reshape?: Change; both?: boolean } = {}) {
   const service = await chatService();
   const e = await engine([], {
-    chat: { origin: service.origin },
+    chat: { origin: service.origin, ...(both && { discordKey: discord().key }) },
     agent: { capabilities: { answersOnly: true } },
   });
   const opened: ServicePage[] = [];
-  const me = await peer(e.address, { policy: { openService: (page) => void opened.push(page) } });
+  const me = await peer(e.address, {
+    policy: { openService: (page) => void opened.push(page) },
+    ...changes,
+  });
   const ada = await bot(me, "Ada");
   const bea = await bot(me, "Bea");
   for (const id of [ada, bea]) await until(me.client, () => me.client.bot(id)?.status === "ready");
@@ -27,7 +38,36 @@ async function linking() {
     await me.apply({ type: "startServiceLink", service: "slack", stamp: stampOf(me) });
     return opened.at(-1)!;
   };
-  return { service, e, me, ada, bea, opened, links, start };
+  const at = (step: string) => until(me.client, () => links().linking?.step === step);
+  /** Links the bot to the place asked about, and gives that link. */
+  const confirm = async (placeId: string, botId: string) => {
+    const asked = await until(me.client, () => {
+      const { linking: now } = links();
+      return now?.step === "confirm" && now;
+    });
+    expect(asked.placeId).toBe(placeId);
+    const { reviewed } = links();
+    const { request } = asked;
+    const stamp = stampOf(me);
+    await me.apply({
+      type: "confirmServiceLink",
+      request,
+      placeId,
+      botId,
+      replaces: null,
+      reviewed,
+      stamp,
+    });
+    return until(me.client, () => links().links.find((each) => each.placeId === placeId));
+  };
+  /** The person's own conversation linked to Ada, and Link a channel pressed there. */
+  const channel = async () => {
+    const { finish } = await start();
+    await finish("good");
+    const { id: linkId } = await confirm(DIRECT.placeId, ada);
+    return () => me.apply({ type: "linkServiceChannel", linkId, stamp: stampOf(me) });
+  };
+  return { service, e, me, ada, bea, opened, links, start, at, confirm, channel };
 }
 
 describe("#4187: linking a bot to Slack or Discord", () => {
@@ -39,6 +79,7 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     const stamp = stampOf(me);
     const commands: BridgeCommand[] = [
       { type: "startServiceLink", service: "slack", stamp },
+      { type: "linkServiceChannel", linkId: "l", stamp },
       { type: "cancelServiceLink", stamp },
       {
         type: "confirmServiceLink",
@@ -56,6 +97,8 @@ describe("#4187: linking a bot to Slack or Discord", () => {
       { type: "changeServiceLinkPlace", linkId: "l", placeId: "C2", reviewed: 1, stamp },
       { type: "retryServiceLinks", stamp },
       { type: "unlinkService", linkId: "l", reviewed: 1, stamp },
+      { type: "readServiceWaits", key: "t", stamp },
+      { type: "decideServiceWait", seq: 1, decision: "post", digest: "d", stamp },
     ];
     for (const command of commands)
       await expect(me.apply(command), command.type).rejects.toBeInstanceOf(NotAvailable);
@@ -68,8 +111,10 @@ describe("#4187: linking a bot to Slack or Discord", () => {
   it("#4187: goes from the browser to a linked bot, which can be changed and unlinked", async () => {
     const { ada, bea, links, me, service, start } = await linking();
     expect(links()).toMatchObject({ offered: ["slack"], links: [], linking: null });
-    const { finish, request, url } = await start();
+    const { engine: asked, finish, request, service: of, url } = await start();
     expect(url).toBe(`${service.origin}/link/${request}`);
+    // Where the question that follows stands.
+    expect([of, asked]).toEqual(["slack", me.client.state.connection.gatewayId]);
     await until(me.client, () => links().linking?.step === "browser");
     await finish("good");
     const confirm = await until(me.client, () => {
@@ -92,6 +137,17 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     const link = await until(me.client, () => links().links[0]);
     expect(link).toMatchObject({ botId: ada, by: null, trouble: null, workspace: "Harbour" });
 
+    // What the bot may use there, on and off again.
+    expect(link.use).toBe("off");
+    for (const on of [true, false]) {
+      const set = { linkId: link.id, on, stamp: stampOf(me) };
+      await expect(
+        me.apply({ type: "setServiceLinkUse", ...set, reviewed: links().reviewed - 1 }),
+      ).rejects.toThrow("has changed");
+      await me.apply({ type: "setServiceLinkUse", ...set, reviewed: links().reviewed });
+      await until(me.client, () => links().links[0]?.use === (on ? "on" : "off"));
+    }
+
     // Drawn before the link was as it is now.
     const change = { linkId: link.id, botId: bea, stamp: stampOf(me) };
     await expect(
@@ -107,6 +163,148 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     });
     await until(me.client, () => links().links.length === 0);
     expect(service.links.size).toBe(0);
+  });
+
+  it("#4187: the engine says what a person may change of a link, and one that says nothing offers none", async () => {
+    let silent = false;
+    const { ada, bea, channel, confirm, links, me, service } = await linking({
+      reshape: ({ serviceLinks }) => {
+        const said = serviceLinks as { links: { offers?: unknown }[] } | undefined;
+        if (silent) for (const each of said?.links ?? []) delete each.offers;
+      },
+    });
+    const linkChannel = await channel();
+    const made = await until(me.client, () => {
+      const { linking: now } = links();
+      return now?.step === "linked" && now;
+    });
+    expect(made.appId).toBe("A0CLAWTRATE");
+    expect(links().links).toMatchObject([{ botId: ada, offers: ["use"] }]);
+    silent = true;
+    await linkChannel();
+    await until(me.client, () => links().linking?.step === "command");
+    service.mention(`${service.signedIn.at(-1)}.r2`, CHANNEL);
+    await confirm(CHANNEL.placeId, bea);
+    expect(links().links.map(({ offers }) => offers)).toEqual([undefined, undefined]);
+  });
+
+  it("#4187: a page says whether its linking still waits for the browser, went on, or is over", async () => {
+    const { at, links, me, start } = await linking();
+    const first = await start();
+    await at("browser");
+    expect(first.stands()).toBe("waiting");
+    await me.apply({ type: "cancelServiceLink", stamp: stampOf(me) });
+    await until(me.client, () => links().linking === null);
+    expect(first.stands()).toBe("over");
+
+    const second = await start();
+    await at("browser");
+    await second.finish("good");
+    await at("confirm");
+    expect(second.stands()).toBe("on");
+    // The question is the second's alone.
+    expect(first.stands()).toBe("over");
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    expect(second.stands()).toBe("waiting");
+  });
+
+  it("#4187: a page is over once its linking was refused or the other service is being linked", async () => {
+    const { at, links, me, opened, start } = await linking({ both: true });
+    const refused = await start();
+    await at("browser");
+    await expect(refused.finish("bad")).rejects.toThrow();
+    await at("ended");
+    expect(refused.stands()).toBe("over");
+
+    const slack = await start();
+    await at("browser");
+    expect(slack.stands()).toBe("waiting");
+    await me.apply({ type: "startServiceLink", service: "discord", stamp: stampOf(me) });
+    await until(me.client, () => links().linking?.service === "discord");
+    expect(slack.stands()).toBe("over");
+    expect(opened.at(-1)!.stands()).toBe("waiting");
+  });
+
+  it("#4187: a page is over once the app shows another engine, which gets nothing of it", async () => {
+    const { at, me, start } = await linking();
+    const { stands } = await start();
+    await at("browser");
+    const other = await engine([]);
+    const { gatewayId } = me.client.state.connection;
+    await me.client.connect({ url: other.address });
+    await until(
+      me.client,
+      ({ connection }) => connection.status === "connected" && connection.gatewayId !== gatewayId,
+    );
+    expect(me.client.state.serviceLinks).toBeUndefined();
+    expect(stands()).toBe("over");
+  });
+
+  it("#4187: a service a newer engine offers and this app doesn't know is left out, and the others work", async () => {
+    let step: object | null = { step: "browser", service: "teams" };
+    const { ada, confirm, links, start } = await linking({
+      reshape: ({ serviceLinks }) => {
+        if (!serviceLinks) return;
+        const said = serviceLinks as { offered: string[]; links: object[]; linking: unknown };
+        said.offered.unshift("teams");
+        said.links.unshift({ id: "link-teams", service: "teams", botId: "ada", by: null });
+        if (step) said.linking = step;
+      },
+    });
+    expect(links()).toMatchObject({ offered: ["slack"], links: [], linking: null });
+    step = null;
+    const { finish } = await start();
+    await finish("good");
+    await confirm(DIRECT.placeId, ada);
+    expect(links().links.map(({ service }) => service)).toEqual(["slack"]);
+  });
+
+  it("#4187: a channel is linked by mentioning the app there, with no page opened", async () => {
+    const { at, bea, channel, confirm, opened, service } = await linking();
+    const linkChannel = await channel();
+    await linkChannel();
+    await at("command");
+    // The one page is the direct conversation's.
+    expect(opened).toHaveLength(1);
+    service.mention(`${service.signedIn.at(-1)}.r2`, CHANNEL);
+    expect(await confirm(CHANNEL.placeId, bea)).toMatchObject({ botId: bea, direct: false });
+    expect(service.links.size).toBe(2);
+  });
+
+  it("#4187: where the channel service can't link one that way, Slack's page opens, and the mention follows it", async () => {
+    const { at, bea, channel, confirm, opened, service } = await linking();
+    const linkChannel = await channel();
+    service.calling = (call) => (call.kind === "channel" ? { refused: "refused" } : undefined);
+    await linkChannel();
+    await at("browser");
+    expect(opened).toHaveLength(2);
+    const { finish, request, stands, url } = opened[1]!;
+    expect(url).toBe(`${service.origin}/link/${request}`);
+    expect(stands()).toBe("waiting");
+    await finish("good");
+    await at("command");
+    service.mention(request, CHANNEL);
+    expect(await confirm(CHANNEL.placeId, bea)).toMatchObject({ botId: bea, direct: false });
+  });
+
+  it("#4187: on an engine that doesn't have that call yet, a channel is linked over Slack's page too", async () => {
+    // Under a name no engine has, it is answered as an engine without it answers.
+    const { at, bea, channel, confirm, opened, service } = await linking({
+      rewrite: (frame) => {
+        if (frame.kind === "serviceLinks.channel") frame.kind = "serviceLinks.notYet";
+      },
+    });
+    const linkChannel = await channel();
+    await linkChannel();
+    await at("browser");
+    expect(opened).toHaveLength(2);
+    const { finish, request, service: of } = opened[1]!;
+    expect(of).toBe("slack");
+    await finish("good");
+    await at("command");
+    service.mention(request, CHANNEL);
+    expect(await confirm(CHANNEL.placeId, bea)).toMatchObject({ botId: bea, direct: false });
   });
 
   it("#4187: starts nothing where the host can't open a browser, and leaves with the connection", async () => {

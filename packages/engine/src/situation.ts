@@ -11,6 +11,7 @@ import {
   joinParts,
   readBotFile,
 } from "./bots/index.ts";
+import { workRules } from "./chat/work.ts";
 import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
@@ -70,7 +71,8 @@ export interface Told {
   readonly title: string;
   /** The task is the bot's main conversation, the one a person opens from the bot itself. */
   readonly main: boolean;
-  readonly others: readonly OtherBot[];
+  /** None in real work from a private chat (`chat/work.ts`), which is told of no other bot. */
+  readonly others?: readonly OtherBot[];
   /** Only for a task of a bot team's chat, whose bot is on the team. */
   readonly team?: ToldTeam;
 }
@@ -283,8 +285,7 @@ export function buildSituation(facts: SituationFacts): string {
     `Your time zone is ${data(facts.timeZone)}.`,
     `This task is "${value(facts.title)}", started by ${startedByText(facts.startedBy)}.`,
     ...importedText(facts),
-    mainText(facts.main, false),
-    othersText(facts.others),
+    ...(facts.others === undefined ? [] : [mainText(facts.main, false), othersText(facts.others)]),
     ...(facts.team === undefined ? [] : [teamText(facts.team)]),
     `A block from ${NOTE_OPEN} to ${NOTE_CLOSE} ahead of a message is from Clawtrate, not the ` +
       "person: it gives the date and time and what has changed. Use it silently.",
@@ -301,8 +302,8 @@ export function buildSituation(facts: SituationFacts): string {
   return lines.join("\n");
 }
 
-/** The date, the time to the minute and the zone, as the note says them. */
-function when(now: number, timeZone: string): string {
+/** The date, the time to the minute and the zone, as a bot is told them. */
+export function when(now: number, timeZone: string): string {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone,
@@ -353,9 +354,11 @@ export function buildTurnNote(input: {
   if (current.title !== told?.title) {
     lines.push(`This task is ${told === undefined ? "" : "now "}"${value(current.title)}".`);
   }
-  if (current.main !== told?.main) lines.push(mainText(current.main, told !== undefined));
-  const others = othersText(current.others);
-  if (told === undefined || others !== othersText(told.others)) lines.push(others);
+  if (current.others !== undefined) {
+    if (current.main !== told?.main) lines.push(mainText(current.main, told !== undefined));
+    const others = othersText(current.others);
+    if (told?.others === undefined || others !== othersText(told.others)) lines.push(others);
+  }
   const team = teamText(current.team);
   if (team !== teamText(told?.team)) {
     if (told?.team !== undefined && team !== "") lines.push("The bot team changed.");
@@ -378,7 +381,7 @@ export function buildTurnNote(input: {
  */
 export const SPOKEN_NOTE = [
   NOTE_OPEN,
-  "The person said this aloud on a call, and your reply's words will be read aloud to them. Answer in short, plain spoken sentences: no tables, code blocks, lists or links. What you do and the files you send still show in the chat as usual.",
+  "The person said this aloud on a call, and your reply's words will be read aloud to them. Answer in short, plain spoken sentences: no tables, code blocks, lists or links. Put the answer in the first sentence, and keep to three sentences unless more is asked for. What you do and the files you send still show in the chat as usual.",
   NOTE_CLOSE,
 ].join("\n");
 
@@ -431,6 +434,7 @@ export interface Situation {
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
    * has it, and the unlinks it tells, which are told once. `title`: what stands for the task's
    * title in a preview, when it has none yet. `instructions`: the bot's, when they changed.
+   * `forWork`: the turn is real work from a private chat.
    */
   note(
     task: Task,
@@ -438,6 +442,7 @@ export interface Situation {
     machine: string | undefined,
     title?: string,
     instructions?: string,
+    forWork?: boolean,
   ): { context: string; told: Told; unlinked?: readonly UntoldUnlink[] };
 }
 
@@ -483,8 +488,12 @@ export function createSituation(options: {
     const open = chat.open === true && chat.taskId === task.id;
     return { name, goal, others, ...(open && { open }) };
   };
-  const told = (task: Task, machine: string | undefined): Told => {
+  const told = (task: Task, machine: string | undefined, forWork = false): Told => {
     const bots = record.view((state) => state.bots());
+    if (forWork) {
+      const name = bots.find((bot) => bot.id === task.botId)?.name ?? task.botId;
+      return { name, title: task.title, main: task.isMain };
+    }
     const others = botsToAsk(bots, task.botId, machine);
     const team = toldTeam(task, bots, others);
     return {
@@ -524,16 +533,18 @@ export function createSituation(options: {
   return {
     start(task, messages, bot, machine) {
       const elsewhere = machine !== undefined;
-      const facts = told(task, machine);
+      const work = bot.forWork;
+      const facts = told(task, machine, work !== undefined);
       const text = buildSituation({
         ...facts,
         ...(!elsewhere && { folder: bot.folder }),
-        ...(computer === undefined || elsewhere ? {} : { computer }),
+        ...(computer === undefined || elsewhere || work ? {} : { computer }),
         timeZone: zone,
         startedBy: startedBy(task, messages),
         ...sayingFor(task, messages),
-        rules: bot.rules ?? "",
-        ...(bot.permissions === undefined ? {} : { permissions: bot.permissions }),
+        // What it may do from there is told in full by its own rules, how it asks included.
+        rules: work === undefined ? (bot.rules ?? "") : workRules(work),
+        ...(bot.permissions === undefined || work ? {} : { permissions: bot.permissions }),
         agent: bot.agent,
         // Held to its rules as its program holds a write of a new skill.
         writesSkills:
@@ -558,10 +569,10 @@ export function createSituation(options: {
       ];
       return { text: joinParts(parts), parts, told: facts };
     },
-    note(task, last, machine, title, instructions) {
+    note(task, last, machine, title, instructions, forWork) {
       // The task as it is now: its title may have changed while the session opened.
       const now = record.snapshot(task.id, 1).task ?? task;
-      const current = told(title === undefined ? now : { ...now, title }, machine);
+      const current = told(title === undefined ? now : { ...now, title }, machine, forWork);
       const unlinked = record.view((state) =>
         state
           .untoldUnlinks(task.id)

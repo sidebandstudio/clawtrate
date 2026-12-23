@@ -2,6 +2,7 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { ENGINE_ID, readMeta, writeMeta } from "./schema.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { LEARNED_PROJECTORS } from "./bots/learned.ts";
+import { MAC_LEVEL_PROJECTORS } from "./bots/mac-level.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
@@ -15,7 +16,9 @@ import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
+import { broughtIn, type Outside } from "./chat/tables.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
+import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { chainOf } from "./tasks/chain.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
@@ -237,13 +240,14 @@ function keptLine(
   row: Row,
 ): Pick<
   Message,
-  "line" | "limitLowered" | "unfinished" | "weekLine" | "chatGiven" | "chatStopped"
+  "line" | "limitLowered" | "weekLowered" | "unfinished" | "weekLine" | "chatGiven" | "chatStopped"
 > {
   if (row.line_json == null) return { line: lineOf(row) };
   const line = JSON.parse(String(row.line_json)) as
     | TaskLine
     | NonNullable<
         | Message["limitLowered"]
+        | Message["weekLowered"]
         | Message["unfinished"]
         | Message["weekLine"]
         | Message["chatStopped"]
@@ -261,6 +265,7 @@ function keptLine(
     line.kind === "week-routine-skipped"
   )
     return { line: null, weekLine: line };
+  if (line.kind === "week-limit-lowered") return { line: null, weekLowered: line };
   return line.kind === "run-limit-lowered" ? { line: null, limitLowered: line } : { line };
 }
 
@@ -365,17 +370,34 @@ const UNKNOWN_WORDS = `(messages.source IS NULL
 const UNKNOWN_REPLY = unknownSince("handoffs.person_id", "handoffs.given_at");
 // Whose words a message counts as holding: one from Slack or Discord, whose sender is known only
 // by that service's word, counts as `SEVERAL` whoever sent it.
-const WHOSE = `CASE WHEN messages.via IS NULL THEN messages.person_id ELSE '${SEVERAL}' END`;
+// `work`: when one that may start real work (`chat/work.ts`) counts as its sender's after all.
+const whose = (work = "0") =>
+  `CASE WHEN messages.via IS NULL OR (messages.work IS NOT NULL AND ${work})
+     THEN messages.person_id ELSE '${SEVERAL}' END`;
+const WHOSE = whose();
 // Kept from the first such message on, as its words may stay in other chats once its own is deleted.
 const HEARD_SERVICE = "heard_service";
 const SQL_HEARD_SERVICE = `SELECT 1 FROM meta WHERE key = '${HEARD_SERVICE}'`;
 const SQL_VIA = "SELECT via FROM messages WHERE task_id = ? AND via IS NOT NULL LIMIT 1";
+// Whose real work a message started, and whether it still may be: its link still has it on under the
+// number the message came under, and is still a private place of a person who may have one.
+const SQL_WORK_OF = `SELECT messages.via, messages.person_id, EXISTS (
+             SELECT 1 FROM chat_events AS e JOIN chat_links AS l ON l.id = e.link_id
+               JOIN tasks ON tasks.id = messages.task_id
+             WHERE e.message_id = messages.id AND l.work = messages.work AND l.work % 2 = 1
+               AND l.audience = 'private' AND ifnull(e.audience, 'private') = 'private'
+               AND l.person_id = messages.person_id
+               AND l.bot_id = tasks.bot_id
+               AND (l.person_id = (SELECT value FROM meta WHERE key = '${LOCAL_PERSON}')
+                 OR EXISTS (SELECT 1 FROM people WHERE people.id = l.person_id
+                   AND role = 'owner' AND removed_at IS NULL))) AS holds
+           FROM messages WHERE id = ? AND work IS NOT NULL`;
 const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
 // The turn's own message, every person's message in the turns given, and all its bot was given late:
 // with its message, by the mark they share (`SQL_LATE_REPLIES`); an answer that came back to a call
 // of these turns and was given to a retry's call (`handoff.take`); and one a call waited for. Oldest
 // first, each reply a call waited for at the end, under the id of the task that gave it.
-const SQL_WORDS_OF = `SELECT id, ${WHOSE} AS person_id, allowed, by_client,
+const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id, allowed, by_client,
              id <> ?2 AND turn_id IS NULL AS late, ${PRESSED} AS pressed, ordinal,
              ${UNKNOWN_WORDS} AS unknown,
              CASE WHEN ${isChatNote("messages")} THEN json_extract(line_json, '$.said') END AS said
@@ -399,12 +421,16 @@ const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM m
 const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
 const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
 const SQL_SEVERAL = "SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1";
-const SQL_PEOPLE_IN = `SELECT ${WHOSE} AS person_id FROM messages
+// For real work a message from a service counts as its sender's also where it only got an answer, as
+// one they sent from elsewhere does: someone else's words in it are told of by `outside`.
+const SQL_PEOPLE_IN = `SELECT CASE WHEN messages.via IS NULL OR ?2 = 1 THEN messages.person_id
+             ELSE '${SEVERAL}' END AS person_id FROM messages
            WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL) AND NOT ${PRESSED}
              AND (person_id IS NOT NULL OR ${UNKNOWN_WORDS})
            UNION SELECT person_id FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
-             AND (person_id IS NOT NULL OR ${UNKNOWN_REPLY})`;
+             AND (person_id IS NOT NULL OR ${UNKNOWN_REPLY})
+           UNION SELECT '${SEVERAL}' FROM tasks WHERE id = ?1 AND outside IS NOT NULL`;
 // Any words not known to be the person's: another's, nobody's, from a service, or carried for them
 // with such words behind (`unproven`; not kept for what is from before it was). One read of another
 // chat by any run of the task counts too, and a name someone else gave the task, which its bot is
@@ -549,9 +575,9 @@ export function stateView(
     },
     team: () => stmt(db, SQL_TEAM).get() !== undefined,
     severalPeople: () => stmt(db, SQL_SEVERAL).get() !== undefined,
-    peopleIn: (taskId) =>
+    peopleIn: (taskId, forWork = false) =>
       stmt(db, SQL_PEOPLE_IN)
-        .all(taskId)
+        .all(taskId, forWork ? 1 : 0)
         .map((row) => speakerFrom(row).person),
     allFrom: (taskId, person) => stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined,
     namedFrom(taskId, person) {
@@ -573,6 +599,16 @@ export function stateView(
       stmt(db, "SELECT 1 FROM turns WHERE id = ? AND read_service = 1").get(turnId) !== undefined,
     usedAccount: (turnId) =>
       stmt(db, "SELECT 1 FROM turns WHERE id = ? AND used_account = 1").get(turnId) !== undefined,
+    workOf(messageId) {
+      const row = stmt(db, SQL_WORK_OF).get(messageId);
+      if (row === undefined) return undefined;
+      const { via, person_id: person, holds } = row;
+      return { service: via as ChatService, person: String(person), holds: holds === 1 };
+    },
+    outside(taskId) {
+      const row = stmt(db, "SELECT outside FROM tasks WHERE id = ?").get(taskId);
+      return (row?.outside ?? undefined) as Outside | undefined;
+    },
     chatFrom(taskId) {
       const person = stmt(db, "SELECT person_id FROM tasks WHERE id = ?").get(taskId)?.person_id;
       return person == null ? null : String(person);
@@ -638,6 +674,7 @@ export function stateView(
     ...connectionView(db),
     ...subscriptionView(db),
     ...settingsView(db),
+    ...t3View(db),
   };
 }
 
@@ -722,6 +759,7 @@ export const PROJECTORS: Record<string, Projector> = {
     const line =
       event.payload.line ??
       event.payload.limitLowered ??
+      event.payload.weekLowered ??
       event.payload.unfinished ??
       event.payload.chatStopped ??
       weekLine ??
@@ -736,8 +774,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -768,7 +806,13 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.firstMessageId === "string" ? event.payload.firstMessageId : null,
       handed === undefined ? null : JSON.stringify(handed),
       typeof event.payload.via === "string" ? event.payload.via : null,
+      typeof event.payload.work === "number" ? event.payload.work : null,
     );
+    // Another task's words are someone else's there, its own bot's too: what it read isn't known here.
+    // The engine's own word that a run there ended is nobody's.
+    const elsewhere =
+      typeof event.payload.fromTask === "string" && event.payload.unfinished === undefined;
+    if (event.payload.others === true || elsewhere) broughtIn(db, String(event.taskId), "words");
     if (handed !== undefined) handOff(db, event, handed);
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
     copyFiles(db, event);
@@ -863,6 +907,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...LEARNED_PROJECTORS,
   ...PROPOSE_PROJECTORS,
   ...OWN_SETTING_PROJECTORS,
+  ...MAC_LEVEL_PROJECTORS,
   ...RUN_SETTING_PROJECTORS,
   ...BOT_COMMANDS_PROJECTORS,
   ...BOT_TEAM_PROJECTORS,
@@ -887,4 +932,5 @@ export const PROJECTORS: Record<string, Projector> = {
   ...SUBSCRIPTION_PROJECTORS,
   ...CONNECTION_PROJECTORS,
   ...SETTINGS_PROJECTORS,
+  ...T3_PROJECTORS,
 };

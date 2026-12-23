@@ -43,6 +43,7 @@ export function startListener(parts: ListenerParts): Listener {
   let refused = false;
   const posts = createPosts({
     login,
+    origin: parts.origin,
     fetch: parts.fetch,
     now,
     refused() {

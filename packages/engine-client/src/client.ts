@@ -77,7 +77,7 @@ import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
 import { keepRoutines } from "./commands/routines.ts";
 import { createRequests, NOT_CONNECTED, type Committed, type Went } from "./requests.ts";
-import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
+import { decodeServerFrame, OPEN, type EngineSocket, type MarkEnd } from "./socket.ts";
 
 /**
  * A message on its way, as it shows until the engine's own is in its task: its words, its files,
@@ -121,6 +121,16 @@ export interface PairedDevice {
   token: string;
 }
 
+/**
+ * Another device marked as the owner's own: its id and name as the engine told them, whether the
+ * owner's app is on that computer (`app`), and whether it was marked while this device was away,
+ * which the engine can tell more than once.
+ */
+export type DeviceMarked = { deviceId: string; name: string; app: boolean; missed: boolean };
+
+/** The most marks kept while nothing listens yet. */
+const MAX_MARKED_UNHEARD = 16;
+
 export type EngineClientOptions = {
   /** A socket with the browser's shape, open on `url`. */
   open(url: string): EngineSocket;
@@ -162,6 +172,11 @@ export type EngineClientOptions = {
    * the engine marks none.
    */
   readsProgress?: boolean;
+  /**
+   * The app shows what waits for its person from Slack and Discord in the chat it is about, and
+   * lets them answer it. An app says so for itself: without it nothing says that anything waits.
+   */
+  showsServiceWaits?: boolean;
   /**
    * For the local owner's client (#2576): an engine that sends nothing on an open connection is
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
@@ -330,6 +345,17 @@ export interface EngineClient extends HostClient {
    */
   onBotPurged(listener: (purged: BotPurged) => void): () => void;
   /**
+   * Called when this device's request to be marked as the owner's own ends (`device.owner.ask`),
+   * while it is connected; what it returns stops that.
+   */
+  onMarkEnded(listener: (end: MarkEnd) => void): () => void;
+  /**
+   * Called with each other device marked as the owner's own, told only to a device that is theirs
+   * itself. One told before anything listens is kept for the first that does; what it returns stops
+   * that.
+   */
+  onDeviceMarked(listener: (marked: DeviceMarked) => void): () => void;
+  /**
    * Tells the engine, on this connection and each later one, that this app carries out a change to
    * the person's computers (#3873), and hands `listener` each request it sends, with what answers
    * it: an answer goes only on the connection the request came on. What it returns stops it; a
@@ -376,6 +402,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsFiles = false,
     showsMailFiles = false,
     readsProgress = false,
+    showsServiceWaits = false,
     liveness = false,
     here,
     waits,
@@ -422,6 +449,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
   const purgedListeners = new Set<(purged: BotPurged) => void>();
+  const markEndListeners = new Set<(end: MarkEnd) => void>();
+  const markedListeners = new Set<(marked: DeviceMarked) => void>();
+  /** The marks told while nothing listened, the latest few. */
+  let markedUnheard: DeviceMarked[] = [];
   /** Who carries a change to the person's computers, while one does (`carryComputers`). */
   let carrier: {
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void;
@@ -517,6 +548,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     });
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
     update((state) => ({ ...state, connection: { ...state.connection, ...change } }));
+  const toldOfMark = () => connection({ marksTold: (store.get().connection.marksTold ?? 0) + 1 });
   const send = (frame: ClientFrame) => socket?.send(JSON.stringify(frame));
   // A picture read changes only its bot.
   const pictures = createBotPictures(
@@ -758,6 +790,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   { ...frame, tasks: frame.tasks.map(shownPreview) },
                   read,
                   pictures.urlOf,
+                  showsServiceWaits,
                 ),
                 frame,
                 read,
@@ -864,6 +897,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         };
         if (carrier === null) return answer({ refused: "not-allowed" });
         carrier.listener(request, answer);
+        return;
+      }
+      case "device.mark.ended":
+        toldOfMark();
+        for (const listener of [...markEndListeners]) listener(frame.end);
+        return;
+      case "device.marked": {
+        const { deviceId, name } = frame;
+        const app = frame.app === true;
+        toldOfMark();
+        // Sent before this connection's first shell: one from while this device was away.
+        const marked = { deviceId, name, app, missed: shellRead };
+        if (markedListeners.size === 0)
+          markedUnheard = [...markedUnheard, marked].slice(-MAX_MARKED_UNHEARD);
+        for (const listener of [...markedListeners]) listener(marked);
         return;
       }
       case "bot.purged": {
@@ -1499,6 +1547,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     onBotPurged(listener) {
       purgedListeners.add(listener);
       return () => purgedListeners.delete(listener);
+    },
+    onMarkEnded(listener) {
+      markEndListeners.add(listener);
+      return () => markEndListeners.delete(listener);
+    },
+    onDeviceMarked(listener) {
+      markedListeners.add(listener);
+      const unheard = markedUnheard;
+      markedUnheard = [];
+      for (const marked of unheard) listener(marked);
+      return () => markedListeners.delete(listener);
     },
     carryComputers(listener) {
       const own = { listener };

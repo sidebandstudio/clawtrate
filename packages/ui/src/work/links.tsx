@@ -91,17 +91,15 @@ export function revealStep(taskKey: string, callId: string): boolean {
       document.querySelector(`.transcript [data-first="${CSS.escape(fold)}"]`) !== null);
   if (!shown) return false;
   if (typeof fold === "string") writeView(taskKey, viewKeys.fold(fold), true);
-  // Without commands shown the step is in its run line's list (conversation.md, 7.11): open it.
+  // The step is in its run's block (#4730): open the line that holds it.
   const holder =
     stepElement(callId) ??
     (typeof fold === "string"
       ? document.querySelector(`.transcript [data-first="${CSS.escape(fold)}"]`)
       : null);
-  const runLine = holder?.closest<HTMLElement>(".run-line[data-run]");
-  if (runLine?.dataset.run) writeView(taskKey, viewKeys.run(runLine.dataset.run), true);
-  // In a run that called a Clawtrate tool, a running run's steps are folded under its live row.
-  const live = holder?.closest<HTMLElement>(".status-panel[data-live-run]");
-  if (live?.dataset.liveRun) writeView(taskKey, viewKeys.run(`live:${live.dataset.liveRun}`), true);
+  const line = holder?.closest<HTMLElement>(".run-line[data-run], .status-panel[data-live-run]");
+  const runId = line?.dataset.run ?? line?.dataset.liveRun;
+  if (runId) writeView(taskKey, viewKeys.run(runId), true);
   writeView(taskKey, viewKeys.call(callId), true);
   writeView(taskKey, viewKeys.view(callId), "readable");
   // Once the fold and the row are drawn open.

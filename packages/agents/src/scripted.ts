@@ -155,6 +155,8 @@ const CAPABILITIES: AgentCapabilities = {
   canResumeAfterRestart: false,
   permissionModes: [],
   hasSpeedOption: false,
+  asksEveryTime: true,
+  ownFolderOnly: true,
 };
 
 export class ScriptedAgent implements AgentAdapter {

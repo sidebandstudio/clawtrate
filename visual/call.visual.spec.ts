@@ -380,6 +380,72 @@ test.describe("a call", () => {
     expect(await listener(page)).toMatchObject({ microphoneOn: true, listens: 1 });
   });
 
+  test("#4658: Escape stops the reading, but with the transcript open closes that first", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    await toSpeaking(page);
+    const stop = page.getByRole("button", { name: "Stop reading" });
+    await expect(stop).toHaveAttribute("title", "Stop reading (Esc)");
+    await strip(page).getByRole("button", { name: "Transcript" }).click();
+    await expect(sheet(page)).toBeVisible();
+    await expect(stop).not.toHaveAttribute("title");
+    await page.keyboard.press("Escape");
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(state(page)).toContainText("Speaking");
+    expect(await voice(page)).toMatchObject({ speaking: true, stops: 0 });
+    await page.keyboard.press("Escape");
+    await expect(stop).toHaveCount(0);
+    await expect(state(page)).toContainText("Listening");
+    expect(await voice(page)).toMatchObject({ speaking: false, stops: 1 });
+    expect((await sent(page)).at(-1)).toMatchObject({ type: "heard" });
+  });
+
+  test("#4658: Escape in the empty message box while the bot still writes stops the reading, and only a second one its run", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    expect(await say(page)).toBe(true);
+    await run(page, SAY_MS + 50);
+    await expect(state(page)).toContainText("Otto is working");
+    // The run goes on after its reply has come.
+    await page.evaluate((key) => {
+      const { clawtrateFixture: fixture } = window as unknown as Host;
+      fixture.setState((state) => {
+        const held = state.transcripts[key]!;
+        const runs = held.runs.map((run) => ({ ...run, id: `${run.id}-on` }));
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...held, runs } } };
+      });
+    }, TASK);
+    await run(page, WORK_MS + 100);
+    await expect(state(page)).toContainText("Speaking");
+    await field(page).focus();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Stop reading" })).toHaveCount(0);
+    expect(await voice(page)).toMatchObject({ speaking: false, stops: 1 });
+    await expect(state(page)).toContainText("Otto is working");
+    expect(await sent(page, ["stopRun"])).toEqual([]);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    expect(await sent(page, ["stopRun"])).toHaveLength(1);
+  });
+
+  test("#4658: Escape in the message box with a draft stops only the reading, and the draft stays", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    await toSpeaking(page);
+    await field(page).fill("Next");
+    await page.keyboard.press("Escape");
+    await expect(state(page)).toContainText("Listening");
+    await expect(field(page)).toHaveValue("Next");
+    expect(await voice(page)).toMatchObject({ speaking: false, stops: 1 });
+    expect(await sent(page, ["stopRun", "endCall"])).toEqual([]);
+  });
+
   test("#3535: two replies waiting are read one after the other, then the call listens", async ({
     page,
   }) => {

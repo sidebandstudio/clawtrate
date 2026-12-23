@@ -16,6 +16,7 @@ import {
   WEEK_TOKENS_MAX,
   WEEK_TOKENS_MIN,
   AGENT_NAMES,
+  WEEK_SKIPPED,
   type BotAgent,
   type BotWeek,
   type Message,
@@ -125,7 +126,7 @@ export const weekLimitView = (db: DatabaseSync): WeekLimitView => ({
   weekUse: (botId, week) => weekUse(db, botId, week),
 });
 
-const tokensText = (tokens: number): string => tokens.toLocaleString("en-US");
+export const tokensText = (tokens: number): string => tokens.toLocaleString("en-US");
 
 /** The words of a reached limit, as a refusal and its chat line say them. */
 export const reachedText = (bot: Pick<BotRow, "name">, tokens: number): string =>
@@ -228,7 +229,7 @@ export function routinePastWeek(
   const bot = state.bot(checkIn.botId);
   const limit = bot && pausedBy(state, bot, at);
   if (bot === undefined || limit === undefined) return undefined;
-  const reason = "Its bot had used its tokens for the week.";
+  const reason = WEEK_SKIPPED;
   const main = state.mainTask(bot.id);
   const once = checkIn.schedule.kind === "once";
   const { skippedAt, skippedTokens } = bot.weekTold;

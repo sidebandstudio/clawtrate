@@ -1,17 +1,21 @@
 // Settings › Computer use: which bots may use the Mac their engine runs on, each with the switch its
-// own settings have (`setBotComputer`), whether macOS has given Clawtrate Screen Recording and
+// own settings have (`setBotComputer`) and whether it may control that Mac or only look
+// (`MacLevel.tsx`), whether macOS has given Clawtrate Screen Recording and
 // Accessibility, and how a session is watched, taken over and stopped. The permissions are read
 // without asking macOS for anything; a row opens its page in System Settings only at a press.
 // While macOS says a permission isn't given, the first card offers to set this Mac up: the two
 // permissions, then a bot's chat with words to try in its message field, unsent. Letting a bot go
-// ahead without asking is offered last, and never needed.
+// ahead without asking is offered last, and never needed. On this Mac's own engine all of it is here
+// before there is a bot.
 
 import {
   botMainConversationKey,
   type Bot,
+  type ClawtrateBridge,
   type ClawtrateState,
   type MacPermission,
   type MacPermissions,
+  type Task,
 } from "@clawtrate/core";
 import {
   useContext,
@@ -25,6 +29,7 @@ import {
 } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "../bots/MacLevel.tsx";
 import { useAnnouncer } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { allowedOn, availableMac, availableScreen, machineName } from "../format.ts";
@@ -39,8 +44,9 @@ import {
   ScreenShareIcon,
 } from "../icons.tsx";
 import { addLinkWords } from "../link-words.ts";
+import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
-import { screenStamp, shownStamp } from "../stamp.ts";
+import { botListStamp, screenStamp, shownStamp } from "../stamp.ts";
 import mark from "../assets/logo-mark.png";
 import {
   RowState,
@@ -60,13 +66,36 @@ export const COMPUTER_USE_GUIDE = `${DOCS_URL}#watch-a-bot-s-computer`;
 export const macBots = (bots: readonly Bot[]): Bot[] =>
   bots.filter((bot) => bot.canUseMac !== undefined);
 
-/** Whether Settings lists Computer use: the engine in use offers its Mac to its bots. */
-export const computerUseShown = (state: Pick<ClawtrateState, "connection" | "bots">): boolean =>
-  state.connection.engine === true && macBots(state.bots).length > 0;
+type Host = Pick<ClawtrateBridge, "macPermissions">;
+
+/**
+ * The Mac app on its own engine, to the owner, where that engine's welcome offers its Mac: known
+ * without a bot. Never in a browser, nor where another computer's engine is in use.
+ */
+const onOwnMac = ({ connection }: Pick<ClawtrateState, "connection">, host: Host): boolean =>
+  host.macPermissions !== undefined &&
+  connection.macComputer === true &&
+  connection.scopes.includes("owner") &&
+  !connection.otherComputer?.current;
+
+/**
+ * Whether Settings lists Computer use: on this Mac's own engine always, and elsewhere where the
+ * engine in use offers its Mac to its bots.
+ */
+export const computerUseShown = (
+  state: Pick<ClawtrateState, "connection" | "bots">,
+  host: Host,
+): boolean =>
+  state.connection.engine === true && (onOwnMac(state, host) || macBots(state.bots).length > 0);
 
 /** The engine in use has answered, and lets none of its bots use its Mac: the page has nothing to show. */
-export const computerUseGone = (state: Pick<ClawtrateState, "connection" | "bots">): boolean =>
-  state.connection.status === "connected" && state.bots.length > 0 && !computerUseShown(state);
+export const computerUseGone = (
+  state: Pick<ClawtrateState, "connection" | "bots" | "discovery">,
+  host: Host,
+): boolean =>
+  state.connection.status === "connected" &&
+  (state.bots.length > 0 || botListStamp(state.connection, state.discovery) !== null) &&
+  !computerUseShown(state, host);
 
 /** The Mac as the page names it: this Mac, or the computer whose engine is in use. */
 const macOf = (connection: ClawtrateState["connection"]): string =>
@@ -80,6 +109,9 @@ export const computerUseWords = {
     `A bot asks before it uses ${mac}, unless ${mayChange ? "you turn it on here" : "it’s on below"}. You stay in control of each session.`,
   guide: "How it works",
   bots: (mac: string) => `Bots on ${mac}`,
+  noBots: "No bots yet.",
+  // Every bot works on another computer.
+  noneHere: "None of your bots is on this Mac.",
   // What each bot's switch means, under its name.
   asks: "Ask every time",
   allowed: ALLOWED_LABEL,
@@ -96,6 +128,13 @@ export const computerUseWords = {
   accessibilityLine: "Move the pointer, click and type.",
   approve: "Only you can approve a macOS permission. Choose one to open it in System Settings.",
   session: "During a session",
+  // The session that is running, above the rest: whose it is, in which chat, and what to do.
+  using: (bot: string, looks: boolean) => `${bot} is ${looks ? "viewing" : "using"} this Mac`,
+  waits: "Waiting while you use the Mac",
+  watchIt: "Watch",
+  stopIt: "Stop",
+  stopped: "Computer use stopped.",
+  stopFailed: "Couldn’t stop computer use.",
   watch: "Watch, take over or stop",
   watchLine: (mac: string) =>
     `Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar${mac === "this Mac" ? "" : ` on ${mac}`}, ends its session.`,
@@ -119,8 +158,11 @@ export const computerUseWords = {
     "Turn on Clawtrate in the list that opens. If macOS offers to quit and reopen Clawtrate, choose Later.",
   unknown: (permission: string) => `Clawtrate can’t tell right now whether ${permission} is on.`,
   tryIt: "Try it",
-  tryLine: (bot: string, asks: boolean) =>
-    `Opens a chat with ${bot}. ${asks ? `${bot} asks before it uses this Mac. ` : ""}Nothing is sent until you press Send.`,
+  // `already` is what the bot may do in that chat without asking, by the chat's own yes.
+  tryLine: (bot: string, asks: boolean, already?: "use" | "see") =>
+    `Opens a chat with ${bot}. ${already ? `${bot} may already ${already} this Mac in that chat. ` : asks ? `${bot} asks before it uses this Mac. ` : ""}Nothing is sent until you press Send.`,
+  makeBotFirst: "Make a bot first, then try it here.",
+  makeBotHere: "Make a bot on this Mac first, then try it here.",
   tryWords: "Take a screenshot and tell me what you see.",
   optional: "Optional",
   goAhead: "Let a bot go ahead without asking",
@@ -221,12 +263,13 @@ function MacPermissionRows({ read }: { read: MacPermissions }) {
   );
 }
 
-/** One bot's row: its name and the very switch its own settings have, with the same write. */
+/** One bot's row: its name, and the very choice and switch its own settings have, with the same writes. */
 function BotRow({
   bot,
   mac,
   announce,
   at = "computer-use",
+  choice = true,
   onOn,
 }: {
   bot: Bot;
@@ -235,6 +278,8 @@ function BotRow({
   announce: (text: string) => void;
   /** Where the row is drawn, for its test id: the page, or the setup card over it. */
   at?: string;
+  /** Whether it offers View only; the setup card doesn't. */
+  choice?: boolean;
   /** Told once this bot's access has been turned on here. */
   onOn?: (botId: string) => void;
 }) {
@@ -244,10 +289,12 @@ function BotRow({
   const [error, setError] = useState<string | null>(null);
   const on = bot.canUseMac === true;
   const how = on ? W.allowed : W.asks;
+  const level = useMacLevel(bot, mac ?? "", announce);
   const save = (next: boolean) => {
     // Never `disabled` while it saves: that would drop the keyboard from the row.
     if (busy) return;
     setError(null);
+    level.clear();
     setBusy(true);
     screenStamp(bridge, shownStamp(connection))
       .then((stamp) => bridge.invoke({ type: "setBotComputer", botId: bot.id, on: next, stamp }))
@@ -271,6 +318,7 @@ function BotRow({
         line={how}
         testId={`${at}-${bot.id}`}
       >
+        {bot.macLevel === "view" && <span>{MAC_LEVEL_WORDS.view}</span>}
         <span>{on ? W.on : W.off}</span>
       </SettingsRow>
     );
@@ -278,7 +326,20 @@ function BotRow({
     <SettingsSwitchRow
       icon={<Avatar bot={bot} />}
       title={bot.name}
-      line={error ?? how}
+      line={error ?? level.line ?? how}
+      beside={
+        choice &&
+        hasMacLevel(bot) && (
+          <MacLevelChoice
+            bot={bot}
+            mac={mac}
+            onChoose={(next) => {
+              setError(null);
+              level.choose(next);
+            }}
+          />
+        )
+      }
       on={on}
       onToggle={() => save(!on)}
       busy={busy}
@@ -375,6 +436,7 @@ function Step({
  */
 function SetUpMac({
   bots,
+  first,
   mac,
   read,
   openBot,
@@ -382,6 +444,8 @@ function SetUpMac({
   fallbackFocus,
 }: {
   bots: readonly Bot[];
+  /** Said in place of Try it's line once this Mac's engine has said that no bot works on it. */
+  first: string | undefined;
   mac: string | undefined;
   read: MacPermissions;
   openBot: ((botId: string) => void) | null;
@@ -395,13 +459,23 @@ function SetUpMac({
   const id = useId();
   const [turnedOn, setTurnedOn] = useState<string | null>(null);
   const chosen = botToTry(bots, turnedOn, useContext(CoveredBot));
+  const asks = chosen?.canUseMac !== true;
+  // The chat Try it opens can have a yes of its own, where the engine says so.
+  const tasks = chosen && state.tasksByBot[chosen.id];
+  const chat = chosen && botMainConversationKey(chosen.id, tasks);
+  const goesAhead = asks && tasks?.some((task) => task.key === chat && task.mayUseMac === true);
+  const already = goesAhead ? (chosen?.macLevel === "view" ? "see" : "use") : undefined;
   const given = read.recording === true && read.accessibility === true;
   const unknown = PERMISSIONS.filter(([key]) => read[key] === undefined);
   // The control in use can go: a permission's button once it is given, a removed bot's switch. The
-  // keyboard then stays at its step.
+  // keyboard then stays at its step, or at the last one left when the step went with the last bot.
+  const steps = useRef<HTMLOListElement>(null);
   const step = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (step.current && document.activeElement === document.body) step.current.focus();
+    if (!step.current || document.activeElement !== document.body) return;
+    if (!step.current.isConnected)
+      step.current = steps.current?.querySelector<HTMLElement>("li:last-child h3") ?? null;
+    step.current?.focus();
   });
   return (
     <Dialog
@@ -429,6 +503,7 @@ function SetUpMac({
         <div className="b-body">
           <ol
             className="cu-steps"
+            ref={steps}
             onFocus={(event) => {
               step.current = event.target.closest("li")?.querySelector("h3") ?? null;
             }}
@@ -476,7 +551,7 @@ function SetUpMac({
             <Step
               n={2}
               title={W.tryIt}
-              line={chosen && W.tryLine(chosen.name, chosen.canUseMac !== true)}
+              line={chosen ? W.tryLine(chosen.name, asks, already) : first}
               testId="computer-use-setup-try"
             >
               <button
@@ -490,25 +565,28 @@ function SetUpMac({
                 {W.tryIt}
               </button>
             </Step>
-            <Step
-              n="optional"
-              title={W.goAhead}
-              line={W.goAheadLine}
-              testId="computer-use-setup-bots"
-            >
-              <SettingsCard>
-                {bots.map((bot) => (
-                  <BotRow
-                    key={bot.id}
-                    bot={bot}
-                    mac={mac}
-                    announce={announce}
-                    at="computer-use-setup"
-                    onOn={setTurnedOn}
-                  />
-                ))}
-              </SettingsCard>
-            </Step>
+            {bots.length > 0 && (
+              <Step
+                n="optional"
+                title={W.goAhead}
+                line={W.goAheadLine}
+                testId="computer-use-setup-bots"
+              >
+                <SettingsCard>
+                  {bots.map((bot) => (
+                    <BotRow
+                      key={bot.id}
+                      bot={bot}
+                      mac={mac}
+                      announce={announce}
+                      at="computer-use-setup"
+                      choice={false}
+                      onOn={setTurnedOn}
+                    />
+                  ))}
+                </SettingsCard>
+              </Step>
+            )}
           </ol>
         </div>
         {announcer}
@@ -517,22 +595,139 @@ function SetUpMac({
   );
 }
 
+/** The chat whose bot has this Mac now, as the engine says it to who may watch; none otherwise. */
+export function macSession(
+  state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot">,
+): { bot: Bot; task: Task } | null {
+  const { connection, bots, tasksByBot } = state;
+  // What is running is known only while the engine answers. An added Mac's is never shown here.
+  if (connection.status !== "connected" || connection.otherComputer?.current) return null;
+  for (const bot of bots) {
+    const task = tasksByBot[bot.id]?.find((each) => each.usesMac);
+    if (task) return { bot, task };
+  }
+  return null;
+}
+
+/** The session that is running: whose, in which chat, and Watch and Stop. */
+function RunningRow({
+  bot,
+  task,
+  announce,
+  onWatch,
+  heading,
+}: {
+  bot: Bot;
+  task: Task;
+  announce: (text: string) => void;
+  /** Null where this window has no chat to show. */
+  onWatch: ((botId: string, key: string) => void) | null;
+  /** The group's heading, which takes the keyboard when the row goes with it. */
+  heading: RefObject<HTMLHeadingElement | null>;
+}) {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const id = useId();
+  const row = useRef<HTMLSpanElement>(null);
+  // Before the row leaves the page: a focus gone with it would start again at the top.
+  useLayoutEffect(
+    () => () => {
+      if (row.current?.contains(document.activeElement)) heading.current?.focus();
+    },
+    [heading],
+  );
+  const stop = () => {
+    // Never `disabled` while it stops: that would drop the keyboard from the row.
+    if (busy) return;
+    setFailed(false);
+    setBusy(true);
+    screenStamp(bridge, shownStamp(connection))
+      .then((stamp) => bridge.invoke({ type: "stopMac", key: task.key, stamp }))
+      .then(
+        // Nothing is said when its session was over by then: the row goes by itself.
+        (stopped) => stopped && announce(W.stopped),
+        () => {
+          setFailed(true);
+          announce(W.stopFailed);
+        },
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <SettingsRow
+      icon={<Avatar bot={bot} />}
+      title={<span id={id}>{W.using(bot.name, bot.macLevel === "view")}</span>}
+      line={failed ? W.stopFailed : task.personAtMac ? W.waits : railTaskTitle(task)}
+      testId="computer-use-running"
+    >
+      <span className="cu-running" ref={row}>
+        {onWatch && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-describedby={id}
+            onClick={() => onWatch(bot.id, task.key)}
+          >
+            {W.watchIt}
+          </button>
+        )}
+        {connection.scopes.includes("owner") && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-describedby={id}
+            aria-busy={busy || undefined}
+            onClick={stop}
+          >
+            {W.stopIt}
+          </button>
+        )}
+      </span>
+    </SettingsRow>
+  );
+}
+
 export function ComputerUsePage({
   announce,
   openBot = null,
+  onWatch = null,
 }: {
   announce: (text: string) => void;
+  /** Closes Settings and opens a bot's chat with its Computer tab; null where there is none. */
+  onWatch?: ((botId: string, key: string) => void) | null;
   /** Closes Settings and opens a bot's main chat; null where there is no chat to show. */
   openBot?: ((botId: string) => void) | null;
 }) {
-  const { connection, bots } = useClawtrateState();
+  const state = useClawtrateState();
+  const { connection, bots } = state;
+  const running = macSession(state);
+  const session = useRef<HTMLHeadingElement>(null);
   const mac = availableMac(connection);
   const shown = macOf(connection);
   const listed = macBots(bots);
+  const own = onOwnMac(state, useBridge());
+  // Said only once this Mac's engine has given its bots: there are none, or all work elsewhere.
+  const none =
+    own && listed.length === 0 && botListStamp(connection, state.discovery) !== null
+      ? bots.length === 0
+        ? { line: W.noBots, first: W.makeBotFirst }
+        : { line: W.noneHere, first: W.makeBotHere }
+      : null;
   const on = allowedOn(connection);
   const added = connection.otherComputer?.current === true;
+  const foot = [
+    mac === undefined && on !== undefined ? W.ownerOnly(on) : null,
+    listed.some((bot) => bot.macLevel === "view") ? MAC_LEVEL_WORDS.note(shown) : null,
+  ].filter((line) => line !== null);
   // The same rule as the Computer view beside a chat: an added Mac's engine offers none yet.
-  const watched = listed.some((bot) => availableScreen(connection, bot) !== undefined);
+  const watched =
+    listed.length === 0
+      ? own && !connection.macAccessOnly
+      : listed.some((bot) => availableScreen(connection, bot) !== undefined);
   // macOS's answers are this Mac's: only its owner, on its own engine, sees them.
   const reads = connection.scopes.includes("owner") && !added;
   const read = useMacPermissions(reads);
@@ -585,15 +780,17 @@ export function ComputerUsePage({
           </section>
         </div>
         {listed.length > 0 && (
-          <SettingsGroup
-            heading={W.bots(shown)}
-            foot={mac === undefined && on !== undefined ? W.ownerOnly(on) : null}
-          >
+          <SettingsGroup heading={W.bots(shown)} foot={foot.join(" ")}>
             <SettingsCard>
               {listed.map((bot) => (
                 <BotRow key={bot.id} bot={bot} mac={mac} announce={announce} />
               ))}
             </SettingsCard>
+          </SettingsGroup>
+        )}
+        {none && (
+          <SettingsGroup heading={W.bots(shown)}>
+            <p className="sp-group-foot">{none.line}</p>
           </SettingsGroup>
         )}
         {answered ? (
@@ -606,8 +803,17 @@ export function ComputerUsePage({
             </p>
           </div>
         )}
-        <SettingsGroup heading={W.session}>
+        <SettingsGroup heading={W.session} headingRef={session}>
           <SettingsCard>
+            {running && (
+              <RunningRow
+                key={running.task.key}
+                {...running}
+                announce={announce}
+                onWatch={onWatch}
+                heading={session}
+              />
+            )}
             <SettingsRow
               icon={<ScreenIcon />}
               title={watched ? W.watch : W.stop}
@@ -620,6 +826,7 @@ export function ComputerUsePage({
       {settingUp !== null && (
         <SetUpMac
           bots={listed}
+          first={none?.first}
           mac={mac}
           read={read ?? {}}
           openBot={openBot}

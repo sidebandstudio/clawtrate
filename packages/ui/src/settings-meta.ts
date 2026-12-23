@@ -31,7 +31,7 @@ export type SettingsSection =
   | "teams"
   /** On the engine: what each bot does without asking. */
   | "allowed"
-  /** On an engine that lets its bots use its Mac: which bots may. */
+  /** On this Mac's own engine, or one that lets its bots use its Mac: which bots may. */
   | "computer-use"
   | "general"
   | "appearance"

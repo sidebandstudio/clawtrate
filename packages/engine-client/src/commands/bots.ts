@@ -40,7 +40,7 @@ import {
 } from "@clawtrate/engine/wire";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
@@ -258,6 +258,13 @@ export const BOT_COMMANDS = {
   async setBotComputer(command, { client }) {
     heldTo(client, command.stamp);
     await client.call("computer.set", { botId: command.botId, on: command.on });
+  },
+  async setBotMacLevel(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, level } = command;
+    // An engine from before the choice names no level, and doesn't know the call.
+    if (client.bot(botId)?.macLevel === undefined) throw new NotAvailable();
+    await client.call("computer.level", { botId, level });
   },
   async setBotUsesProfile(command, { client }) {
     heldTo(client, command.stamp);

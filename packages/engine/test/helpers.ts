@@ -9,8 +9,27 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** Before theirs (`MAIL_HISTORY_MIGRATION`), no entry of an access log knew its email's card. */
+export const BEFORE_MAIL_HISTORY = `DROP INDEX connection_log_by_press;
+  ALTER TABLE connection_log DROP COLUMN request_id;
+  ALTER TABLE connection_log DROP COLUMN pressed_by;
+  ALTER TABLE connection_log DROP COLUMN unconfirmed;`;
+/** Before theirs (`WORK_MIGRATION`), no message from Slack or Discord started real work. */
+export const BEFORE_CHAT_WORK = `${BEFORE_MAIL_HISTORY} DROP INDEX chat_events_by_message; DROP INDEX turns_under_way;
+  ALTER TABLE chat_links DROP COLUMN work; ALTER TABLE messages DROP COLUMN work;
+  ALTER TABLE tasks DROP COLUMN outside;`;
+/** Before its migration (`MAC_LEVEL_MIGRATION`), every bot that could use its Mac could control it. */
+export const BEFORE_MAC_LEVEL = `${BEFORE_CHAT_WORK}
+  ALTER TABLE bots DROP COLUMN mac_view_only; ALTER TABLE bots DROP COLUMN mac_level_change;`;
+/** No call to T3 Code was kept, nor its switch, before its migration (`T3_CODE_MIGRATION`). */
+export const BEFORE_T3_CODE = `${BEFORE_MAC_LEVEL}
+  DROP TABLE t3_calls; ALTER TABLE settings DROP COLUMN t3_code;`;
+/** No account's access log had a device's lines before their migration (`DEVICE_MARK_MIGRATION`). The table keeps what it allows. */
+export const BEFORE_DEVICE_MARKS = `${BEFORE_T3_CODE} DELETE FROM connection_log WHERE device_id IS NOT NULL;`;
+/** Before their migration (`CHAT_SIGNS_MIGRATION`), no record kept what a thread still shows. */
+export const BEFORE_CHAT_SIGNS = `${BEFORE_DEVICE_MARKS} DROP TABLE chat_signs;`;
 /** No file was kept for a taken-back message before its migration (`KEPT_FILES_MIGRATION`). */
-export const BEFORE_KEPT_FILES = "ALTER TABLE files DROP COLUMN kept_at;";
+export const BEFORE_KEPT_FILES = `${BEFORE_CHAT_SIGNS} ALTER TABLE files DROP COLUMN kept_at;`;
 /**
  * No try on an account that isn't connected was kept before `UNKNOWN_ACCOUNT_MIGRATION`, nor which
  * carried words aren't known to be one person's, who named a task or which refusals came at once.
@@ -192,7 +211,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_KEPT_FILES;
+export const BEFORE_LAST_MIGRATION = BEFORE_MAIL_HISTORY;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

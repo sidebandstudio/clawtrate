@@ -24,11 +24,11 @@ export function standInMac(
     silent?: true;
   } = { focus: "Clawtrate", check: "ready" };
   // What macOS counts, as measured with the real driver: its own input counts as a person's does.
-  const counts = { key: 0, left: 0, right: 0, other: 0, scroll: 0 };
+  const counts = { key: 0, left: 0, right: 0, other: 0, scroll: 0, move: 0 };
   let usedAt = 0;
   /** One key, press or scroll of the person's, or with nothing named a pointer move. */
-  function use(kind?: keyof typeof counts, times = 1) {
-    if (kind) counts[kind] += times;
+  function use(kind: keyof typeof counts = "move", times = 1) {
+    counts[kind] += times;
     usedAt = macTime();
   }
   const read = async (): Promise<InputUse | undefined> =>
@@ -81,6 +81,8 @@ export function standInMac(
         default: {
           const app = Number(args.x ?? args.from_x) < 80 ? "Clawtrate" : "TextEdit";
           landed.push([app, name]);
+          // Each of these moves the pointer there first.
+          use("move", 2);
           if (name === "click") use(args.button === "right" ? "right" : "left", Number(args.count));
           else if (name === "scroll") use("scroll", Number(args.amount));
           else use(name === "drag" ? "left" : undefined);
