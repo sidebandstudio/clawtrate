@@ -38,6 +38,9 @@
 //                line; answered with what the app reads of a refusal
 //   decline      Deny on the task's waiting approval card, pressed on a paired copy of this
 //                release, as a phone or another computer; answered with the card's id
+//   attach <name>  a message the app sends with a file of that name; answered with its id
+//   takeback <id>  the app's Edit of a waiting message; answered with its words and file names
+//   resend       the app's send of what it took back, its files with it; answered with its id
 //   search <words>  the app's search of every bot's messages for the words: each hit's message, the
 //                bot it is under and who the app takes to have sent it (its role)
 import { createInterface } from "node:readline";
@@ -105,6 +108,16 @@ const client = createEngineClient({
   },
 });
 const session = createEngineSession(client);
+// The window that attaches files, given the store a host gives it; only the lines on files use it.
+let filing = null;
+const files = async () => {
+  if (filing) return filing;
+  const { AttachmentStore } = await import("@clawtrate/core");
+  const store = new AttachmentStore({ newId: () => crypto.randomUUID() });
+  const window = createEngineSession(client, { attachments: store });
+  await window.apply({ type: "openSession", key: taskId });
+  return (filing = { store, window, taken: null });
+};
 const out = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const look = () => {
   const transcript = client.state.transcripts[taskId];
@@ -278,6 +291,26 @@ for await (const line of createInterface({ input: process.stdin })) {
         attachmentIds: [],
       });
       out({ sent: sentMessage });
+    } else if (what === "attach") {
+      const { store, window } = await files();
+      const data = Buffer.from(arg).toString("base64");
+      const file = store.add({ fileName: arg, mimeType: "text/plain" }, arg.length, () => data);
+      const command = { type: "sendMessage", key: taskId, text: "Read it", mode: "queue" };
+      out({ sent: await window.apply({ ...command, attachmentIds: [file.id] }), thrown });
+    } else if (what === "takeback") {
+      const held = await files();
+      held.taken = await held.window.apply({
+        type: "takeBackMessage",
+        key: taskId,
+        messageId: arg,
+      });
+      const { text, attachments } = held.taken;
+      out({ text, files: attachments.map((file) => file.fileName), thrown });
+    } else if (what === "resend") {
+      const { window, taken } = await files();
+      const command = { type: "sendMessage", key: taskId, text: taken.text, mode: "queue" };
+      const attachmentIds = taken.attachments.map((file) => file.id);
+      out({ sent: await window.apply({ ...command, attachmentIds }), thrown });
     } else if (what === "words") {
       const items = client.state.transcripts[taskId]?.items ?? [];
       const words = items.map((item) => ({

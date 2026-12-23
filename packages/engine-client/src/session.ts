@@ -82,10 +82,11 @@ export interface Viewer {
   /** The engine's id of each file put for a message and not sent yet, by the host's attachment id. */
   put: Map<string, string>;
   /**
-   * The files a take-back gave back to the composer: put and not sent again on the engine, and
-   * named by their engine ids, so a message sends them without putting them again.
+   * The files the engine keeps with this viewer's drafts, a taken-back or refused message's, by
+   * their engine ids, so a message sends them without putting them again: what each is, and the
+   * message it was taken back from, if this viewer took it.
    */
-  taken: Map<string, OutgoingAttachmentInfo>;
+  taken: Map<string, { info: OutgoingAttachmentInfo; from?: string }>;
   /** Pictures on their way to this viewer, a chunk at a time. */
   transfers: FileTransfers;
   /** The engine's mark for each folder page this viewer may ask for next, on one connection. */

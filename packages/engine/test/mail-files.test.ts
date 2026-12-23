@@ -507,7 +507,7 @@ it("#4176: a file put before this was kept is still an upload nobody sent", () =
   db.close();
   const record = testRecord(path);
   expect(record.view((state) => state.unsentFileBytes())).toBe(9);
-  expect(record.view((state) => state.unsentFiles(3))).toMatchObject([
+  expect(record.view((state) => state.unsentFiles(3, 3))).toMatchObject([
     { name: PLAN.name, messageId: null, requestId: null },
   ]);
 });
