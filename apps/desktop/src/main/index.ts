@@ -1822,10 +1822,8 @@ async function startInterface(): Promise<void> {
   }
   // Local routines keep running even when the window is reading a remote chat.
   if (thisMac || backgroundEngine?.engine) {
-    // Once it is kept, the app quits: it can't change here.
-    const asked = backgroundEngine !== null && quitAsked().added();
     const refresh = () =>
-      menuItem.show(menuBarOf(process.platform, thisMac?.state ?? null, inBackground(), asked), {
+      menuItem.show(menuBarOf(process.platform, thisMac?.state ?? null, inBackground()), {
         open: openWindow,
         quit: () => app.quit(),
         choose: notifications.choose,
@@ -1934,9 +1932,6 @@ function openWindow(): void {
   else bringForward();
 }
 
-/** Whether the first quit with background bots has asked, kept for this Mac in the data folder. */
-const quitAsked = () => addedOnceFile(join(app.getPath("userData"), "quit-asked"));
-
 const askQuit = quitAsker({
   now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
   // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
@@ -1951,7 +1946,6 @@ const askQuit = quitAsker({
       ...(background ? [background.client] : []),
     ]);
   },
-  asked: { added: () => quitAsked().added(), mark: () => quitAsked().mark() },
   quit: () => app.quit(),
   stayed(choice) {
     if (quitting) return;
