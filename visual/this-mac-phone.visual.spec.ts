@@ -52,12 +52,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test.describe(`A phone on the same Wi-Fi, ${theme}, at ${size.name}`, () => {
       test.use(contextFor(size, theme));
 
-      test("#3737: Your iPhone opens the code sheet in one step, over this Mac's page in Computers", async ({
+      test("#4654: Your iPhone, first on Computers, opens the code sheet in one step, over this Mac's page", async ({
         page,
       }) => {
         await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&wifi=on`, theme);
         await page.keyboard.press("ControlOrMeta+,");
         const settings = settingsPage(page);
+        await settings.getByRole("button", { name: "Computers", exact: true }).click();
         await settings.getByRole("button", { name: "Your iPhone", exact: true }).click();
         const shown = page.getByTestId("this-mac-phone-sheet");
         await expect(shown.getByRole("heading", { name: "Connect a phone" })).toBeVisible();

@@ -1356,7 +1356,10 @@ describe("ci.yml", () => {
 
   it("ends in one check that needs every other job", () => {
     const check = workflow.jobs.check!;
-    expect(check.name).toBe("check");
+    // GitHub counts a skipped required check as passed, so only a full run may use its name.
+    expect(check.name).toBe(
+      "${{ needs.changes.outputs.quick == 'true' && 'quick checks' || 'check' }}",
+    );
     expect(check.if).toBe("always()");
     expect([...(check.needs as string[])].sort()).toEqual(
       Object.keys(workflow.jobs)
@@ -1364,6 +1367,42 @@ describe("ci.yml", () => {
         .sort(),
     );
     expect(check.steps.at(-1)!.run).toBe("node .github/scripts/ci-plan.ts verdict");
+  });
+
+  it("#2761: a draft plans only the quick jobs until it is ready or labeled full checks", () => {
+    const quick = { ...ALL };
+    for (const job of Object.keys(ALL) as (keyof Plan)[])
+      quick[job] = ["code", "lint", "typecheck", "test"].includes(job);
+    expect(plan({ event: "pull_request", files: null, quick: true }).plan).toEqual(quick);
+    expect(pr(["package.json"], { quick: true })).toEqual(quick);
+    expect(pr(["package.json"], { quick: false })).toEqual(ALL);
+    // It never adds a job the changed files do not need.
+    expect(pr(["docs/README.md"], { quick: true })).toEqual(DOCS_ONLY);
+
+    // GitHub reads `check` from the newest run of ci.yml, so a label must start another workflow.
+    expect(workflow.on.pull_request).toEqual({
+      types: ["opened", "synchronize", "reopened", "ready_for_review"],
+    });
+    const labeled = yaml.load(
+      readFileSync(join(ROOT, ".github/workflows/full-checks.yml"), "utf8"),
+    ) as { on: unknown; jobs: unknown };
+    expect(labeled.on).toEqual({ pull_request: { types: ["labeled"] } });
+    expect(labeled.jobs).toEqual({
+      full: {
+        if: "github.event.label.name == 'full checks' && github.event.pull_request.draft",
+        uses: "./.github/workflows/ci.yml",
+      },
+    });
+    expect(workflow.jobs.changes).toMatchObject({
+      outputs: { quick: "${{ steps.plan.outputs.quick }}" },
+    });
+    expect(workflow.jobs.changes!.steps.at(-1)).toMatchObject({
+      env: {
+        QUICK:
+          "${{ github.event.pull_request.draft == true && " +
+          "!contains(github.event.pull_request.labels.*.name, 'full checks') }}",
+      },
+    });
   });
 
   it("#2761: browser jobs install the desktop and fixture tools without the iPhone toolchain", () => {
@@ -1452,6 +1491,7 @@ describe("ci.yml", () => {
       "pull_request",
       "push",
       "schedule",
+      "workflow_call",
       "workflow_dispatch",
     ]);
     expect(workflow.on.push).toEqual({ branches: ["main"] });

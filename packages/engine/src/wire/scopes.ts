@@ -117,6 +117,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.runs": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
+  // What runs used by hour or day, by bot, subscription and model: as their programs reported it.
+  "usage.buckets": "read",
   // A bot's runs today, against its limit.
   "bot.runs": "read",
   // Why a bot may not answer, from the record and the last look at each program: Get help.

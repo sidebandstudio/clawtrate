@@ -348,6 +348,58 @@ export type WorkCounts = {
   }[];
 };
 
+/** A span of the usage history: the last 24 hours by hour, or the last 7, 30 or 90 days by day. */
+export type UsageRange = "24h" | "7d" | "30d" | "90d";
+
+export const USAGE_RANGES: readonly UsageRange[] = ["24h", "7d", "30d", "90d"];
+
+/**
+ * What an engine's runs used in each hour or day of a span, in a time zone (`usage.buckets`): one
+ * row for each bucket, bot, subscription and model with a run, as their programs reported it.
+ */
+export type UsageHistory = {
+  range: UsageRange;
+  /** Where each bucket starts, oldest first, then where the last ends. */
+  starts: number[];
+  /** When the engine began to keep what runs use: before it, use is not known. */
+  countedFrom: number | null;
+  rows: UsageHistoryRow[];
+  /** The engine had more rows than one answer holds: buckets that start before this are unknown. */
+  cut?: number;
+};
+
+export type UsageHistoryRow = {
+  /** Its bucket, by its place in `starts`. */
+  bucket: number;
+  /** Null for bots deleted for good. */
+  botId: string | null;
+  /** The bot's agent program. */
+  agent: string;
+  /** The subscription, by its account's id; null for runs kept before the engine kept which. */
+  account: string | null;
+  /** A subscription removed since: its last name. */
+  accountName?: string;
+  /**
+   * The model the runs asked for, else the one their program said it ran on; null when neither is
+   * known, which has no price.
+   */
+  model: string | null;
+  runs: number;
+  /** Of `runs`, those that reported what they used: `tokens` sums these alone. */
+  counted: number;
+  /** Of `counted`, those known to have used more than they reported. */
+  partly: number;
+  /** Of `runs`, those that reported nothing by themselves; not one a restart cut. */
+  unreported: number;
+  /** New input, cached input read again, and output: each counted once. */
+  tokens: { read: number; reread: number; written: number };
+  /**
+   * Of the counted runs, those whose program gave its own cost in US dollars: the sum of their
+   * costs and their tokens, which a price by model then leaves out. Not there when none did.
+   */
+  costed?: { usd: number; tokens: { read: number; reread: number; written: number } };
+};
+
 export type ProviderLimits = {
   status: "unknown" | "ok" | "error";
   /** The gateway's time for these figures. */

@@ -94,10 +94,10 @@ test("F-227: Cmd/Ctrl+, opens Settings in the window, which has a Gateway sectio
   const dialog = settingsPage(page);
   await expect(dialog.first()).toBeVisible();
   // It opens on Accounts, with focus on its heading.
-  await expect(dialog.getByRole("heading", { level: 3 })).toHaveText("Accounts");
-  await expect(dialog.getByRole("heading", { level: 3 })).toBeFocused();
+  await expect(dialog.locator("#b-section-title")).toHaveText("Accounts");
+  await expect(dialog.locator("#b-section-title")).toBeFocused();
   await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
-  await expect(dialog.getByRole("heading", { level: 3 })).toHaveText("Gateway");
+  await expect(dialog.locator("#b-section-title")).toHaveText("Gateway");
   // A page in the window, not a dialog over it: the rest of the shell stays usable, and Escape
   // goes back to the chats with focus where it was.
   await expect(page.locator(".shell")).not.toHaveAttribute("inert", "");

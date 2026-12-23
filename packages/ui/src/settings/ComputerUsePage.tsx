@@ -24,8 +24,6 @@ import {
 } from "./parts.tsx";
 import "./computer-use.css";
 
-export const COMPUTER_USE_TITLE = "Computer use";
-
 /** The guide's part on letting a bot use a Mac. */
 export const COMPUTER_USE_GUIDE = `${DOCS_URL}#watch-a-bot-s-computer`;
 

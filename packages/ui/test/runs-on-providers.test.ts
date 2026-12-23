@@ -434,10 +434,10 @@ describe("Settings › Providers", () => {
     );
   };
 
-  it("F-477: is titled Subscriptions, a row each plan with its program, plan and bots, signed in as a dot, amber signed out", () => {
+  it("F-477: is titled Providers, a row each plan with its program, plan and bots, signed in as a dot, amber signed out", () => {
     const html = settings();
-    expect(html).toMatch(/<h3 id="b-section-title"[^>]*>Subscriptions<\/h3>/);
-    expect(html).toMatch(/class="b-nav-item"[^>]*>.*?<span>Subscriptions</);
+    expect(html).toMatch(/<h3 id="b-section-title"[^>]*>Providers<\/h3>/);
+    expect(html).toMatch(/class="b-nav-item"[^>]*>.*?<span>Providers</);
     expect(html).not.toMatch(/class="b-nav-item"[^>]*>.*?<span>Accounts</);
     const list = /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)![0];
     const rows = [...list.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
@@ -914,8 +914,7 @@ describe("a subscription whose folder moved or changed", () => {
     expect(confirms(html)).toBe(0);
   });
 
-  const line =
-    "Work's folder has moved or changed, so this didn't run. Confirm it under Subscriptions.";
+  const line = "Work's folder has moved or changed, so this didn't run. Confirm it in Settings.";
   /** Juniper's chat with one run that failed as `error` says. */
   const failedCard = (state: ClawtrateState, error: Run["error"]) => {
     const run = {
@@ -1302,11 +1301,11 @@ describe("a bot whose subscription is used up", () => {
         `Your Claude plan\u00a0·\u00a0Max is used up until ${untilWords(UNTIL, NOW)}.`,
       );
       expect(buttons(html)).toEqual([]);
-      expect(view(html)).toEqual([["claude:claude", "View in Subscriptions"]]);
+      expect(view(html)).toEqual([["claude:claude", "View in Providers"]]);
     }
   });
 
-  /** The card's View in Subscriptions: the subscription it opens, and its name. */
+  /** The card's View in Providers: the subscription it opens, and its name. */
   const view = (html: string) =>
     [
       ...html.matchAll(
@@ -1314,18 +1313,18 @@ describe("a bot whose subscription is used up", () => {
       ),
     ].map((each) => [each[1], each[2]]);
 
-  it("while it says used up: View in Subscriptions, for the subscription the turn's record names", () => {
+  it("while it says used up: View in Providers, for the subscription the turn's record names", () => {
     const state = recordWith({ work: UNTIL });
-    expect(view(card(state))).toEqual([["claude:work", "View in Subscriptions"]]);
+    expect(view(card(state))).toEqual([["claude:work", "View in Providers"]]);
     expect(view(card(recordWith({ work: null }), { run: failed("usage-limit") }))).toEqual([
-      ["claude:work", "View in Subscriptions"],
+      ["claude:work", "View in Providers"],
     ]);
     // A way there, not a write: on a connection that can't write, or away, it stays.
     expect(view(card(state, { on: { ...connection, canManage: false } }))).toHaveLength(1);
     expect(view(card(state, { on: { ...connection, status: "disconnected" } }))).toHaveLength(1);
   });
 
-  it("once moved, or with no subscription recorded, no View in Subscriptions", () => {
+  it("once moved, or with no subscription recorded, no View in Providers", () => {
     const state = recordWith({ work: UNTIL });
     expect(view(card(state, { to: "claude:claude" }))).toEqual([]);
     const { subscription: _, ...unnamed } = failed("usage-limit", UNTIL).error!;

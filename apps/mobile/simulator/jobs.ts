@@ -165,6 +165,7 @@ export const DUO_CHECKS = [
   "on the engine: #3602:",
   "#3823:",
   "#3824: on the engine:",
+  "#4632:",
 ] as const;
 
 export function duoPattern(): string {

@@ -3,7 +3,7 @@
 import type { GoogleAbility, GoogleAccount, GoogleActivity } from "@clawtrate/core";
 
 export const ACCESS_WORDS = {
-  section: "App access",
+  section: "Connections",
   google: "Google",
   account: "Account",
   bot: "Bot",

@@ -1,12 +1,12 @@
 - status
-- region "App access":
+- region "Connections":
   - button "Back to settings"
-  - heading "App access" [level=3]
+  - heading "Connections" [level=3]
   - text: Google
   - combobox "Account":
     - option "desk@example.com" [selected]
     - option "club@example.com"
-  - tablist "App access":
+  - tablist "Connections":
     - tab "Access" [selected]
     - tab "Today"
   - tabpanel "Access":

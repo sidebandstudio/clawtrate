@@ -280,17 +280,23 @@ test.describe("1440 dark", () => {
   });
 });
 
-/** Settings › Conversation, with the host's notifications as `notify` chooses them. */
-async function conversationSettings(page: Page, notify: string | null) {
-  await openFixture(
-    page,
-    `scene=composer&${OTTO_DISK}&panel=closed${notify ? `&notify=${notify}` : ""}`,
-  );
+/** Settings › Notifications, with the host's notifications as `notify` chooses them. */
+async function notificationSettings(page: Page, notify: string) {
+  await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&notify=${notify}`);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
-  await expect(settings.getByTestId("turn-limit")).toBeVisible();
+  await settings.getByRole("button", { name: "Notifications", exact: true }).click();
+  await expect(settings.getByTestId("quiet-hours")).toBeVisible();
   return settings;
+}
+
+/** Where the host has none, as in the web preview, Settings lists no Notifications. */
+async function noNotifications(page: Page) {
+  await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await expect(settings.getByRole("button", { name: "General", exact: true })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Notifications", exact: true })).toHaveCount(0);
 }
 
 /** The host's stand-in as the page left it. */
@@ -338,10 +344,10 @@ for (const size of [WIDE, PHONE])
   test.describe(`quiet hours with the system's notifications off ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-204: General's quiet hours carry the mark and where to turn notifications on; From and To line up (#2921)", async ({
+    test("F-204: quiet hours carry the mark and where to turn notifications on; From and To line up (#2921)", async ({
       page,
     }) => {
-      const settings = await conversationSettings(page, "system-off");
+      const settings = await notificationSettings(page, "system-off");
       const toggle = settings.getByRole("switch", { name: "Quiet hours" });
       await expect(settings.getByTestId("system-notify-off")).toBeVisible();
       await expect(toggle).toHaveAccessibleDescription(
@@ -366,10 +372,8 @@ for (const size of [WIDE, PHONE])
 test.describe("quiet hours", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("F-203: off by default, beside the turn limit; on by keyboard, 22:00 to 08:00 until changed", async ({
-    page,
-  }) => {
-    const settings = await conversationSettings(page, "on");
+  test("F-203: off by default; on by keyboard, 22:00 to 08:00 until changed", async ({ page }) => {
+    const settings = await notificationSettings(page, "on");
     const toggle = settings.getByRole("switch", { name: "Quiet hours" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect(toggle).toHaveAccessibleDescription(
@@ -392,7 +396,7 @@ test.describe("quiet hours", () => {
   });
 
   test("F-203: a time changed is kept at once, as two whole numbers", async ({ page }) => {
-    const settings = await conversationSettings(page, "quiet");
+    const settings = await notificationSettings(page, "quiet");
     await settings.getByLabel("To", { exact: true }).fill("06:45");
     await expect
       .poll(async () => (await kept(page)).quiet)
@@ -405,7 +409,7 @@ test.describe("quiet hours", () => {
   });
 
   test("F-203: a change the host couldn't keep puts the row back and says so", async ({ page }) => {
-    const settings = await conversationSettings(page, "failing");
+    const settings = await notificationSettings(page, "failing");
     const toggle = settings.getByRole("switch", { name: "Quiet hours" });
     await toggle.click();
     await expect(settings.getByRole("alert")).toHaveText("Couldn't keep this on this device.");
@@ -413,8 +417,7 @@ test.describe("quiet hours", () => {
   });
 
   test("F-203: the web preview has no quiet hours", async ({ page }) => {
-    const settings = await conversationSettings(page, null);
-    await expect(settings.getByTestId("quiet-hours")).toHaveCount(0);
+    await noNotifications(page);
   });
 });
 
@@ -424,7 +427,7 @@ test.describe("notifications on this Mac", () => {
   test("F-788: on by default above quiet hours; off keeps quiet hours, bot and task values and shows them disabled", async ({
     page,
   }) => {
-    const settings = await conversationSettings(page, "quiet");
+    const settings = await notificationSettings(page, "quiet");
     const mac = settings.getByRole("switch", { name: "Notifications on this Mac" });
     const quiet = settings.getByRole("switch", { name: "Quiet hours" });
     const from = settings.getByLabel("From", { exact: true });
@@ -463,13 +466,12 @@ test.describe("notifications on this Mac", () => {
   test("F-788: a failed toggle puts Notifications on this Mac back and says so; absent in web preview", async ({
     page,
   }) => {
-    const settings = await conversationSettings(page, "failing");
+    const settings = await notificationSettings(page, "failing");
     const mac = settings.getByRole("switch", { name: "Notifications on this Mac" });
     await mac.click();
     await expect(settings.getByRole("alert")).toHaveText("Couldn't keep this on this device.");
     await expect(mac).toHaveAttribute("aria-checked", "true");
-    const web = await conversationSettings(page, null);
-    await expect(web.getByTestId("device-notifications")).toHaveCount(0);
+    await noNotifications(page);
   });
 
   test("F-788: while off on this Mac, a bot's switch and a task's choice keep their values and show disabled", async ({
@@ -1008,7 +1010,7 @@ for (const size of [WIDE, PHONE]) {
     test.use(contextFor(size, "dark"));
 
     test(`F-203: quiet hours on in Settings, ${size.name}`, async ({ page }) => {
-      const settings = await conversationSettings(page, "quiet");
+      const settings = await notificationSettings(page, "quiet");
       const row = settings.getByTestId("quiet-hours");
       await expect(row.getByRole("switch", { name: "Quiet hours" })).toHaveAttribute(
         "aria-checked",
@@ -1018,10 +1020,10 @@ for (const size of [WIDE, PHONE]) {
       await picture(page, `quiet-hours-on-dark-${size.name}.png`);
     });
 
-    test(`F-788: Notifications on this Mac off in Settings › General, ${size.name}`, async ({
+    test(`F-788: Notifications on this Mac off in Settings › Notifications, ${size.name}`, async ({
       page,
     }) => {
-      const settings = await conversationSettings(page, "quiet");
+      const settings = await notificationSettings(page, "quiet");
       const mac = settings.getByRole("switch", { name: "Notifications on this Mac" });
       await mac.click();
       await expect(mac).toHaveAttribute("aria-checked", "false");

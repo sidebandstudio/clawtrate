@@ -149,6 +149,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/types.ts:initialState.bots": "static, an empty list copied on write",
   "packages/core/src/types.ts:GOOGLE_ABILITIES":
     "static, the three Google abilities, never written",
+  "packages/core/src/types.ts:GOOGLE_GROUPS":
+    "static, the two Google sign-in groups, never written",
   "packages/core/src/types.ts:initialState.unroutedApprovals":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.creations": "static, an empty list copied on write",
@@ -215,6 +217,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.limits.providers":
     "static, an empty list copied on write",
+  "packages/core/src/usage.ts:USAGE_RANGES": "static, the four spans a usage history is read for",
   // Values that go into the bounded state, captured only by an update that runs at once.
   "packages/core/src/runs.ts:applyQuestionRequested>card.settledBy":
     "the new question card's settling records, empty; kept only in the card, under its bound",

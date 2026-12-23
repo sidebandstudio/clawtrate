@@ -10,6 +10,7 @@ import {
   type UsageEvent,
 } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
+import { isId as isModelId } from "../agents/models.ts";
 import type { Payload, StateView, StoredEvent, Turn } from "../types.ts";
 
 /** A conversation's latest report in a run. Null: the program never said which conversation. */
@@ -24,6 +25,8 @@ export interface RunUsed {
   readonly part?: true;
   /** Each conversation's running total as the run left it: the next run there counts from it. */
   readonly totals?: readonly { readonly conversation: string; readonly count: UsageCount }[];
+  /** The model its program said the session ran on, for a run that asked for none of its own. */
+  readonly model?: string;
 }
 
 /** A cost is a sum of fractions: one smaller than this is what adding them up left over. */
@@ -87,13 +90,15 @@ const added = (a: UsageCount | undefined, b: UsageCount | undefined): UsageCount
 /**
  * What the runner's `readings` say a run used, as its `turn.ended` carries it: nothing without a
  * reading. A run that went on in a second conversation used what both say. A conversation whose
- * total before the run isn't known counts from this one on, and gives this run nothing.
+ * total before the run isn't known counts from this one on, and gives this run nothing. `ran` is
+ * the model its program said the session runs on, kept with it when it is a model's id.
  */
 export function runUsed(
   state: StateView,
   turn: Turn,
   readings: unknown,
   finished: boolean,
+  ran?: unknown,
 ): { used?: RunUsed } {
   if (!Array.isArray(readings) || readings.length === 0) return {};
   let count: UsageCount | undefined;
@@ -116,6 +121,7 @@ export function runUsed(
     used: {
       ...(count && { count, ...(part && { part: true as const }) }),
       ...(totals.length > 0 && { totals }),
+      ...(isModelId(ran) && { model: ran }),
     },
   };
 }

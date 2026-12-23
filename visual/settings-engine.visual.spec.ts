@@ -242,7 +242,7 @@ const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark",
 
 /** Your plan, with What used your plans open; `usage` names the fixture's answer. */
 async function openUse(page: Page, usage = "") {
-  const settings = await inSettings(page, "dark", ["Your plan"], `&usage=${usage}`);
+  const settings = await inSettings(page, "dark", ["Usage"], `&usage=${usage}`);
   await settings.getByRole("button", { name: "What used your plans", exact: true }).click();
   await expect(settings.getByTestId("runs-note")).toBeVisible();
   return settings;
@@ -327,7 +327,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("Subscriptions: an agent that couldn't be checked, with Check again", async ({ page }) => {
-      const settings = await openSettings(page, "Subscriptions");
+      const settings = await openSettings(page, "Providers");
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {
           clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -358,7 +358,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("Subscriptions: Check again keeps focus while it looks, then gives it to the row", async ({
       page,
     }) => {
-      const settings = await openSettings(page, "Subscriptions");
+      const settings = await openSettings(page, "Providers");
       // Codex couldn't be checked, and the look Check again asks for waits until the test ends it.
       await page.evaluate(() => {
         const fixture = (window as unknown as { clawtrateFixture: Record<string, unknown> })
@@ -415,7 +415,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("#3706: Your plan: the limits alone, each plan's card beside its agent's logo", async ({
       page,
     }) => {
-      const settings = await openSettings(page, "Your plan");
+      const settings = await openSettings(page, "Usage");
       // The engine's subscriptions, as its client folds their limits.
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {
@@ -738,7 +738,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("Subscriptions: each through its program, beside that program's logo", async ({
       page,
     }) => {
-      const settings = await inSettings(page, "light", ["Subscriptions"]);
+      const settings = await inSettings(page, "light", ["Providers"]);
       await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);

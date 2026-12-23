@@ -24,7 +24,9 @@ const NEEDS: Record<GoogleAbility, ConnectionScope> = {
  * bot's grants never push out another's. Ask counts as off: a bot is never asked at use. A stale
  * Allow, set before the bot last changed, is off too, kept apart so Settings can ask for a fresh
  * one. Sending is apart from these: Ask or a stale Ask, as recorded, on a connected, confirmed
- * account whose sign-in may send, and anything else is off. The same accounts keep their object.
+ * account whose sign-in may send, and anything else is off. An account says when its removal waits
+ * (`revokePending`) and, for each ability its sign-in doesn't hold, whether its permission was
+ * removed or not granted. The same accounts keep their object.
  */
 export function connectionsOf(
   state: ClawtrateState,
@@ -65,6 +67,15 @@ export function connectionsOf(
         },
       ];
     });
+    // Each ability its sign-in doesn't hold, by the reason the engine recorded for its permission.
+    const scopeLoss = GOOGLE_ABILITIES.flatMap((ability) => {
+      const loss = row.scopes.includes(NEEDS[ability])
+        ? undefined
+        : row.scopeLoss?.find((each) => each.scope === NEEDS[ability]);
+      return loss && (loss.reason === "removed" || loss.reason === "not-granted")
+        ? [{ ability, reason: loss.reason }]
+        : [];
+    });
     return {
       id: row.id,
       address: row.address,
@@ -76,6 +87,8 @@ export function connectionsOf(
       // from what it sends, never by trying a command.
       grantsKnown: row.confirmed !== undefined,
       bots: access,
+      ...(row.revokePending === true && { revokePending: true as const }),
+      ...(scopeLoss.length > 0 && { scopeLoss }),
     };
   });
   const held = state.connections;
