@@ -1,5 +1,5 @@
 import type { ChatDelivery } from "@clawtrate/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EngineRoom, type Kept, type Parts, type RoomSocket } from "../src/handler.ts";
 import { createSlack, toSlackText, type SlackMethod } from "../src/slack.ts";
 import { LINES } from "../src/words.ts";
@@ -209,6 +209,33 @@ describe("a message from Slack", () => {
     ).toBeDefined();
   });
 
+  it("#4187: 'Ask' in someone else's conversation doesn't change where the bot's posts go", async () => {
+    const engine = await world.engine();
+    const linkId = await world.link(engine);
+    await world.post(
+      world.slackAction({
+        type: "message_action",
+        callback_id: "ask",
+        trigger_id: "trigger-1",
+        response_url: "https://hooks.slack.com/actions/T0/1/abc",
+        channel: { id: "D0COLLEAGUE" },
+        message: { user: "U0OTHER", text: "are you coming?", ts: "1700000009.000200" },
+      }),
+    );
+    await engine.seen("event");
+    await world.host.settled();
+    const send = {
+      kind: "send",
+      sendId: world.sendId(),
+      linkId,
+      threadId: "",
+      at: world.now(),
+      what: { as: "post", text: "Your backup is done." },
+    };
+    expect(await engine.call(send)).toMatchObject({ value: { outcome: "posted" } });
+    expect(world.slack.of("chat.postMessage").map(({ body }) => body.channel)).toEqual([ANA]);
+  });
+
   it("#4187: the app removed at Slack ends its links, also for an engine that was away", async () => {
     const own = engineKey();
     const engine = await world.engine({}, own);
@@ -366,6 +393,19 @@ describe("a post", () => {
     world.slack.next("chat.postMessage", { status: 500 });
     expect(await send("three")).toMatchObject({ value: { outcome: "uncertain" } });
     expect(world.slack.of("chat.postMessage")).toHaveLength(1);
+  });
+
+  it("#4187: doesn't go out after its link ended while Slack made it wait", async () => {
+    const { engine, linkId, send } = await ready();
+    // Someone else's link keeps the workspace's sign-in alive.
+    const other = await world.engine();
+    await world.link(other, { user: "U0BEN", linkId: "link-2" });
+    world.slack.next("chat.postMessage", { status: 429, headers: { "retry-after": "1" } });
+    const sent = send("one");
+    await vi.waitFor(() => expect(world.slack.refused).toEqual(["chat.postMessage"]));
+    expect(await engine.call({ kind: "end", linkId })).toMatchObject({ ok: true });
+    expect(await sent).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
+    expect(world.slack.of("chat.postMessage")).toEqual([]);
   });
 
   it("#4187: under an id older than half a day is refused", async () => {

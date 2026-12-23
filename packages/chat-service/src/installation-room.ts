@@ -274,14 +274,21 @@ export abstract class InstallationRoom implements InstallationPort {
   protected turn<T>(lane: string, work: () => Promise<T>): Promise<T> {
     return this.join(lane, (this.#lanes.get(lane) ?? Promise.resolve()).then(work));
   }
-  /** Once more only where the service said that it took nothing, and only while there is time. */
-  protected async once(call: () => Promise<CallAnswer>): Promise<CallAnswer> {
+  /** Whether it ended, or its place moved to another one, while something of it waited. */
+  protected over(link: Link): boolean {
+    return this.find(link.engineId, link.linkId) === undefined;
+  }
+  /**
+   * Once more only where the service said that it took nothing, only while there is time, and only
+   * while the link is still there. Null is for a line about no link, or about one that ended.
+   */
+  protected async once(link: Link | null, call: () => Promise<CallAnswer>): Promise<CallAnswer> {
     const first = await call();
     if (first.ok !== false || first.why !== "slow-down" || first.retryAfterMs === undefined)
       return first;
     if (first.retryAfterMs > MAX_WAIT_MS) return first;
     await wait(first.retryAfterMs);
-    return call();
+    return link && this.over(link) ? { ok: false, why: "not-linked" } : call();
   }
 
   // --- What goes in time -------------------------------------------------------------------------

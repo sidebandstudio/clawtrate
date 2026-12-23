@@ -1,5 +1,5 @@
 import { chatFilePath } from "@clawtrate/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { engineKey, type EngineKey } from "./stand-ins.ts";
 import { createWorld, TEAM, type World } from "./world.ts";
 
@@ -22,13 +22,14 @@ const withFile = async () => {
 };
 const MIB = 1024 * 1024;
 /** `size` bytes, made as they are read. */
-const bytes = (size: number) => {
+const bytes = (size: number, made?: (piece: number) => void) => {
   let left = size;
   return new ReadableStream<Uint8Array>({
     pull(out) {
       const piece = Math.min(left, 64 * 1024);
       if (piece === 0) return out.close();
       left -= piece;
+      made?.(piece);
       out.enqueue(new Uint8Array(piece));
     },
   });
@@ -112,19 +113,51 @@ describe("a file from the engine", () => {
   it("#4187: of the largest size passes through without being held", async () => {
     const { linkId } = await withFile();
     const size = 32 * MIB;
+    let made = 0;
     let most = 0;
-    const before = process.memoryUsage().arrayBuffers;
-    const watch = setInterval(() => {
-      most = Math.max(most, process.memoryUsage().arrayBuffers - before);
-    }, 5);
-    const handed = await world.file(own, "POST", chatFilePath(linkId), given(size), bytes(size));
-    clearInterval(watch);
+    // Slack stops reading at the start and half way, until nothing more comes from the engine.
+    // What was made and not read by then is held somewhere on the way.
+    let stop = 0;
+    world.slack.reading.each = async (read) => {
+      if (read <= stop) return;
+      stop = stop === 0 ? size / 2 : size;
+      for (let before = -1; before !== made;) {
+        before = made;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      most = Math.max(most, made - read);
+    };
+    const body = bytes(size, (piece) => (made += piece));
+    const handed = await world.file(own, "POST", chatFilePath(linkId), given(size), body);
     expect(handed.status).toBe(200);
     expect(world.slack.carried.at(-1)).toMatchObject({ method: "POST", size });
-    // Garbage waits to be collected, so this is a bound and not a measure.
-    expect(most).toBeLessThan(size);
+    console.log("most held", most, "of", size);
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThan(size / 4);
     const larger = await world.file(own, "POST", chatFilePath(linkId), given(size + 1), "x");
     expect(larger.status).toBe(413);
+  });
+
+  it("#4187: isn't posted after its link ended while Slack took it in", async () => {
+    const { engine, linkId, delivery } = await withFile();
+    const other = await world.engine();
+    await world.link(other, { user: "U0BEN", linkId: "link-2" });
+    const handed = await world.file(own, "POST", chatFilePath(linkId), given(5), "hello");
+    const { id } = (await handed.json()) as { id: string };
+    const sendId = world.sendId();
+    const sent = engine.call({
+      kind: "send",
+      sendId,
+      linkId,
+      threadId: delivery.threadId,
+      at: world.now(),
+      what: { as: "files", files: [id] },
+    });
+    await vi.waitFor(() => expect(world.host.everything()).toContain(sendId));
+    expect(await engine.call({ kind: "end", linkId })).toMatchObject({ ok: true });
+    expect(await sent).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
+    expect(world.slack.of("files.info")).toEqual([]);
+    expect(world.slack.of("chat.postMessage")).toEqual([]);
   });
 
   it("#4187: cut short is handed over to nobody", async () => {

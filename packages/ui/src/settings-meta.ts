@@ -21,6 +21,8 @@ export type SettingsSection =
   | "access"
   /** On the engine: what each bot does without asking. */
   | "allowed"
+  /** On an engine that lets its bots use its Mac: which bots may. */
+  | "computer-use"
   | "general"
   | "appearance"
   | "usage"

@@ -4,10 +4,48 @@
 import type { SpeechAccess, VoicePlayback, VoiceSource } from "@clawtrate/core";
 import type { BrowserWindow, IpcMainEvent } from "electron";
 import { listenCall, type CallHearing, type StartCallHelper } from "./call-listen.ts";
+import { macVoice } from "./call-voice.ts";
+import { check, NO_MICROPHONE, type StartSpeech } from "./dictate.ts";
+
+export type Calls = { listen: StartCallHelper; voice: VoiceSource };
+
+/**
+ * Whether this Mac can hold a call: it recognizes the person's language on the device and has a
+ * voice. The checks make no sound and ask the system for nothing. Null keeps Call out of the window.
+ * A microphone can still be plugged in later: each press looks for one.
+ */
+export async function callsHere(start: StartSpeech, signal: AbortSignal): Promise<Calls | null> {
+  const [hears, voice] = await Promise.all([
+    new Promise<boolean>((resolve) => {
+      const stop = check(
+        () => start("--call-probe"),
+        (why) => resolve(why === null || (why.kind === "failed" && why.message === NO_MICROPHONE)),
+      );
+      signal.addEventListener("abort", () => (stop(), resolve(false)), { once: true });
+    }),
+    macVoice(start, signal),
+  ]);
+  return hears && voice && !signal.aborted ? { listen: start, voice } : null;
+}
+
+/** The launch's one check for calls, run the first time a window that is up asks for it. */
+export function callCheck(start: StartSpeech, signal: AbortSignal) {
+  let found: Calls | null = null;
+  let checking: Promise<boolean> | undefined;
+  return {
+    found: () => found,
+    ask: () =>
+      (checking ??= callsHere(start, signal).then((calls) => {
+        found = calls;
+        return calls !== null;
+      })),
+  };
+}
+export type CallCheck = ReturnType<typeof callCheck>;
 
 export function bindCall(
   win: BrowserWindow,
-  { listen, voice }: { listen: StartCallHelper; voice: VoiceSource },
+  calls: CallCheck,
   stillAppPage: (event: IpcMainEvent) => () => boolean,
   quitting: () => boolean,
   open: (url: string) => Promise<void>,
@@ -68,6 +106,17 @@ export function bindCall(
       return;
     }
     if (command === "over") return close();
+    if (command === "offered") {
+      // Asked once the page shows a task's message box, never during the first run. The check
+      // waits for the window to be up, so it never holds up the start.
+      const tell = () =>
+        void calls.ask().then((on) => {
+          if (still() && !contents.isDestroyed()) contents.send("clawtrate:call-offered", on);
+        });
+      if (win.isVisible()) tell();
+      else win.once("show", tell);
+      return;
+    }
     if (typeof arg !== "number" || !Number.isSafeInteger(arg) || arg < 1) return;
     const id = arg;
     /** Reports go only to the document that asked, and only while its call is on. */
@@ -80,6 +129,7 @@ export function bindCall(
         close();
       }
     };
+    const found = calls.found();
     switch (command) {
       case "start":
       case "listen": {
@@ -87,7 +137,7 @@ export function bindCall(
         // the microphone comes back after an unmute or a card.
         const press = command === "start";
         if (press) close();
-        if (quitting() || (press ? !win.isVisible() || win.isMinimized() : !call)) {
+        if (!found || quitting() || (press ? !win.isVisible() || win.isMinimized() : !call)) {
           event.reply("clawtrate:call-heard", id, {
             kind: "failed",
             message: "The microphone didn’t start.",
@@ -103,7 +153,7 @@ export function bindCall(
         release(mine);
         const hearing: NonNullable<Call["hearing"]> = { id };
         mine.hearing = hearing;
-        const handle = listenCall(listen, press, (update) => {
+        const handle = listenCall(found.listen, press, (update) => {
           if (mine.hearing !== hearing) return;
           if (update.kind === "refused") refused = update.what;
           if (update.kind === "refused" || update.kind === "failed") mine.hearing = undefined;
@@ -125,6 +175,7 @@ export function bindCall(
         const [text, name, pace] = rest;
         if (
           !mine ||
+          !found ||
           typeof text !== "string" ||
           (name !== null && typeof name !== "string") ||
           typeof pace !== "number"
@@ -133,7 +184,7 @@ export function bindCall(
         hush(mine);
         const reading: NonNullable<Call["reading"]> = { id };
         mine.reading = reading;
-        const playback = voice.speak(text, { voice: name, pace }, (update) => {
+        const playback = found.voice.speak(text, { voice: name, pace }, (update) => {
           if (mine.reading !== reading) return;
           if (update.kind === "done" || update.kind === "failed") mine.reading = undefined;
           reply(mine, "clawtrate:call-read", update);

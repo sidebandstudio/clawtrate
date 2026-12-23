@@ -84,6 +84,9 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
       (isObject(f.copy) &&
         strings(f.copy, ["failure"]) &&
         (f.copy.file === undefined || strings(f.copy, ["file"])))),
+  "computers.request": (f) =>
+    strings(f, ["requestId", "action"]) &&
+    (f.computer === undefined || typeof f.computer === "string"),
   pong: () => true,
 };
 

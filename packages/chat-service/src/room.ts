@@ -152,13 +152,19 @@ export interface InstallationPort {
 }
 
 /** Discord through the bot login, which only the listener holds. */
+/** Where it goes is read once its turn comes, as the link may have ended by then. */
+export interface HeardFileSend {
+  installationId: string;
+  engineId: string;
+  linkId: string;
+  threadId: string;
+  name: string;
+  size: number;
+}
 export interface ListenerPort {
   call(call: ListenerCall): Promise<CallAnswer>;
   /** A post of one file and nothing else, streamed through. */
-  file(
-    given: { channel: string; name: string; size: number },
-    body: ReadableStream<Uint8Array>,
-  ): Promise<CallAnswer>;
+  file(given: HeardFileSend, body: ReadableStream<Uint8Array>): Promise<CallAnswer>;
 }
 
 export const MINUTE = 60_000;

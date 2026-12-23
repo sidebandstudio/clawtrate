@@ -3,9 +3,10 @@ import type { IpcRenderer } from "electron";
 import type { CallReport } from "../main/call-listen.ts";
 
 /**
- * A call's listening and voice, in the isolated world. The page never sees an IPC event. The
- * microphone first opens on a real press of Call or Call again (`pressed`); while that call is on it
- * may come back without one.
+ * A call's listening and voice, in the isolated world. The page never sees an IPC event. Whether
+ * this Mac can hold a call is the main process's to say: this keeps its word, off until it answers.
+ * The microphone first opens on a real press of Call or Call again (`pressed`); while that call is
+ * on it may come back without one.
  */
 export function desktopCall(
   ipc: IpcRenderer,
@@ -22,6 +23,15 @@ export function desktopCall(
     | { id: number; upTo: number; length: number; report: (event: VoiceEvent) => void }
     | undefined;
   let stopped: ((why: string | null) => void) | undefined;
+  let offered = false;
+  let asked = false;
+  const changed = new Set<() => void>();
+  ipc.on("clawtrate:call-offered", (_event, value: unknown) => {
+    if (typeof value !== "boolean" || value === offered) return;
+    offered = value;
+    // A copy: a page may listen anew while it is told.
+    for (const listener of [...changed]) listener();
+  });
   const over = () => {
     on = false;
     hearing = undefined;
@@ -97,6 +107,20 @@ export function desktopCall(
         return () => {
           if (stopped === listener) stopped = undefined;
         };
+      },
+      offered: {
+        on: () => offered,
+        subscribe(listener) {
+          changed.add(listener);
+          // The first to listen asks: a page shows Call only beside a task's message box.
+          if (!asked) {
+            asked = true;
+            send("offered");
+          }
+          return () => {
+            changed.delete(listener);
+          };
+        },
       },
     },
     voice: {

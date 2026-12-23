@@ -183,7 +183,7 @@ export class SlackRoom extends InstallationRoom {
     const outside = sharedOutside(envelope, event);
     if (event.type === "agent_session_stopped") {
       const thread = stableId(event.thread_ts);
-      const link = this.#linkAt(channel, user, channel.startsWith("D"));
+      const link = this.at(channel.startsWith("D") ? user : channel, user);
       if (!thread || !link) return;
       return this.host.background(
         this.#deliver(link, { channel, user, thread, audience: link.audience }, outside, {
@@ -216,10 +216,16 @@ export class SlackRoom extends InstallationRoom {
       audience: direct ? "private" : "shared",
       ...((direct || thread !== ts) && { thread }),
     };
-    const link = this.#linkAt(channel, user, direct);
+    const link = this.at(direct ? user : channel, user);
     if (!link) return this.host.background(this.#stranger(spot, ts));
-    // A press there says nothing of it, so the link remembers.
-    if (outside && !link.outside) this.keepLink({ ...link, outside });
+    // Only a message to the app itself says which conversation is theirs. A press says nothing of
+    // someone from outside, so the link remembers that too.
+    if ((direct && link.channelId !== channel) || (outside && !link.outside))
+      this.keepLink({
+        ...link,
+        ...(direct && { channelId: channel }),
+        ...(outside && { outside }),
+      });
     this.host.background(
       this.#deliver(link, spot, outside, {
         eventId,
@@ -230,15 +236,6 @@ export class SlackRoom extends InstallationRoom {
         files: slackFiles(event.files),
       }),
     );
-  }
-
-  /** The person's link in this channel. Their private conversation goes by their own id. */
-  #linkAt(channel: string, user: string, direct: boolean): Link | undefined {
-    const link = this.at(direct ? user : channel, user);
-    if (!link || !direct || link.channelId === channel) return link;
-    const known = { ...link, channelId: channel };
-    this.keepLink(known);
-    return known;
   }
 
   /** Someone with no link here: the first mention of a link being made, or one fixed line an hour. */
@@ -274,10 +271,9 @@ export class SlackRoom extends InstallationRoom {
       if (!message || !ts || typeof trigger !== "string") return;
       const eventId = `ask-${digest(trigger)}`;
       if (!this.first(eventId)) return;
-      const direct = channel.startsWith("D");
       const spot: Spot = { channel, user, audience: "private", response };
       // The link of that place, or else the person's private one: the answer is theirs alone.
-      const link = this.#linkAt(channel, user, direct) ?? this.at(user, user);
+      const link = this.at(channel, user) ?? this.at(user, user);
       if (!link) return this.host.background(this.#stranger(spot, ts));
       return this.host.background(
         this.#deliver(link, spot, sharedOutside(action, action.channel), {
@@ -509,7 +505,7 @@ export class SlackRoom extends InstallationRoom {
         const text = toSlackText(what.text);
         if (response !== undefined)
           return outcome(await this.#respond(response, { text, replace_original: false }));
-        const answer = await this.once(() =>
+        const answer = await this.once(link, () =>
           this.#call("chat.postMessage", { channel, text, ...inThread, ...look }),
         );
         if (answer.ok !== false && thread) this.#answered(channel, thread);
@@ -518,9 +514,10 @@ export class SlackRoom extends InstallationRoom {
       case "files": {
         const names = await this.#uploaded(link, what.files);
         if ("outcome" in names) return names;
+        if (this.over(link)) return { outcome: "failed", why: "not-linked" };
         // The only post with previews: they show the files, and its text is links to them alone.
         const text = names.links.join("\n");
-        const answer = await this.once(() =>
+        const answer = await this.once(link, () =>
           this.#call("chat.postMessage", {
             channel,
             text,
@@ -541,7 +538,7 @@ export class SlackRoom extends InstallationRoom {
           link.audience === "private" || (thread !== null && this.#hasAnswer(channel, thread));
         const note = typeof what.note === "string" ? what.note.slice(0, 500) : "";
         return outcome(
-          await this.once(() =>
+          await this.once(link, () =>
             this.#call("chat.postEphemeral", {
               channel,
               user: link.senderId,
@@ -568,10 +565,12 @@ export class SlackRoom extends InstallationRoom {
           const seen = thread !== null && this.#hasAnswer(channel, thread);
           const to = { channel, user: link.senderId, ...(seen && inThread) };
           return outcome(
-            await this.once(() => this.#call("chat.postEphemeral", { ...body, ...to, ...look })),
+            await this.once(link, () =>
+              this.#call("chat.postEphemeral", { ...body, ...to, ...look }),
+            ),
           );
         }
-        const answer = await this.once(() =>
+        const answer = await this.once(link, () =>
           this.#call("chat.postMessage", { channel, ...body, ...inThread, ...look }),
         );
         const ts = answer.ok ? stableId(answer.value.ts) : null;
@@ -667,9 +666,10 @@ export class SlackRoom extends InstallationRoom {
     }
     const rest = newest + UPLOAD_REST_MS - this.parts.now();
     if (rest > 0) await wait(Math.min(rest, UPLOAD_REST_MS));
+    if (this.over(link)) return { outcome: "failed", why: "not-linked" };
     const links: string[] = [];
     for (const id of files as string[]) {
-      const info = await this.once(() => this.#call("files.info", { file: id }));
+      const info = await this.once(link, () => this.#call("files.info", { file: id }));
       const file = info.ok ? record(info.value.file) : null;
       const address = typeof file?.permalink === "string" ? URL.parse(file.permalink) : null;
       // Nothing is posted yet, so whatever went wrong here is no doubt about a post.

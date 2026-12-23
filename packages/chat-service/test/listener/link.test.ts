@@ -241,6 +241,39 @@ describe("The listener and the service", () => {
     expect(await post("send-4")).toEqual({ status: 200, value: { outcome: "posted" } });
     expect(server.gateway.files).toHaveLength(2);
   });
+
+  it("#4187: a file that waits its turn isn't posted once its link is over", async () => {
+    const own = engineKey();
+    const engine = await server.world.engine({}, own);
+    await server.link(engine, "direct");
+    const listener = server.listen();
+    await server.ready(listener);
+    say("send it");
+    const { threadId } = await engine.seen("event");
+    const body = () =>
+      new ReadableStream<Uint8Array>({ start: (out) => out.enqueue(new Uint8Array(9)) });
+    const given = {
+      installationId: `discord:${BEA}`,
+      engineId: engine.id,
+      linkId: "link-1",
+      threadId,
+      name: "plan.pdf",
+      size: 9,
+    };
+    await soon(() => expect(listener.health()).toContain("asked=1"));
+    const service = server.world.host.listener;
+    const [first, second] = [
+      service.file({ ...given, size: 18 }, body()),
+      service.file(given, body()),
+    ];
+    await soon(() => expect(listener.health()).toContain("asked=2"));
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    // The first one never ends by itself. It goes with the listener's connection.
+    listener.stop();
+    expect(await first).toEqual({ ok: null });
+    expect(await second).toEqual({ ok: false, why: "not-linked" });
+    expect(server.gateway.files).toEqual([]);
+  });
 });
 
 describe("The listener's settings", () => {

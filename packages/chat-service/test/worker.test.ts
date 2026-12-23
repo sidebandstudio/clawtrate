@@ -216,6 +216,7 @@ describe("the service on Cloudflare", () => {
       text: "hello",
       ts: "1700000001.000100",
     };
+    slack.joined.add(event.channel);
     const { path, init } = slackRequest(
       "/slack/events",
       { team_id: "T0", event_id: "Ev1", event_time: Date.now() / 1000, event },

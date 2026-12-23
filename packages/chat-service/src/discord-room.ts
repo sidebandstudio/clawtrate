@@ -82,7 +82,7 @@ export class DiscordRoom extends InstallationRoom {
         this.hand(link.engineId, { ...delivery, service: "discord" } as ChatDelivery),
       drop: (link) => this.drop(link),
       turn: (lane, work) => this.turn(lane, work),
-      once: (call) => this.once(call),
+      once: (link, call) => this.once(link, call),
       plan: (time) => this.plan(time),
     });
   }
@@ -244,7 +244,7 @@ export class DiscordRoom extends InstallationRoom {
       silent: LINES.unreachable,
       duplicate: LINES.settled,
     }[result];
-    await this.#toThem(token, "line", line(link.face.name));
+    await this.#toThem(link, token, "line", line(link.face.name));
   }
 
   /**
@@ -253,6 +253,7 @@ export class DiscordRoom extends InstallationRoom {
    * the message its button stands on, which others may see too.
    */
   #toThem(
+    link: Link,
     token: string,
     shows: "line" | "post",
     content: string,
@@ -263,7 +264,7 @@ export class DiscordRoom extends InstallationRoom {
     if (first) this.#stands(token, { at: stands.at, shows, ...(card && { card: card.id }) });
     const components = card ? [buttons(card.id, card.presses)] : [];
     const body = { ...quiet(content, first ? 0 : PRIVATE), components };
-    return this.once(() => this.#answer(first ? "edit" : "follow", token, body));
+    return this.once(link, () => this.#answer(first ? "edit" : "follow", token, body));
   }
   /** Kept by the token's hash: the token itself is in memory only. */
   #first(token: string): First | undefined {
@@ -295,8 +296,8 @@ export class DiscordRoom extends InstallationRoom {
         if (what.text.length > CHAT_PART_MAX.discord) return { outcome: "failed", why: "too-long" };
         // The first answer of a command is private, so what everyone sees never goes there.
         if (link.audience === "private")
-          return outcome(await this.#toThem(token, "post", what.text));
-        const answer = await this.once(() => this.#answer("follow", token, quiet(what.text)));
+          return outcome(await this.#toThem(link, token, "post", what.text));
+        const answer = await this.once(link, () => this.#answer("follow", token, quiet(what.text)));
         if (answer.ok !== false) await this.#mentions.posted(link, send.threadId);
         return outcome(answer);
       }
@@ -310,7 +311,7 @@ export class DiscordRoom extends InstallationRoom {
         )
           return { outcome: "failed", why: "too-long" };
         return outcome(
-          await this.#toThem(token, "post", `${what.text}${note}`, {
+          await this.#toThem(link, token, "post", `${what.text}${note}`, {
             id: what.card,
             presses: ["post", "dont"],
           }),
@@ -320,7 +321,10 @@ export class DiscordRoom extends InstallationRoom {
         if (!cardId(what.card) || typeof what.text !== "string" || what.text.length > MESSAGE_MAX)
           return { outcome: "failed", why: "refused" };
         return outcome(
-          await this.#toThem(token, "post", what.text, { id: what.card, presses: ["new-chat"] }),
+          await this.#toThem(link, token, "post", what.text, {
+            id: what.card,
+            presses: ["new-chat"],
+          }),
         );
       }
       case "card-gone":
@@ -337,7 +341,7 @@ export class DiscordRoom extends InstallationRoom {
         );
       case "status": {
         if (what.status === "waiting")
-          return outcome(await this.#toThem(token, "line", LINES.waiting(link.face.name)));
+          return outcome(await this.#toThem(link, token, "line", LINES.waiting(link.face.name)));
         // Discord shows "thinking" by itself. Done without an answer takes it away.
         if (what.status === "done" && stands.shows !== "post") {
           this.#stands(token, { at: stands.at, shows: "post" });

@@ -633,6 +633,8 @@ export function conversationGoesOn(named: boolean, made: string | null, now: str
 /** A task's open agent session, kept for its later turns. */
 interface Held {
   readonly session: AgentSession;
+  /** The model the program said this session runs on, once it said one. */
+  ranModel?: string;
   /** For a named subscription, the folder it was confirmed on when this session was opened. */
   readonly home: string | null;
   /** The bot's setup it was opened with; a change opens a new one. */
@@ -1201,6 +1203,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(turn.delegated && { delegated: true }),
       ...(turn.replyBack && { answerIds: turn.answer.ids }),
       ...(turn.usage.size > 0 && { usage: [...turn.usage.values()] }),
+      ...(turn.session?.ranModel !== undefined && { ranModel: turn.session.ranModel }),
     });
     // A skill the agent wrote in one program's place gets its link in the other's.
     const { session } = turn;
@@ -1635,6 +1638,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       commitAs(taskId, owedHistoryId(taskId, id), "turn.history.owed", { taskId });
     }
     const { model, effort, tier } = event;
+    // What a run on its agent's default model ran on, for its use; said once a session.
+    if (model !== undefined) held.ranModel = model;
     const key =
       model === undefined
         ? `session:${taskId}:${held.subscription}:${id}`

@@ -75,7 +75,7 @@ export interface Room {
   hand(link: Link, delivery: Omit<ChatDelivery, "service">): Promise<Delivered>;
   drop(link: Link): void;
   turn<T>(lane: string, work: () => Promise<T>): Promise<T>;
-  once(call: () => Promise<CallAnswer>): Promise<CallAnswer>;
+  once(link: Link | null, call: () => Promise<CallAnswer>): Promise<CallAnswer>;
   plan(time: number): void;
 }
 export interface Pressed {
@@ -107,8 +107,9 @@ export class Mentions {
   #now(): number {
     return this.#room.parts.now();
   }
-  #call(call: ListenerCall): Promise<CallAnswer> {
-    return this.#room.once(() =>
+  /** With a `link`, not once that is over: Discord may have asked to wait meanwhile. */
+  #call(call: ListenerCall, link: Link | null = null): Promise<CallAnswer> {
+    return this.#room.once(link, () =>
       this.#room.parts.listener.call(call).catch(() => ({ ok: null }) as const),
     );
   }
@@ -261,24 +262,36 @@ export class Mentions {
     const line: Line = { linkId, thread, at: now, message: null, shows, direct };
     this.#kept.put(key, line);
     this.#room.plan(now + KEEP_MS);
-    const answer = await this.#show(thread, null, this.#text(link, shows), stopOf(thread, shows));
+    const answer = await this.#show(
+      link,
+      thread,
+      null,
+      this.#text(link, shows),
+      stopOf(thread, shows),
+    );
     if (answer.ok === false) this.#kept.delete(key);
     else if (answer.ok) this.#kept.put(key, { ...line, message: idOf(answer) } satisfies Line);
   }
   /** Why nothing runs, or that a new chat began. It stays as it is. */
   async #say(linkId: string, thread: string, content: string): Promise<void> {
     await this.#clear(linkId, thread);
-    await this.#show(thread, null, content);
+    await this.#show(null, thread, null, content);
   }
   /** Changes a message in place, or posts a new one where there is none. */
-  async #show(channel: string, message: string | null, content: string, button?: Button) {
+  async #show(
+    link: Link | null,
+    channel: string,
+    message: string | null,
+    content: string,
+    button?: Button,
+  ) {
     const what = { channel, content, ...(button && { button }) };
     if (message !== null) {
-      const answer = await this.#call({ call: "edit", message, ...what });
+      const answer = await this.#call({ call: "edit", message, ...what }, link);
       // Someone took the message away there.
       if (answer.ok !== false || answer.why !== "place-gone") return answer;
     }
-    return this.#call({ call: "post", ...what });
+    return this.#call({ call: "post", ...what }, link);
   }
   async #clear(linkId: string, thread: string): Promise<void> {
     const line = this.#kept.get<Line>(lineKey(linkId, thread));
@@ -309,7 +322,10 @@ export class Mentions {
       case "post": {
         if (typeof what.text !== "string" || what.text.trim() === "") return failed("refused");
         if (what.text.length > CHAT_PART_MAX.discord) return failed("too-long");
-        const answer = await this.#call({ call: "post", channel: thread, content: what.text });
+        const answer = await this.#call(
+          { call: "post", channel: thread, content: what.text },
+          link,
+        );
         if (answer.ok !== false) await this.posted(link, thread);
         return outcome(answer);
       }
@@ -327,7 +343,10 @@ export class Mentions {
         this.#kept.put(cardKey(what.card), card);
         this.#room.plan(now + KEEP_MS);
         const text = LINES.ready(named(link.senderId));
-        const answer = await this.#show(thread, message, text, { press: "see", id: what.card });
+        const answer = await this.#show(link, thread, message, text, {
+          press: "see",
+          id: what.card,
+        });
         if (answer.ok === false) this.#kept.delete(cardKey(what.card));
         else this.#kept.delete(lineKey(linkId, thread));
         if (answer.ok) {
@@ -345,7 +364,7 @@ export class Mentions {
         }
         if (what.text.length > CONTENT_MAX) return failed("too-long");
         const button = { press: "new-chat", id: what.card } as const;
-        const answer = await this.#show(thread, null, what.text, button);
+        const answer = await this.#show(link, thread, null, what.text, button);
         const message = answer.ok ? idOf(answer) : null;
         if (message !== null) {
           const offer: Offer = { linkId, thread, at: this.#now(), message };
@@ -398,7 +417,7 @@ export class Mentions {
     else {
       this.#kept.put(key, { ...line, shows: status, at: this.#now() } satisfies Line);
       const text = this.#text(link, status);
-      const answer = await this.#show(thread, line.message, text, stopOf(thread, status));
+      const answer = await this.#show(link, thread, line.message, text, stopOf(thread, status));
       if (answer.ok)
         this.#kept.put(key, { ...line, shows: status, message: idOf(answer) } satisfies Line);
     }

@@ -35,6 +35,12 @@ import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
+import {
+  COMPUTER_USE_TITLE,
+  ComputerUsePage,
+  computerUseGone,
+  computerUseShown,
+} from "./settings/ComputerUsePage.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
@@ -51,6 +57,7 @@ import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSecti
 import { CloseSettings } from "./settings-close.ts";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
+import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
 import {
   BackIcon,
   ChevronIcon,
@@ -60,6 +67,7 @@ import {
   PaletteIcon,
   PhoneIcon,
   RefreshIcon,
+  ScreenIcon,
   SettingsIcon,
   ShieldIcon,
   UsageIcon,
@@ -139,6 +147,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return engine ? <MachineIcon /> : <ShieldIcon />;
     case "allowed":
       return <ShieldIcon />;
+    case "computer-use":
+      return <ScreenIcon />;
     case "general":
       return <SettingsIcon />;
     case "appearance":
@@ -476,10 +486,14 @@ export function Settings({
   const engine = connection.engine === true;
   // App access: the engine's owner alone has accounts, and the section once there is one.
   const googleAccounts = useClawtrateState().connections?.accounts;
+  const computerUse = computerUseShown(useClawtrateState());
   const accessShown = engine && shownAccounts(googleAccounts) !== null;
   const [section, setSectionState] = useState<Section>(
     () => initialSection ?? (engine ? "usage" : "accounts"),
   );
+  // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
+  const computerUseLeft = computerUseGone(useClawtrateState());
+  if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -825,6 +839,13 @@ export function Settings({
         return usageSection;
       case "access":
         return appAccess;
+      case "computer-use":
+        return {
+          title: COMPUTER_USE_TITLE,
+          back: toNav,
+          body: <ComputerUsePage announce={announce} />,
+          foot: null,
+        };
       case "allowed":
         return {
           title: ALLOWED_LABEL,
@@ -878,6 +899,8 @@ export function Settings({
   // One level down is a page; the list of a section, the level the section list opens.
   const depth = connecting || view?.back !== toNav ? 1 : 0;
   const viewKey = `${section}:${page ?? ""}:${depth}`;
+  // The end of the title row, where a page puts its action.
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [move, setMove] = useState({ key: viewKey, section, depth, dir: "none" });
   if (move.key !== viewKey)
     setMove({ key: viewKey, section, depth, dir: viewMove(move, { section, depth }) });
@@ -887,15 +910,20 @@ export function Settings({
         <PanelBoundary key="accounts-connect">{accountsSection.connect}</PanelBoundary>
       ) : (
         <>
-          <header className="b-section-head">
-            {view.back}
-            <h3 id="b-section-title" tabIndex={-1}>
-              {view.title}
-            </h3>
+          <TitleRow
+            back={view.back}
+            backTo={view.backTo}
+            mark={view.mark}
+            title={view.title}
+            actions={view.actions}
+            actionRef={setActionSlot}
+          >
             {section === "appearance" && page === null && <AppearanceModes />}
-          </header>
+          </TitleRow>
           <div className="b-section-body">
-            <PanelBoundary key={section}>{view.body}</PanelBoundary>
+            <PageActionSlot.Provider value={actionSlot}>
+              <PanelBoundary key={section}>{view.body}</PanelBoundary>
+            </PageActionSlot.Provider>
           </div>
           {view.foot && <footer className="b-section-foot">{view.foot}</footer>}
         </>
@@ -936,6 +964,18 @@ export function Settings({
             >
               <SectionIcon id="access" engine={engine} />
               <span>{ACCESS_WORDS.section}</span>
+              <ChevronIcon className="b-nav-chevron" />
+            </button>
+          )}
+          {id === "allowed" && computerUse && (
+            <button
+              type="button"
+              className="b-nav-item"
+              aria-current={section === "computer-use" ? "page" : undefined}
+              onClick={() => setSection("computer-use")}
+            >
+              <SectionIcon id="computer-use" engine={engine} />
+              <span>{COMPUTER_USE_TITLE}</span>
               <ChevronIcon className="b-nav-chevron" />
             </button>
           )}

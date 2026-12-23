@@ -246,6 +246,18 @@ describe("A mention in a server", () => {
     expect(at.engine.deliveries).toHaveLength(2);
   });
 
+  it("#4187: an answer that waited for Discord's limit isn't posted once its link is over", async () => {
+    const { engine, delivery, thread } = await ready();
+    const headers = { "retry-after": "0.5" };
+    server.gateway.next.push(new Response("{}", { status: 429, headers }));
+    const sent = server.send(engine, delivery, { as: "post", text: "canary-answer" });
+    await soon(() => expect(server.gateway.next).toEqual([]));
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    expect(await sent).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
+    await soon(() => expect(server.gateway.texts(thread)).toEqual([LINES.noAnswer()]));
+    expect(JSON.stringify(server.gateway.asked)).not.toContain("canary-answer");
+  });
+
   it("#4187: where the app may open no thread, it says so and nothing runs", async () => {
     const engine = await server.engine();
     await server.link(engine, "channel");

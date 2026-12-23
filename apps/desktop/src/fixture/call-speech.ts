@@ -6,6 +6,8 @@
 //   &callspeech=speech-refused  the system refuses speech recognition
 //   &callspeech=failed          the microphone stops on its own 3 s after the call is on
 //   &callspeech=voice-failed    the voice can't read a reply
+//   &callspeech=later           the device answers late: Call comes once a check calls
+//                               `clawtrateCallSpeech.offer()`
 // The bot answers each thing said on the call as the engine would: its turn runs for WORK_MS, then
 // its reply is the task's message, tagged with the call.
 //   &callbot=silent             its turn runs and ends with no reply
@@ -55,6 +57,23 @@ export function fixtureCallSpeech(
   const voice = scriptedVoice(
     scene === "voice-failed" ? { fail: "The voice stopped working." } : {},
   );
+  if (scene === "later") {
+    let on = false;
+    const changed = new Set<() => void>();
+    Object.assign(speech, {
+      offered: {
+        on: () => on,
+        subscribe(listener: () => void) {
+          changed.add(listener);
+          return () => void changed.delete(listener);
+        },
+      },
+      offer() {
+        on = true;
+        for (const listener of [...changed]) listener();
+      },
+    });
+  }
   const bot = params.get("callbot");
   bridge.speech = bridge.callSpeech = speech;
   bridge.voice = voice;

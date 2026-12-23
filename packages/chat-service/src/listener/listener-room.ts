@@ -4,7 +4,7 @@ import { CHAT_PROTOCOL, utf8Length } from "@clawtrate/core";
 import { engineSigned, randomToken } from "../crypto.ts";
 import { CLOSED, SIGN_IN_MS, type RoomSocket } from "../engine-room.ts";
 import { MINUTE, minuteLimit } from "../room.ts";
-import type { ListenerPort, Parts, RoomHost } from "../room.ts";
+import type { HeardFileSend, ListenerPort, Parts, RoomHost } from "../room.ts";
 import { record, type CallAnswer } from "../slack.ts";
 import {
   callOf,
@@ -157,28 +157,27 @@ export class ListenerRoom implements ListenerPort {
     return { answer, id, at };
   }
 
-  file(
-    given: { channel: string; name: string; size: number },
-    body: ReadableStream<Uint8Array>,
-  ): Promise<CallAnswer> {
+  file(given: HeardFileSend, body: ReadableStream<Uint8Array>): Promise<CallAnswer> {
     const work = this.#files.then(() => this.#carry(given, body));
     this.#files = work.catch(() => {});
     return work;
   }
   /** Piece by piece, no faster than the listener hands them on. */
-  async #carry(
-    given: { channel: string; name: string; size: number },
-    body: ReadableStream<Uint8Array>,
-  ): Promise<CallAnswer> {
+  async #carry(given: HeardFileSend, body: ReadableStream<Uint8Array>): Promise<CallAnswer> {
     const reader = body.getReader();
-    const call = callOf({ call: "file", ...given });
+    const { installationId, engineId, linkId, threadId, name, size } = given;
     try {
+      const channel = await this.#parts
+        .installation(installationId)
+        .heardFile(engineId, linkId, threadId);
+      if (channel === null) return { ok: false, why: "not-linked" };
+      const call = callOf({ call: "file", channel, name, size });
       if (!call) return { ok: false, why: "refused" };
       const { answer, at, id } = this.#ask(call, FILE_MS);
       if (!at) return await answer;
       let over = false;
       let room = FILE_WINDOW;
-      let left = call.call === "file" ? call.size : 0;
+      let left = size;
       let go = () => {};
       this.#more = (one) => {
         if (one !== id) return;
@@ -188,6 +187,8 @@ export class ListenerRoom implements ListenerPort {
       void answer.then(() => {
         over = true;
         go();
+        // Nobody waits for the rest of it, so it doesn't hold up the next one.
+        void reader.cancel().catch(() => {});
       });
       try {
         while (!over) {

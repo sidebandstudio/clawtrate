@@ -4,6 +4,7 @@
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
 import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
+import { keepSubscriptionName } from "../turns/use.ts";
 import { cleanText, MAX_SUBSCRIPTION_WINDOWS } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -1177,6 +1178,7 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
       );
     }
     forgetNeverSignedIn(db, id);
+    keepSubscriptionName(db, id);
     db.prepare("DELETE FROM subscription_state WHERE subscription_id = ?").run(id);
     db.prepare("DELETE FROM subscriptions WHERE id = ?").run(id);
   },
