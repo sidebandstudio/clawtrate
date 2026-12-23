@@ -11,8 +11,10 @@ const LIMITS = {
   secondary: { usedPercent: 1, windowDurationMins: 10080, resetsAt: null },
 };
 
+const CHATGPT = { type: "chatgpt", email: null, planType: "plus", workspaceName: null };
+
 /** `limits` answers the ask: a snapshot, "refused", "empty" for no answer in it, or "slow" for never. */
-function standIn(limits: unknown) {
+function standIn(limits: unknown, account: unknown = CHATGPT) {
   const methods: string[] = [];
   const waits: { ms: number; wake: () => void }[] = [];
   const clock: Clock = { sleep: (ms) => new Promise((wake) => waits.push({ ms, wake })) };
@@ -20,10 +22,7 @@ function standIn(limits: unknown) {
     const frames = new EventEmitter();
     const answer = (method: string): Record<string, unknown> | undefined => {
       if (method === "initialize") return { result: {} };
-      if (method === "account/read") {
-        const account = { type: "chatgpt", email: null, planType: "plus", workspaceName: null };
-        return { result: { account, requiresOpenaiAuth: true } };
-      }
+      if (method === "account/read") return { result: { account, requiresOpenaiAuth: true } };
       if (method === "account/rateLimits/read" && limits === "slow") return undefined;
       if (method === "account/rateLimits/read" && limits === "empty") return { result: null };
       if (method === "account/rateLimits/read" && limits !== "refused")
@@ -90,5 +89,20 @@ describe("the limits a look asks Codex for", () => {
     await expect.poll(() => slow.waits.some(({ ms }) => ms === LIMITS_READ_MS)).toBe(true);
     for (const { ms, wake } of slow.waits) if (ms === LIMITS_READ_MS) wake();
     expect(await looking).toEqual({ found: true, signedIn: true, plan: "plus" });
+  });
+
+  it("#4656: a sign-in Codex says has no plan, as an API key, is told apart when asked, and one it doesn't name isn't", async () => {
+    const none = { found: true, signedIn: true, limits: { windows: [], none: true } };
+    for (const type of ["apiKey", "amazonBedrock", "gcp"]) {
+      expect(await standIn("refused", { type }).look(() => true)).toEqual(none);
+      expect(await standIn("refused", { type }).look(() => false)).not.toHaveProperty("limits");
+    }
+    expect(await standIn("refused", { type: "newer" }).look(() => true)).not.toHaveProperty(
+      "limits",
+    );
+    // Limits it gives all the same are what it gave.
+    expect(await standIn(LIMITS, { type: "apiKey" }).look(() => true)).toMatchObject({
+      limits: { windows: [{ id: "primary" }, { id: "secondary" }] },
+    });
   });
 });

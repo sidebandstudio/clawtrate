@@ -1,5 +1,6 @@
-// What a subscription is called, in one place for the engine, the app and the phone: the plan a
-// person pays for ("Your ChatGPT plan"), and beside it its own name ("Your ChatGPT plan · Work").
+// What a subscription is called, in one place for the engine, the app and the phone. The engine's
+// sentences and the Mac name its agent's program ("Codex · Work", `programNameOf`); the phone's own
+// lists name the plan a person pays for ("Your ChatGPT plan · Work", `subscriptionNameOf`).
 // Its own module, with no values from the wire, so a screen can name one without loading the engine's wire.
 
 import type { BotAgent } from "./frames.ts";
@@ -12,6 +13,14 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   kiro: "Kiro",
   copilot: "GitHub Copilot",
 };
+
+/**
+ * What the engine's sentences call a subscription, anywhere in one: its agent's program, then the
+ * name a person `given` it ("Codex · Work"); the program alone for the agent's own. No two of an
+ * agent's have one name, so none read alike. No-break spaces, so a sentence never breaks there.
+ */
+export const programNameOf = (agent: BotAgent, given: string | null): string =>
+  given === null ? AGENT_NAMES[agent] : `${AGENT_NAMES[agent]}\u00a0·\u00a0${given}`;
 
 /** The service a person pays for, by the agent that runs on it: what a plan is named after. */
 export const PLAN_SERVICES: Readonly<Record<string, string>> = {

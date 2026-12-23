@@ -162,7 +162,7 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
   try {
     await engine.open(page);
     await makeBot(page, "Otto", "opencode:opencode", async (choice) => {
-      await expect(choice).toContainText("Through OpenCode on this Mac.");
+      await expect(choice).toContainText("OpenCode");
       await picture(page, "new-bot");
     });
 

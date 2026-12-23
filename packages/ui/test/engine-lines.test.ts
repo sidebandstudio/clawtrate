@@ -142,7 +142,9 @@ describe("the words of the engine's lines", () => {
     } as const;
     const plus = "ChatGPT plan\u00a0·\u00a0Plus";
     const work = "ChatGPT plan\u00a0·\u00a0Work";
-    expect(said(moved)).toBe(`Ada moved itself to your ${work}, with Codex's own choice of model.`);
+    expect(said(moved)).toBe(
+      `Ada moved itself to your ${work}, and now uses the model Codex picks.`,
+    );
     expect(runsOnUndoWords(moved)).toBe(`Undo: back to your ${plus}`);
     expect(said(moved, true)).toBe(`Putting back your ${plus}…`);
     expect(said({ ...moved, undone: true })).toBe(`Ada moved back to your ${plus}.`);
@@ -295,7 +297,7 @@ describe("the words of the engine's lines", () => {
     expect(imports).toEqual([
       'import type { EngineLine, LimitLowered, RunsOnSide } from "@clawtrate/core";',
       'import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";',
-      'import { subscriptionNameOf } from "@clawtrate/engine/subscription-name";',
+      'import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";',
       'import { blockedWords } from "./bots/rule-words.ts";',
       'import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";',
     ]);

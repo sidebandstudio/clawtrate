@@ -26,10 +26,10 @@ import { reconnect } from "./link-chips-helpers.ts";
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
 
-/** Codex's own subscription, by its one name: "Your ChatGPT plan", or beside Work its "· Default". */
-const CHATGPT = /^Your ChatGPT plan(\s·\sDefault)?,/;
+/** Codex's own subscription, by its one name: its program's. Another of its goes on with " · ". */
+const CODEX = /^Codex(,|$)/;
 
-/** New bot's Runs on step on the engine, with "Your ChatGPT plan" chosen: its radio group. */
+/** New bot's Runs on step on the engine, with "Codex" chosen: its radio group. */
 async function accountStep(page: Page, theme: Theme = "dark") {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, theme);
   await onEngine(page);
@@ -39,13 +39,13 @@ async function accountStep(page: Page, theme: Theme = "dark") {
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
-  await choices.getByRole("radio", { name: CHATGPT }).click();
-  await expect(choices.getByRole("radio", { name: CHATGPT })).toBeChecked();
+  await choices.getByRole("radio", { name: CODEX }).click();
+  await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
   // Each account beside its agent's logo, one that can't answer too; its name is its own.
   for (const [name, logo] of [
-    [CHATGPT, "codex"],
-    [/^Your Claude plan,/, "claude-code"],
-    [/^Your ChatGPT plan\s·\sWork,/, "codex"],
+    [CODEX, "codex"],
+    [/^Claude Code(,|$)/, "claude-code"],
+    [/^Codex\s·\sWork(,|$)/, "codex"],
   ] as const)
     await expect(
       choices.getByRole("radio", { name }).locator(`.agent-tile[data-logo="${logo}"] svg`),
@@ -248,7 +248,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const title = choices
         .locator('[data-value="codex:work"] .b-choice-title')
         .filter({ hasText: long });
-      await expect(title).toHaveText(`Your ChatGPT plan · ${long}`);
+      await expect(title).toHaveText(`Codex · ${long}`);
       // Whole: nothing of it is cut off at its end.
       expect(await title.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
       await picture(page, `new-bot-engine-long-name-dark-${size.name}.png`);
@@ -264,7 +264,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
       await page.getByRole("button", { name: "Next" }).click();
       const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
-      await choices.getByRole("radio", { name: CHATGPT }).click();
+      await choices.getByRole("radio", { name: CODEX }).click();
       await expect(newBot(page).getByTestId("model-plain")).toHaveCount(0);
       await expect(newBot(page).getByTestId("model-select")).toHaveAccessibleName(
         "Model: Codex picks",
@@ -302,7 +302,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(
         newBot(page)
           .getByRole("radiogroup", { name: "Subscriptions" })
-          .getByRole("radio", { name: CHATGPT }),
+          .getByRole("radio", { name: CODEX }),
       ).toBeVisible();
       await page.mouse.move(0, 0);
       await settle(page);
@@ -368,7 +368,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const dialog = newBot(page);
       await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
       const choices = dialog.getByRole("radiogroup", { name: "Subscription" });
-      await expect(choices.getByRole("radio", { name: CHATGPT })).toBeChecked();
+      await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
       for (const name of [/Not on this Mac$/, /Not signed in$/])
         await expect(choices.getByRole("radio", { name })).toBeDisabled();
       await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
@@ -511,13 +511,13 @@ async function chooseMachine(
   await dialog.getByRole("textbox", { name: "Name" }).fill("Wren");
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keep a reading list.");
   await dialog.getByRole("button", { name: "Next" }).click();
-  await dialog.getByRole("radio", { name: CHATGPT }).click();
+  await dialog.getByRole("radio", { name: CODEX }).click();
   await expect(dialog.getByTestId("create")).toBeEnabled();
   await machine(page).press("ArrowDown");
   await expect(dialog.getByRole("menuitemradio", { name: "This Mac" })).toBeFocused();
 }
 
-const STUDIO_PLAN = /^Your ChatGPT plan, Through Codex on Studio/;
+const STUDIO_PLAN = /^Codex, ChatGPT Pro$/;
 
 // Studio has a subscription with the same id but no model list.
 async function showStudio(page: Page, fresh: boolean) {
@@ -541,6 +541,7 @@ async function showStudio(page: Page, fresh: boolean) {
                   ...state.accounts.accounts[0]!,
                   title: "Studio plan",
                   detail: "Through Codex on Studio.",
+                  plan: "pro",
                 },
               ],
               models: [state.accounts.models[0]!],
@@ -875,7 +876,7 @@ test("#3734: a lost Create, after a reconnect to the same engine, goes again wit
     }));
   }, unreadEvidence);
   const dialog = newBot(page);
-  await expect(dialog.getByRole("radio", { name: CHATGPT })).toBeChecked();
+  await expect(dialog.getByRole("radio", { name: CODEX })).toBeChecked();
   await dialog.getByTestId("model-select").click();
   await page
     .getByRole("menu", { name: "Model" })
@@ -901,7 +902,7 @@ test("#3734: a lost Create, after a reconnect to the same engine, goes again wit
       };
     });
   });
-  await expect(dialog.getByRole("radio", { name: CHATGPT })).toBeChecked();
+  await expect(dialog.getByRole("radio", { name: CODEX })).toBeChecked();
   await page.evaluate(() => {
     (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
       ...state,

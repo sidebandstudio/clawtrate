@@ -154,7 +154,7 @@
       - button "Rules None"
     - region "Model":
       - heading "Model" [level=3]
-      - button "Runs on, Your ChatGPT plan. Open.": Runs on Your ChatGPT plan
+      - button "Runs on, Codex. Open.": Runs on Codex
       - 'button "Model: Codex picks"': Codex picks
     - region "Routines":
       - button "Routines"
