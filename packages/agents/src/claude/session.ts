@@ -34,6 +34,7 @@ import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
 import { isPicture, withFiles, withUnseenFiles } from "../files.ts";
+import { ruleKind } from "../rules.ts";
 import { OpenWork } from "../settle.ts";
 import { cleanText } from "../text.ts";
 import { addTokens, NO_TOKENS } from "../usage.ts";
@@ -711,7 +712,10 @@ export class ClaudeSession implements AgentSession {
     const tools = [
       ...new Set([
         ...names.filter((name) => !own(name)),
-        ...servers.flatMap(({ name }) => (name === engine ? [] : [`mcp__${name}`])),
+        // One with two underscores in its name would read as a tool of another server.
+        ...servers
+          .filter(({ name }) => name !== engine && ruleKind(`mcp__${name}`) === "server")
+          .map(({ name }) => `mcp__${name}`),
       ]),
     ];
     const shown = JSON.stringify(tools);

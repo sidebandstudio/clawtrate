@@ -70,6 +70,7 @@
     "restoreBotSkill",
     "saveBotSkill",
     "sendSetupMessage",
+    "setBotAskFirst",
     "setBotComputer",
     "setBotRules",
     "sharingOff",

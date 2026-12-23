@@ -74,6 +74,13 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
           status: bot.ruleStatus,
         },
       }),
+    ...(bot.askFirst !== undefined && { askFirst: [...bot.askFirst] }),
+    ...(bot.canAsk !== undefined && {
+      canAsk: {
+        ...(bot.canAsk.without && { without: [...bot.canAsk.without] }),
+        connected: bot.canAsk.connected,
+      },
+    }),
     ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
     ...(bot.allowedAt !== undefined && { allowedAt: [...bot.allowedAt] }),
     ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),

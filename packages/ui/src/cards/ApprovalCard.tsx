@@ -822,6 +822,7 @@ function PendingApproval({
             {line}
           </p>
         ))}
+      {view.ruleLine && <p className="request-reason">{view.ruleLine}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (
         <ul className="request-warnings">
