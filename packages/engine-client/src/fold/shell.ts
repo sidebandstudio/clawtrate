@@ -18,7 +18,7 @@ import type {
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
 import { botTeamsOf, teamChatOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
-import { serviceLinksOf } from "./service-links.ts";
+import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
 import {
   offeredBy,
   type Shell,
@@ -337,13 +337,20 @@ export function foldShell(
   shell: Shell,
   read: ReadStamp,
   pictureOf: (bot: ShellBot) => string | null = () => null,
+  /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
+  showsServiceWaits = false,
 ): ClawtrateState {
   const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
   const bots = keep(state.bots, shown, (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
   const byId = new Map(shell.bots.map((bot) => [bot.id, bot]));
-  for (const task of shell.tasks) grouped[task.botId]?.push(taskOf(task, byId.get(task.botId)));
+  const waits = showsServiceWaits ? serviceWaitsIn(shell) : undefined;
+  for (const task of shell.tasks) {
+    const serviceWaits = waits?.get(task.id);
+    const row = taskOf(task, byId.get(task.botId));
+    grouped[task.botId]?.push(serviceWaits ? { ...row, serviceWaits } : row);
+  }
   const tasksByBot: Record<string, Task[]> = {};
   for (const [botId, tasks] of Object.entries(grouped)) {
     tasksByBot[botId] = keep(state.tasksByBot[botId], tasks, (task) => task.key);

@@ -97,6 +97,8 @@ describe("#4187: linking a bot to Slack or Discord", () => {
       { type: "changeServiceLinkPlace", linkId: "l", placeId: "C2", reviewed: 1, stamp },
       { type: "retryServiceLinks", stamp },
       { type: "unlinkService", linkId: "l", reviewed: 1, stamp },
+      { type: "readServiceWaits", key: "t", stamp },
+      { type: "decideServiceWait", seq: 1, decision: "post", digest: "d", stamp },
     ];
     for (const command of commands)
       await expect(me.apply(command), command.type).rejects.toBeInstanceOf(NotAvailable);

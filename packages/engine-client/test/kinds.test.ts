@@ -49,6 +49,7 @@ const EVERY: Record<Kind, 0> = {
   setGoogleAccess: 0, setGoogleSend: 0, removeGoogleAccess: 0, readGoogleActivity: 0, readGoogleSendActivity: 0,
   googleSignIn: 0, googleSignInCancel: 0, googleRemovalAsk: 0, googleRemovalAnswer: 0,
   startServiceLink: 0, linkServiceChannel: 0, cancelServiceLink: 0, confirmServiceLink: 0, changeServiceLinkBot: 0, setServiceLinkUse: 0, setServiceLinkRead: 0, readServiceChannels: 0, changeServiceLinkPlace: 0, retryServiceLinks: 0, unlinkService: 0,
+  readServiceWaits: 0, decideServiceWait: 0,
   createBotTeam: 0, updateBotTeam: 0, removeBotTeam: 0, restoreBotTeam: 0, openBotTeamChat: 0, stopBotTeam: 0,
   askAgent: 0, stopAskingAgent: 0, listAskableSubscriptions: 0,
   importHomes: 0, importPreview: 0, importStart: 0, importStop: 0, importResult: 0, importUndo: 0,

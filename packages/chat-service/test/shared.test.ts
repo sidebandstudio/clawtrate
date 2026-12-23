@@ -118,6 +118,22 @@ describe("a shared channel", () => {
     expect(world.slack.of("respond").at(-1)!.body).toMatchObject({ delete_original: true });
   });
 
+  it("#4187: a press on a card settled in Clawtrate puts that in the card's place, and leaves an offer as it is", async () => {
+    const engine = await world.engine({ got: () => "duplicate" });
+    await inChannel(engine);
+    for (const [action, replaced] of [
+      ["post", true],
+      ["dont", true],
+      ["new-chat", false],
+    ] as const) {
+      await world.post(press("link-1 card-1", action));
+      await world.host.settled();
+      const { body } = world.slack.of("respond").at(-1)!;
+      expect(body).toMatchObject({ text: LINES.settled(), replace_original: replaced });
+      if (replaced) expect(body.attachments).toEqual([]);
+    }
+  });
+
   it("#4187: a press on a card says so to its person once its link is gone, and keeps nothing", async () => {
     const engine = await world.engine();
     await inChannel(engine);

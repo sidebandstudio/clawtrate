@@ -30,6 +30,8 @@ const ALLOWED: Record<string, string> = {
     "one entry for each engine client the app holds, gone with that client",
   // Static: built once from constants, never grown.
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
+  "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
+    "static, the answers to what waits from Slack and Discord",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
   "packages/core/src/des.ts:IP": "static, DES's initial permutation",

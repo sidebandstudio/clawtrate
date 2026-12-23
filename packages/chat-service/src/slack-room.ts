@@ -588,6 +588,18 @@ export class SlackRoom extends InstallationRoom {
       duplicate: LINES.settled,
     }[result];
     if (result === "waiting") return this.#showLine(link, spot, thread, line(bot));
+    // Settled in Clawtrate, and only a press lets the card itself say so (see "card-gone").
+    if (
+      result === "duplicate" &&
+      what.kind === "press" &&
+      what.press !== "new-chat" &&
+      spot.response
+    )
+      return void (await this.#respond(spot.response, {
+        text: line(bot),
+        replace_original: true,
+        attachments: [],
+      }));
     await this.#say(spot, line(bot), link);
   }
 

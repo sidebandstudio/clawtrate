@@ -1244,6 +1244,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsFiles: true,
       showsMailFiles: true,
       readsProgress: true,
+      showsServiceWaits: true,
     });
 
   /**
@@ -1425,6 +1426,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsFiles: true,
         showsMailFiles: true,
         readsProgress: true,
+        showsServiceWaits: true,
       });
       const outcome = await joined(pairing, url, engineId, signal);
       if (outcome === "in" && paired !== null) {
