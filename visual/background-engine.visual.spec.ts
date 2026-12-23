@@ -285,11 +285,50 @@ const OFFER = "Clawtrate also runs in the background on this Mac";
 const SHARING =
   "Sharing is off there. Connecting turns it on, so phones and other apps can connect with a setup code.";
 
+const LET_IN =
+  "You're let in. When you're done here, press Connect. Clawtrate then restarts and shows those bots.";
+
+const WORKING =
+  "Something here isn't finished, or hasn't been sent. Finish it or close it, then press Connect.";
+const SENDING = "Your message is still on its way. Wait until it's sent, then press Connect.";
+const NOW_BESIDE = "You're let in. Those bots are now beside yours.";
+
+/** The yes came: the host lists the background bots beside the app's own, and shows the same ones. */
+const letInBeside = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => {
+      const { join: _over, ...engine } = state.connection.backgroundEngine!;
+      const { bots, tasksByBot } = state;
+      const wren = { ...bots[0]!, id: "wren", name: "Wren" };
+      const home = { connected: true, gatewayId: state.connection.gatewayId };
+      return {
+        ...state,
+        botHomeId: "own",
+        botHomes: [
+          { ...home, id: "own", name: "Clawtrate", kind: "here", current: true, bots, tasksByBot },
+          {
+            ...home,
+            id: "background",
+            gatewayId: "background",
+            name: "This Mac",
+            kind: "code",
+            thisMac: true,
+            current: false,
+            bots: [wren],
+            tasksByBot: {},
+          },
+        ],
+        connection: { ...state.connection, backgroundEngine: engine },
+      };
+    });
+  });
+
 /** Each offer the card shows: its grey line and its one button. */
 const OFFERS: { name: string; line: string | null; button: string }[] = [
   {
     name: "device-removed",
-    line: "This app was removed from it, so you can't see its bots here.",
+    line: "This app's connection to it has ended, so you can't see its bots here.",
     button: "Connect again",
   },
   { name: "computer-removed", line: "You removed it from this app.", button: "Connect again" },
@@ -308,6 +347,7 @@ const OFFERS: { name: string; line: string | null; button: string }[] = [
     button: "Try again",
   },
   { name: "bare", line: "Connect to see its bots here.", button: "Connect" },
+  { name: "let-in", line: LET_IN, button: "Connect" },
 ];
 
 /** A row's buttons, by their names, in the order the keyboard reaches them. */
@@ -368,6 +408,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `background-offer-device-removed-light-${size.name}.png`);
     });
 
+    test("#4124: the first-run page says it was let in, and how to go on, light", async ({
+      page,
+    }) => {
+      await firstRun(page, "let-in", "light");
+      await picture(page, `background-offer-let-in-light-${size.name}.png`);
+    });
+
+    for (const [answer, words] of [
+      ["working", WORKING],
+      ["sending", SENDING],
+    ] as const)
+      test(`#4124: the first-run page says why Connect waits, and what to do: ${answer}`, async ({
+        page,
+      }) => {
+        const shown = await firstRun(page, "let-in", undefined, answer);
+        const card = shown.getByTestId("background-engine");
+        await card.getByRole("button", { name: "Connect" }).click();
+        await expect(card.getByRole("alert")).toHaveText(words);
+        await expect(card.locator("small")).toHaveText(LET_IN);
+        await expect(card.getByRole("button", { name: "Connect" })).toBeEnabled();
+      });
+
     test("#4124: the first-run page says why when the bots there aren't running", async ({
       page,
     }) => {
@@ -414,6 +476,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const card = settings.getByTestId("background-engine");
       await expect(card.locator("small")).toHaveText(SHARING);
       await picture(page, `background-computers-sharing-off-dark-${size.name}.png`);
+    });
+
+    test("#4124: Settings › Computers, let in beside the app's own bots, says Connect lists the others", async ({
+      page,
+    }) => {
+      const settings = await computers(page, "let-in");
+      const card = settings.getByTestId("background-engine");
+      await expect(card.locator("small")).toHaveText(
+        "You're let in. When you're done here, press Connect. Those bots are then listed beside yours.",
+      );
+    });
+
+    test("#4124: a yes that comes while the card still waits says where those bots are, and opens nothing", async ({
+      page,
+    }) => {
+      const settings = await computers(page, "waiting");
+      const card = settings.getByTestId("background-engine");
+      const cancel = card.getByRole("button", { name: "Cancel" });
+      await cancel.focus();
+      await letInBeside(page);
+      await expect(card.locator("small")).toHaveText(NOW_BESIDE);
+      expect(await buttonNames(card)).toEqual([]);
+      // The keyboard's place stays on the card, and the page is the one the person is on.
+      await expect(card.locator(":focus")).toHaveCount(1);
+      await expect(settings.getByTestId("machines")).toBeVisible();
+      await picture(page, `background-computers-now-beside-dark-${size.name}.png`);
+      // Another section opened, it has said it.
+      if (size.phone) await settings.getByRole("button", { name: "Back to settings" }).click();
+      await settings.getByRole("button", { name: "General", exact: true }).click();
+      await expect(page.getByText(NOW_BESIDE)).toHaveCount(0);
     });
 
     test("#4124: Settings › Computers offers to connect beside the app's own bots, light", async ({
@@ -480,7 +572,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await drop(page, { ...OPEN, offer: "device-removed" }, ENDED);
       const card = page.getByTestId("background-screen").getByTestId("background-engine");
       await expect(card.locator("small")).toHaveText(
-        "This app was removed from it, so you can't see its bots here.",
+        "This app's connection to it has ended, so you can't see its bots here.",
       );
       // None of its bots shows any more.
       await expect(field).toHaveCount(0);
@@ -684,6 +776,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "To remove every phone and app at once, including this one, run this in Terminal:",
       );
       await expect(cards.last().locator("code")).toHaveText(`${PROGRAM} sharing off`);
+      await expect(cards.last()).toContainText(
+        "This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.",
+      );
+      // Right under the command, not beside it.
+      const ran = (await cards.last().locator(".command").boundingBox())!;
+      const under = (await cards.last().locator(".other-code-under").boundingBox())!;
+      expect(under.y).toBeGreaterThanOrEqual(ran.y + ran.height);
+      expect(under.y - ran.y - ran.height).toBeLessThan(20);
       await picture(page, `background-phones-no-way-in-dark-${size.name}.png`);
       // Without Tailscale, the Wi-Fi's command.
       await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: false, available: false } });
@@ -965,7 +1065,7 @@ test.describe("What this Mac's background engine's buttons do", () => {
     // Joined: the host takes the offer away, and the restart follows.
     await tell(page, { state: "open", version: "1.5.0", sharing: true, app: "beside" });
     await expect(shown.getByTestId("background-engine").locator("small")).toHaveText(
-      "This app was removed from it, so you can't see its bots here.",
+      "This app's connection to it has ended, so you can't see its bots here.",
     );
     await expect(button).toHaveAttribute("aria-disabled", "true");
     // Pressed anyway: an aria-disabled button still takes a click.
@@ -986,6 +1086,32 @@ test.describe("What this Mac's background engine's buttons do", () => {
     );
     await expect(card.locator("small")).toHaveText("To start them, restart this Mac.");
     await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("#4124: let in while something goes on here, Connect stays on the card and says why, however often it is pressed", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "device-removed", undefined, "changed");
+    const card = shown.getByTestId("background-engine");
+    await hold(page);
+    await shown.getByRole("button", { name: "Connect again" }).click();
+    await tell(page, { ...OPEN, app: "beside", offer: "let-in" });
+    await release(page);
+    await expect(card.locator("small")).toHaveText(LET_IN);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await answers(page, "working");
+    const connect = card.getByRole("button", { name: "Connect", exact: true });
+    for (const count of [2, 3]) {
+      await connect.click();
+      await expect.poll(() => presses(page)).toHaveLength(count);
+      await expect(connect).not.toHaveAttribute("aria-disabled");
+      await expect(card.getByRole("alert")).toHaveText(WORKING);
+    }
+    expect((await presses(page)).at(-1)).toEqual({
+      type: "backgroundEngineConnect",
+      drawn: { state: "open", offer: "let-in", app: "beside" },
+      sharing: false,
+    });
   });
 
   test("#4124: sharing-off turns the card into Turn on sharing and connect", async ({ page }) => {
@@ -1034,7 +1160,7 @@ test.describe("What this Mac's background engine's buttons do", () => {
     await release(page);
     await expect(alert).toHaveText(failed);
     for (const [answer, says] of [
-      ["working", "One of your bots is working. Try again once it's done."],
+      ["working", WORKING],
       ["busy", BACKGROUND_ENGINE_SAYS.pressing],
       ["failed", failed],
     ] as const) {
@@ -1111,7 +1237,7 @@ test.describe("What this Mac's background engine's buttons do", () => {
     await tell(page, { ...OPEN, offer: "opened-without" });
     await expect(foot(page)).toContainText("Not connected");
     await expect(screen.locator("small")).toHaveText(
-      "This app was removed from it, so you can't see its bots here.",
+      "This app's connection to it has ended, so you can't see its bots here.",
     );
     await expect(screen.getByRole("button", { name: "Open without them" })).toHaveAttribute(
       "aria-disabled",
@@ -1125,9 +1251,7 @@ test.describe("What this Mac's background engine's buttons do", () => {
     await button.click();
     await expect.poll(() => presses(page)).toHaveLength(1);
     await expect(button).not.toHaveAttribute("aria-disabled");
-    await expect(page.getByRole("alert")).toHaveText(
-      "One of your bots is working. Try again once it's done.",
-    );
+    await expect(page.getByRole("alert")).toHaveText(WORKING);
   });
 
   test("#4124: the cover closes by itself when the bots answer", async ({ page }) => {

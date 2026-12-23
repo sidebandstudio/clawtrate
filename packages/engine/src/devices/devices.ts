@@ -243,6 +243,8 @@ export interface Devices {
   mayLetIn(id: string): boolean;
   /** Whether it may, or may once it says where it runs: one that hasn't said yet counts. */
   mightLetIn(id: string): boolean;
+  /** Whether it said it runs on the engine's own computer. */
+  isHere(id: string): boolean;
   /** Keeps where the device says it runs. Once on the engine's own computer, it stays there. */
   setHere(id: string, here: boolean): void;
   /**
@@ -622,6 +624,7 @@ export function createDevices(options: DevicesOptions): Devices {
         ? { requests: [...waiting.values()].map(request), ...(answered && { answered }) }
         : undefined,
     mayLetIn,
+    isHere: (id) => sessions.get(id)?.here === true,
     mightLetIn,
     setHere(id, here) {
       const session = sessions.get(id);

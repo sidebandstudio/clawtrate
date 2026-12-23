@@ -13,7 +13,7 @@
   - button "This Mac, not connected."
   - button "Settings"
 - separator "Sidebar width"
-- status: Clawtrate also runs in the background on this Mac This app was removed from it, so you can't see its bots here.
+- status: Clawtrate also runs in the background on this Mac This app's connection to it has ended, so you can't see its bots here.
 - button "Open without them"
 - button "Connect again"
 - status

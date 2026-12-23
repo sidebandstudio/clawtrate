@@ -16,7 +16,7 @@ import {
 const bridge = {
   send: () => Promise.resolve(),
   invoke: () => new Promise(() => {}),
-  getState: () => ({ connection: {} }),
+  getState: () => ({ connection: {}, bots: [] }),
   subscribe: () => () => {},
 } as unknown as ClawtrateBridge;
 

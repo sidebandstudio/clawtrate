@@ -846,14 +846,43 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     options,
     noAddress,
   );
-  printCode(answer, values.json === true, options.stdout);
+  // Run as root, `pair` takes only the engine's own address, or one typed.
+  const typed = host?.startsWith("[") ? `'${host}'` : host;
+  const flag = typed === undefined || values.tailscale === true ? "" : ` --host ${typed}`;
+  printCode(answer, values.json === true, options, flag);
 }
 
-/** Under a code whose device will wait, as the engine says with it (`ServerOwner.codeWaits`). */
-const WAITS = "It waits for your yes on a device that's already connected.";
+const NOBODY = "No other device can say yes yet.";
+
+/**
+ * The line under a code whose device will wait, as the engine says with it (`ServerOwner.codeWaits`,
+ * `codeInstead`): whose yes it waits for or, with no device to give one, what works in its place.
+ * `flag`: this `pair`'s own, for the administrator's. Only on a Mac does `sudo` keep the person's
+ * home, where `pair` looks for the engine.
+ */
+function waitLines(answer: ControlAnswer & { ok: true }, flag: string, platform: string): string[] {
+  const { waits, instead } = answer;
+  if (waits === true) return ["It waits for your yes on a device that's already connected."];
+  if (typeof instead !== "string") return [];
+  if (instead === "app")
+    return [`${NOBODY} Make the code in the app instead: Settings › Computers.`];
+  if (instead === "account")
+    return [
+      `${NOBODY} An administrator of this computer can make your account an administrator too. Then run this again. Your account can be changed back afterwards.`,
+    ];
+  if (instead === "administrator" && platform === "darwin")
+    return [`${NOBODY} Run this with sudo, as this computer's administrator.`];
+  if (instead === "administrator" || instead === "nobody") return [NOBODY];
+  return [`${NOBODY} Make the code with the administrator's command instead: ${instead}${flag}`];
+}
 
 /** A code made, as `pair` prints it: the code, when it ends, the address and the link. */
-function printCode(answer: ControlAnswer & { ok: true }, json: boolean, stdout: Writable): void {
+function printCode(
+  answer: ControlAnswer & { ok: true },
+  json: boolean,
+  { stdout, platform }: ControlCommandOptions,
+  flag: string,
+): void {
   const code = answer.code as string;
   const [pin, key] = [answer.pin, answer.key].map((each) =>
     typeof each === "string" ? each : undefined,
@@ -875,7 +904,7 @@ function printCode(answer: ControlAnswer & { ok: true }, json: boolean, stdout: 
     [
       `Code: ${code}`,
       `Good once, until ${expires}.`,
-      ...(answer.waits === true ? [WAITS] : []),
+      ...waitLines(answer, flag, platform),
       `Address: ${host}`,
       `Link: ${pairLink(host, code, pin, key)}`,
       "",
@@ -897,7 +926,7 @@ async function pairLan(
     (reason) =>
       noKey(`pair${homeFlag(values.home)}`, reason, options.program) ?? new Refusal(reason, "lan"),
   );
-  printCode(answer, values.json === true, options.stdout);
+  printCode(answer, values.json === true, options, " --lan");
 }
 
 /**
@@ -935,7 +964,13 @@ async function pairHere(
     answer.key as string,
   );
   options.stdout.write(
-    `Code: ${code}\nGood once, until ${expires}, from this computer only.\n${answer.waits === true ? `${WAITS}\n` : ""}Link: ${link}\n`,
+    [
+      `Code: ${code}`,
+      `Good once, until ${expires}, from this computer only.`,
+      ...waitLines(answer, " --here", options.platform),
+      `Link: ${link}`,
+      "",
+    ].join("\n"),
   );
 }
 

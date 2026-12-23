@@ -32,6 +32,7 @@ import {
 } from "../src/control-client.ts";
 import { answerControl, askControl, type ControlEngine } from "../src/control.ts";
 import { ENGINE_PROTOCOL, type WaitForYes } from "../src/index.ts";
+import type { LanSetUp } from "../src/lan/lan.ts";
 import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN } from "../src/lan/key.ts";
 import { Refusal } from "../src/refusal.ts";
 import {
@@ -80,6 +81,7 @@ async function engine(
   home = join(tempDir("adm-"), "h"),
   markAdministrator?: () => Promise<boolean | undefined>,
   waitForYes: WaitForYes = "always",
+  more: Partial<Parameters<typeof startEngine>[0]> = {},
 ) {
   const started = await startEngine({
     home,
@@ -90,6 +92,7 @@ async function engine(
     waitForYes,
     administratorCommand: TYPED,
     ...(markAdministrator && { markAdministrator }),
+    ...more,
   });
   onTestFinished(() => started.close());
   return { home, port: started.port, close: () => started.close() };
@@ -101,11 +104,16 @@ async function pair(home: string, folder: string, euid: number, flags = ["--here
   return JSON.parse(text) as { code: string; host?: string; engineId?: string; key?: string };
 }
 /** What `pair` prints with `flags`. */
-async function printed(home: string, folder: string, euid: number, flags: string[]) {
+async function printed(
+  home: string,
+  folder: string,
+  euid: number,
+  flags: string[],
+  platform: NodeJS.Platform = process.platform,
+) {
   let text = "";
   const stdout = new Writable({ write: (chunk, _, done) => done(void (text += String(chunk))) });
   const argv = ["--home", home, ...flags];
-  const platform = process.platform;
   await runPair({ argv, personHome: home, platform, stdout, euid, terminalFolder: folder });
   return text;
 }
@@ -194,14 +202,15 @@ async function hadOne(
   markAdministrator?: () => Promise<boolean | undefined>,
   waitForYes?: WaitForYes,
   here?: boolean,
+  more?: Partial<Parameters<typeof startEngine>[0]>,
 ) {
-  const set = await engine(folder, owner, undefined, markAdministrator, waitForYes);
+  const set = await engine(folder, owner, undefined, markAdministrator, waitForYes, more);
   const first = await give(set.port, (await pair(set.home, folder, 1)).code, here);
   expect(first.frame).toMatchObject({ t: "welcome" });
   // It uses its session: it counts.
   first.peer.send({ t: "follow", stream: "shell" });
   expect(await first.peer.next()).toMatchObject({ t: "shell" });
-  return set;
+  return { ...set, first: first.peer };
 }
 
 describe("#4124: pair by the administrator", () => {
@@ -239,10 +248,80 @@ describe("#4124: pair by the administrator", () => {
     expect((await give(port, code)).frame).toMatchObject({ t: "join.waiting" });
     // With no device that may say yes, none is sent to one.
     const { home: alone } = await hadOne(folder, me, undefined, "always", true);
-    for (const way of ways) expect(await printed(alone, folder, 1, way)).not.toContain("waits");
+    for (const way of ways) expect(await printed(alone, folder, 1, way)).not.toContain(WAITS);
     // An engine where no device waits.
     const { home: never } = await hadOne(folder, me, undefined, "never");
     for (const way of ways) expect(await printed(never, folder, 1, way)).not.toContain("waits");
+  });
+
+  it("#4124: where no device can say yes, pair names what works instead: the app here that can make a code, else the administrator's command", async () => {
+    const folder = shortDir();
+    const NOBODY = "No other device can say yes yet. Make the code";
+    const IN_APP = `${NOBODY} in the app instead: Settings › Computers.`;
+    const typed = (flag: string) =>
+      `${NOBODY} with the administrator's command instead: ${TYPED}${flag}`;
+    const lan: LanSetUp = {
+      bonjour: {
+        publish: async (service) => ({ hostname: () => service.name, end: async () => {} }),
+        close: async () => {},
+      },
+      addresses: () => ["127.0.0.1"],
+      bindHost: "127.0.0.1",
+      firstPort: 0,
+    };
+    let administrator: boolean | undefined = true;
+    const { home, first } = await hadOne(folder, me, async () => administrator, "always", true, {
+      lan,
+    });
+    const third = async (...flags: string[]) =>
+      (await printed(home, folder, 1, flags)).split("\n")[2];
+    const HOST = ["--host", "box.example.com"];
+    // The app here makes codes for a phone, by an address of the engine's own: none yet.
+    expect(await third(...HOST)).toBe(typed(" --host box.example.com"));
+    expect(await askControl(home, { request: "lan-on" }, process.platform)).toMatchObject({
+      ok: true,
+    });
+    for (const way of [["--lan"], HOST]) expect(await third(...way)).toBe(IN_APP);
+    // Never one for this computer itself.
+    expect(await third("--here")).toBe(typed(" --here"));
+    // Nothing for the administrator's own, or for a program.
+    expect(await printed(home, folder, 0, ["--here"])).not.toContain(NOBODY);
+    expect(await pair(home, folder, 1, ["--here"])).not.toHaveProperty("instead");
+    // The app isn't connected: its settings can't be the way.
+    first.socket.close();
+    await vi.waitFor(async () => expect(await third("--lan")).toBe(typed(" --lan")));
+    // The command helps nobody where the account isn't an administrator's: what does, with no command.
+    administrator = false;
+    for (const way of ["--lan", "--here"]) {
+      const text = await printed(home, folder, 1, [way]);
+      expect(text.split("\n")[2]).toBe(
+        "No other device can say yes yet. An administrator of this computer can make your account an administrator too. Then run this again. Your account can be changed back afterwards.",
+      );
+      expect(text).not.toContain("sudo");
+    }
+    // Once it is one, `pair` run again names the command.
+    administrator = true;
+    expect(await third("--lan")).toBe(typed(" --lan"));
+  });
+
+  it("#4124: with no command to give, pair says that nobody can say yes, and names sudo only where it works", async () => {
+    const folder = shortDir();
+    const NOBODY = "No other device can say yes yet.";
+    let administrator: boolean | undefined = true;
+    // An engine outside the usual places has none (`servedCommand`).
+    const { home } = await hadOne(folder, me, async () => administrator, "always", true, {
+      administratorCommand: "",
+    });
+    const third = async (platform: NodeJS.Platform) =>
+      (await printed(home, folder, 1, ["--here"], platform)).split("\n")[2];
+    expect(await third("darwin")).toBe(
+      `${NOBODY} Run this with sudo, as this computer's administrator.`,
+    );
+    // There `sudo` looks in root's home.
+    expect(await third("linux")).toBe(NOBODY);
+    // Not known to be an administrator's: `sudo` may run nothing.
+    administrator = undefined;
+    expect(await third("darwin")).toBe(NOBODY);
   });
 
   it("#4124: a device that waits is sent the command unless the account is known not to be an administrator, as it is then", async () => {

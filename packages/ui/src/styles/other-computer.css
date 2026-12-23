@@ -71,6 +71,25 @@
   margin: 0;
 }
 
+/* What a command also does, under it, as under a wait's. */
+.facts > div.other-code:has(> .other-code-under) {
+  display: block;
+}
+
+.other-code:has(> .other-code-under) > .command {
+  width: fit-content;
+}
+
+.other-code:has(> .other-code-under) > .copy-status:empty {
+  display: none;
+}
+
+.other-code > p.other-code-under {
+  margin: 10px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 .other-code + .form-error,
 .settings-card-row + .form-error {
   margin: 0 0 14px;

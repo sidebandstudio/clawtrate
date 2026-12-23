@@ -6,8 +6,10 @@ import {
   connectionEnded,
   type BackgroundEngine,
   type BotHome,
+  type ClawtrateState,
   type ConnectionState,
 } from "@clawtrate/core";
+import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
 import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
 
 /** The engine's program as an install keeps it: the full path, which every Mac finds. */
@@ -18,6 +20,8 @@ export const BACKGROUND_WORDS = {
   starting: "They're starting on this Mac.",
   noAnswer: "Your bots on this Mac aren't responding",
   noAnswerLine: "Clawtrate keeps trying. If this goes on, restart this Mac.",
+  /** Beside the app's own bots, where only a start or a press looks again. */
+  noAnswerBeside: "If this goes on, restart this Mac.",
   stopped: "Your bots on this Mac aren't running",
   stoppedBoth: "To start them, restart this Mac. Or run this in Terminal:",
   stoppedLauncher: "To start them, run this in Terminal:",
@@ -40,10 +44,18 @@ export const BACKGROUND_WORDS = {
   checkUpdates: "Check for updates",
   without: "Open without them",
   offer: "Clawtrate also runs in the background on this Mac",
-  removedThere: "This app was removed from it, so you can't see its bots here.",
+  /** Removed there, or 30 days without use. */
+  removedThere: "This app's connection to it has ended, so you can't see its bots here.",
   removedHere: "You removed it from this app.",
   openedWithout: "You opened Clawtrate without it.",
   lastFailed: "The last connection didn't work.",
+  letIn:
+    "You're let in. When you're done here, press Connect. Clawtrate then restarts and shows those bots.",
+  /** The same where the app's own engine holds something, so Connect only lists them. */
+  letInBeside:
+    "You're let in. When you're done here, press Connect. Those bots are then listed beside yours.",
+  /** Listed since, by the yes that came or by that Connect: on the card it came to. */
+  nowBeside: "You're let in. Those bots are now beside yours.",
   sharingOff:
     "Sharing is off there. Connecting turns it on, so phones and other apps can connect with a setup code.",
   turnOnSharing: "Turn on sharing and connect",
@@ -55,7 +67,20 @@ export const BACKGROUND_WORDS = {
   failed: "Couldn't connect. Press Try again.",
   /** Open without them, failed. */
   withoutFailed: "That didn't work. Try again.",
-  working: "One of your bots is working. Try again once it's done.",
+  /** Connect, while something here isn't done that a restart would end or lose. */
+  working:
+    "Something here isn't finished, or hasn't been sent. Finish it or close it, then press Connect.",
+  /** The same for a message on its way and nothing else: there is only waiting to do. */
+  sending: "Your message is still on its way. Wait until it's sent, then press Connect.",
+  /** The same where the app knows what it is (`unfinishedWords`). */
+  unfinished: (what: string) =>
+    `${what} isn't finished. Finish it or close it, then press Connect.`,
+  addingComputer: "Adding another computer",
+  bringingBots: "Bringing your bots over",
+  signingIn: (agent: string) => `Signing in to ${agent}`,
+  /** Nothing to finish or close there: it ends by itself. */
+  installing: (agent: string) =>
+    `Installing ${agent} isn't finished. Wait until it's done, then press Connect.`,
   /** The rail's foot, once nothing starts or connects there. */
   notRunning: "Not running",
   notConnected: "Not connected",
@@ -65,6 +90,9 @@ export const BACKGROUND_WORDS = {
     "Its folder has moved or changed, and bots that run in the background can't confirm it yet. Choose another subscription for the bots on it.",
   sharingOffLine:
     "To remove every phone and app at once, including this one, run this in Terminal:",
+  /** Under it, as this app is a device there too. */
+  sharingOffBack:
+    "This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.",
   sharingOffCommand: `${ENGINE_PROGRAM} sharing off`,
   noWayIn: "Phones can't reach this Mac yet. To let them in, run this in Terminal:",
   tunnelOn: `${ENGINE_PROGRAM} tunnel on`,
@@ -111,7 +139,7 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
   ): BackgroundRow => ({ kind: "state", moving: false, title, line, command, main, without: on });
   switch (engine.state) {
     case "no-answer":
-      return row(W.noAnswer, W.noAnswerLine, null, LOOK_NOW);
+      return row(W.noAnswer, on ? W.noAnswerLine : W.noAnswerBeside, null, LOOK_NOW);
     case "stopped": {
       const { service = false, launcher = false } = engine;
       const line = launcher
@@ -154,6 +182,24 @@ const CONNECTS: Partial<Record<NonNullable<BackgroundEngine["offer"]>, string>> 
   "session-unreadable": W.lastFailed,
 };
 
+/** What holds back a Connect that would restart Clawtrate, named when the state says it. */
+export function unfinishedWords({
+  connection,
+  botHomes,
+  engineImport,
+  engineAgents,
+}: Pick<ClawtrateState, "connection" | "botHomes" | "engineImport" | "engineAgents">): string {
+  const setup = connection.machine?.setup;
+  if (setup && !setup.removal) return W.unfinished(W.addingComputer);
+  // Of another computer in use, the state says nothing of the app's own engine.
+  if (botHomes?.some((home) => home.current && home.kind !== "here")) return W.working;
+  if (engineImport !== undefined) return W.unfinished(W.bringingBots);
+  const agent = engineAgents?.find((each) => each.signingIn || each.installing);
+  if (agent === undefined) return W.working;
+  const name = ENGINE_AGENT_NAMES[agent.agent] ?? agent.agent;
+  return agent.signingIn ? W.unfinished(W.signingIn(name)) : W.installing(name);
+}
+
 function offerRow(engine: BackgroundEngine): BackgroundRow {
   const row = (line: string | null, main: BackgroundButton): BackgroundRow => ({
     kind: "offer",
@@ -169,8 +215,12 @@ function offerRow(engine: BackgroundEngine): BackgroundRow {
   // No offer: connected by a look, which joins it as a start would. The host takes Connect only
   // for an offer.
   if (offer === undefined) return row(W.connectLine, { send: "look", label: W.connect });
-  if (offer === "sharing-off" || engine.sharing === false)
+  // On again since, as once a code is made there, it isn't said to be off.
+  if (engine.sharing === false || (offer === "sharing-off" && engine.sharing === undefined))
     return row(W.sharingOff, { send: "connect", sharing: true, label: W.turnOnSharing });
+  const connect: BackgroundButton = { send: "connect", sharing: false, label: W.connect };
+  if (offer === "sharing-off") return row(W.connectLine, connect);
+  if (offer === "let-in") return row(engine.lists ? W.letInBeside : W.letIn, connect);
   const again: BackgroundButton = { send: "connect", sharing: false, label: W.connectAgain };
   const ended = engine.join?.ended;
   if (ended === "nobody") return { ...row(null, again), ...JOIN_WORDS.nobody.here };
@@ -207,6 +257,20 @@ export function backgroundRow(
   if (on) return read ? null : stateRow({ ...engine, state: "starting" }, on, app);
   return listed ? null : offerRow(engine);
 }
+
+/**
+ * The card once a yes, or Connect after one, listed these bots beside the app's own: what it says
+ * where it still is. It has nothing left to press.
+ */
+export const BESIDE_ROW: BackgroundRow = {
+  kind: "offer",
+  moving: false,
+  title: W.offer,
+  line: W.nowBeside,
+  command: null,
+  main: null,
+  without: false,
+};
 
 /**
  * Whether this Mac's background bots are on screen in this window, given whether they `were`. They

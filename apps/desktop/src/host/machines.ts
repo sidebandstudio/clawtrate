@@ -1843,9 +1843,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * An add's own switch, as the Switch button does it. A computer still shown as it was last read
    * can't be switched to until its bots are read: this waits for that first, within the join's wait.
-   * `signal`: ends the wait, with no switch.
+   * `signal`: ends the wait, with no switch. Nor is there one for an add that waited for a yes.
    */
   const openAdded = async (homeId: string, signal?: AbortSignal) => {
+    if (computers.setup.waited) return false;
     if (sidebars.has(homeId))
       await new Promise<void>((resolve) => {
         let stop = () => {};
@@ -1867,8 +1868,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   /**
    * Adds `name`, in the setup it holds. Once its one write landed, the machine is switched to as the
-   * Switch button does; one that couldn't be is still kept, its run saying so. `staying`, which ends
-   * it: `addStaying`'s, with no switch. Says its run once that ended; null when it started none.
+   * Switch button does; one that couldn't be, or waited for a yes, is still kept, its run saying so.
+   * `staying`, which ends it: `addStaying`'s, with no switch. Says its run once that ended; null
+   * when it started none.
    */
   const add = async (
     name: string,
@@ -2049,6 +2051,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const given: GivenLink = { link };
     let failed: MachineResult | null = CONNECT_FAILED;
     let opened = true;
+    let waited = false as boolean;
     // Its card says only how this link's own try ends.
     if (page !== null) page.failed = null;
     const connects = async (signal: AbortSignal) => {
@@ -2056,6 +2059,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       failed = await connectOver(machine, signal, "add", Date.now(), given);
       if (failed !== null) note("connect", failed);
       else if (page === null) opened = await openAdded(machine.id, signal);
+      waited = computers.setup.waited;
       if (!opened && run !== null) run = { ...run, opened };
       await written();
       return failed === null;
@@ -2064,7 +2068,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (failed === null)
       return opened
         ? { kind: "connected" }
-        : { kind: "added", name: shownName(machine), homeId: machine.id };
+        : {
+            kind: "added",
+            name: shownName(machine),
+            homeId: machine.id,
+            ...(waited && { waited: true }),
+          };
     const { state } = failed as MachineResult;
     if (state === "join-cancelled") return { kind: "cancelled" };
     for (const ended of ["declined", "expired", "closed", "nobody"] as const) {
@@ -2701,6 +2710,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     madeHere: computers.madeHere,
     isPast: computers.isPast,
     addCode: computers.addCode,
+    addKept: computers.addKept,
     checkLink: (homeId) => {
       const machine = homeId === undefined ? checked() : byId(homeId);
       return machine !== null && checkShown(machine) ? (machine.check?.link ?? null) : null;

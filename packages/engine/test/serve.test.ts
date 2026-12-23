@@ -1633,6 +1633,7 @@ describe("how long a request waits", () => {
       tunnelHost: () => host,
       lan: () => undefined,
       codeWaits: () => false,
+      codeInstead: async () => undefined,
       noKey: () => undefined,
       markFromTerminal: () => {},
     };

@@ -388,6 +388,15 @@ export interface ServerOwner {
    * device already connected may give.
    */
   codeWaits(): boolean;
+  /**
+   * What to use in place of a code made now for the control socket, where the device that gives it
+   * would wait and none may say yes: `app`, when `byApp` and a connected app on this computer may
+   * make one, as those never wait; `account`, where the bots' account is known not to be an
+   * administrator's; else the administrator's command. With no command to give, `administrator`
+   * where the account is known to be one, and `nobody` where that isn't known. Undefined while a
+   * code from there is as good.
+   */
+  codeInstead(byApp: boolean): Promise<string | undefined>;
   /** Why the engine has no key for a device to check; undefined while it has one. */
   noKey(): string | undefined;
   /** Talks with `pair --mine` on the administrator's own socket until it ends (`devices/mark.ts`). */
@@ -3266,6 +3275,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tunnelHost: async () => tunnel?.freshHost(),
       lan: () => lan?.shell(true),
       codeWaits: () => devices.waits({ door: true }) && !nobodyLetsIn(),
+      async codeInstead(byApp) {
+        if (!devices.waits({ door: true }) || !nobodyLetsIn()) return undefined;
+        const makesOne = (connection: Connection) =>
+          connection.deviceId !== undefined &&
+          !connection.refused &&
+          devices.isHere(connection.deviceId) &&
+          mayCall(connection, "device.code.create");
+        if (byApp && [...connections].some(makesOne)) return "app";
+        const { administratorCommand: command, markAdministrator: look } = options;
+        const administrator = look && (await administratorNow(look));
+        if (administrator === false) return "account";
+        return command ?? (administrator === true ? "administrator" : "nobody");
+      },
       noKey: () => noKeyOf(options.key)?.refused,
       markFromTerminal: (talk) =>
         void markFromTerminal(talk, marks, devices).catch((error: unknown) => {
