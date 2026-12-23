@@ -228,6 +228,16 @@ describe("A mention in a server", () => {
     expect(engine.deliveries).toHaveLength(before);
   });
 
+  it("#4187: once another bot takes the channel over, an answer that waited there is over", async () => {
+    const { engine, thread } = await ready();
+    const before = engine.deliveries.length;
+    await server.link(await server.engine(), "channel", "link-2");
+    await soon(() => expect(server.gateway.texts(thread)).toEqual([LINES.noAnswer()]));
+    expect(await server.press("see card-1", thread)).toMatchObject({ type: 4 });
+    await soon(() => expect(engine.deliveries.length).toBeGreaterThan(before));
+    expect(engine.deliveries.slice(before)).toMatchObject([{ kind: "removed", why: "moved" }]);
+  });
+
   it("#4187: Stop stops it, and the line says that no answer was posted", async () => {
     const { engine, message } = await mentioned();
     await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));

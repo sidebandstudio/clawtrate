@@ -31,7 +31,7 @@ Once Cloudflare's day is used up it turns every request away, and nobody can be 
 
 The listener hears one person 40 times a minute and 100 times a day. Commands and presses have a limit of 300 a day together with those, so nobody can take a fifth of a day's rows or requests. Someone past a limit of the listener's reads once an hour that nothing runs. What everybody says together goes to the service at no more than 900 messages a minute. Of one engine or one person, one file goes to Discord through the listener at a time and one more waits.
 
-[`question.test.ts`](../../packages/chat-service/test/question.test.ts) measures what one question costs, and fails when a change makes it cost more. Rows written run out first. An engine that waits costs nothing: Cloudflare answers its pings, and its room sleeps. Cloudflare also counts the time a room is awake, and a room with a timer stays awake. So clear every timer once it isn't needed, and don't use `AbortSignal.timeout` in a room: its timer can't be cleared. The day's count doesn't include this time.
+[`question.test.ts`](../../packages/chat-service/test/question.test.ts) measures what one question costs, and fails when a change makes it cost more or less. Rows written run out first. An engine that waits costs nothing: Cloudflare answers its pings, and its room sleeps. Cloudflare also counts the time a room is awake, and a room with a timer stays awake. So clear every timer once it isn't needed, and don't use `AbortSignal.timeout` in a room: its timer can't be cleared. The day's count doesn't include this time.
 
 ## The listener
 
