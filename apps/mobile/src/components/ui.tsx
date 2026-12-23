@@ -158,12 +158,15 @@ export function Button({
   hint,
   testID,
   style,
+  fill = "button-fill",
 }: {
   label: string;
   onPress: () => void;
   /** A pill in a radio group. */
   checked?: boolean;
   variant?: ButtonVariant;
+  /** An ordinary pill's fill at rest, for one on a surface that needs another. */
+  fill?: "button-fill" | "bg";
   disabled?: boolean;
   /** Working on it: the label says so, and assistive technology hears it is busy. */
   busy?: boolean;
@@ -179,12 +182,12 @@ export function Button({
   style?: StyleProp<ViewStyle>;
 }) {
   const { c } = useTheme();
-  const fill = disabled
+  const rest = disabled
     ? c["bg-bubble"]
     : variant === "primary"
       ? c["bg-inverse"]
       : variant === "default"
-        ? c["button-fill"]
+        ? c[fill]
         : "transparent";
   const text: ColorToken = disabled
     ? "text-faint"
@@ -205,7 +208,8 @@ export function Button({
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
           paddingHorizontal: small ? S["space-4"] : S["space-5"],
           borderRadius: 999,
-          backgroundColor: pressed && !disabled ? c["bg-selected"] : fill,
+          // Solid: a translucent press composites to nearly the dark grey on a notice (#1905).
+          backgroundColor: pressed && !disabled ? c["bg-inset"] : rest,
           ...(variant === "default" && !disabled && secondaryLine(c)),
           alignItems: "center",
           justifyContent: "center",

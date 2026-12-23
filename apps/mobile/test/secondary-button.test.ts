@@ -73,3 +73,16 @@ it.each(["light", "dark"] as const)(
     expect(disabled.face.backgroundColor).not.toBe(secondary.face.backgroundColor);
   },
 );
+
+it.each(["light", "dark"] as const)(
+  "#1905: a pressed pill on %s takes a solid fill from the theme, not its resting one",
+  async (scheme) => {
+    await pill(scheme);
+    const pressable = rendered!.root.find((node) => String(node.type) === "Pressable");
+    const [pressed] = pressable.props.style({ pressed: true });
+    const { c } = themeFor(scheme);
+    expect(pressed.backgroundColor).toBe(c["bg-inset"]);
+    expect(pressed.backgroundColor).toMatch(/^#[0-9a-f]{6}$/);
+    expect(pressed.backgroundColor).not.toBe(c["button-fill"]);
+  },
+);

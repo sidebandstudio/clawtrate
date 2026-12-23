@@ -90,12 +90,7 @@ function FileLine({
         )}
       </View>
       {onRetry && (
-        <Button
-          label="Try again"
-          onPress={onRetry}
-          testID="sent-picture-retry"
-          style={{ backgroundColor: c.bg }}
-        />
+        <Button label="Try again" onPress={onRetry} testID="sent-picture-retry" fill="bg" />
       )}
     </View>
   );
