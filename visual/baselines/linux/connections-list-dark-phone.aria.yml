@@ -12,6 +12,6 @@
       - text: Google, desk@example.com desk@example.com
       - img "Juniper, Marlow, Otto, Pip and Quartermaster of the Family Calendar and Errands have access": "+2"
     - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
-    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - status
 - status

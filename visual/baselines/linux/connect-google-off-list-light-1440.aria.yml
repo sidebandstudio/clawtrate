@@ -37,6 +37,6 @@
     - heading "Connected apps" [level=4]
     - button "Google, desk@example.com": Google, desk@example.com desk@example.com · Google is off in this version. Bots can't use this account.
     - button "Google, club@example.com": Google, club@example.com club@example.com · Google is off in this version. Bots can't use this account.
-    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - status
 - status

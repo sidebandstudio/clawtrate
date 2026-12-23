@@ -105,6 +105,31 @@ export const ENGINE_CONNECT_WORDS = {
   version: (version: string, name: string) => `Clawtrate ${version} on ${name}`,
 } as const;
 
+/**
+ * A code given on the engine's own computer waits for a yes from a device already connected
+ * (`JoinWait`); the devices that wait are asked about there (`join-requests.ts`).
+ */
+export const JOIN_WORDS = {
+  waiting: "Waiting for your yes on another device.",
+  noOther: "No other device? Run this in Terminal on your bots' computer:",
+  copy: "Copy command",
+  copied: "Copied command",
+  cancel: "Cancel",
+  title: "Let a new device in?",
+  asked: (name: string, computer: string, time: string) =>
+    `It calls itself “${name}”. It asked on ${computer} at ${time}. If that wasn't you, say no.`,
+  letIn: "Let it in",
+  no: "No",
+  elsewhere: "To let it in, answer on another device.",
+  failed: "Couldn't send your answer.",
+} as const;
+
+/**
+ * A command as drawn, where it may wrap only between its words (design rule 25): never after a
+ * hyphen or a slash, which a word joiner holds to what follows. Copy and VoiceOver take it as sent.
+ */
+export const shownCommand = (command: string): string => command.replace(/[-/]/g, "$&\u2060");
+
 /** What a setup code's problem says, naming the engine's host where the code gave one. */
 export function codeProblemWords(problem: SetupCodeProblem, engineHost?: string): string {
   if (engineHost !== undefined) {

@@ -5,10 +5,13 @@
 // Cancel but no Tell it now, which the engine would refuse, and never shows in the reply. Stop, a quote held for the next message and the draft stay
 // as they are meanwhile. Sent just before Stop and followed by a retry, it reaches the agent once,
 // and the stopped reply stays above the newer answer, which a quote returns to. One the agent's
-// program refused waits on the shelf; sent now and given, it says so, and a reload agrees.
+// program refused waits on the shelf; sent now and given, it says so, and a reload agrees. Beside a
+// turn that takes it, ⌥↵ makes it wait for a turn of its own, also behind a question, once the
+// engine takes `queue` (#4705); on an engine from before, it joins the turn as Enter does.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
+import type { BridgeServerMessage } from "../packages/core/src/index.ts";
 import { startSteeringEngine, type RecordEvent, type SteeringEngine } from "./steering-engine.ts";
 import { seedBot } from "./seed.ts";
 
@@ -126,8 +129,11 @@ test.describe("on an agent that can steer", () => {
     await expect(stop).toBeVisible();
 
     await field(page).fill(CORRECTION);
-    // The engine steers this turn: Steer is what Enter does, and the only way offered.
-    expect(await offered(page, "Now")).toEqual([["Tell it now", "true"]]);
+    // The engine steers this turn: Steer is what Enter does.
+    expect(await offered(page, "Now")).toEqual([
+      ["Tell it now", "true"],
+      ["Send when it's done", "false"],
+    ]);
     await field(page).press("Enter");
     await expect(field(page)).toHaveValue("");
     await expect(mine(page, CORRECTION)).toHaveCount(1);
@@ -311,6 +317,124 @@ test.describe("on an agent that can steer", () => {
       "message.handed",
       "turn.queued",
       "message.steered",
+      "message.handed",
+    ]);
+  });
+
+  test("#4705: beside a turn that takes a message, ⌥↵ makes it wait for a turn of its own while Enter still tells it now, and the menu offers both", async ({
+    page,
+  }) => {
+    await newBot(page, engine.url, "Chamomile");
+    await send(page, "Wait while you write up the long version.");
+    await expect(said(page, "Working on it.")).toHaveCount(1);
+    const stop = page.getByRole("button", { name: "Stop Chamomile" });
+
+    await field(page).fill(CORRECTION);
+    expect(await offered(page, "Now")).toEqual([
+      ["Tell it now", "true"],
+      ["Send when it's done", "false"],
+    ]);
+    await field(page).press("Alt+Enter");
+    await expect(field(page)).toHaveValue("");
+    await expect(page.getByTestId("announcer")).toHaveText("Sends when it's done");
+    const row = shelf(page).filter({ hasText: CORRECTION });
+    await expect(row.locator("b")).toHaveText("Sends when it's done");
+    await expect(row.getByRole("button")).toHaveText(["Edit", "Tell it now", "Cancel"]);
+    await expect(said(page, CORRECTION)).toHaveCount(0);
+
+    await send(page, DRAFT);
+    await engine.steered(DRAFT);
+    await expect(mine(page, DRAFT)).toHaveCount(1);
+    await expect(row).toBeVisible();
+
+    // Stopped, the turn ends; then the one that waited runs as its own, answered once.
+    await stop.click();
+    await expect(transcript(page).getByText(/^Stopped/)).toHaveCount(1);
+    await expect(row).toHaveCount(0);
+    await expect(said(page, CORRECTION)).toHaveCount(1);
+    await expect(said(page, HELLO)).toHaveCount(1);
+    expect(engine.steers).toEqual([DRAFT]);
+    expect(engine.turns).toEqual(["Wait while you write up the long version.", CORRECTION]);
+
+    await page.goto("about:blank");
+    await engine.close();
+    // By the record: one that started a turn of its own, never given to the running one.
+    const events = engine.events();
+    const waited = messageOf(events, CORRECTION);
+    expect(waited.sent.payload).toMatchObject({ startsTurn: expect.any(String) });
+    expect(waited.kinds).toEqual(["message.sent"]);
+    expect(messageOf(events, DRAFT).kinds).toEqual(["message.sent", "message.handed"]);
+  });
+
+  test("#4705: with a question open beside a turn that takes a message, ⌥↵ holds the message behind it, never as the answer or into the asking turn, and it runs after", async ({
+    page,
+  }) => {
+    await newBot(page, engine.url, "Feverfew");
+    await send(page, "Ask me a question");
+    const card = page.getByTestId("question-card");
+    await expect(card).toHaveAttribute("data-state", "pending");
+
+    await field(page).fill(CORRECTION);
+    await field(page).press("Alt+Enter");
+    await expect(field(page)).toHaveValue("");
+    const row = shelf(page).filter({ hasText: CORRECTION });
+    await expect(row.locator("b")).toHaveText("Sends when it's done");
+    await expect(said(page, CORRECTION)).toHaveCount(0);
+    await expect(card).toHaveAttribute("data-state", "pending");
+
+    await card.getByRole("radio", { name: "North bed" }).click();
+    await expect(said(page, "Watered the bed you chose.")).toHaveCount(1);
+    await expect(row).toHaveCount(0);
+    await expect(said(page, CORRECTION)).toHaveCount(1);
+    await expect(said(page, HELLO)).toHaveCount(1);
+    expect(engine.steers).toEqual([]);
+    expect(engine.turns).toEqual(["Ask me a question", CORRECTION]);
+
+    await page.goto("about:blank");
+    await engine.close();
+    const waited = messageOf(engine.events(), CORRECTION);
+    expect(waited.sent.payload).toMatchObject({ startsTurn: expect.any(String) });
+    expect(waited.kinds).toEqual(["message.sent"]);
+  });
+
+  test("#4705: on an engine from before `queue`, ⌥↵ beside a turn that takes a message tells it now, as Enter does, and only that is offered", async ({
+    page,
+  }) => {
+    // The page is told the engine's welcome as one from before `queue` says it: without it.
+    await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => server.send(message));
+      server.onMessage((message) => {
+        const data = JSON.parse(String(message)) as BridgeServerMessage;
+        const connection =
+          data.type === "patch"
+            ? data.patch.set?.connection
+            : data.type === "hello" || data.type === "state"
+              ? data.state.connection
+              : undefined;
+        if (connection) delete connection.queueSends;
+        ws.send(JSON.stringify(data));
+      });
+    });
+    await newBot(page, engine.url, "Tansy");
+    await send(page, "Wait while you write up the long version.");
+    await expect(said(page, "Working on it.")).toHaveCount(1);
+
+    await field(page).fill(CORRECTION);
+    expect(await offered(page, "Now")).toEqual([["Tell it now", "true"]]);
+    await field(page).press("Alt+Enter");
+    await expect(field(page)).toHaveValue("");
+    await engine.steered(CORRECTION);
+    await expect(mine(page, CORRECTION)).toHaveCount(1);
+    await expect(shelf(page)).toHaveCount(0);
+    expect(engine.steers).toEqual([CORRECTION]);
+
+    await page.getByRole("button", { name: "Stop Tansy" }).click();
+    await expect(transcript(page).getByText(/^Stopped/)).toHaveCount(1);
+    await page.goto("about:blank");
+    await engine.close();
+    expect(messageOf(engine.events(), CORRECTION).kinds).toEqual([
+      "message.sent",
       "message.handed",
     ]);
   });

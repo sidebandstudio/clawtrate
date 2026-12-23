@@ -376,7 +376,8 @@ describe("the short line a message to another bot folds to", () => {
 
   it("F-122: only a started call or a working recipient is in flight, and never while the connection is lost", () => {
     const live = KEYS.filter((key) => botLine(key, false, false).live);
-    expect(live).toEqual(["call-started", "working"]);
+    // "Sending" is a T3 Code card's alone.
+    expect(live).toEqual(["call-started", "working", "sending"]);
     expect(KEYS.filter((key) => botLine(key, true, false).live)).toEqual([]);
   });
 

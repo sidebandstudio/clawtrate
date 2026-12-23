@@ -135,6 +135,7 @@ import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { loadReads, readsOn, usePhoneReads } from "./reads.ts";
 import { useWaitingTasks } from "./waiting-tasks.ts";
+import { askJoins } from "./join-requests.ts";
 import { TaskVisit, useTaskVisit } from "./gateway-read.ts";
 import {
   RuntimeContext,
@@ -1957,6 +1958,10 @@ export function App() {
   const scheme = useColorScheme();
   const appearance = useAppearance(READS_STORE);
   const theme = themeFor(scheme, appearance.bubbles);
+  useEffect(
+    () => askJoins(machines.length > 0 ? machines : [base], theme.scheme),
+    [machines, base, theme.scheme],
+  );
   return (
     <RuntimeContext.Provider value={sample ?? runtime}>
       <ThemeContext.Provider value={theme}>

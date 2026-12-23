@@ -158,6 +158,8 @@ export function engineClient(
     ...as,
     fileLimits: ENGINE_SEND_LIMITS,
     shownComputer,
+    // Said after each welcome: only a device on another computer may let a new one in.
+    here: false,
   });
   // A saved address can come to point at another machine. Never publish its welcome
   // to the session, even if it accepts the same device credential.
