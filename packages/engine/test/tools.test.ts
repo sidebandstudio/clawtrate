@@ -2657,6 +2657,7 @@ if (process.argv[2] === "serve") {
       "refresh_models",
       "add_subscription",
       "sign_in_agent",
+      "set_new_bots_start",
       "list_computers",
       "connect_computer_again",
     ]);
@@ -2683,6 +2684,7 @@ if (process.argv[2] === "serve") {
       "set_bot_model",
       "add_subscription",
       "sign_in_agent",
+      "set_new_bots_start",
       "connect_computer_again",
       "send_to_t3_thread",
       "start_t3_thread",

@@ -41,6 +41,8 @@ export const DAY_SKIPPED_MIGRATION = 113;
 export const T3_WATCH_MIGRATION = 114;
 /** The tools a bot asks about before each use (`bots/record.ts`). Its number is given here alone. */
 export const ASK_FIRST_MIGRATION = 115;
+/** A bot's change to a setting, beside its line (`setting-changes.ts`). Its number is here alone. */
+export const SETTING_LINES_MIGRATION = 116;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2247,6 +2249,16 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // The tools a bot asks about before each use, as a person set them with `bot.update`, a JSON
     // list; null when it has none. Kept here alone, as its rules are.
     sql: "ALTER TABLE bots ADD COLUMN ask_first_json TEXT;",
+  },
+  {
+    version: SETTING_LINES_MIGRATION,
+    // A bot's change to one of Clawtrate's settings, beside its line's sentence
+    // (`setting-changes.ts`), and the index its Undo finds it by.
+    sql: `
+      ALTER TABLE messages ADD COLUMN change_json TEXT;
+      CREATE INDEX messages_by_change ON messages (json_extract(change_json, '$.changeId'))
+        WHERE change_json IS NOT NULL;
+    `,
   },
 ];
 

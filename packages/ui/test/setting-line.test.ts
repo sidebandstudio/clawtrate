@@ -4,7 +4,7 @@ import type { ClawtrateBridge, EngineLine, LimitLowered } from "@clawtrate/core"
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SettingLine } from "../src/bots/SettingLine.tsx";
+import { SettingChangeLine, SettingLine } from "../src/bots/SettingLine.tsx";
 import { SkillLine } from "../src/bots/SkillLine.tsx";
 
 type Instance = {
@@ -161,6 +161,57 @@ describe("#4279: Undo of how hard a bot thinks, on a level its model doesn't off
     const { from: _from, to: _to, ...fast } = unset;
     await offering([], { ...fast, setting: "fast" });
     expect(button()).toBeDefined();
+  });
+});
+
+describe("#3873: Undo on a bot's change to one of the person's settings", () => {
+  const SAID = "New Codex bots now use Codex\u00a0·\u00a0Work.";
+  const BACK = "New Codex bots use Codex again.";
+  const change = { changeId: "c3", undone: false, replaced: false };
+  const draw = (more: Partial<typeof change> = {}, text = SAID) =>
+    act(() => {
+      const element = createElement(SettingChangeLine, { change: { ...change, ...more }, text });
+      if (tree === null) tree = create(element);
+      else tree.update(element);
+    });
+  afterEach(() => {
+    state.connection.canManage = true;
+  });
+
+  it("#3873: Undo sends the change once and goes, and the undone line says what is back", async () => {
+    await draw();
+    expect(said()).toBe(SAID);
+    expect(button()!.props["aria-label"]).toBe(`Undo: ${SAID}`);
+    await press();
+    expect(button()).toBeUndefined();
+    expect(sent.map(({ command }) => command)).toMatchObject([
+      { type: "undoSetting", changeId: "c3" },
+    ]);
+    await act(async () => sent[0]!.answer());
+    await draw({ undone: true }, BACK);
+    expect(said()).toBe(BACK);
+    expect(button()).toBeUndefined();
+  });
+
+  it("#3873: a newer change of the setting, or a connection that may not change settings, leaves the sentence without Undo", async () => {
+    await draw({ replaced: true });
+    expect(said()).toBe(SAID);
+    expect(button()).toBeUndefined();
+    state.connection.canManage = false;
+    await draw();
+    expect(button()).toBeUndefined();
+  });
+
+  it("#3873: a refusal is said after the sentence, and Undo goes", async () => {
+    await draw();
+    await press();
+    await act(async () =>
+      sent[0]!.refuse("That was changed again since, so it was left as it is."),
+    );
+    expect(said()).toBe(
+      `${SAID} Undo didn't go through: That was changed again since, so it was left as it is.`,
+    );
+    expect(button()).toBeUndefined();
   });
 });
 

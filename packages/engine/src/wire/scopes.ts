@@ -37,6 +37,9 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.rename.undo": "manage",
   "bot.runs-on.undo": "manage",
   "bot.run-setting.undo": "manage",
+  // Any bot's change from its chat to one of the settings `setting-changes.ts` lists, undone from its
+  // line: the server holds it to that setting's own command's right too.
+  "setting.undo": "manage",
   "bot.make.undo": "manage",
   "bot.update": "manage",
   // Where a bot works, and on what there: as `bot.update` changes what it runs on.

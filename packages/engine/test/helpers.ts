@@ -9,8 +9,12 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** No message kept a bot's change to a setting beside its sentence before `SETTING_LINES_MIGRATION`. */
+export const BEFORE_SETTING_LINES =
+  "DROP INDEX messages_by_change; ALTER TABLE messages DROP COLUMN change_json;";
 /** No bot had tools it asks about before each use before `ASK_FIRST_MIGRATION`. */
-export const BEFORE_ASK_FIRST = "ALTER TABLE bots DROP COLUMN ask_first_json;";
+export const BEFORE_ASK_FIRST = `${BEFORE_SETTING_LINES}
+  ALTER TABLE bots DROP COLUMN ask_first_json;`;
 /** Before its migration (`T3_WATCH_MIGRATION`), no record kept what became of a T3 Code thread. */
 export const BEFORE_T3_WATCH = `${BEFORE_ASK_FIRST} DROP INDEX t3_calls_watched;
   ALTER TABLE t3_calls DROP COLUMN watch;
@@ -219,7 +223,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_ASK_FIRST;
+export const BEFORE_LAST_MIGRATION = BEFORE_SETTING_LINES;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

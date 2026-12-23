@@ -1165,6 +1165,12 @@ export type TranscriptItem = {
   /** On the engine, a line that says the bot lowered one of its own limits; its text is in blocks. */
   limitLowered?: LimitLowered;
   /**
+   * On the engine, a line that says a bot changed one of the person's settings: its words are in
+   * blocks, what Undo put back once `undone`. `undoSetting` naming `changeId` puts back what was
+   * there, until a newer change of the setting (`replaced`).
+   */
+  settingChange?: { changeId: string; undone: boolean; replaced: boolean };
+  /**
    * On the engine, a bot's message, a person's answer to its question, or a person's steer, that
    * came after some of its turn's calls: the last of them, by its call id. History draws the calls
    * up to it before the message, where the engine's record places them. Absent when no call came

@@ -74,6 +74,7 @@ import { renameBot } from "./rename-bot.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { setMacLevel } from "./mac-level.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
+import { setNewBotsStart } from "./change-setting.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
@@ -141,6 +142,7 @@ export const TOOLS: readonly Tool[] = [
   ...RUN_SETTING_TOOLS,
   ...SETTINGS_TOOLS,
   signInAgent,
+  setNewBotsStart,
   // Offered with or without an app open: the call says what to open or update (#3873).
   ...COMPUTERS_TOOLS,
 ];
@@ -159,6 +161,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== proposeBotTeam &&
       tool !== sendFile &&
       tool !== signInAgent &&
+      tool !== setNewBotsStart &&
       !(COMPUTERS_TOOLS as readonly Tool[]).includes(tool) &&
       ![rememberTool, forgetTool, replaceMemoryTool].includes(tool) &&
       !SETTINGS_TOOLS.includes(tool),

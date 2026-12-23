@@ -72,7 +72,8 @@ export const SETTINGS_RULES = settingsRules(
     "Codex, such as Work, and its answer says whether sign_in_agent opens its sign-in page in " +
     "the same turn; " +
     "sign_in_agent opens a subscription's sign-in page on the bot's computer when the person asks " +
-    "for it, and they sign in there, never in the chat. " +
+    "for it, and they sign in there, never in the chat; " +
+    "set_new_bots_start chooses the subscription an agent's new bots start on. " +
     "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
     "connect_computer_again connects one of them again: that app does it, only when the owner asks.",
 );

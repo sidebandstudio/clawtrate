@@ -1406,6 +1406,11 @@ const item = flagged<TranscriptItem>()({
   limitLowered,
   teamStopped,
   unfinishedIn: BRIEF_ID,
+  settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
+    changeId: ID,
+    undone: FLAG,
+    replaced: FLAG,
+  }),
   followsCall: ID,
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
   callId: ID,
