@@ -199,7 +199,7 @@ describe("parseBridgeCommand", () => {
       // A field it doesn't take makes it another command: refused, never dropped.
       for (const extra of [{ token: "x" }, { channel: "C1" }, { history: true }, { all: true }])
         expect(() => parseBridgeCommand({ ...command, ...extra }), command.type).toThrow(
-          "invalid link",
+          `invalid ${command.type}`,
         );
     }
     for (const service of ["telegram", "Slack", "", null, ["slack"]])

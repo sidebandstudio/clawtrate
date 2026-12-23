@@ -3550,12 +3550,6 @@ function exchangePlace(value: unknown): ExchangePlace {
 
 const CHAT_SERVICES: readonly ChatServiceName[] = ["slack", "discord"];
 
-/** Refused, never dropped: a link command with any other field is not that command. */
-function only(command: Record<string, unknown>, fields: readonly string[]): void {
-  if (!Object.keys(command).every((field) => fields.includes(field)))
-    throw new Error("invalid link");
-}
-
 /** Validate an untrusted command from a renderer before it reaches the client. */
 export function parseBridgeCommand(value: unknown): BridgeCommand {
   if (value === null || typeof value !== "object") throw new Error("invalid command");
