@@ -16,7 +16,9 @@
       { "name": "LISTENER", "class_name": "ListenerObject" },
     ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EngineObject", "InstallationObject", "ListenerObject"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["EngineObject", "InstallationObject", "ListenerObject"] },
+  ],
   // An invocation log would hold addresses with one-use codes in them.
   "observability": { "enabled": false },
 }
