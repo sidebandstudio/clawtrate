@@ -192,11 +192,15 @@ test.describe("settings page general, about you", () => {
     await settings.getByTestId("about-you-row").click();
     const about = settings.getByTestId("about-you-page");
     await about.getByRole("button", { name: "Forget", exact: true }).first().click();
-    await expect(settings.getByRole("button", { name: "Back to General" })).toBeDisabled();
+    const back = settings.getByRole("button", { name: "Back to General" });
+    await expect(back).toBeDisabled();
     await page.keyboard.press("Escape");
     await expect(about).toBeVisible();
     await page.evaluate(() => (window as unknown as { answerForget: () => void }).answerForget());
     await expect(about.getByRole("button", { name: "Undo" })).toBeVisible();
+    // Undo is in the page one render before Settings offers Back again, with no frame drawn
+    // between, so no one sees Undo while Back still waits. Press Escape once Back is offered.
+    await expect(back).toBeEnabled();
     await page.keyboard.press("Escape");
     await expect(settings.locator("#b-section-title")).toHaveText("General");
   });

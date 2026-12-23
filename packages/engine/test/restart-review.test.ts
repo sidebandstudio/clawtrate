@@ -476,6 +476,42 @@ describe("from the record to the card", () => {
     }
   });
 
+  it.each(["stopped", "stopped, then restarted", "restarted"])(
+    "#4320: the engine's own open cards say the same live and read again, their run %s",
+    (how) => {
+      const { record, path, taskId, turnId } = begun();
+      commit(record, "turn.hand", { turnId }, T0 + 1);
+      const before = record.snapshot(taskId);
+      const t3 = { byOwner: true, t3Code: "send" };
+      // The third is answered, and the last is one its agent's program asked.
+      for (const [requestId, more] of [["tool-1"], ["t3-1", t3], ["tool-2"], ["r1"]] as const) {
+        const card = { ...request(turnId), requestId, ...more, status: "open" };
+        commit(record, "turn.request", card, T0 + 2);
+      }
+      const yes = { turnId, requestId: "tool-2", answer: { optionId: "approved" } };
+      commit(record, "request.answer", yes, T0 + 3);
+      if (how !== "restarted") commit(record, "turn.stop", { turnId }, T0 + 4);
+      if (how === "stopped") commit(record, "turn.end", { turnId, status: "stopped" }, T0 + 5);
+      else recover(record, T0 + 5);
+      const read = (from: object) => fromSnapshot({ ...from, t: "task.snapshot", taskId } as never);
+      const events = record.eventsAfter(before.sequence, { taskId });
+      record.close();
+      for (const shown of [
+        applyEvents(read(before), events as never),
+        read(testRecord(path).snapshot(taskId)),
+      ]) {
+        const { approvals, runs } = transcriptOf(taskId, shown, T0 + 6, undefined, [], {});
+        const said = approvals.map((card) => resolvedView(card, [], undefined, runs[0]).sentence);
+        const own =
+          how === "restarted"
+            ? "Closed when the engine restarted."
+            : "The run ended before this was answered. The request was not done.";
+        expect(said.slice(0, 2)).toEqual([own, own]);
+        expect(said.slice(2).join()).not.toContain("not done");
+      }
+    },
+  );
+
   it("an approval asked after the turn went again, closed by a person's Stop, keeps its own words", () => {
     const { record, taskId, turnId } = begun();
     recover(record, T0 + MINUTE);

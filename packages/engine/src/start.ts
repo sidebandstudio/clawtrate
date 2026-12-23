@@ -22,7 +22,8 @@ import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
 import { keepChanges, keepCutOff, lookAt, lookKept } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
-import { botCreate } from "./bots/record.ts";
+import { canAsk } from "./bots/can-ask.ts";
+import { botCreate, botUpdate } from "./bots/record.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
   botCallers,
@@ -87,13 +88,7 @@ import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
-import {
-  createToolEndpoint,
-  givesT3Changes,
-  NOT_ELSEWHERE,
-  T3_CHANGES,
-  type ToolEndpoint,
-} from "./tools/server.ts";
+import { createToolEndpoint, notGivenTo, T3_CHANGES, type ToolEndpoint } from "./tools/server.ts";
 import { keepWork, moveWords, type KeptWork } from "./keep-work.ts";
 import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
 import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
@@ -601,6 +596,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { botsRoot } = prepareHome(folder);
+    const says = (agent: string) => agents.get(agent)?.capabilities?.();
+    const reachesT3 = options.t3Code !== undefined || options.setUp !== undefined;
+    // What `bot.update` takes and the shell offers.
+    const canAskOf = canAsk({
+      here: says,
+      there: (worksOn, { id, agent }) =>
+        (machines || undefined)
+          ?.adapter(worksOn, { botId: id, agent, subscription: agent })
+          ?.capabilities(),
+      notGiven: ({ agent, rules, worksOn }, here) =>
+        notGivenTo(here, reachesT3)(agent, rules, worksOn != null),
+    });
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
     const deciders = {
@@ -609,6 +616,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
       }),
       "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
+      "bot.update": botUpdate(canAskOf),
       "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
       // A new grant only for a group this build offers, never on an account being disconnected.
       "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
@@ -975,6 +983,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tools,
       programs,
       canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
+      canAsk: canAskOf,
       canAskEveryTimeNow: (agent, botId) =>
         canAskEveryTimeNow(agents, agent, { env, cwd: join(botsRoot, botId) }),
       runsOnItsOwn: options.runsOnItsOwn === true,
@@ -1060,11 +1069,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         clock,
         ...(computer && { computer }),
         notGiven(bot, elsewhere) {
-          if (elsewhere) return NOT_ELSEWHERE;
-          const can = agents.get(bot.agent)?.capabilities();
-          const known = can?.engineTickets === true || can?.engineReceipts === true;
-          const reached = t3Code !== undefined && bot.forWork === undefined;
-          return reached && givesT3Changes(bot.botRules?.deny ?? [], known) ? [] : T3_CHANGES;
+          return bot.forWork !== undefined && !elsewhere
+            ? T3_CHANGES
+            : notGivenTo(says, reachesT3)(bot.agent, bot.botRules, elsewhere);
         },
       });
       runner = createTurnRunner({

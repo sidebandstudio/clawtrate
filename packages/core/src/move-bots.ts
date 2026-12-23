@@ -17,7 +17,14 @@ export type EngineWork = {
  */
 export type EngineMove = {
   id: string;
-  bots: { id: string; name: string; removedThere?: true; otherJoin?: string }[];
+  /** `closedToAll`: closed to some bots here, it takes messages from no other bot there. */
+  bots: {
+    id: string;
+    name: string;
+    removedThere?: true;
+    otherJoin?: string;
+    closedToAll?: true;
+  }[];
   moved: number;
   state: "moving" | "moved" | "stopped";
   /** That engine has yet to allow the bot moving now, and the move waits for it. */

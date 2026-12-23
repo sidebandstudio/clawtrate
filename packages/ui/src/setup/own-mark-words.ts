@@ -42,7 +42,10 @@ export const OWN_MARK_WORDS = {
     `In Terminal, enter the password of ${there}'s administrator, then this code.`,
   /** `name`: what this device is called there, once that engine has said it. */
   inApp: (here: string, there: string, name: string | undefined) =>
-    `On ${there}, open Clawtrate and go to Settings › Computers. Under Paired devices, press This is mine ${name === undefined ? `for ${here}` : `beside ${name}`} and type this code.`,
+    `On ${there}, open Clawtrate, go to Settings › Computers and open that computer's page. Under Paired devices, press This is mine for ${name ?? here} and type this code.`,
+  /** Under what Terminal takes, where the owner's app there takes the same code. */
+  orInApp: (here: string, there: string, name: string | undefined) =>
+    `Or, in Clawtrate on ${there}: open that computer's page in Settings › Computers and press This is mine for ${name ?? here}.`,
   goodUntil: (time: string) => `Good until ${time}.`,
   openTerminal: "Open Terminal",
   opening: "Opening Terminal…",

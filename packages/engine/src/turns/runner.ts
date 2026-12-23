@@ -6,7 +6,7 @@ import { folderHolds } from "./retry.ts";
 import { mayGoAgain } from "./recovery.ts";
 import { join, sep } from "node:path";
 import {
-  ASKS_HELD,
+  asksHeld,
   cleanText,
   ProgramNotFoundError,
   notHeldLine,
@@ -2670,9 +2670,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A bot never runs without its rules: one its agent's program can't hold stops the turn.
     // A connected tool is asked about by its adapter, on another machine by one that says it can.
     const { botRules, askFirst = [] } = bot;
-    const held = ASKS_HELD[bot.agent] ?? [];
-    const asks = held.filter((kind) => kind === "own" || adapter.capabilities().askFirst === true);
+    const held = asksHeld(bot.agent);
     const unruled = botRules ? unenforced(botRules, RULES_ENFORCED[bot.agent] ?? []) : [];
+    const asks = asksHeld(bot.agent, adapter.capabilities());
     const cannot = [...unruled, ...notAsked(askFirst, asks)];
     if (cannot.length > 0) {
       const line =

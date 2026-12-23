@@ -1357,7 +1357,8 @@ describe("the shell and the connection", () => {
     const on = foldShell(initialState, { ...shell("Garden"), work: moving }, read);
     expect(on.engineWork).toEqual(moving);
     expect(foldShell(on, { ...shell("Garden"), work: moving }, read)).toBe(on);
-    const moved = { ...moving, move: { ...moving.move, moved: 1, state: "moved" as const } };
+    const bots = [{ id: "wren", name: "Wren", closedToAll: true as const }];
+    const moved = { ...moving, move: { ...moving.move, bots, moved: 1, state: "moved" as const } };
     delete (moved.move as { waitsForAllow?: true }).waitsForAllow;
     expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
     // An engine that moves no bots of this computer, as another computer's, gives no `work`.

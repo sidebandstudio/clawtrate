@@ -153,6 +153,8 @@ interface Session {
   lastUse: number;
   /** The last frame this process saw from it other than the keep-alive `ping`; never written. */
   activeAt?: number;
+  /** Its app last said it can show the code to be marked as the owner's; never written. */
+  markCode?: boolean;
   claimed: boolean;
   ownerDevice: boolean;
   /** Where it said it runs: on the engine's own computer, or on another; undefined: not said. */
@@ -282,6 +284,11 @@ export interface Devices {
   markOf(id: string): DeviceMark | undefined;
   /** Whether there is a device whose words count as the owner's by its mark. */
   hasOwners(): boolean;
+  /**
+   * Keeps, until the engine stops, whether the device's app says it can show a code to be marked.
+   * True when that changes whether the owner can mark it now (`markOf`).
+   */
+  setMarkCode(id: string, markCode: boolean): boolean;
   /** Holds only while the same pairing and the same ownership mark remain in force. */
   ownerApproval(id: string): () => boolean;
   /**
@@ -699,9 +706,18 @@ export function createDevices(options: DevicesOptions): Devices {
       if (session.personId !== null) return undefined;
       const { name, ownerDevice } = session;
       if (ownerDevice) return { name, mark: "done" };
-      return { name, ...(!isIPhone(session) && { mark: "can" as const }) };
+      // An iPhone's app has to show the code: one that hasn't said it can may be from before.
+      const can = !isIPhone(session) || session.markCode === true;
+      return { name, ...(can && { mark: "can" as const }) };
     },
     hasOwners: () => [...sessions.values()].some(holdsMark),
+    setMarkCode(id, markCode) {
+      const session = sessions.get(id);
+      if (session === undefined) return false;
+      const was = session.markCode === true;
+      session.markCode = markCode;
+      return was !== markCode && isIPhone(session);
+    },
     ownerApproval(id) {
       const session = sessions.get(id);
       const version = session?.markVersion;
@@ -757,7 +773,10 @@ export function createDevices(options: DevicesOptions): Devices {
               ? { ownerDevice: true as const }
               : session.personId === null && {
                   mayMark: team ? ("team" as const) : ("alone" as const),
-                  ...(isIPhone(session) && { iphone: true as const }),
+                  ...(isIPhone(session) && {
+                    iphone: true as const,
+                    markCode: session.markCode === true,
+                  }),
                 })),
         })),
     offs: () => offs,

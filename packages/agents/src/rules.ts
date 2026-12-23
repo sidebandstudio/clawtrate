@@ -127,6 +127,15 @@ export const ASKS_HELD: Readonly<Record<string, readonly AskKind[]>> = {
 };
 
 /**
+ * The same, with what its adapter says where the bot works (`AgentCapabilities.askFirst`): a
+ * connected tool is asked about by the adapter, so only by one that says it does.
+ */
+export const asksHeld = (
+  agent: string,
+  says: { readonly askFirst?: boolean } = { askFirst: true },
+): AskKind[] => (ASKS_HELD[agent] ?? []).filter((kind) => kind === "own" || says.askFirst === true);
+
+/**
  * `value` as the tools a bot asks about before each use, none for null, or why it is refused: each
  * `mcp__clawtrate__<tool>` for one of `ASK_FIRST_TOOLS`, or `mcp__<server>` or
  * `mcp__<server>__<tool>` for a connected one.

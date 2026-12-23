@@ -99,7 +99,7 @@ const manages = (client: EngineClient) => client.state.connection.canManage;
 /** A device as the list gives it, every field checked; null for anything else. */
 function listedOf(value: unknown): ListedDevice | null {
   if (typeof value !== "object" || value === null) return null;
-  const { id, name, createdAt, lastSeenAt, connected, ownerDevice, mayMark, iphone } =
+  const { id, name, createdAt, lastSeenAt, connected, ownerDevice, mayMark, iphone, markCode } =
     value as Record<string, unknown>;
   if (typeof id !== "string" || id === "" || typeof name !== "string") return null;
   if (typeof createdAt !== "number" || typeof lastSeenAt !== "number") return null;
@@ -113,6 +113,7 @@ function listedOf(value: unknown): ListedDevice | null {
     ...(ownerDevice === true && { mine: true }),
     ...((mayMark === "alone" || mayMark === "team") && { mayMark }),
     ...(iphone === true && { iphone }),
+    ...(typeof markCode === "boolean" && { markCode }),
   };
 }
 

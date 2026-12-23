@@ -16,6 +16,7 @@ import {
   type WaitForYes,
 } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
+import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import {
   markFromTerminal,
@@ -128,6 +129,7 @@ import type {
   BotAgent,
   BotPurged,
   Call,
+  CanAsk,
   DevicePaired,
   GoogleOffer,
   Message,
@@ -258,6 +260,8 @@ export interface EngineServerOptions {
   canAskEveryTime?(agent: string): boolean | "needs-update" | undefined;
   /** The same of its program as it is now in the bot's folder, asked again unless it was a yes. */
   canAskEveryTimeNow?(agent: string, botId: string): Promise<boolean>;
+  /** What each bot can be made to ask about first, for one shell (`bots/can-ask.ts`). */
+  canAsk?(): (bot: ShellBot) => CanAsk;
   /** Told in the shell: the engine runs under its own service, whether or not Clawtrate is open. */
   runsOnItsOwn?: boolean;
   /**
@@ -741,6 +745,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ): ServerFrame => {
     const { connections: accounts, bots, tasks, botTeams, ...shared } = shell;
     const managing = seesMachines(connection);
+    // Every bot of this shell goes by one answer of each program here, read once.
+    const canAsk = managing ? options.canAsk?.() : undefined;
+    const here = askedOnce(asksHere);
+    const asks = (bot: WhereItRuns) => (bot.worksOn == null ? here(bot.agent) : asksFirst(bot));
+    const cant = (bot: WhereItRuns) => cantChat(bot, asks(bot));
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
@@ -763,15 +772,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...shared,
         // Which machine a bot works on, or a run waits for, goes with the machines alone.
         bots: managing
-          ? bots.map((bot) =>
-              you !== undefined && needsUpdate(bot)
-                ? { ...bot, membersCantChat: "needs-update" as const }
-                : bot,
-            )
+          ? bots.map((bot) => {
+              // Read with no team too: a program that needs an update is then asked again.
+              const old = bot.status !== "removed" && cant(bot) && asks(bot) === "needs-update";
+              return {
+                ...bot,
+                ...(bot.status !== "removed" && canAsk && { canAsk: canAsk(bot) }),
+                ...(you !== undefined && old && { membersCantChat: "needs-update" as const }),
+              };
+            })
           : bots.map(({ worksOn, ...bot }) => ({
               ...bot,
               ...(member &&
-                cantChat({ id: bot.id, agent: bot.agent, worksOn }) && { cantChat: true as const }),
+                cant({ id: bot.id, agent: bot.agent, worksOn }) && { cantChat: true as const }),
               ...(member && { cantStartMain: true as const }),
             })),
         tasks: chatsFor(
@@ -800,7 +813,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // With remote turns off too: a bot on one can still be brought back here.
         ...(managing && {
           machines: shellMachines(connection.kinds),
-          membersCanChat: bots.some((bot) => bot.status !== "removed" && !cantChat(bot)),
+          membersCanChat: bots.some((bot) => bot.status !== "removed" && !cant(bot)),
         }),
         ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
         ...(lan === undefined ? {} : { lan: lan.shell(seesLan(connection)) }),
@@ -952,6 +965,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : record.view((state) =>
           standingOf(state, isOwners(scopes, deviceId), devices.person(deviceId)),
         );
+  /** `asksFirst` of an agent's program on this computer. */
+  const asksHere = (agent: string): boolean | "needs-update" | undefined =>
+    options.canAskEveryTime === undefined || options.canAskEveryTime(agent);
   /**
    * Whether a bot's program, where the bot works, can be held to ask before every change, as one a
    * Member uses has to be, or "needs-update" where only a newer version can; undefined while that
@@ -959,7 +975,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    */
   const asksFirst = ({ agent, worksOn }: WhereItRuns): boolean | "needs-update" | undefined => {
     if (worksOn != null) return machines?.canAskEveryTime(worksOn, agent);
-    return options.canAskEveryTime === undefined || options.canAskEveryTime(agent);
+    return asksHere(agent);
   };
   /** The same, of its program as it is now. A changed answer goes to every shell. */
   const asksFirstNow = async (bot: WhereItRuns): Promise<void> => {
@@ -975,10 +991,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * Whether a bot is shown as one a Member can't write to: only where its program is known not to
    * be held to it. Not looked at yet, changed since, or on a computer that isn't connected, it is
    * left to the send, which asks. A no is asked again behind the shell, at most once in
-   * `FOLLOW_LOOK_MS`, as the program may be updated with nobody looking.
+   * `FOLLOW_LOOK_MS`, as the program may be updated with nobody looking. `asks` is its `asksFirst`.
    */
-  const cantChat = (bot: WhereItRuns): boolean => {
-    const asks = asksFirst(bot);
+  const cantChat = (bot: WhereItRuns, asks: ReturnType<typeof asksFirst>): boolean => {
     if (asks === true || asks === undefined) return false;
     const now = clock.now();
     // Another computer's are counted by the hub, which knows when it last looked.
@@ -989,9 +1004,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     return true;
   };
-  /** Whether a Member can't write to the bot only because its program is an older version. */
-  const needsUpdate = (bot: ShellBot): boolean =>
-    bot.status !== "removed" && cantChat(bot) && asksFirst(bot) === "needs-update";
   /** Whether a Member's message to the bot is refused: not known is a no, but for one that waits. */
   const cantAsk = (state: StateView, botId: unknown): boolean => {
     const bot = state.bot(String(botId));
@@ -1391,7 +1403,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   let endedQueued = false;
   /**
    * An open chat whose `accounts-ended` line names a device is sent anew, on any device, once one
-   * was marked, renamed or removed: the line goes by how the devices stand now.
+   * was marked, renamed or removed, or its app says whether it can show the code to be marked: the
+   * line goes by how the devices stand now.
    */
   const queueEnded = (): void => {
     if (endedQueued) return;
@@ -1845,6 +1858,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * connection is sent from here on, which, once a task has been sent, stays what it was. `agents`:
    * the agent kinds it reads, which it may name at any time; a shell it follows goes again at once
    * when that changes. It gives no permission; a new connection starts again without it.
+   * `markCode`: its app can show the code to be marked as the owner's own, kept for the device
+   * until the engine stops, for the owner's list of devices.
    */
   const understands = (
     connection: Connection,
@@ -1885,6 +1900,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.dailyNotRun !== undefined && typeof payload.dailyNotRun !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.markCode !== undefined && typeof payload.markCode !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -1920,6 +1938,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.dailyNotRun !== undefined) connection.dailyNotRun = payload.dailyNotRun;
     if (!connection.delivered && payload.t3Code !== undefined) {
       connection.t3Code = payload.t3Code;
+    }
+    if (payload.markCode !== undefined && connection.deviceId !== undefined) {
+      if (devices.setMarkCode(connection.deviceId, payload.markCode)) queueEnded();
     }
     if (payload.computers === true) carries(connection);
     if (named !== undefined) {

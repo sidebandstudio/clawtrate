@@ -21,6 +21,11 @@ export type ListedDevice = {
   mayMark?: "alone" | "team";
   /** Beside `mayMark`: an iPhone, whose app can't send an email yet. */
   iphone?: true;
+  /**
+   * Beside `iphone`: whether its app has said it can show the code to be marked. Absent from an
+   * engine that doesn't tell.
+   */
+  markCode?: boolean;
 };
 
 /**
@@ -92,6 +97,8 @@ export type OwnMarkCode =
       code: string;
       expiresAt: number;
       by: "terminal" | "app";
+      /** Beside `terminal`: the owner's app is open there, and takes the code too. */
+      app?: true;
       /** What this device is called there, as that computer's Paired devices list it. */
       name?: string;
       /** The line is run in Terminal on this computer; else in Terminal there. */

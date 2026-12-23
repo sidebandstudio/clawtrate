@@ -18,7 +18,7 @@ import { putOnAllowed } from "../bots/allowed.ts";
 import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
-import { letInByYes } from "../chat/tables.ts";
+import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
@@ -464,6 +464,21 @@ function afterTurnEnded(
   const payload = { turnId: request.turnId, requestId: request.id };
   return { events: [{ kind: "request.closed", taskId: request.taskId, payload }], effects: [] };
 }
+
+/**
+ * How an open card of one of the engine's own tools closes with its run: as `unanswered`, as the
+ * tool does nothing before a yes. Undefined for any other: its agent's program settles its own.
+ */
+export function closedUnanswered(request: AgentRequest): NewEvent | undefined {
+  const { id: requestId, turnId, taskId, kind, prompt, options, action, t3Code } = request;
+  const own = t3Code !== undefined || (action === undefined && requestId.startsWith(ENGINE_CARD));
+  if (!own || kind !== "approval" || request.status !== "open") return undefined;
+  const closed = { turnId, requestId, kind, prompt, options, status: "dismissed" };
+  return { kind: "request.changed", taskId, payload: { ...closed, unanswered: true } };
+}
+
+const leftUnanswered = (state: StateView, turn: Turn): NewEvent[] =>
+  state.requestsOf(turn.id).flatMap((request) => closedUnanswered(request) ?? []);
 
 /** A line of the engine's in the task. */
 export const lineIn = (
@@ -2020,6 +2035,7 @@ const RUNNER: Record<string, Decider> = {
       events: [
         ...(status === "failed" ? cutOffRequests(state, turn) : []),
         ...t3LeftCalls(state, turn),
+        ...leftUnanswered(state, turn),
         {
           kind: "turn.ended",
           taskId: turn.taskId,
@@ -2574,7 +2590,7 @@ function finishedDelegation(
   const started = state.delegation(turn.id);
   if (!started) return undefined;
   const { taskId, id: turnId } = turn;
-  const events: NewEvent[] = t3LeftCalls(state, turn);
+  const events: NewEvent[] = [...t3LeftCalls(state, turn), ...leftUnanswered(state, turn)];
   if (started.missingItemId !== null) {
     events.push({
       kind: "item.changed",
@@ -2643,6 +2659,7 @@ function endedByRestart(
   const back = repliedBack(state, turn, "stopped", newId);
   const events: NewEvent[] = [
     ...t3LeftCalls(state, turn),
+    ...(said ? [] : leftUnanswered(state, turn)),
     {
       kind: "turn.ended",
       taskId,
