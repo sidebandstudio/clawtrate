@@ -621,8 +621,11 @@ test.describe("a message to another bot", () => {
     await send(page, "Please message Shrike about how to pick a trail for Saturday");
     await expect(said(page, "I messaged Shrike.")).toHaveCount(1);
     const messaged = page.getByTestId("messaged-card");
-    await messaged.locator(":scope > summary").click();
+    // The card opens by itself with the question. Shrike's own task takes the answer too.
+    await expect(messaged).toHaveAttribute("open", "");
+    await expect(messaged.getByRole("radio", { name: /Ridge trail/ })).toBeVisible();
     await messaged.getByRole("button", { name: "Open this message in Shrike's task" }).click();
+    await expect(messaged).toHaveCount(0);
     const question = page.getByTestId("question-card");
     await expect(question).toHaveAttribute("data-state", "pending");
     const asked = await question.locator(".request-title").textContent();

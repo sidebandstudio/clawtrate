@@ -136,7 +136,7 @@
       - button "More for Otto's message"
     - paragraph: Stopped after 40s. Completed actions are not undone.
     - list:
-      - listitem: "Stopped with it: Marlow's run for this message and Pip's run for this message."
+      - listitem: "Also stopped: Marlow and Pip."
       - listitem: Cancelled Quartermaster of the Family Calendar and Errands's run for this message before it started.
       - listitem: Juniper's run for this message had already ended.
     - status

@@ -136,7 +136,7 @@
       - button "More for Otto's message"
     - paragraph: Stopped after 40s. Completed actions are not undone.
     - list:
-      - listitem: "Stopped with it: Pip's run for this message and Pip's run for this message."
+      - listitem: "Also stopped: Pip (2 runs)."
       - listitem: Asked Pip to stop.
     - status
   - button "Attach files"

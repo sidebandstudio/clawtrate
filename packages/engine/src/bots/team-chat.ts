@@ -6,7 +6,7 @@ import { ownWritten } from "../tools/written.ts";
 import { handoffStop, setAside, stopTurn, targetEnded } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import type { Decider, NewEffect, NewEvent, Projector, StateView } from "../types.ts";
-import type { BotTeamMember, Turn } from "../wire/frames.ts";
+import type { BotTeamMember, BotTeamRoute, ShellTask, Turn } from "../wire/frames.ts";
 import { whyNotReady } from "./record.ts";
 import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "./teams.ts";
 
@@ -28,7 +28,7 @@ export interface BotTeamChat {
 export interface BotTeamChatView {
   /** Undefined for a task of no team's chat, and once the team is removed. */
   botTeamChat(taskId: string): BotTeamChat | undefined;
-  /** Every task started from the task, however deep, that is still there. */
+  /** Every task started from the task, however deep, that is still there, in the order started. */
   tasksUnder(taskId: string): string[];
 }
 
@@ -68,7 +68,7 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
         `WITH RECURSIVE under(id) AS (SELECT task_id FROM handoffs WHERE source_task_id = ?
            UNION SELECT handoffs.task_id FROM under
              JOIN handoffs ON handoffs.source_task_id = under.id)
-         SELECT tasks.id FROM under JOIN tasks ON tasks.id = under.id`,
+         SELECT tasks.id FROM under JOIN tasks ON tasks.id = under.id ORDER BY tasks.rowid`,
       )
       .all(taskId)
       .map((row) => String(row.id)),
@@ -103,6 +103,63 @@ function ownWork(
     return handoff.tool === "person" && handoff.sourceTaskId !== chatId;
   }
   return first.checkInId !== null || state.sentByClient(first.id);
+}
+
+/**
+ * The runs at work in `taskId`, the chat or a task under it, that a Stop of the chat ends: not a
+ * message the person has waiting there, nor work that is a helper's own (`ownWork`). A retry's run
+ * that waits is cancelled as that retry.
+ */
+const endedIn = (state: StateView, chatId: string, taskId: string): Turn[] =>
+  state.activeTurns(taskId).filter((turn) => {
+    const queued = turn.status === "queued";
+    if (queued && turn.retryOf !== undefined) return false;
+    return taskId === chatId
+      ? !queued || !ownMessage(state, turn.messageId)
+      : !ownWork(state, chatId, turn);
+  });
+
+/** The tasks with a run going or waiting that nobody asked to stop. */
+export const AT_WORK = `SELECT id AS task_id FROM tasks
+  WHERE status IN ('waiting', 'running', 'queued') AND EXISTS (
+    SELECT 1 FROM turns WHERE turns.task_id = tasks.id
+      AND turns.status IN ('queued', 'running') AND turns.stop_requested = 0)`;
+
+/** The shell's tasks, each that is a chat of a team not removed with its `teamChat`. */
+export function withTeamChats(db: DatabaseSync, state: StateView, tasks: ShellTask[]): ShellTask[] {
+  const chats = new Map(
+    db
+      .prepare(
+        `SELECT chat.task_id, chat.team_id, chat.route, chat.members_json FROM bot_team_chats AS chat
+           JOIN bot_teams AS team ON team.id = chat.team_id AND team.removed_at IS NULL`,
+      )
+      .all()
+      .map((row) => [String(row.task_id), row]),
+  );
+  if (chats.size === 0) return tasks;
+  const busy = new Set<string>();
+  // From the tasks at work, as the shell is made again after each change: never all runs there were.
+  const running = db.prepare(AT_WORK).all();
+  for (const row of running) {
+    const taskId = String(row.task_id);
+    const chatId = state.botTeamChat(taskId)?.taskId;
+    if (chatId === undefined || busy.has(chatId)) continue;
+    if (endedIn(state, chatId, taskId).some((turn) => !turn.stopRequested)) busy.add(chatId);
+  }
+  return tasks.map((task) => {
+    const chat = chats.get(task.id);
+    if (chat === undefined) return task;
+    const began = JSON.parse(String(chat.members_json)) as BotTeamChat["members"];
+    const teamChat = {
+      teamId: String(chat.team_id),
+      route: chat.route as BotTeamRoute,
+      botIds: began
+        .map(({ botId }) => botId)
+        .toSorted((a, b) => Number(b === task.botId) - Number(a === task.botId)),
+      atWork: busy.has(task.id),
+    };
+    return { ...task, teamChat };
+  });
 }
 
 export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
@@ -147,13 +204,8 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
           events.push(from(cancelled(retry, "stop")));
         }
       }
-      for (const turn of state.activeTurns(taskId)) {
+      for (const turn of endedIn(state, chatId, taskId)) {
         const queued = turn.status === "queued";
-        // A retry's was cancelled with it, just now.
-        if (queued && turn.retryOf !== undefined) continue;
-        if (inChat ? queued && ownMessage(state, turn.messageId) : ownWork(state, chatId, turn)) {
-          continue;
-        }
         const message = state.message(turn.messageId);
         const kept =
           message !== undefined &&

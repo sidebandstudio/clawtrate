@@ -1468,6 +1468,7 @@ A chat of a [bot team](#bot-teams) is an ordinary task of the team's lead ([`bot
 
 - `botTeam.chat` `{ teamId }` (`operate`) opens a new, empty one, named after the team. Its id is the receipt's `made`. `bot_team_chats` keeps the bots and the route it began with. A bot that joins the team later is not in it.
 - A task belongs to the chat when its work started it, however deep. That is read from the hand-offs each time, and kept nowhere. Once the team is removed, its chats are ordinary tasks of the lead.
+- To a client that follows with `botTeams: true`, a chat's task has a `teamChat` in the shell: its team's `teamId`, the `route` it began with, which it keeps, the bots it began with, the lead first (`botIds`), and whether a Stop would end a run now (`atWork`). The task's own bot leads in it. No other task has one, and neither has a chat of a removed team.
 
 **What each bot is told.** The start of a session names the team and its goal (`teamText` in `situation.ts`). The lead is told the other bots, each with its role, and which of them it can't message from here. A helper is told its own role and who leads. A change is told once, in the note of the next turn. These are the person's words, given as data: each is cut to `TEAM_VALUE_MAX_BYTES` (480), and all of it stays under `TEAM_MAX_BYTES` (3,400). They give no bot a right.
 

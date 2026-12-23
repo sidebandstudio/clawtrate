@@ -600,7 +600,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...shared,
         // Which machine a bot works on, or a run waits for, goes with the machines alone.
         bots: managing ? bots : bots.map(({ worksOn: _, ...bot }) => bot),
-        tasks: managing ? tasks : tasks.map(({ waitsFor: _, ...task }) => task),
+        tasks: tasks.map(({ waitsFor, teamChat, ...task }) => ({
+          ...task,
+          ...(managing && waitsFor !== undefined && { waitsFor }),
+          ...(connection.botTeams && teamChat && { teamChat }),
+        })),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
         ...(connection.botTeams && { botTeams }),
         // Each subscription with its own sign-in, from the looks of it alone.

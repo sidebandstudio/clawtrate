@@ -2647,8 +2647,24 @@ export interface ShellTask extends Task {
    * before it.
    */
   activityAt?: number | null;
+  /**
+   * It is a chat of a bot team that is not removed, to a connection that follows with `botTeams`.
+   * Its own bot leads in it, whoever leads the team now.
+   */
+  teamChat?: ShellTeamChat;
   /** The routine one of whose runs made it. Absent on a task a routine keeps all its runs in. */
   routine?: ShellRoutine;
+}
+
+/** What the shell says of a bot team's chat, beside the team itself (`Shell.botTeams`). */
+export interface ShellTeamChat {
+  teamId: string;
+  /** The way it began with, which it keeps: who reads what is said in it. */
+  route: BotTeamRoute;
+  /** The bots it began with, its lead first. */
+  botIds: string[];
+  /** A bot is at work in it: `botTeam.stop` would end a run now. */
+  atWork: boolean;
 }
 
 /** The routine a run's task belongs to, also once the routine is deleted. */
