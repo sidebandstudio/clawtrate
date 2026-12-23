@@ -22,11 +22,13 @@ import {
   useBusyLine,
 } from "../src/OtherComputer.tsx";
 import { stoppedAt, stopWords } from "../src/setup/machine-words.ts";
+import { JoinButtons } from "../src/JoinWait.tsx";
 import { RunSteps } from "../src/setup/WhereBotsLive.tsx";
 
 const COMMAND = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
 const join: JoinWait = { expiresAt: 1, command: COMMAND };
 const WAITING = "Waiting for your yes on another device.";
+const PRINTS = "It prints a link. Press Enter link and paste it here.";
 const ENDS = [
   ["declined", "The request to connect was turned down."],
   ["expired", "No one answered in time."],
@@ -80,21 +82,41 @@ describe("a wait for a yes, in words", () => {
       "an add over SSH",
       (join?: JoinWait) => text(createElement(RunSteps, { run: run(), here: "this Mac", join })),
     ],
-  ])("#4124: %s says what it waits for, with the engine's command and Cancel", (_, drawn) => {
-    const shown = drawn(join);
-    expect(shown).toContain(WAITING);
-    expect(shown).toContain(`No other device? Run this in Terminal on studio:`);
-    expect(shown).toContain(COMMAND);
-    expect(shown).toContain("Cancel");
-    // An engine that sent no command: that line is left out.
-    const without = drawn({ expiresAt: 1 });
-    expect(without).toContain(WAITING);
-    expect(without).not.toContain("No other device?");
-    expect(drawn()).not.toContain(WAITING);
-  });
+  ])(
+    "#4124: %s says what it waits for, with the engine's command, what to do with its link, Cancel and Enter link",
+    (_, drawn) => {
+      const shown = drawn(join);
+      expect(shown).toContain(WAITING);
+      expect(shown).toContain(`No other device? Run this in Terminal on studio:`);
+      expect(shown).toContain(COMMAND);
+      expect(shown.indexOf(PRINTS)).toBeGreaterThan(shown.indexOf(COMMAND));
+      expect(shown).toMatch(/ Cancel +Enter link /);
+      // An engine that sent no command: its lines and Enter link are left out.
+      const without = drawn({ expiresAt: 1 });
+      expect(without).toContain(WAITING);
+      expect(without).toContain("Cancel");
+      expect(without).not.toMatch(/No other device\?|Enter link/);
+      expect(drawn()).not.toContain(WAITING);
+    },
+  );
 
   it("#4124: while the setup code's sheet waits, no code can be pasted over it", () => {
     expect(sheet(join)).not.toMatch(/Paste|Connect Paste|Where do I get one/);
+  });
+
+  it("#4124: beside a card's own Cancel there is only Enter link, with a command to run", () => {
+    const beside = (join: JoinWait) =>
+      text(createElement(JoinButtons, { join, onEnter: nothing })).trim();
+    expect(beside(join)).toBe("Enter link");
+    expect(beside({ expiresAt: 1 })).toBe("");
+  });
+
+  it("#4124: a link whose computer can't be reached says so, that its code wasn't sent, and what to do", () => {
+    expect(connectProblem({ kind: "not-reached" }, "this Mac")).toEqual({
+      line: "Clawtrate can't reach the computer that made this link.",
+      reason:
+        "The code in it wasn't sent. Connect to that computer over SSH first. While it waits for your yes, press Enter link and paste the link.",
+    });
   });
 
   it.each(ENDS)("#4124: a wait that %s says so on the setup code's sheet", (ended, line) => {

@@ -48,8 +48,8 @@ export function checkControlPath(path: string, platform: NodeJS.Platform): void 
   if (Buffer.byteLength(path) >= limit) throw new ControlPathTooLongError();
 }
 
-/** What a code is asked for. */
-export type CodeFor = { host?: string | null; lan?: true };
+/** What a code is asked for; `link`: for a link of its own, so it is refused without the engine's key. */
+export type CodeFor = { host?: string | null; lan?: true; link?: true };
 
 export type ControlRequest =
   /** With `host` null, a code for this computer itself, which `pair --here` asks for. */

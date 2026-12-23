@@ -1,8 +1,16 @@
 // This device's wait for a yes (`connection.join`), where an add is shown: what it waits for, what
-// lets it in with no other device, Cancel, and how a wait ended. The setup code's sheet, the steps
-// of an add over SSH, Connect again's cards and this Mac's own card draw these.
+// lets it in with no other device, Cancel, Enter link, and how a wait ended. The setup code's sheet,
+// the steps of an add over SSH, Connect again's cards and this Mac's own card draw these.
 import { joinCommand, type JoinWait } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, type Ref } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type Ref,
+  type RefObject,
+} from "react";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { JOIN_WORDS } from "./join-words.ts";
@@ -37,6 +45,7 @@ export function JoinWaiting({
               {after}
             </p>
           )}
+          <p className="join-wait-line">{JOIN_WORDS.prints}</p>
         </>
       )}
       {announcer}
@@ -56,19 +65,57 @@ export function useSettled(): () => boolean {
   return () => performance.now() - at.current >= SETTLE_MS;
 }
 
-/** Cancel, which ignores a press in its first half second. */
-export function JoinCancel({ onCancel, size }: { onCancel: () => void; size?: "sm" | undefined }) {
+/**
+ * What takes the link a command printed when it is opened, not pasted: the wait on screen that shows
+ * the command, as Enter link would and then with the link in the field.
+ */
+export const OpenedLinkTaker = createContext<RefObject<((link: string) => void) | null>>({
+  current: null,
+});
+
+/**
+ * Cancel and, beside the command, Enter link: each ends the wait, and ignores a press in its first
+ * half second. `onCancel` left out: only Enter link, where a card has its own Cancel. `onEnter`:
+ * with the link, for one that was opened (`OpenedLinkTaker`).
+ */
+export function JoinButtons({
+  join,
+  onCancel,
+  onEnter,
+  size,
+}: {
+  join: JoinWait;
+  onCancel?: (() => void) | undefined;
+  onEnter: (link?: string) => void;
+  size?: "sm" | undefined;
+}) {
   const settled = useSettled();
-  return (
+  const takerRef = useContext(OpenedLinkTaker);
+  const enters = join.command !== undefined;
+  useEffect(() => {
+    if (!enters) return;
+    const take = (link: string) => onEnter(link);
+    takerRef.current = take;
+    return () => {
+      if (takerRef.current === take) takerRef.current = null;
+    };
+  }, [enters, onEnter, takerRef]);
+  const button = (label: string, press: () => void) => (
     <button
       type="button"
       className="button"
       data-size={size}
       onClick={() => {
-        if (settled()) onCancel();
+        if (settled()) press();
       }}
     >
-      {JOIN_WORDS.cancel}
+      {label}
     </button>
+  );
+  return (
+    <>
+      {onCancel && button(JOIN_WORDS.cancel, onCancel)}
+      {enters && button(JOIN_WORDS.enter, () => onEnter())}
+    </>
   );
 }

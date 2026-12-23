@@ -16,9 +16,9 @@ import { Creature } from "./Avatar.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
-import { CREW, useFocusOnShow, useHeldPress } from "./OtherComputer.tsx";
+import { CREW, useEnterLink, useFocusOnShow, useHeldPress } from "./OtherComputer.tsx";
 import { waitingJoin } from "./join-words.ts";
-import { JoinCancel, JoinWaiting } from "./JoinWait.tsx";
+import { JoinButtons, JoinWaiting } from "./JoinWait.tsx";
 import { OpenSettings } from "./settings-close.ts";
 import {
   BACKGROUND_WORDS as W,
@@ -250,6 +250,7 @@ function Card({
   const { main: mainRef, title } = useFocusOnShow(cover, announce);
   const { shown, words, press, pressed } = usePresses(engine, row);
   const bridge = useBridge();
+  const enterLink = useEnterLink();
   const waitTitle = useRef<HTMLParagraphElement>(null);
   const join = waitingJoin(engine?.join);
   const drawn = shown ?? row;
@@ -264,9 +265,11 @@ function Card({
       <div className="facts settings-card" data-testid="background-engine" onClickCapture={held}>
         <JoinWaiting join={join} computer="this Mac" title={waitTitle} />
         <div key="wait" className="settings-card-row other-actions">
-          <JoinCancel
+          <JoinButtons
+            join={join}
             size={size}
             onCancel={() => void bridge.invoke({ type: "backgroundEngineCancel" })}
+            onEnter={(link) => enterLink("backgroundEngineCancel", link)}
           />
         </div>
       </div>

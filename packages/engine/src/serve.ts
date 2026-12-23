@@ -423,20 +423,25 @@ const homeFlag = (given: string | undefined): string =>
 
 /**
  * The engine's key is gone or can't be read, in words for the Terminal: `command` with `--new-key`
- * makes a new one. Undefined for any other refusal.
+ * makes a new one; none names the command just typed. Undefined for any other refusal.
  */
-const noKey = (command: string, reason: string): Refusal | undefined =>
-  reason === KEY_GONE
+const noKey = (command: string | undefined, reason: string): Refusal | undefined => {
+  const how =
+    command === undefined
+      ? "by running the same command again with --new-key at its end"
+      : `with \`clawtrate-engine ${command} --new-key\``;
+  return reason === KEY_GONE
     ? new Refusal(
-        `The engine's key is gone. Make a new one with \`clawtrate-engine ${command} --new-key\`. Devices that check the old one must then pair again.`,
+        `The engine's key is gone. Make a new one ${how}. Devices that check the old one must then pair again.`,
         "key-gone",
       )
     : reason === KEY_UNREADABLE
       ? new Refusal(
-          `The engine's key can't be read. Restart this computer first. If that doesn't help, make a new one with \`clawtrate-engine ${command} --new-key\`; every device must then pair again.`,
+          `The engine's key can't be read. Restart this computer first. If that doesn't help, make a new one ${how}; every device must then pair again.`,
           "key-unreadable",
         )
       : undefined;
+};
 
 async function ask(
   { home, given, platform }: { home: string; given: string | undefined; platform: NodeJS.Platform },
@@ -463,6 +468,10 @@ async function ask(
     throw refused(answer.reason) ?? new Error(`The engine refused: ${answer.reason}.`);
   return answer;
 }
+
+/** What `pair` says of an engine started before an update of its program, which knows less. */
+const OTHER_VERSION =
+  "The engine that's running is another version. Restart it, then run this again. No code was made.";
 
 /** What ends `pair` before it is done, as Ctrl-C does. */
 const ENDS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -517,12 +526,7 @@ async function askAsAdministrator(
   const no = (reason: string) => {
     if (reason === "not-administrator") return unconfirmed();
     // An engine started before an update of its program.
-    if (reason === "unknown request") {
-      return new Refusal(
-        "The engine that's running is another version. Restart it, then run this again. No code was made.",
-        "not-administrator",
-      );
-    }
+    if (reason === "unknown request") return new Refusal(OTHER_VERSION, "not-administrator");
     return forRoot(refused)(reason);
   };
   // The person can't remove a socket root left in /tmp, so none stays when `pair` is ended.
@@ -725,10 +729,11 @@ async function renewKey(where: ControlPlace, root = false): Promise<void> {
  * network while the engine listens there; `--lan` asks for one for the local network on purpose.
  * Its link carries the engine's pin. `--here` makes a code for this computer itself: for a client
  * that reaches the engine on its own loopback (through a forward from another computer, say). It
- * prints only the code and when it ends, with `--json` `{ code, codeId, expiresAt, port, engineId,
- * key }` (the port, id and key of the engine that made the code, from the same answer), and writes
- * nothing to the engine's settings. `--new-key` has the engine make a new key first, where its last
- * one is gone or can't be read; a code for this computer itself needs none. Run as root, it neither
+ * prints only the code, when it ends and a link with the engine's key and this computer's own
+ * address, with `--json` `{ code, codeId, expiresAt, port, engineId, key }` (the port, id and key of
+ * the engine that made the code, from the same answer), and writes nothing to the engine's settings.
+ * `--new-key` has the engine make a new key first, where its last one is gone or can't be read; only
+ * `--here --json` needs none, and gives a code without `key` then. Run as root, it neither
  * reads nor writes those settings, and gives no address but one typed with `--host` or the engine's
  * own.
  */
@@ -758,8 +763,11 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     return pairLan(home, values, options);
   }
   if (values.here === true) {
-    if (values.host !== undefined || values.tailscale === true || values["new-key"] === true) {
-      throw new Refusal("--here can't be given with --host, --tailscale or --new-key.", "usage");
+    if (values.host !== undefined || values.tailscale === true) {
+      throw new Refusal("--here can't be given with --host or --tailscale.", "usage");
+    }
+    if (values["new-key"] === true && values.json === true) {
+      throw new Refusal("--here can't be given with both --new-key and --json.", "usage");
     }
     return pairHere(home, values, options);
   }
@@ -855,26 +863,42 @@ async function pairLan(
 }
 
 /**
- * `pair --here`: a code for this computer itself, and when it ends; nothing kept. With `--json`,
- * also the port, id and key of the engine that made it, from the same answer of its control socket.
+ * `pair --here`: a code for this computer itself, when it ends, and a link that names the engine's
+ * key; nothing kept. With `--json`, the port, id and key of the engine that made it in the link's
+ * place, from the same answer.
  */
 async function pairHere(
   home: string,
-  values: { home?: string; json?: boolean },
+  values: { home?: string; json?: boolean; "new-key"?: boolean },
   options: ControlCommandOptions,
 ): Promise<void> {
   const where = { home, given: values.home, platform: options.platform };
-  const answer = await askCode(where, { request: "code", host: null }, options);
+  const json = values.json === true;
+  if (values["new-key"] === true) await renewKey(where, options.euid === 0);
+  // Without the engine's key there is no link, and no screen takes the code alone.
+  const request = { request: "code", host: null, ...(!json && { link: true as const }) } as const;
+  const answer = await askCode(where, request, options, (reason) =>
+    reason === "unknown request" ? new Refusal(OTHER_VERSION, "failed") : noKey(undefined, reason),
+  );
   const code = answer.code as string;
   const expiresAt = new Date(answer.expiresAt as number);
-  if (values.json === true) {
+  if (json) {
     const { codeId, port, engineId, key } = answer;
     const made = { code, codeId, expiresAt: expiresAt.toISOString(), port, engineId, key };
     options.stdout.write(`${JSON.stringify(made)}\n`);
     return;
   }
   const expires = expiresAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  options.stdout.write(`Code: ${code}\nGood once, until ${expires}, from this computer only.\n`);
+  // The port and the key come from where the code did: the control socket, or as root its own.
+  const link = pairLink(
+    `127.0.0.1:${answer.port as number}`,
+    code,
+    undefined,
+    answer.key as string,
+  );
+  options.stdout.write(
+    `Code: ${code}\nGood once, until ${expires}, from this computer only.\nLink: ${link}\n`,
+  );
 }
 
 /**
