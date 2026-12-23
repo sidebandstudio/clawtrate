@@ -7,7 +7,7 @@ import { cutForWire } from "../tasks/state.ts";
 import { askedOfCall, keptInput } from "../turns/call-asked.ts";
 import { replyWords } from "../turns/commands.ts";
 import { latestAttempt } from "../turns/state.ts";
-import { REPLY_GIVEN } from "../turns/task-result.ts";
+import { answerOf, REPLY_GIVEN } from "../turns/task-result.ts";
 import type { Reader } from "../types.ts";
 import { MAX_REPLY_CHARS } from "./message-bot.ts";
 import {
@@ -101,16 +101,21 @@ function wordsOf(
       ...(asked.length < MAX_ASKED_CHARS ? {} : { cut: true }),
     };
   }
-  const messages = toMessages(
-    db,
-    reply
-      ? db
-          .prepare(
-            "SELECT * FROM messages WHERE task_id = ? AND turn_id = ? AND role = 'bot' ORDER BY ordinal",
-          )
-          .all(at, String(row.turn_id))
-      : db.prepare("SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal LIMIT 1").all(at),
-  );
+  const messages = reply
+    ? answerOf(
+        toMessages(
+          db,
+          db
+            .prepare(
+              "SELECT * FROM messages WHERE task_id = ? AND turn_id = ? AND role = 'bot' ORDER BY ordinal",
+            )
+            .all(at, String(row.turn_id)),
+        ),
+      )
+    : toMessages(
+        db,
+        db.prepare("SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal LIMIT 1").all(at),
+      );
   return {
     text: replyWords(messages),
     files: messages.flatMap(({ file, files }) => (file === null ? files : [file, ...files])),

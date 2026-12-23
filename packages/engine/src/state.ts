@@ -33,7 +33,7 @@ import {
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
 import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
-import { PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
+import { answerOf, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
 import type {
   LinkState,
   Message,
@@ -414,7 +414,7 @@ export function stateView(
       return toMessages(db, rows);
     },
     messageBotReply(sourceTaskId, taskId) {
-      return toMessages(db, stmt(db, SQL_MESSAGE_BOT_REPLY).all(sourceTaskId, taskId));
+      return answerOf(toMessages(db, stmt(db, SQL_MESSAGE_BOT_REPLY).all(sourceTaskId, taskId)));
     },
     message(id) {
       const row = stmt(db, SQL_MESSAGE_BY_ID).get(id);
