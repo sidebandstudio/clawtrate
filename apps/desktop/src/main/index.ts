@@ -380,11 +380,16 @@ function trackPage(contents: WebContents): void {
   contents.on("did-navigate", (_event, url) => {
     pageCommits += 1;
     google.check();
+    // The page that waited for a yes is gone: its wait ends, as Cancel ends it.
+    engine?.setup.leave();
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = { contents, frame: contents.mainFrame, computerKeys: false, unsent: false };
     else if (committedPage?.contents === contents) committedPage = null;
   });
+  const gone = () => engine?.setup.leave();
+  contents.on("render-process-gone", gone);
+  contents.on("destroyed", gone);
 }
 
 /**
@@ -1121,14 +1126,16 @@ async function startOnEngine(): Promise<boolean> {
       // The app's own engine, while its owner's client is connected to it.
       own: () => (thisMac?.state.connection.status === "connected" ? thisMac.state : null),
       // Shown as a typed code is, or only listed, as a start lists it.
-      add: (link, show) =>
+      add: (link, show, waits) =>
         show
-          ? engine!.connect(link)
+          ? engine!.connect(link, undefined, undefined, waits)
           : (engine!.setup.run(undefined, () =>
               engine!.addCode(
                 link,
                 () => false,
                 () => false,
+                undefined,
+                waits,
               ),
             ) ?? Promise.resolve({ kind: "busy" })),
     });
@@ -2012,12 +2019,12 @@ app.on("before-quit", (event) => {
   calling?.stop(null);
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
-  // the transport's own grace before it kills one).
+  // the transport's own grace before it kills one), and so does a wait for a yes on this Mac.
   if (!engineStopped && engineProcess) {
     event.preventDefault();
     const stopping = engineProcess;
     void Promise.race([
-      Promise.resolve(engine?.close()).catch(() => {}),
+      Promise.all([engine?.close(), backgroundEngine?.quit()]).catch(() => {}),
       new Promise<void>((done) => setTimeout(done, MACHINES_CLOSE_MS)),
     ])
       .then(() => stopping.stop())

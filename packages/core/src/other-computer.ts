@@ -2,6 +2,7 @@
 // with the bots of one other computer's engine, paired by the setup link a phone uses. The host
 // holds the paired session and answers these; a window only says what was pressed.
 
+import type { JoinWait } from "./joining.ts";
 import type { KeyMissing } from "./phone-wifi.ts";
 import type { ConnectionState } from "./types.ts";
 
@@ -53,6 +54,11 @@ export type BackgroundEngine = {
     | "opened-without";
   /** The app is open on its bots (`on`), or on an engine of its own beside it (`beside`). */
   app: "on" | "beside";
+  /**
+   * The app gave it a code and waits for a yes on another device; `ended`, on an `unfinished` offer,
+   * how the last wait there ended.
+   */
+  join?: JoinWait;
 };
 
 /**
@@ -121,6 +127,10 @@ export type OtherComputerAnswer =
   | { kind: "expired" }
   /** The engine refused the code, or the connection dropped once it went: it may be used up. */
   | { kind: "used" }
+  /** The engine took the code, and no yes came: how the wait ended. The code is used up. */
+  | { kind: "not-let-in"; ended: NonNullable<JoinWait["ended"]> }
+  /** Its wait for a yes was cancelled here, or the app quit. The code is used up. */
+  | { kind: "cancelled" }
   /** Nothing answered at its address. */
   | { kind: "unreachable"; name: string }
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */

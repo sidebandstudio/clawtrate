@@ -95,6 +95,7 @@
     "listSharedSkills",
     "listWorkspace",
     "lookT3Code",
+    "otherComputerCancel",
     "otherComputerRead",
     "readBotCopy",
     "readBotDelete",
@@ -119,6 +120,7 @@
   ],
   "person": [
     "addBotReference",
+    "backgroundEngineCancel",
     "backgroundEngineConnect",
     "backgroundEngineRemove",
     "backgroundEngineWithout",

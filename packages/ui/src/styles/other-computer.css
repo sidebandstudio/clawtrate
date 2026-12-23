@@ -738,3 +738,54 @@ div.other-added p {
 .mh-work-bots {
   margin-bottom: var(--space-5);
 }
+
+/* A wait for a yes on another device: the title, then the command that lets it in without one. */
+.join-wait {
+  padding: 12px 0;
+}
+
+/* Its lines one under the other, in a card whose rows lay theirs side by side. */
+.facts > div.join-wait {
+  display: block;
+}
+
+.facts > div.join-wait + div.other-actions {
+  border-top: 0;
+}
+
+.other-sheet .join-wait,
+.fr-step .join-wait {
+  padding: 0;
+}
+
+.fr-step .join-wait {
+  margin-top: 8px;
+}
+
+.join-wait p.join-wait-title {
+  margin: 0;
+  color: var(--text);
+  outline: none;
+}
+
+.join-wait p.join-wait-line {
+  margin: 4px 0 10px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.join-wait .command {
+  margin: 0;
+}
+
+.join-wait .command ~ p.join-wait-line {
+  margin: 10px 0 0;
+}
+
+.join-wait-option {
+  white-space: nowrap;
+}
+
+.join-wait .copy-status:empty {
+  display: none;
+}

@@ -11,6 +11,7 @@ import {
   type MachineRun,
 } from "@clawtrate/core";
 import { namesInLine } from "../bots/runs-on-words.ts";
+import { JOIN_WORDS } from "../join-words.ts";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -300,6 +301,13 @@ export function stopWords(
       };
     case "connect-failed":
       return { title: W.connectFailed(here, name), line: [W.pressTryAgain], ...tryAgain };
+    // How its wait for a yes there ended.
+    case "join-declined":
+    case "join-expired":
+    case "join-closed": {
+      const end = result.state.slice("join-".length) as keyof typeof JOIN_WORDS.ended;
+      return { title: W.connectFailed(here, name), line: [JOIN_WORDS.ended[end]], ...tryAgain };
+    }
     default:
       return unknownStop(name);
   }

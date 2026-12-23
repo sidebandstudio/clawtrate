@@ -1545,6 +1545,12 @@ const upgrade = object<ScopeUpgradeState>()({
   error: text(MAX_MESSAGE_LINE_CHARS),
   stopped: FLAG,
 });
+const joinWait = object<JoinWait>()({
+  expiresAt: NUMBER,
+  command: text(MAX_JOIN_COMMAND_CHARS),
+  ended: ENUM,
+  way: ENUM,
+});
 const connection = object<ConnectionState>()({
   status: ENUM,
   gatewayUrl: text(MAX_GATEWAY_URL_CHARS),
@@ -1637,7 +1643,7 @@ const connection = object<ConnectionState>()({
       again: FLAG,
     }),
     check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
-    setup: object<{ by?: string; removal?: true }>()({ by: ID, removal: FLAG }),
+    setup: object<NonNullable<MachineState["setup"]>>()({ by: ID, removal: FLAG, join: joinWait }),
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,
@@ -1649,11 +1655,7 @@ const connection = object<ConnectionState>()({
   tunnel: object<NonNullable<ConnectionState["tunnel"]>>()({ on: FLAG, available: FLAG }),
   ownersDevice: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
-  join: object<JoinWait>()({
-    expiresAt: NUMBER,
-    command: text(MAX_JOIN_COMMAND_CHARS),
-    ended: ENUM,
-  }),
+  join: joinWait,
   wait: object<MachineWait>()({
     since: NUMBER,
     failed: NUMBER,
@@ -1677,6 +1679,7 @@ const connection = object<ConnectionState>()({
     launcher: FLAG,
     offer: ENUM,
     app: ENUM,
+    join: joinWait,
   }),
 });
 const discovery = object<DiscoveryState>()({

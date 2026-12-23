@@ -33,7 +33,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import { migrateTo } from "../../../packages/engine/src/schema.ts";
 import { manualClock } from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { answering, doorCode, heldWaits, tellsOfWait } from "./machines/engine-box.ts";
+import { answerOtherComputerCommand } from "../src/main/other-computer-commands.ts";
+import { answering, closesAfter, doorCode, heldWaits, tellsOfWait } from "./machines/engine-box.ts";
 import { JOINS_THIS_MAC, joinsThisMac } from "../src/engine/mode.ts";
 import {
   idOf,
@@ -67,6 +68,12 @@ const agents = () =>
   new Map([["codex", new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi"] }]] })]]);
 const dial = (url: string, host?: string) =>
   new WebSocket(url, host === undefined ? {} : { headers: { host } }) as unknown as EngineSocket;
+
+/** What the screen drew when the person pressed: what the windows were told. */
+const drawn = (here: ThisMac): BackgroundEngineDrawn => {
+  const { state, offer, app } = here.shown()!;
+  return { state, app, ...(offer !== undefined && { offer }) };
+};
 
 /** A stand-in for the system's secure storage: what it seals isn't the text. */
 const fakeBox = (): SecretBox => ({
@@ -677,13 +684,22 @@ describe("a wait for a yes", () => {
   const over = (owner: EngineClient) => until(owner.store, (state) => state.joining === undefined);
 
   /** A setup code from that computer's own `pair`, given here, whose wait went past the join's own. */
-  async function codeThatWaits(more: Partial<Parameters<typeof withOtherComputer>[0]> = {}) {
+  async function codeThatWaits(
+    more: Partial<Parameters<typeof withOtherComputer>[0]> = {},
+    leaving?: (tablet: Awaited<ReturnType<typeof answering>>) => Promise<void>,
+    stuck = false,
+  ) {
     const at = mac();
-    const there = await background(join(at.run, "o"), { waitForYes: "always" });
+    const there = await background(join(at.run, "o"), {
+      waitForYes: "always",
+      administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+    });
     const tablet = await answering(there.owner, there.port);
     const opened = await start(at, { home: join(at.run, "none") });
     const held = heldWaits(20_001, YES_WAIT_MS);
-    const { told, open } = tellsOfWait(dial);
+    const { told, open } = tellsOfWait(
+      leaving ? closesAfter(dial, () => leaving(tablet), stuck) : dial,
+    );
     const app = await withOwn(
       at,
       { ...opened, open: (url) => open(url) },
@@ -703,12 +719,13 @@ describe("a wait for a yes", () => {
     expect(await answer).toEqual({ kind: "connected" });
   });
 
-  it("#4124: a setup code's wait that ends with a no reads as a used code, however long it took", async () => {
+  it("#4124: a setup code's wait that ends with a no says so, however long it took", async () => {
     let now = Date.now();
-    const { there, tablet, answer } = await codeThatWaits({ now: () => now });
+    const { there, tablet, app, answer } = await codeThatWaits({ now: () => now });
     now += 9 * 60_000;
     await tablet.says(false);
-    expect(await answer).toEqual({ kind: "used" });
+    expect(await answer).toEqual({ kind: "not-let-in", ended: "declined" });
+    expect(app.runtime.setup.join).toBeNull();
     expect((await there.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
   });
 
@@ -716,24 +733,119 @@ describe("a wait for a yes", () => {
     expect(YES_WAIT_MS).toBeGreaterThan(JOIN_WAIT_MS);
     const { there, answer, held } = await codeThatWaits();
     held.pass(YES_WAIT_MS);
-    expect(await answer).toEqual({ kind: "used" });
+    expect(await answer).toEqual({ kind: "not-let-in", ended: "expired" });
     await over(there.owner);
   });
 
   it("#4124: a quit ends a setup code's wait there", async () => {
     const { there, app, answer } = await codeThatWaits();
     await app.quit();
-    expect(await answer).toEqual({ kind: "used" });
+    expect(await answer).toEqual({ kind: "cancelled" });
     await over(there.owner);
   });
 
+  it("#4124: a setup code's wait is told while it lasts, with the engine's command, and once its computer goes, that the connection closed", async () => {
+    const { there, app, answer } = await codeThatWaits();
+    expect(app.runtime.setup.join).toEqual({
+      expiresAt: expect.any(Number),
+      command: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+      way: "here",
+    });
+    await there.close();
+    expect(await answer).toEqual({ kind: "not-let-in", ended: "closed" });
+    expect(app.runtime.setup.join).toBeNull();
+  });
+
+  it("#4124: Cancel ends a setup code's wait there at once, and the next add starts", async () => {
+    const { there, app, answer } = await codeThatWaits();
+    expect(
+      await answerOtherComputerCommand({ type: "otherComputerCancel" }, app.runtime, () => false),
+    ).toBeUndefined();
+    expect(app.runtime.setup.join).not.toBeNull();
+    await answerOtherComputerCommand({ type: "otherComputerCancel" }, app.runtime, () => true);
+    expect(await answer).toEqual({ kind: "cancelled" });
+    await over(there.owner);
+    expect(app.runtime.setup).toMatchObject({ by: null, join: null });
+    const { code } = (await there.owner.call("device.code.create", { host: null })) as {
+      code: string;
+    };
+    expect(await app.runtime.connect(engineLink(`127.0.0.1:${there.port}`, code))).toEqual({
+      kind: "connected",
+    });
+  });
+
+  it.each(["while it waits", "before it waits"])(
+    "#4124: a page that goes %s ends its setup code's wait as Cancel does, and the next add starts",
+    async (when) => {
+      const at = mac();
+      const there = await background(join(at.run, "o"), { waitForYes: "always" });
+      await answering(there.owner, there.port);
+      const opened = await start(at, { home: join(at.run, "none") });
+      const { told, open } = tellsOfWait(dial);
+      const app = await withOwn(at, { ...opened, open: (url) => open(url) });
+      const host = `127.0.0.1:${there.port}`;
+      const code = async () =>
+        engineLink(
+          host,
+          ((await doorCode(join(at.run, "o"), host)) as unknown as { code: string }).code,
+        );
+      const answer = app.runtime.connect(await code(), "window-one");
+      if (when === "before it waits") app.runtime.setup.leave();
+      await told;
+      if (when === "while it waits") {
+        await vi.waitFor(() => expect(app.runtime.setup.join).not.toBeNull());
+        app.runtime.setup.leave();
+      }
+      expect(await answer).toEqual({ kind: "cancelled" });
+      await over(there.owner);
+      // The next one waits: nothing of the page that went is left on it.
+      void app.runtime.connect(await code(), "window-two");
+      await vi.waitFor(() => expect(app.runtime.setup.join).not.toBeNull());
+      await until(there.owner.store, (state) => state.joining?.requests.length === 1);
+    },
+  );
+
+  it("#4124: a page that goes ends no wait that no page asked for", async () => {
+    const { app } = await codeThatWaits();
+    app.runtime.setup.leave();
+    expect(app.runtime.setup.join).not.toBeNull();
+  });
+
+  it.each(["Cancel", "a quit"])(
+    "#4124: a yes that crosses %s of a setup code's wait leaves no device there",
+    async (by) => {
+      const crossed = vi.fn((tablet: Awaited<ReturnType<typeof answering>>) => tablet.says(true));
+      const { there, app, answer } = await codeThatWaits({}, crossed);
+      if (by === "Cancel") app.runtime.setup.cancel();
+      else app.runtime.client.stop();
+      expect(await answer).toEqual({ kind: "cancelled" });
+      // What a quit waits for.
+      await app.runtime.written();
+      // The yes was given before that wait was over, not after.
+      expect(crossed.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
+      expect((await there.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+    },
+  );
+
+  it("#4124: a yes that crosses Cancel leaves no device there, also when the closing isn't answered", async () => {
+    const crossed = vi.fn((tablet: Awaited<ReturnType<typeof answering>>) => tablet.says(true));
+    const { there, app, answer } = await codeThatWaits({ revokeWaitMs: 1_000 }, crossed, true);
+    app.runtime.setup.cancel();
+    expect(await answer).toEqual({ kind: "cancelled" });
+    await app.runtime.written();
+    expect(crossed.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
+    expect((await there.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+  });
+
   /** The app opened on this Mac's own engine, whose join waits past its own wait. */
-  async function hereThatWaits() {
+  async function hereThatWaits(
+    leaving?: (tablet: Awaited<ReturnType<typeof answering>>) => Promise<void>,
+  ) {
     const at = mac();
     const there = await background(at.home, { waitForYes: "always" });
     const tablet = await answering(there.owner, there.port);
     const own = heldWaits(4_001);
-    const { told, open } = tellsOfWait(dial);
+    const { told, open } = tellsOfWait(leaving ? closesAfter(dial, () => leaving(tablet)) : dial);
     const app = await start(at, { open, pairMs: 4_001, startMs: 50 });
     await told;
     own.pass(4_001);
@@ -742,17 +854,27 @@ describe("a wait for a yes", () => {
 
   it("#4124: this Mac's own engine: the app opens and waits, and a yes connects it", async () => {
     const { at, tablet, app } = await hereThatWaits();
-    expect(app.here.shown()).toMatchObject({ state: "open", app: "on" });
+    expect(app.here.shown()).toMatchObject({
+      state: "open",
+      app: "on",
+      join: { expiresAt: expect.any(Number) },
+    });
     expect(app.here.shown()).not.toHaveProperty("offer");
     await tablet.says(true);
     await connected(app.client!);
     expect(await keptAt(at)).toHaveLength(1);
+    expect(app.here.shown()).not.toHaveProperty("join");
   });
 
-  it("#4124: this Mac's own engine: a no reads as a refused code, and no other code is asked for", async () => {
+  it("#4124: this Mac's own engine: a no says so, and no other code is asked for", async () => {
     const { at, there, tablet, app } = await hereThatWaits();
     await tablet.says(false);
-    await vi.waitFor(() => expect(app.here.shown()).toMatchObject({ offer: "unfinished" }));
+    await vi.waitFor(() =>
+      expect(app.here.shown()).toMatchObject({
+        offer: "unfinished",
+        join: { ended: "declined" },
+      }),
+    );
     expect(await keptAt(at)).toEqual([]);
     expect((await there.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
   });
@@ -762,6 +884,77 @@ describe("a wait for a yes", () => {
     await app.quit();
     await over(there.owner);
   });
+
+  it("#4124: this Mac's own engine: while it waits a press is turned away at once and a look answers; Cancel ends the wait there, and says nothing of how", async () => {
+    const { there, app } = await hereThatWaits();
+    const { here } = app;
+    here.attach({
+      restart: () => "restarting",
+      own: () => null,
+      add: async () => ({ kind: "failed", name: "This Mac" }),
+    });
+    expect(await here.press.look()).toMatchObject({ kind: "busy" });
+    await here.check();
+    await answerBackgroundEngineCommand({ type: "backgroundEngineCancel" }, here, () => false);
+    expect(here.shown()).toHaveProperty("join");
+    await answerBackgroundEngineCommand({ type: "backgroundEngineCancel" }, here, () => true);
+    await over(there.owner);
+    await vi.waitFor(() => expect(here.shown()).toMatchObject({ offer: "unfinished" }));
+    expect(here.shown()).not.toHaveProperty("join");
+    expect((await there.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+  });
+
+  it.each(["Cancel", "a quit"])(
+    "#4124: this Mac's own engine: a yes that crosses %s leaves no device there",
+    async (by) => {
+      const crossed = vi.fn((tablet: Awaited<ReturnType<typeof answering>>) => tablet.says(true));
+      const { there, app } = await hereThatWaits(crossed);
+      if (by === "Cancel") app.here.cancel();
+      // What a quit waits for.
+      await app.here.quit();
+      // The yes was given before that wait was over, not after.
+      expect(crossed.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
+      expect((await there.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+    },
+  );
+
+  it.each([
+    ["a no", "unfinished"],
+    ["Cancel", "device-removed"],
+  ])(
+    "#4124: Connect again beside the app's own bots waits on this Mac's card alone, and %s leaves it at %s",
+    async (end, offer) => {
+      const at = mac();
+      const there = await background(at.home);
+      const first = await start(at);
+      await connected(first.client!);
+      await there.owner.call("device.revoke", { deviceId: (await there.devices())[0]!.id });
+      await vi.waitFor(() => expect(first.here.status().offer).toBe("device-removed"));
+      await first.quit();
+      await there.close();
+      const again = await background(at.home, { waitForYes: "always" });
+      const tablet = await answering(again.owner, again.port);
+      await ownWithABot(at);
+      const opened = await start(at);
+      const { runtime } = await withOwn(at, opened);
+      const { here } = opened;
+      here.attach({
+        restart: () => "restarting",
+        own: () => null,
+        add: (link, _show, waits) => runtime.connect(link, undefined, undefined, waits),
+      });
+      const answer = here.press.connect(drawn(here), false);
+      await vi.waitFor(() => expect(here.shown()).toHaveProperty("join"));
+      expect(runtime.setup).toMatchObject({ by: "", join: null });
+      if (end === "a no") await tablet.says(false);
+      else here.cancel();
+      // What the state says is all there is to say.
+      expect(await answer).toEqual({ kind: "changed" });
+      expect(here.shown()).toMatchObject({ offer });
+      expect(here.shown()?.join?.ended).toBe(end === "a no" ? "declined" : undefined);
+      expect((await again.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+    },
+  );
 });
 
 describe("which engine the session is used with", () => {
@@ -2234,11 +2427,6 @@ describe("the bots that keep the app in the menu bar, and that a quit is asked a
 });
 
 describe("what the person can do about this Mac's background engine", () => {
-  /** What the screen drew when the person pressed: what the windows were told. */
-  const drawn = (here: ThisMac): BackgroundEngineDrawn => {
-    const { state, offer, app } = here.shown()!;
-    return { state, app, ...(offer !== undefined && { offer }) };
-  };
   /** The app's own engine, running and connected, with nothing in it. */
   const nothing = () => ({ bots: [] });
 
@@ -2643,6 +2831,7 @@ describe("what the person can do about this Mac's background engine", () => {
         remove: async () => (pressed.push("remove"), { kind: "done" as const }),
       },
       check: async () => void pressed.push("check"),
+      cancel: () => void pressed.push("cancel"),
     };
     const refused = {
       kind: "refused",

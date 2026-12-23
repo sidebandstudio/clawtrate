@@ -20,6 +20,7 @@ import { connect as dial, createServer } from "node:net";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { ScriptedAgent } from "@clawtrate/agents";
+import { isAdministratorCommand } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { administratorTerminals, openCodeSocket } from "../src/administrator.ts";
@@ -717,6 +718,14 @@ describe("#4124: pair by the administrator", () => {
     rmSync(launcherFile(person));
     symlinkSync(join(root, "current", "bin", "clawtrate-engine"), launcherFile(person));
     expect(servedCommand(root, home, person)).toBe(TYPED);
+    // Every form of it is one the app shows.
+    const homes = [".clawtrate-engine", "my engine", "o'neil", "'", "bots/été 2", "a'; b #'"];
+    const roots = [root, join(person, "my programs", "it's")];
+    for (const each of homes)
+      for (const at of roots)
+        expect([servedCommand(at, join(person, each), person)]).toSatisfy(([command]) =>
+          isAdministratorCommand(command!),
+        );
     // `pair --mine` is given no folder: only the default one's engine names its program.
     expect(servedProgram(root, home, person)).toBe(launcherFile(person));
     expect(servedProgram(root, `${home}/`, person)).toBe(launcherFile(person));
