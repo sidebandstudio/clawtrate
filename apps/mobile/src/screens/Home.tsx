@@ -1016,6 +1016,7 @@ export function Home({
   const newBot =
     !!onNewBot &&
     canOperate(state.connection) &&
+    state.connection.canManage &&
     (!multiple || state.connection.status === "connected");
   const entries: Entry[] = [];
   const all = work?.allTasks;
