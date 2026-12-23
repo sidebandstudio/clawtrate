@@ -1769,7 +1769,7 @@ What a rule can name comes from the bot's agent program. A session reports its t
 | the engine's own (`own` in `ASKS_HELD`) | the engine asks               | the engine asks | can't be set  |
 | connected tools (`connected`)           | Claude Code asks              | can't be set    | can't be set  |
 
-- **Kept apart.** The bot's row keeps the list beside its rules in `rules_json`, and `bot.asks-first` alone changes it, so an app that sends the rules back whole leaves it as it is. A copy, a bot made with `make_bot` and a bot moved to another engine keep it. A bot isn't moved to an engine whose welcome has no `askFirst`.
+- **Kept apart.** The bot's row keeps the list in a column of its own, `ask_first_json`, and `bot.asks-first` alone changes it, so an app that sends the rules back whole leaves it as it is. A copy, a bot made with `make_bot` and a bot moved to another engine keep it. A bot isn't moved to an engine whose welcome has no `askFirst`.
 - **The card** is the approval card with Allow and Decline, and its request carries `ruleAsked: true`. A yes is for that one call: `always` is refused, an earlier "Always allow" doesn't answer it, and the same call asks again. With no answer it waits, and ends, as any card does.
 - **The engine's own tools** are asked about by `askPerson`, which reads the list at each call, so a change holds from the next one. Who a message is from is checked first. A file changed after the yes isn't sent.
 - **Connected tools** are asked about by Claude Code from the bot's next run: its settings name them (`permissions.ask`), and the hook before each tool answers `ask`, for a sub-agent's calls too.

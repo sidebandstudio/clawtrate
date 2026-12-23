@@ -120,13 +120,8 @@ async function ran(
   // As a bot moved here from a program that can be held to ask about each of `askFirst`.
   db.prepare(
     `UPDATE bots SET agent = ?, subscription = ?, model = 'one', model_subscription = ?,
-     rules_json = ? WHERE id = 'ada'`,
-  ).run(
-    program,
-    program,
-    program,
-    askFirst.length === 0 ? null : JSON.stringify({ deny: [], askFirst }),
-  );
+     ask_first_json = ? WHERE id = 'ada'`,
+  ).run(program, program, program, askFirst.length === 0 ? null : JSON.stringify(askFirst));
   db.close();
   if (deny.length > 0) rule(deny);
   const taskId = String(commit("task.create", { botId: "ada" }).events[0]?.taskId);

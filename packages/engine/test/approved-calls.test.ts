@@ -34,7 +34,8 @@ import { MAX_BOT_CHECKINS } from "../src/tools/record.ts";
 import { MAX_TASKS_PER_TURN, type ToolPrograms } from "../src/tools/tool.ts";
 import { MAX_TASKS_PER_MESSAGE } from "../src/turns/first-message.ts";
 import { NAME_CHARS } from "../src/tools/server.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { ASK_FIRST_MIGRATION } from "../src/schema.ts";
+import { recordAt, recordPath, testRecord } from "./helpers.ts";
 import { MAX_TASK_FILE_BYTES } from "../src/wire/frames.ts";
 import { manualClock, serve, type Frame } from "./socket.ts";
 
@@ -1058,6 +1059,29 @@ describe("#4320: a tool a bot asks about before each use", () => {
     update({ askFirst: [] });
     expect(ada()).not.toHaveProperty("askFirst");
     expect(ada().rules).toEqual(rules);
+  });
+
+  it("#4320: a record from before the list has none for any bot, and keeps their rules", async () => {
+    const e = await asksAbout([], "full");
+    const rules = { deny: ["shell"] };
+    e.commit("bot.update", { botId: "ada", rules });
+    const ada = (record: EngineRecord) => record.shell().bots.find(({ id }) => id === "ada")!;
+    e.record.close();
+    const db = new DatabaseSync(e.path);
+    recordAt(db, ASK_FIRST_MIGRATION - 1);
+    db.close();
+    const record = testRecord(e.path);
+    expect(ada(record).rules).toEqual(rules);
+    expect(ada(record)).not.toHaveProperty("askFirst");
+    const askFirst = own("send_file");
+    const update = {
+      id: "after",
+      kind: "bot.update",
+      payload: { botId: "ada", askFirst },
+      at: NOON,
+    };
+    record.commit(update);
+    expect(ada(record)).toMatchObject({ rules, askFirst });
   });
 
   it("#4320: a tool that can't be asked about on the bot's program is refused, in words", async () => {

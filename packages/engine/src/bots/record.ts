@@ -278,7 +278,8 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
     skippedTokens: row.week_skipped_tokens == null ? null : Number(row.week_skipped_tokens),
     uncountedAt: row.week_uncounted_at == null ? null : Number(row.week_uncounted_at),
   },
-  ...keptRules(row.rules_json),
+  rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
+  askFirst: row.ask_first_json == null ? [] : (JSON.parse(String(row.ask_first_json)) as string[]),
   allowed:
     row.allowed_json == null ? [] : (JSON.parse(String(row.allowed_json)) as AllowedAction[]),
   allowedAt:
@@ -307,33 +308,9 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   arrivalJoin: row.arrival_join == null ? null : String(row.arrival_join),
 });
 
-/**
- * A bot's rules and the tools it asks about first, as `rules_json` keeps the two: each has a field
- * of its own on the wire, and is written without the other (`keepRules`).
- */
-function keptRules(json: unknown): Pick<BotRow, "rules" | "askFirst"> {
-  if (json == null) return { rules: null, askFirst: [] };
-  const { askFirst = [], ...rules } = JSON.parse(String(json)) as BotRules & {
-    askFirst?: string[];
-  };
-  const none = rules.deny.length === 0 && rules.writeOnly === undefined;
-  return { rules: none ? null : rules, askFirst };
-}
-
-/** Writes a bot's `rules`, the tools it asks about first, or both; what isn't given stays. */
-function keepRules(db: DatabaseSync, botId: string, change: Payload): void {
-  const row = db.prepare("SELECT rules_json FROM bots WHERE id = ?").get(botId);
-  const now = keptRules(row?.rules_json);
-  const rules = (change.rules === undefined ? now.rules : change.rules) as BotRules | null;
-  const askFirst = (change.askFirst as string[] | undefined) ?? now.askFirst;
-  const kept = { ...(rules ?? { deny: [] }), ...(askFirst.length > 0 && { askFirst }) };
-  const json = rules === null && askFirst.length === 0 ? null : JSON.stringify(kept);
-  db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(json, botId);
-}
-
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
 const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac, mac_view_only, mac_level_change,
-  uses_profile, closed_to_json, rules_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  uses_profile, closed_to_json, rules_json, ask_first_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived, runs_a_day, arrival_join,
   week_tokens, week_pause, week_until, week_told_at, week_told_tokens, week_skipped_at, week_skipped_tokens,
   week_uncounted_at`;
@@ -1805,6 +1782,12 @@ const keepWeekLimit = (db: DatabaseSync, botId: string, limit: KeptWeekLimit | n
   );
 };
 
+/** Writes the tools a bot asks about before each use. */
+const keepAskFirst = (db: DatabaseSync, botId: string, askFirst: readonly string[]): void => {
+  const json = askFirst.length === 0 ? null : JSON.stringify(askFirst);
+  db.prepare("UPDATE bots SET ask_first_json = ? WHERE id = ?").run(json, botId);
+};
+
 export const BOT_PROJECTORS: Record<string, Projector> = {
   /**
    * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
@@ -1830,7 +1813,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       event.sequence,
       typeof subscription === "string" ? subscription : undefined,
     );
-    if (rules != null || askFirst != null) keepRules(db, bot.id, { rules, askFirst });
+    if (rules != null) {
+      db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(JSON.stringify(rules), bot.id);
+    }
+    if (askFirst != null) keepAskFirst(db, bot.id, askFirst as string[]);
     if (typeof runsADay === "number") {
       db.prepare("UPDATE bots SET runs_a_day = ? WHERE id = ?").run(runsADay, bot.id);
     }
@@ -1917,12 +1903,15 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   /** A person's `bot.update` naming `rules`: with a new bot's, the only writes of them. */
   "bot.ruled"(db, event) {
     const { botId, rules } = event.payload;
-    keepRules(db, String(botId), { rules: rules ?? null });
+    db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(
+      rules == null ? null : JSON.stringify(rules),
+      String(botId),
+    );
   },
   /** The same for one naming `askFirst`. */
   "bot.asks-first"(db, event) {
     const { botId, askFirst } = event.payload;
-    keepRules(db, String(botId), { askFirst });
+    keepAskFirst(db, String(botId), askFirst as string[]);
   },
   /**
    * A person's `bot.update` naming `runsADay`, or the bot's own that lowers it: with a new bot's, the
