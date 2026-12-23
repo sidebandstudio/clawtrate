@@ -822,6 +822,15 @@ Where the build departs from the specification, and why:
 - **The task-title tooltip** shows on any focus, not only keyboard focus, so a test can focus a row and see it.
 - **Pins, sections, search, "+" and New task** are not rendered (section 14 says so). The `.pin*` and `.rail-section` rules, the composer's field and send button and the extra state marks were not brought over, On a read-only connection the rail's top holds no controls. The specification allows only a 12 px drag band there and keeps the product's mark and name out of the rail ("There is no product name in the rail and no heading above the bots."). The band is the full header height instead (56 px, 60 on touch), the same band the conversation's floating controls sit in, so both panes share one top edge and the list starts where it will sit once search and "+" exist; on macOS it also clears the window controls.
 
+## Routine runs and the order of the sidebar
+
+- **One row for a routine's runs** (#3011). A routine that runs every hour would fill its bot's list, so its runs stand under one row, after the bot's tasks, and take none of the tasks' places. The row is told from the record (`Task.routine`), never from a title. A pinned run leaves the row and stands with the pinned tasks. A run a person named keeps its name; the others say when they ran.
+- **A run is no activity.** Recent activity orders bots and tasks by what a person or a bot did in a task (`activityOf`), so a routine that ran moves nothing up. A bot waiting for the person comes first under Recent activity and Name. Pinned bots and Your order stay as the person put them.
+- **An older failure.** A failed run marks its bot and its routine's row until a later run of the same routine goes well (`pastFailures`). The run keeps its own mark. A failed task a person started keeps marking the bot: nothing later says it is put right. So does a run someone wrote in, whose failure can be that of their own message. The good run counts only while it is in the list: settling it brings the older failure back, as the list has no settled tasks.
+- **Nothing moves under the pointer** (`held-order.ts`). While the pointer is over the list, a menu is open or the keyboard is in it, bots and rows keep their places. States, times and counts still change. Only a row that is drawn holds its place, so a routine opened meanwhile lists its runs as recorded. The new order comes when the person leaves the list.
+- **A run with something to say is always drawn.** Under an open routine, runs that wait, work or failed with no good run since are listed however old they are. The latest others fill up to four. Unread alone keeps no run in view, or a routine nobody reads would open to a row for every run.
+- **A task just left stays in view.** A task opened from further down keeps a row until another one opened from there takes its place, so going back to it needs no "Show more".
+
 ## Usage and warning budgets
 
 Built from `docs/design/controls.md` sections 16 to 19 (`packages/core/src/usage.ts`, `usage-engine.ts`; `packages/ui/src/usage/`).

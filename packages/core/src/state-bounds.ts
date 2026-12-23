@@ -288,6 +288,7 @@ import type {
   TaskAsking,
   TaskAskingAction,
   TaskContext,
+  TaskRoutine,
   TaskStarter,
   TaskCreation,
   ToolResult,
@@ -1768,6 +1769,14 @@ const task = flagged<Task>()({
   filesRev: NUMBER,
   cutOff: FLAG,
   waitsFor: ID,
+  activityAt: NUMBER,
+  routine: object<TaskRoutine>()({
+    id: ID,
+    name: text(MAX_TASK_LINE_CHARS),
+    at: NUMBER,
+    deleted: FLAG,
+    named: FLAG,
+  }),
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
