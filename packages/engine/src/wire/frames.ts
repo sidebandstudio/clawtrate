@@ -260,10 +260,12 @@ export type ServiceLinking =
   | { step: "browser"; service: ChatService }
   /** Allowed there, and waiting for the person to use the app in the place they choose. */
   | { step: "command"; service: ChatService; person: string | null }
+  /** `laterIgnored`: the person used the app somewhere else since, and the place stays the first. */
   | ({
       step: "confirm";
       request: string;
       chosenAt: number | null;
+      laterIgnored: boolean;
     } & ServiceLinkPlace)
   | { step: "linking"; service: ChatService; botId: string }
   | { step: "linked"; service: ChatService; linkId: string }

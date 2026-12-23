@@ -2418,6 +2418,8 @@ export type ServiceLinking =
       request: string;
       /** When the command or mention that chose the place was used; null where none chose it. */
       chosenAt: number | null;
+      /** The person mentioned the app somewhere else since: the place stays the first. */
+      laterIgnored: boolean;
     } & ServiceLinkPlace)
   /** Confirmed: the engine is making the link. */
   | { step: "linking"; service: ChatServiceName; botId: string }

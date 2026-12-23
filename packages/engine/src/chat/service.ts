@@ -77,6 +77,8 @@ interface Attempt {
   request: string;
   step: ServiceLinking;
   places: { place: ChatServicePlace; name: string; at: number | null }[];
+  /** They used the app in another place after the first. */
+  later: boolean;
   workspace: string | null;
   person: string | null;
   /** What ends it when nobody goes on with it. */
@@ -767,6 +769,7 @@ export class ChatServices {
       request: "",
       step: { step: "browser", service: known },
       places: [],
+      later: false,
       workspace: null,
       person: null,
       stop: () => {},
@@ -854,9 +857,12 @@ export class ChatServices {
   #seen({ at, name, place, request }: ChatPlaceSeen): void {
     for (const [personId, attempt] of this.#attempts) {
       if (attempt.request !== request || !isPlace(place, attempt.service)) continue;
-      if (attempt.places.some((each) => each.at !== null)) return;
-      const when = Number.isSafeInteger(at) ? at : this.#options.clock.now();
-      attempt.places.unshift({ place, name: text(name), at: when });
+      const first = attempt.places.find((each) => each.at !== null);
+      if (first === undefined) {
+        const when = Number.isSafeInteger(at) ? at : this.#options.clock.now();
+        attempt.places.unshift({ place, name: text(name), at: when });
+      } else if (attempt.later || same({ ...first.place, threadId: null }, place)) return;
+      else attempt.later = true;
       if (attempt.step.step !== "browser" && attempt.step.step !== "linking")
         this.#choose(personId, attempt);
       return;
@@ -877,6 +883,7 @@ export class ChatServices {
       step: "confirm",
       request,
       chosenAt: at,
+      laterIgnored: attempt.later,
       ...this.#shownPlace(place, attempt.workspace, named(chosen.name)),
     });
   }
