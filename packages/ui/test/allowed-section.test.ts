@@ -110,6 +110,16 @@ describe("#4315: Settings › Allowed without asking", () => {
     ]);
   });
 
+  it("#4657: a bot on View only that may use the Mac is said to see it, not to use it", () => {
+    const seeing = bot("pip", "Pip", { canUseMac: true, macLevel: "view" });
+    const using = bot("otto", "Otto", { canUseMac: true, macLevel: "control" });
+    expect(draw([seeing, using]).removes).toEqual([
+      ["Pip: See this Mac", true],
+      ["Otto: Use this Mac", true],
+    ]);
+    expect(draw([seeing], ["read", "operate"]).removes).toEqual([["Pip: See studio", false]]);
+  });
+
   it("#4315: says which bots never ask, each a link, also when nothing is allowed", () => {
     const free = (id: string, name: string) => bot(id, name, { permissions: "full" });
     const { text, links } = draw([free("pip", "Pip"), free("otto", "Otto"), bot("wren", "Wren")]);

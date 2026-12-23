@@ -7,6 +7,7 @@ import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./sch
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
+import { macLevelOf } from "./bots/mac-level.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
@@ -271,7 +272,11 @@ export class EngineRecord {
             this.#db,
             listBotRows(this.#db, this.#botsRoot).map((bot) => ({
               ...toShellBot(bot),
-              ...(computer && bot.worksOn === null && { canUseMac: bot.canUseMac }),
+              ...(computer &&
+                bot.worksOn === null && {
+                  canUseMac: bot.canUseMac,
+                  macLevel: macLevelOf(bot),
+                }),
             })),
           ),
         ),

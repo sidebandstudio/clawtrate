@@ -483,6 +483,11 @@ export type Bot = {
   /** On the engine, the other bots that may not message it; absent when every bot may. */
   closedTo?: BotClosedTo;
   canUseMac?: boolean;
+  /**
+   * Beside `canUseMac`, what the bot may do on that Mac: look at it, click and type (`control`), or
+   * only look (`view`). Absent from an engine that has no such choice, which is then not offered.
+   */
+  macLevel?: MacLevel;
   /** On the engine, whether the person's profile goes into the bot's turns. */
   usesProfile?: boolean;
   /** On the engine, goes up each time its agent reports a new list of skills and commands. */
@@ -625,10 +630,17 @@ export type TaskStatus =
   /** A run waits its turn on the gateway (`queued`) and nothing runs yet. */
   | "queued";
 
+/** What a bot may do on the Mac its engine runs on (`Bot.macLevel`). */
+export type MacLevel = "control" | "view";
+
 /** What an approval asks to do, as the task list carries it: each part cut, many files as none. */
 export type TaskAskingAction = {
   kind: "command" | "file_change" | "tool" | "access";
   computer?: "consent" | "accessibility" | "recording";
+  /** With `consent`: allowing lets the bot look at the Mac and nothing more. */
+  macLevel?: "view";
+  /** The bot asks for control of the Mac it may only look at (`ApprovalAction.macControl`). */
+  macControl?: "asked" | "given";
   command?: string;
   paths?: string[];
   tool?: string;
@@ -761,6 +773,11 @@ export type Task = {
   routine?: TaskRoutine;
   /** On the engine, its bot waits because someone uses its Mac: present and true only meanwhile. */
   personAtMac?: true;
+  /**
+   * On the engine, its bot has the engine's Mac: present and true only meanwhile, and only on a
+   * connection that may watch it.
+   */
+  usesMac?: true;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -1733,6 +1750,11 @@ export type EngineLine =
       jobCut?: boolean;
       undone: boolean;
     }
+  /**
+   * `mac-view-only`: the task's bot changed itself to View only in Computer use (`Bot.macLevel`);
+   * `undoMacLevel` naming `changeId` puts back what was there. `undone` once the record says so.
+   */
+  | { kind: "mac-view-only"; botId: string; changeId: string; undone: boolean }
   /**
    * `asking-turned-off`: a person turned the task's bot's Ask before changes off on the card it
    * asked with: the engine's owner, or a device not marked as theirs, by its name `device`.

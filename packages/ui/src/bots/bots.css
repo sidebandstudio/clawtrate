@@ -3428,6 +3428,11 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
+/* What the bot may do on its Mac, under that switch (MacLevel.tsx). */
+.b-mac-level {
+  margin-top: 8px;
+}
+
 /* A bot's daily run limit (RunLimit.tsx): its number beside the runs used, amber once none is left. */
 .b-run-limit .input {
   flex-shrink: 0;
