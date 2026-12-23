@@ -123,6 +123,8 @@ import {
   BOT_TEAM_ROLE_MAX_CHARS,
   type BotTeamPress,
   type BotTeamSettings,
+  type TeamAskedRead,
+  type TeamEntriesRead,
 } from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
@@ -167,6 +169,7 @@ import type {
   ImportResult,
   ClawtrateState,
   GatewayStamp,
+  MacLevel,
   PhoneStamp,
   HelloStamp,
   ImportStamp,
@@ -183,6 +186,8 @@ import type {
   GoogleSignInAsk,
   GoogleSignInCancel,
   ServiceLinkChannel,
+  ServiceWaitCard,
+  ServiceWaitDecision,
 } from "./types.ts";
 import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "./types.ts";
 import {
@@ -683,6 +688,19 @@ export type BridgeCommand =
       before?: ExchangePlace;
       startedKey?: string;
     }
+  /**
+   * What the bots asked from `key`, a bot team's open chat, said and asked for there, each from its
+   * own task, paged as `readExchange` is. With `startedKey`, only that task's.
+   */
+  | {
+      type: "readTeamEntries";
+      key: string;
+      stamp: GatewayStamp;
+      before?: ExchangePlace;
+      startedKey?: string;
+    }
+  /** Where each bot asked from that chat stands. */
+  | { type: "readTeamAsked"; key: string; stamp: GatewayStamp }
   /** One of a task's files, by the path its list gave, from the reader its place allows. */
   | { type: "readTaskFile"; key: string; path: string }
   | { type: "listMemory"; botId: string }
@@ -1270,6 +1288,8 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
+  /** What the bot may do on the engine's Mac (`Bot.macLevel`); refused by an engine without it. */
+  | { type: "setBotMacLevel"; botId: string; level: MacLevel; stamp: GatewayStamp }
   /** On the engine: whether the person's profile goes into the bot's turns. */
   | { type: "setBotUsesProfile"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
@@ -1351,6 +1371,12 @@ export type BridgeCommand =
    * the setting changed again; `refusedUndoUnfinished` when it failed and pressing it again may work.
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
+  /**
+   * On the engine: undo a bot's own change to View only, its `mac-view-only` line's `changeId`: it
+   * may control the Mac again, with the access it had then. Refused once the level changed again;
+   * `refusedUndoUnfinished` when it failed and pressing it again may work.
+   */
+  | { type: "undoMacLevel"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
    * On the engine: undo a change the bot made to how hard it thinks, its fast mode or one of its
    * limits, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
@@ -1591,6 +1617,11 @@ export type BridgeCommand =
       base: SidebarPrefs | null;
       stamp?: GatewayStamp;
     }
+  /**
+   * Stop computer use, as the menu bar of the engine's Mac does it, for the bot of this task. It
+   * stops nothing once another bot has the Mac.
+   */
+  | { type: "stopMac"; key: string; stamp: GatewayStamp }
   | { type: "viewMac"; key: string; full: boolean; view?: string; stamp: HelloStamp }
   | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
   | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
@@ -1785,6 +1816,19 @@ export type BridgeCommand =
   | { type: "retryServiceLinks"; stamp: HelloStamp }
   /** The person who made a link ends it: new messages and replies that wait stop. */
   | { type: "unlinkService"; linkId: string; reviewed: number; stamp: HelloStamp }
+  /** What waits for the person from Slack and Discord in a task, and what became of it. */
+  | { type: "readServiceWaits"; key: string; stamp: HelloStamp }
+  /**
+   * What the person chose on one of them. `digest` names the exact reply a Post was pressed under;
+   * null for every other choice, which names only the one it is about.
+   */
+  | {
+      type: "decideServiceWait";
+      seq: number;
+      decision: ServiceWaitDecision;
+      digest: string | null;
+      stamp: HelloStamp;
+    }
   // The bot teams of an engine that keeps them (`ConnectionState.botTeams`), read from the state.
   /**
    * Makes a bot team, and answers with its id. `proposal`: the card it was reviewed on, which keeps
@@ -2073,6 +2117,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listTaskFiles: TaskFileList;
   listHandedFiles: HandedFileList;
   readExchange: ExchangeRead;
+  readTeamEntries: TeamEntriesRead;
+  readTeamAsked: TeamAskedRead;
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
@@ -2208,6 +2254,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
+  setBotMacLevel: void;
   setBotUsesProfile: void;
   setBotRules: void;
   removeAllowedAction: void;
@@ -2228,6 +2275,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoRunsOn: void;
   undoSubscriptionAdd: void;
   undoBotSetting: void;
+  undoMacLevel: void;
   undoRunSetting: void;
   undoRoutineChange: void;
   listBotSkills: BotSkills;
@@ -2283,6 +2331,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
+  /** False when that bot no longer had the Mac, so nothing was stopped. */
+  stopMac: boolean;
   viewMac: MacView;
   controlMac: boolean;
   /** `own-window`: it would have landed in Clawtrate, so it wasn't sent. Control stays. */
@@ -2328,6 +2378,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   changeServiceLinkPlace: void;
   retryServiceLinks: void;
   unlinkService: void;
+  readServiceWaits: ServiceWaitCard[];
+  decideServiceWait: void;
   createBotTeam: { teamId: string };
   updateBotTeam: void;
   removeBotTeam: void;
@@ -3283,7 +3335,7 @@ function botId(value: unknown): string {
 
 /** A bot team as New team and Edit team send it. What each part may be is the engine's to refuse. */
 function botTeamSettings(value: unknown): BotTeamSettings {
-  const { name, goal, example, leadBotId, members } = record(value, "team");
+  const { name, goal, example, leadBotId, route, members } = record(value, "team");
   if (!Array.isArray(members) || members.length > BOT_TEAM_MAX_BOTS)
     throw new Error("invalid team");
   return {
@@ -3291,6 +3343,7 @@ function botTeamSettings(value: unknown): BotTeamSettings {
     goal: shortText(goal, BOT_TEAM_GOAL_MAX_CHARS * 2, "goal"),
     example: shortText(example, BOT_TEAM_GOAL_MAX_CHARS * 2, "example task"),
     leadBotId: botId(leadBotId),
+    route: oneOf(route, ["lead", "open"] as const, "route"),
     members: members.map((each) => {
       const member = record(each, "team");
       return {
@@ -3791,6 +3844,8 @@ function drawnOf(value: unknown): BackgroundEngineDrawn {
     app: oneOf(app, ["on", "beside"] as const, "app"),
   };
 }
+
+const SERVICE_WAIT_DECISIONS = ["answer", "post", "again", "dismiss"] as const;
 
 function oneOf<T extends string>(value: unknown, options: readonly T[], what: string): T {
   if (!options.includes(value as T)) throw new Error(`invalid ${what}`);
@@ -4528,6 +4583,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         effort: id(command.effort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotMacLevel":
+      if (command.level !== "control" && command.level !== "view")
+        throw new Error("invalid Mac level");
+      return {
+        type: "setBotMacLevel",
+        botId: botId(command.botId),
+        level: command.level,
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotComputer":
     case "setBotUsesProfile":
     case "setBotFastMode":
@@ -4641,6 +4705,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "undoLearnedSkill":
     case "undoBotSetting":
+    case "undoMacLevel":
     case "undoRunSetting":
       return {
         type: command.type,
@@ -5597,6 +5662,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         attachmentIds: ids.map((each) => id(each, "attachment id")),
       };
     }
+    case "readTeamEntries": {
+      const { before, startedKey } = command;
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+        ...(before === undefined ? {} : { before: exchangePlace(before) }),
+        ...(startedKey === undefined ? {} : { startedKey: sessionKey(startedKey) }),
+      };
+    }
+    case "readTeamAsked":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "readRunRaw":
       return {
         type: "readRunRaw",
@@ -5890,6 +5971,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+      };
+    case "stopMac":
+      return {
+        type: "stopMac",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
       };
     case "viewMac":
       if (typeof command.full !== "boolean") throw new Error("invalid view");
@@ -6220,6 +6307,26 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };
+    case "readServiceWaits":
+      only(command, ["type", "key", "stamp"]);
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "decideServiceWait": {
+      only(command, ["type", "seq", "decision", "digest", "stamp"]);
+      const decision = oneOf(command.decision, SERVICE_WAIT_DECISIONS, "decision");
+      // A Post names what it was pressed under, and nothing else does.
+      if ((decision === "post") !== (command.digest !== null)) throw new Error("invalid digest");
+      return {
+        type: command.type,
+        seq: count(command.seq, Number.MAX_SAFE_INTEGER, "message"),
+        decision,
+        digest: command.digest === null ? null : id(command.digest, "digest"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
     case "changeBudget":
       return { type: "changeBudget", change: budgetChange(command.change) };
     case "refreshUsage":

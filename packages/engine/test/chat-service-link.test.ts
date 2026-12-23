@@ -81,15 +81,15 @@ it("#4187: once direct messages in Slack are linked, the card has the app's id w
   }
 });
 
-it("#4187: the engine says of each link that only its bot can be changed there", async () => {
+it("#4187: the engine says of each link what can be changed there beside its bot: real work, in a private conversation alone", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
   await engine.link();
   await engine.link(CHANNEL.placeId, "cedar");
   await soon(() => expect(engine.links()?.links).toHaveLength(2));
   expect(engine.links()?.links).toMatchObject([
-    { direct: true, offers: [], read: null },
-    { direct: false, offers: [], read: null },
+    { direct: true, offers: ["use"], use: "off", read: null },
+    { direct: false, offers: [], use: null, read: null },
   ]);
 });
 

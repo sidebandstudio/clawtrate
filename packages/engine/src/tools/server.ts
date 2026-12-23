@@ -30,10 +30,15 @@ import type {
 } from "@modelcontextprotocol/sdk/types.js";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
-import { ownerOnly as isOwnerOnly, ownersWords, wordsMayManage } from "../turns/speaker.ts";
+import {
+  ownerOnly as isOwnerOnly,
+  ownersWords,
+  turnAsks,
+  wordsMayManage,
+} from "../turns/speaker.ts";
 import type { EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import { TASK_FILES_FOLDER } from "../turns/files.ts";
-import type { FilesRefused } from "../wire/frames.ts";
+import type { FilesRefused, RequestAction } from "../wire/frames.ts";
 import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { BotError } from "../bots/files.ts";
@@ -66,6 +71,7 @@ import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
 import { renameBot } from "./rename-bot.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
+import { setMacLevel } from "./mac-level.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
@@ -77,6 +83,7 @@ import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import { createTurnReads } from "./turn-reads.ts";
+import { allowedAccounts, asksInWork, heldToItsWork, workTools } from "./work.ts";
 import {
   RuledOut,
   SESSION_ENDED,
@@ -172,6 +179,7 @@ const MANAGING: ReadonlySet<Tool> = new Set([
   setJob,
   setInstructions,
   setAsking,
+  setMacLevel,
   ...RUN_SETTING_TOOLS,
   setBotModel,
   setOwnModel,
@@ -203,13 +211,18 @@ export interface ToolEndpointOptions {
   clock?: { now(): number };
 }
 
+/** A task that the engine's Mac is held for now, and each change of it. */
+interface MacTask {
+  task(): string | undefined;
+  subscribe(listener: () => void): () => void;
+}
+
 export interface ToolEndpoint extends ToolGrants {
   readonly computer?: Record<string, DirectRequest | DirectCall>;
   /** The task whose bot waits while someone uses the engine's Mac, and each change of it. */
-  readonly personAtMac?: {
-    task(): string | undefined;
-    subscribe(listener: () => void): () => void;
-  };
+  readonly personAtMac?: MacTask;
+  /** The task whose bot has the engine's Mac, where its screen can be watched. */
+  readonly macSession?: MacTask;
   /** Set by the engine server once it listens; until then no session gets a token. */
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */
@@ -268,6 +281,8 @@ interface Grant {
   readonly asks: boolean;
   /** Its program was opened to ask before changes (`ToolContext.asksChanges`). */
   readonly asksChanges: boolean | "never";
+  /** The session is one for real work from a person's private chat (`work.ts`). */
+  readonly work: boolean;
   /** The running turn's `start_task` calls so far. */
   starts: { turnId: string; count: number } | undefined;
 }
@@ -386,6 +401,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     options.computerHost === undefined
       ? undefined
       : computerTool(options.computerHost, options.computerName);
+  // Its level is offered where a bot can use the Mac at all.
+  const macTools = computer ? [computer.tool, ...(options.computerHost ? [setMacLevel] : [])] : [];
   const google = googleTools(options.google);
   const files = options.files ?? createFileStore(options.home);
   const sweepFiles = (): void => sweepUnused(record, files);
@@ -425,6 +442,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     if (SWEPT_AFTER.has(event.kind)) sweepFiles();
     if (event.kind === "computer.changed" && event.payload.on === false)
       computer?.revoke(event.payload.botId);
+    if (event.kind === "computer.level.changed")
+      computer?.level(event.payload.botId, event.payload.level);
     if (event.kind === "request.skipped") computer?.skip(event.payload.requestId);
     if (event.kind === "task.deleted") computer?.end(event.taskId);
     if (event.kind === "turn.stopping" || event.kind === "turn.ended")
@@ -439,7 +458,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       });
     }
     // The card closed under the call that waits on it.
-    if (event.kind === "request.changed" && event.payload.stopAsking === "changed")
+    const asksControl = (event.payload.action as RequestAction | undefined)?.macControl;
+    if (
+      event.kind === "request.changed" &&
+      (event.payload.stopAsking === "changed" ||
+        (asksControl && event.payload.status === "dismissed"))
+    )
       waiters.get(`${turnId}\n${requestId}`)?.resolve(undefined);
     if (!["turn.stopping", "turn.ended", "task.deleted"].includes(event.kind)) return;
     if (event.kind !== "turn.stopping")
@@ -499,6 +523,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.computers === undefined ? {} : { computers: options.computers }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
+    ...(grant.work && { work: true }),
     asksChanges: grant.asksChanges,
     profile: join(options.home, PROFILE_FOLDER),
     files,
@@ -577,17 +602,24 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   /**
    * The tools a session is given: all this server registers for it. T3 Code's only at home, and a
-   * send or a start only to a bot whose rules let it run commands, as they are now.
+   * send or a start only to a bot whose rules let it run commands, as they are now. Real work from
+   * a private chat has a list of its own, without them.
    */
-  const offered = (elsewhere: boolean, botId: string): readonly Tool[] =>
-    elsewhere
-      ? TOOLS_ELSEWHERE
-      : [
-          ...TOOLS,
-          ...(computer ? [computer.tool] : []),
-          ...google,
-          ...(options.t3Code === undefined ? [] : t3CodeTools(botId)),
-        ];
+  const offered = ({
+    botId,
+    elsewhere,
+    work,
+  }: Pick<Grant, "botId" | "elsewhere" | "work">): readonly Tool[] =>
+    work
+      ? workTools(google)
+      : elsewhere
+        ? TOOLS_ELSEWHERE
+        : [
+            ...TOOLS,
+            ...macTools,
+            ...google,
+            ...(options.t3Code === undefined ? [] : t3CodeTools(botId)),
+          ];
   const t3CodeTools = (botId: string): readonly Tool[] => {
     const deny = record.view((state) => state.bot(botId)?.rules?.deny) ?? [];
     const commands = denyingRule(deny, "Bash") === undefined;
@@ -743,8 +775,19 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                     grant.onCall?.({ ...claim, tool: tool.name, startedTaskId: started }),
                 }),
           };
+          const heldToWork = () =>
+            record.view((state) =>
+              heldToItsWork(state, grant.work, [turnId, state.runningTurn(grant.taskId)?.id]),
+            );
           // Before any card, and again after a yes: words can join the turn while it waits.
+          heldToWork();
           heldToWords(tool, turnId);
+          if (grant.work) {
+            await allowedAccounts(tool, input, call, () => {
+              heldToWork();
+              heldToRules(grant, tool.name, input);
+            });
+          }
           let approved: ToolContext["approved"];
           let unasked = false;
           if (grant.asks) {
@@ -754,10 +797,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             // The bot's setting as it is at this call: turned on in the middle of a run, it holds.
             // Turned off on its card, it holds until the run ends.
             const asking =
-              record.view((state) => state.bot(grant.botId)?.permissions) === "ask" ||
-              stillAsks(turnId);
-            if (!done && asking && asksFirst(tool, count)) {
+              stillAsks(turnId) || record.view((state) => turnAsks(state, grant.botId, turnId));
+            if (!done && asking && (grant.work ? asksInWork(tool) : asksFirst(tool, count))) {
               const held = () => {
+                heldToWork();
                 notHandedOff();
                 heldToRules(grant, tool.name, input);
                 heldToWords(tool, turnId);
@@ -890,8 +933,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const context = contextFor(grant, call);
     const said = request.headers[CALL_TURN_HEADER];
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
-    for (const tool of offered(grant.elsewhere, grant.botId))
-      register(server, tool, context, grant, madeIn);
+    for (const tool of offered(grant)) register(server, tool, context, grant, madeIn);
     // Plain JSON, but for a call that asks for its progress: an event stream, so there is something
     // to send while it waits, and its program doesn't give it up. A machine's link carries one
     // whole answer, so nothing is sent there before it (`remote.ts`).
@@ -933,6 +975,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         waiting: calls.waiting,
         asks: calls.asks === true,
         asksChanges: calls.asksChanges ?? false,
+        work: calls.work === true,
         starts: undefined,
       };
       grants.set(hash.toString("hex"), grant);
@@ -944,9 +987,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             };
       return {
         toolServer: { url, bearerToken: token, ...ticket },
-        ...(grant.asks && {
-          asks: offered(grant.elsewhere, grant.botId).map((tool) => tool.name),
-        }),
+        ...(grant.asks && { asks: offered(grant).map((tool) => tool.name) }),
         revoke: () => {
           if (grants.get(hash.toString("hex")) === grant) end(grant);
         },
@@ -970,6 +1011,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       options.computerHost && {
         computer: computer.callers(commit, record),
         personAtMac: computer.person,
+        ...(options.computerHost.preview && { macSession: computer.session }),
       }),
     readers: () => ({ "task.file": taskFileReader(record, files) }),
     listening(address) {

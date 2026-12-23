@@ -796,6 +796,7 @@ export function pairByCode(options: {
       showsFiles: true,
       showsMailFiles: true,
       readsProgress: true,
+      showsServiceWaits: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -1185,6 +1186,7 @@ export async function withOtherComputer(
       showsFiles: true,
       showsMailFiles: true,
       readsProgress: true,
+      showsServiceWaits: true,
       liveness: true,
     });
     const remote: Remote = {

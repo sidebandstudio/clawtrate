@@ -44,7 +44,8 @@ import {
   needsYouWords,
   type NeedsYouRow,
 } from "../../../packages/ui/src/needs-you/words.ts";
-import { allowedOn } from "../../../packages/ui/src/format.ts";
+import { macControlTitle } from "../../../packages/ui/src/cards/mac-control-words.ts";
+import { allowedOn, engineMachine } from "../../../packages/ui/src/format.ts";
 
 export type BotRow = {
   bot: Bot;
@@ -380,12 +381,15 @@ export function homeWork(
           .map((card) => {
             const title = card.plugin?.title ?? "";
             const prompt = card.action?.computer === "consent" ? macAsk(title, on) : title;
-            const headline = card.action ? approvalHeadline(card.action, prompt) : null;
+            const control = card.action?.macControl !== undefined;
+            const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
             return {
               card: card.id,
               badge: "Approval" as const,
               at: card.createdAt ?? 0,
-              preview: headline?.words ?? prompt,
+              preview: control
+                ? macControlTitle(bot.name, engineMachine(state.connection))
+                : (headline?.words ?? prompt),
               ...(headline && { call: headline.call }),
             };
           }),

@@ -105,11 +105,14 @@ export function PageAction({ children }: { children: ReactNode }) {
  */
 export function SettingsGroup({
   heading,
+  headingRef,
   action,
   foot,
   children,
 }: {
   heading?: ReactNode;
+  /** The heading, where the keyboard may be put once what it was on in the group has gone. */
+  headingRef?: Ref<HTMLHeadingElement> | undefined;
   /** A small control at the heading's right end. */
   action?: ReactNode;
   foot?: ReactNode;
@@ -125,7 +128,9 @@ export function SettingsGroup({
     >
       {named && (
         <div className="sp-group-head">
-          <h4 id={`${id}-heading`}>{heading}</h4>
+          <h4 id={`${id}-heading`} ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+            {heading}
+          </h4>
           {action}
         </div>
       )}
@@ -325,7 +330,10 @@ export function SettingsSwitchRow({
   disabled = false,
   busy = false,
   describedBy,
+  beside,
 }: RowLook & {
+  /** A small choice before the switch; under the row's words where the column is narrow. */
+  beside?: ReactNode;
   on: boolean;
   onToggle: () => void;
   disabled?: boolean | undefined;
@@ -339,6 +347,7 @@ export function SettingsSwitchRow({
     <div className="sp-row">
       <RowIcon icon={icon} tile={tile} agent={agent} />
       <RowWords id={id} title={title} line={line} info={info} />
+      {beside && <span className="sp-beside">{beside}</span>}
       <button
         type="button"
         className="b-switch"

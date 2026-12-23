@@ -143,6 +143,9 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "set_instructions",
   // Turns the bot's own asking on; it never turns it off.
   "set_asking",
+  // Takes the bot's own control of its Mac down to looking, with a line the person can undo. Up, it
+  // puts a card of its own to the person, and only their press gives it.
+  "set_mac_level",
   // Lists the bot's own routines; it changes nothing.
   "list_routines",
   // Stop one of the bot's own routines, with a line in the task the person can undo. Turning one
@@ -392,6 +395,13 @@ export function engineToolPrompt(
       return joined(`Change when ${routine} runs`, newTimes(input));
     case "change_routine_message":
       return joined(`Change the message of ${routine}`, firstWords(input.message));
+    // Asked about only in real work from a private chat: elsewhere these run with no card.
+    case "remember":
+      return joined("Save a note", firstWords(input.text));
+    case "forget":
+      return joined("Forget a note", firstWords(input.item));
+    case "replace_memory":
+      return joined("Change a note to", firstWords(input.text));
   }
   const text = firstWords(Object.values(input).find((value) => firstWords(value)));
   return text === undefined
@@ -442,7 +452,12 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
     case "make_bot":
       return input.job;
     case "schedule_check_in":
+    case "remember":
       return input.text;
+    case "forget":
+      return input.item;
+    case "replace_memory":
+      return `${String(input.item)}\n\n${String(input.text)}`;
     case "set_bot_model":
     case "set_effort":
     case "resume_routine":

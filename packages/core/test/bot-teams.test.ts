@@ -27,6 +27,7 @@ const homes: BotTeam = {
   leadBotId: "june",
   example: null,
   revision: 1,
+  route: "lead",
   chatKey: null,
   members: [
     { botId: "pip", role: "Reads" },
@@ -64,7 +65,7 @@ describe("a bot team in the app", () => {
 
   it("#4322: the bridge takes a whole team, and refuses one that is not", () => {
     const team = {
-      ...{ name: "Homes", goal: "", example: "", leadBotId: "pip" },
+      ...{ name: "Homes", goal: "", example: "", leadBotId: "pip", route: "open" },
       members: [
         { botId: "pip", role: "" },
         { botId: "june", role: "Decides" },
@@ -75,6 +76,7 @@ describe("a bot team in the app", () => {
     expect(parseBridgeCommand(create)).toEqual(create);
     const refused = [
       { ...team, name: 7 },
+      { ...team, route: "whispered" },
       { ...team, name: "n".repeat(161) },
       { ...team, goal: "g".repeat(601) },
       { ...team, members: "pip" },
@@ -94,6 +96,7 @@ describe("a bot team in the app", () => {
       example: words(BOT_TEAM_GOAL_MAX_CHARS),
       leadBotId: "pip",
       revision: 1,
+      route: "open",
       chatKey: null,
       members: ["pip", "june"].map((botId) => ({ botId, role: words(BOT_TEAM_ROLE_MAX_CHARS) })),
     };

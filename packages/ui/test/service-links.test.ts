@@ -189,6 +189,13 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(noBotsLine(state({}), [])).toBe("None of your bots can be linked right now.");
   });
 
+  it("#4187: says why a bot can't use its tools there yet, and names Codex only for a bot on it", () => {
+    expect(SERVICE_WORDS.useCodex).toBe("Not possible with Codex yet.");
+    expect(SERVICE_WORDS.useUpdate).toBe(
+      "Claude Code on this bot's computer needs an update first.",
+    );
+  });
+
   it("#4187: every end has its own sentence, and a button for what can be repaired, and never a code", () => {
     const repaired = ["app-removed", "sign-in-ended", "permission-missing"] as const;
     const said = [...repaired, "place-gone" as const].map((each) =>

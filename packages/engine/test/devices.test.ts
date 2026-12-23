@@ -250,6 +250,8 @@ describe("device sessions", () => {
 
   const macCalls = [
     "computer.set",
+    "computer.level",
+    "computer.level.undo",
     "computer.settings",
     "computer.view",
     "computer.control",
@@ -377,7 +379,12 @@ describe("device sessions", () => {
       payload: { turnId, requestId: "mac", answer: { optionId: "allow_once" } },
     });
     expect(await peer.next()).toMatchObject({ ok: true });
-    for (const kind of ["computer.set", "computer.settings"])
+    for (const kind of [
+      "computer.set",
+      "computer.level",
+      "computer.level.undo",
+      "computer.settings",
+    ])
       expect(await ask(peer, "call", kind)).toEqual({ value: null });
     for (const kind of ["computer.view", "computer.control", "computer.input"])
       expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });

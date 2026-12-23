@@ -2,6 +2,7 @@ import {
   ALLOW_ALWAYS,
   ALLOW_LASTING,
   ALLOW_ONCE,
+  DECLINES,
   ALLOWED_LIST_CHARS,
   ALLOWED_MAX,
   allowedOf,
@@ -13,15 +14,18 @@ import {
   sameAllowed,
 } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
+import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
+import { letInByYes } from "../chat/tables.ts";
+import { ONLY_THEIRS } from "../chat/work.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
 import { firstMessageOf } from "./first-message.ts";
-import { carried, waitsForStart } from "./speaker.ts";
+import { accountsClosedBy, carried, waitsForStart, workIn } from "./speaker.ts";
 import { personPastWeek } from "./week-limit.ts";
 import {
   cancelRetriesForMessage,
@@ -291,6 +295,10 @@ export function sendToTask(
     via?: ChatService;
     /** The engine's word that a run asked for didn't finish. */
     unfinished?: Message["unfinished"];
+    /** The number of the link's switch it may start real work under (`chat/work.ts`). */
+    work?: number;
+    /** It holds someone else's words. */
+    others?: true;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -548,6 +556,27 @@ function answeredStopAsking(
 }
 
 const NOT_FOR_GOOD = "That approval can't be allowed for good.";
+
+/**
+ * Why an answer isn't taken in a run of real work from a private chat (`chat/work.ts`): a yes, or
+ * words, count only from the person whose chat it is, on a device of theirs, while the link still
+ * lets it work and nobody stopped the run. A no is anyone's who could always say it.
+ */
+function refusedForWork(
+  state: StateView,
+  { from, payload }: Command,
+  request: AgentRequest,
+): string | undefined {
+  const work = workIn(state, request.turnId);
+  const turn = state.turn(request.turnId);
+  if (work === undefined || turn?.status !== "running") return undefined;
+  const { optionId, always } = (payload.answer ?? {}) as Record<string, unknown>;
+  if (request.kind === "approval" && DECLINES.has(String(optionId))) return undefined;
+  if (!work.holds || turn.stopRequested) return "That question is no longer open.";
+  const person = from?.owner ? state.ownerPerson() : from?.person;
+  if (person !== work.person) return ONLY_THEIRS;
+  return always === undefined ? undefined : NOT_FOR_GOOD;
+}
 const allowedFull = (name: string) =>
   `${name}'s list of what it does without asking is full. Remove one in Rules first.`;
 
@@ -603,6 +632,9 @@ function standingAnswer(
   }
   return { optionId: once.id as string };
 }
+
+/** An action as a run of real work asks for it: never one a person may allow for good. */
+const notExact = ({ exact: _, ...action }: RequestAction): RequestAction => action;
 
 /** Why Send is refused for an email other than the one the card holds now. */
 export const MAIL_CHANGED = "This email changed. Review it again before sending.";
@@ -1583,6 +1615,8 @@ const PERSON: Record<string, Decider> = {
         return { refused: "That question is no longer open." };
     }
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
+    const refused = refusedForWork(state, command, request);
+    if (refused !== undefined) return { refused };
     if (request.stopAsking !== undefined) {
       const given = answerOf(command, request);
       if (given === undefined || !("optionId" in given))
@@ -1777,7 +1811,8 @@ const RUNNER: Record<string, Decider> = {
       ...(folder === undefined ? {} : { folder }),
       handed: turn.handed,
       // What a turn that only answers was told is in no conversation a later turn could go on with.
-      ...(state.message(turn.messageId)?.via !== undefined && { apart: true }),
+      ...(state.message(turn.messageId)?.via !== undefined &&
+        state.workOf(turn.messageId) === undefined && { apart: true }),
     };
     return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
   },
@@ -2090,7 +2125,13 @@ const RUNNER: Record<string, Decider> = {
       const why = stopAskingRefusal(state, turn);
       if (why !== undefined) return { refused: why };
     }
-    const standing = standingAnswer(state, turn.taskId, command.payload);
+    if ((action as AgentRequest["action"])?.macControl === "asked" && status === "open") {
+      const why = macControlRefusal(state, turn);
+      if (why !== undefined) return { refused: why };
+    }
+    const person = workIn(state, turn.id)?.person;
+    const work = person !== undefined;
+    const standing = work ? undefined : standingAnswer(state, turn.taskId, command.payload);
     // An email's files are the engine's own copies, in the record before its card opens.
     const asked = action as RequestAction | undefined;
     let kept: NewEvent[] = [];
@@ -2107,6 +2148,23 @@ const RUNNER: Record<string, Decider> = {
       kept = made.events;
       shown = { ...asked, mail: { ...asked.mail, files: made.files } };
     }
+    // Said on the card while there is an account of theirs to close.
+    if (
+      work &&
+      asked !== undefined &&
+      kind === "approval" &&
+      status === "open" &&
+      letInByYes({ id: String(requestId), kind, action: asked }) !== undefined &&
+      accountsClosedBy(state, turn.id) === undefined &&
+      person === state.ownerPerson() &&
+      state.usesOwnersAccounts(state.task(turn.taskId)?.botId ?? "")
+    )
+      shown = { ...asked, closesAccounts: true };
+    // Real work is asked about each time: no yes is offered or kept that would go on counting.
+    const offered =
+      work && kind === "approval" && Array.isArray(options)
+        ? options.filter(({ id }) => !ALLOW_LASTING.has(String(id)))
+        : options;
     // The whole text an approval's words cut, kept as given within its bound, or not at all.
     const whole =
       kind === "approval" && typeof given === "string" && given.length <= CARD_TEXT_MAX_CHARS
@@ -2117,9 +2175,9 @@ const RUNNER: Record<string, Decider> = {
       requestId,
       kind,
       prompt,
-      options,
+      options: offered,
       status: standing === undefined ? status : "answered",
-      ...(shown === undefined ? {} : { action: shown }),
+      ...(shown === undefined ? {} : { action: work ? notExact(shown) : shown }),
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),

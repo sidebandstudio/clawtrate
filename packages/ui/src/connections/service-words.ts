@@ -30,6 +30,11 @@ export const SERVICE_WORDS = {
     slack: "Ask a bot from your Slack direct messages.",
     discord: "Ask a bot privately from Discord.",
   },
+  /** The same from the page of one that has a link already. */
+  another: {
+    slack: "Ask a bot in another Slack workspace.",
+    discord: "Ask a bot in another Discord channel.",
+  },
   transit:
     "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
   add: (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
@@ -119,6 +124,7 @@ export const SERVICE_WORDS = {
       : []),
   ],
   useCodex: "Not possible with Codex yet.",
+  useUpdate: "Claude Code on this bot's computer needs an update first.",
   ownToolsOn: (bot: string, service: ChatServiceName) =>
     `${bot} can use its tools and accounts from ${SERVICE_NAMES[service]}`,
   ownToolsOff: (bot: string, service: ChatServiceName) =>

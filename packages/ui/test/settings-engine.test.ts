@@ -717,6 +717,37 @@ describe("#4654: what has moved is found by its old words", () => {
     expect(new Set(icons.map(([, drawn]) => drawn)).size).toBe(12);
   });
 
+  it("#4657: with no bot yet, Computer use is listed in the Mac app on an engine that offers its Mac, and its page opens there", () => {
+    const at = (connection: Partial<ConnectionState>, device: Partial<ClawtrateBridge>) =>
+      draw("computer-use", true, [CODEX], info, undefined, {
+        ...device,
+        getState: () => ({
+          ...initialState,
+          accounts: ready,
+          bots: [],
+          connection: {
+            ...connectionOf(true),
+            scopes: ["read", "operate", "manage", "owner"],
+            macComputer: true,
+            ...connection,
+          },
+        }),
+      });
+    const macApp = { macPermissions: { read: async () => ({}), open: () => {} } };
+    const html = at({}, macApp);
+    expect(nav(html)).toContain("Computer use");
+    expect(html).toContain('data-testid="computer-use"');
+    // Not on Linux, in a browser, on another computer, nor where the engine offers no Mac.
+    const added = { name: "studio", host: "studio", current: true, here: "this Mac" };
+    for (const other of [
+      at({ macComputer: false }, {}),
+      at({}, {}),
+      at({ otherComputer: added } as Partial<ConnectionState>, macApp),
+      at({ macComputer: false }, macApp),
+    ])
+      expect(nav(other)).not.toContain("Computer use");
+  });
+
   it("#4654: searching quiet hours with notifications off leaves focus on the page's title, the switch in view", () => {
     // Notifications off: the quiet hours' switch is there, switched off.
     const html = draw("notifications", true, [CODEX], info, undefined, macWith(false));

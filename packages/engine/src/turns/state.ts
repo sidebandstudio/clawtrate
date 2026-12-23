@@ -1,5 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
+import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
@@ -351,8 +353,11 @@ type TurnView = Pick<
   | "request"
   | "personSpokeIn"
   | "openRequests"
+  | "requestsOf"
   | "stopAskingCard"
   | "stopAskingRefused"
+  | "macControlCard"
+  | "macControlRefused"
   | "mailAsked"
   | "sendingMail"
   | "unfinishedTurns"
@@ -533,6 +538,34 @@ export function turnView(db: DatabaseSync): TurnView {
                AND messages.created_at >= requests.answered_at)`,
         )
         .get(taskId, STOP_ASKING) !== undefined,
+    macControlCard(botId) {
+      const row = db
+        .prepare(
+          `SELECT requests.* FROM tasks JOIN requests ON requests.task_id = tasks.id
+           WHERE tasks.bot_id = ? AND requests.status = 'open'
+             AND json_extract(requests.action_json, '$.macControl') = 'asked' LIMIT 1`,
+        )
+        .get(botId);
+      return row === undefined ? undefined : toRequest(row);
+    },
+    // A skip keeps no time of its own: its card's stands for it.
+    macControlRefused: (taskId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM requests WHERE task_id = ? AND status IN ('answered', 'skipped')
+             AND json_extract(action_json, '$.macControl') = 'asked'
+             AND COALESCE(json_extract(answer_json, '$.optionId'), '') <> ?
+             AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.task_id = requests.task_id
+               AND messages.role = 'person' AND messages.by_client = 1
+               AND messages.answers_json IS NULL
+               AND messages.created_at >= COALESCE(requests.answered_at, requests.created_at))`,
+        )
+        .get(taskId, GIVE_CONTROL) !== undefined,
+    requestsOf: (turnId) =>
+      db
+        .prepare("SELECT * FROM requests WHERE turn_id = ? ORDER BY rowid")
+        .all(turnId)
+        .map(toRequest),
     openRequests: (taskId) =>
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
@@ -972,6 +1005,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       `UPDATE items SET status = 'interrupted', ended_at = ?
        WHERE turn_id = ? AND status = 'running'`,
     ).run(event.occurredAt, turnId);
+    broughtByCalls(db, String(event.taskId), turnId);
     // An approval the engine's restart closed says so on its own row, every one of them.
     db.prepare(
       `UPDATE requests SET status = 'closed', closed_by_restart = ?
@@ -1194,6 +1228,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);
     }
+    if (event.payload.status !== "running")
+      broughtByCalls(db, String(event.taskId), turnId, value(event, "itemId"));
   },
   /** More of a completed item's changes than its `item.changed` event carries. */
   "item.files"(db, event) {
@@ -1202,7 +1238,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "request.changed"(db, event) {
     const key = [value(event, "turnId"), value(event, "requestId")];
     const action = event.payload.action as RequestAction | undefined;
-    if (event.payload.status === "answered" && action?.macAccess === "granted") {
+    if (
+      event.payload.status === "answered" &&
+      (action?.macAccess === "granted" || action?.macControl === "given")
+    ) {
       db.prepare(
         "UPDATE requests SET action_json = ? WHERE turn_id = ? AND id = ? AND status = 'answered'",
       ).run(JSON.stringify(action), ...key);
@@ -1247,16 +1286,25 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     }
   },
   "request.answered"(db, event) {
-    db.prepare(
-      `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?, answered_by = ?
-       WHERE turn_id = ? AND id = ?`,
-    ).run(
-      JSON.stringify(event.payload.answer),
-      event.occurredAt,
-      speakerColumns(db, event.payload.speaker)[0],
-      value(event, "turnId"),
-      value(event, "requestId"),
-    );
+    const answered = db
+      .prepare(
+        `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?, answered_by = ?
+         WHERE turn_id = ? AND id = ? RETURNING kind, action_json`,
+      )
+      .get(
+        JSON.stringify(event.payload.answer),
+        event.occurredAt,
+        speakerColumns(db, event.payload.speaker)[0],
+        value(event, "turnId"),
+        value(event, "requestId"),
+      );
+    if (answered === undefined) return;
+    broughtByYes(db, String(event.taskId), {
+      id: value(event, "requestId"),
+      kind: answered.kind as AgentRequest["kind"],
+      ...keptDetails(answered.action_json),
+      optionId: (event.payload.answer as { optionId?: unknown } | null)?.optionId,
+    });
   },
   "request.closed"(db, event) {
     db.prepare(

@@ -6,6 +6,7 @@ import {
   chatEngineId,
   chatFilePath,
   chatFileText,
+  OPEN_LINK,
   type ChatFileSend,
   type ChatSendOutcome,
 } from "@clawtrate/core";
@@ -13,7 +14,7 @@ import { discordSigned, engineSigned, fromBase64url, slackSigned } from "./crypt
 import { DiscordRoom } from "./discord-room.ts";
 import { fileName, postFile, putFile, readFile } from "./files.ts";
 import { outcome, type InstallationRoom } from "./installation-room.ts";
-import { DAY, minuteLimit, type Parts, type RoomHost } from "./room.ts";
+import { DAY, minuteLimit, WAITING_PATH, type Parts, type RoomHost } from "./room.ts";
 import { SlackRoom } from "./slack-room.ts";
 import { NOT_ALLOWED, record, stableId } from "./slack.ts";
 import { PAGES } from "./words.ts";
@@ -43,9 +44,15 @@ const COOKIE = "__Host-clawtrate-link";
 
 export type Handler = (request: Request, client: string) => Promise<Response>;
 
-/** A page with the way to where a bot is linked in Clawtrate. It says nothing of who asks. */
+/**
+ * Pages with a way into Clawtrate, for a button in Slack or Discord, which open only web addresses:
+ * to where a bot is linked, and to the app alone. They say nothing of who asks.
+ */
 export const OPEN_PATH = "/open/slack";
-const OPEN_ADDRESS = "clawtrate://connections/slack";
+const OPENS = new Map([
+  [OPEN_PATH, { words: PAGES.open, address: "clawtrate://connections/slack" }],
+  [WAITING_PATH, { words: PAGES.waiting, address: OPEN_LINK }],
+]);
 
 /** The engine a socket request is for, or null when it is no such request. */
 export function engineIdOf(pathname: string): string | null {
@@ -378,9 +385,10 @@ export function createHandler(parts: Parts): Handler {
         return method === (fileId === undefined ? "POST" : "GET")
           ? await file(linkId, fileId ?? null, request)
           : answer(405);
-      if (pathname === OPEN_PATH) {
+      const opens = OPENS.get(pathname);
+      if (opens !== undefined) {
         if (method !== "GET") return answer(405);
-        const open = page(200, PAGES.open, OPEN_ADDRESS);
+        const open = page(200, opens.words, opens.address);
         // Whoever is linking right now goes on with that afterwards.
         open.headers.delete("set-cookie");
         return open;

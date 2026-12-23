@@ -39,14 +39,14 @@
     - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
     - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
     - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
-  - dialog "Use /clawtrate link in Discord":
-    - heading "Use /clawtrate link in Discord" [level=2]
-    - paragraph: Type it in the channel where you want to ask Otto.
+  - dialog "Let Otto answer you in Discord?":
+    - heading "Let Otto answer you in Discord?" [level=2]
     - text: Otto
     - button "Change"
-    - term: Signed in to Discord as
-    - definition: sam.rows
-    - status: Waiting for /clawtrate link in Discord
+    - term: Who sees the answers
+    - definition: Only you
+    - paragraph: Otto can answer from its own files.
     - button "Cancel"
+    - button "Link"
   - status
 - status

@@ -340,6 +340,12 @@ export function App({
     setSettingsOpen(false);
     botLink.current?.(botId, { key, words });
   }, []);
+  // Watch on the session that uses this Mac (#4657): its chat, with the Computer tab open.
+  const watchLink = useRef<((botId: string, key: string) => void) | null>(null);
+  const watch = useCallback((botId: string, key: string) => {
+    setSettingsOpen(false);
+    watchLink.current?.(botId, key);
+  }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
@@ -370,6 +376,7 @@ export function App({
       onClose={closeSettings}
       onOpenBot={screen === "shell" ? openBot : null}
       onOpenTask={screen === "shell" ? openTask : null}
+      onWatch={screen === "shell" ? watch : null}
     />
   );
   return (
@@ -445,6 +452,7 @@ export function App({
                     onCloseSettings={closeSettings}
                     inert={helpOpen}
                     botLinkRef={botLink}
+                    watchLinkRef={watchLink}
                   />
                 </ShellContexts>
               ) : (

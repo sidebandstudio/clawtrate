@@ -41,6 +41,12 @@ function whoSends(from: string, machine: string, { you, canAnswer }: Whose): str
   return `Only the person who connected ${from} can send this email. If that's you, use Clawtrate on ${machine}, or mark this device as yours there.`;
 }
 
+/** An email Gmail never confirmed, on its card and in Activity: it may have gone. */
+export const MAIL_NOT_CONFIRMED = {
+  title: "Not confirmed",
+  line: "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
+} as const;
+
 /**
  * Each state's title and its one grey line. `machine` is the engine's computer as the app names it,
  * where the person who connected the account sends from; `card` is what the engine says of this
@@ -70,10 +76,7 @@ export function mailWords(
     case "not-sent":
       return { title: "Not sent", line: `Nothing went from ${from}.` };
     case "unconfirmed":
-      return {
-        title: "Not confirmed",
-        line: "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
-      };
+      return MAIL_NOT_CONFIRMED;
     case "voided":
       return { title: "Not sent", line: "This email can't be sent any more." };
     case "declined":

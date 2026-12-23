@@ -403,6 +403,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   set_job: { job: "Plans the garden." },
   set_instructions: { text: "Water the beds on Mondays." },
   set_asking: { on: true },
+  set_mac_level: { level: "view_only" },
   list_routines: {},
   pause_routine: { routine_id: "routine-1" },
   remove_routine: { routine_id: "routine-1" },
@@ -1147,4 +1148,15 @@ describe("#4168: the whole text of a card", () => {
     const exact = "x".repeat(CARD_TEXT_MAX_CHARS);
     expect(cardText("message_bot", { bot: "Ada", message: exact })).toEqual({ text: exact });
   });
+});
+
+it("#4187: a card for the bot's own notes says what is saved, forgotten or changed, in full", () => {
+  const [item, text] = ["Lunch is at noon", "Lunch is at one,\nin the harbour"];
+  expect(engineToolPrompt("remember", { scope: "task", text: item })).toBe(`Save a note: ${item}`);
+  expect(engineToolPrompt("forget", { scope: "task", item })).toBe(`Forget a note: ${item}`);
+  const change = { scope: "task", item, text };
+  expect(engineToolPrompt("replace_memory", change)).toBe(
+    "Change a note to: Lunch is at one, in the harbour",
+  );
+  expect(cardText("replace_memory", change)).toEqual({ text: `${item}\n\n${text}` });
 });

@@ -9,10 +9,13 @@
 // service's page in Settings and hold nothing else (#4187). `clawtrate://chat-link?…`, the way back
 // from linking a bot there, is the host's to take: the window gets the service it is for, never what
 // it holds, and of one nobody waits for only that it is late.
+// `clawtrate://open` only brings Clawtrate forward.
 import type { ChatServiceName } from "./chat-service.ts";
 
 /** The scheme of Clawtrate's links. */
 export const CHAT_LINK_SCHEME = "clawtrate";
+/** Brings Clawtrate forward and does nothing else, so the window hears nothing of it. */
+export const OPEN_LINK = `${CHAT_LINK_SCHEME}://open`;
 /** The longest raw link accepted, in ASCII bytes. */
 export const MAX_CHAT_LINK_BYTES = 8192;
 /** The most text a link may put in the composer, in Unicode code points. */
