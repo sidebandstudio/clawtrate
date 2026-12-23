@@ -120,7 +120,7 @@ describe("a device's hello", () => {
   });
 
   it("#4124: a host that can't show the wait gives its code in the hello it always gave, once, and an engine that would have it wait says to update", async () => {
-    // As the iPhone app makes its client: neither `waits` nor `here`.
+    // As an app from before the wait makes its client: neither `waits` nor `here`.
     const host = { pair: PAIR.pair, onPaired() {} };
     const plain = `{"t":"hello","protocol":${ENGINE_PROTOCOL},"pair":{"code":"${CODE}","name":"Studio"}}`;
     const waits = await standIn(host);
