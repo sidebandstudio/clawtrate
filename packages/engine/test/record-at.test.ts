@@ -129,14 +129,16 @@ describe("a record taken back to an earlier schema (#3871)", () => {
   it("a waited hand-off taken back to 74 is the record the release at 74 wrote, schema and rows", async () => {
     const { db, home } = await written();
     try {
-      // The release at 74 kept no chains, nor what a call asked on its item's event: this check
-      // says so itself, so nothing this engine wrote reaches the comparison unseen.
+      // The release at 74 kept no chains, nor what a call asked on its item's event, nor its own
+      // key's pin: this check says so itself, so nothing this engine wrote reaches the comparison
+      // unseen.
       db.exec(`
         UPDATE tasks SET chain_json = NULL;
         UPDATE check_ins SET chain_json = NULL;
         UPDATE events
           SET payload_json = json_remove(payload_json, '$.asked', '$.askedBot', '$.targetEnd')
           WHERE kind = 'item.changed';
+        DELETE FROM meta WHERE key = 'key_pin';
       `);
       withoutSpeakers(db);
       db.exec(WITHOUT_FIRST_MESSAGES);

@@ -114,6 +114,7 @@
     "backgroundEngineRemove",
     "backgroundEngineWithout",
     "confirmAccountHome",
+    "engineKeyRenew",
     "googleRemovalAnswer",
     "googleRemovalAsk",
     "googleSignIn",

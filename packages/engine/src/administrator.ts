@@ -59,6 +59,8 @@ export interface MadeCode {
   port: number;
   engineId: string;
   pin?: string;
+  /** The engine's own key, as a device checks it. */
+  key?: string;
 }
 
 /** The code in `line`; undefined unless it has exactly the engine's form and is for what was `asked`. */
@@ -72,7 +74,7 @@ function madeCode(line: string, asked: CodeFor): MadeCode | undefined {
   }
   if (typeof read !== "object" || read === null) return undefined;
   const { asked: heard, ...made } = read as Record<string, unknown>;
-  const { code, codeId, expiresAt, host, port, engineId, pin, ...more } = made;
+  const { code, codeId, expiresAt, host, port, engineId, pin, key, ...more } = made;
   const whole = (value: unknown, most: number) =>
     Number.isInteger(value) && (value as number) >= 1 && (value as number) <= most;
   const right =
@@ -90,7 +92,8 @@ function madeCode(line: string, asked: CodeFor): MadeCode | undefined {
     whole(port, 65_535) &&
     typeof engineId === "string" &&
     ID.test(engineId) &&
-    (!("pin" in made) || (typeof pin === "string" && PIN_PATTERN.test(pin)));
+    (!("pin" in made) || (typeof pin === "string" && PIN_PATTERN.test(pin))) &&
+    (!("key" in made) || (typeof key === "string" && PIN_PATTERN.test(key)));
   return right ? (made as unknown as MadeCode) : undefined;
 }
 

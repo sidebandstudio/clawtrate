@@ -1,7 +1,8 @@
 // The commands, reads and calls waiting for the engine's answer, each under its own id. The engine
 // decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
 // id; a call writes outside the record, so it is never sent twice.
-import type { ConnectionState, RefusedLinkState } from "@clawtrate/core";
+import type { ConnectionState, KeyMissing, RefusedLinkState } from "@clawtrate/core";
+import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import {
   ASK_END_KINDS,
   isConnectionRefusal,
@@ -61,6 +62,13 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
   reason === LINK_ARCHIVED ? "archived" : reason === LINK_GONE ? "gone" : undefined;
+
+/** What a refusal says of the engine's own key, by the engine's own sentence; undefined for any other. */
+export function keyMissing(error: unknown): KeyMissing | undefined {
+  const reason = error instanceof EngineRefusal ? error.reason : undefined;
+  if (reason === KEY_GONE) return { kind: "no-key", why: "gone" };
+  return reason === KEY_UNREADABLE ? { kind: "no-key", why: "unreadable" } : undefined;
+}
 
 /** A request's id, and how many times it went out: what its caller knows of where it is. */
 export type Went = { id: string | null; sends: number };

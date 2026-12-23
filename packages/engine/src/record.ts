@@ -68,6 +68,8 @@ const PORT = "port";
 /** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
 const LAN_ON = "lan_on";
 const LAN_PORT = "lan_port";
+/** The meta key of the pin of the engine's own key. */
+const KEY_PIN = "key_pin";
 /** Before a new connection's id: its sign-in is being kept, and no account shows it yet. */
 const SIGN_IN = "sign_in:";
 
@@ -424,6 +426,19 @@ export class EngineRecord {
     const port = Number(readMeta(this.#db, LAN_PORT));
     const valid = Number.isInteger(port) && port > 0 && port <= 65_535;
     return { on: readMeta(this.#db, LAN_ON) === "1", port: valid ? port : undefined };
+  }
+
+  /**
+   * The pin of the engine's own key (`lan/key.ts`), and whether it ever had one. Before every engine
+   * made one, only one that had listened on the local network did: it keeps that port, and no pin.
+   */
+  keyKept(): { had: boolean; pin: string | undefined } {
+    const pin = readMeta(this.#db, KEY_PIN);
+    return { had: pin !== undefined || this.lanKept().port !== undefined, pin };
+  }
+
+  keepKey(pin: string): void {
+    if (readMeta(this.#db, KEY_PIN) !== pin) writeMeta(this.#db, KEY_PIN, pin);
   }
 
   /** Keeps whether the local network is on, and its port when one is given. */

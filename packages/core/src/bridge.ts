@@ -101,6 +101,7 @@ import {
 import { MAX_SSH_NAME_CHARS, type FoundMachine, type MachineResult } from "./ssh-machines.ts";
 import {
   MAX_PHONE_ADDRESS_CHARS,
+  type EngineKeyRenewal,
   type PhoneAddressCode,
   type PhoneRemoval,
   type PhoneWifiCode,
@@ -350,6 +351,8 @@ export type BridgeCommand =
   | { type: "phoneAddressCode"; address: string }
   | { type: "phoneRemove"; deviceId: string }
   | { type: "sharingOff" }
+  /** A new key for this computer's own engine, where the one devices check is gone or can't be read. */
+  | { type: "engineKeyRenew" }
   /**
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
@@ -1805,6 +1808,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
   phoneAddressCode: PhoneAddressCode;
+  engineKeyRenew: EngineKeyRenewal;
   phoneRemove: PhoneRemoval;
   sharingOff: SharingOff;
   machinesFound: FoundMachine[];
@@ -4688,6 +4692,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "phoneWifiCode":
     case "phoneWifiOn":
     case "sharingOff":
+    case "engineKeyRenew":
       return { type: command.type };
     case "backgroundEngineCheck":
     case "backgroundEngineLook":
