@@ -76,6 +76,8 @@ import {
 import { useShowCommands } from "./preferences.ts";
 import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
+import type { NeedsYouRow } from "./needs-you/words.ts";
+import { leavingLoses } from "./typed-words.ts";
 import {
   liveFlags,
   refreshNoteShown,
@@ -193,7 +195,7 @@ import { onQuotes } from "./quotes.ts";
 import { availableScreen, engineMachine } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
-import { addedInUse, onSavedMachine, useWait } from "./OtherComputer.tsx";
+import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
 
@@ -1495,11 +1497,14 @@ export function Shell({
     [notifyHost],
   );
   const [, setNoticesChosen] = useState(0);
+  const heldLink = useHeldChatLink();
   const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
   useLayoutEffect(() => {
     openNotice.current = (target) => {
       const opening = noticeOpening(target, state);
       if (!opening) return;
+      // Chosen while a link to what waits is still held: this is where the person goes.
+      if (heldLink.link?.status === "waiting") heldLink.done(heldLink.link.id);
       // As a drawer Work closes, so the conversation and its card can take focus.
       if (drawerOpen) {
         keepFocus.current = true;
@@ -1514,6 +1519,25 @@ export function Shell({
     };
   });
   useEffect(() => notifyHost?.onOpen((target) => openNotice.current(target)), [notifyHost]);
+
+  // "Open Clawtrate" in Slack or Discord: Settings, Routines and an open drawer give way to what
+  // waits, unless the person would lose something by it. The sidebar opens the rest (`openWaiting`).
+  const showWaiting = (only: NeedsYouRow | null): boolean => {
+    if (inert || shellDialogOpen || leavingLoses(document)) return false;
+    if (drawerOpen) {
+      keepFocus.current = true;
+      setPanel(false);
+    } else if (wideShown) setWorkWide(false);
+    if (settingsShown) onCloseSettings?.();
+    if (only) {
+      arriveAtCard(only.taskKey, only.asking.requestId);
+      return true;
+    }
+    setRoutines(null);
+    if (onePane) showList();
+    else if (railWidth === RAIL_PICTURES) foldKeys.current.fold();
+    return true;
+  };
 
   // A search result, a link or a shortcut that shows a chat or Routines closes Settings, also when
   // it shows what was already under it. Focus that was in Settings goes to the chat, not the gear.
@@ -2511,6 +2535,7 @@ export function Shell({
           onePane={onePane}
           onOpen={openDetail}
           onShowList={showList}
+          onShowWaiting={showWaiting}
           onFold={() => foldKeys.current.fold()}
           foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}

@@ -3,6 +3,7 @@ import {
   deliverChatLink,
   MAX_CHAT_LINK_BYTES,
   MAX_CHAT_LINK_TEXT,
+  OPEN_LINK,
   parseChatLink,
 } from "../src/chat-link.ts";
 
@@ -242,6 +243,12 @@ describe("Clawtrate links", () => {
       "https://connections/slack",
     ])
       expect(deliverChatLink(6, raw), raw).toEqual({ id: 6, status: "invalid" });
+  });
+
+  it("#4187: asks for what waits for exactly its address, and takes nothing from it", () => {
+    expect(deliverChatLink(9, OPEN_LINK)).toEqual({ id: 9, status: "waiting" });
+    for (const more of ["/", "?task=1", "#card", "/marlow"])
+      expect(deliverChatLink(9, OPEN_LINK + more)).toEqual({ id: 9, status: "invalid" });
   });
 
   it("#4187: a way back from linking that nobody waits for is late, with nothing of what it held", () => {
