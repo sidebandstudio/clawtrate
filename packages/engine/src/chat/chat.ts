@@ -1309,7 +1309,11 @@ export class Chat {
           (answer as { optionId?: unknown } | null)?.optionId === ANSWER_FIRST,
       );
     const ids = asked ? [] : this.#readFirst(taskId);
-    if (ids.length === 0) return undefined;
+    // A new chat has begun there since, where answers don't wait for this.
+    const goesOn = this.#db
+      .prepare("SELECT 1 FROM chat_threads WHERE link_id = ? AND task_id = ?")
+      .get(link.id, taskId);
+    if (ids.length === 0 || goesOn === undefined) return undefined;
     const canAllow =
       accountsClosedIn(this.#state, taskId, link.personId) === undefined &&
       ids.every((id) => canAskFor(this.#state, link.personId, link.botId, id));
