@@ -29,7 +29,7 @@ import {
   type ReleasePackage,
   type Transport,
 } from "@clawtrate/machines";
-import { connect as dial, createServer, type Socket } from "node:net";
+import { connect as dial, createServer, Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -211,6 +211,54 @@ export async function answering(owner: EngineClient, port: number) {
   };
 }
 
+/**
+ * `port` on loopback, held by a server of the test's from the moment the server on it closes, so
+ * that no test running beside this one takes it meanwhile. The hold ends each connection, as a port
+ * held closed does. `held` settles once it holds the port, and fails as its listen does;
+ * `giveBack` hands it to the next server that listens on it; `end` lets it go.
+ */
+function holdPort(port: number) {
+  const { close, listen } = Server.prototype as unknown as Record<
+    "close" | "listen",
+    (this: Server, ...args: unknown[]) => Server
+  >;
+  const restore = () => Object.assign(Server.prototype, { close, listen });
+  const holder = createServer((socket) => socket.destroy());
+  let held: Promise<void> | undefined;
+  Object.assign(Server.prototype, {
+    close(this: Server, ...args: unknown[]) {
+      const at = this.address();
+      const result = close.apply(this, args);
+      // Taken in the same turn as the close let it go.
+      if (typeof at === "object" && at?.port === port) {
+        restore();
+        held = new Promise<void>((resolve, reject) => {
+          holder.once("error", reject);
+          listen.call(holder, port, "127.0.0.1", () => resolve());
+        });
+      }
+      return result;
+    },
+  });
+  return {
+    held: () => held ?? Promise.reject(new Error(`Nothing on port ${port} closed.`)),
+    giveBack() {
+      Object.assign(Server.prototype, {
+        listen(this: Server, ...args: unknown[]) {
+          // Let go in the same turn as the next server listens.
+          if (args[0] === port) end();
+          return listen.apply(this, args);
+        },
+      });
+    },
+    end,
+  };
+  function end() {
+    restore();
+    if (holder.listening) close.call(holder);
+  }
+}
+
 /** The engine on the box, its owner's client there, and the devices it lets in. */
 export async function engineBox(
   options: Pick<
@@ -251,14 +299,21 @@ export async function engineBox(
     (await owner.read("devices.list", {})) as { id: string; name: string }[];
   /**
    * The engine goes and starts again on the same home and port, as its own update restarts it: the
-   * forward in front of it stays, and a dial meanwhile ends as one to a port nobody listens on.
-   * It is back once `away` settles.
+   * forward in front of it stays, and a dial meanwhile is ended, as one to an engine that isn't
+   * back. It is back once `away` settles. The test holds the port in between (`holdPort`).
    */
   const restart = async (away: Promise<unknown> = Promise.resolve()) => {
     const { port } = engine;
-    await engine.close();
-    await away;
-    engine = await started(port);
+    const hold = holdPort(port);
+    try {
+      await engine.close();
+      await hold.held();
+      await away;
+      hold.giveBack();
+      engine = await started(port);
+    } finally {
+      hold.end();
+    }
   };
   return {
     get engine() {
