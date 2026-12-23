@@ -1874,10 +1874,12 @@ export function Composer({
   };
   const queryTooLong = picker !== null && picker.query.length > MAX_MENU_QUERY_CHARS;
   // The app's own `/theme` comes first among the "/" rows, ahead of any agent command so named.
+  // With a skill chosen the message is the lead's to run: "@" then names a bot in its words.
+  const picksBot = openChat !== null && tokens.length === 0;
   const listedRows =
     menuRows?.rows && menuRows.trigger === "/" && themeCommand.on
       ? withThemeRow(menuRows.rows)
-      : menuRows?.rows && menuRows.trigger === "@" && openChat && picker
+      : menuRows?.rows && menuRows.trigger === "@" && picksBot && picker
         ? teamAtRows(menuRows.rows, openChat.botIds, bots, picker.query)
         : menuRows?.rows;
   const matchedRows =
@@ -1967,7 +1969,7 @@ export function Composer({
     }
     const caret = focusRef.current?.selectionStart ?? text.length;
     // In a team's open chat a bot named anywhere is the one that answers; its lead does unnamed.
-    if (openChat && row.kind === "bot" && tokens.length === 0) {
+    if (picksBot && row.kind === "bot") {
       setText(`${text.slice(0, picker.start)}${text.slice(caret).trimStart()}`);
       caretAt.current = picker.start;
       setHandTo(row.botId === bot.id ? null : { ...row, botId: row.botId! });
@@ -2756,7 +2758,7 @@ export function Composer({
           {pickerOpen && (
             <div
               className="composer-menu"
-              data-team={openChat && picker!.trigger === "@" ? "" : undefined}
+              data-team={picksBot && picker!.trigger === "@" ? "" : undefined}
               data-testid="composer-menu"
             >
               {menuRows?.trigger !== picker!.trigger ||
@@ -3144,7 +3146,10 @@ export function Composer({
                 <span>{onCall ? CALL_SCREEN_WORDS.onCall : CALL_SCREEN_WORDS.call}</span>
               </button>
             )}
-            {openChat && !stopsAll && <AnswersNext bot={toBot ?? bot} named={handTo !== null} />}
+            {/* A bot that is gone has no face: Send names it, and nobody else answers. */}
+            {openChat && !stopsAll && (handTo === null || toBot) && (
+              <AnswersNext bot={toBot ?? bot} named={handTo !== null} />
+            )}
             <button
               ref={sendRef}
               type="button"
