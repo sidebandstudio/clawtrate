@@ -113,9 +113,10 @@ export function chatPlaceAddress(at: {
 }
 
 /**
- * The person's own conversation with the app in Slack, made from the app's id and the workspace's
- * alone (https://docs.slack.dev/interactivity/deep-linking/). Null where either isn't Slack's, and in
- * Discord: that one needs the conversation's own id, which nobody has before its first message.
+ * The person's own conversation with the app. In Slack it is made from the app's id and the
+ * workspace's alone (https://docs.slack.dev/interactivity/deep-linking/), and null where either isn't
+ * Slack's. In Discord it is always the page of the person's own messages: the conversation has an id
+ * of its own, which nobody has before its first message.
  */
 export function chatDirectAddress(at: {
   service: ChatServiceName;
@@ -123,6 +124,7 @@ export function chatDirectAddress(at: {
   appId?: string | undefined;
 }): string | null {
   const { appId = "", service, workspaceId } = at;
+  if (service === "discord") return "https://discord.com/channels/@me";
   return service === "slack" && SLACK_ID.test(workspaceId) && SLACK_APP_ID.test(appId)
     ? `https://slack.com/app_redirect?app=${appId}&team=${workspaceId}`
     : null;

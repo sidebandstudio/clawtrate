@@ -2065,6 +2065,11 @@ export interface AgentRequest {
   textCut?: true;
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
+  /**
+   * While it was open, the person's connected accounts were closed for its chat: a yes to it closes
+   * none (`closesAccounts` is gone), and the card that asked for one of them is closed.
+   */
+  accountsClosed?: true;
   /** It was asked because the bot asks about this tool before each use (`ShellBot.askFirst`). */
   ruleAsked?: true;
   /** An approval nobody answered before its run ended, so what it asked for never ran. */

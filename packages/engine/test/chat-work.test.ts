@@ -1000,6 +1000,113 @@ it("#4187: the card of a command or a web page says that allowing it closes the 
   await f.over(none.turnId);
 });
 
+/** Puts up one more card beside those open in the turn, and gives its id. */
+const beside = (f: Engine, turnId: string, action?: Frame, requestId = "beside") => {
+  f.commit("turn.request", {
+    turnId,
+    requestId,
+    kind: "approval",
+    prompt: "Beside",
+    options: YES_NO,
+    status: "open",
+    ...(action && { action }),
+  });
+  return requestId;
+};
+const COMMAND = { kind: "command", command: "ls" };
+const WEB = { kind: "tool", tool: "WebFetch" };
+/** What the card says of the accounts, as the record sends it to a device that joins now. */
+const says = (f: Engine, taskId: string, requestId: string) => {
+  const { requests } = f.record.snapshot(taskId);
+  const { accountsClosed, action, status } = requests.find((each) => each.id === requestId)!;
+  return { status, closes: action?.closesAccounts, closed: accountsClosed };
+};
+const CLOSES = { status: "open", closes: true, closed: undefined };
+const QUIET = { status: "open", closes: undefined, closed: undefined };
+const SAYS_CLOSED = { status: "open", closes: undefined, closed: true };
+
+it("#4187: with two cards open, once one yes closes the accounts, the other says so before it can be allowed", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
+  const first = (await f.card(turnId)).id;
+  const others = [
+    beside(f, turnId, WEB, "page"),
+    beside(f, turnId, { kind: "file_change", paths: ["notes.md"] }, "file"),
+    beside(f, turnId, undefined, "tool-note"),
+  ];
+  expect(others.map((id) => says(f, taskId, id))).toEqual([CLOSES, QUIET, QUIET]);
+  const answer = { optionId: "allow_once" };
+  const { events } = f.commit("request.answer", { turnId, requestId: first, answer }, APP);
+  // One commit holds the yes and what each other card says from then on.
+  expect(events.map(({ kind, payload }) => [kind, payload.requestId])).toEqual([
+    ["request.answered", first],
+    ...others.map((id) => ["request.accounts-closed", id]),
+  ]);
+  expect(others.map((id) => says(f, taskId, id))).toEqual(others.map(() => SAYS_CLOSED));
+  // What each asks for stays as it was, and it can still be allowed.
+  expect(f.requests(turnId).find(({ id }) => id === "page")?.action).toMatchObject(WEB);
+  const next = f.commit("request.answer", { turnId, requestId: "page", answer }, APP);
+  expect(next.events.map(({ kind }) => kind)).toEqual(["request.answered"]);
+  await f.over(turnId);
+});
+
+it("#4187: with two cards open, a no to one leaves the other as it was", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, [...asks("run", "command", "ls"), calendar()]);
+  const first = (await f.card(turnId)).id;
+  const other = beside(f, turnId, WEB);
+  expect(f.answer(turnId, first, "decline")).toBeNull();
+  expect(says(f, taskId, other)).toEqual(CLOSES);
+  await vi.waitFor(() => expect(says(f, taskId, f.asked)).toEqual(QUIET), WAIT);
+  expect(f.answer(turnId, f.asked, "decline")).toBeNull();
+  await f.over(turnId);
+});
+
+it("#4187: a page read without asking while a card is open is said on that card too", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
+  const { id } = await f.card(turnId);
+  expect(says(f, taskId, id)).toEqual(CLOSES);
+  const item = { itemId: "side", kind: "tool_call", title: "WebFetch", status: "completed" };
+  const { events } = f.commit("turn.item", { turnId, ...item });
+  expect(events.map(({ kind }) => kind)).toContain("request.accounts-closed");
+  expect(says(f, taskId, id)).toEqual(SAYS_CLOSED);
+  expect(f.answer(turnId, id, "decline")).toBeNull();
+  await f.over(turnId);
+});
+
+it("#4187: with no account to close, or in another Owner's chat, a yes to one card adds nothing to the other", async () => {
+  for (const theirs of [false, true]) {
+    const f = await open({ team: true });
+    if (theirs) f.grant("calendar-read", "allow");
+    const from = theirs ? SAM : APP;
+    const { turnId, taskId } = f.ask(f.working(from), asks("run", "command", "ls"));
+    const first = (await f.card(turnId)).id;
+    const other = beside(f, turnId, WEB);
+    expect(f.answer(turnId, first, "allow_once", from)).toBeNull();
+    expect(f.record.view((state) => state.outside(taskId))).toBe("command");
+    expect(says(f, taskId, other)).toEqual(QUIET);
+    await f.over(turnId);
+  }
+});
+
+it("#4187: an email's card stays as it is once the accounts are closed, and Send still sends that email", async () => {
+  const { f, linked } = await atWork();
+  f.grant("send", "ask");
+  const mail = { account: DESK, to: ["kit@example.com"], subject: "Hi", body: "Hello" };
+  const { turnId, taskId } = f.ask(linked, [tool("send_gmail", mail)]);
+  const up = await f.card(turnId);
+  const other = beside(f, turnId, COMMAND);
+  expect(f.answer(turnId, other, "allow_once")).toBeNull();
+  expect(says(f, taskId, up.id)).toEqual(QUIET);
+  const answer = { optionId: "send" };
+  const { digest } = up.action!.mail!;
+  f.record.pendingMail.get(up.id)!.approvedBy = "owner";
+  f.commit("request.answer", { turnId, requestId: up.id, answer, digest }, APP);
+  await f.over(turnId);
+  expect(f.fake.sent).toHaveLength(1);
+});
+
 it("#4187: another Owner's card says nothing of accounts that aren't theirs", async () => {
   const f = await open({ team: true });
   f.grant("calendar-read", "allow");
@@ -1216,23 +1323,17 @@ it("#4187: a page the person said no to closes nothing", async () => {
   expect(f.calls(turnId)[0]!.status).toBe("completed");
 });
 
-it("#4187: a page read while the accounts card waits closes them too", async () => {
+it("#4187: a page read while the accounts card waits closes them, and that card with them", async () => {
   const { f, linked } = await atWork();
-  const { turnId } = f.ask(linked, [calendar(), say("Nothing.")]);
+  const { turnId, taskId } = f.ask(linked, [calendar(), say("Nothing.")]);
   await f.card(turnId);
-  const id = "side-page";
-  f.commit("turn.request", {
-    turnId,
-    requestId: id,
-    kind: "approval",
-    prompt: "https://example.com",
-    options: YES_NO,
-    status: "open",
-    action: { kind: "tool", tool: "WebFetch" },
-  });
-  expect(f.answer(turnId, id, "allow_once")).toBeNull();
-  expect(f.answer(turnId, f.asked, "allow_request")).toBeNull();
+  expect(f.answer(turnId, beside(f, turnId, WEB), "allow_once")).toBeNull();
+  expect(says(f, taskId, f.asked)).toEqual({ ...SAYS_CLOSED, status: "closed" });
+  expect(f.answer(turnId, f.asked, "allow_request")).not.toBeNull();
   await f.over(turnId);
+  // The chat says why, once, and offers a new one.
+  expect(f.lines(taskId).filter((each) => each === CLOSED.page)).toHaveLength(1);
+  expect(f.offers).toEqual([[turnId, CLOSED.page]]);
   expect(f.calls(turnId)[0]).toMatchObject({
     status: "failed",
     detail: expect.stringContaining(CLOSED.page),
@@ -1330,7 +1431,8 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     await f.card(turnId);
     const item = { itemId: "side", kind: "tool_call", title: name, status: "completed" };
     f.commit("turn.item", { turnId, ...item, engineTool: name });
-    expect(f.answer(turnId, f.asked, "allow_request")).toBeNull();
+    // Closed with the accounts, its card takes no yes any more.
+    expect(f.answer(turnId, f.asked, "allow_request") !== null, name).toBe(closed);
     await f.over(turnId);
     expect(f.calls(turnId)[0]!.status, name).toBe(closed ? "failed" : "completed");
   }
@@ -1437,7 +1539,7 @@ it("#4187: an answer of another bot that comes late closes them for the request 
   ]);
   const { id: requestId } = await f.card(cedar);
   const { turnId } = f.ask(linked, [calendar()]);
-  await f.card(turnId);
+  const { id: account } = await f.card(turnId);
   const answered = { turnId: cedar, requestId, answer: { text: "Go on" } };
   f.commit("request.answer", answered, APP);
   // It comes back while the request still waits for its card.
@@ -1448,7 +1550,7 @@ it("#4187: an answer of another bot that comes late closes them for the request 
       ),
     WAIT,
   );
-  await f.press(turnId, "allow_request");
+  expect(says(f, first.taskId, account)).toEqual({ ...SAYS_CLOSED, status: "closed" });
   await f.over(turnId);
   expect(f.calls(turnId)[0]).toMatchObject({
     status: "failed",

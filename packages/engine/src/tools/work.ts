@@ -135,6 +135,8 @@ export async function allowedAccounts(
     if (event === undefined) return refuse(new NotAllowed(NOT_ANSWERED));
   }
   if (!goesOn(context)) return refuse(new NotAllowed(STOPPED));
+  // The accounts were closed while it waited, and the card with them.
+  if (card()?.status === "closed") stillOpen();
   const { optionId } = (card()?.answer ?? {}) as { optionId?: unknown };
   if (optionId !== ALLOW_REQUEST && optionId !== ANSWER_FIRST)
     return refuse(new NotAllowed(NOT_ALLOWED));

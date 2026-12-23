@@ -279,7 +279,7 @@ export const toRequest = (row: Row): AgentRequest => ({
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
  * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly`,
- * `stopAsking` and the files a yes would send.
+ * `accountsClosed`, `stopAsking` and the files a yes would send.
  */
 function keptDetails(
   json: unknown,
@@ -289,6 +289,7 @@ function keptDetails(
   | "text"
   | "textCut"
   | "ownerOnly"
+  | "accountsClosed"
   | "ruleAsked"
   | "unanswered"
   | "byOwner"
@@ -298,13 +299,14 @@ function keptDetails(
 > {
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
-  const { text, textCut, ownerOnly, ruleAsked, unanswered, byOwner, ...more } = kept;
-  const { t3Code, stopAsking, files, ...action } = more;
+  const { text, textCut, ownerOnly, accountsClosed, ruleAsked, unanswered, ...more } = kept;
+  const { byOwner, t3Code, stopAsking, files, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
+    ...(accountsClosed === true ? { accountsClosed: true as const } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
@@ -327,6 +329,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     // The engine's own marks: never from an action, which an agent's program words.
     ruleAsked: ruleAsked === true ? true : undefined,
     unanswered: undefined,
+    accountsClosed: undefined,
     t3Code,
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),
@@ -1334,6 +1337,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       ...keptDetails(answered.action_json),
       optionId: (event.payload.answer as { optionId?: unknown } | null)?.optionId,
     });
+  },
+  "request.accounts-closed"(db, event) {
+    db.prepare(
+      `UPDATE requests SET action_json = json_set(
+         json_remove(COALESCE(action_json, '{}'), '$.closesAccounts'), '$.accountsClosed', json('true'))
+       WHERE turn_id = ? AND id = ?`,
+    ).run(value(event, "turnId"), value(event, "requestId"));
   },
   "request.closed"(db, event) {
     db.prepare(
