@@ -81,7 +81,9 @@ import {
   leaveWait,
   LIST_WAIT_MS,
   listAtLaunch,
+  NAME_CHANGED,
   NOT_FOUND,
+  nameStands,
   REMOVED,
   RENAMED,
   REVOKE_WAIT_MS,
@@ -2499,17 +2501,23 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (homeId !== undefined || used === null) return computers.forget(homeId);
       return removal(used.id, (machine, free) => forgetMachine(machine, true, free));
     },
-    async rename(homeId, name) {
+    async rename(homeId, name, was, replaced) {
       refuseClosed();
       const machine = byId(homeId);
-      if (machine === null) return computers.rename(homeId, name);
+      if (machine === null) return computers.rename(homeId, name, was, replaced);
       const change = (kept: KeptMachine) => calledBy(kept, name, machine.name);
+      let stands = true;
       try {
-        await keepEntry(machine, change);
+        await keepEntry(machine, (kept) => {
+          stands = nameStands(kept, name, was);
+          if (stands) replaced?.(kept.called ?? null);
+          return stands ? change(kept) : kept;
+        });
       } catch {
         return SAVE_FAILED;
       }
       if (machine.kept === null) return NOT_FOUND;
+      if (!stands) return NAME_CHANGED;
       machine.kept = change(machine.kept);
       refresh();
       return RENAMED;

@@ -353,6 +353,9 @@ export function engineToolPrompt(
     case "connect_computer_again":
       // The engine says which (`tools/asking.ts`): its input is an id, which says nothing to a person.
       return "Connect one of your computers again";
+    case "rename_computer":
+      // As connect_computer_again: the engine says which.
+      return "Rename one of your computers";
     case "list_t3_threads":
       return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;
     case "read_t3_thread":
@@ -479,6 +482,7 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
     case "change_routine_schedule":
     case "sign_in_agent":
     case "connect_computer_again":
+    case "rename_computer":
       return undefined;
   }
   return Object.values(input).find((value) => firstWords(value));
@@ -516,6 +520,7 @@ export function cardText(
 const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set([
   "sign_in_agent",
   "connect_computer_again",
+  "rename_computer",
   "send_to_t3_thread",
   "start_t3_thread",
 ]);

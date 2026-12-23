@@ -12,7 +12,8 @@ import { isDeepStrictEqual } from "node:util";
 import { ACCESS_SETTINGS } from "./bots/access-settings.ts";
 import { BOT_DECIDERS } from "./bots/record.ts";
 import { ENGINE_CARD } from "./chat/tables.ts";
-import { settingKey } from "./setting-written.ts";
+import { isComputerName, renameUndone } from "./computer-renames.ts";
+import { SETTING_CHANGE_CHANGED_SINCE, settingKey } from "./setting-written.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
 import { subscriptionDeciders, subscriptionName } from "./subscriptions/record.ts";
 import { personBegan } from "./turns/run-limit.ts";
@@ -31,8 +32,7 @@ import { AGENT_NAMES } from "./wire/subscription-name.ts";
 
 /** Why an Undo is refused, in the words the other lines' Undo uses. */
 export const SETTING_CHANGE_NOTHING_TO_UNDO = "There is nothing to undo.";
-export const SETTING_CHANGE_CHANGED_SINCE =
-  "That was changed again since, so it was left as it is.";
+export { SETTING_CHANGE_CHANGED_SINCE };
 const NOT_THE_BOTS = { refused: "That task is not the bot's." };
 const NO_SUCH_SETTING = { refused: "That is not a setting a bot changes." };
 /** As its limits' refusal (`LIMIT_NOT_ASKED` in `bots/run-settings.ts`), but for a routine's run. */
@@ -156,8 +156,12 @@ export function settingOf(
   return entry && { entry, setting, of: key.slice(at + 1) };
 }
 
-/** The command whose right a change of the setting `key` and its Undo need; none for one unknown. */
-export const settingCommand = (key: string): string | undefined => settingOf(key)?.entry.command;
+/**
+ * The command whose right a change of the setting `key` and its Undo need; none for one unknown. A
+ * computer's name is put back by the person's app, with the right of the Undo itself.
+ */
+export const settingCommand = (key: string): string | undefined =>
+  isComputerName(key) ? "setting.undo" : settingOf(key)?.entry.command;
 
 /** An engine's own card, as its other tools', so a yes to it lets nothing into its chat (`letInByYes`). */
 const CARD = `${ENGINE_CARD}setting:`;
@@ -290,11 +294,19 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
    * Puts back what a bot's change `changeId` replaced, with the person's own command for it, and
    * marks its line undone in the same commit, with the sentence that says what is back. Refused for
    * a line that isn't there or is undone, once a newer write of the setting stands, and when the
-   * setting isn't what the change set.
+   * setting isn't what the change set. A computer's name is its app's: `putBack`, which only the
+   * server says, once that app has put the old one back.
    */
   "setting.undo"(state, command, newId) {
-    const { changeId } = command.payload;
+    const { changeId, putBack } = command.payload;
     const found = typeof changeId === "string" ? state.settingChange(changeId) : undefined;
+    if (found !== undefined && isComputerName(found.change.setting)) {
+      const { change, messageId, taskId } = found;
+      if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
+      if (change.undone || putBack !== true) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
+      const payload = { changeId, messageId, undoneText: renameUndone(change) };
+      return { events: [{ kind: "setting.undone", taskId, payload }], effects: [] };
+    }
     const kept = found && settingOf(found.change.setting);
     if (found === undefined || kept === undefined || found.change.undone) {
       return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };

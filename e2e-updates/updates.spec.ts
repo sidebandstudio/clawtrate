@@ -1003,10 +1003,38 @@ if (hostedMac)
     });
   });
 
+/**
+ * Settings › Updates, by the keyboard. When Settings doesn't open, the error says what the window
+ * shows in its place, and whether a second press opens it (#4971).
+ */
 async function openUpdates(page: Page) {
-  await page.keyboard.press("ControlOrMeta+,");
-  if (!(await page.locator(".updates-section").isVisible()))
-    await page.getByRole("button", { name: "Updates", exact: true }).click();
+  const section = page.locator(".updates-section");
+  const entry = page.getByRole("button", { name: "Updates", exact: true });
+  const opens = async () => {
+    await page.keyboard.press("ControlOrMeta+,");
+    return section
+      .or(entry)
+      .first()
+      .waitFor({ timeout: 15_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+  };
+  if (!(await opens())) {
+    const held = await page.evaluate(() => ({
+      focus: document.activeElement?.outerHTML.slice(0, 200),
+      focused: document.hasFocus(),
+      visibility: document.visibilityState,
+      sinceStart: Math.round(performance.now()),
+    }));
+    const shown = (await page.locator("body").ariaSnapshot()).slice(0, 4_000);
+    const again = await opens();
+    throw new Error(
+      `Settings didn't open. A second press ${again ? "opens" : "doesn't open"} it.\n${JSON.stringify(held)}\n${shown}`,
+    );
+  }
+  if (!(await section.isVisible())) await entry.click();
 }
 async function requestFile(page: Page) {
   await page.getByRole("button", { name: "Check for updates", exact: true }).click();

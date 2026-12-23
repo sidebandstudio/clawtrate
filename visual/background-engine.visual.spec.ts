@@ -539,9 +539,80 @@ async function notYet(page: Page, name: string, theme?: Theme, unpaired = false)
   return settings;
 }
 
+/**
+ * What `page` says of a key that is gone: the sentence, then the command that makes a new one in the
+ * box every command has, whose button copies all of it.
+ */
+async function lostKey(page: Page, card: Locator, shot: string) {
+  await expect(card.getByRole("alert")).toHaveText(
+    "This Mac lost the key your devices check. To add a device, make a new key in Terminal, then make a new code here. Phones and other computers that check the old key must then be connected again.",
+  );
+  await expect(card.locator(".command code")).toHaveText(`${PROGRAM} pair --new-key`);
+  await picture(page, shot);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await card.getByRole("button", { name: "Copy command" }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(`${PROGRAM} pair --new-key`);
+}
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`What the app can't do yet on this Mac's background bots at ${size.name}`, () => {
     test.use(contextFor(size));
+
+    for (const theme of ["dark", "light"] as const)
+      test(`#4124: after a lost key this Mac's page says to make a new one and a new code, with the command in a box that copies it, ${theme}`, async ({
+        page,
+      }) => {
+        const settings = await notYet(page, "Computers", theme, true);
+        await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: true, available: true } });
+        await page.evaluate(() => {
+          type Host = { invoke(command: { type: string }): Promise<unknown> };
+          const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          let lost = true;
+          fixture.invoke = async (command) => {
+            if (command.type !== "otherComputerPhoneCode") return invoke(command);
+            if (!lost)
+              return {
+                kind: "made",
+                link: "clawtrate://pair?host=homelab.example.com&code=PICTURESONLYABCDEFGH",
+                expiresAtMs: Date.now() + 5 * 60_000,
+              };
+            lost = false;
+            return { kind: "no-key", why: "gone" };
+          };
+        });
+        await page.evaluate(() => (window as unknown as { listed: () => void }).listed());
+        await settings.getByTestId("settings-your-phone").click();
+        const phone = settings.getByTestId("other-phone");
+        // Your iPhone asks for a code itself, which a lost key stops.
+        await lostKey(page, phone, `background-lost-key-${theme}-${size.name}.png`);
+        // The new code is made there.
+        await phone.getByRole("button", { name: "Make a code" }).click();
+        await expect(phone.getByRole("button", { name: "Copy code" })).toBeVisible();
+        await expect(phone.getByRole("alert")).toHaveCount(0);
+        await expect(phone.locator(".command")).toHaveCount(1);
+      });
+
+    for (const theme of ["dark", "light"] as const)
+      test(`#4124: after a lost key Add a computer on this Mac's bots has the command in the same box, ${theme}`, async ({
+        page,
+      }) => {
+        const settings = await notYet(page, "Computers", theme);
+        await page.evaluate(() => {
+          type Host = { invoke(command: { type: string }): Promise<unknown> };
+          const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) =>
+            command.type === "workCode" ? { kind: "no-key", why: "gone" } : invoke(command);
+        });
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
+        const card = settings.getByTestId("work-code");
+        await card.getByRole("button", { name: "Make a code" }).click();
+        await lostKey(page, card, `background-lost-key-add-${theme}-${size.name}.png`);
+        await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+      });
 
     for (const theme of ["dark", "light"] as const)
       test(`#4124: Connections says its bots can't use Google accounts yet, ${theme}`, async ({

@@ -224,7 +224,7 @@ export interface Devices {
    */
   redeem(code: Code, name: string, asker?: Asker): Redemption;
   /** Whether a device that gives `code` now would wait for a yes. */
-  waits(code: Code): boolean;
+  waits(code: Pick<Code, "door">): boolean;
   /** Whether a device ever connected with its session, and whether one runs on this computer. */
   joined(): Joined | undefined;
   /** The device waiting with `id` has gone: its request ends, and nothing is called. */
@@ -503,7 +503,7 @@ export function createDevices(options: DevicesOptions): Devices {
       ? joined !== undefined
       : waitForYes === "after-here" && joined === "here";
   };
-  const waits = (code: Code): boolean => code.door && doorWaits();
+  const waits = (code: Pick<Code, "door">): boolean => code.door && doorWaits();
   const mightLetIn = (id: string): boolean => {
     const session = sessions.get(id);
     return (

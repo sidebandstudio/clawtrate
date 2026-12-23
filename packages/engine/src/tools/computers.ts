@@ -9,7 +9,9 @@ import {
   type ComputerOutcome,
   type ListedComputer,
 } from "../computer-requests.ts";
+import { COMPUTER_NAME_WORDS } from "../computer-renames.ts";
 import { fromUnmarked } from "../turns/speaker.ts";
+import { DEVICE_NAME_MAX_CHARS, isDeviceName } from "../wire/frames.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 /** What the words call a Mac whose name the engine doesn't have. */
@@ -63,6 +65,12 @@ export const COMPUTERS_WORDS = {
   listAgain: "That computer's id is no longer known. Call list_computers for the ids.",
   /** The approval card of a bot that asks before changes: the computer as its app last called it. */
   card: (name: string) => `Connect ${name} again`,
+  renameCard: (name: string, to: string) => `Rename ${name} to ${to}`,
+  badName: `A computer's name is one line of at most ${DEVICE_NAME_MAX_CHARS} characters. Nothing was changed.`,
+  sameName: (name: string) => `It is called ${name} already. Nothing was changed.`,
+  notSaved: (name: string, mac: string | undefined) =>
+    `${on(mac)} couldn't save the new name. It is still called ${name}.`,
+  renamed: (said: string) => `${said} The task shows a line saying so, and the person can undo it.`,
 } as const;
 
 /**
@@ -234,8 +242,52 @@ export const connectComputerAgain = defineTool({
   },
 });
 
+export const renameComputer = defineTool({
+  name: "rename_computer",
+  description:
+    "Gives one of the person's computers a name in Clawtrate on their Mac, as Rename in Settings › " +
+    "Computers does; nothing on that computer changes. Name it by its id from list_computers. Call " +
+    "it only when the person asks for it. The task shows a line saying so, and the person can undo " +
+    "it. Returns what it is called now, or why nothing was changed.",
+  input: {
+    computer: z.string().describe("The computer's id, from list_computers."),
+    name: z.string().describe("Its new name, on one line."),
+  },
+  refusal: ({ computer, name }, context) => {
+    const may = computersRefusal(context);
+    if ("refused" in may) return may.refused;
+    if (!isDeviceName(name.trim())) return COMPUTERS_WORDS.badName;
+    return context.computers?.nameOf(computer) === undefined
+      ? COMPUTERS_WORDS.listAgain
+      : undefined;
+  },
+  async run({ computer, name }, context) {
+    const may = computersRefusal(context);
+    if ("refused" in may) return refuse(may.refused);
+    const to = name.trim();
+    if (!isDeviceName(to)) return refuse(COMPUTERS_WORDS.badName);
+    const { botId, taskId, computers } = context;
+    const place = computers?.placeOf(computer);
+    if (computers === undefined || place === undefined) return refuse(COMPUTERS_WORDS.listAgain);
+    // Once sent, its answer is waited for whatever becomes of the run: the app writes one name, and
+    // no rename it made goes without its line.
+    const outcome = await context.waitsFor(computers.rename(computer, to));
+    if (outcome.kind === "no-app") return refuse(COMPUTER_NAME_WORDS.olderApp(outcome.mac));
+    const { answer, mac } = answerOf(outcome, COMPUTERS_WORDS.gone);
+    if ("outcome" in answer) return refuse(COMPUTERS_WORDS.notSaved(answer.name, mac));
+    if (!("renamed" in answer)) return refuse(COMPUTERS_WORDS.gone(mac));
+    const { renamed } = answer;
+    if (renamed.from.called === renamed.to.called) return COMPUTERS_WORDS.sameName(renamed.to.name);
+    context.commit("computer.renamed.bot", { botId, taskId, ...place, ...renamed });
+    const bot = context.record.view((state) => state.bot(botId))?.name ?? "";
+    return COMPUTERS_WORDS.renamed(
+      COMPUTER_NAME_WORDS.said(bot, renamed.from.name, renamed.to.name),
+    );
+  },
+});
+
 /**
  * Offered to every session at home, with or without an app open: the call says what to open or
  * update. Never on a machine's session, where Settings tools aren't either.
  */
-export const COMPUTERS_TOOLS = [listComputers, connectComputerAgain] as const;
+export const COMPUTERS_TOOLS = [listComputers, connectComputerAgain, renameComputer] as const;

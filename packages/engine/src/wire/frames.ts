@@ -3903,13 +3903,16 @@ export interface BotPurged {
 
 /**
  * A change to the person's computers a bot asked for, sent to one app of the owner's that said it
- * carries them (#3873): an action, and for one about a computer that app's own id for it. The app
- * decides what it does, and answers with `computers.answer`.
+ * carries them (#3873): an action, and for one about a computer that app's own id for it. A rename
+ * has the name, null for the computer's own, and its Undo the name that must still stand, `was`. The
+ * app decides what it does, and answers with `computers.answer`.
  */
 export interface ComputersRequest {
   requestId: string;
   action: string;
   computer?: string;
+  name?: string | null;
+  was?: string | null;
 }
 
 /** The most characters of a device's name. */

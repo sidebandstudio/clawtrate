@@ -903,6 +903,13 @@ export function Settings({
     </div>
   );
 
+  // The entry of the page that opened shows whole, also where the list is longer than the window.
+  // Only as a page opens: a list the person scrolled stays where it is.
+  useLayoutEffect(() => {
+    const current = navRef.current?.querySelector('.b-nav-item[aria-current="page"]');
+    current?.scrollIntoView?.({ block: "nearest" });
+  }, [section]);
+
   // A one-pane window shows the list or the section: the shell is told which.
   const onPane = slots?.onPane;
   useLayoutEffect(() => onPane?.(pane), [onPane, pane]);

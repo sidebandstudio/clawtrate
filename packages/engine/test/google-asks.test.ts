@@ -760,7 +760,7 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["list_subscriptions", "set_bot_model"],
     ...["add_subscription", "refresh_models", "sign_in_agent"],
     ...["set_new_bots_start", "rename_subscription", "set_run_time_limit"],
-    ...["list_computers", "connect_computer_again"],
+    ...["list_computers", "connect_computer_again", "rename_computer"],
     // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
     ...["list_bot_teams", "propose_bot_team"],
   ];

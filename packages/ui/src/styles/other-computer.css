@@ -62,6 +62,11 @@
   border-top: 0;
 }
 
+/* Under a red sentence, the command it speaks of is part of it: no hairline between them. */
+.b-settings .facts > .form-error + div.other-code {
+  border-top: 0;
+}
+
 .other-code .command {
   margin: 0;
 }
