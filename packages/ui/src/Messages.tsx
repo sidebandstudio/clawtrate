@@ -34,6 +34,7 @@ import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
+import { wordsShown } from "./cards/question-draft.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
@@ -1134,7 +1135,7 @@ export function ReplyQuote({ item }: { item: TranscriptItem }) {
 export function QuestionQuote({ item }: { item: TranscriptItem }) {
   const [open, setOpen] = useState(false);
   if (!item.answers) return null;
-  const { question } = item.answers;
+  const question = wordsShown(item.answers.question);
   return (
     <button
       type="button"

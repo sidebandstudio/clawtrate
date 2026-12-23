@@ -37,6 +37,25 @@ describe("#3783: a row of what needs you", () => {
     });
   });
 
+  it("#4731: a question's link is its words, also cut by an older engine; an approval stays as written", () => {
+    const decision = (kind: TaskAsking["kind"], prompt: string) =>
+      needsYouWords(row(asking("q", kind, prompt))).decision;
+    const link = "[the guide](https://plants.example.com/beds)";
+    expect(decision("question", `Read ${link}. Move the **pots**?`)).toBe(
+      "Read the guide. Move the pots?",
+    );
+    expect(decision("question", "Read [the guide](https://plants.example.com/be…")).toBe(
+      "Read the guide…",
+    );
+    expect(decision("approval", `Open ${link}?`)).toBe(`Open ${link}?`);
+  });
+
+  it("#4731: a question the engine sent as its words isn't read as Markdown again", () => {
+    const prompt = "Rename __init__.py and *.log?";
+    const words = needsYouWords(row(asking("q", "question", prompt, { inWords: true })));
+    expect(words.decision).toBe(prompt);
+  });
+
   it("#4144: a bot asking to turn its Ask before changes off leads with that, and says it gives more access", () => {
     const prompt = "Let Fern work without asking you first? From its next run, Fern changes…";
     const words = needsYouWords(row(asking("a", "approval", prompt, { stopAsking: true })));

@@ -40,7 +40,7 @@ import {
   useMinuteClock,
   type CardEnv,
 } from "../cards/context.tsx";
-import { readsOnly, QUESTION_WORDS } from "../cards/question-draft.ts";
+import { readsOnly, QUESTION_WORDS, titleWords } from "../cards/question-draft.ts";
 import { QuestionCardView } from "../cards/QuestionCard.tsx";
 import { clockTime, computerLabel, longDay, rowTime, shortDay } from "../format.ts";
 import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, LinkIcon, ReplyIcon } from "../icons.tsx";
@@ -229,7 +229,8 @@ function quoteOf(
     const card: QuestionCard | undefined = transcript.questions.find(
       (each) => each.id === `${source.turnId}:${source.requestId}`,
     );
-    const prompt = card?.questions[0]?.question ?? null;
+    const asked = card?.questions[0];
+    const prompt = card && asked ? titleWords(card, asked) : null;
     return {
       head: `${bot} asked`,
       when: card?.createdAt ? rowTime(card.createdAt) : "",
