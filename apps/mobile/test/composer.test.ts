@@ -24,8 +24,14 @@ import { connected, peer } from "../../../packages/engine-client/test/engine.ts"
 import { REDACTED } from "../src/host/secrets.ts";
 import { Avatar } from "../src/components/Avatar.tsx";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
+import {
+  VerticalBarHost,
+  VerticalBarScope,
+  type BarProps,
+} from "../src/components/VerticalBar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
 import { fieldMaxHeight } from "../src/presentation/composer.ts";
+import type { WindowShape } from "../src/presentation/panes.ts";
 import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -131,6 +137,17 @@ const TASK: Task = {
   unread: false,
 };
 
+const OPEN_DUO: WindowShape = {
+  width: 951,
+  height: 669,
+  hasHinge: true,
+  sizeClass: "regular",
+  verticalBarEdge: "right",
+  nativeBar: true,
+  safeArea: { top: 0, bottom: 0, left: 0, right: 84 },
+  regions: [],
+};
+
 beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
@@ -166,6 +183,8 @@ type Screen = {
   onTasks?: () => void;
   /** Another page is over the chat. */
   covered?: boolean;
+  /** The open iPhone Duo: the chat beside the list, its controls in the vertical bar. */
+  openDuo?: boolean;
   dark?: boolean;
   bubbles?: BubbleChoice;
   state?: (state: ClawtrateState) => ClawtrateState;
@@ -195,6 +214,7 @@ async function draw(
     onProfile,
     onTasks,
     covered,
+    openDuo,
   }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
@@ -224,6 +244,7 @@ async function draw(
           onProfile,
           onTasks,
           covered: covered ?? false,
+          ...(openDuo && { duo: true, sidebar: { hidden: false, toggle: () => {} } }),
         });
   }
   const tree = (each: Screen) =>
@@ -236,7 +257,23 @@ async function draw(
         createElement(
           NavBarScreen.Provider,
           { value: each.bar ?? null },
-          createElement(Live, each),
+          each.openDuo
+            ? createElement(
+                VerticalBarHost.Provider,
+                {
+                  value: {
+                    shape: OPEN_DUO,
+                    BarView: (props: BarProps) => createElement("Bar", props),
+                  },
+                },
+                // As the app's stack does: the page in front holds the bar.
+                createElement(VerticalBarScope, {
+                  active: true,
+                  owns: !each.covered,
+                  children: createElement(Live, each),
+                }),
+              )
+            : createElement(Live, each),
         ),
       ),
     );
@@ -483,6 +520,25 @@ it("#3220: a chat under another page keeps More in the system bar, so it never e
   expect(more()).toEqual(open);
   await drawn.update(screen);
   expect(more()).toEqual(open);
+});
+
+it("#3220: on the open iPhone Duo a chat under another page draws no controls of its own as it slides", async () => {
+  const chat = await engineChat([]);
+  const screen = { live: chat.key, openDuo: true, onTasks: () => {} };
+  const drawn = await drawOn(chat, screen);
+  const controls = () => ({
+    page: ["conversation-list-toggle", "chat-more"].filter((id) => all(drawn, id).length > 0),
+    bar: drawn.renderer.root
+      .findAll((node) => (node.type as unknown) === "Bar")
+      .flatMap((bar) => (bar.props as BarProps).items.map((item) => item.id)),
+  });
+  const front = { page: [], bar: ["conversation-list-toggle", "chat-more"] };
+  expect(controls()).toEqual(front);
+  // The page pushed over it holds the bar; the chat, still drawn as it slides, keeps its page clear.
+  await drawn.update({ ...screen, covered: true });
+  expect(controls()).toEqual({ page: [], bar: [] });
+  await drawn.update(screen);
+  expect(controls()).toEqual(front);
 });
 
 describe("sending on the engine (F-106)", () => {
