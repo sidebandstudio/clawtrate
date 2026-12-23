@@ -8164,17 +8164,24 @@ describe("the iOS app", () => {
       // Maestro counts a control under the keyboard as visible, so the field and its Save are
       // measured against the keyboard's top: its suggestions, or its keys without them.
       const keyboardParts = ["SystemInputAssistantView", "inputView"];
-      const aboveKeyboard = (when: string) =>
-        waitForLayout(
+      const aboveKeyboard = (when: string) => {
+        // A read while the keyboard still rises can find the field above it: measure only once
+        // the keyboard's top is where the last read left it.
+        let lastTop: number | undefined;
+        return waitForLayout(
           `${when}: the job field and Save above the keyboard`,
           (at) => {
             const keyboard = keyboardParts.flatMap((id) => at.get(id) ?? []);
             const field = at.get("bot-job-field")?.[0];
             const save = at.get("bot-job-save")?.[0];
+            const top = Math.min(...keyboard.map((part) => part.y1));
+            const settled = top === lastTop;
+            lastTop = top;
             return field &&
               save &&
               keyboard.length > 0 &&
-              Math.max(field.y2, save.y2) <= Math.min(...keyboard.map((part) => part.y1))
+              settled &&
+              Math.max(field.y2, save.y2) <= top
               ? true
               : null;
           },
@@ -8185,6 +8192,7 @@ describe("the iOS app", () => {
                 .join("; "),
           },
         );
+      };
       const changed = "Keeps my reading list and notes.";
       const draft = "Keeps my reading list";
       await steps("engine-new-bot-job-settings", [
