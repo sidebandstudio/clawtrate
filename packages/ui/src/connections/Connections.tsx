@@ -322,7 +322,7 @@ export function useConnectionsSection({
             send={
               sendOffered
                 ? {
-                    canAsk: state.connection.googleMail === true,
+                    canAsk: state.connection.google?.groups.includes("mail") === true,
                     reviewed,
                     onChoose: chooseSend,
                   }
