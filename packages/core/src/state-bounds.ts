@@ -270,11 +270,13 @@ import type {
   WorkMachine,
   ConnectionsState,
   GoogleAccount,
+  GoogleOffer,
   EngineUpdateState,
   EngineLine,
   ProposalReceipt,
   RunsOnSide,
   LimitLowered,
+  HandedTo,
   MissedRun,
   MessageReaction,
   PairingRequest,
@@ -815,6 +817,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   idempotencyKey: ID,
   quotes: list(MAX_QUOTES, replyQuote),
   callId: ID,
+  handTo: id(MAX_BRIEF_ID_CHARS),
   waitsFor: ID,
   sessionId: ID,
   steer: ENUM,
@@ -1310,6 +1313,17 @@ const item = flagged<TranscriptItem>()({
   heardUpTo: NUMBER,
   progress: FLAG,
   routineBrief,
+  // Its ids are the engine's own, as a proposed brief's are.
+  handedTo: object<HandedTo>()({
+    botId: BRIEF_ID,
+    taskKey: BRIEF_ID,
+    state: ENUM,
+    end: ENUM,
+    answer: object<NonNullable<HandedTo["answer"]>>()({
+      messageId: BRIEF_ID,
+      at: NUMBER,
+    }),
+  }),
 });
 const call = object<TaskCall>()({
   id: ID,
@@ -1455,10 +1469,11 @@ const connection = object<ConnectionState>()({
   briefs: FLAG,
   briefRoutines: FLAG,
   proposalReceipts: FLAG,
-  googleMail: FLAG,
+  google: object<GoogleOffer>()({ groups: list(2, ENUM), disconnect: FLAG }),
   pageRevisions: FLAG,
   botEdits: FLAG,
   queueSends: FLAG,
+  handTo: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,
@@ -1813,6 +1828,8 @@ const providerLimit = object<ProviderLimit>()({
   windows: list(MAX_LIMIT_WINDOWS, limitWindow),
   error: limitText,
   account: ID,
+  none: FLAG,
+  endedAt: NUMBER,
 });
 /** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
 const settingText = text(MAX_SETTING_PATH_CHARS + 2);
@@ -2518,6 +2535,14 @@ export const STATE: Bound = flagged<ClawtrateState>()({
             renew: list(3, ENUM),
             send: ENUM,
             stored: FLAG,
+          }),
+        ),
+        revokePending: FLAG,
+        scopeLoss: list(
+          3,
+          object<NonNullable<GoogleAccount["scopeLoss"]>[number]>()({
+            ability: ENUM,
+            reason: ENUM,
           }),
         ),
       }),

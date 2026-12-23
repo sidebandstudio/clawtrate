@@ -2082,9 +2082,12 @@ const RUNNER: Record<string, Decider> = {
         return isModelId(value) ? [[key, value]] : [];
       }),
     );
+    const given = text(command, "given");
     const payload = {
       agentSessionId,
       ...(subscription === undefined ? {} : { subscription }),
+      // The hash of the instructions the conversation has, where the engine gives them.
+      ...(given === undefined ? {} : { givenHash: given }),
       // Only whether its folder was checked: the folder itself never leaves the engine.
       ...(opened === undefined ? {} : { inFolder: true }),
       // The program began it just now: what it has used counts from nothing.

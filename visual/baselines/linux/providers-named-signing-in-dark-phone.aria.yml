@@ -1,6 +1,6 @@
 - status
 - region "Your ChatGPT plan · Side project":
-  - button "Back to Subscriptions"
+  - button "Back to Providers"
   - heading "Your ChatGPT plan · Side project" [level=3]
   - paragraph: Sign in with the account for Side project.
   - list:

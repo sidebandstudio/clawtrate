@@ -1,8 +1,10 @@
-// The composer's menus. "@": the bots the list shows, each inserted as text ("@Ada"), as a gateway's
-// "@" lists its bots. Nothing on the engine acts on a check-in's name, so none is listed as a
-// routine. In a task, then the files of its bot's folder (`fileMentionRows`), to a caller who may
-// open that folder. "/": the task's bot's own skills, then its agent's skills, then its commands,
-// as its agent reported them (`bot.commands`); each runs as `/name` at the start of the message.
+// The composer's menus. "@": the bots the list shows, each inserted as text ("@Ada"), as a
+// gateway's "@" lists its bots; in a task, all but its own bot, and of one that works on another
+// computer only those there (`reachesComputer`). Nothing on the engine acts on a check-in's name,
+// so none is listed as a routine. In a task, then the files of its bot's folder
+// (`fileMentionRows`), to a caller who may open that folder. "/": the task's bot's own skills, then
+// its agent's skills, then its commands, as its agent reported them (`bot.commands`); each runs as
+// `/name` at the start of the message.
 import {
   gatewayStamp,
   listedBots,
@@ -13,7 +15,7 @@ import {
   type GatewayStamp,
   type MenuRow,
 } from "@clawtrate/core";
-import type { BotCommands } from "@clawtrate/engine/wire";
+import { reachesComputer, type BotCommands } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
@@ -77,7 +79,11 @@ export const MENU_COMMANDS = {
             tasks.some((task) => task.key === key),
           )?.[0];
     if (command.trigger === "@") {
-      const bots = mentionRows(listedBots(client.state), null, undefined, command.query);
+      const own = client.state.bots.find((bot) => bot.id === botId);
+      const others = listedBots(client.state).filter(
+        (bot) => bot.id !== botId && reachesComputer(own?.worksOn, bot.worksOn),
+      );
+      const bots = mentionRows(others, null, undefined, command.query);
       if (key === null || botId === undefined) return bots;
       if (!client.state.connection.scopes?.includes("operate")) return bots;
       const room = MAX_MENU_ROWS - bots.length;

@@ -257,6 +257,8 @@ export function serveEngine(
   machine: (
     reachesHome: boolean,
     env: Readonly<Record<string, string>>,
+    /** The engine's own home. */
+    home: string,
   ) => FromThisComputer = () => ({}),
 ): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -275,7 +277,7 @@ export function serveEngine(
         agents(start.agents),
         programs,
         {
-          ...machine(start.reachesHome, programs),
+          ...machine(start.reachesHome, programs, start.home),
           ...(start.useComputer && { computerHost: computerOnPort(main, start.computerActivity) }),
         },
         fileNotRemovedTo(main),
@@ -325,10 +327,10 @@ if (parentPort !== undefined) {
     parentPort,
     (choice) => agentsFor(choice, realAgents, scriptedAgents),
     () => ownEnvironment(withLoginPath(process.env, process.platform)),
-    (reachesHome, programs) => ({
+    (reachesHome, programs, home) => ({
       ...fromThisComputer(reachesHome, process.env, programs),
       ...(reachesHome &&
-        macGoogle(join(process.resourcesPath, "..", "Helpers", "connections.node"))),
+        macGoogle(join(process.resourcesPath, "..", "Helpers", "connections.node"), home)),
     }),
   ).then(
     () => process.exit(0),

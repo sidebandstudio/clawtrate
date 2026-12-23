@@ -1,0 +1,30 @@
+# The channel service
+
+The channel service stands between Slack or Discord and a person's engine. It lives in [`packages/chat-service`](../../packages/chat-service). It isn't deployed, and nothing connects to it yet. What the two say to each other is in [`chat-service.ts`](../../packages/core/src/chat-service.ts). What may be kept and sent is in [the engine guide](../engine-v2.md#slack-and-discord).
+
+It has two kinds of rooms. An engine's room holds its socket, its links, the requests it began and the ids of its sends. An installation's room is one Slack workspace or one person on Discord. It holds which place belongs to which link, and Slack's sign-in, encrypted. On Cloudflare each room is a Durable Object ([`worker.ts`](../../packages/chat-service/src/worker.ts)). In the tests each is an object over one SQLite file ([`node-host.ts`](../../packages/chat-service/test/node-host.ts)).
+
+## Settings
+
+The host holds these by name. No value is in the repository. A service missing one of its own settings isn't offered.
+
+| Setting                  | What it is                                                               |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `CHAT_ORIGIN`            | The service's own `https` address. An engine's signature is bound to it. |
+| `CHAT_SEAL_KEY`          | 32 random bytes in base64url. They encrypt Slack's sign-ins.             |
+| `SLACK_CLIENT_ID`        | The Slack app's client id.                                               |
+| `SLACK_CLIENT_SECRET`    | The Slack app's client secret.                                           |
+| `SLACK_SIGNING_SECRET`   | What Slack signs each event with.                                        |
+| `DISCORD_APPLICATION_ID` | The Discord app's id.                                                    |
+| `DISCORD_PUBLIC_KEY`     | The key Discord signs each command with, in hex.                         |
+| `DISCORD_CLIENT_SECRET`  | The Discord app's client secret.                                         |
+
+Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`.
+
+## Tests
+
+```bash
+pnpm exec vitest run packages/chat-service
+```
+
+They use stand-ins alone. The Slack and Discord ones refuse any call the service isn't meant to make.

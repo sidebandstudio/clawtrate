@@ -1,0 +1,583 @@
+// Settings › Connections, the engine's owner alone: the list of Google accounts, or of bots, each
+// opening a page with what each bot may do there (read Gmail, save drafts and read the calendar,
+// each Off or Allow and all off at first), and Activity, today's attempts across the accounts. An
+// account whose identity isn't confirmed offers nothing. A switch acts as it is pressed.
+
+import type { Bot, GoogleAbility, GoogleAccount, HelloStamp } from "@clawtrate/core";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { Avatar } from "../Avatar.tsx";
+import { BackIcon, HistoryIcon } from "../icons.tsx";
+import type { SectionView } from "../bots/AccountsSection.tsx";
+import {
+  AccountPage,
+  AccountsDialog,
+  DraftsOffConfirm,
+  landOnTab,
+  MoreButton,
+  MoreDialog,
+  RemoveConfirm,
+  type SendChoice,
+} from "./AccountPage.tsx";
+import { ActivityPage, ActivityFilter } from "./ActivityPage.tsx";
+import { BY_WORDS, heldAccounts } from "./bot-words.ts";
+import { BotPage, RemoveAllConfirm } from "./BotPage.tsx";
+import { botPage, ByBot, ByChoice, type By } from "./ByBot.tsx";
+import { connectionPage, ConnectionsList } from "./ConnectionsList.tsx";
+import { GoogleMark } from "./parts.tsx";
+import { SendAskOffered } from "./SendRow.tsx";
+import { ABILITY_WORDS, ACCESS_WORDS, allowedFor, changeFailed, holds, sendOf } from "./words.ts";
+import "./connections.css";
+
+/** The section's page: the list, one connection's (by its provider), a bot's, or Activity. */
+type Page =
+  | { page: "list" }
+  | { page: "account"; provider: "google"; id: string }
+  | { page: "bot"; id: string }
+  | { page: "activity" };
+/** What is open over an account's page or a bot's. */
+type Over =
+  | "accounts"
+  | "more"
+  | { remove: { accountId: string; botId: string } }
+  | { draftsOff: { accountId: string; botId: string; reviewed: number } }
+  | { removeAll: { accountIds: readonly string[]; botId: string; reviewed: number } }
+  | null;
+/** An account Remove all didn't take from a bot, or got no answer about, and what is said of it. */
+type NotRemoved = { botId: string; accountId: string; text: string };
+/** Where an action was asked, and so where what it answered shows: an account, or a bot there. */
+type Scope = { accountId: string; botId?: string };
+
+/** No accounts: one list, the same every time, so nothing that reads it starts again. */
+const NO_ACCOUNTS: readonly GoogleAccount[] = [];
+
+/** The accounts Settings shows: only to the owner, and only once there is one. */
+export const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
+  accounts && accounts.length > 0 ? accounts : null;
+
+/** The bot an account's page opens on: the first that holds access there, else the first. */
+const firstBot = (account: GoogleAccount | undefined, bots: readonly Bot[]) =>
+  (account && bots.find((bot) => holds(account, bot.id))) ?? bots[0];
+
+export function useConnectionsSection({
+  bots,
+  back,
+  announce,
+  shown,
+}: {
+  bots: readonly Bot[];
+  back: ReactNode;
+  announce: (text: string) => void;
+  shown: boolean;
+}): SectionView {
+  const bridge = useBridge();
+  const state = useClawtrateState();
+  const accounts = state.connections?.accounts ?? NO_ACCOUNTS;
+  const reviewed = state.connections?.reviewed ?? 0;
+  const { gatewayId, target, hello } = state.connection;
+  const stamp: HelloStamp = { gatewayId, target, hello };
+  const sendOffered = useContext(SendAskOffered);
+
+  const [page, setPage] = useState<Page>({ page: "list" });
+  // The account a page was opened on stays its account while it is listed; while it isn't, the
+  // page shows another, and comes back to it when it is listed again.
+  const account =
+    page.page === "account"
+      ? (accounts.find((each) => each.id === page.id) ??
+        accounts.find((each) => each.state === "connected" && each.confirmed) ??
+        accounts[0])
+      : undefined;
+  // The bot chosen stays while the page is open, whatever changes.
+  const [botId, setBotId] = useState<string | null>(null);
+  const bot = bots.find((each) => each.id === botId) ?? bots[0];
+  // The list by app or by bot, kept while Settings is open.
+  const [by, setBy] = useState<By>("app");
+  const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
+  const [over, setOver] = useState<Over>(null);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // A refusal, the answer of an account's last write when it went wrong (a write that worked is
+  // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
+  // on that account's page, while that bot is shown. It goes only when a new write for that
+  // account is sent, or the account leaves the list; moving between pages never clears it.
+  const [answers, setAnswers] = useState<
+    Readonly<Record<string, { botId?: string | undefined; text: string }>>
+  >({});
+  // What Remove all left, for the bot's page. A dropped connection takes the accounts off the list
+  // and leaves this, so it is said once they are back. It goes once the bot holds nothing on that
+  // account, or with a new write for the two.
+  const [notRemoved, setNotRemoved] = useState<readonly NotRemoved[]>([]);
+  const moreButton = useRef<HTMLButtonElement>(null);
+
+  // Each account's times leaving the list: a write whose account left while it was under way
+  // drops its answer, even once the account is back.
+  const leaves = useRef(new Map<string, number>());
+  const listed = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const now = new Set(accounts.map((each) => each.id));
+    for (const was of listed.current)
+      if (!now.has(was)) leaves.current.set(was, (leaves.current.get(was) ?? 0) + 1);
+    listed.current = now;
+    setAnswers((held) => {
+      const kept = Object.entries(held).filter(([of]) => now.has(of));
+      return kept.length === Object.keys(held).length ? held : Object.fromEntries(kept);
+    });
+  }, [accounts]);
+  useEffect(() => {
+    if (accounts.length === 0) return;
+    const kept = notRemoved.filter((each) =>
+      heldAccounts(accounts, each.botId).some((of) => of.id === each.accountId),
+    );
+    if (kept.length < notRemoved.length) setNotRemoved(kept);
+  }, [accounts, notRemoved]);
+
+  // A question that goes by itself takes with it what opened it, at times: once it has tried to
+  // give the keyboard back, on the next frame, a keyboard left nowhere goes where Remove's does.
+  const closeGone = (accountId: string | null) => {
+    setOver(null);
+    requestAnimationFrame(() => landOnTab(accountId));
+  };
+  // A dialog stays only while what it acts on is there: a Remove whose bot no longer holds
+  // anything on its account goes, sending nothing.
+  const removeAsked =
+    over !== null && typeof over === "object" && "remove" in over ? over.remove : null;
+  const removeHeld =
+    removeAsked !== null &&
+    accounts.some((each) => each.id === removeAsked.accountId && holds(each, removeAsked.botId));
+  useEffect(() => {
+    if (removeAsked && !removeHeld) closeGone(removeAsked.accountId);
+  }, [removeAsked, removeHeld]);
+
+  // The same for drafts and sending: only while both are still on there.
+  const draftsAsked =
+    over !== null && typeof over === "object" && "draftsOff" in over ? over.draftsOff : null;
+  const draftsAccount = accounts.find((each) => each.id === draftsAsked?.accountId);
+  const draftsHeld =
+    draftsAsked !== null &&
+    draftsAccount !== undefined &&
+    allowedFor(draftsAccount, draftsAsked.botId).includes("draft") &&
+    sendOf(draftsAccount, draftsAsked.botId) === "ask";
+  useEffect(() => {
+    if (draftsAsked && !draftsHeld) closeGone(draftsAsked.accountId);
+  }, [draftsAsked, draftsHeld]);
+
+  // The same for all of a bot's access: only the accounts the question names, and only while the
+  // bot holds something on one of them.
+  const allAsked =
+    over !== null && typeof over === "object" && "removeAll" in over ? over.removeAll : null;
+  const allHeld = allAsked
+    ? heldAccounts(accounts, allAsked.botId).filter((each) => allAsked.accountIds.includes(each.id))
+    : [];
+  const allGone = allAsked !== null && allHeld.length === 0;
+  useEffect(() => {
+    if (allGone) closeGone(null);
+  }, [allGone]);
+
+  // A bot that's gone takes its page with it: the list, with the keyboard on its title if the page
+  // held it.
+  const botGone = page.page === "bot" && !pageBot;
+  useEffect(() => {
+    if (!botGone) return;
+    setPage({ page: "list" });
+    setOver(null);
+    const now = document.activeElement;
+    if (shown && (now === null || now === document.body))
+      document.querySelector<HTMLElement>("#b-section-title")?.focus();
+  }, [botGone, shown]);
+
+  // With no account listed, as on a reconnect, what was open over its page goes and stays gone.
+  useEffect(() => {
+    if (accounts.length === 0) setOver(null);
+  }, [accounts]);
+
+  /**
+   * Another page, with the keyboard on its title; back to the list, on the row or button that
+   * opened the page, as Settings' other pages do.
+   */
+  const go = (next: Page) => {
+    const from =
+      next.page !== "list"
+        ? null
+        : page.page === "account"
+          ? `[data-page="${CSS.escape(connectionPage(page.id))}"]`
+          : page.page === "bot"
+            ? `[data-page="${CSS.escape(botPage(page.id))}"]`
+            : page.page === "activity"
+              ? '[data-page="activity"]'
+              : null;
+    flushSync(() => {
+      setPage(next);
+      setOver(null);
+      if (next.page === "account")
+        setBotId(
+          firstBot(
+            accounts.find((each) => each.id === next.id),
+            bots,
+          )?.id ?? null,
+        );
+      if (next.page === "activity") setFilter(null);
+    });
+    (
+      (from ? document.querySelector<HTMLElement>(from) : null) ??
+      document.querySelector<HTMLElement>("#b-section-title")
+    )?.focus();
+  };
+
+  // One action at a time: while one is under way the section's others wait, holding the keyboard
+  // but ignoring presses. What it answers goes on its own account's page.
+  const run = async (work: () => Promise<unknown>, said: string, of: Scope) => {
+    setBusy(true);
+    // A new write for the account is sent: what it answered before goes.
+    setAnswers(({ [of.accountId]: _sent, ...rest }) => rest);
+    setNotRemoved((held) =>
+      held.filter((each) => each.accountId !== of.accountId || each.botId !== of.botId),
+    );
+    const left = leaves.current.get(of.accountId) ?? 0;
+    try {
+      await work();
+      announce(said);
+    } catch (failure) {
+      const text = changeFailed(failure);
+      if ((leaves.current.get(of.accountId) ?? 0) === left)
+        setAnswers((held) => ({ ...held, [of.accountId]: { botId: of.botId, text } }));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const answerOn = (of: GoogleAccount | undefined, on: Bot | undefined) => {
+    const held = of ? answers[of.id] : undefined;
+    return held && (held.botId === undefined || held.botId === on?.id) ? held.text : null;
+  };
+
+  const toggle = (of: GoogleAccount, who: Bot, ability: GoogleAbility, on: boolean) => {
+    if (busy) return;
+    const { id: connectionId } = of;
+    const { id: to, name } = who;
+    // Off for drafts takes sending with it: ask first, on what the owner sees now.
+    if (ability === "draft" && on && sendOf(of, to) === "ask") {
+      setOver({ draftsOff: { accountId: connectionId, botId: to, reviewed } });
+      return;
+    }
+    void run(
+      () =>
+        bridge.invoke({
+          type: "setGoogleAccess",
+          connectionId,
+          botId: to,
+          abilities: [ability],
+          mode: on ? "off" : "allow",
+          reviewed,
+          stamp,
+        }),
+      `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name}`,
+      { accountId: connectionId, botId: to },
+    );
+  };
+  const draftsOff = () => {
+    if (busy || !draftsAsked) return;
+    const { accountId, botId: to, reviewed: seen } = draftsAsked;
+    const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
+    setOver(null);
+    void run(
+      () =>
+        bridge.invoke({
+          type: "setGoogleAccess",
+          connectionId: accountId,
+          botId: to,
+          abilities: ["draft"],
+          mode: "off",
+          reviewed: seen,
+          stamp,
+        }),
+      `${ABILITY_WORDS.draft.name} and ${ACCESS_WORDS.send} off for ${name}`,
+      { accountId, botId: to },
+    );
+  };
+  const chooseSend = (of: GoogleAccount, who: Bot, mode: "off" | "ask", seen: number) => {
+    if (busy) return;
+    const { id: connectionId } = of;
+    const { id: to, name } = who;
+    void run(
+      () =>
+        bridge.invoke({
+          type: "setGoogleSend",
+          connectionId,
+          botId: to,
+          mode,
+          reviewed: seen,
+          stamp,
+        }),
+      `${ACCESS_WORDS.send} ${mode === "ask" ? "set to Ask" : "off"} for ${name}`,
+      { accountId: connectionId, botId: to },
+    );
+  };
+  const remove = () => {
+    if (busy || !removeAsked) return;
+    const { accountId, botId: to } = removeAsked;
+    const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
+    setOver(null);
+    // The question gives the keyboard back to what opened it on the next frame; once that and the
+    // button that opened it have gone with the access, the keyboard goes to the bot's tab.
+    requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(accountId)));
+    void run(
+      () =>
+        bridge.invoke({
+          type: "removeGoogleAccess",
+          connectionId: accountId,
+          botId: to,
+          reviewed,
+          stamp,
+        }),
+      ACCESS_WORDS.removed(name),
+      { accountId, botId: to },
+    );
+  };
+
+  // One account after the other, each held to what the owner saw as the question opened. A refusal
+  // leaves the others to go; with no answer the rest aren't tried. What wasn't removed is said for
+  // each account.
+  const removeAll = async () => {
+    if (busy || !allAsked) return;
+    const { botId: to, reviewed: seen } = allAsked;
+    const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
+    const asked = allHeld.map(({ id, address }) => ({ id, address }));
+    setOver(null);
+    requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(null)));
+    setBusy(true);
+    setAnswers((held) =>
+      Object.fromEntries(Object.entries(held).filter(([id]) => !asked.some((of) => of.id === id))),
+    );
+    setNotRemoved((held) => held.filter((each) => each.botId !== to));
+    let failed = false;
+    let lost = false;
+    for (const { id, address } of asked) {
+      let text: string = BY_WORDS.notRemoved(name, address);
+      if (!lost)
+        try {
+          await bridge.invoke({
+            type: "removeGoogleAccess",
+            connectionId: id,
+            botId: to,
+            reviewed: seen,
+            stamp,
+          });
+          continue;
+        } catch (failure) {
+          const said = changeFailed(failure);
+          lost = said === ACCESS_WORDS.unknown;
+          text = lost ? BY_WORDS.removeLost(address) : `${text} ${said}`;
+        }
+      failed = true;
+      setNotRemoved((held) => [...held, { botId: to, accountId: id, text }]);
+    }
+    if (!failed) {
+      // "All" only when the record now says so: another window can have given the bot something
+      // meanwhile. Otherwise, and while no record is here, what was removed is named.
+      const now = bridge.getState().connections;
+      announce(
+        now && heldAccounts(now.accounts, to).length === 0
+          ? BY_WORDS.removedAll(name)
+          : BY_WORDS.removedFrom(
+              name,
+              asked.map((each) => each.address),
+            ),
+      );
+    }
+    setBusy(false);
+  };
+  /** The choice of Off or Ask for the bot on the account, while this app offers it. */
+  const sendFor = (of: GoogleAccount, who: Bot): SendChoice | null =>
+    sendOffered
+      ? {
+          canAsk: state.connection.google?.groups.includes("mail") === true,
+          reviewed,
+          onChoose: (mode, seen) => chooseSend(of, who, mode, seen),
+        }
+      : null;
+
+  const crumb = (
+    <button
+      type="button"
+      className="icon-button b-back"
+      data-variant="quiet"
+      aria-label={`Back to ${ACCESS_WORDS.section}`}
+      onClick={() => go({ page: "list" })}
+    >
+      <BackIcon />
+      {ACCESS_WORDS.section}
+    </button>
+  );
+
+  const removeConfirm = removeAsked && removeHeld && (
+    <RemoveConfirm
+      bot={bots.find((each) => each.id === removeAsked.botId)?.name ?? ACCESS_WORDS.removedBot}
+      address={accounts.find((each) => each.id === removeAsked.accountId)?.address ?? ""}
+      busy={busy}
+      fallbackFocus={moreButton}
+      onRemove={remove}
+      onCancel={() => setOver(null)}
+    />
+  );
+
+  const draftsConfirm = draftsAsked && draftsHeld && (
+    <DraftsOffConfirm
+      bot={bots.find((each) => each.id === draftsAsked.botId)?.name ?? ACCESS_WORDS.removedBot}
+      address={draftsAccount.address}
+      busy={busy}
+      fallbackFocus={moreButton}
+      onTurnOff={draftsOff}
+      onCancel={() => setOver(null)}
+    />
+  );
+
+  if (page.page === "activity") {
+    // A bot removed since it was chosen is no choice any more: every bot's attempts show.
+    const of = bots.some((each) => each.id === filter) ? filter : null;
+    return {
+      title: ACCESS_WORDS.activity,
+      back: crumb,
+      backTo: ACCESS_WORDS.section,
+      actions: <ActivityFilter bots={bots} value={of} onChange={setFilter} />,
+      body: <ActivityPage bots={bots} accounts={accounts} filter={of} shown={shown} />,
+      foot: null,
+    };
+  }
+
+  if (page.page === "account") {
+    const canRemove = !!account && !!bot && account.grantsKnown && holds(account, bot.id);
+    // "…" only when it holds something: another account to choose, or access to remove.
+    const more = accounts.length > 1 || canRemove;
+    return {
+      title: ACCESS_WORDS.google,
+      mark: <GoogleMark size={26} tile />,
+      back: crumb,
+      backTo: ACCESS_WORDS.section,
+      actions: more && (
+        <MoreButton
+          buttonRef={moreButton}
+          accountId={account?.id ?? null}
+          onPress={() => setOver("more")}
+        />
+      ),
+      body: (
+        <>
+          <AccountPage
+            account={account}
+            accounts={accounts}
+            bots={bots}
+            bot={bot}
+            busy={busy}
+            answer={answerOn(account, bot)}
+            send={account && bot ? sendFor(account, bot) : null}
+            onBot={setBotId}
+            onToggle={(ability, on) => account && bot && toggle(account, bot, ability, on)}
+            onSwitch={() => setOver("accounts")}
+            onRemove={() =>
+              account && bot && setOver({ remove: { accountId: account.id, botId: bot.id } })
+            }
+          />
+          {over === "accounts" && account && (
+            <AccountsDialog
+              accounts={accounts}
+              shown={account.id}
+              onChoose={(id) => go({ page: "account", provider: "google", id })}
+              onClose={() => setOver(null)}
+            />
+          )}
+          {over === "more" && account && (
+            <MoreDialog
+              account={account}
+              accounts={accounts}
+              bot={canRemove ? bot : undefined}
+              onChoose={(id) => go({ page: "account", provider: "google", id })}
+              onRemove={() => bot && setOver({ remove: { accountId: account.id, botId: bot.id } })}
+              onClose={() => setOver(null)}
+            />
+          )}
+          {draftsConfirm}
+          {removeConfirm}
+        </>
+      ),
+      foot: null,
+    };
+  }
+
+  if (pageBot)
+    return {
+      title: pageBot.name,
+      mark: <Avatar bot={pageBot} className="cx-bot-face" />,
+      back: crumb,
+      backTo: ACCESS_WORDS.section,
+      body: (
+        <>
+          <BotPage
+            bot={pageBot}
+            accounts={state.connections?.accounts}
+            busy={busy}
+            answerOn={(of) => answerOn(of, pageBot)}
+            notRemoved={notRemoved.filter((each) => each.botId === pageBot.id)}
+            sendFor={(of) => sendFor(of, pageBot)}
+            onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}
+            onRemove={(of) => setOver({ remove: { accountId: of.id, botId: pageBot.id } })}
+            onRemoveAll={(of) =>
+              setOver({
+                removeAll: {
+                  accountIds: of.map((each) => each.id),
+                  botId: pageBot.id,
+                  reviewed,
+                },
+              })
+            }
+          />
+          {draftsConfirm}
+          {removeConfirm}
+          {allAsked && !allGone && (
+            <RemoveAllConfirm
+              bot={pageBot.name}
+              accounts={allHeld}
+              busy={busy}
+              onRemove={() => void removeAll()}
+              onCancel={() => setOver(null)}
+            />
+          )}
+        </>
+      ),
+      foot: null,
+    };
+
+  return {
+    title: ACCESS_WORDS.section,
+    back,
+    actions: (
+      <button
+        type="button"
+        className="button cx-activity-button"
+        data-page="activity"
+        onClick={() => go({ page: "activity" })}
+      >
+        <HistoryIcon />
+        <span>{ACCESS_WORDS.activity}</span>
+      </button>
+    ),
+    body: (
+      <div className="cx-by">
+        <ByChoice by={by} onChoose={setBy} />
+        {by === "bot" ? (
+          <ByBot
+            accounts={state.connections?.accounts}
+            bots={bots}
+            onOpen={(id) => go({ page: "bot", id })}
+          />
+        ) : (
+          <ConnectionsList
+            accounts={accounts}
+            bots={bots}
+            onOpen={(id) => go({ page: "account", provider: "google", id })}
+          />
+        )}
+      </div>
+    ),
+    foot: null,
+  };
+}

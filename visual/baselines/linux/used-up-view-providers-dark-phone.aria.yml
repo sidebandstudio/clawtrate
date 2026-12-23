@@ -1,6 +1,6 @@
 - status
 - region "Your Claude plan · Max":
-  - button "Back to Subscriptions"
+  - button "Back to Providers"
   - heading "Your Claude plan · Max" [level=3]
   - text: Used up until 7:20 PM
   - term: Plan
@@ -9,6 +9,6 @@
   - definition:
     - switch "New bots start here" [checked] [disabled]
   - term: Bots on it
-  - definition: Otto
+  - definition: Otto, main, Juniper and 1 more
   - status
 - status

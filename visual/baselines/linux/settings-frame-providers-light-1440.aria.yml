@@ -1,0 +1,60 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+      - button "Notifications"
+      - button "Voice"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Computer use"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Providers":
+  - heading "Providers" [level=3]
+  - group "Subscriptions":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - button "openai · Work, 2 bots. Open.": openai · Work
+      - listitem:
+        - button "openai · Home, 1 bot. Open.": openai · Home
+      - listitem:
+        - button "xai · Personal, No bots yet. Open.": xai · Personal
+      - listitem:
+        - button "github-copilot, No bots yet. Open.": github-copilot
+      - listitem:
+        - button "anthropic · Lab key, No bots yet. Open.": anthropic · Lab key
+      - listitem:
+        - button "anthropic · Pip's key, No bots yet. Open.": anthropic · Pip's key
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "main": main Answers on the gateway's own channels.
+    - button "Juniper": Juniper Helps me find things out and keeps the other bots on track.
+    - button "Marlow openai · Work": Marlow Edits what I write and keeps my drafts in one place. openai · Work
+    - button "Otto openai · Work": Otto Looks after the home server and tells me when something needs me. openai · Work
+    - button "Pip openai · Home": Pip Plans my week and reminds me of what's coming up. openai · Home
+    - button "Quartermaster of the Family Calendar and Errands": Quartermaster of the Family Calendar and Errands Keeps the family calendar and the errands list.
+  - button "View all usage"
+  - status
+- status

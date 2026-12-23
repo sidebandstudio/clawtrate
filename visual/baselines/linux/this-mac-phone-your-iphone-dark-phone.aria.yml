@@ -21,9 +21,7 @@
   - button "Turn off sharing…"
   - region "Paired devices":
     - heading "Paired devices" [level=4]
-    - text: iPhone Connected
-    - button "Rename iPhone": Rename
-    - button "Remove iPhone": Remove
+    - text: No phones or computers are paired with this Mac.
   - button "Details"
   - status
 - status

@@ -142,7 +142,7 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
-    await page.getByText("Your bots live here").click();
+    await page.getByText("This device").click();
     await settings.locator('[data-page="agents"]').first().click();
     const agentsPage = page.getByTestId("first-run");
     await agentsPage.getByRole("button", { name: "More agents" }).click();
@@ -208,10 +208,10 @@ test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask bef
 
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "Subscriptions", exact: true }).click();
+    await settings.getByRole("button", { name: "Providers", exact: true }).click();
     await expect(page.getByTestId("providers")).toContainText("Kiro");
     await picture(page, "providers");
-    await settings.getByRole("button", { name: "Your plan", exact: true }).click();
+    await settings.getByRole("button", { name: "Usage", exact: true }).click();
     // One line, and no "No limits reported" above it; OpenCode, not on this Mac, isn't named.
     const never = page.getByTestId("limit-never");
     await expect(never).toHaveText("Kiro doesn't report its limits.");

@@ -47,12 +47,23 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { Avatar } from "./Avatar.tsx";
+import {
+  givenBack,
+  HAND_TO_WORDS,
+  handToOf,
+  readDraftHandTo,
+  sentHere,
+  writeDraftHandTo,
+  type HandTo,
+} from "./hand-to.ts";
 import { waitingComputer } from "./bots/works-on-words.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import { shownStamp } from "./stamp.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
+import { onLinkWords, takeLinkWords } from "./link-words.ts";
 import { holdFiles, holdWords } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import {
@@ -212,9 +223,9 @@ const draftWritten = (key: string): void => {
 
 /**
  * A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it under
- * its own id (#3784): what the stand-in's draft holds follows it there, its words, linked tasks,
- * file names, files and passages, unless a draft is kept there already. Nothing is sent. True when
- * something moved.
+ * its own id (#3784): what the stand-in's draft holds follows it there, its words, the bot they go
+ * to, linked tasks, file names, files and passages, unless a draft is kept there already. Nothing is
+ * sent. True when something moved.
  */
 export function followDraft(
   scope: string | null,
@@ -226,6 +237,7 @@ export function followDraft(
   const names = (task: string) => `clawtrate.draft-files.${key(task)}`;
   const holds = (task: string) =>
     readDraft(key(task)) !== "" ||
+    readDraftHandTo(key(task)) !== null ||
     readDraftTasks(key(task)).length > 0 ||
     keptFilesOf(scope, task).length > 0 ||
     quotesKeptAt(gatewayId, task);
@@ -237,6 +249,8 @@ export function followDraft(
   if (!moving) return false;
   writeDraft(key(to), readDraft(key(from)));
   writeDraft(key(from), "");
+  writeDraftHandTo(key(to), readDraftHandTo(key(from)));
+  writeDraftHandTo(key(from), null);
   writeDraftTasks(key(to), readDraftTasks(key(from)));
   writeDraftTasks(key(from), []);
   writeDraftList(names(to), readDraftList(names(from)));
@@ -272,15 +286,6 @@ function missingFileNote(names: string[]): string {
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList) => void;
-
-/** Words a chat link brought for one task on one engine, until that task's composer adds them. */
-let linkWords: { gatewayId: string; taskKey: string; text: string } | null = null;
-const linkWordsWaiters = new Set<() => void>();
-/** Adds a link's words after that task's draft once its composer is drawn: nothing is sent. */
-export function addLinkWords(words: { gatewayId: string; taskKey: string; text: string }): void {
-  linkWords = words;
-  for (const waiter of linkWordsWaiters) waiter();
-}
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
@@ -674,6 +679,16 @@ export function Composer({
   // The skill or command chosen from the "/" menu: a chip sent before the words. A chip that still
   // carries `attach` is a library skill on its way onto the task.
   const [tokens, setTokens] = useState<MenuRow[]>([]);
+  // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
+  // with the draft and written where it is now, as its words are.
+  const [handTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
+  const setHandTo = useCallback((next: HandTo | null) => {
+    const home = draftHome(draftNow.current);
+    writeDraftHandTo(home, next);
+    draftWritten(home);
+  }, []);
+  const handToOffered = useClawtrateSelector((state) => state.connection.handTo === true);
+  const bots = useClawtrateSelector((state) => state.bots);
   /** The library skill this composer attached to the task, for its line and Undo (F-071). */
   const [attached, setAttached] = useState<{
     name: string;
@@ -757,11 +772,13 @@ export function Composer({
     writeDraftTasks(home, next(readDraftTasks(home)));
     draftWritten(home);
   }, []);
-  // What is written for this draft from elsewhere is drawn here: its words and its tasks.
+  // What is written for this draft from elsewhere is drawn here: its words, its bot and its tasks.
   useEffect(() => {
     const read = () => {
       const words = readDraft(draftKey);
       setTextState((current) => (current === words ? current : words));
+      const goesTo = readDraftHandTo(draftKey);
+      setHandToState((current) => (current?.botId === goesTo?.botId ? current : goesTo));
       const keys = readDraftTasks(draftKey);
       setTaskKeysState((current) =>
         current.length === keys.length && current.every((key, at) => key === keys[at])
@@ -799,16 +816,8 @@ export function Composer({
   useImperativeHandle(addDraft, () => appendDraft, [appendDraft]);
   const [linkArrivals, setLinkArrivals] = useState(0);
   useEffect(() => {
-    const waiter = () => setLinkArrivals((count) => count + 1);
-    linkWordsWaiters.add(waiter);
-    return () => void linkWordsWaiters.delete(waiter);
+    return onLinkWords(() => setLinkArrivals((count) => count + 1));
   }, []);
-  useEffect(() => {
-    if (linkWords?.gatewayId !== gatewayId || linkWords.taskKey !== taskKey) return;
-    const words = linkWords.text;
-    linkWords = null;
-    appendDraft(words, []);
-  }, [linkArrivals, gatewayId, taskKey, appendDraft]);
   const threadLinks = useContext(ThreadLinksContext);
   const engine = threadLinks?.engine === true;
   const gatewayNow = threadLinks?.gatewayId ?? null;
@@ -881,6 +890,18 @@ export function Composer({
     },
     [setText],
   );
+  /** `restoreWords` for words with the bot they go to: never left under the bot of others typed since. */
+  const restoreMeant = useCallback(
+    (meant: Parameters<typeof givenBack>[0], from: Parameters<typeof restoreWords>[1]) => {
+      const home = draftHome(draftNow.current);
+      const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
+      const back = givenBack(meant, typed);
+      if (back.typed !== typed.text) setText(back.typed);
+      restoreWords(back.refused, from);
+      setHandTo(back.handTo);
+    },
+    [restoreWords, setText, setHandTo],
+  );
   const putWords = useCallback(
     (words: string) => {
       const { start, end } = dictatedAt.current;
@@ -930,6 +951,17 @@ export function Composer({
       window.removeEventListener("pagehide", closed);
     };
   }, [speech, dictation, putWords]);
+  // What holds this draft: also a linked task the list no longer shows, and a passage kept until the
+  // task's session is known.
+  const untouched =
+    text === "" &&
+    !holdsContent({ text, files, tokens, quotes, linked: taskKeys }) &&
+    !quotesKeptAt(gatewayId, taskKey) &&
+    !listening;
+  useEffect(() => {
+    const words = takeLinkWords(gatewayId, taskKey);
+    if (words && (untouched || !words.onlyEmpty)) appendDraft(words.text, []);
+  }, [linkArrivals, gatewayId, taskKey, appendDraft, untouched]);
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {
@@ -1029,7 +1061,11 @@ export function Composer({
     quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows) ??
     tasksRefusal(tokens, linked.length, text, slashRows);
   const linkRefused = taskKeys.map((key) => refusedLinks[key]?.reason).find(Boolean) ?? null;
+  // A message to another bot takes words and links only: nothing else waits behind Send unsaid.
+  const handCarries =
+    handTo !== null && (files.length > 0 || quotes.length > 0 || readingFile !== null);
   const refused =
+    handCarries ||
     linkRefused !== null ||
     files.some((file) => refusalOf(file) !== null) ||
     readingRefused !== null ||
@@ -1058,7 +1094,8 @@ export function Composer({
     holding ??
     (engineAway ? OTHER_WORDS.away : null) ??
     (refused
-      ? (linkRefused ??
+      ? ((handCarries ? HAND_TO_WORDS.carriesOnly : null) ??
+        linkRefused ??
         quotesRefused ??
         readingRefused ??
         whole ??
@@ -1139,6 +1176,8 @@ export function Composer({
    */
   const sendAs = useCallback(
     async (how: SendMode | "new-task", quoteOnly = false) => {
+      // While the message goes to another bot, no new task of this one is offered, by its keys too.
+      if (how === "new-task" && handTo !== null) return;
       // `/theme` at the very start of the box, with nothing else to send, where the engine can
       // ask a question: never a message. Anywhere else it is sent as any message is.
       const theme =
@@ -1146,7 +1185,8 @@ export function Composer({
         tokens.length === 0 &&
         quotes.length === 0 &&
         linked.length === 0 &&
-        reading === null
+        reading === null &&
+        handTo === null
           ? themeCommandOf(text)
           : undefined;
       const themeSubscriptions = theme ? await themeCommand.check() : null;
@@ -1190,7 +1230,7 @@ export function Composer({
       // Words alone, while a question that takes typed text is open, answer it as its own
       // "Type your own answer" does: no message waits behind the question to run after it.
       const question = view.answers;
-      if (how === "hold" && question !== null) {
+      if (how === "hold" && question !== null && handTo === null) {
         takeDraft();
         const words = text;
         setText("");
@@ -1210,7 +1250,7 @@ export function Composer({
         submitting.current = false;
         if (failed === null) onAnnounce("Answer sent");
         else {
-          restoreWords(words, "failed send");
+          restoreMeant({ text: words, handTo: null }, "failed send");
           onNotice({ title: "Couldn't send this answer.", reason: failed });
         }
         return;
@@ -1240,6 +1280,7 @@ export function Composer({
         tokens.length === 0 &&
         quotes.length === 0 &&
         linked.length === 0 &&
+        handTo === null &&
         isStopNow(text)
       ) {
         if (!view.stoppable) {
@@ -1287,6 +1328,7 @@ export function Composer({
       takeDraft();
       const words = text;
       const chips = tokens;
+      const goingTo = handTo;
       // The tasks as they stand now, after any wait: the draft's keys and the client's list read
       // again, and each link built by the client. What is cleared is exactly what is sent, and
       // what the message links is exactly what its text shows. On the engine every chip goes, or
@@ -1342,14 +1384,18 @@ export function Composer({
       setQueueFor(null);
       changeFiles((current) => current.filter((file) => !taken.includes(file)));
       setTokens([]);
+      setHandTo(null);
       setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
       setRefusedLinks({});
       setPicker(null);
       // A send that doesn't go puts back what it took where the draft is now: the field as it was
       // when nothing was typed since, else its words above what is there; and its files.
       const putBack = () => {
-        if (left !== "" && readDraft(draftHome(draftNow.current)) === left) setText(before);
-        else restoreWords(words, "failed send");
+        const home = draftHome(draftNow.current);
+        if (left !== "" && readDraft(home) === left && readDraftHandTo(home) === null) {
+          setText(before);
+          setHandTo(goingTo);
+        } else restoreMeant({ text: words, handTo: goingTo }, "failed send");
         if (view.mode === "queue" && view.queueQuestion) setQueueFor(view.queueQuestion);
         changeFiles((current) => [...taken, ...current.filter((file) => !taken.includes(file))]);
         if (missingFiles.length) setMissingFiles(missingFiles);
@@ -1384,6 +1430,19 @@ export function Composer({
       const linkKeys = sentKeys;
       const links = linkKeys.length > 0 ? { linkKeys } : {};
       try {
+        if (goingTo !== null) {
+          await bridge.invoke({
+            type: "sendMessage",
+            key: taskKey,
+            text: body,
+            mode: "auto",
+            attachmentIds,
+            handTo: goingTo.botId,
+            ...links,
+          });
+          onAnnounce(HAND_TO_WORDS.sent(goingTo.name));
+          return;
+        }
         if (how === "new-task") {
           const { key } = await bridge.invoke({
             type: "createTask",
@@ -1467,6 +1526,7 @@ export function Composer({
       files,
       missingFiles,
       tokens,
+      handTo,
       linked,
       engine,
       setTaskKeys,
@@ -1479,7 +1539,8 @@ export function Composer({
       taskKey,
       draftKey,
       setText,
-      restoreWords,
+      setHandTo,
+      restoreMeant,
       setPicker,
       onAnnounce,
       onNotice,
@@ -1719,7 +1780,7 @@ export function Composer({
           !menuRows.complete ||
           menuRows.rows.some((row) => matches(row, phrase)));
     // "/" only at the start, and only while no skill or command is chosen (`menuAt`).
-    const at = menuAt(value.slice(0, caret), tokens.length > 0, continues);
+    const at = menuAt(value.slice(0, caret), tokens.length > 0 || handTo !== null, continues);
     if (!at) {
       setPicker(null);
       return;
@@ -1762,6 +1823,18 @@ export function Composer({
       return;
     }
     const caret = focusRef.current?.selectionStart ?? text.length;
+    // A bot chosen at the very start goes in front as the bot the message goes to, its "@" and
+    // what was typed after it leaving the words.
+    const goesTo = handToOf(row, picker, text, handToOffered && tokens.length === 0 && !handTo);
+    if (goesTo !== null) {
+      setText(text.slice(caret).replace(/^\s+/, ""));
+      caretAt.current = 0;
+      setHandTo(goesTo);
+      setPicker(null);
+      onAnnounce(HAND_TO_WORDS.line(goesTo.name, bot.name));
+      focusRef.current?.focus();
+      return;
+    }
     // A mention stays where it was typed, as text; a skill or command becomes a chip (`chosenText`).
     const chosen = chosenText(text, picker, caret, row);
     setText(chosen.text);
@@ -1775,6 +1848,16 @@ export function Composer({
     }
     setPicker(null);
     onAnnounce(MENU_WORDS.added(row));
+    focusRef.current?.focus();
+  };
+  // The message goes to this task's bot after all, the other bot named in front of the words.
+  const sendHere = () => {
+    if (handTo === null) return;
+    const here = sentHere(handTo, text);
+    setText(here.text);
+    caretAt.current = here.caret;
+    setHandTo(null);
+    onAnnounce(HAND_TO_WORDS.instead(bot.name));
     focusRef.current?.focus();
   };
   // The person chose the skill, so it is attached without asking; its chip sends the command the
@@ -1863,6 +1946,11 @@ export function Composer({
     );
   };
 
+  /** The bot a message brought back to the field goes to again; null once it can't be chosen. */
+  const goesBackTo = (botId: string): HandTo | null => {
+    const to = handToOffered ? bots.find((each) => each.id === botId) : undefined;
+    return to ? { botId, name: to.name, insert: `@${to.name}` } : null;
+  };
   // An "@" query that went on past a space (`menuAt`): a single word or a "/" never holds one.
   const continuedPhrase = picker?.trigger === "@" && /\s/.test(picker.query);
   const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1941,10 +2029,15 @@ export function Composer({
     ) {
       // A sent message not in history yet is the newest; one on the shelf keeps its own Edit.
       const shelf = shelfMessages(transcript);
-      const pending = transcript?.outbox.findLast((message) => !shelf.includes(message));
-      const item = transcript?.items.findLast((item) =>
-        isPersonsOwn(item, transcript.interSession),
+      // One that went straight to another bot comes back with that bot, so only while it can.
+      const returns = (botId?: string) => botId === undefined || goesBackTo(botId) !== null;
+      const pending = transcript?.outbox.findLast(
+        (message) => !shelf.includes(message) && returns(message.handTo),
       );
+      const item = transcript?.items.findLast(
+        (item) => isPersonsOwn(item, transcript.interSession) && returns(item.handedTo?.botId),
+      );
+      const wentTo = pending ? pending.handTo : item?.handedTo?.botId;
       const last = (
         pending?.text ??
         item?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n")
@@ -1954,6 +2047,7 @@ export function Composer({
         event.preventDefault();
         const back = recalled(last ?? "");
         setText(back.words);
+        setHandTo(wentTo === undefined ? null : goesBackTo(wentTo));
         bringBack(place, back.quotes, replies);
         const field = event.currentTarget;
         const end = back.words.length;
@@ -1961,6 +2055,18 @@ export function Composer({
         onAnnounce("Last message back in the field");
         return;
       }
+    }
+    if (
+      event.key === "Backspace" &&
+      handTo !== null &&
+      tokens.length === 0 &&
+      (event.currentTarget.selectionStart ?? 0) === 0 &&
+      (event.currentTarget.selectionEnd ?? 0) === 0
+    ) {
+      // Backspace at the start of the words takes the bot away, as "Send to … instead" does.
+      event.preventDefault();
+      sendHere();
+      return;
     }
     if (
       event.key === "Backspace" &&
@@ -2115,7 +2221,9 @@ export function Composer({
   const rows: ReactNode[] = [];
   const asking = view.menu === "hold";
   const holdLabel = view.answers ? "Send answer" : engine ? "Wait" : sendName("hold");
-  const sendLabel = view.mode === "hold" ? holdLabel : sendName(view.mode);
+  // Straight to another bot, Send neither steers this task's run nor waits for it.
+  const sendLabel =
+    handTo !== null ? sendName("send") : view.mode === "hold" ? holdLabel : sendName(view.mode);
   const shelf = shelfMessages(transcript);
   for (const message of shelf) {
     rows.push(
@@ -2136,7 +2244,10 @@ export function Composer({
           bringBack(place, taken.quotes, message.quotes);
           // Unsent words are never lost: an existing draft keeps its place, below them on the
           // engine, a blank line between, and the caret goes after them there.
-          restoreWords(taken.words, engine ? "engine edit" : "gateway edit");
+          restoreMeant(
+            { text: taken.words, handTo: null },
+            engine ? "engine edit" : "gateway edit",
+          );
           if (engine) {
             const links = back.links ?? [];
             setTaskKeys((current) => [
@@ -2191,6 +2302,24 @@ export function Composer({
         <span className="shelf-text">{notice}</span>
         <button type="button" className="button" data-size="sm" onClick={onReview}>
           Review
+        </button>
+      </div>,
+    );
+  }
+  if (handTo) {
+    rows.push(
+      <div
+        className="shelf-row"
+        data-wrap=""
+        data-tone={handCarries ? "warn" : undefined}
+        key="hand-to"
+        data-testid="hand-to"
+      >
+        <span className="shelf-text" role="status">
+          {handCarries ? HAND_TO_WORDS.carriesOnly : HAND_TO_WORDS.line(handTo.name, bot.name)}
+        </span>
+        <button type="button" className="button" data-size="sm" onClick={sendHere}>
+          {HAND_TO_WORDS.instead(bot.name)}
         </button>
       </div>,
     );
@@ -2294,16 +2423,21 @@ export function Composer({
     );
   }
 
+  // To another bot the message is only sent: this task's run is neither steered nor waited for.
   const menuEntries: MenuEntry[] =
-    menu === "send" || view.menu === "idle"
+    menu === "send" || view.menu === "idle" || handTo !== null
       ? [
           { kind: "item", label: "Send", hint: "↵", onSelect: () => pick("send") },
-          {
-            kind: "item",
-            label: "Start as new task",
-            hint: "⇧⌘↵",
-            onSelect: () => pick("new-task"),
-          },
+          ...(handTo !== null
+            ? []
+            : [
+                {
+                  kind: "item" as const,
+                  label: "Start as new task",
+                  hint: "⇧⌘↵",
+                  onSelect: () => pick("new-task"),
+                },
+              ]),
         ]
       : [
           ...(view.menu === "hold"
@@ -2367,7 +2501,9 @@ export function Composer({
     [trigger],
   );
 
-  const showMode = view.modeWord !== null && text.trim().length > 0;
+  const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
+  const botsById = new Map(bots.map((each) => [each.id, each]));
+  const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
   // On a phone the menu is a sheet from the foot of the screen.
   const touch =
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
@@ -2432,7 +2568,12 @@ export function Composer({
                       onPointerDown={(event) => event.preventDefault()}
                       onClick={() => choose(row)}
                     >
-                      <span className="composer-menu-name">{shown(row)}</span>
+                      <span className="composer-menu-name">
+                        {row.botId !== undefined && botsById.has(row.botId) && (
+                          <Avatar bot={botsById.get(row.botId)!} />
+                        )}
+                        {shown(row)}
+                      </span>
                       {row.description && (
                         <span className="composer-menu-description">{row.description}</span>
                       )}
@@ -2460,6 +2601,22 @@ export function Composer({
               focusRef.current?.focus();
             }}
           />
+          {handTo && (
+            <ul className="chips composer-tokens" aria-label={HAND_TO_WORDS.chip}>
+              <li className="chip" data-kind="hand-to" data-testid="hand-to-chip">
+                {toBot && <Avatar bot={toBot} />}
+                <b>{handTo.name}</b>
+                <button
+                  type="button"
+                  className="chip-remove"
+                  aria-label={HAND_TO_WORDS.instead(bot.name)}
+                  onClick={sendHere}
+                >
+                  <CloseIcon />
+                </button>
+              </li>
+            </ul>
+          )}
           {tokens.length > 0 && (
             <ul className="chips composer-tokens" aria-label="Sent first">
               {tokens.map((token, index) => (

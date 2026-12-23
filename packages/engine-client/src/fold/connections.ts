@@ -9,7 +9,7 @@ import {
   type GoogleAbility,
   type GoogleAccount,
 } from "@clawtrate/core";
-import type { ConnectionScope, Shell } from "@clawtrate/engine/wire";
+import type { ConnectionScope, Shell, ShellConnection } from "@clawtrate/engine/wire";
 
 /** The Google permission each ability needs, as the engine checks it. */
 const NEEDS: Record<GoogleAbility, ConnectionScope> = {
@@ -19,12 +19,21 @@ const NEEDS: Record<GoogleAbility, ConnectionScope> = {
 };
 
 /**
+ * The Ask on drafts the engine sets beside a bot's Ask to send, and keeps once sending is off. It
+ * allows nothing and nobody chose it, so on its own it is no access.
+ */
+const leftBySend = ({ capability, mode }: ShellConnection["grants"][number]) =>
+  capability === "draft" && mode === "ask";
+
+/**
  * The accounts, for the owner alone: undefined for anyone else, or before an engine that sends
  * none. Each holds one entry for each of `bots`, the listed bots, with any grant on it, so one
  * bot's grants never push out another's. Ask counts as off: a bot is never asked at use. A stale
  * Allow, set before the bot last changed, is off too, kept apart so Settings can ask for a fresh
  * one. Sending is apart from these: Ask or a stale Ask, as recorded, on a connected, confirmed
- * account whose sign-in may send, and anything else is off. The same accounts keep their object.
+ * account whose sign-in may send, and anything else is off. An account says when its removal waits
+ * (`revokePending`) and, for each ability its sign-in doesn't hold, whether its permission was
+ * removed or not granted. The same accounts keep their object.
  */
 export function connectionsOf(
   state: ClawtrateState,
@@ -61,9 +70,18 @@ export function connectionsOf(
           allowed: allowedAs(false),
           renew: allowedAs(true),
           ...(send && { send: send.stale === true ? ("stale" as const) : ("ask" as const) }),
-          stored: true,
+          stored: grants.some((grant) => !leftBySend(grant)),
         },
       ];
+    });
+    // Each ability its sign-in doesn't hold, by the reason the engine recorded for its permission.
+    const scopeLoss = GOOGLE_ABILITIES.flatMap((ability) => {
+      const loss = row.scopes.includes(NEEDS[ability])
+        ? undefined
+        : row.scopeLoss?.find((each) => each.scope === NEEDS[ability]);
+      return loss && (loss.reason === "removed" || loss.reason === "not-granted")
+        ? [{ ability, reason: loss.reason }]
+        : [];
     });
     return {
       id: row.id,
@@ -76,6 +94,8 @@ export function connectionsOf(
       // from what it sends, never by trying a command.
       grantsKnown: row.confirmed !== undefined,
       bots: access,
+      ...(row.revokePending === true && { revokePending: true as const }),
+      ...(scopeLoss.length > 0 && { scopeLoss }),
     };
   });
   const held = state.connections;

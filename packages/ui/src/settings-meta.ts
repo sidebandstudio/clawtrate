@@ -1,8 +1,7 @@
 import { createContext } from "react";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
-import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
-import { PLAN_SECTION } from "./usage/words.ts";
+import { ACCESS_WORDS } from "./connections/words.ts";
 
 /**
  * Where the shell puts Settings: its list in the rail, in place of the bots, and its section in the
@@ -12,8 +11,15 @@ export type SettingsSlots = {
   nav: HTMLElement | null;
   pane: HTMLElement | null;
   onPane: (pane: "nav" | "section") => void;
+  /** Opens search, where the shell has it. */
+  openSearch?: (() => void) | undefined;
 };
 export const SettingsSlotsContext = createContext<SettingsSlots | null>(null);
+
+/** This app's names for the engine's pages of subscriptions and of the plans. */
+export const PROVIDERS_NAME = "Providers";
+export const USAGE_NAME = "Usage";
+export const COMPUTER_USE_TITLE = "Computer use";
 
 export type SettingsSection =
   | "accounts"
@@ -25,26 +31,47 @@ export type SettingsSection =
   | "computer-use"
   | "general"
   | "appearance"
+  /** Where this device has notifications to set. */
+  | "notifications"
+  /** Where this device has Dictate to turn on. */
+  | "voice"
   | "usage"
   | "gateway"
   | "updates"
   | "advanced";
 
-/** The sections Settings registers, in its order, each with the line search shows for it. */
+/** The sections Settings registers, each with the line search shows for it. */
 export const SETTINGS_SECTIONS: Array<[SettingsSection, string, string]> = [
   ["accounts", "Accounts", "Provider accounts the bots run on, and the default model"],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
   ["gateway", "Gateway", "Device access requests"],
-  ["general", "General", "Long replies, notifications and quiet hours"],
+  ["general", "General", "Long replies"],
   ["appearance", "Appearance", "Themes, light and dark, and your messages' color"],
+  ["notifications", "Notifications", "Notifications on this device, and quiet hours"],
+  ["voice", "Voice", "Dictate a message instead of typing it"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
   ["advanced", "Advanced", "Thinking, commands, credits and licenses"],
 ];
 
+/** Settings' list: four headed groups, each with its sections in order. */
+export const SETTINGS_GROUPS: ReadonlyArray<[string, readonly SettingsSection[]]> = [
+  ["Preferences", ["general", "appearance", "notifications", "voice"]],
+  ["Bots", ["accounts", "usage"]],
+  ["Access", ["access", "computer-use", "allowed"]],
+  ["System", ["gateway", "updates", "advanced"]],
+];
+
+/** The pages that have something in them only on some devices or engines. */
+export type SettingsShown = {
+  access: boolean;
+  computerUse: boolean;
+  notifications: boolean;
+  voice: boolean;
+};
+
 /**
  * A section's name as Settings shows it: on the engine, the section that stands in the Gateway's
- * place is the machines the bots live on, named Machines, Accounts is Subscriptions, and Usage is
- * Your plan.
+ * place is the computers the bots live on, Accounts is Providers, and App access is Connections.
  */
 export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string) =>
   !engine
@@ -52,20 +79,50 @@ export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string
     : id === "gateway"
       ? MACHINES_WORDS.name
       : id === "accounts"
-        ? RUNS_ON_WORDS.section
+        ? PROVIDERS_NAME
         : id === "usage"
-          ? PLAN_SECTION
+          ? USAGE_NAME
           : name;
 
+/** One section's entry: its name and its line, as registered. */
+const entryOf = (id: SettingsSection): [SettingsSection, string, string] =>
+  id === "allowed"
+    ? ["allowed", ALLOWED_LABEL, ""]
+    : id === "access"
+      ? ["access", ACCESS_WORDS.section, ""]
+      : id === "computer-use"
+        ? ["computer-use", COMPUTER_USE_TITLE, ""]
+        : SETTINGS_SECTIONS.find(([each]) => each === id)!;
+
 /**
- * The sections in the order Settings lists them: on the engine, the plans first, and what the bots
- * do without asking after the subscriptions.
+ * Settings' groups as listed here: a page with nothing in it here isn't listed, nor is a group
+ * left empty. What the bots do without asking, Connections and Computer use are the engine's.
  */
-export const sectionsOn = (engine: boolean): Array<[SettingsSection, string, string]> =>
-  engine
-    ? [...SETTINGS_SECTIONS]
-        .sort((a, b) => Number(b[0] === "usage") - Number(a[0] === "usage"))
-        .flatMap<[SettingsSection, string, string]>((each) =>
-          each[0] === "accounts" ? [each, ["allowed", ALLOWED_LABEL, ""]] : [each],
-        )
-    : SETTINGS_SECTIONS;
+export function settingsGroupsOn(
+  engine: boolean,
+  shown: SettingsShown,
+): Array<[string, Array<[SettingsSection, string, string]>]> {
+  const listed = (id: SettingsSection) =>
+    id === "access"
+      ? engine && shown.access
+      : id === "computer-use"
+        ? engine && shown.computerUse
+        : id === "allowed"
+          ? engine
+          : id === "notifications" || id === "voice"
+            ? shown[id]
+            : true;
+  return SETTINGS_GROUPS.flatMap<[string, Array<[SettingsSection, string, string]>]>(
+    ([group, ids]) => {
+      const entries = ids.filter(listed).map(entryOf);
+      return entries.length > 0 ? [[group, entries]] : [];
+    },
+  );
+}
+
+/** The sections in the order Settings lists them. */
+export const sectionsOn = (
+  engine: boolean,
+  shown: SettingsShown,
+): Array<[SettingsSection, string, string]> =>
+  settingsGroupsOn(engine, shown).flatMap(([, entries]) => entries);

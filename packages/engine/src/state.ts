@@ -6,6 +6,7 @@ import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
+import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
@@ -30,7 +31,7 @@ import {
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
 import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
-import { REPLY_GIVEN } from "./turns/task-result.ts";
+import { PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
 import type {
   LinkState,
   Message,
@@ -311,20 +312,27 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+/** `unknownSince` of a message, but for one brought over, which reads as the owner's. */
+const UNKNOWN_WORDS = `(messages.source IS NULL
+             AND ${unknownSince("messages.person_id", "messages.created_at")})`;
+/** `unknownSince` of a reply a waiting call was given. */
+const UNKNOWN_REPLY = unknownSince("handoffs.person_id", "handoffs.given_at");
 const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
 // The turn's own message, every person's message in the turns given, and all its bot was given late:
 // with its message, by the mark they share (`SQL_LATE_REPLIES`); an answer that came back to a call
 // of these turns and was given to a retry's call (`handoff.take`); and one a call waited for. Oldest
 // first, each reply a call waited for at the end, under the id of the task that gave it.
 const SQL_WORDS_OF = `SELECT id, person_id, allowed, by_client,
-             id <> ?2 AND turn_id IS NULL AS late, ordinal FROM messages
+             id <> ?2 AND turn_id IS NULL AS late, ${PRESSED} AS pressed, ordinal,
+             ${UNKNOWN_WORDS} AS unknown FROM messages
            WHERE task_id = ?1 AND (id = ?2
              OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?3)))
              OR (${givenLate("messages")} AND handed_at IS NOT NULL
                AND (handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
                  OR from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
                    AND source_turn_id IN (SELECT value FROM json_each(?3))))))
-           UNION ALL SELECT task_id, person_id, allowed, 0, 1, NULL FROM handoffs
+           UNION ALL SELECT task_id, person_id, allowed, 0, 1, 0, NULL,
+             ${UNKNOWN_REPLY} FROM handoffs
            WHERE reply_back = ${REPLY_GIVEN} AND source_turn_id IN (SELECT value FROM json_each(?3))
            ORDER BY ordinal NULLS LAST`;
 // A message sent into a turn stays `steered` in it once given; an answer given in one never is.
@@ -335,15 +343,27 @@ const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM m
            ORDER BY id = ?2, ordinal DESC LIMIT 1`;
 const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
 const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
-const SQL_PEOPLE_IN = `WITH team AS (SELECT MIN(added_at) AS began FROM people)
-           SELECT messages.person_id FROM messages, team
-           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL)
-             AND (person_id IS NOT NULL
-               OR (created_at >= began AND source IS NULL))
-           UNION SELECT handoffs.person_id FROM handoffs
-             LEFT JOIN tasks ON tasks.id = handoffs.task_id, team
-           WHERE handoffs.source_task_id = ?1 AND handoffs.reply_back = ${REPLY_GIVEN}
-             AND (handoffs.person_id IS NOT NULL OR COALESCE(tasks.created_at, began) >= began)`;
+const SQL_PEOPLE_IN = `SELECT person_id FROM messages
+           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL) AND NOT ${PRESSED}
+             AND (person_id IS NOT NULL OR ${UNKNOWN_WORDS})
+           UNION SELECT person_id FROM handoffs
+           WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
+             AND (person_id IS NOT NULL OR ${UNKNOWN_REPLY})`;
+const SQL_MEMBERS_IN = `SELECT person_id FROM messages WHERE task_id = ?1 AND allowed = 'operate'
+             AND NOT ${PRESSED}
+           UNION SELECT person_id FROM handoffs
+           WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN} AND allowed = 'operate'`;
+// The engine's own answer from an "Always allow" before is nobody's.
+const SQL_DECIDED_BY = `SELECT DISTINCT answered_by FROM requests
+           WHERE turn_id IN (SELECT value FROM json_each(?)) AND kind = 'approval'
+             AND status = 'answered' AND answer_json IS NOT NULL
+             AND json_extract(answer_json, '$.standing') IS NULL
+             AND (answered_by IS NOT NULL OR ${unknownSince("answered_by", "answered_at")})`;
+const SQL_USES_OWNERS = `SELECT 1 FROM connection_grants AS g
+             JOIN connections AS c ON c.id = g.connection_id JOIN bots AS b ON b.id = g.bot_id
+           WHERE b.id = ? AND c.state = 'connected'
+             AND c.connected_by = (SELECT value FROM meta WHERE key = '${LOCAL_PERSON}')
+             AND g.since >= MAX(b.bot_sequence, b.grant_since) LIMIT 1`;
 // The copy a task keeps of a person's message handed to another bot shows its links, and reaches
 // nothing: they were that bot's to read.
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
@@ -440,6 +460,8 @@ export function stateView(
           id: String(row.id),
           byClient: row.by_client === 1,
           late: row.late === 1,
+          pressed: row.pressed === 1,
+          unknown: row.unknown === 1,
         }));
     },
     firstMessage({ taskId, messageId }, turnIds) {
@@ -457,6 +479,23 @@ export function stateView(
       stmt(db, SQL_PEOPLE_IN)
         .all(taskId)
         .map((row) => speakerFrom(row).person),
+    person(id) {
+      const row = stmt(db, "SELECT name FROM people WHERE id = ?").get(id);
+      return row && { name: String(row.name) };
+    },
+    chatFrom(taskId) {
+      const person = stmt(db, "SELECT person_id FROM tasks WHERE id = ?").get(taskId)?.person_id;
+      return person == null ? null : String(person);
+    },
+    membersIn: (taskId) =>
+      stmt(db, SQL_MEMBERS_IN)
+        .all(taskId)
+        .map((row) => speakerFrom(row).person),
+    decidedBy: (turnIds) =>
+      stmt(db, SQL_DECIDED_BY)
+        .all(JSON.stringify(turnIds))
+        .map((row) => (row.answered_by == null ? null : String(row.answered_by))),
+    usesOwnersAccounts: (botId) => stmt(db, SQL_USES_OWNERS).get(botId) !== undefined,
     linkReach(botId, taskId, linkedId) {
       const links = stmt(db, SQL_LINK_REACH)
         .all(taskId, botId, linkedId)
@@ -497,6 +536,7 @@ export function stateView(
     ...runLimitView(db),
     ...botView(db, botsRoot),
     ...makeView(db),
+    ...botTeamView(db),
     ...importView(db),
     ...toolView(db),
     ...putView(db),
@@ -709,6 +749,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...OWN_SETTING_PROJECTORS,
   ...RUN_SETTING_PROJECTORS,
   ...BOT_COMMANDS_PROJECTORS,
+  ...BOT_TEAM_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...MOVE_PROJECTORS,
   ...TOOL_PROJECTORS,

@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { expect, it } from "vitest";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { MailCardView } from "../src/cards/MailCard.tsx";
+import { mailWords } from "../src/cards/mail-words.ts";
 import { OutcomeUnknownError } from "../../engine-client/src/errors.ts";
 import { fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
@@ -195,6 +196,27 @@ it("#4348: a card the engine's restart closed unanswered reads Not sent, with no
   expect(root.findAll((node) => node.type === "h2")[0]?.children).toEqual(["Not sent"]);
   expect(root.findAll((node) => node.props.role === "status")[0]?.children).toEqual([
     "The request ended before anyone approved it.",
+  ]);
+  expect(root.findAll((node) => node.type === "button")).toEqual([]);
+  await act(() => view.unmount());
+});
+
+it("#4244: an email closed when its sending was stopped says that, on the owner's app and on any other, and nothing of what the bot may do now", async () => {
+  // The record keeps the same card for Send turned Off, for Off and back to Ask, and for a
+  // disconnected account.
+  for (const mine of [true, false])
+    expect(mailWords("refused", MAIL, "Otto", mine, "studio")).toEqual({
+      title: "Not sent",
+      line: "Sending was stopped before this email went.",
+    });
+  let view!: Renderer;
+  await act(() => {
+    view = create(pressing(new Error("unused"))("closed", "refused"));
+  });
+  const { root } = view;
+  expect(root.findAll((node) => node.type === "h2")[0]?.children).toEqual(["Not sent"]);
+  expect(root.findAll((node) => node.props.role === "status")[0]?.children).toEqual([
+    "Sending was stopped before this email went.",
   ]);
   expect(root.findAll((node) => node.type === "button")).toEqual([]);
   await act(() => view.unmount());

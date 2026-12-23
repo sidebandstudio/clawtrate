@@ -13,6 +13,7 @@ import {
   type FilesRefused,
   type Call,
   type Brief,
+  type HandedTo,
   type ReferenceRead,
   type HandoffStop,
   type Message,
@@ -70,6 +71,17 @@ const isTargetState = (value: unknown): value is NonNullable<WorkItem["targetSta
 
 const isTargetEnd = (value: unknown): value is NonNullable<WorkItem["targetEnd"]> =>
   value === "replied" || value === "failed" || value === "stopped";
+
+const isHandedEnd = (value: unknown): value is NonNullable<HandedTo["end"]> =>
+  value === "failed" || value === "stopped" || value === "no-reply";
+
+/** Where a person's message went straight to, as `message.sent` names it; nothing otherwise. */
+function handedToOf(value: unknown): Pick<Message, "handedTo"> {
+  const handed = (typeof value === "object" && value !== null ? value : {}) as Partial<HandedTo>;
+  const { botId, taskId, state } = handed;
+  if (!startedId(taskId) || !startedId(botId) || !isTargetState(state)) return {};
+  return { handedTo: { botId, taskId, state } };
+}
 
 /** An item's started task and that task's first turn as an event names them; nothing for others. */
 const startedTask = (
@@ -328,6 +340,7 @@ export const PROJECT: Record<string, Projector> = {
       ...callsBeforeOf(payload.callsBefore),
       ...answersOf(payload.answers),
       ...callOf(payload.call),
+      ...handedToOf(payload.handedTo),
     };
     const at =
       message.status === "steered" && message.turnId !== null
@@ -590,7 +603,19 @@ export const PROJECT: Record<string, Projector> = {
         return next;
       },
     );
-    return items === record.items ? record : { ...record, items };
+    // A person's message sent straight to that task's bot: what has become of it, the same way.
+    const messages = change(
+      record.messages,
+      (message) => message.handedTo?.taskId === payload.taskId,
+      (message): Message => {
+        const { end: was, ...handedTo } = message.handedTo!;
+        const end = isHandedEnd(payload.targetEnd) ? payload.targetEnd : was;
+        const kept = targetState !== "gone" && end !== undefined;
+        return { ...message, handedTo: { ...handedTo, state: targetState, ...(kept && { end }) } };
+      },
+    );
+    if (items === record.items && messages === record.messages) return record;
+    return { ...record, items, messages };
   },
   /**
    * What a person's Stop of the turn did to a run its `message_bot` call started: kept in the

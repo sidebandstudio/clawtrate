@@ -1,0 +1,240 @@
+// The service on Node: each room an object over one SQLite file, engines' sockets through `ws`.
+// Closing it and starting it again over the same file is a restart: memory goes, the file stays.
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { DatabaseSync } from "node:sqlite";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { WebSocketServer, type WebSocket } from "ws";
+import { createSeal } from "../src/crypto.ts";
+import {
+  createHandler,
+  createInstallationRoom,
+  EngineRoom,
+  engineIdOf,
+  type InstallationRoom,
+  type Kept,
+  type Parts,
+  type RoomHost,
+  type RoomSocket,
+  type Settings,
+} from "../src/handler.ts";
+
+export interface NodeHost {
+  port: number;
+  /** Every request still running, and all work begun by one that was answered. */
+  settled(): Promise<void>;
+  /** Runs what each room planned for a time that has come. */
+  tick(): Promise<void>;
+  /** How many bytes of request bodies the service has taken so far. */
+  taken(): number;
+  /** Everything kept, as text, for a test to search. */
+  everything(): string;
+  close(): Promise<void>;
+}
+
+export async function startNodeHost(options: {
+  database: string;
+  settings: Omit<Settings, "origin"> & { origin: string };
+  sealKey: string;
+  fetch: typeof fetch;
+  now: () => number;
+  log: (line: string) => void;
+}): Promise<NodeHost> {
+  const { settings, now, log } = options;
+  const db = new DatabaseSync(options.database);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON");
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS kept (room TEXT, key TEXT, value TEXT NOT NULL, PRIMARY KEY (room, key))",
+  );
+  const get = db.prepare("SELECT value FROM kept WHERE room = ? AND key = ?");
+  const put = db.prepare("INSERT OR REPLACE INTO kept (room, key, value) VALUES (?, ?, ?)");
+  const drop = db.prepare("DELETE FROM kept WHERE room = ? AND key = ?");
+  const list = db.prepare(
+    "SELECT key, value FROM kept WHERE room = ? AND substr(key, 1, ?) = ? ORDER BY key",
+  );
+  let closed = false;
+  const kept = (room: string): Kept => {
+    // A host that has stopped changes nothing any more.
+    const open = <T>(work: () => T): T => {
+      if (closed) throw new Error("The host has stopped.");
+      return work();
+    };
+    return {
+      get: <T>(key: string) =>
+        open(() => {
+          const row = get.get(room, key) as { value: string } | undefined;
+          return row && (JSON.parse(row.value) as T);
+        }),
+      put: (key, value) => open(() => void put.run(room, key, JSON.stringify(value))),
+      delete: (key) => open(() => void drop.run(room, key)),
+      list: <T>(prefix: string) =>
+        open(() =>
+          (list.all(room, prefix.length, prefix) as { key: string; value: string }[]).map(
+            ({ key, value }): [string, T] => [key, JSON.parse(value) as T],
+          ),
+        ),
+      wakeAt: (time) => void wakes.set(room, time),
+    };
+  };
+  const wakes = new Map<string, number>();
+  const working = new Set<Promise<unknown>>();
+  const host = (room: string): RoomHost => ({
+    kept: kept(room),
+    background(work) {
+      const done = work
+        .catch(() => closed || log("Work failed."))
+        .finally(() => working.delete(done));
+      working.add(done);
+    },
+  });
+
+  const engines = new Map<string, { room: EngineRoom; sockets: Set<RoomSocket> }>();
+  const installations = new Map<string, InstallationRoom>();
+  const engine = (id: string) => {
+    let found = engines.get(id);
+    if (!found) {
+      const sockets = new Set<RoomSocket>();
+      const own = { ...host(`engine ${id}`), sockets: () => [...sockets] };
+      found = { room: new EngineRoom(id, parts, own), sockets };
+      engines.set(id, found);
+    }
+    return found;
+  };
+  const installation = (id: string) => {
+    let found = installations.get(id);
+    if (!found) {
+      found = createInstallationRoom(id, parts, host(`installation ${id}`));
+      installations.set(id, found);
+    }
+    return found;
+  };
+  // Rooms are far apart on a real host: what they hand each other is a copy.
+  const far = <T extends object>(room: () => T): T =>
+    new Proxy({} as T, {
+      get:
+        (_, name) =>
+        async (...given: unknown[]) => {
+          if (closed) throw new Error("The host has stopped.");
+          const target = room() as Record<string | symbol, (...args: unknown[]) => unknown>;
+          return structuredClone(await target[name]!(...structuredClone(given)));
+        },
+    });
+  const parts: Parts = {
+    settings,
+    seal: createSeal(options.sealKey),
+    fetch: options.fetch,
+    now,
+    log,
+    engine: (id) => far(() => engine(id).room),
+    installation: (id) => far(() => installation(id)),
+  };
+  const handler = createHandler(parts);
+  let taken = 0;
+
+  const server = createServer((request, response) => {
+    const work = handler(
+      toRequest(request, settings.origin, (size) => (taken += size)),
+      request.socket.remoteAddress ?? "",
+    )
+      .then(async (answer) => {
+        response.writeHead(answer.status, Object.fromEntries(answer.headers));
+        if (answer.body) await pipeline(Readable.fromWeb(answer.body as never), response);
+        else response.end();
+      })
+      .catch(() => response.destroy())
+      .finally(() => working.delete(work));
+    working.add(work);
+  });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  server.on("upgrade", (request, socket, head) => {
+    const id = engineIdOf(new URL(request.url ?? "/", settings.origin).pathname);
+    if (!id) return socket.destroy();
+    sockets.handleUpgrade(request, socket, head, (made) => {
+      const own = engine(id);
+      const one = roomSocket(made);
+      own.sockets.add(one);
+      made.on("error", () => {});
+      made.on("close", () => own.sockets.delete(one));
+      made.on("message", (data, binary) => {
+        const work = own.room
+          .message(one, binary ? data : data.toString())
+          .catch(() => {})
+          .finally(() => working.delete(work));
+        working.add(work);
+      });
+      own.room.opened(one);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+  return {
+    port: (server.address() as AddressInfo).port,
+    async settled() {
+      while (working.size > 0) await Promise.allSettled(working);
+    },
+    async tick() {
+      for (const [room, time] of [...wakes]) {
+        if (time > now()) continue;
+        wakes.delete(room);
+        const [kind, id] = room.split(" ") as [string, string];
+        await (kind === "engine" ? engine(id).room : installation(id)).wake();
+      }
+    },
+    taken: () => taken,
+    everything: () =>
+      (db.prepare("SELECT * FROM kept").all() as object[])
+        .map((row) => JSON.stringify(row))
+        .join("\n"),
+    async close() {
+      if (closed) return;
+      closed = true;
+      for (const one of sockets.clients) one.terminate();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      db.close();
+    },
+  };
+}
+
+function roomSocket(made: WebSocket): RoomSocket {
+  return {
+    state: null,
+    send(text) {
+      if (made.readyState !== made.OPEN) throw new Error("closed");
+      made.send(text);
+    },
+    close: (code, reason) => made.close(code, reason),
+  };
+}
+
+function toRequest(
+  request: IncomingMessage,
+  origin: string,
+  took: (size: number) => void,
+): Request {
+  const bodied = request.method !== "GET" && request.method !== "HEAD";
+  // One piece each time the service asks for one, so that what it took is known to the byte.
+  const pieces = bodied ? request[Symbol.asyncIterator]() : null;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(out) {
+        const { done, value } = await pieces!.next();
+        if (done) return out.close();
+        took((value as Uint8Array).byteLength);
+        out.enqueue(value as Uint8Array);
+      },
+      async cancel() {
+        await pieces!.return?.();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return new Request(new URL(request.url ?? "/", origin), {
+    method: request.method ?? "GET",
+    headers: Object.entries(request.headers).flatMap(([name, value]) =>
+      typeof value === "string" ? [[name, value] as [string, string]] : [],
+    ),
+    ...(bodied && { body, duplex: "half" }),
+  });
+}

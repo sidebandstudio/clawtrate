@@ -180,6 +180,8 @@ import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { RunsUsedLine } from "./bots/RunLimit.tsx";
 import { SettingLine } from "./bots/SettingLine.tsx";
+import { HandedCard } from "./cards/HandedCard.tsx";
+import { withoutCardAnswers } from "./hand-to.ts";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
@@ -1290,7 +1292,9 @@ const TranscriptView = memo(function TranscriptView({
       items.flatMap((item) => (item.files ?? []).flatMap((file) => file.artifactId ?? [])),
     );
     for (const [index, item] of items.entries()) {
-      if (item.role === "user") question = { text: itemText(item), before: handed.slice() };
+      // A message sent straight to another bot asked this task's bot nothing.
+      if (item.role === "user" && !item.handedTo)
+        question = { text: itemText(item), before: handed.slice() };
       for (const file of item.files ?? []) handed.push({ file, sentAt: item.timestamp });
       const start = rows.length;
       starts.set(item.id, start);
@@ -1391,7 +1395,9 @@ const TranscriptView = memo(function TranscriptView({
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
       rows.push(
         <CardSlot key={item.id} item={item}>
-          {item.missedRun ? (
+          {item.handedTo ? (
+            <HandedCard item={item} handed={item.handedTo} />
+          ) : item.missedRun ? (
             <MissedRunLine line={item.missedRun} />
           ) : item.runsUsed !== undefined ? (
             <RunsUsedLine
@@ -2326,10 +2332,13 @@ export function Conversation({
   updatingWords?: string | null;
 }) {
   // On the engine a bot's question is a card only while it is open (`withOpenQuestions`).
-  const transcript = useMemo(
-    () => given && withOpenQuestions(given, connection.engine === true),
-    [given, connection.engine],
-  );
+  // An answer to a message sent straight to another bot is in that message's card, not a row.
+  const givenItems = given?.items;
+  const items = useMemo(() => givenItems && withoutCardAnswers(givenItems), [givenItems]);
+  const transcript = useMemo(() => {
+    const drawn = given && items && items !== given.items ? { ...given, items } : given;
+    return drawn && withOpenQuestions(drawn, connection.engine === true);
+  }, [given, items, connection.engine]);
   // Even before anyone speaks, the call has a row of its own.
   const itemCount = (transcript?.items.length ?? 0) + (transcript?.calls?.length ?? 0);
   // Reopening a task on this machine can reuse its Markdown.
