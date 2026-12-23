@@ -15,13 +15,13 @@
       - tab "Pip"
       - tab "Quartermaster of the Family Calendar and Errands"
     - tabpanel "main":
-      - text: Read Gmail Find and read messages.
+      - text: Read Gmail Reads messages without asking each time.
       - switch "Read Gmail"
       - text: Save drafts
       - button "About Save drafts"
       - text: Write drafts in Gmail without sending them.
       - switch "Save drafts"
-      - text: Read calendar See events and their times.
+      - text: Read calendar Reads events without asking each time.
       - switch "Read calendar"
       - text: Send email Not available yet. Off
       - paragraph: Everything here starts off. Choose only what main needs.

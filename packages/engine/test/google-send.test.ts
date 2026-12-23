@@ -1835,7 +1835,7 @@ it("#4108: Send is Off or Ask, never Allow: Off refuses before Gmail, Off while 
   const { taskId, call } = await s.working();
   const email = { to: ["ferry@example.com"], subject: "Harbour supper", body: "lighthouse-key" };
   expect(await call(email)).toEqual({
-    text: `You may not send Gmail from ${DESK}. Only the owner can set it to ask first.`,
+    text: "No Google account lets you send Gmail. Only the owner can set it to ask first, in Settings › Connections.",
     error: true,
   });
   expect(s.fake.api).toEqual([]);

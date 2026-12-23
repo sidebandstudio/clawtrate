@@ -5,12 +5,14 @@ import type { Bot, GoogleAbility, GoogleAccount, GoogleGroup, GoogleOffer } from
 import { GROUP_OF, groupToAdd } from "./connect-words.ts";
 import {
   ABILITY_WORDS,
+  abilityLine,
   ACCESS_WORDS,
   accountNeeds,
   accountState,
   allowedFor,
   listed,
   renewFor,
+  renewLine,
 } from "./words.ts";
 
 /** A starting point: a job a bot can be given just the access for. */
@@ -112,7 +114,7 @@ export function missingFor(
     }
     if (allowed.includes(ability)) return [];
     const renew = before.includes(ability);
-    const line = renew ? ACCESS_WORDS.renew(bot.name) : ABILITY_WORDS[ability].line;
+    const line = renew ? renewLine(account, bot, ability) : abilityLine(account, ability);
     return [{ ability, line, renew, add: null }];
   });
 }

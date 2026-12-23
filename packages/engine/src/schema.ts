@@ -15,6 +15,12 @@ export const CHAT_SERVICE_MIGRATION = CHAT_MIGRATION + 1;
 export const CARD_FILES_MIGRATION = 103;
 /** A bot's weekly limit in tokens (`turns/week-limit.ts`). */
 export const WEEK_LIMIT_MIGRATION = 104;
+/**
+ * Bots' tries on an account that isn't connected and which refusals came at once
+ * (`connections/log.ts`), and which carried words aren't known to be one person's. Its number is
+ * here alone.
+ */
+export const UNKNOWN_ACCOUNT_MIGRATION = 105;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2028,6 +2034,46 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE check_ins ADD COLUMN week_skipped_slot INTEGER;
       ALTER TABLE receipts ADD COLUMN refused_detail_json TEXT;
       CREATE INDEX run_use_by_bot ON run_use (bot_id, ended_at) WHERE bot_id IS NOT NULL;
+    `,
+  },
+  {
+    version: UNKNOWN_ACCOUNT_MIGRATION,
+    // A bot's tries on an account that isn't connected, each refused (`connections/log.ts`). What
+    // the bot called the account isn't kept: it may be anything. And `unproven`: words the engine
+    // carried for a person hold others not known to be that person's, 1, or none, 0; NULL is from
+    // before it was kept. A turn's `read_unproven` says it was given such words of another chat
+    // (`turns/speaker.ts`). A routine the owner's own app made or worded last is theirs alone. A
+    // task's `title_person` is who gave it its name, `several` for nobody known; NULL for a name
+    // from before it was kept, and for one the engine made of the task's own words.
+    // A run from before that read other chats of the record, or was handed a brief, counts as given
+    // such words. A call with no `engine_tool` is known by the tool its title names. One of an agent
+    // that titles its calls in its own words (`toolItemId`) counts too, unless its title names
+    // another tool of the engine's or it read a file.
+    sql: `
+      ALTER TABLE messages ADD COLUMN unproven INTEGER;
+      ALTER TABLE handoffs ADD COLUMN unproven INTEGER;
+      ALTER TABLE check_ins ADD COLUMN unproven INTEGER;
+      ALTER TABLE turns ADD COLUMN read_unproven INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN title_person TEXT;
+      UPDATE check_ins SET unproven = 0 WHERE allowed = 'owner';
+      UPDATE turns SET read_unproven = 1 WHERE id IN (SELECT turn_id FROM brief_handoffs
+        UNION SELECT turn_id FROM items WHERE CASE
+          WHEN engine_tool IS NOT NULL
+            THEN engine_tool IN ('read_task', 'start_brief', 'list_tasks', 'list_routines')
+          ELSE kind = 'tool_call' AND (instr(title, 'read_task') OR instr(title, 'start_brief')
+            OR instr(title, 'list_tasks') OR instr(title, 'list_routines')
+            OR (instr(id, turn_id || ':tool:') = 1 AND NOT instr(title, 'clawtrate')
+              AND NOT (title = 'Read' AND detail_json <> 'null'))) END);
+      ALTER TABLE connection_log ADD COLUMN at_once INTEGER NOT NULL DEFAULT 0;
+
+      CREATE TABLE unknown_account_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bot_id TEXT NOT NULL,
+        bot_sequence INTEGER NOT NULL,
+        agent TEXT NOT NULL,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
+        occurred_at INTEGER NOT NULL
+      );
     `,
   },
 ];

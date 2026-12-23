@@ -65,7 +65,7 @@ import {
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
 import { givenInstructions, madeOn } from "./made-on.ts";
-import { ruledOutAccess } from "../tools/google.ts";
+import { refusedAccess } from "../tools/google.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
@@ -2050,7 +2050,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             kind === "tool_call" &&
             event.title.startsWith(ENGINE_TOOLS)
           )
-            ruledOutAccess(record, held.botId, event.title.slice(ENGINE_TOOLS.length), event.input);
+            refusedAccess(record, held.botId, event.title.slice(ENGINE_TOOLS.length), event.input);
         }
         if (turn.delegated) handedOff(turn);
         return;

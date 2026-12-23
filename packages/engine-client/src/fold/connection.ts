@@ -103,6 +103,7 @@ export function welcomed(
     briefRoutines: frame.briefRoutines === true,
     proposalReceipts: frame.proposalReceipts === true,
     ...(google && { google }),
+    unknownAccounts: frame.unknownAccounts === true,
     pageRevisions: frame.pageRevisions === true,
     botEdits: frame.botEdits === true,
     queueSends: frame.queueSends === true,

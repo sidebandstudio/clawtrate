@@ -66,6 +66,11 @@ export interface ToolContext {
    * engine's own comes before a call.
    */
   readonly ownAsk?: true;
+  /**
+   * The call began with no access to the account it names (`google.ts`), and gets none however long
+   * it waits: `TurnReads.use` didn't look at it.
+   */
+  readonly noAccess?: true;
   /** The files the call would send, as they were when the person said yes to it (`asking.ts`). */
   readonly approved?: readonly OutgoingFile[];
   /** Removes the stored files no task holds. */
@@ -139,6 +144,8 @@ export interface ToolContext {
    * (`turns/speaker.ts`). Absent, or not known, they did not.
    */
   ownersWords?(turnId: string): readonly string[] | undefined;
+  /** The bot asks first, and this call had no card as `Tool.allowed` said it needs none. */
+  readonly unasked?: true;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
   stillAsks?(turnId: string | undefined): boolean;
   /** Holds each turn to reading others' chats or using the owner's accounts (`turn-reads.ts`). */
@@ -524,6 +531,11 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
    * can change while a card is up.
    */
   refusal?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): string | undefined;
+  /**
+   * For a tool that asks first: whether what the person set already allows this very call, so nobody
+   * is asked about it. It only reads. `run` checks the same again, with `context.unasked` set.
+   */
+  allowed?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
   /**
    * For a tool that asks first: the files the call would send, read as they are now, or a refusal
    * with nobody asked. The card lists them, and `refusal` and `run` get them as `context.approved`.

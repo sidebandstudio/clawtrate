@@ -1568,7 +1568,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const key = options.key?.now();
     send(connection, {
       t: "welcome",
-      ...(scopes.includes("owner") && { connections: true as const }),
+      ...(scopes.includes("owner") && {
+        connections: true as const,
+        unknownAccounts: true as const,
+      }),
       // What a new Google sign-in offers here and whether Disconnect works: the owner on this
       // computer alone is told, and nothing of any account.
       ...(options.google &&

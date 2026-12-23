@@ -69,6 +69,7 @@ const SCENES = [
   "unreadable",
   "alone",
   "asking",
+  "guessed",
   "asked",
   "mixed",
   "partly",
@@ -135,8 +136,9 @@ let failing = false;
 let changesLeft = Infinity;
 /** Every change on club is refused (`partly`). */
 let clubFails = false;
-/** What today's attempts read as: two on desk, none at all, or club's unreadable. */
-let reads: "two" | "none" | "unreadable" | "sending" = "two";
+/** What today's attempts read as: two on desk, and one on an account that isn't connected
+ *  (`guessed`), none at all, or club's unreadable. */
+let reads: "two" | "none" | "unreadable" | "sending" | "guessed" = "two";
 
 /** Every bot allowed something on desk (`granted`), in the bots' order. */
 const EVERY_BOT: GoogleAccount["bots"] = [
@@ -186,7 +188,9 @@ export function connectionsScene(
         ? "unreadable"
         : scene === "asking"
           ? "sending"
-          : "two";
+          : scene === "guessed"
+            ? "guessed"
+            : "two";
   const desk: GoogleAccount =
     scene === "disconnected"
       ? { ...DESK, state: "disconnected", offered: [] }
@@ -281,6 +285,13 @@ function activity(connectionId: string): GoogleActivity[] {
       outcome: "ok",
     },
   ];
+}
+
+/** Pip's try on an account that isn't connected, a minute before the page's clock (`guessed`). */
+function guesses(): GoogleActivity[] {
+  if (reads !== "guessed") return [];
+  const at = Date.now() - 60_000;
+  return [{ id: 1, at, botId: "pip", botName: "Pip", ability: "read", outcome: "blocked" }];
 }
 
 /** Pip's email on desk, two minutes before the page's clock, refused (`asking`). */
@@ -446,6 +457,8 @@ export function connectionsCommand(
     command.type !== "readGoogleSendActivity"
   )
     return undefined;
+  if (command.connectionId === null)
+    return Promise.resolve(command.type === "readGoogleActivity" ? guesses() : []);
   const state = get();
   const held = state.connections;
   const account = held?.accounts.find((each) => each.id === command.connectionId);

@@ -1,8 +1,14 @@
 // Settings › Connections' words: what an account needs, who has access on it, what a bot holds,
 // the question before Remove, an attempt's outcome, and which attempts are today's.
-import { HostReplyLost, type GoogleAccount, type GoogleActivity } from "@clawtrate/core";
+import { HostReplyLost, type Bot, type GoogleAccount, type GoogleActivity } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { AbilityRows } from "../src/connections/AccountPage.tsx";
+import { ConnectionsList } from "../src/connections/ConnectionsList.tsx";
 import {
+  ABILITY_WORDS,
+  abilityLine,
   ACCESS_WORDS,
   accountNeeds,
   accountState,
@@ -17,6 +23,7 @@ import {
   outcomeWord,
   mayAsk,
   renewFor,
+  renewLine,
   SEND_ASK_OFFERED,
   sendWords,
   sendOf,
@@ -40,6 +47,70 @@ const desk: GoogleAccount = {
 };
 
 describe("Connections words", () => {
+  it("#4249: Read calendar and Read Gmail say that the bot then reads without asking, also where a setup change turned them off", () => {
+    expect(ABILITY_WORDS["calendar-read"].line).toBe("Reads events without asking each time.");
+    expect(ABILITY_WORDS.read.line).toBe("Reads messages without asking each time.");
+    expect(ABILITY_WORDS.draft.line).not.toContain("without asking");
+    for (const ability of ["read", "calendar-read"] as const)
+      expect(renewLine({}, { name: "Pip" }, ability)).toBe(
+        "Turned off when Pip's setup changed. Once it's on, Pip reads without asking each time.",
+      );
+    expect(renewLine({}, { name: "Pip" }, "draft")).toBe(
+      "Turned off when Pip's setup changed. Turn it on to allow it again.",
+    );
+  });
+
+  it("#4249: with several people on the engine, Read calendar and Read Gmail say that they ask each time, and Save drafts says the same as before", () => {
+    const asks = "Asks each time, because several people use this engine.";
+    for (const ability of ["read", "calendar-read"] as const) {
+      expect(abilityLine({}, ability)).toBe(ABILITY_WORDS[ability].line);
+      expect(abilityLine({ readsAsk: true }, ability)).toBe(asks);
+      expect(renewLine({ readsAsk: true }, { name: "Pip" }, ability)).toBe(
+        "Turned off when Pip's setup changed. Once it's on, Pip asks each time, because several people use this engine.",
+      );
+    }
+    expect(abilityLine({ readsAsk: true }, "draft")).toBe(ABILITY_WORDS.draft.line);
+    expect(renewLine({ readsAsk: true }, { name: "Pip" }, "draft")).toBe(
+      renewLine({}, { name: "Pip" }, "draft"),
+    );
+  });
+
+  it.each([
+    [undefined, "Reads events without asking each time."],
+    [true as const, "Asks each time, because several people use this engine."],
+  ])("#4249: a bot's switches on an account say how its reads ask (%s): %s", (readsAsk, line) => {
+    const rows = renderToStaticMarkup(
+      createElement(AbilityRows, {
+        account: { ...desk, ...(readsAsk && { readsAsk }) },
+        bot: { id: "pip", name: "Pip" } as Bot,
+        busy: false,
+        send: null,
+        offer: { groups: ["mail", "calendar"], disconnect: true },
+        onToggle: () => {},
+      }),
+    );
+    expect(rows).toContain(line);
+    expect(rows.includes("without asking each time")).toBe(!readsAsk);
+  });
+
+  it("#4249: where no Google account can be connected, the list says so of the bots' computer, and names nothing to install", () => {
+    const list = (notHere?: string) =>
+      renderToStaticMarkup(
+        createElement(ConnectionsList, {
+          accounts: [],
+          bots: [],
+          offer: undefined,
+          onOpen: () => {},
+          notHere,
+        }),
+      ).replaceAll("&#x27;", "'");
+    const said = "Emails and Google accounts aren't available yet for bots on Studio.";
+    expect(list("Studio")).toContain(said);
+    expect(list("Studio")).not.toMatch(/install|open/i);
+    expect(list()).not.toContain("aren't available");
+    expect(list()).toContain(ACCESS_WORDS.listNote);
+  });
+
   it("#4249: says what an account needs after its address, in amber only when the owner has something to do", () => {
     expect(accountNeeds(desk)).toBeNull();
     expect(accountNeeds({ ...desk, confirmed: false })).toEqual({

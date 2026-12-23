@@ -21,6 +21,8 @@ export const ACCESS_WORDS = {
   permissions: "Permissions",
   manageAccess: "Manage access",
   noAccess: "No access",
+  notHereYet: (computer: string) =>
+    `Emails and Google accounts aren't available yet for bots on ${computer}.`,
   listNote: "Access is separate for every bot and account. A new bot starts with everything off.",
   bot: "Bot",
   allBots: "All bots",
@@ -39,6 +41,11 @@ export const ACCESS_WORDS = {
   draftsOffAction: "Turn off both",
   notHeld: "This account doesn't give this permission.",
   renew: (bot: string) => `Turned off when ${bot}'s setup changed. Turn it on to allow it again.`,
+  renewRead: (bot: string) =>
+    `Turned off when ${bot}'s setup changed. Once it's on, ${bot} reads without asking each time.`,
+  renewReadAsks: (bot: string) =>
+    `Turned off when ${bot}'s setup changed. Once it's on, ${bot} asks each time, because several people use this engine.`,
+  readAsks: "Asks each time, because several people use this engine.",
   whyNote:
     "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
   approveLine:
@@ -67,6 +74,8 @@ export const ACCESS_WORDS = {
   googleOffLine: "Bots can't use this account.",
   chooseNeedsUpdate: "Update the engine to choose which bots can use this account.",
   noBots: "No bots yet. A new bot starts with all access off.",
+  notConnected: "An account that isn't connected",
+  notConnectedIn: "an account that isn't connected",
   noActivity: "No activity today",
   noActivityLine: "Allowed and refused actions will appear here.",
   loading: "Reading today's activity…",
@@ -111,10 +120,30 @@ export function sendWords(
 export const ABILITY_ORDER: readonly GoogleAbility[] = ["read", "draft", "calendar-read"];
 
 export const ABILITY_WORDS: Record<GoogleAbility, { name: string; line: string }> = {
-  read: { name: "Read Gmail", line: "Find and read messages." },
+  read: { name: "Read Gmail", line: "Reads messages without asking each time." },
   draft: { name: "Save drafts", line: "Write drafts in Gmail without sending them." },
-  "calendar-read": { name: "Read calendar", line: "See events and their times." },
+  "calendar-read": { name: "Read calendar", line: "Reads events without asking each time." },
 };
+
+/** The ability's line on the account: a read there says when it asks each time all the same. */
+export const abilityLine = (
+  { readsAsk }: Pick<GoogleAccount, "readsAsk">,
+  ability: GoogleAbility,
+): string =>
+  readsAsk && ability !== "draft" ? ACCESS_WORDS.readAsks : ABILITY_WORDS[ability].line;
+
+/**
+ * The line of an ability turned off as the bot's setup changed. One that reads says what turning it
+ * on means here too, as its own line does.
+ */
+export function renewLine(
+  { readsAsk }: Pick<GoogleAccount, "readsAsk">,
+  { name }: Pick<Bot, "name">,
+  ability: GoogleAbility,
+): string {
+  if (ability === "draft") return ACCESS_WORDS.renew(name);
+  return readsAsk ? ACCESS_WORDS.renewReadAsks(name) : ACCESS_WORDS.renewRead(name);
+}
 
 /** Names in a sentence: "Pip", "Pip and June", "Pip, June and Otto". */
 export function listed(names: readonly string[]): string {

@@ -21,7 +21,7 @@
       - button "About Save drafts"
       - text: This account doesn't give this permission.
       - button "Add permission, Save drafts": Add permission
-      - text: Read calendar See events and their times.
+      - text: Read calendar Reads events without asking each time.
       - switch "Read calendar"
       - text: Send email Not available yet. Off
       - paragraph: Everything here starts off. Choose only what main needs.

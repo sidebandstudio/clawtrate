@@ -1672,10 +1672,18 @@ export type BridgeCommand =
     }
   /** The person's answer to that question, once, from the page that asked it. */
   | { type: "googleRemovalAnswer"; id: string; yes: boolean }
-  /** An account's attempts since `since`, newest first, without its attempts to send email. */
-  | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
-  /** Each attempt to send email from an account since `since`, with its outcome, newest first. */
-  | { type: "readGoogleSendActivity"; connectionId: string; since: number; stamp: HelloStamp }
+  /**
+   * An account's attempts since `since`, newest first, without its attempts to send email. With
+   * null for the account, those on one that isn't connected.
+   */
+  | { type: "readGoogleActivity"; connectionId: string | null; since: number; stamp: HelloStamp }
+  /** Each attempt to send email since `since`, with its outcome, newest first; the account as above. */
+  | {
+      type: "readGoogleSendActivity";
+      connectionId: string | null;
+      since: number;
+      stamp: HelloStamp;
+    }
   /**
    * An Owner starts linking a bot to Slack or Discord: the service opens in the browser. One at a
    * time: what comes back is read from `serviceLinks.linking`.
@@ -5961,7 +5969,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readGoogleSendActivity":
       return {
         type: command.type,
-        connectionId: id(command.connectionId, "account"),
+        connectionId: command.connectionId === null ? null : id(command.connectionId, "account"),
         since: count(command.since, Number.MAX_SAFE_INTEGER, "since"),
         stamp: phoneStampOf(command.stamp),
       };

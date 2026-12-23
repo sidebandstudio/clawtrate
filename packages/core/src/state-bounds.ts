@@ -1520,6 +1520,7 @@ const connection = object<ConnectionState>()({
   briefRoutines: FLAG,
   proposalReceipts: FLAG,
   google: object<GoogleOffer>()({ groups: list(2, ENUM), disconnect: FLAG }),
+  unknownAccounts: FLAG,
   pageRevisions: FLAG,
   botEdits: FLAG,
   queueSends: FLAG,
@@ -2618,6 +2619,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           }),
         ),
         revokePending: FLAG,
+        readsAsk: FLAG,
         scopeLoss: list(
           3,
           object<NonNullable<GoogleAccount["scopeLoss"]>[number]>()({

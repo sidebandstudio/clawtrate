@@ -814,7 +814,7 @@ describe("a record from before the daily run limit", () => {
     e.raw((db) =>
       db.exec(
         `UPDATE check_ins SET chain_json = '["a"]', undo_json = '{}', person_id = 'someone',
-           allowed = 'operate'`,
+           allowed = 'operate', unproven = NULL`,
       ),
     );
     const rows = (db: DatabaseSync) =>
@@ -834,6 +834,7 @@ describe("a record from before the daily run limit", () => {
     expect(e.record().view((state) => state.checkInSpeaker(id))).toEqual({
       person: "someone",
       allowed: "operate",
+      unproven: true,
     });
     expect(e.record().view((state) => state.checkInAskedFor(id))).toBe(true);
     const { bots } = e.record().shell();

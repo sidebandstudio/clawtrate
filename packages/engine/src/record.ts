@@ -13,6 +13,7 @@ import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
 import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
+import type { ConnectionCapability } from "./wire/frames.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
@@ -99,10 +100,13 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
       : (JSON.parse(String(row.refused_detail_json)) as Payload),
 });
 
-/** Keeps on a turn that it was given words from Slack or Discord, or used an account; or takes it back. */
+/**
+ * Keeps on a turn that it was given words from Slack or Discord, or ones not known to be the
+ * owner's, or used an account; or takes it back.
+ */
 export type MarkTurn = (
   turnId: string,
-  what: "read_service" | "used_account",
+  what: "read_service" | "read_unproven" | "used_account",
   on?: boolean,
 ) => void;
 
@@ -296,6 +300,12 @@ export class EngineRecord {
     const finish = transaction(this.#db, () => access.beginAccess(this.#db, target));
     this.#accessExpiry.schedule();
     return finish;
+  }
+
+  /** A bot's refused try on an account that isn't connected (`connections/log.ts`). */
+  logUnknownAccount(botId: string, capability: ConnectionCapability): void {
+    transaction(this.#db, () => access.logUnknown(this.#db, botId, capability));
+    this.#accessExpiry.schedule();
   }
 
   /** The device sessions and the sharing switch, which no command or event touches. */
