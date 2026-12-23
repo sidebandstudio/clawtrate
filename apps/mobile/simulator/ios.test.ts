@@ -7800,23 +7800,7 @@ describe("the iOS app", () => {
         };
         if (await shoot()) await typeJob("default");
         await typeJob("ax5");
-        // A reading taken while the sheet still moves can find it where it doesn't stay: measure
-        // only once two readings in a row agree on where `ids` are.
-        const atRest = (name: string, ids: readonly string[]) => {
-          let last: string | undefined;
-          return waitForLayout(`${name}: ${ids.join(", ")} at rest`, (at) => {
-            const now = JSON.stringify(ids.map((id) => at.get(id) ?? null));
-            const settled = ids.every((id) => at.has(id)) && now === last;
-            last = now;
-            return settled ? at : null;
-          });
-        };
-        const typing = await atRest("the job typed", [
-          "new-bot-close",
-          "new-bot-job",
-          "new-bot-foot",
-          "new-bot-next",
-        ]);
+        const typing = await layout();
         const [field] = typing.get("new-bot-job")!;
         const [typingFoot] = typing.get("new-bot-foot")!;
         // Under the header, above the foot that sits on the keyboard, with Next whole in it.
@@ -7832,7 +7816,7 @@ describe("the iOS app", () => {
         ] as const) {
           // Measured once the reveal's scroll has settled, as a person sees it.
           await steps(`engine-new-bot-job-ax5-${at}`, [{ inputText: more }, still]);
-          const grown = await atRest(`the job ${at}`, ["new-bot-job", "new-bot-foot"]);
+          const grown = await layout();
           const [tall] = grown.get("new-bot-job")!;
           expect(tall!.y2, `the job's last line, ${at}`).toBeLessThanOrEqual(
             grown.get("new-bot-foot")![0]!.y1,
@@ -7855,7 +7839,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-new-bot-account-ax5", "dark");
         // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
-        const picking = await atRest("the accounts", ["new-bot", "new-bot-foot"]);
+        const picking = await layout();
         const [foot] = picking.get("new-bot-foot")!;
         expect(foot!.y2 - foot!.y1).toBeLessThanOrEqual(picking.get("new-bot")![0]!.y2 * 0.36);
         const codex = { id: "new-bot-account", text: ".*Codex.*" };
@@ -7864,7 +7848,7 @@ describe("the iOS app", () => {
           tap(codex),
         ]);
         await shoot("engine-new-bot-account-chosen-ax5", "dark");
-        const chosen = await atRest("Codex chosen", ["new-bot-account", "new-bot-foot"]);
+        const chosen = await layout();
         const [row] = chosen.get("new-bot-account")!.filter((box) => /Codex/.test(box.text));
         expect(row!.y2).toBeLessThanOrEqual(chosen.get("new-bot-foot")![0]!.y1);
         await steps("engine-new-bot-ax5-close", [
