@@ -119,6 +119,8 @@ export function standInEngine(team: string, seen: (packed: Packed) => void = () 
 /**
  * The stand-in, whose Mac tarballs carry connections.node as the engine's packaging compiles it from
  * the settings it is given, with `xcrun` for the compiler. Then it submits a program to the notary.
+ * The feed and the sums stay those of the stand-in's own tarballs, which the app's stand-in carries
+ * too: it is for tests that end once the release is staged, and publishing refuses it.
  */
 export function compiledEngine(team: string, xcrun: string): PackEngine {
   return async (runner, version, out, session, given) => {

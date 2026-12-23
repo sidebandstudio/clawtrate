@@ -3649,6 +3649,15 @@ describe("a release given the early groups without a client", () => {
     GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET: CLIENT.CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET,
   };
   const ASKED = [...SECRET_NAMES, ...Object.keys(PAIR)];
+  /** The two programs the client is for, with what each sees. */
+  const COMPILER = {
+    tool: expect.stringMatching(/^xcrun-\w+\.cjs clang$/),
+    sees: [ID, SECRET],
+  };
+  const APP_BUILD = {
+    tool: `${basename(process.execPath)} candidate-build.ts`,
+    sees: [ID, SECRET, GROUPS],
+  };
   const OFF = '{"clientId":"","groups":[]}';
   const EARLY =
     '{"clientId":"","groups":[],"early":{"clientId":"early-client","clientSecret":"made-up-early","groups":["calendar"]}}';
@@ -3777,10 +3786,8 @@ copyFileSync(file, ${JSON.stringify(module)});
     expect(ended, output.join("\n")).toBe(0);
     expect(asked).toEqual(ASKED);
     expect(carried(module)).toEqual(everySlice(EARLY));
-    // In its environment, arguments or input.
-    expect(seen.filter(({ sees }) => sees.length > 0)).toEqual([
-      { tool: `${basename(process.execPath)} candidate-build.ts`, sees: [ID, SECRET, GROUPS] },
-    ]);
+    // In its environment, arguments or input. The engine's compiler reads it, once for each slice.
+    expect(seen.filter(({ sees }) => sees.length > 0)).toEqual([COMPILER, COMPILER, APP_BUILD]);
     expect(seen.map(({ tool }) => tool)).toEqual(
       expect.arrayContaining([
         ...["git status", "gh api", "security -i", "xcrun clang", "check-zip"].map((tool) =>
@@ -3817,7 +3824,9 @@ copyFileSync(file, ${JSON.stringify(module)});
       const { ended, seen } = await release({ [GROUPS]: "calendar" }, undefined, engine, app);
       expect(ended).toBe(1);
       expect(output.join("\n")).toContain("connections.node could not be compiled (exit 1).");
-      expect(seen.filter(({ sees }) => sees.length > 0)).toHaveLength(app === "fails" ? 1 : 0);
+      expect(seen.filter(({ sees }) => sees.length > 0)).toEqual(
+        app === "fails" ? [COMPILER, COMPILER, APP_BUILD] : [COMPILER],
+      );
       expect(holdsValue(output.join("\n"))).toBe(false);
       expect(holders()).toEqual([]);
       expect(readdirSync(temp)).toEqual([]);
