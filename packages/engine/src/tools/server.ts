@@ -685,7 +685,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.computerName && { computerName: options.computerName }),
     ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,
-    ...(computer && { endMacUse: () => computer.revoke(grant.botId) }),
+    ...(computer && { endMacUse: () => computer.endOnce(grant.botId) }),
     turnReads,
   });
 

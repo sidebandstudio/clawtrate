@@ -167,8 +167,11 @@ export interface ToolContext {
   readonly unasked?: true;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
   stillAsks?(turnId: string | undefined): boolean;
-  /** Ends the bot's use of this Mac now, in whichever chat; absent where no bot can use it. */
-  endMacUse?(): void;
+  /**
+   * Ends the bot's use of this Mac on a yes for one run alone, in whichever chat, and answers whether
+   * there was one; absent where no bot can use it.
+   */
+  endMacUse?(): boolean;
   /** Holds each turn to reading others' chats or using the owner's accounts (`turn-reads.ts`). */
   readonly turnReads?: TurnReads;
 }

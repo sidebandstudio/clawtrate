@@ -1258,9 +1258,25 @@ describe("#3873: a bot changes whether it uses the Mac without asking", () => {
     expect((await other.call("set_mac_access", asks)).said).toContain(already);
     expect(await theirs.use(LOOK)).toMatchObject({ error: false });
     const mine = await e.working();
-    expect((await mine.call("set_mac_access", asks)).said).toContain(already);
+    expect((await mine.call("set_mac_access", asks)).said).toContain(
+      "You ask before each use of this Mac already. What you were doing on it has ended.",
+    );
     expect(await theirs.use(LOOK)).toEqual({ said: STOPPED, error: true });
     expect(await e.cards(mine.taskId)).toEqual([]);
+    expect((await mine.call("set_mac_access", asks)).said).toContain(already);
+  });
+
+  it("#3873: told to ask when it does already, it leaves a card that waits in another chat open", async () => {
+    const e = await engineOn(mac());
+    const [first, second] = [await e.working(), await e.working()];
+    const looking = first.use(LOOK);
+    const card = await e.card(first.taskId);
+    expect((await second.call("set_mac_access", asks)).said).toContain(
+      "You ask before each use of this Mac already. Nothing was changed.",
+    );
+    expect(await e.status(first.taskId, card)).toBe("open");
+    await e.answer(card, "allow_once");
+    expect(await looking).toMatchObject({ error: false });
   });
 
   it.each<[string, (e: Engine) => Promise<unknown>, [boolean, string]]>([

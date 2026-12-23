@@ -723,6 +723,16 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       }
     },
     /**
+     * Ends the bot's use of the Mac on a yes for one run alone, which no setting keeps, and answers
+     * whether there was one. A card still open stays: it asks, as the bot should.
+     */
+    endOnce(botId: string): boolean {
+      if (owner?.botId !== botId || !owner.yes || owner.stop.signal.aborted) return false;
+      owner.stop.abort();
+      host?.close();
+      return true;
+    },
+    /**
      * The bot's level changed. A card open for the level before closes, and its call asks anew. Down
      * to View only, what the bot is doing on the Mac stops at once, as when its access is turned
      * off, and its next call starts over, so it may still look. One the person stopped stays so.

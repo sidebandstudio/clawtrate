@@ -9,6 +9,7 @@ import { defineTool, refuse } from "./tool.ts";
 
 const FREE_ALREADY = "You may use this Mac without asking already. Nothing was changed.";
 const ASKS_ALREADY = "You ask before each use of this Mac already. Nothing was changed.";
+const ENDED = "You ask before each use of this Mac already. What you were doing on it has ended.";
 
 export const setMacAccess = defineTool({
   name: "set_mac_access",
@@ -32,7 +33,7 @@ export const setMacAccess = defineTool({
     const to = context.record.view((state) => macYesTo(state, context.botId, free));
     if (to === undefined) return refuse(MAC_LEVEL_WORDS.cantHere);
     const { botId, taskId, turnId } = context;
-    const said = await changeSetting(
+    let said = await changeSetting(
       context,
       "uses-mac",
       botId,
@@ -46,9 +47,10 @@ export const setMacAccess = defineTool({
     if (
       said === ASKS_ALREADY &&
       context.refusal("setting.change.bot", change) === undefined &&
-      !runAsks(context, "manage", false)
+      !runAsks(context, "manage", false) &&
+      context.endMacUse?.()
     )
-      context.endMacUse?.();
+      said = ENDED;
     return `${said} Don't use this Mac, or ask to, until the person writes to you here again.`;
   },
 });
