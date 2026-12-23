@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
-import { Button, Txt } from "../src/components/ui.tsx";
+import { contrastOf, mix } from "../../../packages/ui/src/appearance/colour.ts";
+import { Button, Txt, type ButtonVariant } from "../src/components/ui.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 vi.mock("react-native", () => ({
@@ -17,13 +18,17 @@ afterEach(async () => {
   rendered = undefined;
 });
 
-async function pill(scheme: "light" | "dark", disabled = false) {
+async function pill(
+  scheme: "light" | "dark",
+  disabled = false,
+  variant: ButtonVariant = "default",
+) {
   await act(async () => {
     rendered = create(
       createElement(
         ThemeContext.Provider,
         { value: themeFor(scheme) },
-        createElement(Button, { label: "Edit", onPress: () => {}, disabled }),
+        createElement(Button, { label: "Edit", onPress: () => {}, disabled, variant }),
       ),
     );
   });
@@ -84,5 +89,24 @@ it.each(["light", "dark"] as const)(
     expect(pressed.backgroundColor).toBe(c["bg-inset"]);
     expect(pressed.backgroundColor).toMatch(/^#[0-9a-f]{6}$/);
     expect(pressed.backgroundColor).not.toBe(c["button-fill"]);
+  },
+);
+
+it.each(["light", "dark"] as const)(
+  "#1905: a pressed primary pill on %s keeps its label at 4.5:1 or more against its pressed fill",
+  async (scheme) => {
+    const { label } = await pill(scheme, false, "primary");
+    const pressable = rendered!.root.find((node) => String(node.type) === "Pressable");
+    const [pressed] = pressable.props.style({ pressed: true });
+    const { c } = themeFor(scheme);
+    expect(pressed.backgroundColor).toMatch(/^#[0-9a-f]{6}$/);
+    for (const surface of ["bg", "bg-rail", "bg-raised", "bg-bubble", "bg-inset"] as const) {
+      // The pill's layer, fill and label together, as drawn over the surface behind it.
+      const drawn = (color: string) => mix(c[surface], color, pressed.opacity ?? 1);
+      expect(
+        contrastOf(drawn(c[label as "text-inverse"]), drawn(pressed.backgroundColor)),
+        surface,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   },
 );

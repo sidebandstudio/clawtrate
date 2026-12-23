@@ -208,8 +208,10 @@ export function Button({
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
           paddingHorizontal: small ? S["space-4"] : S["space-5"],
           borderRadius: 999,
-          // Solid: a translucent press composites to nearly the dark grey on a notice (#1905).
-          backgroundColor: pressed && !disabled ? c["bg-inset"] : rest,
+          // Solid: a translucent press composites to nearly the dark grey on a notice (#1905). An
+          // inverse pill dims its own fill instead, as Home's New task does, so its label stays readable.
+          backgroundColor: pressed && !disabled && variant !== "primary" ? c["bg-inset"] : rest,
+          ...(pressed && !disabled && variant === "primary" && { opacity: 0.7 }),
           ...(variant === "default" && !disabled && secondaryLine(c)),
           alignItems: "center",
           justifyContent: "center",
