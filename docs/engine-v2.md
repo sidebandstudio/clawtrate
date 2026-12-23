@@ -349,6 +349,8 @@ Each check that holds prints a line starting `proved:`; a line starting `seen:` 
 
 What it cannot prove: anything on Windows (the workflow has no Windows runner, and the script prints that it does not prove that system and stops); an install on Linux; a finished sign-in, so no turn runs on a real program; and what a person's own computer has that a fresh runner does not.
 
+`packages/engine/proofs/mark-on-mac.ts` marks a device as the owner's from the administrator's Terminal, with a Mac's own accounts, `ssh` and `sudo`. `.github/workflows/mark-proof.yml` runs it on a GitHub-hosted `macos-15` runner, on a pull request that changes the files it lists and when started by hand. It is not a required check. Both refuse any other computer, as above: the script makes an account and turns Remote Login on. It installs the packaged engine in a new administrator's home, pairs a device with it, and runs the line the app shows (`packages/machines/src/mark.ts`) over `ssh localhost` in a terminal, typing the password, the codes and the answers. It proves that the engine in that home takes the code, that `n` changes nothing, that three wrong codes end it, and that `y` marks the device. The password and the codes are made up in the run, masked and never printed.
+
 ## Run the engine
 
 ```sh
