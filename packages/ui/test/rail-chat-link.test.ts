@@ -1,0 +1,850 @@
+// A chat link that launched the app, taken by the real Rail through the real held link, while
+// another computer's engine is still connecting. The window's states are made up and stepped by
+// hand: the host lists a computer whose engine hasn't said its id yet with none, as on a cold launch.
+import {
+  deliverChatLink,
+  initialState,
+  OPEN_LINK,
+  type Bot,
+  type BotHome,
+  type BridgeCommand,
+  type ChatLinkDelivery,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { LINK_WORDS } from "../src/chat-links.ts";
+import { onLinkWords, takeLinkWords } from "../src/link-words.ts";
+import { OtherComputerSheetProvider } from "../src/OtherComputer.tsx";
+import { Rail } from "../src/Rail.tsx";
+import { useSelection } from "../src/selection.ts";
+import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
+import type { NeedsYouRow } from "../src/needs-you/words.ts";
+import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
+
+setUpRailWorld();
+
+const HERE = "11111111-1111-4111-8111-111111111111";
+const STUDIO = "22222222-2222-4222-8222-222222222222";
+const LAB = "55555555-5555-4555-8555-555555555555";
+const STUDIO_TASK = "33333333-3333-4333-8333-333333333333";
+
+const bot = (id: string, name: string): Bot => ({
+  id,
+  name,
+  emoji: null,
+  avatarUrl: null,
+  theme: null,
+  model: null,
+  isDefault: false,
+});
+const task = (key: string, botId: string, title: string, isMain = false): Task => ({
+  key,
+  botId,
+  sessionId: null,
+  title,
+  preview: null,
+  updatedAt: null,
+  status: "idle",
+  unread: false,
+  isMain,
+});
+// The same bot id on both machines: a link for one never opens the other's.
+const hereTasks = { otto: [task("agent:otto:main", "otto", "Main", true)] };
+const studioTasks = {
+  otto: [
+    task("agent:otto:main", "otto", "Main", true),
+    task(STUDIO_TASK, "otto", "Studio storage"),
+  ],
+};
+const ottoHere = bot("otto", "Otto");
+const ottoStudio = bot("otto", "Otto");
+
+type Machine = "connecting" | "connected" | "ended" | "removed";
+
+/** The window on `on`, with Studio (and Lab, when listed) as the host lists them. */
+function windowOn(
+  on: "here" | "studio",
+  studio: Machine,
+  lab: Machine | null = null,
+  connectedAt = 1,
+): ClawtrateState {
+  const gatewayId = on === "here" ? HERE : STUDIO;
+  const target = on === "here" ? 1 : 2;
+  const read = { gatewayId, target, connectedAt };
+  const other = (id: string, name: string, engine: string, machine: Machine): BotHome[] =>
+    machine === "removed"
+      ? []
+      : [
+          {
+            id,
+            name,
+            kind: "code",
+            current: on === id,
+            connected: machine === "connected",
+            gatewayId: machine === "connected" ? engine : null,
+            ...(machine === "ended" && { ended: true as const }),
+            bots: machine === "connected" ? [ottoStudio] : [],
+            tasksByBot: machine === "connected" ? studioTasks : {},
+          },
+        ];
+  return {
+    ...initialState,
+    botHomeId: on,
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      gatewayId,
+      target,
+      connectedAt,
+      canOperate: true,
+      canAnswer: true,
+      canApprove: true,
+      canManage: true,
+    },
+    discovery: {
+      ...initialState.discovery,
+      status: "ready",
+      botsRead: read,
+      tasksRead: read,
+    },
+    bots: [on === "here" ? ottoHere : ottoStudio],
+    tasksByBot: on === "here" ? hereTasks : studioTasks,
+    botHomes: [
+      {
+        id: "here",
+        name: "This PC",
+        kind: "here",
+        current: on === "here",
+        connected: true,
+        gatewayId: HERE,
+        bots: [ottoHere],
+        tasksByBot: hereTasks,
+      },
+      ...other("studio", "Studio", STUDIO, studio),
+      ...(lab ? other("lab", "Lab", LAB, lab) : []),
+    ],
+  };
+}
+
+/** A host whose state the test steps, which moves the window to a machine when asked. */
+function scriptedHost(first: ClawtrateState) {
+  let state = first;
+  const listeners = new Set<(state: ClawtrateState) => void>();
+  let giveLink: ((delivery: ChatLinkDelivery) => void) | null = null;
+  const commands: BridgeCommand[] = [];
+  const set = (next: ClawtrateState) => {
+    state = next;
+    for (const listener of listeners) listener(state);
+  };
+  const run = async (command: BridgeCommand) => {
+    commands.push(command);
+    if (command.type === "useBotHome" && command.homeId === "studio") {
+      const studio = state.botHomes?.find((home) => home.id === "studio");
+      if (!studio?.connected) return false;
+      const lab = state.botHomes?.find((home) => home.id === "lab");
+      set(
+        windowOn("studio", "connected", lab ? (lab.connected ? "connected" : "connecting") : null),
+      );
+      return true;
+    }
+    return undefined;
+  };
+  const bridge = {
+    getState: () => state,
+    subscribe: (listener: (state: ClawtrateState) => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    send: async (command: BridgeCommand) => {
+      await run(command);
+    },
+    invoke: run,
+    onChatLink: (listener: (delivery: ChatLinkDelivery) => void) => {
+      giveLink = listener;
+      return () => (giveLink = null);
+    },
+    info: { kind: "desktop", version: "0.0.0-test" },
+  } as unknown as ClawtrateBridge;
+  return {
+    bridge,
+    commands,
+    state: () => state,
+    step: (next: ClawtrateState) => act(async () => set(next)),
+    link: (id: number, raw: string) =>
+      act(async () => {
+        giveLink!(deliverChatLink(id, raw));
+      }),
+    /** Another computer's setup link, as the host hands it on. */
+    pair: (id: number) =>
+      act(async () => {
+        giveLink!({ id, status: "pair", link: PAIR_LINK });
+      }),
+  };
+}
+
+/** The tasks a link to what waits for the person cleared the way to, or null for the list. */
+const waitingShown: (string | null)[] = [];
+/** The sidebar is inert, as under the Work drawer or a whole-window file. Read as Rail draws. */
+let railInert = false;
+
+function RailOnState() {
+  const state = useClawtrateState();
+  const selection = useSelection(state, true);
+  return createElement(Rail, {
+    botHomes: state.botHomes,
+    botHomeId: state.botHomeId,
+    bots: selection.listed,
+    knownBotIds: state.bots.map((each) => each.id),
+    tasksByBot: state.tasksByBot,
+    discovery: state.discovery,
+    connection: state.connection,
+    catchingUp: false,
+    selection,
+    onePane: false,
+    onOpen: () => {},
+    onShowList: () => {},
+    onShowWaiting: (only: NeedsYouRow | null) => {
+      waitingShown.push(only?.taskKey ?? null);
+      return true;
+    },
+    onOpenSettings: () => {},
+    onNewBot: () => {},
+    inert: railInert,
+    interactive: true,
+    sidebar: state.sidebar,
+  });
+}
+
+/** What the person does in the window reaches these listeners, as it does the page's. */
+const page = new Map<string, Set<EventListener>>();
+const listenersOn = () => ACTS.reduce((sum, type) => sum + (page.get(type)?.size ?? 0), 0);
+const ACTS = ["pointerdown", "click", "input", "drop", "blur"];
+const touch = (type = "pointerdown", key?: string) =>
+  act(async () => {
+    const event = Object.assign(new Event(type), key === undefined ? {} : { key });
+    for (const listener of page.get(type) ?? []) listener(event);
+  });
+
+/** The words the window hands out, listened to only for the app launched last. */
+let stopListening = () => {};
+
+async function launch(first: ClawtrateState) {
+  const host = scriptedHost(first);
+  const handed: { gatewayId: string; taskKey: string; text: string }[] = [];
+  stopListening();
+  stopListening = onLinkWords(() => {
+    for (const [gatewayId, taskKey] of [
+      [STUDIO, STUDIO_TASK],
+      [STUDIO, "agent:otto:main"],
+      [HERE, "agent:otto:main"],
+    ] as const) {
+      const words = takeLinkWords(gatewayId, taskKey);
+      if (words) handed.push({ gatewayId, taskKey, text: words.text });
+    }
+  });
+  let tree!: Renderer;
+  await act(async () => {
+    tree = create(
+      createElement(BridgeProvider, {
+        bridge: host.bridge,
+        children: createElement(OtherComputerSheetProvider, {
+          here: "this PC",
+          children: createElement(RailOnState),
+        }),
+      }),
+    );
+  });
+  const notices = () =>
+    tree.root.findAllByProps({ "data-testid": "rail-notice" }).map((node) => textOf(node));
+  /** What the sidebar's announcer says now. */
+  const said = () =>
+    tree.root
+      .findAllByProps({ className: "visually-hidden", role: "status" })
+      .map((node) => textOf(node))
+      .join("");
+  const settle = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  /** Presses a button of the link's notice. */
+  const press = (name: string) =>
+    act(async () => {
+      const button = tree.root
+        .findAllByProps({ "data-testid": "rail-notice" })
+        .flatMap((notice) => notice.findAll((node) => node.type === "button"))
+        .find((node) => textOf(node) === name || node.props["aria-label"] === name);
+      (button!.props.onClick as () => void)();
+    });
+  return { ...host, tree, handed, notices, said, settle, wait, press };
+}
+
+const link = (gateway: string, rest: string) =>
+  `clawtrate://chat?bot=otto&gateway=${gateway}&${rest}`;
+/** Nothing but the window's move to Studio went: no message, no draft written. */
+const onlyMoves = (commands: BridgeCommand[]) =>
+  commands.filter((command) => command.type !== "useBotHome" || command.homeId !== "studio");
+
+const PAIR_LINK = "clawtrate://pair?host=studio.example.net&code=ABCDEFGHIJKLMNOPQRST";
+/** A bot's page, in its own frame, as the element that has the window's keyboard. */
+const FRAME = { tagName: "IFRAME", matches: () => false };
+const keyboardIn = (element: object | null) =>
+  void ((document as unknown as { activeElement: object | null }).activeElement = element);
+const WAITING = LINK_WORDS.waiting(null);
+const READY = LINK_WORDS.ready("Studio") + LINK_WORDS.open;
+const TASK_LINK = link(STUDIO, `task=${STUDIO_TASK}&text=Check%20the%20backups`);
+const moves = (commands: BridgeCommand[]) =>
+  commands.filter((command) => command.type === "useBotHome").length;
+/** This PC, on screen, dropped: its id and its bots are the ones it had. */
+const hereOffline = (studio: Machine): ClawtrateState => {
+  const state = windowOn("here", studio);
+  return {
+    ...state,
+    connection: { ...state.connection, status: "reconnecting" },
+    discovery: { ...state.discovery, botsRead: null, tasksRead: null },
+    botHomes: state.botHomes!.map((home) => (home.current ? { ...home, connected: false } : home)),
+  };
+};
+
+/** Otto's main task asks the person something: the one thing that waits. */
+const asking = (state: ClawtrateState): ClawtrateState => ({
+  ...state,
+  tasksByBot: {
+    otto: state.tasksByBot.otto!.map((each) =>
+      each.isMain
+        ? {
+            ...each,
+            status: "waiting" as const,
+            asking: { requestId: "q-1", kind: "question" as const, prompt: "Done?", createdAt: 1 },
+          }
+        : each,
+    ),
+  },
+});
+
+describe("A chat link taken while another computer connects", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    page.clear();
+    waitingShown.length = 0;
+    railInert = false;
+    vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: unknown) => {
+      page.set(type, (page.get(type) ?? new Set()).add(listener as EventListener));
+    });
+    vi.spyOn(window, "removeEventListener").mockImplementation(
+      (type: string, listener: unknown) => void page.get(type)?.delete(listener as EventListener),
+    );
+    (window as { dispatchEvent?: unknown }).dispatchEvent = (event: Event) => {
+      for (const listener of page.get(event.type) ?? []) listener(event);
+      return true;
+    };
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    delete (window as { dispatchEvent?: unknown }).dispatchEvent;
+    keyboardIn(null);
+    stopListening();
+  });
+
+  it("#103: a link for a computer still connecting at launch opens on it once it connects, once and unsent", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, link(STUDIO, `task=${STUDIO_TASK}&text=Check%20the%20backups`));
+    await app.settle();
+    expect(app.notices(), "said at once").toEqual([WAITING]);
+    expect(app.handed).toEqual([]);
+    expect(app.commands).toEqual([]);
+
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.state().botHomeId, "on Studio, the machine the link names").toBe("studio");
+    expect(app.handed).toEqual([
+      { gatewayId: STUDIO, taskKey: STUDIO_TASK, text: "Check the backups" },
+    ]);
+    expect(app.notices().join(" ")).toContain(LINK_WORDS.added);
+    expect(onlyMoves(app.commands), "nothing sent, no draft replaced").toEqual([]);
+
+    // Later changes never open it again.
+    await app.step(windowOn("studio", "connected", null, 2));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(IDENTITY_WAIT_MS * 2);
+    });
+    expect(app.handed).toHaveLength(1);
+    expect(app.commands.filter((command) => command.type === "useBotHome")).toHaveLength(1);
+  });
+
+  it("#103: a newer link replaces one still waiting, and only the newer opens", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, link(STUDIO, `task=${STUDIO_TASK}&text=First`));
+    await app.settle();
+    await app.link(2, link(STUDIO, "text=Second"));
+    await app.settle();
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.handed).toEqual([{ gatewayId: STUDIO, taskKey: "agent:otto:main", text: "Second" }]);
+  });
+
+  it("#103: a link waits no longer than a press does, says what it can't open, and a computer connecting later opens nothing", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, link(STUDIO, "text=Hi"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(IDENTITY_WAIT_MS - 1);
+    });
+    expect(app.notices()).toEqual([WAITING]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(app.notices(), "it may be Studio's, which never said its id").toEqual([
+      LINK_WORDS.unknown,
+    ]);
+
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.state().botHomeId, "the link is gone: nothing takes the window").toBe("here");
+    expect(app.handed).toEqual([]);
+    expect(app.commands).toEqual([]);
+  });
+
+  it("#103: a link for a computer whose session ended or that was removed says so at once, and never opens the same bot here", async () => {
+    const ended = await launch(windowOn("here", "ended"));
+    await ended.link(1, link(STUDIO, "text=Hi"));
+    await ended.settle();
+    expect(ended.notices().join(" ")).toContain(LINK_WORDS.notPaired);
+
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, link(STUDIO, "text=Hi"));
+    await app.settle();
+    await app.step(windowOn("here", "removed"));
+    await app.settle();
+    expect(app.notices().join(" ")).toContain(LINK_WORDS.notPaired);
+    expect(app.handed, "This PC's Otto is another bot").toEqual([]);
+    expect(app.commands).toEqual([]);
+  });
+
+  it("#103: a computer that connects as another engine opens nothing for the link, and says so", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, link(LAB, "text=Hi"));
+    await app.settle();
+    expect(app.notices()).toEqual([WAITING]);
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.notices().join(" ")).toContain(LINK_WORDS.notPaired);
+    expect(app.state().botHomeId).toBe("here");
+    expect(app.handed).toEqual([]);
+  });
+
+  it("#103: a computer still connecting never holds up a link for one that is connected", async () => {
+    const app = await launch(windowOn("here", "connected", "connecting"));
+    await app.link(1, link(STUDIO, `task=${STUDIO_TASK}&text=Now`));
+    await app.settle();
+    expect(app.state().botHomeId).toBe("studio");
+    expect(app.handed).toEqual([{ gatewayId: STUDIO, taskKey: STUDIO_TASK, text: "Now" }]);
+
+    const home = await launch(windowOn("here", "connecting", "connecting"));
+    await home.link(1, link(HERE, "text=Here"));
+    await home.settle();
+    expect(home.state().botHomeId).toBe("here");
+    expect(home.handed).toEqual([{ gatewayId: HERE, taskKey: "agent:otto:main", text: "Here" }]);
+  });
+
+  it("#103: a press while a link waits keeps the window where it is, and Open then opens the chat once", async () => {
+    // A screen reader or switch control presses with a click alone.
+    for (const kind of ["pointerdown", "click", "input", "drop"]) {
+      const app = await launch(windowOn("here", "connecting"));
+      const listening = listenersOn();
+      await app.link(1, TASK_LINK);
+      await app.settle();
+      await touch(kind);
+      await app.step(windowOn("here", "connected"));
+      await app.settle();
+      expect(app.state().botHomeId, kind).toBe("here");
+      expect(app.commands, kind).toEqual([]);
+      expect(app.handed).toEqual([]);
+      expect(app.notices(), "offered, and it stays").toEqual([READY]);
+      expect(listenersOn(), "it listens no longer").toBe(listening);
+      await app.wait(IDENTITY_WAIT_MS * 4);
+      expect(app.notices()).toEqual([READY]);
+
+      await app.press(LINK_WORDS.open);
+      await app.settle();
+      expect(app.state().botHomeId).toBe("studio");
+      expect(app.handed).toEqual([
+        { gatewayId: STUDIO, taskKey: STUDIO_TASK, text: "Check the backups" },
+      ]);
+      expect(app.notices()).toEqual([LINK_WORDS.added]);
+      expect(onlyMoves(app.commands), "nothing sent").toEqual([]);
+      await app.wait(IDENTITY_WAIT_MS * 2);
+      expect(moves(app.commands)).toBe(1);
+      expect(app.handed).toHaveLength(1);
+      app.tree.unmount();
+    }
+  });
+
+  it("#103: a press before a link came, or after one opened, holds no link back", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await touch();
+    await app.link(1, link(STUDIO, "text=First"));
+    await app.settle();
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    await touch();
+    await app.link(2, link(STUDIO, "text=Second"));
+    await app.settle();
+    expect(app.handed.map((words) => words.text)).toEqual(["First", "Second"]);
+  });
+
+  it("#103: the same link again goes on with the same wait: its time, and what the person did", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, TASK_LINK);
+    await app.wait(10_000);
+    await app.link(2, TASK_LINK);
+    await app.wait(IDENTITY_WAIT_MS - 10_001);
+    expect(app.notices()).toEqual([WAITING]);
+    await app.wait(1);
+    expect(app.notices(), "15 seconds from the first press").toEqual([LINK_WORDS.unknown]);
+    await app.wait(60_000);
+    expect(app.notices(), "still there to read").toEqual([LINK_WORDS.unknown]);
+
+    // Pressed again after its refusal, it waits anew.
+    await app.link(3, TASK_LINK);
+    await app.settle();
+    expect(app.notices()).toEqual([WAITING]);
+    await touch();
+    await app.link(4, TASK_LINK);
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.state().botHomeId).toBe("here");
+    expect(app.notices()).toEqual([READY]);
+
+    // Pressed once more now that its chat is there, it opens, once.
+    await app.link(5, TASK_LINK);
+    await app.settle();
+    expect(app.state().botHomeId).toBe("studio");
+    expect(app.handed).toHaveLength(1);
+    expect(app.notices()).toEqual([LINK_WORDS.added]);
+  });
+
+  it("#103: a newer link takes the place of one offered, and starts its own wait", async () => {
+    const app = await launch(windowOn("here", "connecting", "connecting"));
+    await app.link(1, link(STUDIO, "text=First"));
+    await app.settle();
+    await touch();
+    await app.step(windowOn("here", "connected", "connecting"));
+    await app.settle();
+    expect(app.notices()).toEqual([READY]);
+
+    await app.link(2, link(LAB, "text=Second"));
+    await app.settle();
+    expect(app.notices(), "the first is gone, with its Open").toEqual([WAITING]);
+    await app.wait(IDENTITY_WAIT_MS - 1);
+    await touch();
+    await app.step(windowOn("here", "connected", "connected"));
+    await app.settle();
+    expect(app.notices()).toEqual([LINK_WORDS.ready("Lab") + LINK_WORDS.open]);
+    // A third, for a chat that is there, opens at once, and is the only one that does.
+    await app.link(3, link(STUDIO, "text=Third"));
+    await app.settle();
+    expect(app.handed.map((words) => words.text)).toEqual(["Third"]);
+    expect(moves(app.commands)).toBe(1);
+    expect(app.notices()).toEqual([LINK_WORDS.added]);
+  });
+
+  it("#103: Open looks the chat up as it is then: a computer or task gone since opens nothing", async () => {
+    const offer = async () => {
+      const app = await launch(windowOn("here", "connecting"));
+      await app.link(1, TASK_LINK);
+      await app.settle();
+      await touch();
+      await app.step(windowOn("here", "connected"));
+      await app.settle();
+      expect(app.notices()).toEqual([READY]);
+      return app;
+    };
+    const studioIs = (state: ClawtrateState, change: Partial<BotHome>): ClawtrateState => ({
+      ...state,
+      botHomes: state.botHomes!.map((home) =>
+        home.id === "studio" ? { ...home, ...change } : home,
+      ),
+    });
+    const ready = windowOn("here", "connected");
+    for (const [now, refusal] of [
+      [studioIs(ready, { connected: false }), LINK_WORDS.offline("Studio")],
+      [windowOn("here", "removed"), LINK_WORDS.notPaired],
+      [
+        studioIs(ready, { tasksByBot: { otto: [studioTasks.otto[0]!] } }),
+        LINK_WORDS.noTask("Studio"),
+      ],
+    ] as const) {
+      const app = await offer();
+      await app.step(now);
+      const listed = now.botHomes!.some((home) => home.id === "studio");
+      expect(app.notices()).toEqual([LINK_WORDS.ready(listed ? "Studio" : null) + LINK_WORDS.open]);
+      await app.press(LINK_WORDS.open);
+      await app.settle();
+      expect(app.notices()).toEqual([refusal]);
+      await app.step(ready);
+      await app.settle();
+      expect(app.state().botHomeId, "nothing opens after a refusal").toBe("here");
+      expect(app.commands).toEqual([]);
+      expect(app.handed).toEqual([]);
+      app.tree.unmount();
+    }
+  });
+
+  it("#103: a link pressed aside, or still unanswered in time, opens nothing and leaves nothing behind", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.settle();
+    const listening = listenersOn();
+    const timers = vi.getTimerCount();
+    await app.link(1, TASK_LINK);
+    await app.settle();
+    expect(listenersOn()).toBeGreaterThan(listening);
+    await app.press("Dismiss notice");
+    expect(app.notices()).toEqual([]);
+    // The announcer's line, which said the link waits, clears itself.
+    await app.wait(2000);
+    expect([listenersOn(), vi.getTimerCount()]).toEqual([listening, timers]);
+
+    await app.link(2, TASK_LINK);
+    await app.settle();
+    await touch();
+    await app.wait(IDENTITY_WAIT_MS);
+    expect(app.notices(), "nothing to open, so no Open").toEqual([LINK_WORDS.unknown]);
+    await app.step(windowOn("here", "connected"));
+    await app.wait(60_000);
+    expect(app.commands).toEqual([]);
+    expect(app.handed).toEqual([]);
+    await app.press("Dismiss notice");
+    expect(app.notices()).toEqual([]);
+    expect(listenersOn()).toBe(listening);
+  });
+
+  it("#103: with the computer on screen offline, a link for another opens and one for it is refused in time", async () => {
+    const other = await launch(hereOffline("connected"));
+    await other.link(1, TASK_LINK);
+    await other.wait(IDENTITY_WAIT_MS);
+    expect(other.state().botHomeId).toBe("studio");
+    expect(other.handed).toHaveLength(1);
+
+    const cold = await launch(hereOffline("connecting"));
+    await cold.link(1, TASK_LINK);
+    await cold.wait(5000);
+    await cold.step(hereOffline("connected"));
+    await cold.settle();
+    expect(cold.state().botHomeId, "once it connects").toBe("studio");
+
+    const own = await launch(hereOffline("connected"));
+    await own.link(1, link(HERE, "text=Hi"));
+    await own.settle();
+    expect(own.notices()).toEqual([LINK_WORDS.waiting("This PC")]);
+    await own.wait(IDENTITY_WAIT_MS);
+    expect(own.notices()).toEqual([LINK_WORDS.offline("This PC")]);
+    await own.step(windowOn("here", "connected"));
+    await own.settle();
+    expect(own.handed, "refused, so nothing opens later").toEqual([]);
+
+    // One computer: there is no list of them.
+    const { botHomes: _, ...alone } = hereOffline("removed");
+    const only = await launch(alone);
+    await only.link(1, link(HERE, "text=Hi"));
+    await only.wait(IDENTITY_WAIT_MS);
+    expect(only.notices()).toEqual([LINK_WORDS.offline("This machine")]);
+  });
+
+  it("#103: a link to what waits replaces a chat link that waits or is offered: only what waits opens, and no notice stays", async () => {
+    for (const offered of [false, true]) {
+      const app = await launch(asking(windowOn("here", "connecting")));
+      const listening = listenersOn();
+      await app.link(1, TASK_LINK);
+      await app.settle();
+      expect(app.notices()).toEqual([WAITING]);
+      if (offered) {
+        await touch();
+        await app.step(asking(windowOn("here", "connected")));
+        await app.settle();
+        expect(app.notices()).toEqual([READY]);
+      }
+      await app.link(2, OPEN_LINK);
+      await app.settle();
+      expect(waitingShown, "what waits opens").toEqual(["agent:otto:main"]);
+      expect(app.notices(), "the chat link's notice goes with it").toEqual([]);
+
+      await app.step(asking(windowOn("here", "connected")));
+      await app.wait(IDENTITY_WAIT_MS * 2);
+      expect(moves(app.commands), "the chat link never opens").toBe(0);
+      expect(app.handed).toEqual([]);
+      expect(app.notices()).toEqual([]);
+      expect(listenersOn(), "nothing listens for it").toBe(listening);
+      app.tree.unmount();
+      waitingShown.length = 0;
+    }
+  });
+
+  it("#103: a chat link replaces a link to what waits that is still held, and only the chat link opens", async () => {
+    const unread = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      discovery: { ...state.discovery, tasksRead: null },
+    });
+    const app = await launch(unread(asking(windowOn("here", "connecting"))));
+    await app.link(1, OPEN_LINK);
+    await app.settle();
+    expect(waitingShown, "it waits for the list to be read").toEqual([]);
+    await app.link(2, TASK_LINK);
+    await app.settle();
+    expect(app.notices()).toEqual([WAITING]);
+
+    await app.step(asking(windowOn("here", "connected")));
+    await app.settle();
+    expect(app.state().botHomeId).toBe("studio");
+    expect(app.handed).toEqual([
+      { gatewayId: STUDIO, taskKey: STUDIO_TASK, text: "Check the backups" },
+    ]);
+    await app.wait(IDENTITY_WAIT_MS * 2);
+    expect(waitingShown, "what waits never opens after it").toEqual([]);
+    expect(moves(app.commands)).toBe(1);
+  });
+
+  it("#103: a modifier key held as the window comes forward isn't using it, and any other key is", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, TASK_LINK);
+    await app.settle();
+    for (const key of ["Control", "Shift", "Alt", "Meta"]) await touch("keydown", key);
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.state().botHomeId, "it opens by itself").toBe("studio");
+    expect(app.handed).toHaveLength(1);
+    app.tree.unmount();
+
+    const typed = await launch(windowOn("here", "connecting"));
+    await typed.link(1, TASK_LINK);
+    await typed.settle();
+    await touch("keydown", "Shift");
+    await touch("keydown", "C");
+    await typed.step(windowOn("here", "connected"));
+    await typed.settle();
+    expect(typed.state().botHomeId).toBe("here");
+    expect(typed.notices()).toEqual([READY]);
+  });
+  it("#103: the keyboard going into a bot's page while a link waits is using the window, and going to another app isn't", async () => {
+    // Pressed in the page, the keyboard goes to its frame: the window sees it go, and nothing else.
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, TASK_LINK);
+    await app.settle();
+    keyboardIn(FRAME);
+    await touch("blur");
+    keyboardIn(null);
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.state().botHomeId).toBe("here");
+    expect(app.notices()).toEqual([READY]);
+    app.tree.unmount();
+
+    const away = await launch(windowOn("here", "connecting"));
+    await away.link(1, TASK_LINK);
+    await away.settle();
+    await touch("blur");
+    await away.step(windowOn("here", "connected"));
+    await away.settle();
+    expect(away.state().botHomeId, "it opens by itself").toBe("studio");
+    expect(away.handed).toHaveLength(1);
+  });
+
+  it("#103: a bot's page that has the keyboard as a link starts or stops waiting keeps the window where it is", async () => {
+    for (const when of ["starts", "stops"]) {
+      if (when === "starts") keyboardIn(FRAME);
+      const app = await launch(windowOn("here", "connecting"));
+      await app.link(1, TASK_LINK);
+      await app.settle();
+      // The page takes the keyboard by itself, or gives it back, and the window is told nothing.
+      keyboardIn(when === "starts" ? null : FRAME);
+      await app.step(windowOn("here", "connected"));
+      await app.settle();
+      expect(app.state().botHomeId, when).toBe("here");
+      expect(app.commands, when).toEqual([]);
+      expect(app.notices(), when).toEqual([READY]);
+      app.tree.unmount();
+      keyboardIn(null);
+    }
+  });
+
+  it("#103: a setup link while a link waits keeps the window for its sheet, and the link is offered", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, TASK_LINK);
+    await app.settle();
+    await app.pair(2);
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.state().botHomeId).toBe("here");
+    expect(
+      app.commands.map((command) => command.type),
+      "the sheet reads its link",
+    ).toEqual(["otherComputerRead"]);
+    expect(app.handed).toEqual([]);
+    expect(app.notices()).toEqual([READY]);
+  });
+
+  it("#103: the sidebar says once that a link waits, and once that it is offered", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, TASK_LINK);
+    await app.settle();
+    expect(app.said()).toBe(WAITING);
+    await app.wait(2000);
+    expect(app.said()).toBe("");
+    // The same link again goes on with its wait, which was said already.
+    await app.link(2, TASK_LINK);
+    await app.settle();
+    expect(app.said()).toBe("");
+
+    await touch();
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.said()).toBe(LINK_WORDS.ready("Studio"));
+    await app.wait(2000);
+    await app.step(windowOn("here", "connected", null, 2));
+    await app.settle();
+    expect(app.said()).toBe("");
+    expect(app.notices()).toEqual([READY]);
+    // The announcer is the one that says it: the line beside the bots isn't a live region too.
+    const line = app.tree.root.findAllByProps({ "data-testid": "rail-notice" })[0]!;
+    expect(line.props.role, "the offer's line").toBeUndefined();
+  });
+
+  it("#103: a link offered under an inert sidebar is said once as the sidebar comes back", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, TASK_LINK);
+    await app.settle();
+    expect(app.said()).toBe(WAITING);
+    const line = () =>
+      app.tree.root.findAllByProps({ "data-testid": "rail-notice" })[0]!.props.role;
+    expect(line(), "the wait's line").toBeUndefined();
+    await app.wait(2000);
+
+    // Work opens as a drawer over the sidebar, and Studio connects under it.
+    await touch();
+    railInert = true;
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.notices()).toEqual([READY]);
+    expect(app.said(), "not where it can't be heard").toBe("");
+
+    railInert = false;
+    await app.step(windowOn("here", "connected", null, 2));
+    await app.settle();
+    expect(app.said()).toBe(LINK_WORDS.ready("Studio"));
+    await app.wait(2000);
+    // Inert and back again, it was said already.
+    railInert = true;
+    await app.step(windowOn("here", "connected", null, 3));
+    railInert = false;
+    await app.step(windowOn("here", "connected", null, 4));
+    await app.settle();
+    expect(app.said()).toBe("");
+  });
+});

@@ -80,6 +80,7 @@ import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
+import { choseElsewhere } from "./chat-link-ready.ts";
 import {
   liveFlags,
   refreshNoteShown,
@@ -1548,6 +1549,8 @@ export function Shell({
       if (!opening) return;
       // Chosen while a link to what waits is still held: this is where the person goes.
       if (heldLink.link?.status === "waiting") heldLink.done(heldLink.link.id);
+      // A chat link still waiting is offered instead of opening, as after a press in the window.
+      choseElsewhere();
       // As a drawer Work closes, so the conversation and its card can take focus. A file in the
       // whole window goes back beside the conversation for the same reason. Which one Work will be
       // comes from the sidebar's own width: Settings and the whole window change the main pane's.
