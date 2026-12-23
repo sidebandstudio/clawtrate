@@ -138,13 +138,18 @@ const written = (at = Date.now()) => {
 
 it("#4187: an answer whose address went with a restart is in Clawtrate alone", async () => {
   const f = await linked(DISCORD_DIRECT.placeId);
-  // Late, so it waits for Start, and its address is still good for four minutes.
-  const asked = f.at.interaction({}, Date.now() - 11 * 60_000);
+  // Eleven minutes on, it waits for Start, and its address is still good for four. To the engine
+  // that was a sleep, so it signs in again.
+  const asked = f.at.interaction();
+  f.engine.clock.advance(11 * 60_000);
+  await soon(() => expect(f.service.signedIn).toHaveLength(2));
+  await soon(() => expect(f.engine.links()?.reachable).toBe(true));
   f.service.deliver(f.linkId, asked);
   expect(await f.service.got(asked.eventId)).toBe("waiting");
   await f.engine.close();
   const again = await chatEngine(f.service, {
     home: f.engine.home,
+    clock: f.engine.clock,
     config: { origin: f.service.origin, discordKey: f.at.key },
   });
   await soon(() => expect(again.links()?.reachable).toBe(true));
@@ -153,7 +158,10 @@ it("#4187: an answer whose address went with a restart is in Clawtrate alone", a
     const [task] = again.tasks();
     expect((await again.snapshot(task!.id)).turns).toMatchObject([{ status: "finished" }]);
   });
-  await expect(again.call("again", { seq: 1 })).resolves.toEqual({ outcome: "failed" });
+  // Its posting is over, and asked for again it still has no way there.
+  await soon(async () =>
+    expect(await again.call("again", { seq: 1 })).toEqual({ outcome: "failed" }),
+  );
   expect(f.service.texts()).toEqual([]);
 });
 
