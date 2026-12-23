@@ -269,6 +269,7 @@ export const pauseRoutine = defineTool({
     "is resumed. This task shows a line saying so, and the person can undo it. Returns what the " +
     "routine reads as after the change, or why it was refused.",
   input: { routine_id: ROUTINE_ID },
+  refusal: ({ routine_id }, context) => changeRefusal(context, context, routine_id, "paused"),
   run({ routine_id }, context) {
     const line = change(context, routine_id, "paused");
     const found = foundWords(readBack(context, routine_id));
@@ -373,6 +374,7 @@ export const removeRoutine = defineTool({
     "saying so, and for an hour the person can undo it, which puts it back as it was, with its " +
     "runs. Returns what was read back after the change, or why it was refused.",
   input: { routine_id: ROUTINE_ID },
+  refusal: ({ routine_id }, context) => changeRefusal(context, context, routine_id, "removed"),
   run({ routine_id }, context) {
     const line = change(context, routine_id, "removed");
     const found = foundWords(readBack(context, routine_id));

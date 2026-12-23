@@ -15,7 +15,9 @@
 // list, and refuses what would run later (`#everyTimeSays`). Kept to the bot's folder as well
 // (`ownFolderOnly`), it puts the web to the person too, refuses what lies outside (`#outside`) and
 // any call while no turn goes on, and lets one of the program's own helpers start with no card
-// (`startsOwnHelper`): each call of a helper comes through the same hook and callback.
+// (`startsOwnHelper`): each call of a helper comes through the same hook and callback. A connected
+// tool the bot asks about before each use (`askFirst`) is put to the person by the hook and the
+// callback in every mode, with no answer that lasts.
 
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -36,7 +38,13 @@ import type {
 } from "../adapter.ts";
 import { isFileInside, isPathInside, systemPath } from "../paths.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
-import { type Blocked, type BotRules, refusalText, SOMETIMES_ONLINE } from "../rules.ts";
+import {
+  type Blocked,
+  type BotRules,
+  denyingRule,
+  refusalText,
+  SOMETIMES_ONLINE,
+} from "../rules.ts";
 import {
   fromFolder,
   OWN_SETTINGS_FOLDERS,
@@ -200,6 +208,7 @@ export class Asks {
   readonly #rules: BotRules | undefined;
   readonly #everyTime: boolean;
   readonly #kept: boolean;
+  readonly #askFirst: readonly string[];
   /** What the rules refused of each call, and by which rule, by its `tool_use_id`, until taken. */
   readonly #blocked = new Map<string, Blocked>();
   /** The turn the listed places were last looked up for. */
@@ -218,7 +227,9 @@ export class Asks {
    * bot's, which the hook holds in every mode; with them its settings files are refused in every
    * mode too, as a tool server or hook written there would get around them. `everyTime`: the
    * session asks every time (`OpenSessionInput.asksEveryTime`). `kept`: and is kept to `folder`
-   * (`OpenSessionInput.ownFolderOnly`).
+   * (`OpenSessionInput.ownFolderOnly`). `askFirst`: the connected tools each call of which is put
+   * to the person in every mode (`OpenSessionInput.askFirst`); with any, the bot's settings files
+   * are refused as with rules.
    */
   constructor(
     emit: (event: AgentEvent) => void,
@@ -230,6 +241,7 @@ export class Asks {
     workSettings?: OwnSettings,
     everyTime = false,
     kept = false,
+    askFirst: readonly string[] = [],
   ) {
     this.#emit = emit;
     this.#asking = asking;
@@ -240,10 +252,12 @@ export class Asks {
     this.#working = workSettings !== undefined;
     this.#everyTime = everyTime;
     this.#kept = kept;
+    this.#askFirst = askFirst;
+    const ruled = rules !== undefined || askFirst.length > 0;
     // The folders listed whole only when asking: with rules alone, the listed files.
     this.#own =
       workSettings ??
-      ((asking || rules !== undefined) && folder !== undefined
+      ((asking || ruled) && folder !== undefined
         ? new OwnSettings(folder, undefined, [], undefined, asking ? OWN_SETTINGS_FOLDERS : [])
         : undefined);
   }
@@ -263,7 +277,7 @@ export class Asks {
    * settings files, or a command naming one, is denied: with `OWN_SETTINGS_REFUSAL` when asking.
    * When asking, a command too much to look into is put to the person (`ask`) even when a rule
    * allows it; with rules alone it is not, as rules never ask. In a session that asks every time,
-   * `#everyTimeSays` decides.
+   * `#everyTimeSays` decides. A tool the bot asks about before each use is put to the person.
    */
   async beforeTool(turnId: string | null, input: HookInput): Promise<HookJSONOutput> {
     const event = input.hook_event_name;
@@ -272,7 +286,7 @@ export class Asks {
     const toolInput = typeof given === "object" && given !== null ? given : {};
     const deny = (blocked: Blocked, reason = refusalText(blocked.what)): HookJSONOutput => {
       // A skill's command is no call in the conversation: it has no item to mark.
-      if (event === "PreToolUse" && this.#rules !== undefined) {
+      if (event === "PreToolUse" && (this.#rules !== undefined || this.#askFirst.length > 0)) {
         this.#blocked.set(input.tool_use_id, blocked);
       }
       return {
@@ -328,7 +342,8 @@ export class Asks {
         },
       };
     }
-    if (event === "PreToolUse" && (says === "ask" || (found === "unchecked" && this.#asking))) {
+    const asks = says === "ask" || (found === "unchecked" && this.#asking);
+    if (event === "PreToolUse" && (asks || this.#ruleAsks(input.tool_name))) {
       return { hookSpecificOutput: { hookEventName: event, permissionDecision: "ask" } };
     }
     return {};
@@ -391,6 +406,11 @@ export class Asks {
       : undefined;
   }
 
+  /** Whether each call of `tool` is put to the person, whatever the mode. */
+  #ruleAsks(tool: string): boolean {
+    return denyingRule(this.#askFirst, tool) !== undefined;
+  }
+
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
   async decide(
     turnId: string | null,
@@ -425,7 +445,8 @@ export class Asks {
       const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
       return { behavior: "allow", updatedInput, toolUseID };
     }
-    if ((!this.#asking && !this.#working) || this.#readsHanded(toolName, input)) {
+    const ruleAsked = this.#ruleAsks(toolName);
+    if ((!this.#asking && !this.#working && !ruleAsked) || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
     const cwd = this.#toolFolders.get(toolUseID);
@@ -440,7 +461,7 @@ export class Asks {
         toolUseID,
       };
     }
-    if (!this.#asking) return { behavior: "allow", updatedInput: input, toolUseID };
+    if (!this.#asking && !ruleAsked) return { behavior: "allow", updatedInput: input, toolUseID };
     const unchecked = found === "unchecked";
     const engineTool = this.#engineTool(toolName, options);
     const count =
@@ -476,6 +497,7 @@ export class Asks {
               // Kept to the bot's folder, nothing can be allowed for good, by the app either.
               action: { ...does, ...(exact && !this.#kept && { exact }) },
               itemId: toolUseID,
+              ...(ruleAsked && { ruleAsked }),
             },
           )
         : request(
@@ -738,7 +760,10 @@ function request(
   kind: "question" | "approval",
   prompt: string,
   options: readonly RequestOption[],
-  extra: Pick<RequestEvent, "action" | "itemId" | "text" | "textCut" | "ownerOnly"> = {},
+  extra: Pick<
+    RequestEvent,
+    "action" | "itemId" | "text" | "textCut" | "ownerOnly" | "ruleAsked"
+  > = {},
 ): RequestEvent {
   return { type: "request", turnId, id, kind, prompt, options, status: "open", ...extra };
 }

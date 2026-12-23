@@ -1298,6 +1298,10 @@ describe("the engine's resolver, held to the record before a turn begins", () =>
     ["a stale permission", (setup) => ({ ...setup, permissions: "full-access" })],
     ["a stale subscription", (setup) => ({ ...setup, subscription: "other" })],
     ["a stale model", (setup) => ({ ...setup, model: "unchosen" })],
+    [
+      "a stale list of the tools it asks about",
+      (setup) => ({ ...setup, askFirst: ["mcp__clawtrate__message_bot"] }),
+    ],
   ];
   for (const [name, stale] of cases) {
     it(`${name === "its settings as they are" ? "runs on" : "never runs on"} ${name}`, async () => {

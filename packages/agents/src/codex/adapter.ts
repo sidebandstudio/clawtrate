@@ -56,12 +56,14 @@ import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { CODEX_ENGINE_RECEIPTS } from "./items.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
 import {
+  ASKS_HELD,
   type BotRules,
   canTurnOff,
   canTurnOffTool,
   deniedWords,
   heldByEngine,
   isAboutServer,
+  notAsked,
   notCheckedLine,
   notHeldLine,
   RULES_ENFORCED,
@@ -138,7 +140,10 @@ export class CodexAdapter implements AgentAdapter {
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     permissionPolicy(input.permissionMode);
     const rules = input.rules;
-    const cannot = rules === undefined ? [] : unenforced(rules, RULES_ENFORCED.codex ?? []);
+    const cannot = [
+      ...(rules === undefined ? [] : unenforced(rules, RULES_ENFORCED.codex ?? [])),
+      ...notAsked(input.askFirst ?? [], ASKS_HELD.codex),
+    ];
     if (cannot.length > 0) throw new RulesNotHeldError(notHeldLine("Codex", cannot));
     // A recording's transport stands in for the program, which is then not looked for.
     if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))

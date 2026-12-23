@@ -350,7 +350,15 @@ export function recheckFolder(record: EngineRecord, botsRoot: string, botId: str
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
 export type BotSettings = Pick<
   BotSetup,
-  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions" | "botRules"
+  | "agent"
+  | "subscription"
+  | "home"
+  | "model"
+  | "effort"
+  | "fast"
+  | "permissions"
+  | "botRules"
+  | "askFirst"
 >;
 
 /**
@@ -372,6 +380,7 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
     fast: bot.fast,
     permissions: bot.permissions === "full" ? "full-access" : "ask",
     ...(bot.rules === null ? {} : { botRules: bot.rules }),
+    ...(bot.askFirst.length > 0 && { askFirst: bot.askFirst }),
   };
 }
 
