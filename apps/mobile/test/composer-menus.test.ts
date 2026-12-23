@@ -739,6 +739,25 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
       { text: withThreadLinks(words, [{ title: "Backups", link }]), links: [backups] },
     ]);
   });
+
+  it('#1894: a "/" word goes with its tasks when the bot\'s "/" list can\'t be read', async () => {
+    const { chat, drawn, backups, sent } = await onEngine();
+    const words = "/review the notes in this task";
+    await focus(drawn);
+    await linkBackups(drawn, words);
+    // The engine refuses the read: it names a bot it doesn't have.
+    chat.held.rewrite = (frame) => {
+      if (frame.kind === "bot.commands") (frame.payload as { botId: string }).botId = "nobody";
+    };
+    await press(one(drawn, "send"));
+    await waitFor(() => sent().length === 1 || all(drawn, "composer-notice").length > 0);
+    chat.held.rewrite = null;
+    expect(all(drawn, "composer-notice").map(textOf)).toEqual([]);
+    const link = { gateway: chat.me.client.state.connection.gatewayId!, key: backups };
+    expect(sent()).toMatchObject([
+      { text: withThreadLinks(words, [{ title: "Backups", link }]), links: [backups] },
+    ]);
+  });
 });
 
 describe('the "/" menu on iPhone, on the engine (F-071)', () => {

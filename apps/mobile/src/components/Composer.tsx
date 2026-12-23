@@ -772,12 +772,13 @@ export function Composer({
     try {
       let refusal = commandRefusal;
       if (refusal === null) {
-        // A new task has no metadata of its own yet. Read commands from a listed task.
+        // A new task has no metadata of its own yet. Read commands from a listed task. A list that
+        // can't be read names no command, as on the desktop: the engine decides what one is.
         const known = links?.tasks.find((task) => task.botId === bot?.id) ?? links?.tasks[0];
         const rows = taskKey
-          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" })
+          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" }).catch(() => null)
           : known
-            ? await client.readComposerMenu(known.key, "/")
+            ? await client.readComposerMenu(known.key, "/").catch(() => null)
             : null;
         refusal = tasksRefusal([], taskKeys.length, text, rows);
       }
