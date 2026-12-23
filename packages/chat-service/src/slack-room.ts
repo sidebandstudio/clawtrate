@@ -272,9 +272,12 @@ export class SlackRoom extends InstallationRoom {
       audience: direct ? "private" : "shared",
       ...((direct || thread !== ts) && { thread }),
     };
-    const link = this.at(direct ? user : channel, user);
+    const linked = this.at(direct ? user : channel, user);
+    const hold = direct && linked ? undefined : this.holding(user);
+    // While they choose a channel their next mention does, also where a bot of theirs is already.
+    const link = !direct && hold && !hold[1].shared ? undefined : linked;
     // Little is written for someone who has no link and is making none.
-    if (!link && !this.holding(user)) return this.host.background(this.#stranger(spot, ts));
+    if (!link && !hold) return this.host.background(this.#stranger(spot, ts));
     // Slack may send one message both as a mention and as a direct message.
     const came = this.taken(user, `${channel}-${ts}`, full);
     if (came === "before") return;
@@ -428,15 +431,20 @@ export class SlackRoom extends InstallationRoom {
       outside || link.outside ? "shared" : spot.response && works ? "private" : link.audience;
     const place = this.place(link.workspaceId, link.placeId, link.senderId, audience);
     const delivery = { ...place, t: "event", linkId: link.linkId, ...what } as ChatDelivery;
-    const answer = this.hand(link.engineId, delivery);
-    const quick = await Promise.race([answer, wait(QUICK_MS).then(() => null)]);
     const thread = what.threadId;
-    const lane = `${link.linkId} ${thread}`;
-    // Later calls of this thread wait for the sign, and the sign waits for none of them.
-    const sign =
-      works && (quick === null || quick === "running")
-        ? this.join(lane, this.#showWorking(link, spot, thread))
-        : null;
+    const answer = this.hand(link.engineId, delivery);
+    const soon = Promise.race([answer, wait(QUICK_MS).then(() => null)]);
+    // Whatever the engine sends for it waits for the sign, however quick it is: shown after a "done"
+    // the sign would never end. The sign itself waits for nothing.
+    const sign = works
+      ? this.join(
+          `${link.linkId} ${thread}`,
+          soon.then((quick) =>
+            quick === null || quick === "running" ? this.#showWorking(link, spot, thread) : null,
+          ),
+        )
+      : null;
+    const quick = await soon;
     const result = quick ?? (await answer);
     if (result === "not-linked") {
       this.drop(link);

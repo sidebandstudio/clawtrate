@@ -4,7 +4,7 @@ import { EVENTS_A_MINUTE } from "../src/installation-room.ts";
 import { createDiscord, DISCORD_TIMEOUT_MS } from "../src/discord.ts";
 import { createSlack, SLACK_TIMEOUT_MS, toSlackText, type SlackMethod } from "../src/slack.ts";
 import { LINES } from "../src/words.ts";
-import { engineKey } from "./stand-ins.ts";
+import { engineKey, type StandInEngine } from "./stand-ins.ts";
 import { ANA, createWorld, FACE, TEAM, type World } from "./world.ts";
 
 let world: World;
@@ -320,6 +320,40 @@ describe("a visible sign", () => {
     expect(texts("chat.postMessage")).toEqual([LINES.unreachable("Otto")]);
     expect(world.slack.calls.at(-1)!.at - began).toBeLessThan(2_500);
     expect(world.slack.of("agents.sessions.setStatus")).toEqual([]);
+  });
+
+  it("#4187: a bot that is done at once leaves no sign that it still works", async () => {
+    const sent: Promise<unknown>[] = [];
+    const say = (what: object, { linkId, threadId }: ChatDelivery) =>
+      sent.push(
+        engine.call({
+          kind: "send",
+          sendId: world.sendId(),
+          linkId,
+          threadId,
+          at: world.now(),
+          what,
+        }),
+      );
+    // All of it leaves before the engine has even said that it runs.
+    const engine: StandInEngine = await world.engine({
+      got: (delivery) => {
+        say({ as: "post", text: "done" }, delivery);
+        say({ as: "status", status: "done" }, delivery);
+        return "running";
+      },
+    });
+    await world.link(engine);
+    world.slack.calls.length = 0;
+    await world.post(world.event(world.direct("quick")));
+    await engine.seen("event");
+    await Promise.all(sent);
+    await world.host.settled();
+    expect(world.slack.calls.map(({ body, method }) => body.status ?? method)).toEqual([
+      "processing",
+      "chat.postMessage",
+      "active",
+    ]);
   });
 
   it("#4187: an engine that says nothing is given up in time, and its late word starts nothing", async () => {

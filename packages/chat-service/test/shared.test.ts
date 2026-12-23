@@ -56,6 +56,30 @@ describe("a shared channel", () => {
     expect(world.slack.of("chat.postEphemeral").at(-1)!.body.thread_ts).toBe(mention.ts);
   });
 
+  it("#4187: a channel that has a bot can be chosen for another one, and only the first mention chooses", async () => {
+    const engine = await world.engine();
+    await inChannel(engine);
+    const { request, finished } = await world.signIn(engine);
+    const words = () => engine.deliveries.map((one) => "text" in one && one.text);
+    await world.post(world.event(world.direct("not a choice")));
+    await world.post(world.event(world.mention("here")));
+    const place = { placeId: "C0GENERAL", audience: "shared" };
+    expect(await engine.seen("place", (one) => one.request === request)).toMatchObject({ place });
+    await world.host.settled();
+    expect(world.slack.of("chat.postEphemeral").at(-1)!.body.text).toBe(LINES.chosen());
+    expect(words()).toEqual([]);
+    // It is chosen, so from now on a mention is for the bot that is there.
+    await world.post(world.event(world.mention("go on")));
+    await world.host.settled();
+    expect(words()).toEqual(["go on"]);
+    expect(finished.places[0]!.place.audience).toBe("private");
+    const link = { kind: "link", linkId: "link-2", request, placeId: "C0GENERAL", face: FACE };
+    expect(await engine.call(link)).toMatchObject({ ok: true });
+    await world.post(world.event(world.mention("and you?")));
+    await world.host.settled();
+    expect(engine.deliveries.at(-1)).toMatchObject({ linkId: "link-2", text: "and you?" });
+  });
+
   it("#4187: a press counts from the linked person, once, and its card can be taken away", async () => {
     const engine = await world.engine();
     await inChannel(engine);
