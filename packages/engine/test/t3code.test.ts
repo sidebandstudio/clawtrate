@@ -741,6 +741,63 @@ describe("#49: a bot's tools for T3 Code", () => {
     ]);
   });
 
+  it.each([
+    // The run there is still finishing: T3 Code starts the message once it is over.
+    { delivery: "queued", told: T3_WORDS.queued("thread-a"), outcome: "queued" },
+    // The run is over and only its work goes on: T3 Code starts the message at once.
+    { delivery: "started", told: T3_WORDS.sent("thread-a"), outcome: "sent" },
+  ])(
+    "#49: a send to a thread that only works in the background goes, and the bot is told it was $delivery",
+    async ({ delivery, told, outcome }) => {
+      const SEND = "Tell the header thread";
+      const e = await engineWith(
+        {
+          [SEND]: [
+            tool("send", "send_to_t3_thread", { thread: "thread-a", message: "Also the footer." }),
+          ],
+        },
+        { t3: { delivery } },
+      );
+      e.thread("thread-a", { status: "waiting" });
+      await e.say(SEND);
+      expect(replies(await e.ended(1))).toEqual([told]);
+      expect(e.t3.runs().map((run) => run.command)).toEqual(["show", "send"]);
+      expect(await e.rows()).toMatchObject([{ thread_id: "thread-a", outcome, run_id: "run-1" }]);
+    },
+  );
+
+  it("#49: a question that is open beside work in the background still refuses the send, and one that is answered no longer does", async () => {
+    const SEND = "Tell the header thread";
+    const AGAIN = "It's answered, tell it now";
+    const write = tool("send", "send_to_t3_thread", { thread: "thread-a", message: "Hi." });
+    const e = await engineWith({ [SEND]: [write], [AGAIN]: [write] });
+    e.thread("thread-a", { status: "waiting", waiting: true });
+    await e.say(SEND);
+    expect(replies(await e.ended(1))).toEqual([
+      "“Fix the header” is waiting for your answer in T3 Code. Nothing was sent.",
+    ]);
+    expect(e.t3.runs().map((run) => run.command)).toEqual(["show"]);
+    e.thread("thread-a", { waiting: false });
+    await e.say(AGAIN);
+    expect(replies(await e.ended(2)).at(-1)).toBe(T3_WORDS.queued("thread-a"));
+  });
+
+  it("#49: a list and a read say that a thread works in the background, and that one with a question waits for the person", async () => {
+    const LOOK = "Look at the header thread";
+    const e = await engineWith({
+      [LOOK]: [
+        tool("list", "list_t3_threads", { project: PROJECT }),
+        tool("read", "read_t3_thread", { thread: "thread-a" }),
+      ],
+    });
+    e.thread("thread-a", { status: "waiting" });
+    await e.say(LOOK);
+    const [list, read] = replies(await e.ended(1));
+    expect(list).toContain("“Fix the header” (id thread-a): working in the background, last");
+    expect(list).toContain("“Pick a font” (id thread-b): waiting for you, last");
+    expect(read).toContain("in project project-1: working in the background, last activity");
+  });
+
   it("#49: a send is written to the record as unknown, then as it ended, and its item carries it after a reload", async () => {
     const SEND = "Tell the header thread";
     const e = await engineWith(
@@ -1390,6 +1447,29 @@ describe("#49: a bot hears what became of a T3 Code thread it wrote to", () => {
     await e.minute(2);
     expect(news(await e.ended(3))).toEqual([waits, DONE]);
   });
+
+  it.each([
+    // T3 Code shows the earlier run while the message is behind it.
+    { delivery: "queued", latestRunId: "run-0" },
+    { delivery: "started", latestRunId: "run-1" },
+  ])(
+    "#49: a message $delivery in a thread that works in the background isn't done while that work goes on, and the bot hears of the real end",
+    async ({ delivery, latestRunId }) => {
+      const e = await engineWith({ [WRITE]: [write] }, { t3: { delivery } });
+      e.thread("thread-a", { status: "waiting" });
+      await e.say(WRITE);
+      await e.ended(1);
+      e.thread("thread-a", { status: "waiting", latestRunId });
+      await e.minute(3);
+      expect(news(await e.now())).toEqual([]);
+      expect(watches(await e.now())).toEqual(["working"]);
+      e.thread("thread-a", { ...done, latestRunId: "run-1" });
+      await e.minute(2);
+      const shown = await e.ended(2);
+      expect(news(shown)).toEqual([DONE]);
+      expect(watches(shown)[0]).toBe("finished");
+    },
+  );
 
   it("#49: after a day the engine asks once more, then stops and says nothing, and the card has that it stopped", async () => {
     const e = await engineWith({ [WRITE]: [write] });

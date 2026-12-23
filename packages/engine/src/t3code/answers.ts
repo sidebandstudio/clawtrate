@@ -172,7 +172,7 @@ export function threadOf(stdout: string): T3Thread | undefined {
     projectId: text(thread.projectId) ?? "",
     title: typeof thread.title === "string" ? thread.title : "",
     status: text(thread.status) ?? "unknown",
-    waiting: pending > 0 || thread.status === "waiting",
+    waiting: pending > 0,
     heard: pending > 0 ? "waiting" : HEARD.get(String(thread.status)),
     archived: thread.archived === true,
     updatedAt: text(thread.updatedAt),
