@@ -42,7 +42,7 @@ import {
 import type { AskedCall, EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import { TASK_FILES_FOLDER } from "../turns/files.ts";
 import type { FilesRefused, RequestAction } from "../wire/frames.ts";
-import type { StoredEvent } from "../types.ts";
+import type { MacYes, StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { BotError } from "../bots/files.ts";
 import { turnsOff } from "../bots/stop-asking.ts";
@@ -80,6 +80,7 @@ import type { PairedDevices } from "../device-changes.ts";
 import { renameBot } from "./rename-bot.ts";
 import { keepChanges, lookAt } from "../bots/changes.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
+import { setMacAccess } from "./mac-access.ts";
 import { setMacLevel } from "./mac-level.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
@@ -232,6 +233,7 @@ export const MANAGING: ReadonlySet<Tool> = new Set([
   setJob,
   setInstructions,
   setAsking,
+  setMacAccess,
   setMacLevel,
   ...RUN_SETTING_TOOLS,
   setBotModel,
@@ -478,7 +480,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       ? undefined
       : computerTool(options.computerHost, options.computerName);
   // Its level is offered where a bot can use the Mac at all.
-  const macTools = computer ? [computer.tool, ...(options.computerHost ? [setMacLevel] : [])] : [];
+  const macTools = computer
+    ? [computer.tool, ...(options.computerHost ? [setMacAccess, setMacLevel] : [])]
+    : [];
   const google = googleTools(options.google);
   const files = options.files ?? createFileStore(options.home);
   const sweepFiles = (): void => sweepUnused(record, files);
@@ -517,6 +521,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const unsubscribe = record.subscribe((event) => {
     if (SWEPT_AFTER.has(event.kind)) sweepFiles();
     if (event.kind === "computer.changed" && event.payload.on === false)
+      computer?.revoke(event.payload.botId);
+    // An Undo that takes the bot's own yes back ends its use of the Mac, as the switch does.
+    if (event.kind === "computer.restored" && (event.payload.yes as MacYes).bot === 0)
       computer?.revoke(event.payload.botId);
     if (event.kind === "computer.level.changed")
       computer?.level(event.payload.botId, event.payload.level);

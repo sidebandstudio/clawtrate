@@ -5,6 +5,7 @@ import { GOES_ON } from "./computer-adds.ts";
 import { REMOVE_GOES_ON } from "./computer-removals.ts";
 import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { CHANGE_PROJECTORS, changesView } from "./bots/changes.ts";
+import { MAC_ACCESS_PROJECTORS } from "./bots/mac-access.ts";
 import { MAC_LEVEL_PROJECTORS } from "./bots/mac-level.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
@@ -1023,6 +1024,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...LEARNED_PROJECTORS,
   ...PROPOSE_PROJECTORS,
   ...OWN_SETTING_PROJECTORS,
+  ...MAC_ACCESS_PROJECTORS,
   ...MAC_LEVEL_PROJECTORS,
   ...RUN_SETTING_PROJECTORS,
   ...SETTING_CHANGE_PROJECTORS,

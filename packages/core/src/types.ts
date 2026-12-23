@@ -702,6 +702,8 @@ export type TaskAsking = {
   ownerOnly?: true;
   /** Only the engine's owner may allow it, on any device of theirs (`ApprovalCard.byOwner`). */
   byOwner?: true;
+  /** The bot asks to change this setting of Clawtrate's own (`ApprovalCard.setting`). */
+  setting?: string;
   /** Its run is still going, held by the answer; absent once that run has ended. */
   live?: true;
   /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
@@ -1214,9 +1216,9 @@ export type TranscriptItem = {
   /**
    * On the engine, a line that says a bot changed one of the person's settings: its words are in
    * blocks, what Undo put back once `undone`. `undoSetting` naming `changeId` puts back what was
-   * there, until a newer change of the setting (`replaced`).
+   * there, until a newer change of the setting (`replaced`). `setting`: its id.
    */
-  settingChange?: { changeId: string; undone: boolean; replaced: boolean };
+  settingChange?: { changeId: string; setting?: string; undone: boolean; replaced: boolean };
   /**
    * On the engine, a bot's message, a person's answer to its question, or a person's steer, that
    * came after some of its turn's calls: the last of them, by its call id. History draws the calls

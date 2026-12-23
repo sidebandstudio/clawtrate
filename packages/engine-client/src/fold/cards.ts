@@ -12,7 +12,12 @@ import {
   type QuestionCard,
   type QuestionStatus,
 } from "@clawtrate/core";
-import type { AgentRequest, AskedFile, RequestAction } from "@clawtrate/engine/wire";
+import {
+  type AgentRequest,
+  type AskedFile,
+  type RequestAction,
+  SETTING_CARD,
+} from "@clawtrate/engine/wire";
 
 /** A question card's one question: what its answer is sent under. */
 export const ANSWER = "answer";
@@ -20,6 +25,15 @@ export const ANSWER = "answer";
 /** A card's id: a request's id is the agent's, unique only within its turn. */
 export const cardId = (request: Pick<AgentRequest, "turnId" | "id">): string =>
   `${request.turnId}:${request.id}`;
+
+/** The setting a card asks to change, from its id: its setting's, what it is of, and its own. */
+export const settingAsked = (requestId: string): { setting?: string } =>
+  requestId.startsWith(SETTING_CARD)
+    ? { setting: settingId(requestId.slice(SETTING_CARD.length)) }
+    : {};
+
+/** A setting's id, without what it is of: "uses-mac", of "uses-mac:ada". */
+export const settingId = (key: string): string => key.split(":", 1)[0]!;
 
 const QUESTION_STATUS: Record<string, QuestionStatus> = {
   open: "pending",
@@ -229,7 +243,12 @@ function shownAction(request: AgentRequest, action: RequestAction): ApprovalActi
 
 export function approvalCard(request: AgentRequest, botId: string | null): ApprovalCard {
   const no = request.byOwner === true ? optionFor(request, "deny") : undefined;
-  const declineLabel = request.options.find((option) => option.id === no)?.label;
+  const asked = settingAsked(request.id);
+  // An engine from before calls a setting's no "Decline"; every such card says it alike.
+  const declineLabel =
+    asked.setting === undefined
+      ? request.options.find((option) => option.id === no)?.label
+      : "Don't allow";
   return {
     id: cardId(request),
     kind: "plugin",
@@ -271,6 +290,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     ...(request.accountsClosed === true && { accountsClosed: true }),
     ...(request.byOwner === true && { byOwner: true }),
     ...(request.ruleAsked === true && { ruleAsked: true }),
+    ...asked,
     ...(declineLabel !== undefined && { declineLabel }),
     ...(request.t3Code !== undefined && { t3Code: request.t3Code }),
     ...(request.stopAsking !== undefined && { stopAsking: request.stopAsking }),

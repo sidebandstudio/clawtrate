@@ -74,6 +74,7 @@ export const ENGINE_INSIDE = [
   "set_fast_mode",
   "set_instructions",
   "set_job",
+  "set_mac_access",
   "set_mac_level",
   "set_messages_from",
   "set_new_bots_start",

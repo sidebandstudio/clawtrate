@@ -6,10 +6,10 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { expect, it } from "vitest";
 import { approvalCard } from "../../engine-client/src/fold/cards.ts";
-import type { AgentRequest } from "../../engine/src/wire/frames.ts";
+import { type AgentRequest, SETTING_CARD } from "../../engine/src/wire/frames.ts";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
-import { approvalView } from "../src/cards/model.ts";
+import { approvalView, resolvedView } from "../src/cards/model.ts";
 
 type Instance = {
   type: unknown;
@@ -132,10 +132,43 @@ it("#3873: a card in lines asks on its first and says what a yes does under it, 
     reason: "Clawtrate connects to it over SSH.\nAddress: box.example",
     saysAll: true,
   });
+  // A setting's card, by its id, needs no owner's mark: with no team it has none.
+  const [asks, reach] = [
+    "Let Ada use this Mac without asking?",
+    "In all its chats and routines, until you turn it off.",
+  ];
+  expect(view({ id: `${SETTING_CARD}uses-mac:1`, prompt: `${asks}\n${reach}` })).toMatchObject({
+    title: asks,
+    reason: reach,
+    saysAll: true,
+  });
   // One in a single line, and lines without the owner's mark, are shown as before.
   expect(view({ ownerOnly: true }).saysAll).toBe(false);
   expect(view({ prompt }).saysAll).toBe(false);
 });
+
+it.each(["Don't allow", "Decline"])(
+  "#3873: the no of every setting's card is Don't allow, and once given Not allowed, also from an engine that calls it %s",
+  (label) => {
+    const card = approvalCard(
+      request({
+        id: `${SETTING_CARD}new-bots-start:codex:1`,
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label },
+        ],
+        status: "answered",
+        answer: { optionId: "decline" },
+      }),
+      null,
+    );
+    expect(card.declineLabel).toBe("Don't allow");
+    expect(resolvedView(card, [], undefined, undefined)).toMatchObject({
+      tag: "Not allowed",
+      sentence: "Not allowed. Nothing was done.",
+    });
+  },
+);
 
 it.each([["this computer"], [null]])(
   "#4299: with no name for that computer (%s) the card says the bot's computer",

@@ -27,7 +27,7 @@ import {
   type ShellMachine,
   type ShellTask,
 } from "@clawtrate/engine/wire";
-import { cardId } from "./cards.ts";
+import { cardId, settingAsked } from "./cards.ts";
 
 /** The model an account offers first: no model named, so the agent runs its own default. */
 export const DEFAULT_MODEL = "default";
@@ -190,6 +190,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
     ...(asking.byOwner === true && { byOwner: true }),
+    ...settingAsked(asking.requestId),
     ...(asking.live === true && { live: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),

@@ -38,7 +38,7 @@ import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { macAsk } from "../needs-you/words.ts";
+import { aboutItsMac, macAsk } from "../needs-you/words.ts";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 
@@ -240,12 +240,18 @@ function macResult(card: Approval, machine: string, checking: boolean): string |
   return card.decision === "allow-always" ? allowed : `${allowed} for this task`;
 }
 
+/** The card with the bot's Mac named as this device knows it (`macAsk`). */
+const named = (card: Approval, on: string | undefined): Approval =>
+  card.plugin?.title && aboutItsMac(card)
+    ? { ...card, plugin: { ...card.plugin, title: macAsk(card.plugin.title, on) } }
+    : card;
+
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
   const env = useCardEnv();
   const run = env.runOf(card.runId);
   const on =
     (card.action?.macControl && availableMac(env.connection)) || engineMachine(env.connection);
-  const view = approvalView(card, env.bots, env.bot, on);
+  const view = approvalView(named(card, allowedOn(env.connection)), env.bots, env.bot, on);
   const section = useRef<HTMLElement>(null);
   const resolvedLine = useRef<HTMLElement>(null);
   const focusInside = useRef(false);

@@ -1186,7 +1186,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** Whether a connection may change the setting `key` a bot asks to change: by its own command's right. */
   const maySet = (key: string, scopes: readonly Scope[]): boolean => {
     const command = settingCommand(key);
-    const needs = command === undefined ? undefined : (commandScope(command) ?? callScope(command));
+    const needs =
+      command === undefined
+        ? undefined
+        : (commandScope(command) ??
+          // A switch that is a call needs what the call needs here: this Mac's may be a manager's.
+          callScope(command, options.macComputer, options.virtualScreen));
     return needs !== undefined && scopes.includes(needs);
   };
   /** What `command` takes from `viewer` for the open request: its answer, or yes, and its no. */

@@ -44,6 +44,7 @@ import {
 } from "../src/index.ts";
 import { openDatabase } from "../src/schema.ts";
 import { createSituation } from "../src/situation.ts";
+import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setMacLevel } from "../src/tools/mac-level.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import type { From } from "../src/turns/speaker.ts";
@@ -119,7 +120,12 @@ interface Before {
   remote: Awaited<ReturnType<typeof googleServer>>;
 }
 
-async function open({ team = false, before }: { team?: boolean; before?: Before } = {}) {
+/** `mac`: the engine has a Mac its bots could use. */
+async function open({
+  team = false,
+  mac = false,
+  before,
+}: { team?: boolean; mac?: boolean; before?: Before } = {}) {
   const remote = before?.remote ?? (await googleServer());
   if (before === undefined) onTestFinished(remote.close);
   const path = before?.path ?? recordPath();
@@ -139,6 +145,9 @@ async function open({ team = false, before }: { team?: boolean; before?: Before 
     botsRoot,
     home,
     google: accounts.use!,
+    ...(mac && {
+      computerHost: { perform: async () => ({ status: "sent" }) as const, close: () => {} },
+    }),
   });
   const http = createServer((request, response) => endpoint.handle(request, response));
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
@@ -418,7 +427,7 @@ async function open({ team = false, before }: { team?: boolean; before?: Before 
 type Engine = Awaited<ReturnType<typeof open>>;
 
 /** As `open`, with the original owner's private chat at work, and its bot allowed their Calendar. */
-async function atWork(options: { team?: boolean } = {}) {
+async function atWork(options: { team?: boolean; mac?: boolean } = {}) {
   const f = await open(options);
   f.grant("calendar-read", "allow");
   return { f, linked: f.working() };
@@ -1554,7 +1563,7 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     await f.over(turnId);
     expect(f.calls(turnId)[0]!.status, name).toBe(closed ? "failed" : "completed");
   }
-  const offered = [...TOOLS, setMacLevel, ...T3_CODE_TOOLS].map((each) => each.name);
+  const offered = [...TOOLS, setMacAccess, setMacLevel, ...T3_CODE_TOOLS].map((each) => each.name);
   expect(offered.filter((name) => !ENGINE_INSIDE.includes(name))).toEqual([
     "start_task",
     "message_bot",
@@ -1763,7 +1772,7 @@ it("#4187: an ordinary run in the chat uses no account, and a request there with
 });
 
 it("#4187: its tools are a list of its own, and any other is refused when called", async () => {
-  const { f, linked } = await atWork();
+  const { f, linked } = await atWork({ mac: true });
   const { turnId } = f.ask(linked, asks("ls", "command", "ls"));
   await f.card(turnId);
   const { bearerToken, url } = f.opened[0]!.toolServer!;
@@ -1810,6 +1819,8 @@ it("#4187: its tools are a list of its own, and any other is refused when called
     ["sign_in_agent", { agent: "claude" }],
     ["set_bot_model", { model: "x" }],
     ["computer", {}],
+    ["set_mac_access", { without_asking: true }],
+    ["set_mac_access", { without_asking: false }],
   ] as const)
     expect(await post("tools/call", { name, arguments: input }), name).not.toMatchObject({
       result: { content: expect.anything(), isError: undefined },

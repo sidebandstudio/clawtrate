@@ -63,6 +63,7 @@ import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts
 import { proposalSummary, type Proposed } from "../../../packages/ui/src/brief/proposals.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
+import { aboutItsMac, macAsk } from "../../../packages/ui/src/needs-you/words.ts";
 import {
   isDocument,
   sentEntries,
@@ -552,6 +553,7 @@ function rowsOf(
   botName: string,
   botId: string,
   machine: string | undefined,
+  mac: string | undefined,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
@@ -587,7 +589,8 @@ function rowsOf(
   }
   if (item.role === "system") {
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
-    const text = texts.join(" ").trim();
+    const said = texts.join(" ").trim();
+    const text = item.settingChange && aboutItsMac(item.settingChange) ? macAsk(said, mac) : said;
     if (text) rows.push({ kind: "event", id: item.id, text });
     rows.push(...noteRow(item));
     return rows;
@@ -687,6 +690,8 @@ export type Ends = {
   bots?: readonly Pick<Bot, "id" | "name">[];
   /** On the engine, its machine's name: its failed turn's card follows the engine's rule. */
   on?: string | undefined;
+  /** The bots' Mac as this device names it in the engine's words about it (`macAsk`). */
+  mac?: string | undefined;
   modelChanges?: readonly ModelChange[];
 };
 
@@ -827,6 +832,7 @@ export function chatRows(
       botName,
       task.botId,
       ends.on,
+      ends.mac,
       ...steps,
     ];
     rows.push(
@@ -844,6 +850,7 @@ export function chatRows(
           botName,
           task.botId,
           ends.on,
+          ends.mac,
         ),
       ),
     );

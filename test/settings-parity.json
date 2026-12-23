@@ -24,6 +24,7 @@
     "removeAllowedAction": "ask_again",
     "setAccountLabel": "rename_subscription",
     "setBotClosedTo": "set_messages_from",
+    "setBotComputer": "set_mac_access",
     "setBotEffort": "set_effort",
     "setBotFastMode": "set_fast_mode",
     "setBotJob": "set_job",
@@ -74,7 +75,6 @@
     "saveBotSkill",
     "sendSetupMessage",
     "setBotAskFirst",
-    "setBotComputer",
     "setBotRules",
     "workCode",
     "workMachineRemove"

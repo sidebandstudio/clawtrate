@@ -201,7 +201,7 @@ export function approvalView(
       : card.action?.macControl !== undefined
         ? macControlWords(asker, on)
         : null;
-  // The engine's own question to its owner: the question on its first line, then what a yes allows.
+  // The engine's own question: the question on its first line, then what a yes allows.
   const [question, ...allows] = ownersLines(card, card.plugin?.title ?? "");
   // A plugin's request names its action in the plugin's own words, shown as sent in the summary;
   // an engine request whose call the engine recorded, in the shared plain words.

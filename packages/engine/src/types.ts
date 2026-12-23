@@ -153,6 +153,13 @@ export type ChainLink = { taskId: string; botId: string };
  */
 export type TaskChain = { links: ChainLink[]; unknown: boolean };
 
+/** A yes to the engine's Mac: 1 for control, 2 for looking alone; the bot's own, 0 for none. */
+export interface MacYes {
+  bot: number;
+  /** Those of its tasks ("Allow for this task"), each by its id. */
+  chats: Record<string, number>;
+}
+
 export interface StateView
   extends
     BotView,
@@ -491,6 +498,8 @@ export interface StateView
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;
+  /** Every yes of the bot's to its engine's Mac that stands. */
+  macYes(botId: string): MacYes;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
   /** The first file the task's bot handed over in it with these bytes, by their hash. */
