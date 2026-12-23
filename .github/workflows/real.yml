@@ -1,0 +1,45 @@
+name: Session rules trial
+
+# Which hooks Claude Code runs in a session (packages/agents/test/claude/hooks-real.test.ts), on
+# GitHub's hosted runners, which are discarded after each job. No account and no key: the test's
+# own stand-in on 127.0.0.1 answers the program. The version is the one the pinned Agent SDK is
+# made for, and the newest.
+
+on:
+  push:
+    branches: ["ci-try/real-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  hooks:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, version: 2.1.337 }
+          - { os: ubuntu-latest, version: latest }
+          - { os: macos-15, version: 2.1.337 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - name: Install Claude Code ${{ matrix.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/claude/home"
+          npm install --prefix "$RUNNER_TEMP/claude" "@anthropic-ai/claude-code@${{ matrix.version }}"
+          claude="$RUNNER_TEMP/claude/node_modules/.bin/claude"
+          HOME="$RUNNER_TEMP/claude/home" "$claude" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "CLAWTRATE_REAL_CLAUDE=$claude" >> "$GITHUB_ENV"
+      - name: What a held session loads, reads and asks
+        run: pnpm exec vitest run packages/agents/test/claude/hooks-real.test.ts packages/agents/test/claude/limited-real.test.ts --reporter=verbose
