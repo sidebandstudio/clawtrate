@@ -83,6 +83,9 @@ const MINE = {
   button: { label: "Not mine", spoken: "Not mine", busy: false, press: "drop" },
   failed: null,
 };
+/** Under the command, where the owner's app is open there too. */
+const OR_IN_APP =
+  "Or, in Clawtrate on Studio: open that computer's page in Settings › Computers and press This is mine for iPhone.";
 const NEW_CODE = {
   label: "Get a new code",
   spoken: "Get a new code",
@@ -325,6 +328,7 @@ describe("#4146: Mark this iPhone as yours on a computer's page", () => {
       until: expect.stringMatching(/^Good until \d{1,2}:\d{2}/),
       run: "Run this in Terminal on Studio:",
       line: "sudo -k /opt/clawtrate/bin/clawtrate-engine pair --mine",
+      orInApp: OR_IN_APP,
     });
     await at.terminalSays({ code }, { yes: true });
     await vi.waitFor(() =>
@@ -355,6 +359,7 @@ describe("#4146: Mark this iPhone as yours on a computer's page", () => {
       where: "In Terminal, enter the password of Studio's administrator, then this code.",
       run: "Clawtrate can't show the exact command for Studio. In Terminal there, run clawtrate-engine pair --mine with sudo and the engine's folder.",
       line: null,
+      orInApp: OR_IN_APP,
     });
   });
 
@@ -404,6 +409,31 @@ describe("#4146: Mark this iPhone as yours on a computer's page", () => {
     expect(box.findAll((node) => node === command || node === copy)).toEqual([command, copy]);
     expect(flat(command.props.style).flex).toBeUndefined();
     expect(flat(copy.props.style({ pressed: false })).alignSelf).toBe("stretch");
+  });
+
+  it("#4146: with both ways open, the sheet also says the owner's app there takes the code", async () => {
+    const at = await computer();
+    const { model, view } = marking(at.phone);
+    await vi.waitFor(() => expect(view().row).toEqual(OFFERED));
+    await model.makeCode();
+    expect(view().sheet).toMatchObject({
+      where: "In Terminal, enter the password of Studio's administrator, then this code.",
+      orInApp: OR_IN_APP,
+    });
+    const drawnOr = async () =>
+      (await drawSheet(view().sheet!)).root
+        .findAll(
+          (node) => (node.type as unknown) === "Text" && node.props.testID === "own-mark-or-in-app",
+        )
+        .map((node) => node.children.join(""));
+    expect(await drawnOr()).toEqual([OR_IN_APP]);
+
+    // With the owner's app closed there, only Terminal takes it.
+    model.close();
+    await at.closeApp();
+    await model.makeCode();
+    expect(view().sheet).toMatchObject({ run: "Run this in Terminal on Studio:", orInApp: null });
+    expect(await drawnOr()).toEqual([]);
   });
 
   it("#4146: with only the owner's app there, the code is typed beside this iPhone's name, or for this iPhone", async () => {
