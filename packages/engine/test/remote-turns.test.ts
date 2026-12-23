@@ -48,6 +48,7 @@ import {
   STOP_UNCONFIRMED,
   tooLongLine,
   TURN_LIMIT_CHECK_MS,
+  updateThereLine,
 } from "../src/turns/runner.ts";
 import {
   APPROVAL_CHARS,
@@ -1021,6 +1022,41 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(opened[0]?.askFirst).toEqual(askFirst);
   });
 
+  it("#4320: a bot that works there is told only of the tools it has there", async () => {
+    const agent = scripted(...Array.from({ length: 2 }, (): ScriptStep[] => []));
+    const at = await machineAndHome(agent);
+    const own = (...tools: string[]) => tools.map((tool) => `mcp__clawtrate__${tool}`);
+    const started = async (askFirst: string[], count: number) => {
+      await command(at.me, "bot.update", { botId: at.botId, askFirst });
+      await at.send("Hello.");
+      await settle(async () =>
+        expect((await at.turns()).filter((turn) => turn.status === "finished")).toHaveLength(count),
+      );
+      return agent.opened.at(-1)!.instructions;
+    };
+    const some = await started(own("make_bot", "message_bot", "send_file"), 1);
+    expect(some).toContain("The person is asked before each use of message_bot: if they say no");
+    expect(await started(own("make_bot", "send_file"), 2)).not.toContain("before each use of");
+  });
+
+  it("#4320: a bot whose computer has a Clawtrate too old to ask before a connected tool doesn't run, and says to update it there", async () => {
+    const claude = "agent = 'claude', subscription = 'claude', subscription_chosen = 1";
+    const at = await machineAndHome(scripted([]), claude, undefined, {
+      record: (db) =>
+        db.prepare("UPDATE bots SET ask_first_json = ?").run(JSON.stringify(["mcp__mail__send"])),
+    });
+    await at.send("Hello.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        {
+          status: "failed",
+          failureChoice: "rules",
+          failureMessage: updateThereLine("Spare laptop", ["asking before using mail's send"]),
+        },
+      ]),
+    );
+  });
+
   /**
    * A program there in Ask before changes, as each adapter is: before it calls the engine's tool it
    * puts it to the person itself, unless `leaves` it to the engine. The question comes first, so a
@@ -1082,7 +1118,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       const asked: string[] = [];
       for (const [index] of prompts.entries()) {
         const card = await next(index + 1);
-        asked.push(card.prompt);
+        asked.push(String(card.prompt));
         if (index === 0) {
           await command(at.me, "bot.update", { botId: at.botId, askFirst: [] });
         }

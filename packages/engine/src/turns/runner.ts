@@ -218,6 +218,11 @@ export const RESOLVE_TRIES = 3;
 export const rulesNotHeldLine = (agent: string, cannot: readonly string[]): string =>
   notHeldLine(AGENT_NAMES[agent as BotAgent] ?? agent, cannot);
 
+/** The same on the computer `there`, whose Clawtrate is too old to hold them. */
+export const updateThereLine = (there: string | undefined, cannot: readonly string[]): string =>
+  `This bot's rules are not enforced on ${there ?? "the computer it works on"}: ` +
+  `${cannot.join(", ")}. Update Clawtrate there, then try again.`;
+
 /** Why a turn did not start: its bot's settings kept changing as it was about to. */
 export const SETTINGS_CHANGED_LINE =
   "This bot's settings changed before it could start. Try again.";
@@ -2583,15 +2588,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     // A bot never runs without its rules: one its agent's program can't hold stops the turn.
     // A connected tool is asked about by its adapter, on another machine by one that says it can.
-    const asks = (ASKS_HELD[bot.agent] ?? []).filter(
-      (kind) => kind === "own" || adapter.capabilities().askFirst === true,
-    );
-    const cannot = [
-      ...(bot.botRules ? unenforced(bot.botRules, RULES_ENFORCED[bot.agent] ?? []) : []),
-      ...notAsked(bot.askFirst ?? [], asks),
-    ];
+    const { botRules, askFirst = [] } = bot;
+    const held = ASKS_HELD[bot.agent] ?? [];
+    const asks = held.filter((kind) => kind === "own" || adapter.capabilities().askFirst === true);
+    const unruled = botRules ? unenforced(botRules, RULES_ENFORCED[bot.agent] ?? []) : [];
+    const cannot = [...unruled, ...notAsked(askFirst, asks)];
     if (cannot.length > 0) {
-      const line = rulesNotHeldLine(bot.agent, cannot);
+      const line =
+        machine !== undefined && unruled.length + notAsked(askFirst, held).length === 0
+          ? updateThereLine(options.machineName?.(machine), cannot)
+          : rulesNotHeldLine(bot.agent, cannot);
       return finish(turn, "failed", { kind: "other", rulesNotHeld: true }, line);
     }
     let inText: LimitedInput["attached"];

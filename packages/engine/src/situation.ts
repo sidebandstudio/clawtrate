@@ -122,6 +122,9 @@ export const CODEX_DECLINED_TEXT =
  */
 const ASKED_NAMES_MAX_BYTES = 200;
 
+/** The engine's tools a bot on another computer hasn't got (`TOOLS_ELSEWHERE` in `tools/server.ts`). */
+const NOT_ELSEWHERE = ["mcp__clawtrate__make_bot", "mcp__clawtrate__send_file"];
+
 /** What a bot is told of the tools it asks about before each use (`checkAskFirst`). */
 export function askFirstText(askFirst: readonly string[]): string {
   const named: string[] = [];
@@ -587,6 +590,9 @@ export function createSituation(options: {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
+      const askFirst = (bot.askFirst ?? []).filter(
+        (tool) => !elsewhere || !NOT_ELSEWHERE.includes(tool),
+      );
       const text = buildSituation({
         ...facts,
         ...(!elsewhere && { folder: bot.folder }),
@@ -598,7 +604,7 @@ export function createSituation(options: {
         rules: work === undefined ? (bot.rules ?? "") : workRules(work),
         ...(bot.permissions === undefined || work ? {} : { permissions: bot.permissions }),
         agent: bot.agent,
-        ...(bot.askFirst === undefined ? {} : { askFirst: bot.askFirst }),
+        ...(askFirst.length > 0 && { askFirst }),
         // Held to its rules as its program holds a write of a new skill.
         writesSkills:
           bot.botRules === undefined ||

@@ -334,6 +334,19 @@ describe("#3548: a bot's rules on the engine", () => {
     }
   });
 
+  it("#4320: a change to the tools a bot asks about opens its session anew from its next turn", async () => {
+    const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi."] }]] });
+    const { peer, botId, opened } = await engineWith("codex", agent);
+    const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
+    const askFirst = ["mcp__clawtrate__message_bot"];
+    for (const [index, list] of [null, askFirst, askFirst, null].entries()) {
+      await command(peer, "bot.update", { botId, askFirst: list });
+      await command(peer, "message.send", { taskId, text: "Hello" });
+      await ended(peer, taskId, index + 1);
+    }
+    expect(opened.map((input) => input.askFirst)).toEqual([undefined, askFirst, undefined]);
+  });
+
   it("#4320: a Stop, or the engine closing, ends a session that is still opening at once", async () => {
     const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi."] }]] });
     let waits = 0;
