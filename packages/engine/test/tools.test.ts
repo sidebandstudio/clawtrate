@@ -976,7 +976,7 @@ process.stdin.on("data", command => {
   const file = ${JSON.stringify(state)};
   if (String(command) === "i" && fs.existsSync(file + ".dialog")) return console.log("dialog");
   if (/^[kp]/.test(String(command))) return console.log("clear");
-  if (String(command) === "u") return console.log("0 0 0 0 0 60.000");
+  if (String(command) === "u") return console.log("0 0 0 0 0 0 60.000");
   if (String(command) === "a") fs.writeFileSync(file, "ready");
   if (String(command) === "s") fs.appendFileSync(file + ".setup", "s");
   console.log(role === "check" || role === "session" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
