@@ -63,9 +63,10 @@ function moved(before: LayoutMap, after: LayoutMap): string {
 
 /**
  * Drags the chat until `done` says a layout is the last one needed, `most` drags at most. `done`
- * gets each layout in order, from `start` on. Resolves with the layout the chat stands at, which
- * can be some drags further, or null when `done` never said so. A drag that didn't fit what showed
- * before it fails: it could have passed something unread.
+ * gets each layout in order, from `start` on, and none after that one. Resolves with the layout the
+ * chat stands at, which can be some drags further, or null when `done` never said so. A drag that
+ * didn't fit what showed before it fails, one of those further ones too: it could have passed
+ * something unread, or have landed outside the chat.
  */
 export async function dragUntil(
   name: string,
@@ -94,15 +95,16 @@ export async function dragUntil(
     const after = savedLayouts(join(output, flow), count);
     const moves = after.map((each, index) => moved(after[index - 1] ?? at, each));
     console.log(`${flow}: ${count} drags moved the chat ${moves.join(", ")} points`);
+    let ended = false;
     for (const [index, each] of after.entries()) {
       if (!fits(drag, shown(at)))
         throw new Error(`${flow}: drag ${index + 1} didn't fit what showed of the chat`);
       at = each;
-      if (done(at)) {
-        console.log(`${name}: done after ${made + index + 1} drags`);
-        return after.at(-1)!;
-      }
+      if (ended || !done(at)) continue;
+      ended = true;
+      console.log(`${name}: done after ${made + index + 1} drags`);
     }
+    if (ended) return at;
     made += count;
   }
   return null;

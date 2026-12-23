@@ -111,6 +111,8 @@ const shown = (at: LayoutMap) => ({
 
 async function read(chat: Chat, most = 60, perFlow = 8) {
   const rows = new ChoiceRows("read", "ABCDE");
+  /** Each layout the read looked at, in order. */
+  const looked: LayoutMap[] = [];
   const end = await dragUntil(
     "read",
     {
@@ -120,6 +122,7 @@ async function read(chat: Chat, most = 60, perFlow = 8) {
       perFlow,
       shown,
       done: (at) => {
+        looked.push(at);
         const area = shown(at);
         rows.add(at, area);
         const own = at.get("question-own")![0]!;
@@ -128,7 +131,7 @@ async function read(chat: Chat, most = 60, perFlow = 8) {
     },
     { run: chat.run, output },
   );
-  return { end, rows };
+  return { end, rows, looked };
 }
 const words = ["A, choice 1", "B, choice 2", "C, choice 3", "D, choice 4", "E, choice 5"];
 
@@ -192,6 +195,23 @@ it("#4821: a drag that no longer fits what shows of the chat fails the read", as
     if (nth === 2) chat.bottom = 300;
   };
   await expect(read(chat)).rejects.toThrow("read-0: drag 3 didn't fit what showed of the chat");
+});
+
+it("#4821: a flow's drags after the end are not read, and each still has to fit", async () => {
+  // Own answer shows after the first of eight drags.
+  const chat = new Chat(question(60));
+  const { looked } = await read(chat);
+  expect(chat.drags).toBe(8);
+  expect(looked).toHaveLength(2);
+  expect(looked.at(-1)!.get("question-own")![0]!.y2).toBeLessThanOrEqual(400);
+
+  // The composer grows after the second: the third starts below what shows.
+  const grown = new Chat(question(60));
+  grown.after = (nth) => {
+    if (nth === 2) grown.bottom = 300;
+  };
+  await expect(read(grown)).rejects.toThrow("read-0: drag 3 didn't fit what showed of the chat");
+  expect(grown.drags).toBe(8);
 });
 
 it("#4821: an end not reached stops at the most drags allowed", async () => {
