@@ -127,7 +127,7 @@ import {
   menuBarOf,
   quitAsker,
   quitQuestion,
-  staysOnLastClose,
+  worksWithoutWindow,
 } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -1724,11 +1724,11 @@ async function startInterface(): Promise<void> {
   dictation?.tell();
   ready.resolve();
   // At login: the window the person asked for meanwhile, the menu bar, or, with nothing to keep
-  // working here, it goes, as the last window's close would.
+  // working here, it goes. After an update, an app that was in the Dock stays there.
   if (atLogin) {
     const next = afterLoginStart(
       openAsked,
-      staysOnLastClose(process.platform, menuState(), menuItem.active),
+      cameBack === "dock" || worksWithoutWindow(process.platform, menuState(), menuItem.active),
     );
     if (next === "quit") {
       app.quit();
@@ -1782,7 +1782,7 @@ function inBackground() {
   return backgroundEngine && engine ? backgroundBots(backgroundEngine, engine) : null;
 }
 
-/** The bots the app stays for: its own engine's, or the background ones it opened on. */
+/** The bots the app works for with no window: its own engine's, or the background ones it opened on. */
 function menuState(): ClawtrateState | null {
   return thisMac?.state ?? inBackground()?.client.state ?? null;
 }
@@ -1790,9 +1790,9 @@ function menuState(): ClawtrateState | null {
 const menuItem = createMenuBarItem(
   () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
   () => {
-    // The session may have been the only reason to stay after the last window closed.
-    if (!started || window || quitting) return;
-    if (!staysOnLastClose(process.platform, menuState())) app.quit();
+    if (!started || window || quitting || app.dock?.isVisible()) return;
+    // Opened at login and never since: the session may have been the only reason to stay.
+    if (!worksWithoutWindow(process.platform, menuState())) app.quit();
     else if (!menuItem.present) void app.dock?.show();
   },
 );
@@ -1826,9 +1826,10 @@ function promote() {
   return true;
 }
 
-// An app that stays keeps its Dock icon: without it, a closed window looks like a quit.
+// On a Mac closing the window never quits, wherever the bots are: the Dock icon stays and opens one
+// again. Only a start that isn't through goes with its window.
 app.on("window-all-closed", () => {
-  const stays = staysOnLastClose(process.platform, menuState(), menuItem.active);
+  const stays = process.platform === "darwin" && (started || menuItem.active);
   if (!stays || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });
 

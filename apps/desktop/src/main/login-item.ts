@@ -6,7 +6,7 @@
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { ClawtrateState } from "@clawtrate/core";
-import { staysOnLastClose } from "./menu-bar.ts";
+import { worksWithoutWindow } from "./menu-bar.ts";
 
 /** The login item as macOS keeps it, and the way to add it (`app.setLoginItemSettings`). */
 export type LoginItems = {
@@ -23,7 +23,7 @@ const isAdded = (status: ReturnType<LoginItems["status"]>): boolean =>
 
 /** Bots live on this Mac's own engine: it is the app's, it isn't another computer's, and it lists a bot. */
 export function botsHere(state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> | null) {
-  return state !== null && staysOnLastClose("darwin", state) && state.bots.length > 0;
+  return state !== null && worksWithoutWindow("darwin", state) && state.bots.length > 0;
 }
 
 /**

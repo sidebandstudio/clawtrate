@@ -2165,6 +2165,69 @@ describe("the desktop window's size and position", () => {
 });
 
 describe("#4755: the Dock icon once the last window has closed", () => {
+  /** This Mac has nothing to keep going: its app works with another computer. */
+  const elsewhere = () =>
+    recorded.store!.update((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        otherComputer: { current: true, name: "Office", host: "office.test", here: "this Mac" },
+      },
+    }));
+
+  it("#4760: on a Mac closing the window never quits, also with nothing to keep going there", async () => {
+    const window = await startWith("darwin", []);
+    elsewhere();
+    await vi.waitFor(() => expect(recorded.tray).toBeNull());
+    close(window);
+    emit("window-all-closed");
+    expect(recorded.quits).toBe(0);
+    expect(recorded.dockVisible).toBe(true);
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(2);
+  });
+
+  it.each(["win32", "linux"] as const)("#4760: on %s closing the last window quits", async (os) => {
+    const window = await startWith(os, []);
+    close(window);
+    emit("window-all-closed");
+    expect(recorded.quits).toBe(1);
+  });
+
+  it("#4760: with the window closed, Quit stops the engine and leaves nothing in the menu bar", async () => {
+    const window = await startWith("darwin", []);
+    expect(recorded.tray).not.toBeNull();
+    close(window);
+    emit("window-all-closed");
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    expect(recorded.tray).toBeNull();
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(1);
+  });
+
+  it.each([
+    ["stays with its Dock icon", true, 0],
+    ["quits when opened at login and never since", false, 1],
+  ] as const)(
+    "#4760: once a session using this Mac ends with no window and nothing else to do, the app %s",
+    async (_what, dock, quits) => {
+      const make = vi.spyOn(await import("../src/main/menu-bar-item.ts"), "createMenuBarItem");
+      const window = await startWith("darwin", []);
+      const item = make.mock.results[0]!.value;
+      make.mockRestore();
+      elsewhere();
+      item.activity({ kind: "watching", name: "Desk", stop() {} });
+      close(window);
+      emit("window-all-closed");
+      recorded.dockVisible = dock;
+      item.activity(null);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(recorded.quits).toBe(quits);
+    },
+  );
+
   it("#4755: closing the window leaves Clawtrate in the Dock, and a press on its icon opens the window again", async () => {
     const window = await startWith("darwin", []);
     close(window);
