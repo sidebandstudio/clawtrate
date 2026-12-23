@@ -378,7 +378,7 @@ export function buildTurnNote(input: {
  */
 export const SPOKEN_NOTE = [
   NOTE_OPEN,
-  "The person said this aloud on a call, and your reply's words will be read aloud to them. Answer in short, plain spoken sentences: no tables, code blocks, lists or links. What you do and the files you send still show in the chat as usual.",
+  "The person said this aloud on a call, and your reply's words will be read aloud to them. Answer in short, plain spoken sentences: no tables, code blocks, lists or links. Put the answer in the first sentence, and keep to three sentences unless more is asked for. What you do and the files you send still show in the chat as usual.",
   NOTE_CLOSE,
 ].join("\n");
 
