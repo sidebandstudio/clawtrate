@@ -1171,7 +1171,11 @@
               Closing the window doesn't quit Clawtrate. Its icon stays in the Dock, and a click on
               it brings the window back. To quit, press
               <span class="keys"><kbd>⌘</kbd><kbd>Q</kbd></span
-              >.
+              >. The bots under <b>This Mac</b> run in the app, so they stop too. If one of them is
+              still working, Clawtrate asks first. Choose <b>Quit and stop</b> to quit anyway, or
+              <b>Keep working</b> to close the window without quitting. Bots on another computer
+              keep working, and so do bots in an engine that runs in the background on this Mac.
+              Notifications on this Mac stop until you open Clawtrate again.
             </p>
             <!-- windows-installer -->
             <p>
@@ -1344,6 +1348,19 @@
             <p>
               Everything a bot says while it works stays in the chat, in the order it said it, with
               your messages in between. Nothing it said goes away when the run ends.
+            </p>
+            <p>
+              While a bot works, a line at the end of the chat says what it’s doing, such as
+              <b>Reading files</b>. It also shows how many actions the bot has taken and how long it
+              has worked.
+            </p>
+            <p>
+              To see each action, turn on <b>Show commands</b> in <b>Settings</b> → <b>Advanced</b>.
+              Then click the line to open the run’s actions. When the run ends, the actions stay
+              under one line, such as <b>Worked for 1m 12s</b>. That line also counts any failed
+              actions. If the bot couldn’t finish, the action it failed on stays in the chat. Turn
+              on <b>Show thinking</b> in <b>Settings</b> → <b>Advanced</b> to see the bot’s
+              reasoning when its model shares it.
             </p>
             <p>
               To message another bot from a task, start your message with <b>@</b> and pick the bot.
