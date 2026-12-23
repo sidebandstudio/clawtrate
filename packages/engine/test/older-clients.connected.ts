@@ -1210,6 +1210,71 @@ describe.each(ROWS)(
   },
 );
 
+// The card proposing a bot team is a line kind no released app draws, and its receipt an event none
+// knows: each leaves the card out, in a snapshot and live, and shows the bot's own words.
+describe.each(ROWS)(
+  "$tag, given a card proposing a bot team",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4322: an older app shows the bot's words and leaves the card out, saved or not", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      e.ok("bot.create", { name: "Bo", job: "", agent: "codex" });
+      const worker = e.record().startWorker({
+        handlers: botEffectHandlers(e.record(), tempDir("older-clients-bots-")),
+      });
+      await worker.drain();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const team = { leadBotId: "ada", members: [{ botId: "ada" }, { botId: "bo" }] };
+      /** A turn that proposes a bot team and says so. */
+      const proposing = (name: string) => {
+        e.ok("message.send", { taskId, text: "Set up a bot team" });
+        const { id: turnId } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("botTeam.propose", { botId: "ada", taskId, turnId, name, ...team });
+        const messageId = randomUUID();
+        e.ok("turn.message", { turnId, messageId, text: "I can set that up.", whole: true });
+        e.ok("turn.end", { turnId, status: "finished" });
+        return messageId;
+      };
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const card = (each: (typeof messages)[number]) => each.line?.kind === "bot-team-proposed";
+        return {
+          cards: messages.filter(card),
+          rest: messages.filter((each) => !card(each)).map((each) => each.id),
+        };
+      };
+      const said = proposing("Homes");
+      expect(held().cards).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const all = (seen: Look) => held().rest.every((id) => seen.history.includes(id));
+      const kept = await older.look(all);
+      expect(kept.history).toEqual(held().rest);
+      expect(kept.history).toContain(said);
+
+      // Live: the card is saved, then another is proposed.
+      const card = held().cards[0]!;
+      const { proposalId } = card.line as { proposalId: string };
+      e.ok("botTeam.create", {
+        name: "Homes",
+        ...team,
+        proposal: { messageId: card.id, proposalId },
+      });
+      expect(held().cards[0]!.line).toMatchObject({ receipt: { did: "created" } });
+      proposing("Flats");
+      const live = await older.look(all);
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A bot's own change to what it runs on, its Undo, and its check of a subscription are line kinds
 // no released app draws: each leaves them out, in a snapshot and live, and draws the rest as before.
 describe.each(ROWS)(

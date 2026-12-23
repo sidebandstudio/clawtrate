@@ -29,6 +29,7 @@
 - separator "Sidebar width"
 - region "Bot teams":
   - heading "Bot teams" [level=3]
+  - button "Describe a team"
   - button "New team"
   - region "Real estate":
     - heading "Real estate" [level=4]
@@ -43,6 +44,7 @@
   - group "Collaboration":
     - heading "Collaboration" [level=4]
     - text: Messages Each bot sends its replies to Pip only.
+    - button "Ask a bot to change this team": Ask a bot to change this team Review a new goal, lead or role.
   - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
   - button "Remove team"
   - status

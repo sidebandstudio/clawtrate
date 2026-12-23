@@ -523,6 +523,24 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
+  // The same for a proposed bot team's card, once the team was saved from it.
+  "botTeam.proposal.receipt": (record, event) => {
+    const messageId = text(event.payload, "messageId");
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) =>
+          message.id === messageId &&
+          message.line?.kind === "bot-team-proposed" &&
+          message.line.receipt === null,
+        (message) => ({
+          ...message,
+          line: { ...message.line!, receipt: event.payload.receipt } as Message["line"],
+        }),
+      ),
+    };
+  },
   "bot.setting.undone": (record, event) =>
     lineUndone(
       record,

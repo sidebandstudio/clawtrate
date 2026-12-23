@@ -11,6 +11,8 @@
 import {
   BOT_TEAM_WORDS,
   type BotTeam,
+  type BotTeamPress,
+  type BotTeamReceipt,
   type BotTeamSettings,
   type BridgeCommand,
   type ClawtrateState,
@@ -80,7 +82,10 @@ export function botTeamsScene(scene: BotTeamsScene, state: ClawtrateState): Claw
   return {
     ...state,
     bots,
-    connection: { ...state.connection, engine: true, computer: "Devbox", botTeams: true },
+    connection: {
+      ...state.connection,
+      ...{ engine: true, computer: "Devbox", botTeams: true, botTeamProposals: true },
+    },
     botTeams:
       scene === "none" || scene === "crowd" ? [] : scene === "many" ? [homes, RELEASE] : [homes],
   };
@@ -101,6 +106,45 @@ const made = (id: string, team: BotTeamSettings, before?: BotTeam): BotTeam => (
   })),
 });
 
+/**
+ * As the engine answers a save from a proposal's card, in its words: refused once the card has its
+ * receipt, once a later proposal took its place, once the team changed, and when a bot the save
+ * would bring in was removed; a removed bot the person took out doesn't count. Else the receipt is
+ * kept on the card's line, in the write it came with.
+ */
+function answer(
+  state: ClawtrateState,
+  press: BotTeamPress | undefined,
+  receipt: BotTeamReceipt,
+  saved: BotTeamSettings,
+): ClawtrateState {
+  if (press === undefined) return state;
+  for (const [key, open] of Object.entries(state.transcripts)) {
+    const at = open.items.findIndex((item) => item.messageId === press.messageId);
+    const item = open.items[at];
+    const line = item?.engineLine;
+    if (item === undefined || line?.kind !== "bot-team-proposed") continue;
+    if (line.receipt !== null) break;
+    const later = open.items.slice(at + 1);
+    if (later.some((each) => each.engineLine?.kind === "bot-team-proposed"))
+      throw new Error("Nothing changed. There is a newer proposal in that chat. Review that one.");
+    const before = state.botTeams?.find((team) => team.id === line.teamId);
+    if (line.revision !== (before?.revision ?? null))
+      throw new Error("This team changed since the change was proposed. Ask for a new proposal.");
+    const lost = line.team.members.find(
+      ({ botId }) =>
+        saved.members.some((member) => member.botId === botId) &&
+        !state.bots.some((bot) => bot.id === botId) &&
+        !before?.members.some((member) => member.botId === botId),
+    );
+    if (lost !== undefined)
+      throw new Error(`${lost.name} was removed since this was proposed. Ask for a new proposal.`);
+    const items = open.items.with(at, { ...item, engineLine: { ...line, receipt } });
+    return { ...state, transcripts: { ...state.transcripts, [key]: { ...open, items } } };
+  }
+  throw new Error("Nothing changed. That proposal was saved already.");
+}
+
 /** What the page's commands do here; undefined for any other command. */
 export function botTeamsCommand(
   command: BridgeCommand,
@@ -109,22 +153,38 @@ export function botTeamsCommand(
 ): Promise<unknown> | undefined {
   const teams = get().botTeams ?? [];
   const put = (botTeams: BotTeam[]) => set({ ...get(), botTeams });
+  const saved = (
+    { team, proposal }: { team: BotTeamSettings; proposal?: BotTeamPress },
+    receipt: BotTeamReceipt,
+    now: BotTeam[],
+  ) => {
+    try {
+      set({ ...answer(get(), proposal, receipt, team), botTeams: now });
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error as Error);
+    }
+  };
   switch (command.type) {
     case "createBotTeam": {
       if (failing) return Promise.reject(new Error(BOT_TEAM_WORDS.nameTaken));
       const teamId = `team-made-${++teamsMade}`;
-      put([...teams, made(teamId, command.team)]);
-      return Promise.resolve({ teamId });
+      const { name } = command.team;
+      return saved(command, { did: "created", teamId, name }, [
+        ...teams,
+        made(teamId, command.team),
+      ]).then(() => ({ teamId }));
     }
     case "updateBotTeam":
       if (failing)
         return Promise.reject(new Error("This team changed since you opened it. Review it again."));
-      put(
+      return saved(
+        command,
+        { did: "changed", teamId: command.teamId, name: command.team.name },
         teams.map((team) =>
           team.id === command.teamId ? made(team.id, command.team, team) : team,
         ),
       );
-      return Promise.resolve();
     case "removeBotTeam": {
       const at = teams.findIndex((team) => team.id === command.teamId);
       if (failing || at === -1)

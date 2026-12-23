@@ -94,8 +94,9 @@ function draw(
   host = info,
   limits?: ProviderLimits,
   device: Partial<ClawtrateBridge> = {},
+  keeps: { botTeams?: boolean } = {},
 ): string {
-  const connection = connectionOf(engine);
+  const connection = { ...connectionOf(engine), ...keeps };
   const accounts: AccountsState = { ...ready, accounts: list };
   const state: ClawtrateState = {
     ...initialState,
@@ -728,6 +729,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
   const PAGES: Array<[SettingsSection, string]> = [
     ["accounts", "Providers"],
     ["usage", "Usage"],
+    ["teams", "Bot teams"],
     ["gateway", "Computers"],
     ["general", "General"],
     ["appearance", "Appearance"],
@@ -739,8 +741,9 @@ describe("#4654: every way into Settings still lands on its page", () => {
   ];
 
   it.each(PAGES)("#4654: opening Settings at %s shows %s", (section, title) => {
-    // Voice is a page only on a host that has it, as is what leads there.
-    const html = draw(section, true, [CODEX], info, undefined, macWith());
+    // Voice is a page only on a host that has it, as is what leads there; Bot teams only on an
+    // engine that keeps them.
+    const html = draw(section, true, [CODEX], info, undefined, macWith(), { botTeams: true });
     expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
   });
 
@@ -759,7 +762,14 @@ describe("#4654: every way into Settings still lands on its page", () => {
     };
     walk(new URL("../src/", import.meta.url));
     walk(new URL("../../../apps/desktop/src/", import.meta.url));
-    expect([...opened].sort()).toEqual(["accounts", "appearance", "gateway", "updates", "voice"]);
+    expect([...opened].sort()).toEqual([
+      "accounts",
+      "appearance",
+      "gateway",
+      "teams",
+      "updates",
+      "voice",
+    ]);
     for (const section of opened) expect(PAGES.map(([id]) => id)).toContain(section);
   });
 });

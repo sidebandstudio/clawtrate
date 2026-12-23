@@ -88,6 +88,7 @@ type Support = Pick<
   | "briefRoutines"
   | "routineGuards"
   | "proposalReceipts"
+  | "botTeamProposals"
   | "botEdits"
   | "queueSends"
 >;
@@ -108,6 +109,9 @@ function canRepeat(
     now.routineGuards !== true
   )
     return false;
+  // A bot team saved from its card goes only where the card's receipt is written with it.
+  if (kind === "botTeam.create" || kind === "botTeam.update")
+    return payload.proposal === undefined || now.botTeamProposals === true;
   if (kind !== "checkin.create" && kind !== "checkin.update") return true;
   // A press on a proposal's card goes only where its receipt is written with it.
   if (payload.proposal !== undefined && now.proposalReceipts !== true) return false;

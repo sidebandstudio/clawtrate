@@ -2,6 +2,7 @@
 import {
   BOT_TEAMS_FULL,
   MAX_BOT_TEAMS,
+  type BotTeamPress,
   type BotTeamSettings,
   type GatewayStamp,
 } from "@clawtrate/core";
@@ -20,6 +21,13 @@ function hasRoom(client: EngineClient): void {
   if ((client.state.botTeams?.length ?? 0) >= MAX_BOT_TEAMS) throw new Error(BOT_TEAMS_FULL);
 }
 
+/** The card a save was reviewed on, for an engine that writes its receipt with the save. */
+function answering(client: EngineClient, proposal: BotTeamPress | undefined) {
+  if (proposal === undefined) return {};
+  if (client.state.connection.botTeamProposals !== true) throw new NotAvailable();
+  return { proposal };
+}
+
 const given = ({ name, goal, example, leadBotId, members }: BotTeamSettings) => ({
   name,
   goal,
@@ -29,15 +37,21 @@ const given = ({ name, goal, example, leadBotId, members }: BotTeamSettings) => 
 });
 
 export const BOT_TEAM_COMMANDS = {
-  async createBotTeam({ team, stamp }, { client }) {
+  async createBotTeam({ team, proposal, stamp }, { client }) {
     keepsTeams(client, stamp);
     hasRoom(client);
-    const { made } = await client.command("botTeam.create", given(team));
+    const { made } = await client.command("botTeam.create", {
+      ...given(team),
+      ...answering(client, proposal),
+    });
     return { teamId: made[0]! };
   },
-  async updateBotTeam({ teamId, revision, team, stamp }, { client }) {
+  async updateBotTeam({ teamId, revision, team, proposal, stamp }, { client }) {
     keepsTeams(client, stamp);
-    await client.command("botTeam.update", { teamId, revision, ...given(team) });
+    await client.command("botTeam.update", {
+      ...{ teamId, revision, ...given(team) },
+      ...answering(client, proposal),
+    });
   },
   async removeBotTeam({ teamId, stamp }, { client }) {
     keepsTeams(client, stamp);

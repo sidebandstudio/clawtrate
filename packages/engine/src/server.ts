@@ -1583,7 +1583,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       botEdits: true,
       queueSends: true,
       ...(scopes.includes("operate") && { handTo: {} }),
-      botTeams: {},
+      botTeams: { proposals: true },
       // A machine's own bots may be moved here on its link (`move.ts`).
       // One moved here keeps its weekly limit.
       ...(scopes.includes("work") && { moves: true as const, movesWeekLimit: true as const }),
