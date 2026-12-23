@@ -4,7 +4,7 @@
 // Which engine asks is known from the client the request came on: this Mac's engine, or another
 // computer's. Nothing of a request is kept but its id, so it is never carried out twice.
 
-import { wayBack, type BotHome, type MachineResult } from "@clawtrate/core";
+import { isDeviceName, wayBack, type BotHome, type MachineResult } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import type { MachinesRuntime, MachineTries } from "./machines.ts";
 
@@ -12,15 +12,26 @@ import type { MachinesRuntime, MachineTries } from "./machines.ts";
 export type Origin = "this-mac" | "elsewhere";
 
 /**
- * Each action the app carries out, the one field besides `requestId` and `action` it takes, if any,
- * and how one asked by another computer's engine is carried out: at once, or only after the
- * person's press on a card this app draws itself. Anything else, or with another field, is refused.
+ * Each action the app carries out, the fields besides `requestId` and `action` it takes (`may`:
+ * those it can come without), and how one asked by another computer's engine is carried out: at
+ * once, or only after the person's press on a card this app draws itself. Anything else, or with
+ * another field, is refused.
  */
 export const CARRIED = {
-  list: { field: null, elsewhere: "now" },
-  "connect-again": { field: "computer", elsewhere: "now" },
-} as const satisfies Record<string, { field: "computer" | null; elsewhere: "now" | "card" }>;
+  list: { fields: [], may: [], elsewhere: "now" },
+  "connect-again": { fields: ["computer"], may: [], elsewhere: "now" },
+  rename: { fields: ["computer", "name"], may: ["was"], elsewhere: "now" },
+} as const satisfies Record<
+  string,
+  { fields: readonly Field[]; may: readonly Field[]; elsewhere: "now" | "card" }
+>;
+type Field = "computer" | "name" | "was";
 type Action = keyof typeof CARRIED;
+/** A request this app carries, checked: a name is the person's own for it, or null for none. */
+export type Carried =
+  | { action: "list" }
+  | { action: "connect-again"; computer: string }
+  | { action: "rename"; computer: string; name: string | null; was?: string | null };
 
 /** The most request ids the app keeps for each engine, so none is carried out twice; oldest go first. */
 export const MAX_KEPT_REQUESTS = 64;
@@ -49,8 +60,15 @@ export type Answer =
    * connected; `trying`, the app keeps trying by itself.
    */
   | { outcome: "away"; name: string; answered: boolean; trying: boolean }
-  /** `too-soon`: a try for an engine elsewhere ended less than a minute ago. */
-  | { refused: "not-allowed" | "not-found" | "busy" | "too-soon" };
+  /** What it was called and is called now: as shown, and the person's own name for it, if any. */
+  | { renamed: { from: Called; to: Called } }
+  | { outcome: "not-saved"; name: string }
+  /**
+   * `too-soon`: a try for an engine elsewhere ended less than a minute ago. `changed`: the name an
+   * Undo is for was changed again since.
+   */
+  | { refused: "not-allowed" | "not-found" | "busy" | "too-soon" | "changed" };
+type Called = { name: string; called: string | null };
 
 /** What the app does for a request: the same functions the buttons of Computers call. */
 export interface ComputersHere {
@@ -65,24 +83,47 @@ export interface ComputersHere {
    * passes. `started` is called once a try really starts.
    */
   connectAgain(home: BotHome, started: () => void): Promise<Answer>;
+  /**
+   * Calls `home` `name` here, or by its own name again (null), as Rename does. `was`, for an Undo:
+   * the name it is for, checked as the new one is written.
+   */
+  rename(home: BotHome, name: string | null, was?: string | null): Promise<Answer>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The action a request asks for, when it is one this app carries and has exactly its fields. */
-export function carriedAction(request: unknown): { action: Action; computer?: string } | undefined {
+export function carriedAction(request: unknown): Carried | undefined {
   if (!isRecord(request)) return undefined;
   const { requestId, action, ...rest } = request;
   if (typeof requestId !== "string" || !REQUEST_ID.test(requestId)) return undefined;
   if (typeof action !== "string" || !Object.hasOwn(CARRIED, action)) return undefined;
-  const { field } = CARRIED[action as Action];
+  const { fields, may }: { fields: readonly string[]; may: readonly string[] } =
+    CARRIED[action as Action];
   const given = Object.keys(rest);
-  if (field === null) return given.length === 0 ? { action: action as Action } : undefined;
-  if (given.length !== 1 || given[0] !== field) return undefined;
-  const { computer } = rest;
-  if (typeof computer !== "string" || !COMPUTER_ID.test(computer)) return undefined;
-  return { action: action as Action, computer };
+  if (!fields.every((field) => given.includes(field))) return undefined;
+  if (!given.every((field) => fields.includes(field) || may.includes(field))) return undefined;
+  const { computer, name, was } = rest;
+  if (given.includes("computer") && (typeof computer !== "string" || !COMPUTER_ID.test(computer)))
+    return undefined;
+  const isName = (value: unknown) =>
+    value === null || (typeof value === "string" && isDeviceName(value));
+  if (given.includes("name") && !isName(name)) return undefined;
+  if (given.includes("was") && !isName(was)) return undefined;
+  switch (action as Action) {
+    case "list":
+      return { action: "list" };
+    case "connect-again":
+      return { action: "connect-again", computer: computer as string };
+    case "rename":
+      return {
+        action: "rename",
+        computer: computer as string,
+        name: name as string | null,
+        ...(was !== undefined && { was: was as string | null }),
+      };
+  }
 }
 
 /**
@@ -101,7 +142,7 @@ const others = (here: ComputersHere) =>
 
 /** What the app answers a request it carries out, from `origin`. */
 async function carriedOut(
-  carried: { action: Action; computer?: string },
+  carried: Carried,
   origin: Origin,
   here: ComputersHere,
   limit: AgainLimit | undefined,
@@ -130,6 +171,8 @@ async function carriedOut(
   // Only an id of the app's own list: nothing else of the request names a computer.
   const home = homes.find((each) => each.id === carried.computer);
   if (home === undefined) return { refused: "not-found" };
+  // An Undo puts a name back only over the one it is for. Where the old one is back, it is done.
+  if (carried.action === "rename") return here.rename(home, carried.name, carried.was);
   // One connected by now is left as it is, and said connected: no try, so no limit.
   if (origin === "this-mac" || limit === undefined || home.connected)
     return here.connectAgain(home, () => {});
@@ -196,7 +239,7 @@ export function carryOn(
         running = false;
         answer(value);
       });
-  });
+  }, Object.keys(CARRIED));
 }
 
 /** Whether a try's failure needs the person: a password, or a key that is new or changed. */
@@ -353,6 +396,22 @@ export function computersHere(
         case null:
           return { refused: "not-found" };
       }
+    },
+    async rename({ id, name: shown, ownName, ownShown, called = null }, name, was) {
+      let from: Called = { name: shown, called };
+      if (name === called) return { renamed: { from, to: from } };
+      // What it was called is read in the write: the person's own rename may have come just before.
+      const { state } = await runtime.rename(id, name, was, (before) => {
+        if (before !== called)
+          from = { name: before ?? ownShown ?? ownName ?? shown, called: before };
+      });
+      if (state === "not-found") return { refused: "not-found" };
+      if (state === "changed") return { refused: "changed" };
+      if (state !== "renamed") return { outcome: "not-saved", name: shown };
+      // Read back from the app's list, as Computers shows it now.
+      const now = homeOf(id);
+      if (now === undefined) return { refused: "not-found" };
+      return { renamed: { from, to: { name: now.name, called: now.called ?? null } } };
     },
   };
 }

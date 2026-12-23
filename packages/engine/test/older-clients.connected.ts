@@ -2932,11 +2932,21 @@ describe.each(PINNED)(
       });
       const changed = e.record().snapshot(taskId).messages.at(-1);
       expect(changed?.change).toMatchObject({ to: work });
-      await older.look((seen) => seen.history.includes(changed!.id));
+      // The line of a computer's rename is of the same kind, with what the app called it beside it.
+      e.ok("computer.renamed.bot", {
+        ...{ botId: "ada", taskId, app: "local", computer: "home-1" },
+        ...{ from: { name: "mini-2", called: null }, to: { name: "Office", called: "Office" } },
+      });
+      const renamed = e.record().snapshot(taskId).messages.at(-1);
+      expect(renamed?.text).toBe("Ada renamed mini-2 to Office.");
+      await older.look((seen) =>
+        [changed, renamed].every((each) => seen.history.includes(each!.id)),
+      );
       const seen = (await older.ask("words")) as { words: { role: string }[]; thrown: string[] };
       expect(seen.thrown).toEqual([]);
       expect(seen.words.filter(({ role }) => role === "system")).toEqual([
         { role: "system", text: changed!.text },
+        { role: "system", text: renamed!.text },
       ]);
     });
   },

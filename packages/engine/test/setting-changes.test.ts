@@ -918,6 +918,21 @@ describe("#3873: a bot changes its own access", () => {
       });
     });
 
+    it("#3873: a long tool name is cut in the card, which opens to the whole of it", async () => {
+      const s = setting({ permissions: "ask" });
+      const tool = `Render${"a".repeat(80)}`;
+      const first = s.asked();
+      always(s, first, { kind: "tool", tool });
+      s.ended(first);
+      s.routine();
+      s.answers.push(DECLINE);
+      await again(s, tool);
+      expect(s.cards[0]).toMatchObject({
+        prompt: `Make Ada ask again before using ${tool.slice(0, 60)}…?`,
+        text: tool,
+      });
+    });
+
     it("#3873: in a routine's run taking an action off asks with one card", async () => {
       const s = setting();
       const first = s.asked();

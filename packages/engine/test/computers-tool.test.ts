@@ -7,7 +7,10 @@ import {
   type AgentLook,
   type ScriptStep,
 } from "@clawtrate/agents";
+import { once } from "node:events";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -19,14 +22,18 @@ import {
   type ComputerCarrier,
   type ComputerRequest,
 } from "../src/computer-requests.ts";
-import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { ENGINE_PROTOCOL, startEngine, type EngineRecord } from "../src/index.ts";
 import { COMPUTERS_WORDS } from "../src/tools/computers.ts";
 import { TOOLS } from "../src/tools/server.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
+import { addDevice, addPerson, testRecord } from "./helpers.ts";
 import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const LIST = "List my computers";
 const AGAIN = "Connect mini-2 again";
+const RENAME = "Call mini-2 Office";
+/** What an app of this release says it carries. */
+const ACTIONS = ["list", "connect-again", "rename"];
 const platform = process.platform;
 
 const SIGNED_IN: AgentLook = {
@@ -85,19 +92,35 @@ const requestOf = (peer: Peer) => until(peer, (frame) => frame.t === "computers.
 const askedEver = (peer: Peer) => peer.texts.some((text) => text.includes('"computers.request"'));
 
 /** An app of the owner's on the engine's computer that says it carries requests. */
-async function carrier(port: number) {
+async function carrier(port: number, computerActions: string[] | null = ACTIONS) {
   const app = await owner(port);
-  const said = await send(app, "call", "connection.understands", { computers: true });
+  const said = await send(app, "call", "connection.understands", {
+    computers: true,
+    ...(computerActions && { computerActions }),
+  });
   expect(said).toMatchObject({ ok: true, value: { computers: true } });
   return app;
 }
 
 /**
  * An engine on a computer called Studio with one bot, Ada, and her task. Each turn plays the
- * script `plays` names for its message's text.
+ * script `plays` names for its message's text. `before` puts into the record what it opens on.
  */
-async function engineWith(plays: Record<string, ScriptStep[]>, permissions = "full") {
+async function engineWith(
+  plays: Record<string, ScriptStep[]>,
+  permissions = "full",
+  before?: (record: EngineRecord, db: DatabaseSync) => void,
+) {
   const home = join(tempDir("computers-"), "h");
+  if (before !== undefined) {
+    mkdirSync(home, { mode: 0o700 });
+    const path = join(home, "record.sqlite");
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    before(record, db);
+    db.close();
+    record.close();
+  }
   const capabilities = { canSteer: true };
   const adapter: AgentAdapter = {
     kind: "scripted",
@@ -489,6 +512,300 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
   });
 });
 
+describe("#3873: a bot gives one of the person's computers a name", () => {
+  const OWN = { name: "mini-2", called: null };
+  const OFFICE = { name: "Office", called: "Office" };
+  const SAID = "Ada renamed mini-2 to Office.";
+  const TOLD = `${SAID} The task shows a line saying so, and the person can undo it.`;
+  const HOME = { id: "home-1", name: "mini-2", kind: "ssh", connected: true };
+
+  const answers = async (app: Peer, answer: Frame) => {
+    const request = await requestOf(app);
+    const taken = await send(app, "call", "computers.answer", {
+      requestId: request.requestId,
+      answer,
+    });
+    expect(taken).toMatchObject({ ok: true });
+    return request;
+  };
+  /** Ada, who has listed the computers of an app and is told next to rename one. */
+  async function listed(
+    permissions = "full",
+    actions: string[] | null = ACTIONS,
+    before?: Parameters<typeof engineWith>[2],
+  ) {
+    const plays: Record<string, ScriptStep[]> = { [LIST]: [tool("list", "list_computers")] };
+    const e = await engineWith(plays, permissions, before);
+    const app = await carrier(e.engine.port, actions);
+    await e.say(LIST);
+    await answers(app, { listed: [HOME] });
+    const [said] = replies(await e.ended(1)) as string[];
+    const computer = /id (c[0-9a-f]{12})/u.exec(said!)![1]!;
+    const renames = (name: string) => [tool(`to-${name}`, "rename_computer", { computer, name })];
+    plays[RENAME] = renames("Office");
+    return { ...e, app, plays, renames };
+  }
+  const lines = (shown: Frame) =>
+    (shown.messages as Frame[]).filter((each) => each.change !== undefined);
+  const lineOf = async (e: { peer: Peer; taskId: string }) =>
+    lines(await snapshotWhen(e.peer, e.taskId, (each) => lines(each).length > 0)).at(-1)!;
+  const undo = (peer: Peer, line: Frame) =>
+    send(peer, "command", "setting.undo", { changeId: (line.change as Frame).changeId });
+
+  it("#3873: at once, by the app that listed it, with a line whose Undo has that app put the old name back", async () => {
+    const e = await listed();
+    await e.say(RENAME);
+    const asked = await answers(e.app, { renamed: { from: OWN, to: OFFICE } });
+    expect(asked).toEqual({
+      ...{ t: "computers.request", requestId: asked.requestId },
+      ...{ action: "rename", computer: "home-1", name: "Office" },
+    });
+    expect(replies(await e.ended(2)).at(-1)).toBe(TOLD);
+    const line = await lineOf(e);
+    expect(line).toMatchObject({ role: "system", text: SAID, change: { undone: false } });
+
+    const undoing = undo(e.peer, line);
+    expect(await answers(e.app, { renamed: { from: OFFICE, to: OWN } })).toMatchObject({
+      ...{ action: "rename", computer: "home-1", name: null, was: "Office" },
+    });
+    expect(await undoing).toMatchObject({ ok: true });
+    expect((await lineOf(e)).change).toMatchObject({
+      ...{ undone: true, undoneText: "Office is called mini-2 again." },
+    });
+    // A second press asks no app.
+    const before = e.app.texts.length;
+    expect(await undo(e.peer, line)).toMatchObject({ reason: "There is nothing to undo." });
+    expect(e.app.texts.slice(before).join()).not.toContain("computers.request");
+  });
+
+  it("#3873: Undo is refused once the name was changed again, in Computers or by a bot", async () => {
+    const e = await listed();
+    await e.say(RENAME);
+    await answers(e.app, { renamed: { from: OWN, to: OFFICE } });
+    await e.ended(2);
+    const first = await lineOf(e);
+    const undoing = undo(e.peer, first);
+    await answers(e.app, { refused: "changed" });
+    const refused = await undoing;
+    expect(refused).toMatchObject({
+      ...{ ok: false, reason: "That was changed again since, so it was left as it is." },
+    });
+    expect(refused).not.toHaveProperty("kind");
+    expect((await lineOf(e)).change).toMatchObject({ undone: false });
+
+    e.plays[RENAME] = e.renames("Den");
+    await e.say(RENAME);
+    await answers(e.app, { renamed: { from: OFFICE, to: { name: "Den", called: "Den" } } });
+    await e.ended(3);
+    const [older, newer] = lines(await snapshotWhen(e.peer, e.taskId, (s) => lines(s).length > 1));
+    expect((older!.change as Frame).replacedBy).toBe((newer!.change as Frame).changeId);
+    // No app is asked for the older one: its command answers.
+    expect(await undo(e.peer, first)).toMatchObject({
+      ...{ ok: false, reason: "That was changed again since, so it was left as it is." },
+    });
+  });
+
+  it("#3873: with the app closed, or closing in the middle, Undo says so and may be pressed again", async () => {
+    const e = await listed();
+    await e.say(RENAME);
+    await answers(e.app, { renamed: { from: OWN, to: OFFICE } });
+    await e.ended(2);
+    const line = await lineOf(e);
+    const cut = undo(e.peer, line);
+    await requestOf(e.app);
+    e.app.socket.close();
+    expect(await cut).toMatchObject({
+      ...{ ok: false, kind: "undo-unfinished" },
+      reason: "Clawtrate on Studio closed before it answered. Try again.",
+    });
+    expect(await undo(e.peer, line)).toMatchObject({
+      ...{ ok: false, kind: "undo-unfinished" },
+      reason: "Open Clawtrate on Studio to change this.",
+    });
+    // Open again, the same app on a new connection: the Undo it made already is done.
+    const back = await carrier(e.engine.port);
+    const undoing = undo(e.peer, line);
+    await answers(back, { renamed: { from: OWN, to: OWN } });
+    expect(await undoing).toMatchObject({ ok: true });
+    expect((await lineOf(e)).change).toMatchObject({ undone: true });
+  });
+
+  it("#3873: Undo of a computer removed since says so, also when it was added again", async () => {
+    const e = await listed();
+    await e.say(RENAME);
+    await answers(e.app, { renamed: { from: OWN, to: OFFICE } });
+    await e.ended(2);
+    const undoing = undo(e.peer, await lineOf(e));
+    // Added again it has another id, so the app doesn't list the one the line is of.
+    await answers(e.app, { refused: "not-found" });
+    const refused = await undoing;
+    expect(refused).toMatchObject({
+      ok: false,
+      reason: "That computer is no longer in Clawtrate on Studio, so there's nothing to undo.",
+    });
+    expect(refused).not.toHaveProperty("kind");
+  });
+
+  it("#3873: Undo says to rename it in Settings once the app that renamed it isn't paired any more", async () => {
+    const plays: Record<string, ScriptStep[]> = { [LIST]: [tool("list", "list_computers")] };
+    const e = await engineWith(plays);
+    const { device: laptop, id } = await e.pairDevice();
+    await markOwn(e.peer, laptop, id);
+    await send(laptop, "call", "connection.understands", {
+      ...{ computers: true, computerActions: ACTIONS },
+    });
+    await e.say(LIST, laptop);
+    await answers(laptop, { listed: [HOME] });
+    const [said] = replies(await e.ended(1)) as string[];
+    const computer = /id (c[0-9a-f]{12})/u.exec(said!)![1]!;
+    plays[RENAME] = [tool("rename", "rename_computer", { computer, name: "Office" })];
+    await e.say(RENAME, laptop);
+    await answers(laptop, { renamed: { from: OWN, to: OFFICE } });
+    await e.ended(2);
+    const line = await lineOf(e);
+    expect(await send(e.peer, "call", "device.revoke", { deviceId: id })).toMatchObject({
+      ok: true,
+    });
+    const refused = await undo(e.peer, line);
+    expect(refused).toMatchObject({
+      ok: false,
+      reason:
+        "The app that renamed it isn't paired here any more. Rename it in Settings › Computers.",
+    });
+    expect(refused).not.toHaveProperty("kind");
+  });
+
+  it("#3873: Undo marks its line also when the one who pressed it left before the app answered", async () => {
+    const e = await listed();
+    await e.say(RENAME);
+    await answers(e.app, { renamed: { from: OWN, to: OFFICE } });
+    await e.ended(2);
+    const line = await lineOf(e);
+    const presser = await owner(e.engine.port);
+    const { changeId } = line.change as Frame;
+    presser.send({ t: "command", id: "left", kind: "setting.undo", payload: { changeId } });
+    const { requestId } = await requestOf(e.app);
+    presser.socket.close();
+    await once(presser.socket, "close");
+    const answer = { renamed: { from: OFFICE, to: OWN } };
+    await send(e.app, "call", "computers.answer", { requestId, answer });
+    expect((await lineOf(e)).change).toMatchObject({
+      ...{ undone: true, undoneText: "Office is called mini-2 again." },
+    });
+  });
+
+  it("#3873: with a team, only the owner undoes a rename: a Manager's Undo, and another Owner's, asks no app", async () => {
+    const tokens: string[] = [];
+    const e = await listed("full", ACTIONS, (record, db) => {
+      for (const person of ["kit", "noor"])
+        tokens.push(addDevice(record, db, person, ["read", "operate", "manage"]));
+      addPerson(db, "kit", "manager");
+      addPerson(db, "noor", "owner");
+    });
+    await e.say(RENAME);
+    await answers(e.app, { renamed: { from: OWN, to: OFFICE } });
+    await e.ended(2);
+    const line = await lineOf(e);
+    const before = e.app.texts.length;
+    for (const credential of tokens) {
+      const by = await connect(e.engine.port);
+      by.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      expect(await by.next()).toMatchObject({ t: "welcome" });
+      expect(await undo(by, line)).toMatchObject({
+        ...{ ok: false, reason: "Only the owner can do this." },
+      });
+    }
+    expect(e.app.texts.slice(before).join()).not.toContain("computers.request");
+    expect((await lineOf(e)).change).toMatchObject({ undone: false });
+  });
+
+  it("#3873: a rename the app made after the run was stopped has its line all the same", async () => {
+    const e = await listed();
+    await e.say(RENAME);
+    const request = await requestOf(e.app);
+    const { turns } = await snapshotWhen(e.peer, e.taskId, (each) =>
+      (each.turns as Frame[]).some((turn) => turn.status === "running"),
+    );
+    const running = (turns as Frame[]).find((turn) => turn.status === "running")!;
+    const stop = await send(e.peer, "command", "turn.stop", { turnId: running.id });
+    expect(stop).toMatchObject({ ok: true });
+    const answer = { renamed: { from: OWN, to: OFFICE } };
+    expect(
+      await send(e.app, "call", "computers.answer", { requestId: request.requestId, answer }),
+    ).toMatchObject({ ok: true });
+    expect(await lineOf(e)).toMatchObject({ text: SAID });
+  });
+
+  it("#3873: an app that names no actions is from before renames: it is sent none, and the bot says to update it", async () => {
+    const e = await listed("full", null);
+    await e.say(RENAME);
+    expect(replies(await e.ended(2)).at(-1)).toBe("Update Clawtrate on Studio to change this.");
+    expect(e.app.texts.some((text) => text.includes('"rename"'))).toBe(false);
+    expect(lines(await e.ended(2))).toEqual([]);
+  });
+
+  it("#3873: what the app didn't do is said, with no line", async () => {
+    const e = await listed();
+    const outcomes: [Frame, string][] = [
+      [
+        { outcome: "not-saved", name: "mini-2" },
+        "Clawtrate on Studio couldn't save the new name. It is still called mini-2.",
+      ],
+      [
+        { renamed: { from: OFFICE, to: OFFICE } },
+        "It is called Office already. Nothing was changed.",
+      ],
+      [{ refused: "busy" }, COMPUTERS_WORDS.busy("Studio")],
+      [{ refused: "not-found" }, COMPUTERS_WORDS.notFound],
+      [{ renamed: { from: OWN, to: { ...OFFICE, host: "x" } } }, COMPUTERS_WORDS.gone("Studio")],
+    ];
+    for (const [n, [answer, said]] of outcomes.entries()) {
+      await e.say(RENAME);
+      await answers(e.app, answer);
+      expect(replies(await e.ended(n + 2)).at(-1)).toBe(said);
+    }
+    expect(lines(await e.ended(1))).toEqual([]);
+  });
+
+  it("#3873: a bot that asks first has a card with both names, which only the owner allows, and a bad name gets none", async () => {
+    const e = await listed("ask");
+    e.plays[RENAME] = [...e.renames("two\nlines"), ...e.renames("Office")];
+    const { device } = await e.pairDevice();
+    await e.say(RENAME);
+    const cards = (shown: Frame) => shown.requests as Frame[];
+    const shown = await snapshotWhen(e.peer, e.taskId, (each) => cards(each).length > 0);
+    expect(cards(shown)).toMatchObject([
+      { kind: "approval", status: "open", prompt: "Rename mini-2 to Office", ownerOnly: true },
+    ]);
+    const [up] = cards(shown);
+    const allow = { turnId: up!.turnId, requestId: up!.id, answer: { optionId: "allow_once" } };
+    expect(await send(device, "command", "request.answer", allow)).toMatchObject({ ok: false });
+    expect(await send(e.peer, "command", "request.answer", allow)).toMatchObject({ ok: true });
+    await answers(e.app, { renamed: { from: OWN, to: OFFICE } });
+    expect(replies(await e.ended(2)).slice(-2)).toEqual([COMPUTERS_WORDS.badName, TOLD]);
+  });
+
+  it("#3873: a paired device's words rename nothing, and no client says itself that a name was put back", async () => {
+    const e = await listed();
+    const { device } = await e.pairDevice();
+    await e.say(RENAME, device);
+    expect(replies(await e.ended(2)).at(-1)).toBe(COMPUTERS_WORDS.notTheOwner("Studio", true));
+    await e.say(RENAME);
+    await answers(e.app, { renamed: { from: OWN, to: OFFICE } });
+    await e.ended(3);
+    const { changeId } = (await lineOf(e)).change as Frame;
+    const forged = send(e.peer, "command", "setting.undo", { changeId, putBack: true });
+    await answers(e.app, { outcome: "not-saved", name: "Office" });
+    expect(await forged).toMatchObject({
+      ...{ ok: false, reason: "The name couldn't be saved. Try again." },
+    });
+    const told = { botId: e.botId, taskId: e.taskId, app: "local", computer: "home-1" };
+    expect(
+      await send(e.peer, "command", "computer.renamed.bot", { ...told, from: OWN, to: OFFICE }),
+    ).toMatchObject({ ok: false, reason: "unknown command" });
+  });
+});
+
 describe("#3873: the engine's requests to the owner's apps", () => {
   /** A carrier the test drives: what it was sent, and whether it may carry now. */
   const stand = (local: boolean, name: string, from = local ? THIS_COMPUTER : name) => {
@@ -499,6 +816,7 @@ describe("#3873: the engine's requests to the owner's apps", () => {
       sent,
       ok: true,
       eligible: () => carrier.ok,
+      carries: () => true,
       name: () => name,
       send: (request) => sent.push(request),
     };
@@ -556,6 +874,26 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     expect(await requests.ask("connect-again", last[0], new AbortController().signal)).toEqual({
       kind: "unknown-id",
     });
+  });
+
+  it("#3873: after a rename, an id's name is the new one, so the next card says it", async () => {
+    const requests = createComputerRequests();
+    const app = stand(true, "Studio");
+    requests.join(app);
+    const listing = requests.ask("list", undefined, new AbortController().signal);
+    const listed = [{ id: "home-1", name: "mini-2", kind: "ssh", connected: true }];
+    requests.answer(app, app.sent.at(-1)!.requestId, { listed });
+    const { answer } = (await listing) as { answer: { listed: { id: string }[] } };
+    const { id } = answer.listed[0]!;
+    expect(requests.placeOf(id)).toEqual({ app: THIS_COMPUTER, computer: "home-1" });
+    const renaming = requests.rename(id, "Office");
+    const renamed = {
+      from: { name: "mini-2", called: null },
+      to: { name: "Office", called: "Office" },
+    };
+    requests.answer(app, app.sent.at(-1)!.requestId, { renamed });
+    expect(await renaming).toMatchObject({ kind: "answered" });
+    expect(requests.nameOf(id)).toBe("Office");
   });
 
   it("#3873: an id's name is the one its app last gave, and only while that app may be asked", async () => {

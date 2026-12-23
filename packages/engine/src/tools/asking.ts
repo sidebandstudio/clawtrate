@@ -79,6 +79,10 @@ function cardWords(
     const name = computers?.nameOf(String(input.computer));
     if (name !== undefined) return COMPUTERS_WORDS.card(name);
   }
+  if (tool === "rename_computer") {
+    const name = computers?.nameOf(String(input.computer));
+    if (name !== undefined) return COMPUTERS_WORDS.renameCard(name, String(input.name).trim());
+  }
   if (tool === "sign_in_agent" && isOffered(input.agent)) {
     // One the record doesn't have was refused before this.
     const target = signInFor(state, input.agent, input.subscription);

@@ -4,7 +4,12 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { ASK_FIRST_TOOLS, ASKS_HELD, DECLINES } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
-import { type ComputerCarrier, type ComputerRequests, THIS_COMPUTER } from "./computer-requests.ts";
+import {
+  type ComputerCarrier,
+  type ComputerRequests,
+  THIS_COMPUTER,
+  UNNAMED_ACTIONS,
+} from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import type { ListedCheckIn, ShownCheckIn } from "./checkins/state.ts";
@@ -148,6 +153,7 @@ import {
   readScope,
 } from "./wire/scopes.ts";
 import type { MachineHub, MachineLink } from "./remote.ts";
+import { isComputerName, type NotPutBack, putNameBack, renameOf } from "./computer-renames.ts";
 import { cardSetting, settingCommand } from "./setting-changes.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
@@ -383,6 +389,9 @@ const UNDERSTANDS = "connection.understands";
 const UNSEEN = "task.unseen";
 /** The call by which a carrier says what it did with a request the engine sent it (#3873). */
 const COMPUTERS_ANSWER = "computers.answer";
+/** The most actions an app may name with `computerActions`, and the longest name of one. */
+const MAX_ACTIONS_NAMED = 32;
+const MAX_ACTION_CHARS = 64;
 
 interface Connection {
   /** A cursor belongs to one socket, including across reconnects of the same device. */
@@ -490,6 +499,8 @@ interface Connection {
   waiting?: string | undefined;
   /** It said it carries out a change to the person's computers: the engine may ask it one. */
   carrier?: ComputerCarrier;
+  /** What of that its app carries, as it named it (`computerActions`); unnamed, the first two. */
+  carries: ReadonlySet<string>;
 }
 
 /** The most agent kinds a connection may name, and the longest name of one. */
@@ -1420,6 +1431,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     localOwner: boolean,
     role: Standing | undefined,
     viewer: Viewer,
+    putBack = false,
   ): ServerFrame => {
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
@@ -1615,9 +1627,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? { ...payload, startedBy: deviceId ?? null }
           : kind === "bot.relocate"
             ? { ...payload, there: thereNow(payload.worksOn) }
-            : kind === "request.answer"
-              ? { ...payload, device: deviceId === undefined ? undefined : devices.name(deviceId) }
-              : payload;
+            : // Only the server knows whether the person's app has put a computer's name back.
+              kind === "setting.undo"
+              ? { ...payload, putBack }
+              : kind === "request.answer"
+                ? {
+                    ...payload,
+                    device: deviceId === undefined ? undefined : devices.name(deviceId),
+                  }
+                : payload;
       // Who sends it, as this connection proves: what it may do, and whether it is the original
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.
@@ -1813,6 +1831,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       local: isLocalOwner(connection, scopes, deviceId),
       from: deviceId ?? THIS_COMPUTER,
       eligible: () => isCarrier(connection),
+      carries: (action) => connection.carries.has(action),
       name: () => (deviceId === undefined ? names.own() : devices.name(deviceId)),
       send: (request) => send(connection, { t: "computers.request", ...request }),
     };
@@ -1820,6 +1839,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const leave = computerRequests.join(carrier);
     if (connection.gone.signal.aborted) return leave();
     connection.gone.signal.addEventListener("abort", leave, { once: true });
+  };
+  /**
+   * Has the person's app put back the computer's name that `setting.undo` names a rename of;
+   * undefined when it names none that can still be undone, which its own command answers.
+   */
+  const namePutBack = ({ changeId }: Payload): Promise<NotPutBack | undefined> | undefined => {
+    if (computerRequests === undefined || typeof changeId !== "string") return undefined;
+    const change = record.view((state) => state.settingChange(changeId))?.change;
+    if (change === undefined || !isComputerName(change.setting)) return undefined;
+    if (change.undone || change.replacedBy !== undefined) return undefined;
+    const { app } = renameOf(change).place;
+    const mac = app === THIS_COMPUTER ? names.own() : devices.name(app);
+    return putNameBack(computerRequests, change, mac);
   };
   /**
    * `computers.answer { requestId, answer }`: what this connection did with a request the engine
@@ -1885,6 +1917,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    const actions = payload.computerActions;
+    if (
+      actions !== undefined &&
+      !(
+        Array.isArray(actions) &&
+        actions.length <= MAX_ACTIONS_NAMED &&
+        actions.every((each) => typeof each === "string" && each.length <= MAX_ACTION_CHARS)
+      )
+    ) {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.dailyNotRun !== undefined && typeof payload.dailyNotRun !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -1930,7 +1973,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.markCode !== undefined && connection.deviceId !== undefined) {
       if (devices.setMarkCode(connection.deviceId, payload.markCode)) queueEnded();
     }
-    if (payload.computers === true) carries(connection);
+    if (payload.computers === true) {
+      // The actions an app of a newer release names that this engine doesn't know are never asked.
+      if (actions !== undefined) connection.carries = new Set(actions as string[]);
+      carries(connection);
+    }
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
       const kinds = new Set((named as string[]).filter(isKnown));
@@ -2471,11 +2518,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "hello":
         return refuse(connection, "malformed");
       case "command": {
-        const answer = (role: Standing | undefined): void => {
+        const answer = (role: Standing | undefined, putBack = false): void => {
           if (role === "removed") return refuse(connection, "revoked");
           const scopes = scopesFor(role, most);
           const local = isLocalOwner(connection, scopes, deviceId);
-          const result = command(scopes, frame, deviceId, local, role, viewerOf(connection));
+          const result = command(
+            scopes,
+            frame,
+            deviceId,
+            local,
+            role,
+            viewerOf(connection),
+            putBack,
+          );
           // Which app a message came from, a new task's first one too, so a bot's list of computers
           // asks that one (#3873).
           // A repeat under a command's id, from wherever, changes nothing of where it came from.
@@ -2497,6 +2552,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const onto =
           frame.kind === "bot.relocate" && typeof worksOn === "string" ? worksOn : undefined;
         const may = scopes.includes("manage") && roleRefusal(role, frame.kind) === undefined;
+        // The Undo of a computer's new name waits for the app that has the name to put it back.
+        const puts = may && frame.kind === "setting.undo" ? namePutBack(frame.payload) : undefined;
+        if (puts !== undefined)
+          return void puts.then((not) => {
+            // The name is back, which the press had the right to: the line says so, whoever left.
+            if (not === undefined) return answer(role, true);
+            if (connection.gone.signal.aborted) return;
+            send(connection, { t: "result", id: frame.id, ok: false, ...not });
+          });
         const waits =
           onto !== undefined && may
             ? machines?.look(onto)
@@ -2653,6 +2717,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       t3Code: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
+      carries: new Set(UNNAMED_ACTIONS),
     };
     connections.add(connection);
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {

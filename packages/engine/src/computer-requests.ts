@@ -6,10 +6,13 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { cleanText } from "@clawtrate/agents";
+import { isDeviceName } from "./wire/frames.ts";
 
 /** What a bot may ask an app to do with its computers. The app keeps its own list of these. */
-export const COMPUTER_ACTIONS = ["list", "connect-again"] as const;
+export const COMPUTER_ACTIONS = ["list", "connect-again", "rename"] as const;
 export type ComputerAction = (typeof COMPUTER_ACTIONS)[number];
+/** What an app that says it carries requests, and doesn't name which, carries: the first two. */
+export const UNNAMED_ACTIONS: readonly ComputerAction[] = ["list", "connect-again"];
 
 /** The most computers one list answer names, of each kind. */
 export const MAX_LISTED_COMPUTERS = 64;
@@ -25,11 +28,30 @@ export const MAX_HEARD = 1024;
 /** `ComputerCarrier.from` of the app on the engine's own computer. */
 export const THIS_COMPUTER = "local";
 
-/** One request, as the app is sent it: never more than an action and one of the app's own ids. */
+/**
+ * One request, as the app is sent it: never more than an action, one of the app's own ids, and for
+ * a rename the name, null for the computer's own. `was`, for an Undo alone: the person's name for
+ * it that must still stand, null for none.
+ */
 export interface ComputerRequest {
   requestId: string;
   action: ComputerAction;
   computer?: string;
+  name?: string | null;
+  was?: string | null;
+}
+
+/** What a computer is called in an app: as it shows it, and the person's own name for it, if any. */
+export interface ComputerCalled {
+  name: string;
+  called: string | null;
+}
+
+/** A computer as an app keeps it, in words that outlive a connection: which app, and its own id. */
+export interface ComputerPlace {
+  /** Where that app's messages come from (`ComputerCarrier.from`). */
+  app: string;
+  computer: string;
 }
 
 /** A computer as an answer lists it: an id, its name, how it was added, and whether it is reached. */
@@ -50,11 +72,16 @@ export type ComputerAnswer =
    * connected; `trying`, the app keeps trying by itself.
    */
   | { outcome: "away"; name: string; answered: boolean; trying: boolean }
+  /** A rename, made: what it was called, and what it is called now. The same when it was already. */
+  | { renamed: { from: ComputerCalled; to: ComputerCalled } }
+  /** The app couldn't write the new name: it is called what it was. */
+  | { outcome: "not-saved"; name: string }
   /**
-   * The app wouldn't: an action it doesn't carry, an id it doesn't list, one already running, or,
-   * to connect one again, one it tried for an engine elsewhere less than a minute ago.
+   * The app wouldn't: an action it doesn't carry, an id it doesn't list, one already running, to
+   * connect one again, one it tried for an engine elsewhere less than a minute ago, or, to undo a
+   * rename, a name that was changed again since.
    */
-  | { refused: "not-allowed" | "not-found" | "busy" | "too-soon" };
+  | { refused: "not-allowed" | "not-found" | "busy" | "too-soon" | "changed" };
 
 /** How a request ended, for the tool to word. `mac` names the computer of the app asked, if known. */
 export type ComputerOutcome =
@@ -76,6 +103,8 @@ export interface ComputerCarrier {
   readonly from: string;
   /** Whether it may carry one now: still the owner's, by the server's own checks. */
   eligible(): boolean;
+  /** Whether its app said it carries `action`: an older one is never sent one it doesn't know. */
+  carries(action: ComputerAction): boolean;
   /** Its computer's name as the engine has it, for the words; never what a request said. */
   name(): string | undefined;
   send(request: ComputerRequest): void;
@@ -108,6 +137,22 @@ export interface ComputerRequests {
     words?: readonly string[],
   ): Promise<ComputerOutcome>;
   /**
+   * Has the app that listed `computer`, an id of the engine's own, call it `name`. Once it was sent,
+   * only its answer or its connection's end settles it: what an app did is never left unsaid.
+   */
+  rename(computer: string, name: string): Promise<ComputerOutcome>;
+  /**
+   * Has the app at `place` call that computer `name` again, null for its own name, while it is
+   * still called `was` there. `no-app` while that app isn't connected or may carry nothing.
+   */
+  renameBack(
+    place: ComputerPlace,
+    name: string | null,
+    was: string | null,
+  ): Promise<ComputerOutcome>;
+  /** Where the computer is kept that the engine's own id `computer` stands for, as `nameOf` finds it. */
+  placeOf(computer: string): ComputerPlace | undefined;
+  /**
    * What the app that listed `computer`, an id of the engine's own, last called it; undefined for an
    * id no list gave, or whose app has gone or may carry nothing now.
    */
@@ -139,6 +184,15 @@ const nameOf = (value: unknown): string | undefined => {
   return name === "" ? undefined : name;
 };
 
+/** What a computer is called, checked: the person's own name for it exactly as the app has it. */
+const calledOf = (value: unknown): ComputerCalled | undefined => {
+  if (!isRecord(value) || !keysAre(value, ["name", "called"])) return undefined;
+  const { called } = value;
+  const name = nameOf(value.name);
+  if (name === undefined || (called !== null && !isDeviceName(called))) return undefined;
+  return { name, called };
+};
+
 /** An app's answer to `action`, checked and cleaned, with the app's own ids; undefined for anything else. */
 export function checkedAnswer(action: ComputerAction, value: unknown): ComputerAnswer | undefined {
   if (!isRecord(value)) return undefined;
@@ -147,7 +201,8 @@ export function checkedAnswer(action: ComputerAction, value: unknown): ComputerA
     return refused === "not-allowed" ||
       refused === "not-found" ||
       refused === "busy" ||
-      (refused === "too-soon" && action === "connect-again")
+      (refused === "too-soon" && action === "connect-again") ||
+      (refused === "changed" && action === "rename")
       ? { refused }
       : undefined;
   }
@@ -170,9 +225,18 @@ export function checkedAnswer(action: ComputerAction, value: unknown): ComputerA
     if (names.some((name) => name === undefined)) return undefined;
     return { listed: computers, found: names as string[] };
   }
+  if (action === "rename" && isRecord(value.renamed)) {
+    if (!keysAre(value, ["renamed"]) || !keysAre(value.renamed, ["from", "to"])) return undefined;
+    const [from, to] = [calledOf(value.renamed.from), calledOf(value.renamed.to)];
+    return from === undefined || to === undefined ? undefined : { renamed: { from, to } };
+  }
   const { outcome, answered, trying } = value;
   const name = nameOf(value.name);
   if (name === undefined) return undefined;
+  if (action === "rename")
+    return outcome === "not-saved" && keysAre(value, ["outcome", "name"])
+      ? { outcome, name }
+      : undefined;
   if (outcome === "away")
     return keysAre(value, ["outcome", "name", "answered", "trying"]) &&
       typeof answered === "boolean" &&
@@ -264,23 +328,25 @@ export function createComputerRequests(): ComputerRequests {
 
   const send = (
     carrier: ComputerCarrier,
-    action: ComputerAction,
-    computer: string | undefined,
-    signal: AbortSignal,
+    asked: Omit<ComputerRequest, "requestId">,
+    signal?: AbortSignal,
   ): Promise<ComputerOutcome> => {
+    const { action } = asked;
     lastName = carrier.name() ?? lastName;
+    if (!carrier.carries(action))
+      return Promise.resolve({ kind: "no-app", mac: carrier.name(), older: true });
     const requestId = randomUUID();
     return new Promise<ComputerOutcome>((resolve) => {
       const ended = () => settle({ kind: "ended" });
       const settle = (outcome: ComputerOutcome) => {
         // Whatever comes later for it is refused: it is answered at most once.
         if (!waiting.delete(requestId)) return;
-        signal.removeEventListener("abort", ended);
+        signal?.removeEventListener("abort", ended);
         resolve(outcome);
       };
       waiting.set(requestId, { action, carrier, settle });
-      signal.addEventListener("abort", ended);
-      carrier.send({ requestId, action, ...(computer === undefined ? {} : { computer }) });
+      signal?.addEventListener("abort", ended);
+      carrier.send({ requestId, ...asked });
     });
   };
 
@@ -328,16 +394,36 @@ export function createComputerRequests(): ComputerRequests {
         // An id goes back only to the app that listed it, and only as that app's own.
         const held = heldBy(computer);
         if (held === undefined) return Promise.resolve({ kind: "unknown-id" });
-        return send(held.carrier, action, held.own, signal);
+        return send(held.carrier, { action, computer: held.own }, signal);
       }
       const carrier = pick(words);
-      if (carrier !== undefined) return send(carrier, action, undefined, signal);
+      if (carrier !== undefined) return send(carrier, { action }, signal);
       const older = findOlder();
       return Promise.resolve(
         older === undefined
           ? { kind: "no-app", mac: lastName }
           : { kind: "no-app", mac: older.mac ?? lastName, older: true },
       );
+    },
+    async rename(computer, name) {
+      const held = heldBy(computer);
+      if (held === undefined) return { kind: "unknown-id" };
+      const outcome = await send(held.carrier, { action: "rename", computer: held.own, name });
+      // What its app calls it now, for the next card.
+      if (outcome.kind === "answered" && "renamed" in outcome.answer)
+        held.name = outcome.answer.renamed.to.name;
+      return outcome;
+    },
+    renameBack({ app, computer }, name, was) {
+      // The newest connection of that app: an earlier one may not have been seen to close yet.
+      const carrier = carriers.findLast((each) => each.from === app && each.eligible());
+      return carrier === undefined
+        ? Promise.resolve({ kind: "no-app", mac: undefined })
+        : send(carrier, { action: "rename", computer, name, was });
+    },
+    placeOf(computer) {
+      const held = heldBy(computer);
+      return held && { app: held.carrier.from, computer: held.own };
     },
     nameOf: (computer) => heldBy(computer)?.name,
     appHere: () => carriers.some((each) => each.local && each.eligible()),

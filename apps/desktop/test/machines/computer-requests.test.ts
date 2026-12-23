@@ -82,6 +82,7 @@ const standHere = (homes: BotHome[], again?: ComputersHere["connectAgain"]): Com
   ],
   wayBack: () => "retry",
   connectAgain: again ?? (async ({ name }) => ({ outcome: "connected", name })),
+  rename: async () => ({ refused: "not-allowed" }),
 });
 
 describe("#3873: the requests the Mac app carries out", () => {
@@ -100,6 +101,13 @@ describe("#3873: the requests the Mac app carries out", () => {
       { requestId: id, action: "connect-again", computer: "home-1", host: "mini-2.example" },
       { requestId: id, action: "connect-again", computer: "ssh -o ProxyCommand=x box" },
       { requestId: id, action: "connect-again", computer: 7 },
+      { requestId: id, action: "rename", computer: "home-1" },
+      { requestId: id, action: "rename", computer: "home-1", name: "" },
+      { requestId: id, action: "rename", computer: "home-1", name: "two\nlines" },
+      { requestId: id, action: "rename", computer: "home-1", name: "x".repeat(61) },
+      { requestId: id, action: "rename", computer: "home-1", name: "Office", was: 7 },
+      { requestId: id, action: "rename", computer: "home-1", name: "Office", host: "x" },
+      { requestId: id, action: "rename", name: "Office" },
       { requestId: "../x", action: "list" },
       { action: "list" },
       "list",
@@ -579,6 +587,80 @@ describe("#3873: a bot's try leaves a computer no worse than it was", () => {
   });
 });
 
+describe("#3873: a bot's rename of a computer, as the app makes it", () => {
+  /** The app with a box, and what it answers a rename of it asked by an engine elsewhere. */
+  async function renaming() {
+    const { runtime, boxHome } = await withBox();
+    const stand = standClient();
+    carryOn(stand.client, "elsewhere", computersHere(runtime));
+    let n = 0;
+    const rename = (fields: object) =>
+      stand.ask({ requestId: `r${++n}`, action: "rename", computer: boxHome().id, ...fields });
+    return { runtime, boxHome, rename };
+  }
+  const own = { name: "box", called: null };
+  const office = { name: "Office", called: "Office" };
+
+  it("#3873: the computer has the new name in Computers, and Undo gives it its own name back", async () => {
+    const { boxHome, rename } = await renaming();
+    expect(await rename({ name: "Office" })).toEqual({ renamed: { from: own, to: office } });
+    expect(boxHome()).toMatchObject({ name: "Office", ownName: "box" });
+    expect(await rename({ name: null, was: "Office" })).toEqual({
+      renamed: { from: office, to: own },
+    });
+    expect(boxHome().name).toBe("box");
+    expect(boxHome().called).toBeUndefined();
+    // The same Undo again, as after its answer was lost: it is done already.
+    expect(await rename({ name: null, was: "Office" })).toEqual({
+      renamed: { from: own, to: own },
+    });
+  });
+
+  it("#3873: Undo leaves a name the person gave it since, and an id that isn't listed names nothing", async () => {
+    const { runtime, boxHome, rename } = await renaming();
+    await rename({ name: "Office" });
+    expect(await runtime.rename(boxHome().id, "Den")).toEqual({ state: "renamed" });
+    expect(await rename({ name: null, was: "Office" })).toEqual({ refused: "changed" });
+    expect(boxHome().name).toBe("Den");
+    expect(await rename({ computer: "home-9", name: "Lab" })).toEqual({ refused: "not-found" });
+    expect(boxHome().name).toBe("Den");
+  });
+
+  it("#3873: an Undo and the person's own rename in the same moment: the person's name stands", async () => {
+    const { runtime, boxHome, rename } = await renaming();
+    await rename({ name: "Office" });
+    // The app still shows Office as the Undo comes: only the write itself can tell.
+    const person = runtime.rename(boxHome().id, "Den");
+    const undoing = rename({ name: null, was: "Office" });
+    expect(boxHome().name).toBe("Office");
+    expect(await person).toEqual({ state: "renamed" });
+    expect(await undoing).toEqual({ refused: "changed" });
+    expect(boxHome().name).toBe("Den");
+  });
+
+  it("#3873: a bot's rename right after the person's own says the person's name as the one before", async () => {
+    const { runtime, boxHome, rename } = await renaming();
+    // The app still shows the computer's own name as the bot's rename comes.
+    const person = runtime.rename(boxHome().id, "Den");
+    const bots = rename({ name: "Office" });
+    expect(boxHome().name).toBe("box");
+    expect(await person).toEqual({ state: "renamed" });
+    expect(await bots).toEqual({
+      renamed: { from: { name: "Den", called: "Den" }, to: office },
+    });
+    expect(await rename({ name: "Den", was: "Office" })).toMatchObject({
+      renamed: { to: { called: "Den" } },
+    });
+  });
+
+  it("#3873: a name that couldn't be written is said so, and the old one stands", async () => {
+    const { runtime, boxHome, rename } = await renaming();
+    vi.spyOn(runtime, "rename").mockResolvedValue({ state: "save-failed" });
+    expect(await rename({ name: "Office" })).toEqual({ outcome: "not-saved", name: "box" });
+    expect(boxHome().name).toBe("box");
+  });
+});
+
 describe("#3873: which engine asks is known from the client it came on", () => {
   it("#3873: this Mac's engine and a machine's engine over SSH are each carried for, as what they are", async () => {
     const { runtime } = await withBox();
@@ -591,6 +673,9 @@ describe("#3873: which engine asks is known from the client it came on", () => {
     const onBox = vi.spyOn(boxClient, "carryComputers");
     const stop = carryComputers(runtime);
     onTestFinished(stop);
+    // Each engine is told what this app carries, so it asks nothing else.
+    for (const spy of [onLocal, onBox])
+      expect(spy.mock.calls[0]![1]).toEqual(["list", "connect-again", "rename"]);
     const ask = (spy: typeof onLocal) =>
       new Promise<unknown>((resolve) =>
         spy.mock.calls[0]![0]({ requestId: "r1", action: "list" } as never, resolve),

@@ -64,7 +64,10 @@ export class EngineRefusal extends Error {
 
 /** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
 const kindOf = (kind: unknown): RefusalKind | undefined =>
-  kind === "active-run" || kind === "undo-blocked" || kind === "group-unavailable"
+  kind === "active-run" ||
+  kind === "undo-blocked" ||
+  kind === "undo-unfinished" ||
+  kind === "group-unavailable"
     ? kind
     : undefined;
 

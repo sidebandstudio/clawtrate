@@ -391,11 +391,13 @@ export interface EngineClient extends HostClient {
   /**
    * Tells the engine, on this connection and each later one, that this app carries out a change to
    * the person's computers (#3873), and hands `listener` each request it sends, with what answers
-   * it: an answer goes only on the connection the request came on. What it returns stops it; a
-   * request that comes after is refused.
+   * it: an answer goes only on the connection the request came on. `actions`: those the app carries,
+   * so the engine asks it no other; one from before they are named ignores them. What it returns
+   * stops it; a request that comes after is refused.
    */
   carryComputers(
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void,
+    actions: readonly string[],
   ): () => void;
   /** The engine's own update from the app, as `engineUpdate` in the state shows it. */
   readonly engineUpdate: EngineUpdates;
@@ -492,11 +494,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** Who carries a change to the person's computers, while one does (`carryComputers`). */
   let carrier: {
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void;
+    actions: readonly string[];
   } | null = null;
   /** Says on the connection open now that this app carries. */
   const sayCarries = () => {
     if (carrier === null || socket === null || !ready) return;
-    const payload = { computers: true };
+    const payload = { computers: true, computerActions: [...carrier.actions] };
     send({ t: "call", id: CARRY_CALL_ID, kind: "connection.understands", payload });
   };
   const reaching = new Set<{ sequence: number; done(): void; fail(error: Error): void }>();
@@ -1676,8 +1679,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       for (const marked of unheard) listener(marked);
       return () => markedListeners.delete(listener);
     },
-    carryComputers(listener) {
-      const own = { listener };
+    carryComputers(listener, actions) {
+      const own = { listener, actions };
       carrier = own;
       sayCarries();
       return () => {

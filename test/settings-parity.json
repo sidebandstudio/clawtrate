@@ -30,7 +30,8 @@
   },
   "hostTools": {
     "machineConnectAgain": "connect_computer_again",
-    "machinesFound": "list_computers"
+    "machinesFound": "list_computers",
+    "otherComputerRename": "rename_computer"
   },
   "notYet": [
     "addBotSkill",
@@ -57,7 +58,6 @@
     "otherComputerConnect",
     "otherComputerForget",
     "otherComputerPhoneCode",
-    "otherComputerRename",
     "pairedDeviceRemove",
     "pairedDeviceRename",
     "pairedDevices",
