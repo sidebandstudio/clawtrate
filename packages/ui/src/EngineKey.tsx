@@ -11,16 +11,14 @@ import type {
 } from "@clawtrate/core";
 import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { backgroundShown, drawnOf, ENGINE_PROGRAM } from "./background-engine.ts";
+import { backgroundShown, drawnOf } from "./background-engine.ts";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
+import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
 
 /** Each page that says these words makes the code itself, once there is a key. */
 const THERE = `make a new key there, in Clawtrate or with ${ENGINE_PROGRAM} pair --new-key in Terminal. Then make a new code here.`;
-/** This Mac's own app stays connected: it knows its engine without the key. */
-const IN_TERMINAL =
-  "make a new key in Terminal, then make a new code here. Phones and other computers that check the old key must then be connected again.";
 
 export const KEY_WORDS = {
   here: { gone: KEY_GONE, unreadable: KEY_UNREADABLE },
@@ -30,13 +28,6 @@ export const KEY_WORDS = {
     unreadable: (name: string) =>
       `Clawtrate can't read the key your devices check on ${name}. Restart ${name} first. If that doesn't help, ${THERE} Every device then has to be added again.`,
   },
-  /** This Mac's background engine: the app isn't its owner, so only Terminal makes its key again. */
-  background: (program: string) => ({
-    gone: () => `This Mac lost the key your devices check. To add a device, ${IN_TERMINAL}`,
-    unreadable: () =>
-      `Clawtrate can't read the key your devices check on this Mac. Restart this Mac first. If that doesn't help, ${IN_TERMINAL}`,
-    command: `${program} pair --new-key`,
-  }),
   make: "Make a new key",
   title: "Make a new key?",
   line: "Devices that check the old key stop connecting. Each needs a new setup code.",
@@ -52,23 +43,6 @@ export const KEY_WORDS = {
   cancel: "Cancel",
 } as const;
 
-/**
- * What a screen says of a key gone or unreadable, given the computer's name, and the command that
- * makes a new one: a screen shows it under the sentence, in a box with its copy button.
- */
-export type KeyWords = Record<KeyMissing["why"], (name: string) => string> & { command?: string };
-
-/** The words for the computer the bots in use are on, where this app isn't its engine's owner. */
-export const keyWordsOf = (
-  connection: ConnectionState,
-  botHomes: readonly BotHome[] | undefined,
-): KeyWords => {
-  if (!backgroundShown(connection, botHomes)) return KEY_WORDS.there;
-  const engine = connection.backgroundEngine;
-  const launcher = engine?.state === "open" && engine.launcher === true;
-  return KEY_WORDS.background(launcher ? ENGINE_PROGRAM : "clawtrate-engine");
-};
-
 /** Whether the bots are on this computer's own engine, with the desktop app as its owner. */
 export const ownsEngine = (
   info: Pick<HostInfo, "kind"> | null | undefined,
@@ -79,6 +53,13 @@ export const ownsEngine = (
   connection.status === "connected" &&
   connection.scopes.includes("owner") &&
   !connection.otherComputer?.current;
+
+/** Whether Make a new key works here: on the app's own engine, or this Mac's background engine. */
+export const makesKeyHere = (
+  info: Pick<HostInfo, "kind"> | null | undefined,
+  connection: ConnectionState,
+  botHomes: readonly BotHome[] | undefined,
+): boolean => ownsEngine(info, connection) || backgroundShown(connection, botHomes);
 
 type KeyAsk = "asking" | "busy" | "failed" | { command: string } | { line: string };
 

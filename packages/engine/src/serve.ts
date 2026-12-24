@@ -24,10 +24,10 @@ import { MARK_HEAR_MS, type TerminalWay } from "./devices/mark.ts";
 import { MARK_WORDS } from "./devices/mark-words.ts";
 import { isDeviceName, type ShellLan } from "./wire/frames.ts";
 import { LAN_NO_ADDRESS, lanPortTaken, type LanSetUp } from "./lan/lan.ts";
+import { CURRENT_LINK } from "./program-folder.ts";
 import { Refusal } from "./refusal.ts";
 import { shellWord } from "./shell-word.ts";
 import {
-  CURRENT_LINK,
   launcherLeads,
   PROGRAM_NAME,
   rootRefused,

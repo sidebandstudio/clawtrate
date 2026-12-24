@@ -9,10 +9,9 @@ import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { CommandLine } from "../ConnectScreen.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime } from "../format.ts";
-import { KEY_WORDS, keyLine, keyWordsOf, MakeNewKey, ownsEngine } from "../EngineKey.tsx";
+import { KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
@@ -285,7 +284,6 @@ export function AddPage({
 }) {
   const bridge = useBridge();
   const { connection, botHomes } = useClawtrateState();
-  const keyWords = keyWordsOf(connection, botHomes);
   const [code, setCode] = useState<WorkCode | null>(null);
   const [asking, setAsking] = useState(false);
   const [askingKey, setAskingKey] = useState(false);
@@ -305,7 +303,7 @@ export function AddPage({
   const command = made && joinCommand(made);
   const noKey = code?.kind === "no-key" ? code : null;
   // Only the person at the engine's own computer makes its key again.
-  const makesKey = noKey !== null && ownsEngine(bridge.info, connection);
+  const makesKey = noKey !== null && makesKeyHere(bridge.info, connection, botHomes);
   return (
     <div className="settings-cards mh-cards" data-testid="add-computer">
       <div className="facts settings-card" data-testid="work-code">
@@ -318,7 +316,7 @@ export function AddPage({
               <small role="alert">
                 {makesKey
                   ? keyLine(noKey)
-                  : keyWords[noKey.why](noKey.why === "gone" ? homeAtStart : home)}
+                  : KEY_WORDS.there[noKey.why](noKey.why === "gone" ? homeAtStart : home)}
               </small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
@@ -338,11 +336,6 @@ export function AddPage({
             </button>
           )}
         </div>
-        {noKey && !makesKey && keyWords.command && (
-          <div className="other-code">
-            <CommandLine command={keyWords.command} label={KEY_WORDS.copy} />
-          </div>
-        )}
         {made && (
           <div className="settings-card-row mh-work-code">
             <div className="fr-code" data-face="code">

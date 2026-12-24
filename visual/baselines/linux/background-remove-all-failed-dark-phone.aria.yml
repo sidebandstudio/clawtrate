@@ -1,0 +1,30 @@
+- status
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is awake. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other apps" [level=4]
+  - text: Connect a phone
+  - button "About Connect a phone"
+  - text: Once you let phones in, they can connect from anywhere with Tailscale.
+  - button "Let phones in"
+  - text: Disconnects every phone and app from your bots on this Mac, this app too.
+  - button "Remove all phones and apps"
+  - alertdialog "Remove all phones and apps?":
+    - heading "Remove all phones and apps?" [level=2]
+    - paragraph: This disconnects iPhone from your bots on this Mac, and this app too.
+    - paragraph: Each phone or app needs a new setup code to connect again. To bring this app back, press “Turn on sharing and connect” in it on this Mac.
+    - alert: Couldn't remove them. They may still be connected. Press Try again.
+    - button "Cancel"
+    - button "Try again"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: iPhone Last seen yesterday 5:40 PM · Joined Nov 13, 5:40 PM
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - button "Remove this Mac from this app…"
+  - status
+- status

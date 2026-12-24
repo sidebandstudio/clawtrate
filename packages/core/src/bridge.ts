@@ -365,6 +365,9 @@ export type BridgeCommand =
   | { type: "backgroundEngineLoginItems" }
   | { type: "backgroundEngineLetIn"; drawn: BackgroundEngineDrawn; way: LetInWay }
   | { type: "backgroundEngineNewKey"; drawn: BackgroundEngineDrawn }
+  /** Goes back to the version before; `to`: the one the button named, null for none. */
+  | { type: "backgroundEngineBack"; drawn: BackgroundEngineDrawn; to: string | null }
+  | { type: "backgroundEngineSharingOff"; drawn: BackgroundEngineDrawn }
   /**
    * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
    * own engine: turn its listener on the local network on and make a code for it, remove the phone
@@ -1990,6 +1993,8 @@ export type BridgeResultByType = {
   backgroundEngineLoginItems: void;
   backgroundEngineLetIn: BackgroundEngineAnswer;
   backgroundEngineNewKey: BackgroundEngineAnswer;
+  backgroundEngineBack: BackgroundEngineAnswer;
+  backgroundEngineSharingOff: BackgroundEngineAnswer;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
   phoneAddressCode: PhoneAddressCode;
@@ -5030,7 +5035,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "backgroundEngineStart":
     case "backgroundEngineUpdate":
     case "backgroundEngineNewKey":
+    case "backgroundEngineSharingOff":
       return { type: command.type, drawn: drawnOf(command.drawn) };
+    case "backgroundEngineBack":
+      return {
+        type: command.type,
+        drawn: drawnOf(command.drawn),
+        to: command.to === null ? null : shortText(command.to, MAX_ID_CHARS, "version"),
+      };
     case "backgroundEngineLetIn":
       return {
         type: command.type,

@@ -71,25 +71,6 @@
   margin: 0;
 }
 
-/* What a command also does, under it, as under a wait's. */
-.facts > div.other-code:has(> .other-code-under) {
-  display: block;
-}
-
-.other-code:has(> .other-code-under) > .command {
-  width: fit-content;
-}
-
-.other-code:has(> .other-code-under) > .copy-status:empty {
-  display: none;
-}
-
-.other-code > p.other-code-under {
-  margin: 10px 0 0;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
 .other-code + .form-error,
 .settings-card-row + .form-error {
   margin: 0 0 14px;
@@ -312,7 +293,7 @@ div.other-added p {
 
 .loading-words {
   min-width: 0;
-  max-width: 100%;
+  max-width: min(100%, 700px);
 }
 
 .loading-words h2 {
@@ -341,13 +322,6 @@ div.other-added p {
 
 .loading-bots > .button {
   margin-top: 18px;
-}
-
-/* The line to run once, under the words that ask for it. */
-.loading-code {
-  width: min(420px, 100%);
-  margin-top: 14px;
-  text-align: left;
 }
 
 @keyframes loading-lift {

@@ -1155,15 +1155,9 @@ describe("#4124: both sides of this Mac", () => {
 
 describe("phones on this Mac's background bots", () => {
   const LETS_IN = "Let phones in";
-  const TURNS_OFF =
-    "To remove every phone and app at once, including this one, run this in Terminal:";
-  const AND_BACK =
-    "This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.";
-  const program = "~/.local/bin/clawtrate-engine";
+  const REMOVES = "Remove all phones and apps";
   const ELSEWHERE = "Turning sharing off is done on studio itself.";
-  const commands = (html: string) =>
-    [...html.matchAll(/<code>(.*?)<\/code>/g)].map(([, code]) => code!.replaceAll(/<[^>]+>/g, ""));
-  const backgroundEngine = { state: "open", launcher: true, app: "on" } as const;
+  const backgroundEngine = { state: "open", app: "on" } as const;
   const shut: Partial<ConnectionState> = {
     scopes: ["read", "operate", "manage"],
     phoneCodes: true,
@@ -1175,16 +1169,13 @@ describe("phones on this Mac's background bots", () => {
   it("#4124: with no way in, the button that opens one stands in place of the code; then the code", () => {
     const html = page({ ...base, ...shut });
     expect(html).toContain(LETS_IN);
-    expect(commands(html)).toEqual([`${program} sharing off`]);
+    expect(html).not.toContain("<code>");
     expect(html).not.toContain("Make a code");
-    expect(html).toContain(TURNS_OFF);
-    // Under the command, once: only sharing off takes this app's own connection.
-    expect(html.split(AND_BACK)).toHaveLength(2);
-    expect(html.indexOf(AND_BACK)).toBeGreaterThan(html.indexOf("sharing off"));
+    expect(html).toContain(REMOVES);
     const open = page({ ...base, ...shut, tunnel: { on: true, available: true } });
     expect(open).not.toContain(LETS_IN);
     expect(open).toContain("Make a code");
-    expect(open).toContain(TURNS_OFF);
+    expect(open).toContain(REMOVES);
     expect(open).not.toContain("Turning sharing off is done on");
   });
 
@@ -1197,7 +1188,7 @@ describe("phones on this Mac's background bots", () => {
     const homes = [{ id: "a", name: "this Mac", kind: "code", thisMac: true, current: true }];
     const html = page(connection, machine(connection), homes as unknown as BotHome[]);
     expect(html).toContain("Make a code");
-    expect(html).toContain(TURNS_OFF);
+    expect(html).toContain(REMOVES);
     expect(html).not.toContain("Turning sharing off is done on");
   });
 
@@ -1211,18 +1202,13 @@ describe("phones on this Mac's background bots", () => {
     expect(page({ ...own, backgroundEngine: { ...backgroundEngine, app: "beside" } })).toBe(
       page(alone),
     );
-    expect(page(alone)).not.toContain("run this in Terminal");
+    expect(page(alone)).not.toContain(REMOVES);
   });
 
-  it("#4124: without the program's link phones are let in all the same, and an engine from before it could make a phone's code says it isn't available yet", () => {
-    const bare = { ...base, ...shut, backgroundEngine: { state: "open", app: "on" } as const };
-    const older = { ...base, ...shut, phoneCodes: false };
-    expect(page(bare)).not.toContain("run this in Terminal");
-    expect(page(bare)).toContain(LETS_IN);
-    expect(page({ ...bare, tunnel: { on: true, available: true } })).toContain("Make a code");
-    expect(page(older)).toContain("Connecting a phone isn't available yet.");
-    expect(page(older)).not.toContain(LETS_IN);
-    // Turning sharing off needs nothing of the engine.
-    expect(commands(page(older))).toEqual([`${program} sharing off`]);
+  it("#4124: an engine from before it could make a phone's code says it isn't available yet, and removes all phones and apps all the same", () => {
+    const older = page({ ...base, ...shut, phoneCodes: false });
+    expect(older).toContain("Connecting a phone isn't available yet.");
+    expect(older).not.toContain(LETS_IN);
+    expect(older).toContain(REMOVES);
   });
 });

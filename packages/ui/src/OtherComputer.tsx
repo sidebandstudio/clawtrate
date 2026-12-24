@@ -47,7 +47,7 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { homeInside, otherInside } from "./computer-title.ts";
 import { CommandLine } from "./ConnectScreen.tsx";
-import { KEY_WORDS, keyWordsOf } from "./EngineKey.tsx";
+import { KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "./EngineKey.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
 import { marksOnOf, PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, hereOf, machineName } from "./format.ts";
@@ -2110,7 +2110,7 @@ export function OtherPhone({
 }) {
   const bridge = useBridge();
   const { connection, botHomes } = useClawtrateState();
-  const keyWords = keyWordsOf(connection, botHomes);
+  const [askingKey, setAskingKey] = useState(false);
   const [code, setCode] = useState<
     | Extract<OtherComputerPhoneCode, { kind: "made" | "no-key" | "no-mark" }>
     | "asking"
@@ -2120,6 +2120,8 @@ export function OtherPhone({
   >(null);
   const made = typeof code === "object" && code?.kind === "made" ? code : null;
   const noKey = typeof code === "object" && code?.kind === "no-key" ? code : null;
+  // Its key is made again here, from the button that otherwise makes a code.
+  const makesKey = noKey !== null && makesKeyHere(bridge.info, connection, botHomes);
   const noMark = typeof code === "object" && code?.kind === "no-mark" ? code : null;
   const marksOn = made ? marksOnOf(made, connection) : undefined;
   // What stopped the last ask on this Mac: the button says Try again until another answer comes.
@@ -2182,9 +2184,13 @@ export function OtherPhone({
               className="button"
               data-variant="primary"
               aria-disabled={code === "asking" || undefined}
-              onClick={make}
+              onClick={makesKey ? () => setAskingKey(true) : make}
             >
-              {stop === null ? OTHER_WORDS.makeCode : WIFI_WORDS.tryAgain}
+              {makesKey
+                ? KEY_WORDS.make
+                : stop === null
+                  ? OTHER_WORDS.makeCode
+                  : WIFI_WORDS.tryAgain}
             </button>
           )}
         </div>
@@ -2198,19 +2204,19 @@ export function OtherPhone({
             {noMark
               ? cannotMark(noMark.why, other.name)
               : noKey
-                ? keyWords[noKey.why](other.name)
+                ? makesKey
+                  ? keyLine(noKey)
+                  : KEY_WORDS.there[noKey.why](other.name)
                 : stop === null
                   ? OTHER_WORDS.problems.phone
                   : problemLine(stop, hereOf(connection))}
           </p>
         )}
-        {noKey && keyWords.command && (
-          <div className="other-code">
-            <CommandLine command={keyWords.command} label={KEY_WORDS.copy} />
-          </div>
-        )}
       </div>
       {sharingOff}
+      {askingKey && (
+        <MakeNewKey here={hereOf(connection)} onMade={make} onClose={() => setAskingKey(false)} />
+      )}
     </>
   );
 }

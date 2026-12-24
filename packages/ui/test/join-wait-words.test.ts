@@ -153,7 +153,6 @@ describe("a wait for a yes, in words", () => {
         ),
       ).toMatchObject({
         ...here,
-        command: null,
         main: { send: "connect", label: "Connect again" },
         without: app === "on",
       });

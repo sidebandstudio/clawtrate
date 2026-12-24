@@ -16,7 +16,7 @@ const EVERY: Record<Kind, 0> = {
   connect: 0, disconnect: 0, nameGateway: 0,
   otherComputerRead: 0, otherComputerConnect: 0, otherComputerCancel: 0, otherComputerUse: 0, otherComputerForget: 0, otherComputerRename: 0,
   useBotHome: 0, retryBotHome: 0,
-  backgroundEngineCheck: 0, backgroundEngineCancel: 0, backgroundEngineLook: 0, backgroundEngineLoginItems: 0, backgroundEngineStart: 0, backgroundEngineUpdate: 0, backgroundEngineLetIn: 0, backgroundEngineNewKey: 0, backgroundEngineConnect: 0, backgroundEngineWithout: 0, backgroundEngineRemove: 0,
+  backgroundEngineCheck: 0, backgroundEngineCancel: 0, backgroundEngineLook: 0, backgroundEngineLoginItems: 0, backgroundEngineStart: 0, backgroundEngineUpdate: 0, backgroundEngineLetIn: 0, backgroundEngineNewKey: 0, backgroundEngineBack: 0, backgroundEngineSharingOff: 0, backgroundEngineConnect: 0, backgroundEngineWithout: 0, backgroundEngineRemove: 0,
   otherComputerPhoneCode: 0, otherComputerLocalNetwork: 0, phoneWifiCode: 0, phoneWifiOn: 0, phoneAddressCode: 0, phoneRemove: 0, sharingOff: 0, engineKeyRenew: 0, phoneTailscaleCode: 0, phoneTailscaleOff: 0, machinesFound: 0, machineAdd: 0,
   machineConnectAgain: 0, machineRemove: 0, machineForget: 0, machineUse: 0, machinePhoneRemove: 0, machineVerify: 0,
   pairedDevices: 0, pairedDeviceRename: 0, pairedDeviceRemove: 0, pairedDeviceMark: 0,

@@ -39,10 +39,8 @@
   - button "Try again"
   - alert: This Mac lost the key your devices check. To let phones in, make a new key.
   - button "Make a new key"
-  - text: "To remove every phone and app at once, including this one, run this in Terminal:"
-  - code: ~/.local/bin/clawtrate-engine sharing off
-  - button "Copy command"
-  - paragraph: This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.
+  - text: Disconnects every phone and app from your bots on this Mac, this app too.
+  - button "Remove all phones and apps"
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - paragraph: Remove any you don't know.
