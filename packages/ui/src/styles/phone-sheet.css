@@ -97,6 +97,27 @@
   height: 14px;
 }
 
+/* Under the code: where a person without the app gets it. */
+.phone-sheet-app {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.phone-sheet-app a {
+  color: var(--text);
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
 /* The phone joined: the mark, then what it can do, arriving in place. */
 .phone-sheet-joined {
   animation: phone-joined-in 180ms ease-out;

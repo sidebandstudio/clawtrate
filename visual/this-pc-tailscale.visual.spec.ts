@@ -294,6 +294,8 @@ test.describe("#2112: With Tailscale, refused once and then made, and the rest o
         await expect(
           shown.getByText("It can do everything in Clawtrate on this PC."),
         ).toBeVisible();
+        // The list reads itself again once the phone has joined.
+        await expect(page.getByTestId("paired-device")).toContainText("Connected");
         await picture(page, `this-pc-tailscale-joined-dark-${size.name}.png`);
         await shown.getByRole("button", { name: "Remove" }).click();
         const ask = page.getByTestId("phone-remove");

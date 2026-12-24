@@ -40,6 +40,7 @@
     - status:
       - paragraph: iPhone is connected
       - paragraph: It shows your bots once it's marked as yours. On the iPhone, open Settings › Computers › homelab and tap Mark as yours.
+      - paragraph: Away from this Wi-Fi it can't reach this Mac.
     - paragraph: If that wasn't your phone, remove it.
     - button "Remove"
     - button "Done"
