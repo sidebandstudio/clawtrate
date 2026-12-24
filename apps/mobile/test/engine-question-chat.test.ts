@@ -1101,6 +1101,15 @@ describe("#3617: whose chat it is, on the engine", () => {
     );
     for (const gone of ["composer-field", "read-only", "others-chat-mark", "outgoing-cancelQueued"])
       expect(all(renderer, gone), gone).toHaveLength(0);
+    // At large text only the words scroll, as the message box's do: New chat stays in view.
+    const scrolls = (node: ReactTestInstance) => {
+      for (let at = node.parent; at && at.props.testID !== "others-chat"; at = at.parent)
+        if ((at.type as unknown) === "ScrollView") return true;
+      return false;
+    };
+    expect(scrolls(one(renderer, "others-chat-words"))).toBe(true);
+    expect(scrolls(one(renderer, "others-chat-new"))).toBe(false);
+    expect(all(renderer, "read-only-scroll")).toHaveLength(0);
     await press(one(renderer, "others-chat-new"));
     expect(onNewChat).toHaveBeenCalledOnce();
     // Reactions and Copy stay.

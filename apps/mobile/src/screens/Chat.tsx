@@ -2837,37 +2837,36 @@ export function Chat({
           />
         )}
       </KeyboardStickyView>
-      {!hasComposer && (
-        <ScrollView
-          testID="read-only-scroll"
-          style={{ flexGrow: 0, maxHeight: "35%" }}
-          keyboardShouldPersistTaps="handled"
-        >
-          {composes && may.bar ? (
-            <OthersChat
-              bar={may.bar}
-              stop={
-                stoppable && {
-                  name: `Stop ${bot.name}`,
-                  press: () =>
-                    void send({ type: "stopRun", key: task.key, runId: stoppable.id }).catch(
-                      () => {},
-                    ),
-                }
+      {!hasComposer &&
+        (composes && may.bar ? (
+          <OthersChat
+            bar={may.bar}
+            stop={
+              stoppable && {
+                name: `Stop ${bot.name}`,
+                press: () =>
+                  void send({ type: "stopRun", key: task.key, runId: stoppable.id }).catch(
+                    () => {},
+                  ),
               }
-              onNewChat={onNewChat}
-              onMark={onOwnMark}
-            />
-          ) : (
+            }
+            onNewChat={onNewChat}
+            onMark={onOwnMark}
+          />
+        ) : (
+          <ScrollView
+            testID="read-only-scroll"
+            style={{ flexGrow: 0, maxHeight: "35%" }}
+            keyboardShouldPersistTaps="handled"
+          >
             <Access
               connection={state.connection}
               botName={bot.name}
               testID="read-only"
               style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
             />
-          )}
-        </ScrollView>
-      )}
+          </ScrollView>
+        ))}
       {actions.sheet}
       {actions.renderThread(shownRows)}
     </ScreenFrame>

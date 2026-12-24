@@ -1,14 +1,16 @@
 // What stands in the message box's place in a chat this person can't write in (`chatHere`): whose
 // chat it is, with New chat, or on a device nobody marked yet how to mark it, with Mark as yours
 // where Settings can show its code; and Stop while a run goes, for whoever may stop it. The words
-// are the engine's own, as the desktop's `packages/ui/src/OthersChat.tsx` shows them.
+// are the engine's own, as the desktop's `packages/ui/src/OthersChat.tsx` shows them. At large text
+// they scroll within the height the message box's field takes (`fieldMaxHeight`), as its words do,
+// so the button and Stop stay in view.
 
 import type { ConnectionState } from "@clawtrate/core";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { ScrollView, useWindowDimensions, View } from "react-native";
 import { OWN_MARK_WORDS } from "../../../../packages/ui/src/setup/own-mark-words.ts";
 import { markOffered } from "../own-mark.ts";
-import type { chatHere } from "../presentation/composer.ts";
+import { fieldMaxHeight, type chatHere } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { EyeIcon } from "./icons.tsx";
@@ -45,6 +47,7 @@ export function OthersChat({
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const { fontScale, height } = useWindowDimensions();
   const words = redact(bar.words);
   const button =
     bar.newChat && onNewChat ? (
@@ -73,17 +76,19 @@ export function OthersChat({
           backgroundColor: c["bg-bubble"],
         }}
       >
-        <View
-          testID="others-chat-words"
-          accessible
-          accessibilityLabel={words}
-          style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}
-        >
-          <EyeIcon color={c["text-muted"]} />
-          <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
-            {words}
-          </Txt>
-        </View>
+        <ScrollView style={{ flexGrow: 0, maxHeight: fieldMaxHeight(fontScale, height) }}>
+          <View
+            testID="others-chat-words"
+            accessible
+            accessibilityLabel={words}
+            style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}
+          >
+            <EyeIcon color={c["text-muted"]} />
+            <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
+              {words}
+            </Txt>
+          </View>
+        </ScrollView>
         {button}
       </View>
       {stop && (

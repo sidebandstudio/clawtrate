@@ -1525,6 +1525,7 @@ function Screens({
                               : undefined
                           }
                           onSwitch={(botId) => navigation.setParams({ botId })}
+                          onOwnMark={() => openSettings(true)}
                           state={state}
                           bot={bot}
                           onBack={goBack}

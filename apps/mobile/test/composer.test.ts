@@ -196,6 +196,9 @@ type Screen = {
   refuse?: (command: BridgeCommand) => Error | null;
   /** The task of this key as the client lists it now, in place of `TASK`. */
   live?: string;
+  /** New task's Mark as yours, and the runtime's word on whether this device can be marked. */
+  onOwnMark?: () => void;
+  ownMark?: Runtime["ownMark"];
 };
 
 /** The chat of a task (or a new task's), drawn from the client's state as it changes. */
@@ -220,6 +223,7 @@ async function draw(
     onTasks,
     covered,
     openDuo,
+    onOwnMark,
   }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
@@ -231,6 +235,7 @@ async function draw(
           ...(backMenu && { backMenu: { menu: { offer: 1, rows: [] }, choose: () => {} } }),
           onBack: () => void backs.push(1),
           onCreated: (key: string) => void created.push(key),
+          onOwnMark,
         })
       : createElement(Chat, {
           state,
@@ -403,6 +408,7 @@ function engineRuntimeOf(
   chat: EngineChat,
   drafts: Drafts,
   refuse?: (command: BridgeCommand) => Error | null,
+  ownMark?: Runtime["ownMark"],
 ) {
   const commands: BridgeCommand[] = [];
   const runtime = chat.runtime({
@@ -413,6 +419,7 @@ function engineRuntimeOf(
     },
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     drafts,
+    ...(ownMark && { ownMark }),
   } as never);
   return { runtime, commands };
 }
@@ -427,7 +434,7 @@ function drawOn(
     chat.me.client,
     { live: chat.key, ...screen },
     drafts,
-    engineRuntimeOf(chat, drafts, screen.refuse),
+    engineRuntimeOf(chat, drafts, screen.refuse, screen.ownMark),
   );
 }
 const PAUSED: ScriptStep[] = [PAUSE];
@@ -865,6 +872,29 @@ describe("a new task on the engine (F-282)", () => {
     expect(all(drawn, "composer-field")).toEqual([]);
     expect(all(drawn, "send")).toEqual([]);
     expect(all(drawn, "read-only")).toEqual([]);
+  });
+
+  it("#3617: on a device nobody marked, New task says so with Mark as yours in the message box's place", async () => {
+    const chat = await engineChat([]);
+    const onOwnMark = vi.fn();
+    const drawn = await drawOn(chat, {
+      newTask: true,
+      bot: chat.bot(),
+      // As the engine welcomes a device from before the team that nobody was given.
+      state: (live) => ({ ...live, connection: { ...live.connection, onlyReads: true } }),
+      onOwnMark,
+      // This device's row in Settings can show the code it is marked with.
+      ownMark: { call: async () => ({ mine: false, terminal: "no", app: true }) } as never,
+    });
+    await settle(() => all(drawn, "others-chat-mark").length === 1);
+    expect(texts(drawn, "others-chat-words")).toEqual([
+      "This device isn't marked as yours, so it can't write here.",
+    ]);
+    for (const gone of ["composer-field", "send", "read-only", "cant-chat", "new-task-hint"])
+      expect(all(drawn, gone), gone).toEqual([]);
+    await act(async () => one(drawn, "others-chat-mark").props.onPress({ nativeEvent: {} }));
+    expect(onOwnMark).toHaveBeenCalledOnce();
+    expect(chat.sent("message.send")).toEqual([]);
   });
 
   it("#3617: with one person on the engine, New task has its message box", async () => {
