@@ -590,6 +590,8 @@ export function BotProfile({
 
   const memoryPath = detail?.kind === "memory" ? detail.path : null;
   const isRoot = ROOT_MEMORY.some((path) => path === memoryPath);
+  // As on the Mac, a Markdown memory file or note opens formatted, with its source a switch away.
+  const markdownMemory = /\.md$/i.test(memoryPath ?? "");
   const root = roots.status === "ready" && roots.value.find((row) => row.path === memoryPath);
   const noteKey =
     scope !== null && memoryPath !== null && !isRoot ? JSON.stringify([scope, memoryPath]) : null;
@@ -1367,7 +1369,10 @@ export function BotProfile({
                             <Result result={roots} subject="this file" retry={retryRoots}>
                               {() =>
                                 root && root.file ? (
-                                  <Document text={clean(root.file.content)} />
+                                  <Document
+                                    text={clean(root.file.content)}
+                                    markdown={markdownMemory}
+                                  />
                                 ) : (
                                   <Problem text="Couldn't load this file." retry={retryRoots} />
                                 )
@@ -1375,7 +1380,9 @@ export function BotProfile({
                             </Result>
                           ) : (
                             <Result result={note} subject="this note" retry={retryNote}>
-                              {(value) => <Document text={clean(value.content)} />}
+                              {(value) => (
+                                <Document text={clean(value.content)} markdown={markdownMemory} />
+                              )}
                             </Result>
                           ))}
                         {detail.kind === "skill" && !skill && (
