@@ -423,6 +423,8 @@ describe("the files of one name sent before a message", () => {
     const named = { title: "report.csv", before: "asked" };
     const command = { type: "listHandedFiles" as const, key: KEY, stamp: { ...connection }, named };
     const list = await HANDED_COMMANDS.listHandedFiles(command, viewer);
+    // Each says when it was sent, as the line that asks which one is meant shows it.
+    expect(list.files.map((entry) => entry.at)).toEqual(list.files.map((entry) => entry.seq));
     return [list.total, list.files.map((entry) => entry.artifactId)];
   };
   const notes = Array.from({ length: 450 }, (_, index) => at(index + 2));
