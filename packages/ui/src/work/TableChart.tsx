@@ -5,6 +5,7 @@
 // chart's own data as a short table. Nothing is fetched, and nothing is kept once the file closes.
 
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Select } from "../bots/parts.tsx";
 import {
   CHART_WORDS,
   chartData,
@@ -98,6 +99,7 @@ function ChartControls({
   choice: ChartChoice;
   onChoice: (choice: ChartChoice) => void;
 }) {
+  const pickId = useId();
   const columnName = (column: number) =>
     column === ROW_NUMBER
       ? "Row number"
@@ -146,21 +148,18 @@ function ChartControls({
           </button>
         ))}
       </div>
-      <label className="chart-pick">
-        <span>{choice.kind === "line" ? "Along" : "By"}</span>
+      <div className="chart-pick">
+        <label htmlFor={pickId}>{choice.kind === "line" ? "Along" : "By"}</label>
         {/* Its full name says which axis, and starts with the word shown. */}
-        <select
-          aria-label={choice.kind === "line" ? "Along the horizontal axis" : "By category"}
-          value={choice.x}
-          onChange={(event) => setX(Number(event.target.value))}
-        >
-          {xs.map((column) => (
-            <option key={column} value={column}>
-              {columnName(column)}
-            </option>
-          ))}
-        </select>
-      </label>
+        <Select
+          label={choice.kind === "line" ? "Along the horizontal axis" : "By category"}
+          labelShown={false}
+          field={{ id: pickId, className: "chart-column" }}
+          value={String(choice.x)}
+          choices={xs.map((column) => ({ value: String(column), label: columnName(column) }))}
+          onChoose={(column) => setX(Number(column))}
+        />
+      </div>
       <div className="chart-values" role="group" aria-label="Values drawn">
         {values.map((column) => {
           const on = choice.values.includes(column);
