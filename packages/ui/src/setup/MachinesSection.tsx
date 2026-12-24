@@ -18,6 +18,7 @@ import {
   type OtherComputer,
   type OtherComputerAnswer,
   type OtherComputerPhoneCode,
+  removalUnsure,
   wayBack,
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
@@ -1439,7 +1440,7 @@ export function RemoveSheet({
                   {W.onlyHere(here)}
                 </button>
                 <InfoTip id={infoId} about={W.onlyHere(here)} />
-                <InfoCard id={infoId}>{W.onlyHereInfo(name)}</InfoCard>
+                <InfoCard id={infoId}>{W.onlyHereInfo(name, removalUnsure(failed))}</InfoCard>
               </span>
             )}
           </div>

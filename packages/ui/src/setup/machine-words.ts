@@ -434,8 +434,9 @@ export const MACHINES_WORDS = {
   unconfirmed: (name: string) => `Couldn't confirm that ${name} was removed.`,
   tryAgain: "Try again",
   onlyHere: (here: string) => `Only remove it from ${here}`,
-  onlyHereInfo: (name: string) =>
-    `Clawtrate stays on ${name}. Add it again to remove it from there.`,
+  /** `unsure`: nobody knows whether it is still there (`removalUnsure`). */
+  onlyHereInfo: (name: string, unsure: boolean) =>
+    `Clawtrate ${unsure ? "may still be" : "stays"} on ${name}. Add it again to remove it from there.`,
   // Removing a computer added with a setup code.
   removeCode: (name: string, here: string) => `Remove ${name} from ${here}…`,
   removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,

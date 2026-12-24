@@ -7,6 +7,7 @@ import {
   GIVE_UP_MS,
   initialState,
   QUIET_RETRY_MS,
+  removalStop,
   type ConnectionError,
   type BotHome,
   type BridgePolicy,
@@ -137,6 +138,8 @@ const SESSION_ENDED: ConnectionError = {
  */
 const UNREACHED: MachineResult & { at: string } = { state: "remove-failed", at: "reach" };
 const NO_ANSWER: MachineResult & { at: string } = { state: "remove-failed", at: "no-answer" };
+/** What a removal that couldn't reach it adds when an earlier one got no answer (`removalUnsure`). */
+const UNSURE = { unsure: true };
 /**
  * The longest a quit waits, in all, on what is let go of there, before the forwards close: the app's
  * own limit for a quit (`MACHINES_CLOSE_MS`) still leaves an `ssh` its time to end.
@@ -184,6 +187,8 @@ export type KeptMachine = {
   key?: string;
   /** Written before Clawtrate is removed there, until that failed or the machine is let in again. */
   removing?: boolean;
+  /** A removal got no answer, and nothing since showed that Clawtrate is still there. */
+  unsure?: boolean;
   /** Its session ended because another engine answers there now (`BotHome.replaced`). */
   replaced?: boolean;
 };
@@ -211,6 +216,7 @@ const isKept = (value: unknown): value is KeptMachine => {
     (kept.engineId === undefined || typeof kept.engineId === "string") &&
     (kept.key === undefined || typeof kept.key === "string") &&
     (kept.removing === undefined || typeof kept.removing === "boolean") &&
+    (kept.unsure === undefined || typeof kept.unsure === "boolean") &&
     (kept.replaced === undefined || typeof kept.replaced === "boolean")
   );
 };
@@ -225,6 +231,7 @@ const keptFields = ({
   engineId,
   key,
   removing,
+  unsure,
   replaced,
 }: KeptMachine): KeptMachine => ({
   name,
@@ -235,11 +242,12 @@ const keptFields = ({
   ...(engineId === undefined ? {} : { engineId }),
   ...(key === undefined ? {} : { key }),
   ...(removing ? { removing } : {}),
+  ...(unsure ? { unsure } : {}),
   ...(replaced ? { replaced } : {}),
 });
 
-/** The entry with no removal of it under way. */
-const settledEntry = ({ removing: _, ...kept }: KeptMachine): KeptMachine => kept;
+/** The entry with no removal of it under way, and none whose end isn't known. */
+const settledEntry = ({ removing: _, unsure: _unsure, ...kept }: KeptMachine): KeptMachine => kept;
 
 /**
  * The kept machines, sealed as the other computers' are. Two entries are the same machine by their
@@ -482,6 +490,8 @@ type Machine = {
   uninstalled: MachineResult | null;
   /** An earlier launch started a removal there, and it is still kept (`KeptMachine.removing`). */
   unfinished: boolean;
+  /** Clawtrate may be gone there: a removal got no answer, or was cut off, and none since said. */
+  unsure: boolean;
   /** Why the latest Connect again of it failed (`KeptMachineEntry.failed`). */
   failed: MachineResult | null;
   /** A Forget is writing the list: a phone's code still waiting its turn gives way to it. */
@@ -584,6 +594,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     removal: null,
     uninstalled: null,
     unfinished: kept?.removing === true,
+    unsure: kept?.removing === true || kept?.unsure === true,
     failed: null,
     leaving: false,
     busy: false,
@@ -1735,6 +1746,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     machine.removal = null;
     machine.uninstalled = null;
     machine.unfinished = false;
+    machine.unsure = false;
     machine.failed = null;
     before.client?.stop();
     void before.forward?.close();
@@ -2002,8 +2014,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             note("install", installed);
             if (installed.state !== "installed") return false;
             // There again: Connect again is offered for it once more.
-            if (added.unfinished) {
+            if (added.unfinished || added.unsure) {
               added.unfinished = false;
+              added.unsure = false;
               await keepEntry(added, settledEntry).catch(() => {});
             }
             moveTo("keep-running");
@@ -2381,16 +2394,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const at = (unreached as { at?: unknown } | null)?.at;
       const unreachable =
         unreached?.state === "connect-failed" && (at === "status" || at === "forward");
-      machine.removal = unreachable ? UNREACHED : { ...result };
+      const ended = unreachable ? UNREACHED : { ...result };
+      const stop = removalStop(ended);
+      // Said with a try that couldn't reach it too; one that did shows that Clawtrate is there.
+      machine.unsure = stop === "unknown" || (stop === "reach" && machine.unsure);
+      machine.removal = machine.unsure && stop === "reach" ? { ...ended, ...UNSURE } : ended;
       // One an earlier launch may have removed it from is still that while it can't be reached.
-      machine.unfinished &&= ["reach", "no-answer"].includes(
-        (machine.removal as { at?: string }).at ?? "",
-      );
-      const { unfinished } = machine;
+      machine.unfinished &&= machine.unsure;
+      const { unfinished, unsure } = machine;
       const stays = (each: KeptMachine) => ({
         ...settledEntry(each),
         current: false,
         ...(unfinished ? { removing: true } : {}),
+        ...(unsure ? { unsure: true } : {}),
       });
       machine.kept = stays(machine.kept!);
       await keepEntry(machine, stays).catch(() => {});

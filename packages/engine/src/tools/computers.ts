@@ -106,6 +106,28 @@ export const COMPUTERS_WORDS = {
         ? `This can't be undone, but adding ${name} again brings its bots back.`
         : `This can't be undone, but you can add ${name} again with a new code.`,
     ].join("\n"),
+  /** What a yes does where only the app's list changes, after a removal that failed. */
+  onlyHereCard: ({ name, ownName, shown, failed }: ComputerRemoval, mac: string | undefined) =>
+    [
+      `Only remove ${name} from ${mac ?? YOUR_MAC}`,
+      ...(ownName === undefined ? [] : [`Its own name is ${ownName}.`]),
+      // Without an answer to that removal, nobody knows whether it is still there.
+      `Clawtrate ${failed === "unknown" ? "may still be" : "stays"} on ${name}. ` +
+        `To remove it from there later, add ${name} again over SSH.`,
+      ...(shown ? [`${on(mac)} is showing ${name} now, and leaves it.`] : []),
+      "This can't be undone.",
+    ].join("\n"),
+  /** Its page offers that only then. */
+  onlyAfterFailed: (name: string) =>
+    `${name} can be taken off the list alone only after removing Clawtrate from it has failed. ` +
+    "Nothing was changed.",
+  /** The person's Mac isn't the computer the bot runs on. */
+  onlyHereThere: (name: string) =>
+    `The person does this in Clawtrate on their Mac: Settings › Computers, ${name}, Remove. If ` +
+    "that fails, it offers to only remove it from that Mac.",
+  /** After a removal that failed, for the bot alone. */
+  offersOnlyHere: (said: string) =>
+    `${said} If the person wants it off their list all the same, call this again with only_here.`,
   /** Its card would read the same as another's. */
   alike: (name: string) =>
     `Several of your computers are called ${name}. Remove the one you mean in Settings › Computers.`,
@@ -248,7 +270,9 @@ export const listComputers = defineTool({
     "Lists the person's other computers as Clawtrate on their Mac shows them in Computers: each " +
     "one's id and name, whether it is connected, and how it was added. On the Mac the engine runs " +
     "on, it also names computers found there that aren't added yet. Call it only when the person " +
-    "asks about their computers. It changes nothing.",
+    "asks about their computers. It changes nothing. Two things there only the person does, on a " +
+    "computer's page in Settings › Computers: Bring your bots over, with its Stop and Undo while it " +
+    "is open, and Verify with Tailscale. They paste a setup code under Add a computer there.",
   input: {},
   async run(_input, context) {
     const { answer, mac } = answerOf(
