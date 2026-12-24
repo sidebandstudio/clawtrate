@@ -809,7 +809,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await onEngine(page, true);
         const others = await botMessagesOtto(page);
         const tab = page.getByTestId("bot-settings");
-        const choice = tab.getByRole("combobox", { name: "Messages from other bots" });
+        const choice = tab.getByRole("button", { name: /^Messages from other bots: / });
+        const shows = (words: string) =>
+          expect(choice).toHaveAccessibleName(`Messages from other bots: ${words}`);
+        const menu = page.getByRole("menu", { name: "Messages from other bots" });
+        const choose = async (words: string) => {
+          await choice.click();
+          await menu.getByRole("menuitemradio", { name: words, exact: true }).click();
+          await expect(menu).toHaveCount(0);
+        };
         const line = tab.getByTestId("bot-messages-line");
         const switches = tab.getByTestId("bot-messages-bot").getByRole("switch");
         const asked = () =>
@@ -818,15 +826,33 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
               (command) => command.closedTo,
             ),
           );
-        await expect(choice).toHaveValue("every");
+        await shows("Every bot");
         await expect(line).toHaveText("Any of your other bots can message Otto.");
+        await expect(choice).toHaveAccessibleDescription(
+          "Any of your other bots can message Otto.",
+        );
         await expect(switches).toHaveCount(0);
         await tab.getByTestId("bot-messages").scrollIntoViewIfNeeded();
         await picture(page, `bot-messages-every-engine-${theme}-${size.name}.png`);
 
-        // Every bot except…: each bot on; switching one off leaves it out.
-        await choice.selectOption("except");
-        await expect(choice).toHaveValue("except");
+        // Every bot except…, by the keyboard: each bot on; switching one off leaves it out.
+        await choice.press("ArrowDown");
+        await expect(
+          menu.getByRole("menuitemradio", { name: "Every bot", exact: true }),
+        ).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
+        await expect(choice).toBeFocused();
+        await choice.press("Enter");
+        await expect(menu.getByRole("menuitemradio")).toHaveText([
+          "Every bot",
+          "Every bot except…",
+          "No bot",
+        ]);
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("Enter");
+        await expect(choice).toBeFocused();
+        await shows("Every bot except…");
         await expect(line).toHaveText("Bots switched off can't message Otto.");
         await expect(switches).toHaveCount(others.length);
         await expect(tab.getByRole("switch", { name: "main", exact: true })).toHaveCount(0);
@@ -837,11 +863,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await tab.getByTestId("bot-messages").scrollIntoViewIfNeeded();
         await picture(page, `bot-messages-except-engine-${theme}-${size.name}.png`);
 
-        await choice.selectOption("none");
+        await choose("No bot");
         await expect(line).toHaveText("No other bot can message Otto.");
         await expect(switches).toHaveCount(0);
-        await choice.selectOption("every");
-        await expect(choice).toHaveValue("every");
+        await choose("Every bot");
+        await shows("Every bot");
         expect(await asked()).toEqual([[others[0]], "all", null]);
       });
     });

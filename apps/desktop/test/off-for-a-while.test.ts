@@ -5,6 +5,7 @@ import {
   MAX_NOTIFICATIONS_OFF,
   MAX_TASK_NOTIFY_CHOICES,
   QUIET_HOURS_DEFAULT,
+  type ClockStyle,
   type NoticeState,
   type NotificationsSnapshot,
   type Task,
@@ -56,6 +57,7 @@ async function host({
   file = null as string | null,
   now = at(17, 40),
   write = undefined as (() => Promise<void>) | undefined,
+  clockStyle = {} as { clock?(): ClockStyle },
 } = {}) {
   const disk = { text: file };
   const clock = { now };
@@ -83,6 +85,7 @@ async function host({
     current: () => homes.get(HOME)!.state,
     homes: { homeClients: () => homes, useBotHome: () => true },
     now: () => clock.now,
+    ...clockStyle,
     setTimer(run, ms) {
       const timer = { run, ms, done: false };
       timers.push(timer);
@@ -123,6 +126,15 @@ type Run = Awaited<ReturnType<typeof host>>;
 const said = (run: Run) => run.shown.splice(0).length;
 
 describe("#5081: notifications off for a while on the desktop host", () => {
+  it("#5081: the window is told how this device writes a time, as it is at each telling", async () => {
+    const style = { locale: "en-US", hour12: false };
+    const run = await host({ clockStyle: { clock: () => ({ ...style }) } });
+    expect((await run.notifications.get()).clock).toEqual({ locale: "en-US", hour12: false });
+    style.hour12 = true;
+    await run.notifications.setOffFor("device", "hour");
+    expect(run.changes.at(-1)!.clock).toEqual({ locale: "en-US", hour12: true });
+  });
+
   it("#5081: this device is quiet until the end, and then on again by itself", async () => {
     const run = await host();
     const { forAWhile, enabled } = await run.notifications.setOffFor("device", "hour");

@@ -4,6 +4,7 @@
 import {
   initialAccountsState,
   initialState,
+  type BotHome,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -115,6 +116,8 @@ function stateOf(more: object): ClawtrateState {
 
 let shown: Renderer;
 let sent: BridgeCommand[] = [];
+/** The address the work code made comes with. */
+let codeHost: string | null = null;
 /** Gives what is mounted another state, as the host does when the engine says something new. */
 let become: (next: ClawtrateState) => Promise<void>;
 async function mount(first: ClawtrateState, child: React.ReactElement) {
@@ -137,6 +140,11 @@ async function mount(first: ClawtrateState, child: React.ReactElement) {
       sent.push(command);
       if (command.type === "machinesFound") return Promise.resolve([]);
       if (command.type === "workMachineRemove") return Promise.resolve({ kind: "removed" });
+      if (command.type === "workCode")
+        return Promise.resolve({
+          ...{ kind: "made", code: "MADEUPCODEABCDEFGHIJ", expiresAt: 60_000 },
+          ...{ host: codeHost, engineId: "engine-made-up" },
+        });
       return new Promise(() => {});
     },
   } as unknown as ClawtrateBridge;
@@ -162,7 +170,7 @@ const press = (label: string) =>
   act(async () => (buttons(label).at(-1)!.props.onClick as () => void)());
 
 /** Settings › Computers, as Settings mounts it. */
-function Computers() {
+function Computers({ connection }: { connection: ConnectionState }) {
   const view = useEngineMachines({
     active: true,
     connection,
@@ -174,7 +182,8 @@ function Computers() {
   });
   return createElement("main", null, view.body);
 }
-const computers = (state: ClawtrateState) => mount(state, createElement(Computers));
+const computers = (state: ClawtrateState) =>
+  mount(state, createElement(Computers, { connection: state.connection }));
 const settingsOf = (state: ClawtrateState, id: string) =>
   mount(
     state,
@@ -210,6 +219,72 @@ describe("an engine that says its bots can work on another computer", () => {
     expect(buttons("Make a code")).toHaveLength(1);
     expect(buttons("Set up over SSH")).toHaveLength(1);
     expect(parts("add-machine")).toHaveLength(0);
+  });
+
+  it.each([
+    ["this Mac", "This Mac", false],
+    ["this PC", "This PC", false],
+    ["this computer", "This computer", false],
+    ["This old Mac", "This old Mac", true],
+    ["this old Mac", "this old Mac", true],
+  ])("#2531: a sentence names %s so, and %s at its head", async (home, atStart, named) => {
+    const shell = stateOf(YES);
+    const homes = [
+      { id: "here", name: "this Mac", kind: "here", current: false },
+      { id: "other", name: home, kind: "code", current: true },
+    ].map((each) => ({ ...each, connected: true, gatewayId: each.id, bots: [], tasksByBot: {} }));
+    const otherComputer = { name: home, host: "office.local", current: true, here: "this Mac" };
+    const state = {
+      ...shell,
+      ...(named && { botHomeId: "other", botHomes: homes as unknown as BotHome[] }),
+      connection: { ...connection, computer: home, ...(named && { otherComputer }) },
+    };
+    await computers(state);
+    await press("Studio");
+    expect(buttons(`Remove Studio from ${home}…`)).toHaveLength(1);
+    await press("Remove Studio");
+    const sheet = () => textOf(parts("work-machine-remove")[0]!);
+    expect(sheet()).toContain(`Remove Studio from ${home}?Studio stops running bots for ${home}.`);
+    await press("Remove");
+    expect(text()).toContain(`Removed Studio from ${home}.`);
+    await press("MacBook Air");
+    await press("Remove MacBook Air");
+    expect(sheet()).toContain(`Otto needs a subscription on ${home} before it can work there.`);
+    await act(() => shown.unmount());
+
+    for (const host of [null, "office.local"]) {
+      codeHost = host;
+      await computers(state);
+      await press("Add computer");
+      expect(text()).toContain(`Your bots stay on ${home}.`);
+      await press("Make a code");
+      expect(text()).toContain(
+        host === null
+          ? `${atStart} has no address another computer can reach yet`
+          : `Whoever controls ${home} can then do anything on the other computer that you can.`,
+      );
+      if (host === null) await act(() => shown.unmount());
+    }
+  });
+
+  it("#2531: with the background engine in use, a sentence still says this Mac", async () => {
+    const shell = stateOf(YES);
+    const homes = [
+      { id: "own", name: "This Mac, while Clawtrate is open", kind: "here", current: false },
+      { id: "background", name: "This Mac", kind: "code", current: true, thisMac: true },
+    ].map((each) => ({ ...each, connected: true, gatewayId: each.id, bots: [], tasksByBot: {} }));
+    await computers({
+      ...shell,
+      botHomeId: "background",
+      botHomes: homes as unknown as BotHome[],
+      connection: {
+        ...connection,
+        computer: "This Mac",
+        otherComputer: { name: "This Mac", host: "127.0.0.1", current: true, here: "this Mac" },
+      },
+    });
+    await press("Studio");
+    expect(buttons("Remove Studio from this Mac…")).toHaveLength(1);
   });
 
   it("#2535: this Mac's page has Move bots and Let a computer bring its bots", async () => {
@@ -293,10 +368,10 @@ describe.each(NOT)("an engine that %s of bots on another computer", (_, says) =>
     expect(textOf(buttons("MacBook Air")[0]!)).toContain("Otto works here");
     expect(textOf(buttons("Studio")[0]!)).toContain("Connected");
     await press("Studio");
-    expect(textOf(parts("work-machine-page")[0]!)).toBe("ConnectedRemove Studio from This Mac…");
+    expect(textOf(parts("work-machine-page")[0]!)).toBe("ConnectedRemove Studio from this Mac…");
     await press("Remove Studio");
     const sheet = parts("work-machine-remove")[0]!;
-    expect(textOf(sheet)).toBe("Remove Studio from This Mac?CancelRemove");
+    expect(textOf(sheet)).toBe("Remove Studio from this Mac?CancelRemove");
     await press("Remove");
     expect(sent).toContainEqual({ type: "workMachineRemove", machineId: "studio" });
   });

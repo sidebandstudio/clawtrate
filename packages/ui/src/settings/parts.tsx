@@ -230,13 +230,19 @@ export function SettingsRow({
   line,
   info,
   testId,
+  beside,
   children,
-}: RowLook & { children?: ReactNode }) {
+}: RowLook & {
+  /** A small choice before the control; under the row's words where the column is narrow. */
+  beside?: ReactNode;
+  children?: ReactNode;
+}) {
   const id = useId();
   return (
     <div className="sp-row" data-testid={testId}>
       <RowIcon icon={icon} tile={tile} agent={agent} />
       <RowWords id={id} title={title} line={line} info={info} />
+      {beside && <span className="sp-beside">{beside}</span>}
       {children !== undefined && children !== null && <span className="sp-value">{children}</span>}
     </div>
   );
@@ -331,6 +337,7 @@ export function SettingsSwitchRow({
   busy = false,
   describedBy,
   beside,
+  switchRef,
 }: RowLook & {
   /** A small choice before the switch; under the row's words where the column is narrow. */
   beside?: ReactNode;
@@ -340,6 +347,8 @@ export function SettingsSwitchRow({
   busy?: boolean | undefined;
   /** More that describes the switch, such as its "i" card's id. */
   describedBy?: string | undefined;
+  /** The switch, where the keyboard may be put once what it was on beside or under it has gone. */
+  switchRef?: Ref<HTMLButtonElement> | undefined;
 }) {
   const id = useId();
   const described = [line ? `${id}-line` : null, describedBy ?? null].filter(Boolean).join(" ");
@@ -349,6 +358,7 @@ export function SettingsSwitchRow({
       <RowWords id={id} title={title} line={line} info={info} />
       {beside && <span className="sp-beside">{beside}</span>}
       <button
+        ref={switchRef}
         type="button"
         className="b-switch"
         role="switch"

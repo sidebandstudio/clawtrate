@@ -161,10 +161,7 @@
       - button "Routines"
     - heading "More" [level=3]
     - text: Messages from other bots Any of your other bots can message Otto.
-    - combobox "Messages from other bots":
-      - option "Every bot" [selected]
-      - option "Every bot except…"
-      - option "No bot"
+    - 'button "Messages from other bots: Every bot"': Every bot
     - heading "Skills" [level=3]
     - paragraph: No skills yet.
     - button "Add skill"

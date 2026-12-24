@@ -43,7 +43,7 @@ import {
 } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringParts.tsx";
-import { hereOf } from "../format.ts";
+import { atStart, hereOf } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { JoinButtons, JoinWaiting } from "../JoinWait.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
@@ -1645,7 +1645,9 @@ export function useEngineMachines({
   const adds = at.page === "add" && botsElsewhere === true;
   const page = shown || working || adds ? at : ({ page: "list" } as const);
   const living = machines.find((each) => each.current)!;
-  const home = living.kind === "here" ? sentence(here) : living.name;
+  // A sentence names this computer "this Mac", raised only at its head; another by its name as it is.
+  const home = isThisMac(living) ? here : living.name;
+  const homeAtStart = isThisMac(living) ? atStart(here) : living.name;
   // A computer connected with a setup code is the one in use now: Add is done, so the list shows it.
   // Only once its sheets are closed, or Add could not take the keyboard back behind them.
   const livingKey = living.homeId ?? living.kind;
@@ -1805,7 +1807,7 @@ export function useEngineMachines({
       foot: null,
       body: (
         <>
-          <AddPage home={home} onSsh={openSetup} />
+          <AddPage home={home} homeAtStart={homeAtStart} onSsh={openSetup} />
           {refusal}
           {sheets}
         </>

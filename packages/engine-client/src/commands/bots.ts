@@ -323,7 +323,8 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     const { botId, action } = command;
     if (client.state.connection.botEdits === true) {
-      const edit: BotEdit = { allowed: { remove: [action] } };
+      // Always with where it was given, so it never means the same action given elsewhere.
+      const edit: BotEdit = { allowed: { remove: [{ ...action, on: action.on ?? null }] } };
       return void (await client.command("bot.update", { botId, edit }));
     }
     const bot = client.bot(botId);

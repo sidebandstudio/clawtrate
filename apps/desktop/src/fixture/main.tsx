@@ -243,7 +243,7 @@ const designer =
 if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
   bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA, runningTrack: "nightly" };
 // System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`,
-// `quiet`, `task-on`, `task-off`, `failing`).
+// `quiet`, `task-on`, `task-off`, `paused`, `failing`).
 const notifications = fixtureNotifications(params.get("notify"), () => {
   const state = bridge.getState();
   const key = params.get("task") ?? OPEN_TASK;

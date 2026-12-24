@@ -327,6 +327,7 @@
       "speechLanguage.choose",
       "speechServices.disconnect",
       "speechServices.leave",
+      "speechServices.stopUse",
       "speechServices.use",
       "spokenReplies.chooseSpeed",
       "spokenReplies.chooseVoice"

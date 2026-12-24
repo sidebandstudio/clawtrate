@@ -3277,7 +3277,7 @@ function botRules(value: unknown): BotRulesChange {
 
 /** One allowed action, as long as the engine keeps one (`ALLOWED_MAX_CHARS`). */
 function allowedAction(value: unknown): AllowedAction {
-  const { kind, ...rest } = record(value, "action");
+  const { kind, on, ...rest } = record(value, "action");
   const [key, ...more] = Object.keys(rest);
   const fits =
     more.length === 0 &&
@@ -3285,7 +3285,11 @@ function allowedAction(value: unknown): AllowedAction {
       (kind === "file_change" && key === "path") ||
       (kind === "tool" && key === "tool"));
   if (!fits) throw new Error("invalid action");
-  return { kind, [key!]: shortText(rest[key!], 4096, "action") } as AllowedAction;
+  return {
+    kind,
+    [key!]: shortText(rest[key!], 4096, "action"),
+    ...(on !== undefined && { on: shortText(on, MAX_ID_CHARS, "action") }),
+  } as AllowedAction;
 }
 
 function botId(value: unknown): string {

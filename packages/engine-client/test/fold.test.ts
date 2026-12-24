@@ -1,5 +1,6 @@
 // Each fold alone: the engine's frames in, the state's part out.
 import {
+  allowedActionOf,
   callFromStep,
   cutRow,
   engineRowTitle,
@@ -1172,6 +1173,17 @@ describe("approvals", () => {
     expect(transcriptOf("t1", record, 1).approvals).toEqual([]);
   });
 
+  it("#2531: an Always allow given on another computer keeps which one, for the chat's line", () => {
+    const action = { kind: "command" as const, command: "git status", exact: true as const };
+    const given = (answer: object) =>
+      approvalCard(ask(o("accept", "decline"), { action, status: "answered", answer }), null);
+    const always = { optionId: "accept", always: true };
+    expect(allowedActionOf(given({ ...always, on: "studio" }).action)).toEqual({
+      ...{ kind: "command", command: "git status", on: "studio" },
+    });
+    expect(given(always).action).toEqual(action);
+  });
+
   it("shows allowed or denied from the option chosen", () => {
     const answered = (optionId: string) =>
       approvalCard(
@@ -1283,6 +1295,19 @@ describe("the shell and the connection", () => {
       foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
     expect(folded({ allowed, allowedAt: [5] })).toMatchObject({ allowed, allowedAt: [5] });
     expect(folded({ allowed })).not.toHaveProperty("allowedAt");
+  });
+
+  it("#2531: an action allowed on another computer carries which one, and one from the engine's own names none", () => {
+    const frame = shell("Garden");
+    const action = { kind: "command" as const, command: "git status" };
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    const allowed = [action, action];
+    expect(folded({ allowed, allowedOn: [null, "studio"] }).allowed).toEqual([
+      action,
+      { ...action, on: "studio" },
+    ]);
+    expect(folded({ allowed }).allowed).toEqual(allowed);
   });
 
   it("#4315: carries which programs may keep an always of their own, and nothing where none does", () => {

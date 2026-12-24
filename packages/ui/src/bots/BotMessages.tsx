@@ -4,6 +4,7 @@
 import type { Bot, BotClosedTo } from "@clawtrate/core";
 import { useState } from "react";
 import { FastSwitch } from "./FastModeSwitch.tsx";
+import { Select } from "./parts.tsx";
 import {
   BOT_MESSAGES_CHOICES,
   BOT_MESSAGES_LABEL,
@@ -40,25 +41,20 @@ export function BotMessagesRow({
       <div className="facts b-notify b-fast" data-testid="bot-messages">
         <div>
           <span className="b-fast-text">
-            <span id="bot-messages-label">{BOT_MESSAGES_LABEL}</span>
+            <span>{BOT_MESSAGES_LABEL}</span>
             <span className="b-fast-line" id="bot-messages-line" data-testid="bot-messages-line">
               {error ?? botMessagesLine(who, bot.name)}
             </span>
           </span>
-          <select
-            className="b-select"
-            aria-labelledby="bot-messages-label"
-            aria-describedby="bot-messages-line"
+          <Select
+            label={BOT_MESSAGES_LABEL}
+            labelShown={false}
+            describedBy="bot-messages-line"
             value={who}
+            choices={BOT_MESSAGES_CHOICES.map(({ id, name }) => ({ value: id, label: name }))}
             disabled={!admin || busy}
-            onChange={(event) => choose(event.target.value as BotMessages)}
-          >
-            {BOT_MESSAGES_CHOICES.map((choice) => (
-              <option key={choice.id} value={choice.id}>
-                {choice.name}
-              </option>
-            ))}
-          </select>
+            onChoose={(value) => choose(value as BotMessages)}
+          />
         </div>
       </div>
       {who === "except" &&

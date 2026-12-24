@@ -12,7 +12,7 @@
 // for the task.
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
-import { useLayoutEffect, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
@@ -24,7 +24,7 @@ import { useOutside } from "../components/ComposerMenu.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
-import { NavBar, useNavBar } from "../components/NavBar.tsx";
+import { NavBar, NavBarScreen } from "../components/NavBar.tsx";
 import { ChatMenuButton } from "../components/ChatMenuButton.tsx";
 import type { MenuActions } from "../presentation/chat-menu.ts";
 import { ChevronIcon } from "../components/icons.tsx";
@@ -58,7 +58,18 @@ export function NewTask({
   onSwitch?: (botId: string) => void;
 }) {
   const { c } = useTheme();
-  const navBar = useNavBar();
+  const bar = useContext(NavBarScreen);
+  const navBar = bar !== null;
+  // The field takes the focus once the push has ended: a keyboard raised as the page slides in
+  // empties the bar's Back as the slide ends, and iOS draws it again (#3220).
+  const [arrived, setArrived] = useState(!bar?.onShown);
+  useEffect(() => {
+    const stop = bar?.onShown?.(() => {
+      stop?.();
+      setArrived(true);
+    });
+    return stop;
+  }, [bar]);
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
   // either way, and the page keeps clear of it.
   const rail = useVerticalBar();
@@ -265,7 +276,7 @@ export function NewTask({
             opened={opened}
             wait={wait}
             draft={draft}
-            autoFocus
+            autoFocus={arrived}
             outside={outside}
             onCreated={onCreated}
           />

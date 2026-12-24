@@ -7,6 +7,7 @@ import {
   allowedLead,
   allowedPageLead,
   allowedRemoved,
+  allowedOnlyOn,
   allowedRow,
   alwaysAllowedLine,
   type AskOffer,
@@ -255,6 +256,12 @@ describe("#3548: a bot's rules in words", () => {
     );
   });
 
+  it("names a tool Clawtrate doesn't know that the rule on running programs blocked", () => {
+    expect(blockedWords("using NewTool", "no shell")).toBe(
+      "Blocked: using NewTool. Rule: Can't run programs on this computer.",
+    );
+  });
+
   it("#3548: draws a blocked call as one row in plain words, on any screen", () => {
     expect(blockedWords("using mail's send", "no mcp__mail__send")).toBe(
       "Blocked: using mail's send. Rule: Can't use mail to send.",
@@ -321,6 +328,18 @@ describe("#4315: what a bot does without asking, in words", () => {
     );
     expect(alwaysAllowedLine("Pip", tool("Skill"))).toBe(
       "Always allowed. Pip uses Skill without asking.",
+    );
+  });
+
+  it("#2531: an action allowed on another computer says it counts only there", () => {
+    expect(allowedOnlyOn("studio")).toBe("Only on studio");
+    expect(allowedOnlyOn(undefined)).toBe("Only on another computer");
+    const there = { ...tool("WebSearch"), on: "m1" };
+    expect(alwaysAllowedLine("Pip", there, "studio")).toBe(
+      "Always allowed. On studio, Pip searches the web without asking.",
+    );
+    expect(alwaysAllowedLine("Pip", there)).toBe(
+      "Always allowed. On that computer, Pip searches the web without asking.",
     );
   });
 

@@ -24,6 +24,22 @@
   border-top: 0;
 }
 
+/* The time "Until…" opened, under a bot's name; this device's under its own, as quiet hours' are. */
+.notifications-page .sp-row:has(.avatar) + .off-until {
+  padding-left: 68px;
+}
+
+/* Under the row's name, where the choice has its own line. */
+@container sp-page (max-width: 600px) {
+  .notifications-page .sp-row > .sp-beside {
+    padding-left: 32px;
+  }
+
+  .notifications-page .sp-row:has(.avatar) > .sp-beside {
+    padding-left: 43px;
+  }
+}
+
 /* Off on this device: the rows it turns off read as off. */
 .notifications-page[data-off] .sp-row:has(.b-switch:disabled) .sp-title {
   color: var(--text-muted);
@@ -55,5 +71,25 @@
     grid-template-columns: max-content max-content;
     justify-content: start;
     padding: 0 16px 16px;
+  }
+}
+
+@container sp-page (max-width: 600px) {
+  .notifications-page .sp-card > .off-until {
+    padding-left: 50px;
+  }
+
+  .notifications-page .sp-row:has(.avatar) + .off-until {
+    padding-left: 61px;
+  }
+}
+
+@container sp-page (max-width: 480px) {
+  .notifications-page .sp-card > .off-until {
+    padding-left: 48px;
+  }
+
+  .notifications-page .sp-row:has(.avatar) + .off-until {
+    padding-left: 59px;
   }
 }

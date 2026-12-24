@@ -1,0 +1,64 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+      - button "Voice"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Voice":
+  - heading "Voice" [level=3]
+  - group "Dictation":
+    - heading "Dictation" [level=4]
+    - button "Transcribe with On this Mac"
+    - text: Language
+    - combobox "Language":
+      - option "This Mac’s language" [selected]
+      - option "Deutsch"
+      - option "English (UK)"
+      - option "English (US)"
+      - option "Español"
+      - option "Français"
+    - text: Show microphone In testing
+    - button "About Show microphone"
+    - text: Dictated text appears as a draft for review.
+    - switch "Show microphone" [checked]
+  - group "Privacy and billing":
+    - heading "Privacy and billing" [level=4]
+    - button "Use your own API Off": Use your own API Choose where dictated audio goes. Off
+    - button "Where speech goes": Where speech goes Speech stays on this device.
+  - dialog "Use OpenAI for dictation?":
+    - heading "Use OpenAI for dictation?" [level=2]
+    - button "Close"
+    - text: Sent to OpenAI Audio recorded for dictation. Paid by you Your OpenAI API account is billed separately. Key on this device Kept encrypted on this Mac. Bots and the engine never get it.
+    - paragraph: If the service fails, Clawtrate stops and says why.
+    - text: OpenAI API key
+    - textbox "OpenAI API key" [invalid]:
+      - /placeholder: Paste the key
+    - alert: OpenAI refused the key. Paste another one.
+    - status
+    - button "Back"
+    - button "Use OpenAI" [disabled]
+  - status
+- status

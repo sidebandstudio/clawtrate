@@ -78,7 +78,8 @@ function world({
       heard.add(listener);
       return () => void heard.delete(listener);
     },
-    use: async () => null,
+    use: async () => ({ used: true, says: null }),
+    stopUse() {},
     leave: async () => null,
     disconnect: async () => null,
   };

@@ -176,8 +176,8 @@ export type SelectRow = {
   label: string;
   note?: string;
   disabled?: boolean;
-  /** Whether the menu closes before it runs. */
-  close?: boolean;
+  /** Whether the menu closes before it runs; "back" gives the keyboard back to the select. */
+  close?: boolean | "back";
   /** It shows a second section in place: focus moves to that section's first choice. */
   expands?: boolean;
   /** One line of text under the row, such as what its action found. */
@@ -206,6 +206,7 @@ export function Select({
   disabled,
   testId,
   labelShown = true,
+  describedBy,
   none,
   roomy = false,
 }: {
@@ -221,6 +222,8 @@ export function Select({
   testId?: string;
   /** False where a heading above already says it: the label is then only the select's name. */
   labelShown?: boolean;
+  /** The id of a line on screen that says more of it, read after its name. */
+  describedBy?: string;
   /** What the select shows when its value is none of its choices; else the value itself. */
   none?: string;
   /** Its choices' notes stand on lines of their own, each half a row more. */
@@ -274,7 +277,7 @@ export function Select({
     ...(each.disabled ? { disabled: true } : {}),
     onSelect: () => {
       if (unavailable) return;
-      if (each.close) close(false);
+      if (each.close) close(each.close === "back");
       if (each.expands) setExpanding(true);
       each.onSelect();
     },
@@ -358,6 +361,7 @@ export function Select({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${label}: ${shown}`}
+        aria-describedby={describedBy}
         data-label={labelShown ? undefined : "hidden"}
         disabled={unavailable}
         data-testid={testId}

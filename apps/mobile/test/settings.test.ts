@@ -23,7 +23,12 @@ import {
   type UsageReport,
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
-import { asOf, LIMITS_ERROR, readWhen } from "../../../packages/ui/src/usage/words.ts";
+import {
+  asOf,
+  LIMITS_ERROR,
+  LIMITS_LOADING,
+  readWhen,
+} from "../../../packages/ui/src/usage/words.ts";
 import { NavigationStack } from "@expo/ui/swift-ui";
 import {
   Children,
@@ -1186,6 +1191,7 @@ async function usageSettings(
       connection?: Partial<ClawtrateState["connection"]>;
       engineAgents?: EngineAgent[];
       accounts?: ClawtrateState["accounts"];
+      usage?: ClawtrateState["usage"];
     }) {
       if (next.layout) layout = next.layout;
       if (next.shape) shape = next.shape;
@@ -1197,6 +1203,7 @@ async function usageSettings(
         connection: { ...state.connection, ...next.connection },
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
         ...(next.accounts && { accounts: next.accounts }),
+        ...(next.usage && { usage: next.usage }),
       };
       await act(async () => renderer.update(tree()));
     },
@@ -2447,6 +2454,43 @@ describe("iPhone Settings on the engine", () => {
         expect(label.replace(/ Read .+$/, "")).not.toMatch(pattern);
         expect(label.replace("weekly", "seven_day")).not.toMatch(pattern);
       }
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("#3220: on the engine, Usage slides in with the plans the state holds, not Reading…, while its read is out", async () => {
+    const limits = {
+      status: "ok",
+      updatedAt: READ_AT,
+      refreshing: false,
+      providers: [
+        {
+          provider: "codex",
+          account: "codex:codex",
+          displayName: "Codex",
+          error: null,
+          windows: [{ label: "5h", usedPercent: 42, resetAt: USAGE_NOW + 3_600_000 }],
+        },
+      ],
+    } satisfies ProviderLimits;
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageLimits" ? new Promise(() => {}) : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    try {
+      await screen.render({
+        connection: { engine: true },
+        accounts: { ...initialState.accounts, accounts: [own("codex")] },
+        usage: { ...initialState.usage!, limits },
+      });
+      await screen.button("usage-open");
+      expect(screen.send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits"]);
+      expect(screen.text()).not.toContain(LIMITS_LOADING);
+      expect(textOf(screen.byId("usage-plan-codex:codex"))).toMatch(/^Your ChatGPT plan42% used/);
     } finally {
       screen.dispose();
     }
