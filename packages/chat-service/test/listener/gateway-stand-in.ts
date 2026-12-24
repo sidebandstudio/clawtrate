@@ -32,6 +32,8 @@ export async function createGatewayStandIn() {
   const next: (Response | "drop" | "taken-and-gone" | Promise<unknown> | null)[] = [];
   /** The message each nonce made, by its channel. */
   const nonces = new Map<string, string>();
+  /** The roles of each server. Of any other Discord can't say them now. */
+  const roles = new Map<string, { id: string; tags?: { bot_id: string } }[]>();
   let log: { s: number; t: string; d: object }[] = [];
   let session = 0;
   let seq = 0;
@@ -89,6 +91,12 @@ export async function createGatewayStandIn() {
       return control.status === 200
         ? Response.json({ url: HOST, shards: 1, session_start_limit: control.limit })
         : new Response("{}", { status: control.status });
+    const [, guild] = /^\/guilds\/(\d+)\/roles$/.exec(path) ?? [];
+    if (method === "GET" && guild) {
+      asked.push({ call: `GET ${path}`, body: {} });
+      const all = roles.get(guild);
+      return all ? Response.json(all) : new Response("{}", { status: 503 });
+    }
     if (init.body instanceof ReadableStream) {
       const form = await new Response(init.body, { headers: init.headers! }).formData();
       const file = form.get("files[0]") as File;
@@ -142,6 +150,7 @@ export async function createGatewayStandIn() {
     asked,
     files,
     shown,
+    roles,
     next,
     /** A few minutes went by, after which Discord knows no nonce again. */
     forgets: () => nonces.clear(),

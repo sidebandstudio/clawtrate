@@ -1,9 +1,11 @@
-// The listener's calls to Discord with the bot login: the four of `ListenerCall` and the one that
-// says where the gateway is. Each post is built here from its words and its button alone, so
-// whatever asks for one can't make it notify anyone, show a preview or carry anything else.
+// The listener's calls to Discord with the bot login: the four of `ListenerCall`, the one that says
+// where the gateway is, and the one that says which role in a server is the app's. Each post is built
+// here from its words and its button alone, so whatever asks for one can't make it notify anyone, show
+// a preview or carry anything else.
 import type { ChatSendFailure } from "@clawtrate/core";
 import { DISCORD_API, DISCORD_TIMEOUT_MS, opensClawtrate, quiet } from "../discord.ts";
 import { postFile } from "../files.ts";
+import { MINUTE } from "../room.ts";
 import { record, type CallAnswer } from "../slack.ts";
 import { LINES } from "../words.ts";
 import type { Button, ListenerCall } from "./protocol.ts";
@@ -77,6 +79,8 @@ export interface Posts {
   call(call: ListenerCall, file?: ReadableStream<Uint8Array>): Promise<CallAnswer>;
   /** "refused" when Discord doesn't take the login, null when it can't say now. */
   gateway(): Promise<GatewayAddress | "refused" | null>;
+  /** The role Discord made for the app in a server; null where it made none, or can't say now. */
+  ownRole(server: string, me: string): Promise<string | null>;
 }
 
 export function createPosts(given: {
@@ -93,6 +97,8 @@ export function createPosts(given: {
   const rests = new Map<string, number>();
   /** Who was told that nothing runs, and until when that is enough. */
   const told = new Map<string, number>();
+  /** The app's role in each server where someone named one, and until when that is good. */
+  const roles = new Map<string, { id: Promise<string | null>; until: number }>();
   // Discord blocks a machine that goes on asking with a login it refused.
   let refused = false;
   const taken = (response: Response): Response => {
@@ -130,7 +136,27 @@ export function createPosts(given: {
     }
   };
 
+  /** A server's roles, null when Discord can't say now. */
+  const rolesOf = async (server: string): Promise<unknown[] | null> => {
+    const response = refused ? null : await ask("GET", `/guilds/${server}/roles`);
+    const all: unknown = await response?.json().catch(() => null);
+    return response?.status === 200 && Array.isArray(all) ? all : null;
+  };
+
   return {
+    ownRole(server, me) {
+      for (const [one, { until }] of roles) if (until <= now()) roles.delete(one);
+      const known = roles.get(server);
+      if (known) return known.id;
+      const id = rolesOf(server).then((all) => {
+        if (!all) made.until = now() + MINUTE;
+        const own = all?.map(record).find((one) => record(one?.tags)?.bot_id === me)?.id;
+        return typeof own === "string" ? own : null;
+      });
+      const made = { id, until: now() + HOUR };
+      roles.set(server, made);
+      return id;
+    },
     async gateway() {
       const response = refused ? null : await ask("GET", "/gateway/bot");
       if (refused) return "refused";
