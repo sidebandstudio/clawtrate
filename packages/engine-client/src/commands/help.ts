@@ -16,6 +16,7 @@ import {
   type HelpSubject,
   parseModelRef,
 } from "@clawtrate/core";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 import { programNameOf } from "@clawtrate/engine/subscription-name";
 import type { FailureKind, HelpAnswer, HelpProgram } from "@clawtrate/engine/wire";
 import { NotAvailable } from "../errors.ts";
@@ -434,13 +435,19 @@ const spaceCheck = (low: boolean, computer: string): HelpCheck =>
         SPACE_SOURCE,
       );
 
-/** Whether two computers have connected as the one `botId` works on, as the shell says. */
+/**
+ * Whether two computers have connected as the one `botId` works on, as the shell says: only where that
+ * is the one the engine's answer names, as it is shown, since a bot can be moved between the two.
+ */
 export function worksOnTwo(
   { bots, workMachines }: Pick<ClawtrateState, "bots" | "workMachines">,
   botId: string | undefined,
+  named: string | undefined,
 ): boolean {
   const on = bots.find((bot) => bot.id === botId)?.worksOn;
-  return workMachines?.find((machine) => machine.id === on)?.twoConnected === true;
+  const machine = workMachines?.find((each) => each.id === on);
+  if (machine?.twoConnected !== true || named === undefined) return false;
+  return shownComputer(machine.name) === shownComputer(named);
 }
 
 /**
@@ -556,7 +563,11 @@ export const HELP_COMMANDS = {
                   chatsModel:
                     chatsOwnModel(client.state, subject?.botId, subject?.run?.key) &&
                     !refusedBotsModel(client.state, subject),
-                  twoConnected: worksOnTwo(client.state, subject?.botId),
+                  twoConnected: worksOnTwo(
+                    client.state,
+                    subject?.botId,
+                    (answer as HelpAnswer).bot?.computer?.name,
+                  ),
                 },
               ),
             (error: unknown) => [

@@ -24,6 +24,7 @@ import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
 import {
   offeredBy,
+  type BotCheckIns,
   type DeviceTunnel,
   type Shell,
   type ShellChanges,
@@ -49,7 +50,7 @@ const TASK_STATUS: Record<string, TaskStatus> = {
 };
 
 /** A bot as the screens draw it; `avatarUrl` its picture file as last read, null for none. */
-export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
+export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | null = null): Bot {
   return {
     id: bot.id,
     name: bot.name,
@@ -100,6 +101,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.runsADay !== undefined && { runsADay: bot.runsADay }),
     ...(bot.weekLimit !== undefined && { weekLimit: bot.weekLimit && { ...bot.weekLimit } }),
     ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
+    ...(bot.checkIns ? { routinesOn: bot.checkIns } : {}),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
@@ -365,7 +367,11 @@ const machineOf = (
   ...(machine.agents && {
     agents: machine.agents
       .filter(({ agent }) => offers(agent))
-      .map(({ agent, state }) => ({ agent, state })),
+      .map(({ agent, state, tooOldToAsk }) => ({
+        agent,
+        state,
+        ...(tooOldToAsk && { tooOldToAsk: [...tooOldToAsk] }),
+      })),
   }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
@@ -387,7 +393,7 @@ const importOf = (shell: Shell): EngineImport | undefined => {
 };
 
 /** A bot is shown once its folder is made, and until it is removed. */
-export const shownBots = (shell: Shell): ShellBot[] =>
+export const shownBots = (shell: Shell): Shell["bots"] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
 
 export function foldShell(

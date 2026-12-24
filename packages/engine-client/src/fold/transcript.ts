@@ -265,6 +265,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       const { botId, by, device } = line;
       return { kind: line.kind, botId, by, ...(device === undefined ? {} : { device }) };
     }
+    case "bot-moved": {
+      const { kind, botId, from, permissions, rules, routines } = line;
+      return {
+        ...{ kind, botId, permissions, routines },
+        ...(from !== undefined && { from }),
+        ...(rules && { rules }),
+      };
+    }
     case "run-setting-changed": {
       // The words name the level as the engine says it; what Undo puts back stays the engine's.
       const { botId, changeId, setting, undone } = line;

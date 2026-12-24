@@ -975,6 +975,27 @@ describe("#4144: a bot's card asking to turn its Ask before changes off", () => 
   });
 });
 
+it("#2531: the line of a bot that moved here is drawn from its fields, with no computer where none was named", () => {
+  const line = { kind: "bot-moved", botId: "ada", permissions: "ask", routines: 2 };
+  const said = (more: Record<string, unknown>) =>
+    transcriptOf(
+      "t1",
+      applyEvents(empty, [
+        event("message.sent", {
+          messageId: "m1",
+          role: "system",
+          text: "Moved.",
+          ordinal: 1,
+          line: { ...line, ...more },
+        }),
+      ]),
+      5,
+    ).items.map((item) => [item.blocks, item.engineLine]);
+  const from = { from: "MacBook", rules: true };
+  expect(said({ ...from, later: "field" })).toEqual([[[], { ...line, ...from }]]);
+  expect(said({})).toEqual([[[], line]]);
+});
+
 it("#3348: Allow on a saved Mac grant waits for the verified installation on that request", () => {
   const ids = { turnId: "u1", requestId: "mac" };
   const action = {
