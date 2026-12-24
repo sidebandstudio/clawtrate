@@ -117,9 +117,9 @@ const MACHINE_WORDS = [
 function rowRule(view: Element) {
   const shown = (each: Element) => (each as HTMLElement).offsetParent !== null;
   const outsideI = (each: Element) => !each.closest(".info-tip-card");
-  const rows = [
-    ...view.querySelectorAll(".facts > div, .b-choices > li, .b-models-bots > li"),
-  ].filter((row) => shown(row) && outsideI(row));
+  const rows = [...view.querySelectorAll(".facts > div, .b-choices > li")].filter(
+    (row) => shown(row) && outsideI(row),
+  );
   // A row's grey lines, and its values: a row's action is neither.
   const LINES = "small, .b-choice-sub, .b-hint";
   const VALUES = ".b-open-value, .b-choice-id, dd:not(.settings-actions)";
