@@ -125,7 +125,7 @@
   margin: 0 0 8px;
   padding: 6px 6px 6px 14px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
 }
 

@@ -64,7 +64,6 @@
   min-height: 96px;
   padding-top: 10px;
   padding-bottom: 10px;
-  border-radius: var(--radius-lg);
   resize: vertical;
   line-height: 1.45;
 }

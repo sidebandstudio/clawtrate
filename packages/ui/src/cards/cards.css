@@ -1274,7 +1274,7 @@
   height: 30px;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-bubble);
   font: inherit;
   font-variant-numeric: tabular-nums;
