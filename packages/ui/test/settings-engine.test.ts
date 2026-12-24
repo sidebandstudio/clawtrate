@@ -95,7 +95,7 @@ function draw(
   host = info,
   limits?: ProviderLimits,
   device: Partial<ClawtrateBridge> = {},
-  keeps: { botTeams?: boolean } = {},
+  keeps: { botTeams?: boolean; cantSetTurnLimit?: true } = {},
   homes?: BotHome[],
 ): string {
   const connection = { ...connectionOf(engine), ...keeps };
@@ -298,6 +298,20 @@ describe("Settings on the engine", () => {
         home("background", { name: "This Mac", thisMac: true, engineVersion: "0.9.0" }),
       ]).map(([, words]) => words),
     ).toEqual(["|This Mac, while Clawtrate is open|Engine 2026.10.6|", "|This Mac|Engine 0.9.0|"]);
+  });
+
+  it("#3617: General shows how long a reply may take to a person who can't change it, with no field and with whose it is", () => {
+    const row = (keeps: { cantSetTurnLimit?: true }) =>
+      draw("general", true, [CODEX], info, undefined, {}, keeps)
+        .split('data-testid="turn-limit-row"')[1]!
+        .split("</section>")[0]!;
+    const shown = row({ cantSetTurnLimit: true });
+    expect(shown).toContain("Stop a reply that runs longer than");
+    expect(shown).toContain("50 minutes");
+    expect(shown).toContain("Only the owner can change this.");
+    expect(shown).not.toMatch(/<input|<label/);
+    expect(row({})).toContain('data-testid="turn-limit"');
+    expect(row({})).not.toContain("Only the owner can change this.");
   });
 
   it("#4655: Usage: the plans' limits, and no figure of what bots used until it is read; no budgets", () => {

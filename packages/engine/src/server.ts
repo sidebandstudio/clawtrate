@@ -890,6 +890,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
+        ...(!setsTurnLimit(connection) && { cantSetTurnLimit: true as const }),
       },
       connection.kinds,
     );
@@ -923,6 +924,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    */
   const answersJoins = ({ scopes = [], deviceId }: Partial<Connection>): boolean =>
     roleRefusal(standing(scopes, deviceId), "device.join.answer") === undefined;
+  /** Whether the connection's role lets it set the turn limit. */
+  const setsTurnLimit = ({ scopes = [], deviceId }: Connection): boolean =>
+    roleRefusal(standing(scopes, deviceId), "settings.set") === undefined;
   /** Whether the connection's device may say yes to one. */
   const letsIn = (connection: Connection): boolean =>
     connection.deviceId !== undefined &&
@@ -1451,6 +1455,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       answersJoins(connection),
       letsIn(connection),
       isOwnersDevice(connection),
+      setsTurnLimit(connection),
       whoseLinks(connection),
       [...connection.kinds].sort(),
     ]
@@ -1801,6 +1806,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "answer", id, ok: false, reason: "not allowed" };
     const refused = needs === undefined || leaves ? undefined : roleRefusal(role, kind);
     if (refused !== undefined) return { t: "answer", id, ok: false, reason: refused };
+    // Another Owner removes and renames any device but the original owner's own.
+    if (
+      role === "owner" &&
+      (kind === "device.revoke" || kind === "device.rename") &&
+      isOwners([], String(payload.deviceId))
+    )
+      return { t: "answer", id, ok: false, reason: "not allowed" };
     // A copy kept for an email's card opens only for an app that is sent the email whole.
     if (frame.t === "read" && kind === "task.file" && !(connection.mail && connection.mailFiles)) {
       const { fileId } = payload;

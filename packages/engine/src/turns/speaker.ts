@@ -381,6 +381,20 @@ export function readOthers(state: StateView, turn: Turn): "manage" | "operate" |
   return read.includes("operate") ? "operate" : read.find((each) => each !== undefined);
 }
 
+/**
+ * The lowest right of someone else's words the turn read in another chat, with a team: with
+ * `operate`, a Member's, it changes no bot settings and no bot's memory, and with any it changes
+ * nothing of the owner's profile and nothing that is the owner's alone to ask for. What it changes
+ * there lasts, as what it hands on does.
+ */
+export function readIn(
+  state: StateView,
+  turnId: string | undefined,
+): "manage" | "operate" | undefined {
+  const turn = turnId === undefined ? undefined : state.turn(turnId);
+  return turn === undefined ? undefined : readOthers(state, turn);
+}
+
 /** With a team, what a turn given these chats keeps of whose words they hold; undefined for the owner's. */
 export function othersRead(state: StateView, taskIds: readonly string[]): number | undefined {
   if (!state.team() || othersIn(state, taskIds) === undefined) return undefined;
