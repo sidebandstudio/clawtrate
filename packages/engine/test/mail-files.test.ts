@@ -517,7 +517,7 @@ it("#4176: a file put before this was kept is still an upload nobody sent", () =
   ]);
 });
 
-it("#3617: with a team, an email card's files go with the card: whoever is sent the email whole is told of them and opens them, and nobody removes one", async () => {
+it("#3617: with a team, an email card's files go with the card: its person is told of them and opens them, nobody else is or does, and nobody removes one", async () => {
   let devices: string[] = [];
   const s = await setup((record, path) => {
     const before = new DatabaseSync(path);
@@ -543,16 +543,19 @@ it("#3617: with a team, an email card's files go with the card: whoever is sent 
     while ((await peer.next()).t !== "task.snapshot");
   }
   const fileId = s.opens("mail-1", [MENU]).shown[0]!.id;
-  for (const peer of peers) {
-    let put: Frame | undefined;
-    while (put === undefined) {
-      const { events = [] } = (await peer.next()) as { events?: Frame[] };
-      put = events.find(({ kind }) => kind === "file.put");
-    }
-    expect((put.payload as Frame).file).toMatchObject({ id: fileId, name: MENU.name });
-    expect(await opened(peer, s.taskId, fileId)).toBe(String(MENU.bytes));
+  const [me, ...others] = peers;
+  expect(((await eventTo(me!, "file.put")).payload as Frame).file).toMatchObject({
+    id: fileId,
+    name: MENU.name,
+  });
+  expect(await opened(me!, s.taskId, fileId)).toBe(String(MENU.bytes));
+  for (const peer of others) {
+    await eventTo(peer, "request.changed");
+    expect(await opened(peer, s.taskId, fileId)).toEqual(NOT_IN_TASK);
+    for (const told of [fileId, MENU.name]) expect(peer.texts.join("\n")).not.toContain(told);
+  }
+  for (const peer of peers)
     expect(await ask(peer, "call", "file.drop", { fileId })).toEqual({
       refused: "That file does not exist.",
     });
-  }
 });

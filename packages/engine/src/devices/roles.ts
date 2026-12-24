@@ -4,6 +4,7 @@
 // from the next one on a connection already open. With no team nothing here applies.
 import type { StateView } from "../types.ts";
 import type { AgentRequest, Scope } from "../wire/frames.ts";
+import { cardAsked } from "./accounts.ts";
 import { unmarkedChanges } from "./writes.ts";
 
 /** A person's role in a team. The original owner has no row in `people`, and so none. */
@@ -221,16 +222,18 @@ const forThisMac = ({ action }: Pick<AgentRequest, "action">): boolean =>
 
 /**
  * Whether a yes to the approval may be this person's: never a Member's or a device's that is
- * nobody's, an email and a request of the owner's alone only the original owner's, and this
- * computer's use (`forThisMac`) never a Manager's. Who may decline is the server's to say (`maySettle`).
+ * nobody's, a request about a connected account and one of the owner's alone only the original
+ * owner's, and this computer's use (`forThisMac`) never a Manager's. Who may decline is the server's to say (`maySettle`).
  */
 export function mayAllow(
+  state: StateView,
   standing: Standing | undefined,
-  request: Pick<AgentRequest, "action" | "ownerOnly" | "byOwner">,
+  request: AgentRequest,
 ): boolean {
   if (standing === undefined || standing === "original") return true;
   if (standing !== "owner" && standing !== "manager") return false;
-  const { action, ownerOnly, byOwner } = request;
-  if (action?.mail !== undefined || ownerOnly === true || byOwner === true) return false;
+  const { ownerOnly, byOwner } = request;
+  if (cardAsked(state, request) !== undefined || ownerOnly === true || byOwner === true)
+    return false;
   return !(standing === "manager" && forThisMac(request));
 }

@@ -7,12 +7,14 @@
 // ids of that hand-off, and the read summary is its counts.
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { mark } from "@clawtrate/agents";
+import { ACP_ASK, mark } from "@clawtrate/agents";
 import { worksElsewhere } from "../bots/bot.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { nextRun, type Schedule } from "../checkins/schedule.ts";
+import { ACCOUNT_CARD } from "../chat/work.ts";
+import { withoutAccount } from "../devices/accounts.ts";
 import type { EngineRecord } from "../record.ts";
 import type { ToolContext } from "../tools/tool.ts";
 import { turnAsks, wordsCount } from "../turns/speaker.ts";
@@ -498,11 +500,20 @@ export function briefMaterial(
     out.read.questions = counted(out.questions, count("*", shown(QUESTIONS)));
   }
   if (reads.includes("tasks")) {
+    // Nor does any other card about a connected account name one then.
+    const team = db.prepare("SELECT 1 FROM people LIMIT 1").get() !== undefined;
     out.tasks = all(
       `SELECT tasks.id, tasks.title, tasks.bot_id, bots.name, tasks.status,
-         -- With a team, an email's names no address: a brief can be read by someone else.
-         (SELECT CASE WHEN json_extract(action_json, '$.mail') IS NOT NULL
-             AND EXISTS (SELECT 1 FROM people) THEN 'Send this email?' ELSE prompt END
+         -- With a team, an email's, or an account's, names no address: a brief can be read by
+         -- someone else.
+         (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM people) THEN prompt
+             WHEN json_extract(action_json, '$.mail') IS NOT NULL THEN 'Send this email?'
+             WHEN id LIKE '${ACCOUNT_CARD}%' THEN 'Use a connected account?'
+             -- One of a program that titles its calls as it likes may be for one.
+             WHEN id LIKE '${ACP_ASK}%' AND EXISTS (SELECT 1 FROM connections)
+               AND NOT EXISTS (SELECT 1 FROM items WHERE items.turn_id = requests.turn_id
+                 AND items.id = requests.item_id AND items.kind NOT IN ('tool_call', 'search'))
+               THEN 'Use a tool?' ELSE prompt END
            FROM requests WHERE task_id = tasks.id AND status = 'open'
            AND kind = 'approval' ORDER BY rowid LIMIT 1) AS prompt,
          (SELECT failure_message FROM turns WHERE task_id = tasks.id
@@ -522,7 +533,9 @@ export function briefMaterial(
         return {
           ...base,
           why: "approval",
-          ...(row.prompt == null ? {} : { prompt: cut(row.prompt) }),
+          ...(row.prompt == null
+            ? {}
+            : { prompt: cut(team ? withoutAccount(row.prompt) : row.prompt) }),
         };
       }
       return {

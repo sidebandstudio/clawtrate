@@ -95,6 +95,15 @@ import {
   UNCLAIMED_KINDS,
   type Standing,
 } from "./devices/roles.ts";
+import {
+  accountsClosedTo,
+  cardAsked,
+  closedEvent,
+  closedHeld,
+  closedItem,
+  saysAccounts,
+  settlesAccounts,
+} from "./devices/accounts.ts";
 import { createKeyWay, KEY_PATH } from "./key-way.ts";
 import { noKeyOf, type EngineKey } from "./lan/key.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
@@ -116,7 +125,14 @@ import {
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import type { EngineUpdates } from "./update-calls.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
-import { sentTo, T3_CARD_ELSEWHERE, viewCheckIns, viewEvent, viewHeld } from "./older-view.ts";
+import {
+  cardFile,
+  sentTo,
+  T3_CARD_ELSEWHERE,
+  viewCheckIns,
+  viewEvent,
+  viewHeld,
+} from "./older-view.ts";
 import type { FollowResult, Payload, Snapshot, StateView, StoredEvent } from "./types.ts";
 import {
   AGENTS,
@@ -179,6 +195,7 @@ import type {
   ShellTunnel,
   Task,
   Turn,
+  WorkItem,
 } from "./wire/frames.ts";
 import {
   callScope,
@@ -1307,7 +1324,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     person: string | null,
     shown = false,
   ): boolean => {
-    if (request.kind === "approval") return mayAllow(role, request);
+    if (request.kind === "approval") return mayAllow(state, role, request);
     return (
       maySettle(state, role, request, person) && !cantAskNow(state, role, request.turnId, shown)
     );
@@ -1493,10 +1510,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** A bot's change as the connection is sent it: of an app's own setting, whether it is `yours`. */
   const changeFor = (change: SettingChange, to: Connection): SettingChange =>
     isAppSettingKey(change.setting) ? { ...change, yours: isTheirApp(to, change) } : change;
+  /** Whether the connection is kept from what bots do with the connected accounts. */
+  const accountsClosed = (to: Connection): boolean => {
+    const viewer = viewerOf(to);
+    return record.view((state) => accountsClosedTo(state, viewer));
+  };
   /** A snapshot or a page of history as the connection is sent it. */
   const heldFor = <T extends Parameters<typeof callsFor>[0]>(given: T, to: Connection): T => {
     const viewer = viewerOf(to);
-    const called = callsFor(given, to);
+    const open = record.view((state) =>
+      accountsClosedTo(state, viewer) ? closedHeld(given, state) : given,
+    );
+    const called = callsFor(open, to);
     const all = called.messages.some(({ change }) => change !== undefined)
       ? {
           ...called,
@@ -1588,15 +1613,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : undefined;
   /**
    * Whether the connection is sent the event at all: a line for the owner only if it is theirs, and
-   * with a team a mark only if it is its own person's.
+   * with a team a mark only if it is its own person's, and an email's file as the email is.
    */
-  const isSent = ({ kind, payload }: StoredEvent, to: Connection): boolean =>
-    kind === "task.marked" && record.view((state) => state.team())
-      ? isTheirMark(payload, viewerOf(to))
-      : !isOwnersLine(payload.line) || viewerOf(to).owner;
+  const isSent = (event: StoredEvent, to: Connection): boolean =>
+    event.kind === "task.marked" && record.view((state) => state.team())
+      ? isTheirMark(event.payload, viewerOf(to))
+      : cardFile(event)
+        ? !accountsClosed(to)
+        : !isOwnersLine(event.payload.line) || viewerOf(to).owner;
   /** An event as the connection is sent it: a request's or a message's with its people now. */
-  const eventFor = (given: StoredEvent, to: Connection, viewer = eventViewer(given, to)) => {
-    const seen = viewEvent(given, to, isOwners(to.scopes ?? [], to.deviceId));
+  const eventFor = (
+    given: StoredEvent,
+    to: Connection,
+    viewer = eventViewer(given, to),
+    closed = saysAccounts(given) && accountsClosed(to),
+  ) => {
+    const open = closed ? record.view((state) => closedEvent(given, state)) : given;
+    const seen = viewEvent(open, to, isOwners(to.scopes ?? [], to.deviceId));
     const change = seen.kind === "message.sent" ? seen.payload.change : undefined;
     const event =
       change === undefined
@@ -1770,6 +1803,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           if (connection.refused) continue;
           for (const taskId of [...connection.tasks.keys()])
             if (record.view((state) => state.endedByDevice(taskId)) !== undefined)
+              sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
+        }
+      } catch (error) {
+        lastError = error;
+      }
+    });
+  };
+
+  /** The chats a card about a connected account settled in, sent anew once to whom it is closed. */
+  const settledIn = new Set<string>();
+  const queueClosed = (settled: string): void => {
+    settledIn.add(settled);
+    if (settledIn.size > 1) return;
+    queueMicrotask(() => {
+      const tasks = [...settledIn];
+      settledIn.clear();
+      if (closing !== undefined) return;
+      try {
+        for (const connection of connections) {
+          if (connection.refused || !tasks.some((taskId) => connection.tasks.has(taskId))) continue;
+          if (!accountsClosed(connection)) continue;
+          for (const taskId of tasks)
+            if (connection.tasks.has(taskId))
               sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
         }
       } catch (error) {
@@ -1961,7 +2017,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           }
           if (role === "unassigned")
             return { t: "result", id, ok: false, reason: unmarkedChanges(names.own()) };
-          const why = approval && !declines ? ALLOW_REFUSED : ANSWER_REFUSED;
+          const why = declines
+            ? ANSWER_REFUSED
+            : record.view((state) => cardAsked(state, request)) !== undefined
+              ? OWNER_ALLOWS
+              : ALLOW_REFUSED;
           return { t: "result", id, ok: false, reason: role === "member" ? why : OWNER_ALLOWS };
         }
         // A yes or a no in someone else's chat brings no words into it.
@@ -2114,8 +2174,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "answer", id, ok: false, reason: "not allowed" };
     if (!peopleManaged && PEOPLE_REQUESTS.has(kind))
       return { t: "answer", id, ok: false, reason: PEOPLE_OFF };
-    // A copy kept for an email's card opens only for an app that is sent the email whole.
-    if (frame.t === "read" && kind === "task.file" && !(connection.mail && connection.mailFiles)) {
+    // A copy kept for an email's card opens only for its person, in an app that is sent the email
+    // whole.
+    if (
+      frame.t === "read" &&
+      kind === "task.file" &&
+      (!(connection.mail && connection.mailFiles) || accountsClosed(connection))
+    ) {
       const { fileId } = payload;
       const card = record.view(
         (state) =>
@@ -2593,12 +2658,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .map((event) => eventFor(event, connection));
       send(connection, { t: "task.events", taskId, events: sent });
       // A device marked, or no longer, while it was away: no event says so, so its open email
-      // or card for the owner alone does, and to anyone a line that names a device.
+      // or card for the owner alone does, with a team any about a connected account, and to anyone a
+      // line that names a device.
+      const closed = accountsClosed(connection);
       const waits = (state: StateView) =>
         state.endedByDevice(taskId) !== undefined ||
         (connection.deviceId !== undefined &&
           (state.unansweredMail().some((each) => each.taskId === taskId) ||
-            state.ownersCards().includes(taskId)));
+            state.ownersCards().includes(taskId) ||
+            (state.team() &&
+              state.openRequests(taskId).some((each) => cardAsked(state, each) !== undefined)))) ||
+        (closed && events.some((event) => settlesAccounts(state, event)));
       if (record.view(waits))
         sendSnapshot(connection, taskId, record.snapshot(taskId, limit), true);
       return;
@@ -3213,11 +3283,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ? heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection)
             : teamChat
               ? teamChatFor(answer.value as TeamChat, connection)
-              : frame.kind === "messages.search"
-                ? foundFor(answer.value as { hits: { messageId: string }[] }, connection)
-                : connection.dailyNotRun
-                  ? answer.value
-                  : viewCheckIns(frame.kind, answer.value);
+              : frame.kind === "task.item" && accountsClosed(connection)
+                ? record.view((state) => closedItem(answer.value as { item: WorkItem }, state))
+                : frame.kind === "messages.search"
+                  ? foundFor(answer.value as { hits: { messageId: string }[] }, connection)
+                  : connection.dailyNotRun
+                    ? answer.value
+                    : viewCheckIns(frame.kind, answer.value);
           return {
             ...answer,
             value: listed
@@ -3696,7 +3768,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const viewer = eventViewer(event, connection);
       const { scopes = [], deviceId } = connection;
       const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
-      const key = `${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${JSON.stringify(viewer)}`;
+      const closed = saysAccounts(event) && accountsClosed(connection);
+      const key = `${closed}:${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${JSON.stringify(viewer)}`;
       // A call's start, and a change of an app's own setting, say whether it is each person's own.
       const change = event.payload.change as SettingChange | undefined;
       const own =
@@ -3706,7 +3779,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         text = JSON.stringify({
           t: "task.events",
           taskId,
-          events: [eventFor(event, connection, viewer)],
+          events: [eventFor(event, connection, viewer, closed)],
         });
         texts.set(key, text);
       }
@@ -3714,6 +3787,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // Nothing of a deleted task is sent after its deletion.
       if (event.kind === "task.deleted") unfollowTask(connection, event.taskId);
     }
+    if (record.view((state) => state.team() && settlesAccounts(state, event)))
+      queueClosed(event.taskId);
   });
 
   const unsubscribePrograms = programs?.subscribe(queueShell);

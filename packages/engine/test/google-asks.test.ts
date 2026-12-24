@@ -1527,23 +1527,22 @@ async function sentOf(peer: Peer, requestId: string): Promise<Frame> {
 
 const BOTH = { mail: true, drafts: true };
 
-it("#5153: a draft's words go where an email's do: to each app in the chat that shows both, as the card opens and in a later snapshot, and to no other", async () => {
+it("#5153: a draft's words go where an email's do: to each app of their person in the chat that shows both, as the card opens and in a later snapshot, and to no other", async () => {
   const s = await setup();
   s.grant("draft");
-  addPerson(s.db, "noor", "owner");
-  const noors = addDevice(s.record, s.db, "noor", ["read", "operate", "manage"]);
+  const marked = addDevice(s.record, s.db, null, ["read", "operate", "manage"], true);
   const { port } = await serve(s.record);
   const { taskId, call, card, cards, answer } = await s.chat();
   const join = async () => ({
     seeing: [
       await following(port, SECRET, taskId, BOTH),
-      await following(port, noors, taskId, BOTH),
+      await following(port, marked, taskId, BOTH),
     ],
     older: [
       await following(port, SECRET, taskId, {}),
-      await following(port, noors, taskId, { mail: true }),
-      await following(port, noors, taskId, { drafts: true }),
-      await following(port, noors, taskId, { mail: false, drafts: true }),
+      await following(port, marked, taskId, { mail: true }),
+      await following(port, marked, taskId, { drafts: true }),
+      await following(port, marked, taskId, { mail: false, drafts: true }),
     ],
   });
   const before = await join();

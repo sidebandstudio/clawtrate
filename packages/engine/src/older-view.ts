@@ -12,6 +12,7 @@
 //   A safe representation of an ended retry is required before retries are offered to anyone.
 // Nothing else changes: not the record, not a real message's id, not a receipt, and not an
 // ordinary queued message.
+import { DECLINES } from "@clawtrate/agents";
 import { withQuotes } from "./turns/quotes.ts";
 import { withoutUsed } from "./turns/usage.ts";
 import type { StoredEvent } from "./types.ts";
@@ -154,13 +155,16 @@ export const T3_CARD_ELSEWHERE =
 /**
  * An open card for T3 Code, or its `request.changed` payload, as an app that doesn't say it shows
  * them is sent it: such an app may leave out the message a yes would send, so it is offered the no
- * alone, and told where the yes is. Any other request is as kept.
+ * alone, and told where the yes is. Any other request is as kept, one that offers no yes included
+ * (`devices/accounts.ts`).
  */
 function withoutT3Yes<
   T extends { prompt?: unknown; options?: unknown; status?: unknown; byOwner?: unknown },
 >(request: T): T {
   if (request.byOwner !== true || request.status !== "open") return request;
-  const options = (request.options as AgentRequest["options"]).filter(({ id }) => id === "decline");
+  const given = request.options as AgentRequest["options"];
+  const options = given.filter(({ id }) => DECLINES.has(id));
+  if (options.length === given.length) return request;
   return { ...request, prompt: `${String(request.prompt)}\n${T3_CARD_ELSEWHERE}`, options };
 }
 
@@ -206,7 +210,7 @@ function withoutProgress(message: Message): Message {
 }
 
 /** An event that puts or drops a file kept for an email's card (`tools/put.ts`). */
-const cardFile = ({ kind, payload }: StoredEvent): boolean =>
+export const cardFile = ({ kind, payload }: StoredEvent): boolean =>
   (kind === "file.put" || kind === "file.dropped") && payload.requestId !== undefined;
 
 /**

@@ -3581,7 +3581,7 @@ it("#3617: with a team, a brief's list asks “Send this email?” of an email t
   addPerson(db);
   db.close();
   expect(await listed()).toMatchObject({ why: "approval", prompt: "Send this email?" });
-  // Its own card still names the account it would be sent from.
+  // The record keeps the card whole, for its person.
   expect(request.payload.prompt).toBe(`Send this email from ${DESK}?`);
   expect(await s.answer(s.me, "request.skip", request)).toMatchObject({ ok: true });
   await reply;

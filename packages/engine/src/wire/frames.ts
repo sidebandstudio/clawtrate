@@ -2198,7 +2198,7 @@ export interface AgentRequest {
    * Only the original owner may allow it, by their credential or on a device they marked as theirs;
    * any that may answer it may decline. The engine's cards for T3 Code (#49). An app that doesn't
    * say it shows them (`t3Code` in `connection.understands`) is offered no yes, and none is taken
-   * from it.
+   * from it. With a team also an open card about a connected account, for everyone but its person.
    */
   byOwner?: true;
   /** On the engine's card for a message to T3 Code: whether a yes sends it or starts a thread with it. */
