@@ -2,8 +2,6 @@
 // and 19): the task's recent actions and commands from its steps. Nothing here is kept in the
 // state: these are views over a transcript.
 
-import { callFromStep } from "./action-feed.ts";
-import { screenControlRefusal } from "./actions.ts";
 import type { Run, Step } from "./runs.ts";
 import type { Transcript } from "./types.ts";
 
@@ -108,44 +106,4 @@ export function recentActions(
     }
   }
   return out.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-}
-
-/**
- * The task's newest finished browser call, when it failed: its step and the reason the gateway
- * gave (`reason` reads it, as the step's card does). Null when the newest one succeeded, or the
- * task has none. Only a call whose result the gateway confirmed counts: one a stopped run closed
- * without an answer (`unknown`) hides nothing before it.
- */
-export function browserFailure(
-  transcript: Pick<Transcript, "runs"> | undefined,
-  reason: (step: Step, run: Run) => string,
-): { stepId: string; reason: string } | null {
-  let newest: { step: Step; run: Run; at: number } | null = null;
-  for (const run of transcript?.runs ?? [])
-    for (const step of run.steps) {
-      if (!isBrowser(step) || (step.status !== "done" && step.status !== "failed")) continue;
-      const at = step.endedAt ?? step.startedAt ?? 0;
-      if (!newest || at >= newest.at) newest = { step, run, at };
-    }
-  if (!newest || newest.step.status !== "failed") return null;
-  return { stepId: newest.step.id, reason: reason(newest.step, newest.run) };
-}
-
-/**
- * Whether the task's newest finished `computer` call is one the gateway refused because the
- * screen driver it chose can't run (`screenControlRefusal`, #1780). A later call that did
- * anything else ends it.
- */
-export function screenControlRefusalOf(
-  transcript: Pick<Transcript, "runs"> | undefined,
-): "gateway" | "node" | null {
-  let newest: { step: Step; run: Run; at: number } | null = null;
-  for (const run of transcript?.runs ?? [])
-    for (const step of run.steps) {
-      if (step.toolName !== "computer" || (step.status !== "done" && step.status !== "failed"))
-        continue;
-      const at = step.endedAt ?? step.startedAt ?? 0;
-      if (!newest || at >= newest.at) newest = { step, run, at };
-    }
-  return newest ? screenControlRefusal(callFromStep(newest.step, newest.run)) : null;
 }

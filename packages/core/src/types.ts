@@ -2344,10 +2344,8 @@ export type ClawtrateState = {
    */
   openQuestions?: { kept: "gateway" | "device" | null; open: OpenQuestion[] };
   /**
-   * The Work pane's Computer tab (`computer.ts`): whether the gateway has the
-   * computer plugin, the latest control event of each bot's tab, and each
-   * viewer's pane. Never a ticket, a frame or a lease's generation of this
-   * device's own. Absent where a host does not show it.
+   * The gateway's own computer on the iPhone (`computer.ts`): whether the gateway has one, and
+   * each viewer's pane. Never a ticket. Absent where a host does not show it.
    */
   computer?: ComputerState;
   /**
@@ -2569,15 +2567,7 @@ export const initialState: ClawtrateState = {
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
   openQuestions: { kept: null, open: [] },
-  computer: {
-    plugin: null,
-    native: null,
-    takeable: null,
-    desktop: null,
-    control: [],
-    panes: {},
-    thisMac: { status: "unavailable", bot: null },
-  },
+  computer: { desktop: null, panes: {} },
   usage: initialUsage,
 };
 

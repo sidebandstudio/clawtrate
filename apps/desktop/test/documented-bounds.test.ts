@@ -47,7 +47,6 @@ import * as chatFiles from "../../../packages/core/src/chat-files.ts";
 import * as claudeCode from "../../../packages/core/src/claude-code.ts";
 import * as diagnostics from "../../../packages/core/src/diagnostics.ts";
 import * as computer from "../../../packages/core/src/computer.ts";
-import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
 import * as desktop from "../../../packages/core/src/desktop.ts";
 import * as fileNames from "../../../packages/core/src/file-names.ts";
 import * as files from "../../../packages/core/src/files.ts";
@@ -222,11 +221,7 @@ const stateParts: Row[] = [
     ],
     size(S, "usage"),
   ],
-  [
-    "Computer tab",
-    [max(COMPUTER, "panes"), max(COMPUTER, "panes.value.tabs"), max(COMPUTER, "control")],
-    size(S, "computer"),
-  ],
+  ["Gateway computer", [max(COMPUTER, "panes")], size(S, "computer")],
   ["Bot names", [max(S, "botNames")], size(S, "botNames")],
   ["Bot name changes", [max(S, "botNameRecord.changes")], size(S, "botNameRecord")],
   [
@@ -329,7 +324,6 @@ const constantModules = {
   chatFiles,
   claudeCode,
   computer,
-  computerLimits,
   desktop,
   diagnostics,
   fileNames,
