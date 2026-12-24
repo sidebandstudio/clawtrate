@@ -447,6 +447,7 @@ export function EngineUpdate({
               {card.line[1]}
             </small>
           )}
+          {card.still && <small>{card.still}</small>}
         </div>
         {card.actions.length > 0 && (
           <div className="settings-actions">

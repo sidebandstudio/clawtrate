@@ -183,7 +183,7 @@ test("#3873: a bot looks for an update of the engine, calls one off, and starts 
     );
     await expect(
       transcript.getByText(
-        /^The update to 99\.0\.0 didn't go through\. There isn't enough free space there for a backup first\./u,
+        /^The update to 99\.0\.0 didn't go through\. There isn't enough free space there to back up your data before the update\./u,
       ),
     ).toBeVisible();
     expect(updates).toHaveLength(1);

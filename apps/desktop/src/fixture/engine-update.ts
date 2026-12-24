@@ -28,6 +28,13 @@ const SCENES = {
   "rolled-back": { phase: "rolled-back", version: OLD },
   "no-feed": { phase: "failed", reason: "no-feed" },
   "cut-off": { phase: "failed", reason: "failed", asked: true, cutOff: true },
+  "no-room": {
+    ...{ phase: "failed", reason: "failed", asked: true },
+    ...{ detail: "no-room", missing: 1_600_000_000 },
+  },
+  "disk-full": { phase: "failed", reason: "failed", asked: true, detail: "disk-full" },
+  unfinished: { phase: "failed", reason: "not-running", asked: true, detail: "unfinished" },
+  unexpected: { phase: "failed", reason: "failed", asked: true, detail: "unexpected" },
   "not-available": { phase: "failed", reason: "not-available", asked: true },
   root: { phase: "failed", reason: "root" },
   "not-packaged": { phase: "failed", reason: "not-packaged" },

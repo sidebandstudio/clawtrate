@@ -320,6 +320,12 @@ export const freeBytes: FreeBytes = (folder) => {
   return bavail * bsize;
 };
 
+/** A disk or quota that is full, as the system or SQLite (`SQLITE_FULL`) says it. */
+export const isFull = (error: unknown): boolean => {
+  const { code, errcode } = (error ?? {}) as { code?: unknown; errcode?: unknown };
+  return code === "ENOSPC" || code === "EDQUOT" || errcode === 13;
+};
+
 const sizeOf = (path: string): number => {
   try {
     return statSync(path).size;

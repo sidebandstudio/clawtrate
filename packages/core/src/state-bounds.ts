@@ -3003,6 +3003,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       reason: ENUM,
       asked: FLAG,
       cutOff: FLAG,
+      detail: ENUM,
+      missing: NUMBER,
     }),
   }),
   showChannelChats: FLAG,

@@ -1,8 +1,21 @@
 // The engine's own update from the app (`engineUpdate`, packages/engine-client/src/engine-update.ts)
 // in the words the title bar's panel and Settings › Updates show: one card for each phase.
 
-import type { ClawtrateState, EngineUpdateFailure, EngineUpdateState } from "@clawtrate/core";
-import { UPDATE_REASONS, updateBusy } from "@clawtrate/engine/update-words";
+import type {
+  ClawtrateState,
+  EngineUpdateDetail,
+  EngineUpdateFailure,
+  EngineUpdateState,
+} from "@clawtrate/core";
+import {
+  MAKE_ROOM,
+  UPDATE_REASONS,
+  updateBusy,
+  updateDiskFull,
+  updateNoRoom,
+  updateUnexpected,
+  updateUnfinished,
+} from "@clawtrate/engine/update-words";
 import { machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
@@ -21,6 +34,8 @@ export type EngineLine = string | readonly [string, string];
 export type EngineCard = {
   title: string;
   line?: EngineLine;
+  /** What holds all the same, under it. */
+  still?: string;
   /** `update` waits for the bots at work, `now` stops them, `dismiss` puts the state away. */
   actions: Array<{ label: string; send: "update" | "now" | "dismiss"; filled?: true }>;
   busy?: true;
@@ -64,6 +79,14 @@ const FAILURES: Record<
     retry: false,
   },
   failed: { why: (on) => `A file of the engine's on ${on} couldn't be changed.`, retry: true },
+};
+
+/** The same for what a detail says in place of its reason. */
+const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefined) => string> = {
+  "no-room": (on, missing) => updateNoRoom(`on ${on}`, missing),
+  "disk-full": (on) => `${updateDiskFull(`on ${on}`)} ${MAKE_ROOM}`,
+  unfinished: (on) => updateUnfinished(`on ${on}`),
+  unexpected: (on) => updateUnexpected(on),
 };
 
 const TRY_AGAIN = { label: "Try again", send: "update", filled: true } as const;
@@ -160,11 +183,18 @@ export function engineCard(
         };
       case "failed": {
         const { why, retry } = FAILURES[update.reason];
+        const { detail, missing } = update;
         return {
           title: "Couldn't update the engine.",
           line: update.cutOff
             ? `The update on ${on} was cut off. Try again to finish it.`
-            : why(on, On),
+            : detail
+              ? DETAILS[detail](on, missing)
+              : why(on, On),
+          // Known for these two alone: nothing was switched yet.
+          ...((detail === "no-room" || detail === "disk-full") && {
+            still: `${On} still runs the version it had.`,
+          }),
           actions: retry ? [TRY_AGAIN] : [],
         };
       }

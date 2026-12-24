@@ -1513,6 +1513,14 @@ export type EngineUpdateFailure =
   | "failed";
 
 /**
+ * What was the matter where `EngineUpdateFailure` doesn't tell: `no-room`, no free space to back the
+ * record up first; `disk-full`, none to download or unpack the new version; `unfinished`, on
+ * `not-running`, the engine runs, and an earlier update of it is neither finished nor undone;
+ * `unexpected`, on `failed`, no file was the matter.
+ */
+export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected";
+
+/**
  * The engine's own update from the app (`engine.update`), kept by the engine's client across the
  * restart the update makes; absent until a check or an update, and once dismissed.
  * - `checking`: the check is out; `available` or `current` is its answer.
@@ -1527,7 +1535,8 @@ export type EngineUpdateFailure =
  *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
  *   the one it ran, as the new one did not come up.
  * - `failed`: the update was not made, for `reason`. With `cutOff`, on `failed`, its program ended
- *   before it was done, and an update asked for again finishes it.
+ *   before it was done, and an update asked for again finishes it. `detail` says more than `reason`
+ *   does, which stays what an app without the detail's words says.
  * `current` and `failed` with `asked` answer an update the person asked for, not a check.
  */
 export type EngineUpdateState =
@@ -1539,7 +1548,15 @@ export type EngineUpdateState =
   | { phase: "restarting" }
   | { phase: "updated"; from: string; to: string; atNextStart?: true }
   | { phase: "rolled-back"; version: string }
-  | { phase: "failed"; reason: EngineUpdateFailure; asked?: true; cutOff?: true };
+  | {
+      phase: "failed";
+      reason: EngineUpdateFailure;
+      asked?: true;
+      cutOff?: true;
+      detail?: EngineUpdateDetail;
+      /** With `no-room`: how many bytes more have to be free, where the engine said it. */
+      missing?: number;
+    };
 
 /**
  * A home of another product the engine found on its computer (`import.homes`), `name` its folder's;

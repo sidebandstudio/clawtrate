@@ -33,7 +33,9 @@ export interface EngineUpdates {
   dismiss(): void;
 }
 
-/** The engine's words this client shows; any other is `failed`. */
+type Failed = Extract<EngineUpdateState, { phase: "failed" }>;
+
+/** The engine's words this client shows as they are. */
 const FAILURES: Record<EngineUpdateFailure, true> = {
   "not-packaged": true,
   "no-feed": true,
@@ -53,20 +55,36 @@ const FAILURES: Record<EngineUpdateFailure, true> = {
   failed: true,
 };
 
-const failure = (reason: unknown): EngineUpdateFailure =>
-  typeof reason === "string" && Object.hasOwn(FAILURES, reason)
-    ? (reason as EngineUpdateFailure)
-    : "failed";
+const UNEXPECTED: Failed = { phase: "failed", reason: "failed", detail: "unexpected" };
+
+/** The engine's answer that it was not made. */
+const failure = ({ reason, missing }: Payload): Failed => {
+  switch (reason) {
+    case "cut-off":
+      return { phase: "failed", reason: "failed", cutOff: true };
+    case "no-room":
+      return {
+        ...{ phase: "failed", reason: "failed", detail: reason },
+        ...(typeof missing === "number" && missing > 0 && { missing }),
+      };
+    case "disk-full":
+      return { phase: "failed", reason: "failed", detail: reason };
+    // The engine is there, as it answers: this is an earlier update, not this client's own wait.
+    case "not-running":
+      return { phase: "failed", reason, detail: "unfinished" };
+    default:
+      return typeof reason === "string" && Object.hasOwn(FAILURES, reason)
+        ? { phase: "failed", reason: reason as EngineUpdateFailure }
+        : UNEXPECTED;
+  }
+};
 
 /** A call that did not answer: an engine from before it, a refusal, or no connection. */
-const failureOf = (error: unknown): EngineUpdateFailure =>
-  error instanceof NotAvailable
-    ? "not-available"
-    : error instanceof EngineRefusal
-      ? error.reason === "not allowed"
-        ? "not-allowed"
-        : "failed"
-      : "not-connected";
+const failureOf = (error: unknown): Failed => {
+  if (error instanceof NotAvailable) return { phase: "failed", reason: "not-available" };
+  if (!(error instanceof EngineRefusal)) return { phase: "failed", reason: "not-connected" };
+  return error.reason === "not allowed" ? { phase: "failed", reason: "not-allowed" } : UNEXPECTED;
+};
 
 /** Whether a bot is at work: a restart now would stop it. */
 const busy = (state: ClawtrateState): boolean =>
@@ -125,15 +143,15 @@ export function createEngineUpdates(options: {
   };
 
   const shown = (answer: unknown): EngineUpdateState => {
-    const { result, reason, current, newest, from: was, to } = (answer ?? {}) as Payload;
+    const said = (answer ?? {}) as Payload;
+    const { result, current, newest, from: was, to } = said;
     if (result === "available" && typeof current === "string" && typeof newest === "string")
       return { phase: "available", current, newest };
     if (result === "current" && typeof current === "string") return { phase: "current", current };
     // The engine answered, so it was not restarted: the new version runs at its next start.
     if (result === "updated" && typeof was === "string" && typeof to === "string")
       return { phase: "updated", from: was, to, atNextStart: true };
-    if (reason === "cut-off") return { phase: "failed", reason: "failed", cutOff: true };
-    return { phase: "failed", reason: failure(reason) };
+    return failure(said);
   };
   /** The answer to an update the person asked for, which a check's never is. */
   const asked = (state: EngineUpdateState): EngineUpdateState =>
@@ -181,8 +199,7 @@ export function createEngineUpdates(options: {
         // Another engine, or none: what this client held of the update went with it.
         const at = phase();
         if (mine !== step || (at !== "updating" && at !== "restarting")) return;
-        if (!(error instanceof OutcomeUnknownError))
-          return set({ phase: "failed", reason: failureOf(error), asked: true });
+        if (!(error instanceof OutcomeUnknownError)) return set(asked(failureOf(error)));
         dropped = true;
         // The engine still waited for its bots: the drop may be this device's, with no restart
         // begun. It stays as it was, and has the whole wait to be back as well as the restart.
@@ -208,7 +225,7 @@ export function createEngineUpdates(options: {
       set({ phase: "checking" });
       call("engine.update.check", {}).then(
         (answer) => mine === step && set(shown(answer)),
-        (error: unknown) => mine === step && set({ phase: "failed", reason: failureOf(error) }),
+        (error: unknown) => mine === step && set(failureOf(error)),
       );
     },
     update(asked) {
