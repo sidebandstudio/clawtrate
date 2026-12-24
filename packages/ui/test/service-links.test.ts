@@ -15,7 +15,7 @@ import {
   placeWords,
   SERVICE_WORDS,
   troubleLine,
-  workspaceTitle,
+  whereWords,
 } from "../src/connections/service-words.ts";
 
 const link = (over: Partial<ServiceLink>): ServiceLink => ({
@@ -75,7 +75,7 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(placeTitle(link({}))).toBe("Your direct messages with Clawtrate");
     expect(placeTitle(link({ by: "Rae" }))).toBe("Rae's direct messages with Clawtrate");
     expect(placeTitle(link({ service: "discord", place: "#rota", direct: false }))).toBe("#rota");
-    expect(placeTitle(link({ service: "discord" }))).toBe("A direct message");
+    expect(placeTitle(link({ service: "discord" }))).toBe("Your direct messages with Clawtrate");
     expect(placeWords(link({}))).toBe("your Slack messages");
     expect(placeWords(link({}), true)).toBe("your Slack messages in Harbour Press");
     expect(placeWords(link({ workspace: null }), true)).toBe("your Slack messages");
@@ -165,14 +165,35 @@ describe("#4187: Slack and Discord in Connections", () => {
     });
   });
 
-  it("#4187: names the place a page is for, and calls Discord's direct messages no server", () => {
-    expect(workspaceTitle(link({}))).toBe("Harbour Press");
-    expect(workspaceTitle(link({ workspace: null }))).toBe("A Slack workspace");
-    expect(workspaceTitle(link({ service: "discord", workspace: null }))).toBe(
-      "Direct messages in Discord",
+  it("#5454: a row says its Slack workspace, or its places in Discord, which names no server", () => {
+    expect(whereWords([link({})])).toBe("Harbour Press");
+    expect(whereWords([link({ workspace: null })])).toBe("A Slack workspace");
+    const direct = link({ service: "discord", workspace: null });
+    const channel = (place: string) => ({ ...direct, direct: false, place });
+    expect(whereWords([direct])).toBe("Direct messages");
+    expect(whereWords([channel("#rota")])).toBe("#rota");
+    expect(whereWords([channel("#rota"), direct])).toBe("Direct messages and #rota");
+    // Another person's are direct messages too.
+    expect(whereWords([direct, { ...direct, by: "Rae" }])).toBe("Direct messages");
+    expect(whereWords([channel("#rota"), channel("#rota"), direct])).toBe(
+      "Direct messages and 2 more",
     );
-    expect(workspaceTitle(link({ service: "discord", workspace: null, direct: false }))).toBe(
-      "A Discord server",
+  });
+
+  it("#5454: Discord is one row, whichever server a link is in, and the person's messages are theirs", () => {
+    const direct = link({ service: "discord", workspaceId: "@me", workspace: null });
+    const rota = { ...direct, id: "b", workspaceId: "880000000000000001", direct: false };
+    const other = { ...rota, id: "c", workspaceId: "880000000000000011" };
+    const slack = link({ id: "d", workspaceId: "T0OTHER" });
+    const groups = serviceGroups(state({ links: [direct, link({}), rota, other, slack] }));
+    expect(groups.map(({ service, links }) => [service, links.length])).toEqual([
+      ["discord", 3],
+      ["slack", 1],
+      ["slack", 1],
+    ]);
+    expect(placeWords(direct, true)).toBe("your Discord messages");
+    expect(movedWords(direct, "Otto", "Pip")).toBe(
+      "Your Discord messages now go to Pip, not Otto.",
     );
   });
 
