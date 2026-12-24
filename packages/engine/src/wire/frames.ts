@@ -4547,9 +4547,10 @@ export type ServerFrame =
       /**
        * Only to a device that came in over the local network: the port the engine listens on there,
        * the pin of its key, and every private address of the computer now, the first the one a link
-       * names. A device dials another of them, or the address Bonjour gives, when one stops answering.
+       * names; and `name`, the computer's own name there (`studio.local`), where it has one. A device
+       * dials another address, or that name, when one stops answering.
        */
-      lan?: { port: number; pin: string; addresses: string[] };
+      lan?: { port: number; pin: string; addresses: string[]; name?: string };
       /**
        * The pin of the engine's own key, whatever way the device came in: one paired before links
        * carried it may keep it now, and reach the engine by `/key` from then on. Absent from an

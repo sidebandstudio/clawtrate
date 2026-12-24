@@ -59,7 +59,8 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
         numbers(f.lan, ["port"]) &&
         strings(f.lan, ["pin"]) &&
         Array.isArray(f.lan.addresses) &&
-        f.lan.addresses.every((address) => typeof address === "string"))),
+        f.lan.addresses.every((address) => typeof address === "string") &&
+        (f.lan.name === undefined || typeof f.lan.name === "string"))),
   refused: (f) =>
     f.reason === "protocol" ||
     f.reason === "credential" ||
