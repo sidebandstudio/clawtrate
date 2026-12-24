@@ -69,29 +69,32 @@ const announce = (text: string) =>
 /**
  * The focused job field and its question above it, scrolled into the part of `view` the keyboard
  * leaves, as a chat's answer field is (Chat.tsx, `revealField`). A field taller than that room
- * keeps its last line, the one being typed, in view. `scrollY`: where `view` last said it was.
- * Lines typed land at once: a scroll still moving when the next line comes has left `scrollY`
- * behind, so the next would stop short, its line behind the buttons (#4815).
+ * keeps its last line, the one being typed, in view. Lines typed land at once, before the scroll
+ * the last one made has reported where it went: where `view` is scrolled to comes from the same
+ * layout as the field's place, or the next scroll stops short, its line behind the buttons (#4815).
  */
 function reveal(
   field: ComponentRef<typeof TextInput> | null,
   group: ComponentRef<typeof View> | null,
   view: ComponentRef<typeof ScrollView> | null,
-  scrollY: number,
   animated: boolean,
 ) {
-  if (!field?.isFocused() || !view) return;
+  const content = view?.getInnerViewRef();
+  if (!field?.isFocused() || !view || !content) return;
   view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
     (group ?? field).measureInWindow((_gx, top) =>
-      field.measureInWindow((_x, y, _w, height) => {
-        if (viewHeight <= 0) return;
-        const gap = 12;
-        const above = top - (viewY + gap);
-        const below = y + height + gap - (viewY + viewHeight);
-        const fits = y + height - top + 2 * gap <= viewHeight;
-        const shift = !fits ? below : above < 0 ? above : Math.max(0, below);
-        if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated });
-      }),
+      field.measureInWindow((_x, y, _w, height) =>
+        field.measureLayout(content, (_cx, inContent) => {
+          if (viewHeight <= 0) return;
+          const scrollY = inContent - (y - viewY);
+          const gap = 12;
+          const above = top - (viewY + gap);
+          const below = y + height + gap - (viewY + viewHeight);
+          const fits = y + height - top + 2 * gap <= viewHeight;
+          const shift = !fits ? below : above < 0 ? above : Math.max(0, below);
+          if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated });
+        }),
+      ),
     ),
   );
 }
@@ -178,21 +181,16 @@ function NewBot({
   const svg = useRef<Svg>(null);
   const jobField = useRef<ComponentRef<typeof TextInput>>(null);
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
-  const scrollY = useRef(0);
   const jobGroup = useRef<ComponentRef<typeof View>>(null);
   const revealJob = (animated: boolean) =>
-    reveal(jobField.current, jobGroup.current, scroller.current, scrollY.current, animated);
+    reveal(jobField.current, jobGroup.current, scroller.current, animated);
   // At the largest text sizes the keyboard leaves little room: the job field stays in it.
   useEffect(() => {
     const shown = Keyboard.addListener("keyboardDidShow", () =>
-      reveal(jobField.current, jobGroup.current, scroller.current, scrollY.current, true),
+      reveal(jobField.current, jobGroup.current, scroller.current, true),
     );
     return () => shown.remove();
   }, []);
-  // Each step's scroll starts at its top.
-  useEffect(() => {
-    scrollY.current = 0;
-  }, [draft.step]);
   const pending = useRef(false);
   const handledCreation = useRef(false);
   const active = useRef(false);
@@ -423,10 +421,6 @@ function NewBot({
           key={draft.step}
           ref={scroller}
           keyboardShouldPersistTaps="handled"
-          onScroll={(event) => {
-            scrollY.current = event.nativeEvent.contentOffset.y;
-          }}
-          scrollEventThrottle={16}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
         >
           {machine && <Txt color="text-muted">{machine}</Txt>}
