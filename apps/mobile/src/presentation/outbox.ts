@@ -6,10 +6,10 @@
 // not sent after a Stop) come last, where the desktop's shelf is, with its actions: Sends when
 // it's done, Edit on the engine, Tell it now (not while the run stops or a question is pending, nor on the engine while
 // the running turn takes no message) and Cancel; Held, Edit and Cancel; Not
-// sent, Send or Send again and Remove; Couldn't start, Try again and Delete. With a team, Edit is
-// only on one's own message, and someone else's is named over the first of theirs in a row
-// (`withSenders`). A new task's first message shows the same way while core creates the task
-// (`creationRow`). VoiceOver hears each
+// sent, Send or Send again and Remove; Couldn't start, Try again and Delete. With a team, a waiting
+// message the engine says isn't this person's to change (`cantChange`) offers none of these, and
+// someone else's is named over the first of theirs in a row (`withTeam`). A new task's first
+// message shows the same way while core creates the task (`creationRow`). VoiceOver hears each
 // message's own state
 // as it changes (`spokenState`). Where the connection doesn't write, only the buttons that take
 // a message away stay. The words are the desktop's (packages/ui/src/LiveTurn.tsx, Composer.tsx's
@@ -38,7 +38,7 @@ import {
 } from "../../../../packages/ui/src/live.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
 import { waitingComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
-import { sentBy } from "../../../../packages/ui/src/whose.ts";
+import { sentBy, takesChats } from "../../../../packages/ui/src/whose.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows } from "./endings.ts";
 import { createKept } from "./kept.ts";
@@ -78,7 +78,7 @@ export type OutgoingRow<C extends string = MessageCommand> = {
   files: readonly SentAttachment[];
   /** With a team, who sent it (`OutgoingMessage.from`). */
   from?: PersonShown;
-  /** Someone else's name over the first of their messages in a row (`withSenders`). */
+  /** Someone else's name over the first of their messages in a row (`withTeam`). */
   named?: string;
 };
 
@@ -181,8 +181,6 @@ function drawnRow(
     ...(message.from ? { from: message.from } : {}),
   };
   const W = outboxWords(on);
-  // With a team, only who sent it takes it back to their field.
-  const own = sentBy(message.from) === null;
   if (couldNotStart(message))
     return {
       ...row,
@@ -228,19 +226,21 @@ function drawnRow(
     }
     case "queued": {
       // A file can't join this phone's draft, and a reply needs the message it answers.
-      const canEdit =
-        own && on !== undefined && message.attachments.length === 0 && !message.replyToId;
+      const canEdit = on !== undefined && message.attachments.length === 0 && !message.replyToId;
       const wait = waitingComputer(machines, message.waitsFor, canEdit);
       return {
         ...row,
         caption: wait?.label ?? W.queued,
-        actions: [
-          ...(canEdit ? [{ label: "Edit", command: "takeBackMessage" } as const] : []),
-          ...(sendNow && !wait?.removed
-            ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const]
-            : []),
-          { label: "Cancel", command: "cancelQueued" },
-        ],
+        // With a team, someone else's waiting message isn't this person's to change.
+        actions: message.cantChange
+          ? []
+          : [
+              ...(canEdit ? [{ label: "Edit", command: "takeBackMessage" } as const] : []),
+              ...(sendNow && !wait?.removed
+                ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const]
+                : []),
+              { label: "Cancel", command: "cancelQueued" },
+            ],
       };
     }
     case "held":
@@ -248,10 +248,12 @@ function drawnRow(
         ...row,
         caption: W.held,
         reason: answersHere ? W.answerAbove : W.answerElsewhere,
-        actions: [
-          ...(own ? [{ label: "Edit", command: "takeBackMessage" } as const] : []),
-          { label: "Cancel", command: "cancelQueued" },
-        ],
+        actions: message.cantChange
+          ? []
+          : [
+              { label: "Edit", command: "takeBackMessage" },
+              { label: "Cancel", command: "cancelQueued" },
+            ],
       };
     default:
       return row;
@@ -456,25 +458,29 @@ export function withOutgoing(
   ];
 }
 
-const namedRows = createKept<ShownRow, ShownRow>();
+const teamRows = createKept<ShownRow, ShownRow>();
 
 /**
- * With a team, someone else's name over the first of their messages in a row, in history and the
- * outbox alike, as the desktop's chat puts it (`sentBy`): a message of a person nobody knows is
- * someone else's, never one's own. A stamp between keeps the row; anything else ends it.
+ * With a team, as the desktop's chat: someone else's name over the first of their messages in a
+ * row, in history and the outbox alike (`sentBy`), where a message of a person nobody knows is
+ * someone else's, never one's own; and no Try again to a bot that takes no message of this
+ * person's (`takesChats`). A stamp between keeps a row of messages; anything else ends it.
  */
-export function withSenders(rows: readonly ShownRow[]): ShownRow[] {
+export function withTeam(rows: readonly ShownRow[], bot: Pick<Bot, "cantChat">): ShownRow[] {
+  const takes = takesChats(bot);
   let before: string | null = null;
   return rows.map((row) => {
     if (row.kind !== "user" && row.kind !== "outgoing") {
       if (row.kind !== "stamp") before = null;
-      return row;
+      return row.kind === "turn-error" && row.tryAgain !== null && !takes
+        ? teamRows(row, null, [], () => ({ ...row, tryAgain: null }))
+        : row;
     }
     const by = sentBy(row.from);
     const named = by === before ? null : by;
     before = by;
     // Kept, so a history row stays the one object a long chat keeps and draws once.
-    return named === null ? row : namedRows(row, null, [named], () => ({ ...row, named }));
+    return named === null ? row : teamRows(row, null, [named], () => ({ ...row, named }));
   });
 }
 

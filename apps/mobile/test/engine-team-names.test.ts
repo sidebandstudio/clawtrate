@@ -1,9 +1,10 @@
 // Who sent and who stopped what, on iPhone, on a computer several people share (#3617): the chat's
-// own rows (`chatRows`, `withOutgoing`, `withSenders`) over the state a real engine in this process
+// own rows (`chatRows`, `withOutgoing`, `withTeam`) over the state a real engine in this process
 // gives the owner, a stand-in Member and a device nobody marked, and the one person of an engine
 // with no team. Someone else's name stands over the first of their messages in a row, where
-// VoiceOver reads it before the message; a reply's quote names them; Try again and Edit are only on
-// one's own message; and a stopped run says who stopped it. Every name is invented.
+// VoiceOver reads it before the message; a reply's quote names them; Try again is only on one's own
+// message, to a bot that takes it; a waiting message the engine says isn't one's to change offers
+// no Edit, Cancel or Tell it now; and a stopped run says who stopped it. Every name is invented.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isTerminal, type ClawtrateState } from "@clawtrate/core";
@@ -20,7 +21,7 @@ import {
   type Peer,
 } from "../../../packages/engine-client/test/engine.ts";
 import { replyTarget } from "../src/presentation/message-actions.ts";
-import { withOutgoing, withSenders, type ShownRow } from "../src/presentation/outbox.ts";
+import { outgoingRow, withOutgoing, withTeam, type ShownRow } from "../src/presentation/outbox.ts";
 import { listNote } from "../src/presentation/summary.ts";
 import { chatRows } from "../src/transcript.ts";
 
@@ -66,17 +67,29 @@ async function team() {
 const send = (who: Peer, key: string, text: string, mode: "auto" | "queue" = "auto") =>
   who.apply({ type: "sendMessage", key, text, mode, attachmentIds: [] });
 
-/** The chat's rows as the phone draws them, before its credentials are scrubbed. */
-function shown(who: Peer, key: string): ShownRow[] {
-  const { state } = who.client;
-  const task = Object.values(state.tasksByBot)
+const taskOf = (state: ClawtrateState, key: string) =>
+  Object.values(state.tasksByBot)
     .flat()
     .find((each) => each.key === key)!;
+
+/** The chat's rows before what a team changes (`withTeam`). */
+function rowsOf(who: Peer, key: string): ShownRow[] {
+  const { state } = who.client;
+  const task = taskOf(state, key);
   const transcript = state.transcripts[key]!;
   const on = engineMachine(state.connection);
   const link = { connected: true, closed: false };
   const rows = chatRows(task, transcript, "Ada", Date.now(), link, undefined, { writes: true, on });
-  return withSenders(withOutgoing(rows, transcript, true, "Ada", true, false, state.bots, on));
+  return withOutgoing(rows, transcript, true, "Ada", true, false, state.bots, on);
+}
+
+/** The chat's rows as the phone draws them, before its credentials are scrubbed. */
+function shown(who: Peer, key: string): ShownRow[] {
+  const { state } = who.client;
+  return withTeam(
+    rowsOf(who, key),
+    state.bots.find(({ id }) => id === taskOf(state, key).botId)!,
+  );
 }
 
 /** Each person's message, by its words, with the name over it, or null for none. */
@@ -84,13 +97,12 @@ const names = (rows: ShownRow[]) =>
   rows.flatMap((row) =>
     row.kind === "user" || row.kind === "outgoing" ? [[row.text, row.named ?? null]] : [],
   );
-/** Each waiting message, by its words, and whether it offers Edit. */
-const edits = (rows: ShownRow[]) =>
+/** Each waiting message, by its words, and what it offers: Edit, Tell it now and Cancel. */
+const buttons = (rows: ShownRow[]) =>
   rows.flatMap((row) =>
-    row.kind === "outgoing"
-      ? [[row.text, row.actions.some((action) => action.command === "takeBackMessage")]]
-      : [],
+    row.kind === "outgoing" ? [[row.text, row.actions.map((action) => action.command)]] : [],
   );
+const ALL = ["takeBackMessage", "sendQueuedNow", "cancelQueued"];
 const tryAgain = (rows: ShownRow[]) => rows.find((row) => row.kind === "turn-error")?.tryAgain;
 const stopLines = (rows: ShownRow[]) =>
   rows.flatMap((row) =>
@@ -110,24 +122,23 @@ const failed = (state: ClawtrateState, key: string) =>
 const running = (state: ClawtrateState, key: string) =>
   state.transcripts[key]?.runs.find((run) => run.state === "running");
 /** Every one of these waits behind the run, and says who sent it. */
-const waiting = (state: ClawtrateState, key: string, texts: string[]) =>
+const behind = (state: ClawtrateState, key: string, texts: string[]) =>
   texts.every((text) =>
     state.transcripts[key]?.outbox.some(
       (message) => message.text === text && message.status === "queued" && message.from,
     ),
   );
 
-it("#3617: the iPhone names who sent each message that isn't one's own, over the first of theirs in a row, and in a reply's quote; Try again and Edit only on one's own; a stopped run says who stopped it", async () => {
+/**
+ * The owner's message fails; the owner's next one runs; then Sam's two, the owner's one and one from
+ * the device nobody marked wait behind it.
+ */
+async function waiting() {
   const { owner, sam, nobody, key } = await team();
   const everyone = [owner, sam, nobody];
   for (const who of everyone) await who.apply({ type: "openSession", key });
-
   await send(owner, key, "Start");
   for (const who of everyone) await until(who.client, (state) => failed(state, key));
-  expect(tryAgain(shown(owner, key))).toBe("offered");
-  expect(tryAgain(shown(sam, key))).toBeNull();
-  expect(tryAgain(shown(nobody, key))).toBeNull();
-
   await send(owner, key, "Go");
   const run = await until(owner.client, (state) => running(state, key));
   await send(sam, key, "Two", "queue");
@@ -135,7 +146,15 @@ it("#3617: the iPhone names who sent each message that isn't one's own, over the
   await send(owner, key, "Three", "queue");
   await send(nobody, key, "Five", "queue");
   const queued = ["Two", "Two more", "Three", "Five"];
-  for (const who of everyone) await until(who.client, (state) => waiting(state, key, queued));
+  for (const who of everyone) await until(who.client, (state) => behind(state, key, queued));
+  return { owner, sam, nobody, key, run };
+}
+
+it("#3617: the iPhone names who sent each message that isn't one's own, over the first of theirs in a row, and in a reply's quote; Try again only on one's own; a stopped run says who stopped it", async () => {
+  const { owner, sam, nobody, key, run } = await waiting();
+  expect(tryAgain(shown(owner, key))).toBe("offered");
+  expect(tryAgain(shown(sam, key))).toBeNull();
+  expect(tryAgain(shown(nobody, key))).toBeNull();
 
   // The failed run's card parts the owner's two; Sam's two that wait together are named once.
   expect(names(shown(owner, key))).toEqual([
@@ -163,19 +182,6 @@ it("#3617: the iPhone names who sent each message that isn't one's own, over the
     ["Three", "The owner"],
     ["Five", "Someone else"],
   ]);
-  expect(edits(shown(owner, key))).toEqual([
-    ["Two", false],
-    ["Two more", false],
-    ["Three", true],
-    ["Five", false],
-  ]);
-  expect(edits(shown(sam, key))).toEqual([
-    ["Two", true],
-    ["Two more", true],
-    ["Three", false],
-    ["Five", false],
-  ]);
-  expect(edits(shown(nobody, key)).every(([, edit]) => !edit)).toBe(true);
   expect(quoted(sam.client.state, key, "Start")).toBe("The owner");
   expect(quoted(owner.client.state, key, "Start")).toBe("You");
 
@@ -201,7 +207,51 @@ it("#3617: the iPhone names who sent each message that isn't one's own, over the
   expect(quoted(owner.client.state, key, "Two")).toBe("sam");
 });
 
-it("#3617: with one person on the engine the iPhone names nobody, and offers Try again and Edit as before", async () => {
+it("#3617: on iPhone a device nobody marked keeps Edit, Cancel and Tell it now on a waiting message", async () => {
+  const { nobody, key } = await waiting();
+  // The engine refuses only a Member someone else's message, so it marks none for this device.
+  expect(buttons(shown(nobody, key))).toEqual([
+    ["Two", ALL],
+    ["Two more", ALL],
+    ["Three", ALL],
+    ["Five", ALL],
+  ]);
+});
+
+it("#3617: on iPhone a person whose waiting or held message carries cantChange gets no Edit, Cancel or Tell it now", async () => {
+  const { sam, key } = await waiting();
+  expect(buttons(shown(sam, key))).toEqual([
+    ["Two", ALL],
+    ["Two more", ALL],
+    ["Three", []],
+    ["Five", []],
+  ]);
+  const { outbox } = sam.client.state.transcripts[key]!;
+  expect(outbox.filter((each) => each.cantChange).map((each) => each.text)).toEqual([
+    "Three",
+    "Five",
+  ]);
+  // Held for an answer, the same message offers the same.
+  const held = (text: string) =>
+    outgoingRow({ ...outbox.find((each) => each.text === text)!, status: "held" }, true).actions;
+  expect(held("Three")).toEqual([]);
+  expect(held("Two")).toEqual([
+    { label: "Edit", command: "takeBackMessage" },
+    { label: "Cancel", command: "cancelQueued" },
+  ]);
+});
+
+it("#3617: on iPhone Try again is hidden for a bot that takes no message of this person's", async () => {
+  const { me, key } = await alone([FAILS]);
+  await me.apply({ type: "openSession", key });
+  await send(me, key, "Start");
+  await until(me.client, (state) => failed(state, key));
+  const rows = rowsOf(me, key);
+  expect(tryAgain(withTeam(rows, {}))).toBe("offered");
+  expect(tryAgain(withTeam(rows, { cantChat: true }))).toBeNull();
+});
+
+it("#3617: with one person on the engine the iPhone names nobody, and offers Try again, Edit, Cancel and Tell it now as before", async () => {
   const { me, key } = await alone(TURNS);
   await connected(me.client);
   await me.apply({ type: "openSession", key });
@@ -225,33 +275,13 @@ it("#3617: with one person on the engine the iPhone names nobody, and offers Try
 
   const { state } = me.client;
   const transcript = state.transcripts[key]!;
-  const on = engineMachine(state.connection);
-  const rows = withOutgoing(
-    chatRows(
-      Object.values(state.tasksByBot)
-        .flat()
-        .find((each) => each.key === key)!,
-      transcript,
-      "Ada",
-      Date.now(),
-      { connected: true, closed: false },
-      undefined,
-      { writes: true, on },
-    ),
-    transcript,
-    true,
-    "Ada",
-    true,
-    false,
-    state.bots,
-    on,
-  );
+  const rows = rowsOf(me, key);
   // The same rows, each the same object, so nothing is drawn again.
-  withSenders(rows).forEach((row, at) => expect(row).toBe(rows[at]));
+  withTeam(rows, state.bots[0]!).forEach((row, at) => expect(row).toBe(rows[at]));
   expect(names(rows).every(([, named]) => named === null)).toBe(true);
-  expect(edits(rows).filter(([text]) => text === "Two" || text === "Three")).toEqual([
-    ["Two", true],
-    ["Three", true],
+  expect(buttons(rows).filter(([text]) => text === "Two" || text === "Three")).toEqual([
+    ["Two", ALL],
+    ["Three", ALL],
   ]);
   expect(stopLines(rows)).toEqual([]);
   expect(quoted(state, key, "Start")).toBe("You");

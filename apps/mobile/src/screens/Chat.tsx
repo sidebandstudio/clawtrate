@@ -21,7 +21,7 @@
 // task that waits for an answer brings its card into view once, unless the reader
 // moved first, and a question that comes while the chat is open moves nothing. A
 // card's own field that has the focus is kept above the keyboard.
-// With a team, someone else's name stands over the first of their messages in a row (`withSenders`).
+// With a team, someone else's name stands over the first of their messages in a row (`withTeam`).
 // Touching and holding a message offers its actions, its reactions show under it, and
 // a reply names what it answers (`MessageActions`). The message being replied to lives
 // while the chat is open on that task and gateway; sending, Clear or leaving drops it.
@@ -223,12 +223,7 @@ import {
   wantsEarlier,
 } from "../transcript.ts";
 import { runUnfolds, withRunActivity, type ConversationRow } from "../presentation/run-activity.ts";
-import {
-  withOutgoing,
-  withSenders,
-  type OutgoingRow,
-  type ShownRow,
-} from "../presentation/outbox.ts";
+import { withOutgoing, withTeam, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
 import { answerTarget, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
@@ -1365,7 +1360,7 @@ export function Chat({
     !elsewhere(opened, gatewayStamp(state.connection));
   const shownRows = transcript
     ? withQuestions(
-        withSenders(
+        withTeam(
           withOutgoing(
             chatRows(task, transcript, bot.name, now, fresh, redact, {
               showThinking: thinkingHere,
@@ -1385,6 +1380,7 @@ export function Chat({
             runningTurn(runtime.work?.record(task.key))?.steers !== false,
             state.workMachines,
           ),
+          bot,
         ).map((row) =>
           scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
         ),

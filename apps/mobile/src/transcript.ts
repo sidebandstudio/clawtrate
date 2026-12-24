@@ -109,7 +109,7 @@ export type ChatRow =
       quotes?: ReplyQuote[];
       /** With a team, who sent it (`TranscriptItem.from`). */
       from?: PersonShown;
-      /** Someone else's name over the first of their messages in a row (`withSenders`). */
+      /** Someone else's name over the first of their messages in a row (`withTeam`). */
       named?: string;
     }
   | {

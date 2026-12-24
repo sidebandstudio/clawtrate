@@ -232,6 +232,7 @@ function stopNote(
  * what this device still holds of it doesn't matter there (`again`). A routine's message, or another
  * bot's, is not the person's to send again (`isPersonsOwn`, as the engine client refuses it), and
  * with a team neither is someone else's (`isElses`), as the desktop offers it only to its sender.
+ * Nor does a bot that takes no message of this person's (`withTeam`).
  */
 export function turnErrorPlan(
   run: Run,
