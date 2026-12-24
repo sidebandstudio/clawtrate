@@ -203,6 +203,7 @@ const WINDOWS_SHARED = [
 ];
 export const WINDOWS_PACKAGE_PATHS = [
   ...WINDOWS_SHARED,
+  "e2e/pick-from.ts",
   "e2e/ports.ts",
   "e2e-packaged/**",
   "e2e-engine/bot-folder.ts",

@@ -184,6 +184,8 @@ type Choice = {
   /** It stays in the list, greyed, and can't be chosen: its note says why. */
   disabled?: boolean;
   note?: string;
+  /** The language its label is in, where it isn't the app's. */
+  lang?: string;
   /** Choices one after another with the same group stand under its name. */
   group?: string;
 };
@@ -363,6 +365,7 @@ export function Select({
     checked: choice.value === value,
     ...(choice.note ? { note: choice.note } : {}),
     ...(choice.disabled ? { disabled: true } : {}),
+    ...(choice.lang ? { lang: choice.lang } : {}),
     onSelect: () => {
       if (unavailable) return;
       close(true);
@@ -439,10 +442,8 @@ export function Select({
       ...section.choices.map(radio),
       ...section.rows.map(row),
     );
-  const shown =
-    [...choices, ...(section?.choices ?? [])].find((choice) => choice.value === value)?.label ??
-    none ??
-    value;
+  const now = [...choices, ...(section?.choices ?? [])].find((choice) => choice.value === value);
+  const shown = now?.label ?? none ?? value;
   const rect = anchor?.rect ?? null;
   // The menu stays inside the dialog it opens in (or the window): under the select when it fits,
   // else above it where there is more room, and it scrolls past that height.
@@ -495,7 +496,7 @@ export function Select({
         }}
       >
         {labelShown && <small>{label}</small>}
-        <span>{shown}</span>
+        <span lang={now?.lang}>{shown}</span>
         <ChevronIcon />
       </button>
       {open && rect && anchor && (

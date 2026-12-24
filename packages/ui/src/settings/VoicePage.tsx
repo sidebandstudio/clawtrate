@@ -15,13 +15,13 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
+import { Select } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useSpokenReplies } from "../call-offered.ts";
 import { DICTATION_WORDS } from "../dictation.ts";
 import { useDictatingNow, useSpeechOn } from "../Dictation.tsx";
 import {
   CallIcon,
-  ChevronIcon,
   CloseIcon,
   GlobeIcon,
   KeyIcon,
@@ -217,7 +217,7 @@ function LanguageRow({
   openedAtRef: RefObject<string | null> | undefined;
   onChoose: (language: string | null) => void;
 }) {
-  const select = useRef<HTMLSelectElement>(null);
+  const id = useId();
   const gone = chosen !== null && here !== null && !here.includes(chosen);
   const tags = [...(here ?? []), ...(chosen !== null && !here?.includes(chosen) ? [chosen] : [])];
   const offered = (here ?? [])
@@ -227,8 +227,8 @@ function LanguageRow({
   useEffect(() => {
     if (openedAtRef?.current !== "voice-language") return;
     openedAtRef.current = null;
-    if (document.activeElement?.id === "b-section-title") select.current?.focus();
-  }, [openedAtRef]);
+    if (document.activeElement?.id === "b-section-title") document.getElementById(id)?.focus();
+  }, [openedAtRef, id]);
   return (
     <SettingsRow
       icon={<GlobeIcon />}
@@ -243,28 +243,28 @@ function LanguageRow({
               : W.languageFor
       }
     >
-      <span className="voice-select">
-        <select
-          ref={select}
-          aria-label={W.language}
-          data-testid="voice-language"
-          value={chosen ?? ""}
-          onChange={(event) => onChoose(event.target.value || null)}
-        >
-          <option value="">{service && !calls ? W.detect : W.ownLanguage}</option>
-          {chosen !== null && !here?.includes(chosen) && (
-            <option value={chosen} lang={chosen} disabled={gone}>
-              {gone ? W.missing(languageName(chosen, tags)) : languageName(chosen, tags)}
-            </option>
-          )}
-          {offered.map(({ tag, name }) => (
-            <option key={tag} value={tag} lang={tag}>
-              {name}
-            </option>
-          ))}
-        </select>
-        <ChevronIcon />
-      </span>
+      <Select
+        label={W.language}
+        labelShown={false}
+        field={{ id, className: "voice-select" }}
+        testId="voice-language"
+        value={chosen ?? ""}
+        choices={[
+          { value: "", label: service && !calls ? W.detect : W.ownLanguage },
+          ...(chosen !== null && !here?.includes(chosen)
+            ? [
+                {
+                  value: chosen,
+                  label: gone ? W.missing(languageName(chosen, tags)) : languageName(chosen, tags),
+                  lang: chosen,
+                  disabled: gone,
+                },
+              ]
+            : []),
+          ...offered.map(({ tag, name }) => ({ value: tag, label: name, lang: tag })),
+        ]}
+        onChoose={(next) => onChoose(next || null)}
+      />
     </SettingsRow>
   );
 }
@@ -423,31 +423,31 @@ function RepliesGroup({ source }: { source: VoiceSource }) {
     <SettingsGroup heading={W.replies}>
       <SettingsCard testId="voice-replies">
         <SettingsRow icon={<WaveIcon />} title={W.voice}>
-          <span className="voice-select">
-            <select
-              aria-label={W.voice}
-              data-testid="voice-choice"
-              value={unread ? "" : (chosen.voice ?? "")}
-              onChange={(event) => {
-                stop();
-                kept.chooseVoice(event.target.value || null);
-                setChosen(kept.get());
-              }}
-            >
-              <option value="">{W.ownVoice}</option>
-              {chosen.voice !== null && !unread && (gone || names === null) && (
-                <option value={chosen.voice} disabled={gone}>
-                  {gone ? W.missing(chosen.voice) : chosen.voice}
-                </option>
-              )}
-              {names?.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            <ChevronIcon />
-          </span>
+          <Select
+            label={W.voice}
+            labelShown={false}
+            field={{ className: "voice-select" }}
+            testId="voice-choice"
+            value={unread ? "" : (chosen.voice ?? "")}
+            choices={[
+              { value: "", label: W.ownVoice },
+              ...(chosen.voice !== null && !unread && (gone || names === null)
+                ? [
+                    {
+                      value: chosen.voice,
+                      label: gone ? W.missing(chosen.voice) : chosen.voice,
+                      disabled: gone,
+                    },
+                  ]
+                : []),
+              ...(names ?? []).map((name) => ({ value: name, label: name })),
+            ]}
+            onChoose={(name) => {
+              stop();
+              kept.chooseVoice(name || null);
+              setChosen(kept.get());
+            }}
+          />
         </SettingsRow>
         {source.sample && (
           <div className="voice-sample">
@@ -469,25 +469,19 @@ function RepliesGroup({ source }: { source: VoiceSource }) {
           </div>
         )}
         <SettingsRow icon={<SpeedIcon />} title={W.speed}>
-          <span className="voice-select">
-            <select
-              aria-label={W.speed}
-              data-testid="voice-speed"
-              value={chosen.pace}
-              onChange={(event) => {
-                stop();
-                kept.chooseSpeed(Number(event.target.value));
-                setChosen(kept.get());
-              }}
-            >
-              {SPEEDS.map((pace) => (
-                <option key={pace} value={pace}>
-                  {W.speedOf(pace)}
-                </option>
-              ))}
-            </select>
-            <ChevronIcon />
-          </span>
+          <Select
+            label={W.speed}
+            labelShown={false}
+            field={{ className: "voice-select" }}
+            testId="voice-speed"
+            value={String(chosen.pace)}
+            choices={SPEEDS.map((pace) => ({ value: String(pace), label: W.speedOf(pace) }))}
+            onChoose={(pace) => {
+              stop();
+              kept.chooseSpeed(Number(pace));
+              setChosen(kept.get());
+            }}
+          />
         </SettingsRow>
       </SettingsCard>
       {[unread ? W.unread : null, failed].map(
