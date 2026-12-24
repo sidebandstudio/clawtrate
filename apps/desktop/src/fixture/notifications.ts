@@ -3,8 +3,10 @@
 // them), `off` (notifications turned off on this Mac), `system-off` (the system has them off for
 // Clawtrate), `bot-off` (Otto's switch is off), `quiet` (quiet hours on, 22:00 to 08:00),
 // `task-on` or `task-off` (the open task, Heat pump, has its own setting on the fixture's gateway),
+// `paused` (off for a while: Juniper and the open task until tomorrow morning; Pip is off until turned on),
 // `full` (as many tasks have their own setting as the host keeps, none of them the open one) or
-// `failing` (every change fails, as a write the host couldn't make). Without it the fixture has
+// `failing` (every change fails, as a write the host couldn't make; `failing-off` with Otto's switch
+// off). Without it the fixture has
 // none, as the web preview, and a bot's settings show no row.
 
 import {
@@ -28,6 +30,8 @@ const PARAMS = [
   "task-off",
   "full",
   "failing",
+  "failing-off",
+  "paused",
 ];
 
 export type FixtureNotifications = DesktopNotifications & {
@@ -46,9 +50,12 @@ export function fixtureNotifications(
 ): FixtureNotifications | undefined {
   if (param === null || !PARAMS.includes(param)) return undefined;
   const own = param === "task-on" || param === "task-off" ? openTask() : null;
+  const paused = param === "paused" ? openTask() : null;
+  const morning = offUntil("morning", new Date(), QUIET_HOURS_DEFAULT);
   let snapshot: NotificationsSnapshot = {
     enabled: param !== "off",
-    off: param === "bot-off" ? ["otto"] : [],
+    off:
+      param === "bot-off" || param === "failing-off" ? ["otto"] : param === "paused" ? ["pip"] : [],
     system: param === "system-off" ? "off" : "on",
     platform: "darwin",
     quiet: { ...QUIET_HOURS_DEFAULT, on: param === "quiet" },
@@ -62,8 +69,15 @@ export function fixtureNotifications(
             on: false,
           }))
         : [],
+    ...(param === "paused" && {
+      forAWhile: {
+        device: null,
+        bots: [{ id: "clawtrate-main-bot", until: morning }],
+        tasks: paused ? [{ ...paused, until: morning }] : [],
+      },
+    }),
   };
-  const failing = param === "failing";
+  const failing = param === "failing" || param === "failing-off";
   const take = (next: NotificationsSnapshot) => {
     if (failing) throw new Error("not kept");
     snapshot = next;

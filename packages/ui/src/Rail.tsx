@@ -70,6 +70,7 @@ import {
   rowTime,
   stampTime,
 } from "./format.ts";
+import { homeName, namesHomes } from "./computer-title.ts";
 import { haptic } from "./haptics.ts";
 import { inPlace, useAtList, useHeldRows } from "./held-order.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
@@ -600,6 +601,7 @@ const onlyRoutine = (task: Task): boolean =>
 function TaskRows({
   bot,
   home,
+  on,
   tasks,
   routines,
   routineRuns,
@@ -619,6 +621,8 @@ function TaskRows({
 }: {
   bot: Bot;
   home: BotHome | undefined;
+  /** The name of the computer it is on, where the rows say it. */
+  on: string | undefined;
   /** Every task of the bot's, its main conversation included. */
   tasks: Task[];
   routines: Routine[];
@@ -919,7 +923,7 @@ function TaskRows({
           aria-busy={local?.naming.has(task.key) || settling || undefined}
           aria-current={current ? "true" : undefined}
           aria-disabled={offline || undefined}
-          aria-label={home ? `${spoken}, ${home.name}${offline ? ", offline" : ""}` : spoken}
+          aria-label={on ? `${spoken}, ${on}${offline ? ", offline" : ""}` : spoken}
           aria-description={
             task.updatedAt === null
               ? undefined
@@ -986,7 +990,7 @@ function TaskRows({
             data-pending={settling || undefined}
             data-busy={busy || undefined}
             data-tip={busy ? undefined : SETTLED_WORDS.tip}
-            aria-label={SETTLED_WORDS.control(name) + (home ? ", " + home.name : "")}
+            aria-label={SETTLED_WORDS.control(name) + (on ? ", " + on : "")}
             aria-description={busy ? ACTIVE_RUN_MESSAGE : undefined}
             aria-disabled={settling || busy || undefined}
             onClick={(event) => {
@@ -1001,7 +1005,7 @@ function TaskRows({
         )}
         {!offline && (
           <MoreButton
-            label={`More for ${name}${home ? ", " + home.name : ""}`}
+            label={`More for ${name}${on ? ", " + on : ""}`}
             onOpen={(trigger) => {
               const rect = trigger.getBoundingClientRect();
               onTip(null);
@@ -1016,7 +1020,7 @@ function TaskRows({
     <ul
       ref={list}
       className="task-list"
-      aria-label={`${bot.name}'s tasks${home ? `, ${home.name}` : ""}`}
+      aria-label={`${bot.name}'s tasks${on ? `, ${on}` : ""}`}
       data-testid="task-list"
     >
       {drawn.map(({ key, row, under }) => (
@@ -1452,6 +1456,12 @@ export const Rail = memo(function Rail({
   const awayFrom = (bot: Bot) => {
     const home = homes.get(bot);
     return home && (!home.current || !home.connected) ? home : undefined;
+  };
+  const named = namesHomes(botHomes);
+  /** The computer its row says it is on: with one to tell from another, or not connected. */
+  const saysHome = (bot: Bot) => {
+    const home = homes.get(bot);
+    return home && (named || !home.connected) ? home.name : undefined;
   };
   const toggle = (bot: Bot) =>
     selection.foldAll([bot], selection.isOpen(bot.id, homes.get(bot)), homes);
@@ -3232,6 +3242,7 @@ export const Rail = memo(function Rail({
           <TaskRows
             bot={bot}
             home={home}
+            on={saysHome(bot)}
             tasks={tasks}
             routines={away ? [] : routines}
             routineRuns={away ? [] : runsUnder(bot)}
@@ -3281,7 +3292,9 @@ export const Rail = memo(function Rail({
     const unfolded = selection.isOpen(bot.id, home);
     const group =
       !away && draggable && (place === "list" || place === "pinned") ? place : undefined;
-    const machine = home ? `, ${home.name}${offline ? ", offline" : ""}` : "";
+    const on = saysHome(bot);
+    const where = on === undefined ? null : homeName(on);
+    const machine = on ? `, ${on}${offline ? ", offline" : ""}` : "";
     const chats = `${bot.name}'s chats${machine}`;
     return (
       <li
@@ -3353,7 +3366,7 @@ export const Rail = memo(function Rail({
                   loading: !away && discovery.status === "loading",
                 }) + machine
               }
-              title={home ? bot.name + machine : pictures ? bot.name : undefined}
+              title={on || pictures ? bot.name + machine : undefined}
               onClick={() => resume(bot, Boolean(home))}
               onContextMenu={onContextMenu(bot)}
             >
@@ -3366,12 +3379,13 @@ export const Rail = memo(function Rail({
                 {bot.theme && <span className="bot-label">{bot.theme}</span>}
                 {summary.unread && <span className="unread-dot" />}
               </span>
-              {home && !pictures && (
+              {where && !pictures && (
                 <span className="bot-machine">
-                  <bdi>{home.name}</bdi>
+                  <bdi>{where.name}</bdi>
                   {offline && " · Offline"}
                 </span>
               )}
+              {where?.until && !pictures && <span className="bot-until">{where.until}</span>}
             </button>
           )}
           {!offline && (
@@ -3389,7 +3403,7 @@ export const Rail = memo(function Rail({
             (startsChats(connection, bot) ? (
               <NewTaskButton
                 bot={bot}
-                machine={home?.name}
+                machine={on}
                 onNew={() => {
                   if (!request(bot, { action: "create" })) newTask(bot);
                 }}

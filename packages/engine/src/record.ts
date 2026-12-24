@@ -582,12 +582,17 @@ export class EngineRecord {
       .run(botId, name, at);
   }
 
-  /** The machines bots work on that some bot works on, by their sessions' ids. */
+  /** The machines some bot works on, or was allowed something for good on, by their sessions' ids. */
   machinesWorkedOn(): string[] {
     return this.#db
-      .prepare("SELECT DISTINCT works_on FROM bots WHERE works_on IS NOT NULL")
+      .prepare(
+        `SELECT works_on AS id FROM bots WHERE works_on IS NOT NULL
+         UNION
+         SELECT json_extract(value, '$.on') FROM bots, json_each(bots.allowed_json)
+         WHERE json_extract(value, '$.on') IS NOT NULL`,
+      )
       .all()
-      .map((row) => String(row.works_on));
+      .map((row) => String(row.id));
   }
 
   /** The port the engine keeps between starts, once a device or a tunnel points at it. */
@@ -862,8 +867,9 @@ export class EngineRecord {
       ...botsDeleted(state, command, decision.events),
     ];
     // Who sent a client's messages and routines is the server's word, never the payload's.
+    const team = state.team();
     const events = [...decision.events, ...changed].map((event) =>
-      this.#append(command, stamped(command.kind, command.from, event)),
+      this.#append(command, stamped(command.kind, command.from, event, team)),
     );
     // A line about words taken back goes as a waiting message does, so every app drops it.
     for (const { kind, taskId } of decision.events) {

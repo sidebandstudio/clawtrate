@@ -16,7 +16,13 @@
 // without Node.
 
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
-import type { AllowedAction, AskKind, BotRules, RuleStatuses } from "@clawtrate/agents/rules";
+import type {
+  AllowedAction,
+  AskKind,
+  BotRules,
+  NamedAllowed,
+  RuleStatuses,
+} from "@clawtrate/agents/rules";
 import { AGENT_NAMES } from "./subscription-name.ts";
 
 export type {
@@ -251,8 +257,13 @@ export interface Message {
    * app from before shows `text`, the whole sentence, without Undo.
    */
   change?: SettingChange;
-  /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
+  /**
+   * The emoji a person put on it, in the order they were added; empty for none. Never the bot's. With
+   * a team, only this connection's own person's.
+   */
   reactions: string[];
+  /** With a team, everyone's, each emoji once with who gave it; absent when it has none. */
+  reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
   quotes?: MessageQuote[];
@@ -2121,7 +2132,8 @@ export interface AgentRequest {
   status: string;
   /**
    * `{ optionId }` or `{ text }`. An approval's carries `always: true` when the person answered
-   * "Always allow", and `standing: true` when the engine answered it from such an answer before,
+   * "Always allow", with `on`, the machine's id, for one given in a turn on a machine bots work on,
+   * and `standing: true` when the engine answered it from such an answer before,
    * without asking: no card shows for that one.
    */
   answer: unknown;
@@ -2219,6 +2231,12 @@ export interface PersonShown {
   you?: true;
   /** Nobody known: a message came from a device nobody marked. It says nothing else then. */
   unknown?: true;
+}
+
+/** An emoji on a message and who gave it, in the order they did (`Message.reactedBy`). */
+export interface MessageReactions {
+  emoji: string;
+  by: PersonShown[];
 }
 
 /** Someone in `people.list`: the original owner has no `id`, and no name until they gave one. */
@@ -2433,7 +2451,7 @@ export interface BotEdit {
   /** Only to an engine whose welcome says `askFirst`: one from before it refuses the edit. */
   askFirst?: { add?: string[]; remove?: string[] };
   closedTo?: { add?: string[]; remove?: string[] };
-  allowed?: { remove: AllowedAction[] };
+  allowed?: { remove: NamedAllowed[] };
 }
 /** A bot's `closedTo` names at most this many bots. */
 export const CLOSED_TO_MAX_BOTS = 64;
@@ -2764,6 +2782,13 @@ export interface ShellBot {
    * them, not in them, as an app sends an action back whole to take it away.
    */
   allowedAt?: (number | null)[];
+  /**
+   * With `allowed`, while any was given on a machine bots work on: that machine's id, in the same
+   * order, null for one given on the engine's own computer. Each counts only where it was given. An
+   * app sends it back as the action's `on`, null too, to take that one away. Only to a connection
+   * with `manage`, as `worksOn` is.
+   */
+  allowedOn?: (string | null)[];
   /**
    * The agent programs (`claude`) told "always" themselves for this bot, by an app from
    * before the engine kept the list. They may still go by it; `allowed` doesn't say what. Absent

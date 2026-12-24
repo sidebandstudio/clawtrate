@@ -1,12 +1,13 @@
 // The speech services a person uses with an account of their own: each one's key, and which of them,
-// if any, turns Dictate's recordings into text. A key is encrypted by the system's secure storage
-// (`secret-box.ts`) into a file of its own. The page can hand one over and take it away; no answer,
-// error or state here ever holds one, or any part of one.
+// if any, turns Dictate's recordings into text. A new key is tried once at its own service, then
+// encrypted by the system's secure storage (`secret-box.ts`) into a file of its own. The page can
+// hand one over and take it away; no answer, error or state here ever holds one, or any part of one.
 import {
   isSpeechService,
   SPEECH_SERVICES,
   type SpeechServiceId,
   type SpeechServices,
+  type SpeechServiceUse,
   type SpeechWith,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
@@ -14,6 +15,7 @@ import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { keep } from "./dictate.ts";
+import { type Carry, keyProblem, problemSentence } from "./speech-request.ts";
 
 const SERVICES = Object.keys(SPEECH_SERVICES) as SpeechServiceId[];
 
@@ -25,6 +27,16 @@ export const SERVICE_PROBLEMS = {
   unsaved: "Couldn’t save the choice on this Mac.",
   unremoved: "Couldn’t remove every key from this Mac.",
 } as const;
+
+/** What the try of a new key said, where Dictate's own sentence doesn't fit. */
+const KEY_TRIED = {
+  refused: (name: string) => `${name} refused the key. Paste another one.`,
+  /** After Dictate's own sentence of it. */
+  notAllowed: (name: string) => `Check what this key may do with ${name}.`,
+  unchecked: (name: string) => `The key is saved, but Clawtrate couldn’t check it with ${name}.`,
+} as const;
+
+const unused = (says: string | null): SpeechServiceUse => ({ used: false, says });
 
 /** An API key as it goes in a header: printable, with no space in it. */
 const isKey = (value: unknown): value is string =>
@@ -42,19 +54,26 @@ function readWith(file: string): SpeechWith {
 
 /**
  * `box`: this launch's secure storage, or null where it uses none, and no service is offered.
- * `changed` is called after each change.
+ * `changed` is called after each change. `send` carries the one request that tries a new key.
  */
-export function speechServices(folder: string, box: () => SecretBox | null, changed: () => void) {
+export function speechServices(
+  folder: string,
+  box: () => SecretBox | null,
+  changed: () => void,
+  send: Carry,
+) {
   const file = join(folder, "dictate-with");
   const keyFile = (service: SpeechServiceId) => join(folder, `speech-key-${service}`);
   let dictation = readWith(file);
   // One change at a time: a key still being encrypted is never written after a Disconnect.
   let last: Promise<unknown> = Promise.resolve();
-  const inTurn = (change: () => Promise<string | null> | string | null) => {
+  const inTurn = <T>(change: () => Promise<T> | T) => {
     const mine = last.then(change);
     last = mine;
     return mine;
   };
+  /** Ends every try begun until now. */
+  let leaving = new AbortController();
   /** What less leaves the device counts at once, even when the file stays as it was. */
   const leave = (next: "device" | "off") => {
     const kept = keep(file, next === "device" ? null : next);
@@ -78,27 +97,50 @@ export function speechServices(folder: string, box: () => SecretBox | null, chan
       offered: box() ? SERVICES : [],
       keys: SERVICES.filter((service) => existsSync(keyFile(service))),
     }),
-    /** The person's yes to `service`, kept only together with a key for it. */
-    use: (service: unknown, key: unknown) =>
-      inTurn(async () => {
+    /**
+     * The person's yes to `service`, kept only together with a key for it. A new key is tried first:
+     * one that is refused changes nothing, and any other answer keeps it.
+     */
+    use: (service: unknown, key: unknown): Promise<SpeechServiceUse> => {
+      const { signal } = leaving;
+      return inTurn(async () => {
         const sealer = box();
-        if (!isSpeechService(service) || !sealer) return SERVICE_PROBLEMS.unsaved;
+        if (!isSpeechService(service) || !sealer) return unused(SERVICE_PROBLEMS.unsaved);
+        let says: string | null = null;
         if (key === null) {
-          if (!existsSync(keyFile(service))) return SERVICE_PROBLEMS.noKey;
+          if (!existsSync(keyFile(service))) return unused(SERVICE_PROBLEMS.noKey);
         } else {
-          if (!isKey(key)) return SERVICE_PROBLEMS.notKey;
+          if (!isKey(key)) return unused(SERVICE_PROBLEMS.notKey);
           try {
-            if (!(await sealer.available())) return SERVICE_PROBLEMS.unkept;
-            if (!keep(keyFile(service), await sealer.encrypt(key))) return SERVICE_PROBLEMS.unkept;
+            if (!(await sealer.available())) return unused(SERVICE_PROBLEMS.unkept);
+            if (signal.aborted) return unused(null);
+            const problem = await keyProblem(service, key, signal, send);
+            if (signal.aborted) return unused(null);
+            const { name } = SPEECH_SERVICES[service];
+            if (problem === "key") return unused(KEY_TRIED.refused(name));
+            if (problem === "credit") says = problemSentence(service, problem);
+            else if (problem === "notAllowed")
+              says = `${problemSentence(service, problem)} ${KEY_TRIED.notAllowed(name)}`;
+            else if (problem) says = KEY_TRIED.unchecked(name);
+            const sealed = await sealer.encrypt(key);
+            // Until it is written, leaving the sheet means the key isn't kept.
+            if (signal.aborted) return unused(null);
+            if (!keep(keyFile(service), sealed)) return unused(SERVICE_PROBLEMS.unkept);
           } catch {
-            return SERVICE_PROBLEMS.unkept;
+            return unused(SERVICE_PROBLEMS.unkept);
           }
         }
-        if (!keep(file, service)) return SERVICE_PROBLEMS.unsaved;
+        if (!keep(file, service)) return unused(SERVICE_PROBLEMS.unsaved);
         dictation = service;
         changed();
-        return null;
-      }),
+        return { used: true, says };
+      });
+    },
+    /** The person left the sheet: a key not kept yet is let go, and its request ended. */
+    stopUse() {
+      leaving.abort();
+      leaving = new AbortController();
+    },
     leave: (next: unknown) =>
       inTurn(() =>
         (next === "device" || next === "off") && leave(next) ? null : SERVICE_PROBLEMS.unsaved,
@@ -114,8 +156,8 @@ export function speechServices(folder: string, box: () => SecretBox | null, chan
 }
 export type SpeechServiceStore = ReturnType<typeof speechServices>;
 
-/** What a change answers: how things are now, and why it wasn't made whole. */
-export type ServicesAnswer = { now: SpeechServices; problem: string | null };
+/** What a change answers: how things are now, and why it wasn't made whole, or what came of a yes. */
+export type ServicesAnswer = { now: SpeechServices; problem: string | null; used?: boolean };
 
 /** The page's way to `services`: only this window's own app page is answered. */
 export function bindSpeechServices(
@@ -124,18 +166,28 @@ export function bindSpeechServices(
   stillAppPage: (event: IpcMainInvokeEvent) => () => boolean,
 ) {
   const contents = win.webContents;
+  // A page that went away has left the sheet too, one that crashed or begins to load again as well.
+  contents.on("destroyed", services.stopUse);
+  contents.on("render-process-gone", services.stopUse);
+  contents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) services.stopUse();
+  });
+  contents.on("did-navigate", services.stopUse);
   contents.ipc.handle(
     "clawtrate:speech-services",
     async (event, command: unknown, arg: unknown, key: unknown): Promise<ServicesAnswer | null> => {
       if (event.sender !== contents || !stillAppPage(event)()) return null;
+      if (command === "use") {
+        const { used, says } = await services.use(arg, key);
+        return { now: services.now(), problem: says, used };
+      }
+      if (command === "stop-use") services.stopUse();
       const problem =
-        command === "use"
-          ? await services.use(arg, key)
-          : command === "leave"
-            ? await services.leave(arg)
-            : command === "disconnect"
-              ? await services.disconnect()
-              : null;
+        command === "leave"
+          ? await services.leave(arg)
+          : command === "disconnect"
+            ? await services.disconnect()
+            : null;
       return { now: services.now(), problem };
     },
   );

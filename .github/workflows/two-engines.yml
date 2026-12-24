@@ -1,0 +1,60 @@
+name: two-engines
+
+# Two engines on one GitHub-hosted Linux machine, each a program of its own with its own home and
+# user folder, joined over a connection the check closes or silences and opens again
+# (packages/engine/test/two-engines.connected.ts). The home keeps the bot, and the other side runs
+# its runs on the scripted agent. No agent's program, no account and no secret is used.
+#
+# It covers a run there and back, an approval, a cut connection, a Stop, and one side on a release
+# pinned in two-engines.json. It doesn't cover a real network, a Mac going to sleep, two operating
+# systems, two clocks, or the encrypted connection on a local network.
+#
+# The release from before runs on another computer is checked as the other computer only.
+#
+# It runs when the parts it covers change, and by hand. Not required. `server.ts` and
+# `turns/runner.ts` don't start it, as they change many times a day: a run by hand covers them.
+#
+#   gh workflow run two-engines.yml
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/two-engines.yml"
+      - "vitest.two-engines.config.ts"
+      - "packages/engine/src/work.ts"
+      - "packages/engine/src/remote.ts"
+      - "packages/engine/test/two-engines*"
+      - "packages/engine/test/older-clients-prepare.sh"
+      - "packages/agents/src/scripted.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: two-engines-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  two-engines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      # Released sources run in this job: no git credential is left on the runner for them.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - name: Fetch the pinned releases
+        run: bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/two-engines" "" packages/engine/test/two-engines.json
+      - name: Two engines, joined and cut
+        run: pnpm test:two-engines
+        env:
+          CLAWTRATE_TWO_ENGINES: ${{ runner.temp }}/two-engines

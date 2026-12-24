@@ -43,7 +43,7 @@ import {
 } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringParts.tsx";
-import { hereOf } from "../format.ts";
+import { atStart, hereOf } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { JoinButtons, JoinWaiting } from "../JoinWait.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
@@ -123,7 +123,7 @@ export type Machine = {
 
 /** Its name as a row's title. */
 export const titleOf = (machine: Machine) =>
-  machine.kind === "here" ? sentence(machine.name) : machine.name;
+  machine.kind === "here" ? atStart(machine.name) : machine.name;
 
 /**
  * The focused machine comes first.
@@ -1042,7 +1042,12 @@ export function MachinePage({
         <OwnMark
           key={machine.homeId ?? ""}
           here={here}
-          there={machine.thisMac || machine.kind === "here" ? here : machine.name}
+          there={isThisMac(machine) ? here : machine.name}
+          network={
+            isThisMac(machine)
+              ? shownComputer(connection.gatewayName ?? "") || undefined
+              : undefined
+          }
           // The app's only computer is in no list: its id is said alone.
           homeId={machine.homeId ?? botHomeId}
           connectedOn={
@@ -1161,7 +1166,7 @@ const removable = (machine: Machine, connection: ConnectionState) =>
 const isThisMac = (machine: Machine) => machine.thisMac === true || machine.kind === "here";
 /** What Remove calls it: this computer as a sentence names it, at the head of one. */
 const calledOf = (machine: Machine, here: string) =>
-  machine.kind === "here" ? sentence(here) : machine.name;
+  machine.kind === "here" ? atStart(here) : machine.name;
 /** Where Remove takes it from: this app, for this Mac's background engine. */
 const fromOf = (machine: Machine, here: string) => (isThisMac(machine) ? W.thisApp : here);
 
@@ -1645,7 +1650,9 @@ export function useEngineMachines({
   const adds = at.page === "add" && botsElsewhere === true;
   const page = shown || working || adds ? at : ({ page: "list" } as const);
   const living = machines.find((each) => each.current)!;
-  const home = living.kind === "here" ? sentence(here) : living.name;
+  // A sentence names this computer "this Mac", raised only at its head; another by its name as it is.
+  const home = isThisMac(living) ? here : living.name;
+  const homeAtStart = isThisMac(living) ? atStart(here) : living.name;
   // A computer connected with a setup code is the one in use now: Add is done, so the list shows it.
   // Only once its sheets are closed, or Add could not take the keyboard back behind them.
   const livingKey = living.homeId ?? living.kind;
@@ -1805,7 +1812,7 @@ export function useEngineMachines({
       foot: null,
       body: (
         <>
-          <AddPage home={home} onSsh={openSetup} />
+          <AddPage home={home} homeAtStart={homeAtStart} onSsh={openSetup} />
           {refusal}
           {sheets}
         </>
@@ -1842,7 +1849,7 @@ export function useEngineMachines({
           ),
         };
   if (page.page === "list" || !shown) return list;
-  const name = shown.kind === "here" ? sentence(shown.name) : shown.name;
+  const name = shown.kind === "here" ? atStart(shown.name) : shown.name;
   const version = shown.current ? connection.serverVersion : null;
   // Only the computer in use has details: once it isn't, its page is shown.
   if (page.page === "details" && shown.current)

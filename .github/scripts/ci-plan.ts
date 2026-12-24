@@ -92,6 +92,7 @@ export const KNOWN = [
   "visual",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
+  "vitest.two-engines.config.ts",
 ];
 
 // The lists below are git pathspecs, read with :(glob).
@@ -352,6 +353,7 @@ export const VISUAL_ENGINE_PATHS = [
  * loads. Changes to `ci.yml` itself still run every job.
  */
 const OTHER_WORKFLOW_PATHS = [
+  ".github/workflows/background-update.yml",
   ".github/workflows/codeql.yml",
   ".github/workflows/engine-proofs.yml",
   ".github/workflows/first-run.yml",
@@ -363,6 +365,7 @@ const OTHER_WORKFLOW_PATHS = [
   ".github/workflows/release-candidate.yml",
   ".github/workflows/site.yml",
   ".github/workflows/stale-drafts.yml",
+  ".github/workflows/two-engines.yml",
   ".coderabbit.yaml",
   ".gitattributes",
   ".gitignore",
@@ -401,6 +404,7 @@ const NO_BROWSER_PATHS = [
   "playwright.updates.config.ts",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
+  "vitest.two-engines.config.ts",
   PACKAGE_TESTS,
 ];
 
@@ -456,6 +460,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "apps/desktop/src/main/other-computer-commands.ts",
   "apps/desktop/src/main/paired-device-commands.ts",
   "apps/desktop/src/main/phone-wifi-commands.ts",
+  "apps/desktop/src/main/speech-request.ts",
   "apps/desktop/src/main/speech-services.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/sent-attachments-rows.ts",
@@ -1077,6 +1082,7 @@ export const PR_WORKFLOWS = {
   "engine-proofs.yml": "Engine proofs",
   "engine-real-update.yml": "Engine real update",
   "mark-proof.yml": "Mark proof",
+  "two-engines.yml": "Two engines",
 };
 
 function workflowMatch(name: string, files: string[] | null, committed: boolean): string {

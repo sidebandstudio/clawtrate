@@ -32,6 +32,6 @@
   - text: Connected
   - heading "Bots that work here" [level=4]
   - text: Marlow Pip
-  - button "Remove MacBook Pro from This Mac…"
+  - button "Remove MacBook Pro from this Mac…"
   - status
 - status

@@ -8,6 +8,7 @@ import {
   backgroundEngineAnswer,
   backgroundEngineOf,
   onBackgroundEngine,
+  withBothSides,
 } from "./background-engine.ts";
 import { onThisMac, phoneWifiAnswer, tailscaleAnswer, withTailscale } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
@@ -1128,7 +1129,10 @@ export function createFixtureBridge(
   else if (options.wifi) state = onThisMac(state, options.wifi);
   const backgroundEngine = options.background ? backgroundEngineOf(options.background) : null;
   if (backgroundEngine)
-    state = onBackgroundEngine(state, backgroundEngine, options.background === "ready");
+    state = withBothSides(
+      onBackgroundEngine(state, backgroundEngine, options.background === "ready"),
+      options.background!,
+    );
   let snapshot = pageState(state);
   let holdSnapshots = false;
   let snapshotPending = false;

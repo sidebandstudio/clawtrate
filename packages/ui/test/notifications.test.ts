@@ -1,6 +1,6 @@
 // A bot's Notifications row and what a chosen notification opens (docs/design/notifications.md),
 // by their exact words.
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -61,8 +61,15 @@ const ON: NotificationsSnapshot = {
 
 const row = (snapshot: NotificationsSnapshot, error: string | null = null) =>
   renderToStaticMarkup(
-    createElement(NotificationsSwitch, { botId: "otto", snapshot, error, onToggle: () => {} }),
+    createElement(NotificationsSwitch, {
+      ...{ botId: "otto", snapshot, error, onToggle: () => {} },
+      ...{ onPause: () => {}, onTime: async () => {}, speak: () => {} },
+    }),
   );
+
+// The choice beside a switch that is off measures its menu against the window.
+beforeAll(() => void vi.stubGlobal("innerHeight", 900));
+afterAll(() => void vi.unstubAllGlobals());
 
 describe("a bot's Notifications row", () => {
   it("F-202 is a switch named Notifications, on for every bot, in a card with no label above it", () => {

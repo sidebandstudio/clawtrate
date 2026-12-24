@@ -296,6 +296,7 @@ describe("#3617: a device nobody marked, once the owner is alone again", () => {
     const taskOf = ({ bots, tasksByBot }: ClawtrateState) => tasksByBot[bots[0]?.id ?? ""]?.[0];
     const { key } = await until(client.store, taskOf);
     expect(taskOf(client.state)).not.toHaveProperty("cantWrite");
+    const { hello } = box.owner.state.connection;
     // Someone joined since, and was removed. A running engine keeps its record to itself.
     await box.restart(() => {
       const db = new DatabaseSync(join(box.home, "record.sqlite"));
@@ -305,7 +306,11 @@ describe("#3617: a device nobody marked, once the owner is alone again", () => {
       ).run(joined, joined + 1);
       db.close();
     });
-    await until(box.owner.store, (state) => state.connection.status === "connected");
+    // Connected again, not still: the owner's app may not have seen the old connection close yet.
+    await until(
+      box.owner.store,
+      ({ connection }) => connection.status === "connected" && connection.hello !== hello,
+    );
     await reconnected();
     const task = await until(client.store, (state) => {
       const now = taskOf(state);

@@ -106,6 +106,8 @@ import {
   type UnsentDraft,
 } from "./bots/first-request.ts";
 import { TEAM_CHAT_WORDS, TeamHeading } from "./TeamChat.tsx";
+import { namesHomes } from "./computer-title.ts";
+import { TitleHome } from "./TitleHome.tsx";
 import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
@@ -2731,14 +2733,14 @@ export function Conversation({
     const from = `${draftScope ?? ""}|${standIn}`;
     if (drawn.carried && draftHome(from) !== from) holdFiles(from, 0);
   }, [drawn.carried, draftScope, standIn]);
-  const homeName = useClawtrateSelector(
-    (state) => state.botHomes?.find((home) => home.current)?.name,
+  const onHome = useClawtrateSelector((state) =>
+    namesHomes(state.botHomes) ? state.botHomes?.find((home) => home.current)?.name : undefined,
   );
   // The team of a team's chat: absent for any other task, and once the team is removed.
   const botTeams = useClawtrateSelector((state) => state.botTeams);
   const team = botTeams?.find((each) => each.id === task?.teamChat?.teamId);
   const [measureName, nameClipped] = useClippedText(bot?.name);
-  const who = homeName ? `${bot?.name}, ${homeName}` : bot?.name;
+  const who = onHome ? `${bot?.name}, ${onHome}` : bot?.name;
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
@@ -2747,8 +2749,8 @@ export function Conversation({
       : `${who}, no task selected. Show details.`
     : "";
 
-  const pillTitle = homeName
-    ? [bot?.name, homeName, task && !task.isMain && !firstRun ? task.title : null]
+  const pillTitle = onHome
+    ? [bot?.name, onHome, task && !task.isMain && !firstRun ? task.title : null]
         .filter(Boolean)
         .join(" · ")
     : task && !firstRun && task.isMain !== true
@@ -3447,7 +3449,7 @@ export function Conversation({
             team={team}
             chat={task!.teamChat!}
             lead={bot}
-            machine={homeName}
+            machine={onHome}
             savedAt={saved?.at ?? null}
           />
         ) : bot ? (
@@ -3462,11 +3464,8 @@ export function Conversation({
             onClick={onOpenPanel}
           >
             <Avatar bot={bot} />
-            {homeName ? (
-              <span className="title-pill-home">
-                <bdi className="title-pill-name">{bot.name}</bdi>
-                <bdi className="title-pill-machine">{homeName}</bdi>
-              </span>
+            {onHome ? (
+              <TitleHome name={bot.name} home={onHome} />
             ) : (
               <bdi ref={measureName} className="title-pill-name">
                 {bot.name}

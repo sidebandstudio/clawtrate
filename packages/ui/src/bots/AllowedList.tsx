@@ -2,8 +2,9 @@
 // Rules page, and for every bot in Settings › Allowed without asking.
 
 import type { AllowedAction, Bot } from "@clawtrate/core";
-import { listDay } from "../format.ts";
-import { allowedRow, keptRuleRow } from "./rule-words.ts";
+import { useClawtrateSelector } from "../bridge.tsx";
+import { listDay, machineName } from "../format.ts";
+import { allowedOnlyOn, allowedRow, keptRuleRow } from "./rule-words.ts";
 
 /** Said where the engine's record can't say when an action was allowed. */
 const EARLIER = "Earlier";
@@ -39,6 +40,9 @@ export function AllowedList({
   /** The bot's name, for Remove's label on a page with several bots' lists. */
   from?: string;
 }) {
+  const machines = useClawtrateSelector((state) => state.workMachines);
+  const home = useClawtrateSelector((state) => machineName(state.connection));
+  const several = bot.allowed?.some((action) => action.on !== undefined);
   const remove = from === undefined ? "Remove" : `Remove from ${from}:`;
   return (
     <ul className={className} aria-label={label} data-testid={testId}>
@@ -53,17 +57,24 @@ export function AllowedList({
       {(bot.allowed ?? []).map((action, index) => {
         const row = allowedRow(action);
         const at = bot.allowedAt?.[index];
+        const { on } = action;
+        const only = !several
+          ? undefined
+          : allowedOnlyOn(
+              on === undefined ? home : machines?.find((machine) => machine.id === on)?.name,
+            );
         return (
           <li key={JSON.stringify(action)} className="b-row">
             <span className="b-row-main">
               <span>{row.title}</span>
               <small className="b-allowed-call">{row.detail}</small>
+              {only !== undefined && <small>{only}</small>}
             </span>
             {bot.allowedAt && (
               <span className="b-allowed-at">{at == null ? EARLIER : listDay(at)}</span>
             )}
             <Remove
-              label={`${remove} ${row.title}: ${row.detail}`}
+              label={`${remove} ${row.title}: ${row.detail}${only === undefined ? "" : ` (${only})`}`}
               off={off}
               onRemove={() => onRemove(action)}
             />

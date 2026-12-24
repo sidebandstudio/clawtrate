@@ -165,7 +165,10 @@ const groups = (html: string) =>
   [...html.matchAll(/<h4[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
 
 // Settings keeps the control that opened it: none here.
-beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+beforeAll(() => {
+  vi.stubGlobal("document", { activeElement: null });
+  vi.stubGlobal("innerHeight", 900);
+});
 
 describe("Settings on the engine", () => {
   it("#4654: lists Preferences, Bots, Access and System in order, names the Gateway section Computers, and opens Computers for it; a gateway's list keeps its own names", () => {

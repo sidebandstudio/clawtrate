@@ -241,6 +241,12 @@ function shownAction(request: AgentRequest, action: RequestAction): ApprovalActi
   return { ...rest, mail: { ...words, ...(shown && { files: shown }) } };
 }
 
+/** The computer an "Always allow" was given on, when it was another than the engine's own. */
+function givenOn({ answer }: AgentRequest): { on?: string } {
+  const on = (answer as { on?: unknown } | null)?.on;
+  return typeof on === "string" ? { on } : {};
+}
+
 export function approvalCard(request: AgentRequest, botId: string | null): ApprovalCard {
   const no = request.byOwner === true ? optionFor(request, "deny") : undefined;
   const asked = settingAsked(request.id);
@@ -285,7 +291,9 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       pluginId: null,
       toolName: null,
     },
-    ...(request.action === undefined ? {} : { action: shownAction(request, request.action) }),
+    ...(request.action === undefined
+      ? {}
+      : { action: { ...shownAction(request, request.action), ...givenOn(request) } }),
     ...(request.ownerOnly === true && { ownerOnly: true }),
     ...(request.accountsClosed === true && { accountsClosed: true }),
     ...(request.byOwner === true && { byOwner: true }),

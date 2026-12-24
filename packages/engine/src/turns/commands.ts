@@ -52,6 +52,9 @@ import {
   titleEvents,
   UNTITLED,
 } from "../tasks/commands.ts";
+import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts";
+import { stillHere } from "../devices/writes.ts";
+import { senderOf } from "./sender.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { retriedTurns } from "../tools/tool.ts";
@@ -634,8 +637,9 @@ function refusedForWork(
 /**
  * "Always allow": the request's action added to its bot's list, when the answer is the option
  * that allows it once and the action is one exact thing (`allowedOf`). The agent itself is only
- * ever told "once": the list is the engine's, which it checks before the next card. Never for a
- * tool the bot asks about before each use (`ruleAsked`).
+ * ever told "once": the list is the engine's, which it checks before the next card. It is kept with
+ * the computer the turn works on, and counts only there. Never for a tool the bot asks about before
+ * each use (`ruleAsked`).
  */
 function allowingForGood(
   state: StateView,
@@ -655,14 +659,20 @@ function allowingForGood(
   ) {
     return { refused: NOT_FOR_GOOD };
   }
-  return putOnAllowed(state, bot, allowed, commandId);
+  return putOnAllowed(state, bot, { ...allowed, ...givenOn(state, request.turnId) }, commandId);
+}
+
+/** The computer a turn works on, as an allowed action keeps it: none for the engine's own. */
+function givenOn(state: StateView, turnId: string): { on?: string } {
+  const on = state.turn(turnId)?.worksOn;
+  return on === undefined ? {} : { on };
 }
 
 /**
  * An approval its bot's list already allows, answered by the engine with the option that allows
  * it once: no card, and the request kept as answered by that standing answer. None when the action
- * isn't exact, isn't on the list, or the bot's rules hold it back, nor in a turn that asks for its
- * words (`asksForWords`).
+ * isn't exact, isn't on the list as given on the computer the turn works on, or the bot's rules hold
+ * it back, nor in a turn that asks for its words (`asksForWords`).
  */
 function standingAnswer(
   state: StateView,
@@ -678,7 +688,8 @@ function standingAnswer(
   const options = Array.isArray(payload.options) ? (payload.options as { id?: unknown }[]) : [];
   const once = options.find((option) => typeof option.id === "string" && ALLOW_ONCE.has(option.id));
   if (allowed === undefined || bot === undefined || once === undefined) return undefined;
-  if (!bot.allowed.some((each) => sameAllowed(each, allowed)) || ruledOut(bot.rules, allowed)) {
+  const here = { ...allowed, ...givenOn(state, id) };
+  if (!bot.allowed.some((each) => sameAllowed(each, here)) || ruledOut(bot.rules, allowed)) {
     return undefined;
   }
   return { optionId: once.id as string };
@@ -1593,23 +1604,29 @@ const PERSON: Record<string, Decider> = {
 
   /**
    * A person's emoji put on a message, or with `remove` taken off: kept on the message and shown,
-   * in the order they were added. One person on the engine, so each is on or off, not counted. The
-   * bot is never told.
+   * in the order they were added, each person's on or off by itself. The bot is never told.
    */
   "message.react"(state, command) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message === undefined) return { refused: NO_MESSAGE };
     const { emoji, remove = false } = command.payload;
     if (!isReaction(emoji) || typeof remove !== "boolean") return { refused: REACTION_NOT_ONE };
-    const on = message.reactions.includes(emoji);
+    const by = marksOf(state.team(), senderOf(command));
+    if (by === undefined) return NOTHING;
+    const kept = state.reactionsOn([message.id]).get(message.id) ?? [];
+    const same = (each: KeptReaction) => emojiOf(each) === emoji && giverOf(each) === by;
+    const on = kept.some(same);
     // Already as asked: nothing to write.
     if (on !== remove) return NOTHING;
-    if (!remove && message.reactions.length >= MAX_MESSAGE_REACTIONS) {
+    // Nobody can take off those of someone removed, so they don't count.
+    const counted = kept.filter((each) => giverOf(each) === stillHere(state, giverOf(each)));
+    const different = new Set(counted.map(emojiOf));
+    if (!remove && !different.has(emoji) && different.size >= MAX_MESSAGE_REACTIONS) {
       return { refused: REACTION_TOO_MANY };
     }
     const reactions = remove
-      ? message.reactions.filter((each) => each !== emoji)
-      : [...message.reactions, emoji];
+      ? kept.filter((each) => !same(each))
+      : [...kept, by === null ? emoji : { emoji, person: by }];
     const payload = { messageId: message.id, reactions };
     return { events: [{ kind: "message.reacted", taskId: message.taskId, payload }], effects: [] };
   },
@@ -1747,7 +1764,7 @@ const PERSON: Record<string, Decider> = {
       payload: {
         turnId: request.turnId,
         requestId: request.id,
-        answer: always ? { ...answer, always: true } : answer,
+        answer: always ? { ...answer, always: true, ...givenOn(state, request.turnId) } : answer,
       },
     };
     if (state.turn(request.turnId)?.status === "running") {

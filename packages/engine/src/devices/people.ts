@@ -1,6 +1,7 @@
 // The people of a team by name: the name the original owner gives themselves, and what a card says
 // of who answered it and who can. Names are worked out as each is sent, never kept with a card.
 import { readMeta, writeMeta } from "../schema.ts";
+import { handOverMarks } from "../tasks/marks.ts";
 import type { AgentRequest, Decider, Projector, StateView } from "../types.ts";
 import { isDeviceName, type MailSend, type PersonShown, type Scope } from "../wire/frames.ts";
 import { mailNotYours } from "../connections/record.ts";
@@ -93,12 +94,13 @@ export const PEOPLE_PROJECTORS: Record<string, Projector> = {
       String(payload.personId),
     );
   },
-  /** Their row stays, so what they wrote keeps their name. */
+  /** Their row stays, so what they wrote and reacted keeps their name. */
   "person.removed"(db, { payload, occurredAt }) {
     db.prepare("UPDATE people SET removed_at = ? WHERE id = ? AND removed_at IS NULL").run(
       occurredAt,
       String(payload.personId),
     );
+    handOverMarks(db, String(payload.personId));
   },
 };
 

@@ -1167,7 +1167,7 @@ describe("the hook before each tool is used, when asking", () => {
       ["Monitor", { command: "tail -f build.log" }],
       ["WebFetch", { url: "https://example.com/menu", prompt: "What is on it?" }],
       ["Agent", { ...HELP, isolation: "remote" }],
-      // One the engine doesn't know may go online.
+      // One the engine doesn't know.
       ["Lookahead", {}],
     ].entries() as Iterable<[number, [string, Record<string, unknown>]]>) {
       expect(await hook(tool, input), tool).toMatchObject(asked);
@@ -1178,6 +1178,11 @@ describe("the hook before each tool is used, when asking", () => {
         "Allow",
         "Decline",
       ]);
+    }
+    // Either rule alone asks about the one the engine doesn't know.
+    for (const only of ["shell", "web"]) {
+      const says = await asking([only]).beforeTool("t", hookInput(at, "Lookahead", {}, HELPERS[0]));
+      expect(says, only).toMatchObject(asked);
     }
     // What Claude Code would keep for good isn't offered, and a yes lets that one call run.
     const suggestions: PermissionUpdate[] = [

@@ -217,7 +217,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
       host: null,
       engineId: "engine-made-up",
     };
-    const page = createElement(AddPage, { home: "This Mac", onSsh() {} });
+    const page = createElement(AddPage, { home: "this Mac", homeAtStart: "This Mac", onSsh() {} });
     await mount(page, { workCode: [gone, code], engineKeyRenew: [{ kind: "made" }] });
     await press("Make a code");
     expect(text()).toContain(KEY_GONE);
@@ -227,7 +227,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     expect(text()).toContain(code.code);
     await act(() => shown.unmount());
 
-    const there = createElement(AddPage, { home: "studio", onSsh() {} });
+    const there = createElement(AddPage, { home: "studio", homeAtStart: "studio", onSsh() {} });
     await mount(there, { workCode: [gone, code] }, theirs);
     await press("Make a code");
     expect(text()).toContain(KEY_WORDS.there.gone("studio"));
@@ -236,6 +236,23 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     expect(asked).toEqual(["workCode", "workCode"]);
     expect(text()).toContain(code.code);
   });
+
+  it.each([
+    ["gone", "This Mac lost the key"],
+    ["unreadable", "on this Mac. Restart this Mac first."],
+  ] as const)(
+    "#2531: Add a computer with its key %s says this Mac small, and raised only at a sentence's head",
+    async (why, said) => {
+      const page = createElement(AddPage, {
+        home: "this Mac",
+        homeAtStart: "This Mac",
+        onSsh() {},
+      });
+      await mount(page, { workCode: [{ kind: "no-key", why }] }, theirs);
+      await press("Make a code");
+      expect(text()).toContain(said);
+    },
+  );
 
   it("#4551: another computer's phone code names that computer, with no button to make its key", async () => {
     const other: OtherComputer = {
@@ -300,7 +317,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
       const noKey = { kind: "no-key", why };
       const phone = (name: string) =>
         createElement(OtherPhone, { other: { name }, ask: 0, onAsked() {} });
-      const add = (home: string) => createElement(AddPage, { home, onSsh() {} });
+      const add = (home: string) => createElement(AddPage, { home, homeAtStart: home, onSsh() {} });
       // With no launcher in its place, the program's name alone, as before.
       const bare = { ...background, backgroundEngine: { state: "open", app: "on" } as const };
       for (const [page, answers, connection, words, run] of [

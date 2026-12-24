@@ -41,6 +41,8 @@ import {
 } from "./devices/mark.ts";
 import { cancelInvite, deviceFor, inviteFrom, mayInvite, peopleList } from "./devices/invites.ts";
 import { PEOPLE, PEOPLE_OFF, PEOPLE_REQUESTS } from "./devices/people-on.ts";
+import { isTheirMark, marksFor, reactionsFor } from "./devices/own-marks.ts";
+import type { KeptReaction } from "./tasks/marks.ts";
 import { sharedCheck, toldWay } from "./devices/sudo-check.ts";
 import {
   MAIL_UNSEEN,
@@ -64,7 +66,13 @@ import {
   whoseMessages,
   whoseRoutine,
 } from "./devices/whose.ts";
-import { RUN_TAKES_NO_ANSWER, unmarkedChanges, writesIn } from "./devices/writes.ts";
+import {
+  chatPerson,
+  isTheirs,
+  RUN_TAKES_NO_ANSWER,
+  unmarkedChanges,
+  writesIn,
+} from "./devices/writes.ts";
 import {
   answerableApproval,
   createPushNotifier,
@@ -725,7 +733,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
       }
       // Its open emails, and the cards for the owner alone, say anew whether it may allow them; with a
-      // team, every chat it has open says anew whose each message is and what it may do with it.
+      // team, every chat it has open says anew whose each message is, what it may do with it and which
+      // reactions are its person's.
       const [every, open] = record.view((state) => [
         state.team(),
         [...state.unansweredMail().map(({ taskId }) => taskId), ...state.ownersCards()],
@@ -926,7 +935,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       {
         t: "shell" as const,
         ...shared,
-        // Which machine a bot works on, or a run waits for, goes with the machines alone.
+        // Which machine a bot works on, was allowed something on, or a run waits for, goes with the
+        // machines alone.
         bots: managing
           ? bots.map((bot) => {
               // Read with no team too: a program that needs an update is then asked again.
@@ -937,7 +947,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                 ...(you !== undefined && old && { membersCantChat: "needs-update" as const }),
               };
             })
-          : bots.map(({ worksOn, ...bot }) => ({
+          : bots.map(({ worksOn, allowedOn: _, ...bot }) => ({
               ...bot,
               ...(member &&
                 cant({ id: bot.id, agent: bot.agent, worksOn }) && { cantChat: true as const }),
@@ -1445,7 +1455,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     record.view((state) => {
       if (!state.team()) return tasks;
       const from = (chatsFrom ??= state.chatsFrom());
-      return tasks.map((task) => chatFor(state, task, viewer, from));
+      const marked = marksFor(state, viewer);
+      return tasks.map((task) => chatFor(state, task, viewer, from, marked));
     });
   /** Whether a call is of the person this connection is sent to (`Call.yours`). */
   const isYours = (connection: Connection, startedBy: string | null | undefined): boolean =>
@@ -1501,13 +1512,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     const said = held.messages.filter(({ role }) => role === "person").map(({ id }) => id);
     const whose = record.view((state) => whoseMessages(state, said, viewer));
-    const messages = record.view((state) =>
-      held.messages.map((message) => ({
+    const messages = record.view((state) => {
+      const kept = state.reactionsOn(held.messages.map(({ id }) => id));
+      return held.messages.map((message) => ({
         ...message,
         ...whose.get(message.id),
         ...lineFor(state, message.id, message.line, viewer, devices),
-      })),
-    );
+        ...(kept.has(message.id) && reactionsFor(state, kept.get(message.id)!, viewer)),
+      }));
+    });
     const { requests } = held;
     if (requests === undefined) return { ...held, messages };
     // By the request as given: an email is left out of `held` for an app that can't show one.
@@ -1550,21 +1563,27 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
   };
   /**
-   * With a team, the viewer an event of a request, of a person's message or file, or of a line
-   * about the owner's accounts or what one person did is told apart for, and without one that of a card
-   * only some may allow, as it opens; undefined for any other.
+   * With a team, the viewer an event of a request, of a person's message, file or reaction, or of a
+   * line about the owner's accounts or what one person did is told apart for, and without one that
+   * of a card only some may allow, as it opens; undefined for any other.
    */
   const eventViewer = ({ kind, payload }: StoredEvent, to: Connection): Viewer | undefined =>
     (kind === "request.changed" ||
       kind === "request.answered" ||
       kind === "file.put" ||
+      kind === "message.reacted" ||
       (kind === "message.sent" && (payload.role === "person" || isToldApart(payload.line)))) &&
     ((kind === "request.changed" && opensTheirs(payload)) || record.view((state) => state.team()))
       ? viewerOf(to)
       : undefined;
-  /** Whether the connection is sent the event at all: a line for the owner only if it is theirs. */
-  const isSent = ({ payload }: StoredEvent, to: Connection): boolean =>
-    !isOwnersLine(payload.line) || viewerOf(to).owner;
+  /**
+   * Whether the connection is sent the event at all: a line for the owner only if it is theirs, and
+   * with a team a mark only if it is its own person's.
+   */
+  const isSent = ({ kind, payload }: StoredEvent, to: Connection): boolean =>
+    kind === "task.marked" && record.view((state) => state.team())
+      ? isTheirMark(payload, viewerOf(to))
+      : !isOwnersLine(payload.line) || viewerOf(to).owner;
   /** An event as the connection is sent it: a request's or a message's with its people now. */
   const eventFor = (given: StoredEvent, to: Connection, viewer = eventViewer(given, to)) => {
     const seen = viewEvent(given, to, isOwners(to.scopes ?? [], to.deviceId));
@@ -1580,6 +1599,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (viewer === undefined) return event;
     if (event.kind === "file.put")
       return { ...event, payload: record.view((state) => putFor(state, given, viewer)) };
+    if (event.kind === "message.reacted") {
+      const kept = given.payload.reactions as KeptReaction[];
+      const told = record.view((state) => reactionsFor(state, kept, viewer));
+      return { ...event, payload: { ...event.payload, ...told } };
+    }
     if (event.kind === "message.sent") {
       const id = String(event.payload.messageId);
       if (event.payload.role !== "person") {
@@ -2844,13 +2868,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /**
    * A machine bots work on has ended, however it ended: its bots are back on this engine, and each
-   * needs a subscription chosen here again. Committed once for each machine. `name`, the one it
-   * had, isn't known at a start.
+   * needs a subscription chosen here again. Said again of one already gone, it changes nothing but
+   * what was allowed there since. `name`, the one it had, isn't known at a start.
    */
   const machineGone = (machineId: string, name?: string): void => {
     try {
       record.commit({
-        id: `${REPORT_ID_PREFIX}machine.gone:${machineId}`,
+        id: `${REPORT_ID_PREFIX}machine.gone:${machineId}:${randomUUID()}`,
         kind: "machine.gone",
         payload: { machineId, here: names.own(), there: names.gone(name) },
         at: clock.now(),
@@ -2863,7 +2887,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   for (const { personId } of record.deviceRows().all())
     if (personId !== null && record.view((state) => state.person(personId)?.removed))
       devices.endPerson(personId);
-  // A machine whose end was not kept, as when the engine stopped first: its bots come back now.
+  // A machine whose end was not kept, as when the engine stopped first: its bots come back now,
+  // and what was allowed there goes.
   const machinesNow = devices.list(() => false, "machines").map(({ id }) => id);
   for (const machineId of record.machinesWorkedOn()) {
     if (!machinesNow.includes(machineId)) machineGone(machineId);
@@ -3449,7 +3474,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   /**
    * A bot's whole message or an open request, in a task no socket follows, or only one that said
-   * no one reads it (`task.unseen`), leaves it unread.
+   * no one reads it (`task.unseen`), leaves it unread. With a team it is so for the person whose chat
+   * it is, and only their own sockets count.
    */
   const markUnread = (event: StoredEvent): void => {
     const { taskId } = event;
@@ -3460,10 +3486,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           (event.kind === "message.sent" && event.payload.role === "bot"))) ||
       (event.kind === "request.changed" && event.payload.status === "open");
     if (!arrived || taskId === null) return;
-    const reads = (connection: Connection) =>
-      connection.tasks.has(taskId) && !connection.unseen.has(taskId);
-    if ([...connections].some(reads)) return;
     try {
+      const whose = record.view((state) =>
+        state.team() ? { person: chatPerson(state, taskId) } : undefined,
+      );
+      const reads = (connection: Connection) =>
+        connection.tasks.has(taskId) &&
+        !connection.unseen.has(taskId) &&
+        (whose === undefined || isTheirs(viewerOf(connection), whose.person));
+      if ([...connections].some(reads)) return;
       record.commit({
         id: `${REPORT_ID_PREFIX}unread:${event.eventId}`,
         kind: "task.mark",

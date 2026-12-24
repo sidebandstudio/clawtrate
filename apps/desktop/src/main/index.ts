@@ -7,6 +7,7 @@ import {
   parseBridgeCommand,
   crossedRefusal,
   type ClawtrateState,
+  type ClockStyle,
   type HandedFilesSaveResult,
   type HandedSaveResult,
   type HostInfo,
@@ -77,7 +78,7 @@ import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
 import { speechLanguage, type SpeechLanguage } from "./speech-language.ts";
-import { requestsWith } from "./speech-request.ts";
+import { type Carry, requestsWith } from "./speech-request.ts";
 import { bindSpeechServices, speechServices, type SpeechServiceStore } from "./speech-services.ts";
 import { callSounds } from "./call-sound.ts";
 import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
@@ -412,6 +413,20 @@ function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">):
   );
 }
 
+/** How this computer writes a time of day, as the times in Settings do. */
+const clockHere = (): ClockStyle => {
+  const locale = app.getSystemLocale();
+  const chosen = (key: string) =>
+    process.platform === "darwin" && systemPreferences.getUserDefault(key, "boolean");
+  return {
+    ...(locale !== "" && { locale }),
+    // 12 or 24 hours where the person chose other than their region's.
+    ...(chosen("AppleICUForce24HourTime")
+      ? { hour12: false }
+      : chosen("AppleICUForce12HourTime") && { hour12: true }),
+  };
+};
+
 /** The settings the app's page keeps, asked of the page the window shows now. */
 const pageSettingsHere = pageSettings((id, ask) => {
   if (!window || window.isDestroyed() || committedPage?.contents !== window.webContents)
@@ -429,6 +444,13 @@ function stillAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">)
   const commits = pageCommits;
   return () => pageCommits === commits && fromAppPage(event);
 }
+
+/**
+ * Chromium's network, for the system's proxy and the certificates the Mac trusts. A session of its
+ * own, in memory: the page's (`lockDownSession`) reaches no address.
+ */
+const toSpeechService: Carry = (url, init) =>
+  session.fromPartition("speech-services", { cache: false }).fetch(url, init);
 
 /** Whether a command-line switch was given, to Chromium or to the app, before any `--`. */
 function hasSwitch(name: string): boolean {
@@ -534,11 +556,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       speech.language,
       () => calling?.stopSample(),
       services,
-      // Chromium's network, for the system's proxy and the certificates the Mac trusts. A session
-      // of its own, in memory: the page's (`lockDownSession`) reaches no address.
-      requestsWith(services.key, (url, init) =>
-        session.fromPartition("speech-services", { cache: false }).fetch(url, init),
-      ),
+      requestsWith(services.key, toSpeechService),
     );
   }
   if (calls) {
@@ -1207,6 +1225,8 @@ async function main(): Promise<void> {
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
+      // Electron says it again once the open windows have closed: how it was is the first time's.
+      if (quitting) return;
       // With no window open, the new version opens none, and has its Dock icon if this one had it.
       // A window put away counts as none: its unsent words held the install until they went.
       if (!window || putAway)
@@ -1293,6 +1313,7 @@ async function startInterface(): Promise<void> {
       app.getPath("userData"),
       () => secureBox,
       () => dictation?.sourceChanged(),
+      toSpeechService,
     );
     const shown = dictateSwitch(kept("dictate"));
     speech = {
@@ -1798,6 +1819,7 @@ async function startInterface(): Promise<void> {
     openedWith,
     startedAway: atLogin,
     now: () => Date.now(),
+    clock: clockHere,
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     changed(snapshot) {

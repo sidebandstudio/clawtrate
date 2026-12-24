@@ -324,7 +324,9 @@ export type ConnectionState = {
   bundledEngine?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
-   * the engine's owner, the computer's name to a paired app, "this computer" when not told.
+   * the engine's owner, the computer's name to a paired app, "this computer" when not told. The
+   * desktop app on this Mac's background engine is paired, and says "this Mac" too, or the
+   * person's own name for it.
    */
   computer?: string;
   /** The desktop app on its engine: the other computer it remembers, when there is one. */
@@ -485,11 +487,14 @@ export type SendLimits = {
 /**
  * One action a bot does without asking, from an approval the person answered "Always allow": a
  * command by its exact text, a change of one file by its exact path, or a tool by its exact name.
+ * It counts only where it was given: `on` is that computer (`WorkMachine.id`), left out for the
+ * engine's own.
  */
-export type AllowedAction =
+export type AllowedAction = (
   | { kind: "command"; command: string }
   | { kind: "file_change"; path: string }
-  | { kind: "tool"; tool: string };
+  | { kind: "tool"; tool: string }
+) & { on?: string };
 
 /** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
 export type BotClosedTo = "all" | readonly string[];

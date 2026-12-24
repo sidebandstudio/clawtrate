@@ -230,9 +230,17 @@ const joinCommand = (code: Extract<WorkCode, { kind: "made" }>) =>
 
 /**
  * Add a computer: a code another computer joins with, good once for 5 minutes, and where to use
- * it there; then setting one up over SSH, as before.
+ * it there; then setting one up over SSH, as before. `homeAtStart` is `home` at the head of a sentence.
  */
-export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
+export function AddPage({
+  home,
+  homeAtStart,
+  onSsh,
+}: {
+  home: string;
+  homeAtStart: string;
+  onSsh: () => void;
+}) {
   const bridge = useBridge();
   const { connection, botHomes } = useClawtrateState();
   const keyWords = keyWordsOf(connection, botHomes);
@@ -265,7 +273,11 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
             {code?.kind === "failed" ? (
               <small role="alert">{W.codeFailed}</small>
             ) : noKey ? (
-              <small role="alert">{makesKey ? keyLine(noKey) : keyWords[noKey.why](home)}</small>
+              <small role="alert">
+                {makesKey
+                  ? keyLine(noKey)
+                  : keyWords[noKey.why](noKey.why === "gone" ? homeAtStart : home)}
+              </small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
             ) : (
@@ -303,9 +315,10 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
               </button>
             </div>
             {command === null ? (
-              <small>{W.noAddress(home)}</small>
+              <small>{W.noAddress(homeAtStart)}</small>
             ) : (
               <>
+                <small>{W.controls(home)}</small>
                 <small>{W.joinThere}</small>
                 <Code line={command} />
               </>

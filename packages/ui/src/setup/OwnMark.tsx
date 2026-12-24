@@ -25,14 +25,16 @@ const halves = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
 
 /**
  * `there`: the computer as a sentence names it, and `homeId` its id where it has one. `here`: this
- * one. `connectedOn`: the connection it is on; null while it isn't connected, when only a sheet
- * already open shows. `told`: how many times the engine told this device of a mark; at each its own
+ * one. `network`: this Mac's name on the network, where its own background engine marks it: the sheet
+ * says that one, for the person to compare with what Terminal asks. `connectedOn`: the connection it
+ * is on; null while it isn't connected, when only a sheet already open shows. `told`: how many times the engine told this device of a mark; at each its own
  * mark is read again, whichever window made the code and however the connection went meanwhile.
  * `opened`: Settings was opened for this row, so it takes the keyboard once it is there.
  */
 export function OwnMark({
   here,
   there,
+  network,
   homeId,
   connectedOn,
   told,
@@ -41,6 +43,7 @@ export function OwnMark({
 }: {
   here: string;
   there: string;
+  network?: string | undefined;
   homeId: string | undefined;
   connectedOn: string | null;
   told?: number | undefined;
@@ -206,8 +209,8 @@ export function OwnMark({
         >
           <SheetBody
             sheet={sheet}
-            here={here}
-            there={there}
+            here={network ?? here}
+            there={network ?? there}
             homeId={homeId}
             live={connectedOn !== null}
             making={pending === "code"}

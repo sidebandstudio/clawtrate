@@ -76,6 +76,13 @@ export function offUntil(offFor: OffFor, now: Date, quiet: QuietHours): number {
   return shown.find((at) => at > now.getTime())!;
 }
 
+/** The time "Until…" starts at: the next full hour at least an hour away. */
+export function untilFirst(now: Date): ClockTime {
+  const at = new Date(now.getTime() + HOUR_MS);
+  if (at.getMinutes() + at.getSeconds() + at.getMilliseconds() > 0) at.setHours(at.getHours() + 1);
+  return { hour: at.getHours(), minute: 0 };
+}
+
 /** Whether an end kept as `until` still stands at `now`. */
 export const stillOff = (until: number, now: number): boolean =>
   until > now && until - now <= MAX_OFF_MS;
@@ -85,8 +92,10 @@ export type ClockStyle = { locale?: string; hour12?: boolean };
 
 /** A time of day as a sentence has it: "8 AM", "5:30 PM", or "08:00" on a 24-hour clock. */
 export function timeWords(at: Date, { locale, hour12 }: ClockStyle = {}): string {
+  // By its cycle: some regions write midnight as 24:00 when only told that it isn't 12 hours.
+  const chosen = hour12 === undefined ? {} : hour12 ? { hour12 } : { hourCycle: "h23" as const };
   const as = (more: Intl.DateTimeFormatOptions) =>
-    new Intl.DateTimeFormat(locale, { ...more, ...(hour12 !== undefined && { hour12 }) });
+    new Intl.DateTimeFormat(locale, { ...more, ...chosen });
   const half = as({ hour: "numeric" }).resolvedOptions().hour12 === true;
   const words = as(
     half

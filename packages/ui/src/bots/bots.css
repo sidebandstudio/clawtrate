@@ -368,11 +368,24 @@ button.b-job-text {
   max-height: 35vh;
 }
 
-/* It grows with its words, and scrolls once a long request reaches the field's cap. */
+/* First setup's request: one line until more is typed, then as tall as its words, and it scrolls
+   once a long one reaches the field's cap. */
 .b-job[data-grow] {
   min-height: 0;
   resize: none;
   overflow-y: auto;
+}
+
+/* Empty, it stays one line: an example longer than the field is cut, not wrapped. */
+.b-job[data-grow]::placeholder {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The subscriptions stand clear of the field over them, and of the ring it has while typed in. */
+.b-sheet[data-first] .b-field + [role="radiogroup"] {
+  margin-top: var(--space-3);
 }
 
 .b-job {
@@ -1341,13 +1354,26 @@ button.b-choice[data-state="unready"]:hover {
   height: 44px;
 }
 
+/* First-bot setup's fields are as tall as their words, at every width and on touch. */
+.b-sheet[data-first] .b-job.input {
+  height: auto;
+  field-sizing: content;
+}
+
+/* On touch, one line is as tall as Name. */
+[data-input="touch"] .b-sheet[data-first] .b-job[data-grow] {
+  min-height: 56px;
+}
+
 /* First-bot setup fits whole in a 1440×900 window (#2913): its job field starts one line tall,
    like Name, and grows as the person types, and its gaps are a step tighter. A phone scrolls. */
 @media (min-width: 688px) {
   .b-sheet[data-first] .b-job {
-    height: auto;
     min-height: 44px;
-    field-sizing: content;
+  }
+
+  [data-input="touch"] .b-sheet[data-first] .b-job {
+    min-height: 56px;
   }
 
   /* Empty, it stays one line: its example, longer than the field, doesn't widen it to two. */
@@ -3416,6 +3442,59 @@ button.b-open > .icon {
   background-color: var(--bg-bubble);
 }
 
+/* Off for a while (OffForAWhile.tsx): the choice beside a switch that is off, a button's fill and
+   height. */
+.off-for {
+  display: flex;
+  flex: none;
+}
+
+.off-for .b-select {
+  min-height: 36px;
+  padding-block: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+}
+
+.off-for .b-select:hover {
+  background: var(--button-fill-hover);
+}
+
+.off-for .b-select span {
+  font-size: var(--text-sm);
+}
+
+[data-input="touch"] .off-for .b-select {
+  min-height: 44px;
+}
+
+/* In a bot's settings the choice stands next to the switch, at the row's end. */
+.b-notify > div > .off-for {
+  margin-left: auto;
+}
+
+/* Its time there belongs to the row above it: no line between, its name under that row's, and room
+   for the ring of a field in use. */
+.b-notify > .off-until {
+  min-height: 0;
+  margin-top: 0;
+  padding: 2px 0 14px;
+  border-top: 0;
+}
+
+/* The time and "Turn on now" fade in, and only that. */
+.off-until,
+.task-notify-on {
+  animation: b-found-in 160ms ease-out;
+}
+
+/* A task's: "Turn on now" close under what it is of. */
+.button.task-notify-on {
+  align-self: flex-start;
+  margin-top: -10px;
+}
+
 .quiet-hours-times[data-inactive="true"] .quiet-hours-time,
 .quiet-hours-times[data-inactive="true"] .input:disabled {
   color: var(--text-faint);
@@ -3435,9 +3514,11 @@ button.b-open > .icon {
   padding: 8px 0;
 }
 
-/* Messages from other bots: its choice stays whole beside the row's name and line. */
-.b-fast select.b-select {
+/* Messages from other bots: its choice stays whole beside the row's name and line, and its arrow
+   stands under the other rows'. */
+.b-fast .b-select {
   flex-shrink: 0;
+  margin-right: -14px;
 }
 
 .b-fast-line {
@@ -3505,6 +3586,11 @@ button.b-open > .icon {
     grid-template-columns: subgrid;
     grid-column: 1 / -1;
   }
+}
+
+/* One time alone stays beside its name at every width. */
+.off-until > .quiet-hours-time {
+  display: flex;
 }
 
 /* A bot's instructions as the gateway now has them, in the note of a file changed elsewhere

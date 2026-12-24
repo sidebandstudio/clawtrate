@@ -363,6 +363,28 @@ gh workflow run engine-real-update.yml -f previous=<the release before> -f candi
 
 Each round's verdict is `passed`, `failed`, `inconclusive` (the feed offered a newer release than the candidate) or `skipped`: the release before has the calls switched off, as the one before the first release with them on does, so there is nothing to update from with them, and the round says so in its log. The run fails only when a round failed or left no result; read the verdict from the `engine-real-update-summary` artifact. The summary reads each round's result by the artifact ID its job gave, so a round run again is read from its own attempt, never from the earlier attempt's artifact of the same name ([summary.ts](../../e2e-packaged/engine-real-update/summary.ts)). The busy round waits for the feed's offer before it starts its turn, as a release just published can take minutes to reach the feed. A pull request that changes the workflow or its check runs it against the two newest releases with `-f stand_in=true`: an engine with the calls off is updated by the commands the calls run, `clawtrate-engine update [--check] --json` in a session of its own, which must end updated to the new version. Such a pass says "stand-in: `clawtrate-engine update` commands", never that it went through the app's calls.
 
+### Check an update beside a background engine
+
+The [Background update](../../.github/workflows/background-update.yml) workflow checks that a Mac app connected to the engine in the background of the same Mac updates itself and comes back on that engine. It is started by hand only, with two published versions, and nothing waits for it. On GitHub-hosted Macs that are discarded afterwards, it installs the first version's engine as a service with a stand-in for `codex app-server` ([stand-in-codex.mjs](../../e2e-packaged/background-update/stand-in-codex.mjs)), and opens the first version's app through Launch Services on its ordinary data folder ([check.ts](../../e2e-packaged/background-update/check.ts)). A second device, a connection of the check's own on the same Mac, makes a bot and a chat. The check then presses the app's own Update button, Download and Restart. Never run `check.ts` on a person's Mac: it installs a service, writes to the keychain and replaces the app.
+
+```sh
+gh workflow run background-update.yml -f from=<version> -f to=<version>
+```
+
+It runs two rounds, each on a Mac of its own. In `first`, the app connects by itself as the engine's first device. In `let-in`, that connection is ended, Connect again is pressed in the app, and the second device says yes. A round passes only when all of this holds after the update ([verdict.ts](../../e2e-packaged/background-update/verdict.ts)):
+
+- The app is the second version, signed as the one before, and runs the installed copy's code.
+- Its window was open again before the check pressed or read anything.
+- It is connected to the same engine as the same device, with no engine of its own.
+- The same bot and chat are in the engine's record and in the window.
+- No question is on the screen, the app's or macOS's.
+- One copy of the app runs, with no process left from before.
+- The engine's process never stopped, and it still has its version.
+
+A round fails, and says that it wasn't checked, when the first version gave it nothing to check. It also fails when the app is offered another version than the second. The run passes only when both rounds do. The `background-update-summary` artifact holds the answer, with the macOS each round ran on.
+
+`-f rehearse=true` tries only the update and the presses, in one round. Its app has no bots and opens on the welcome page, so the check presses Skip for now there, before the update and after it. Its verdict is `rehearsed`, never `passed`.
+
 ### The owner's signed trial
 
 **Mac, Apple silicon and Intel.** On each architecture use two consecutive Developer ID-signed, notarized builds and their exact ZIPs on an isolated feed. Inspect the designated requirement and full version in each signed bundle. Test both allowed track transitions. Try an unsigned or ad hoc app, another signer, an unsafe or different archive, another architecture, another product and an older or unrelated same-identity release. Observe ShipIt state during Check, Download and an ordinary quit before Restart. None should stage an update. After confirmed Restart, record loopback requests, ATS and proxy behavior, listener closure, OS security-service traffic and the order of staging. Exercise quit during stage, helper error and retry, canceled authorization and supported writable and protected installation locations. Complete a restart and check data preservation. Independently compare intended and installed bundle identities. Confirm that Clawtrate reports only the version it actually reads after relaunch.

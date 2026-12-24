@@ -92,12 +92,14 @@ export const askAgain = defineTool({
   ownCard: true,
   async run({ action }, context) {
     const { bot } = mine(context);
+    // This tool is only given here, so it speaks of what was allowed here.
+    const allowed = bot.allowed.filter(({ on }) => on === undefined);
     // A command may start or end with a space or a line break, which a bot seldom gives.
     const found =
-      bot.allowed.find((each) => allowedText(each) === action) ??
-      bot.allowed.find((each) => allowedText(each).trim() === action.trim());
+      allowed.find((each) => allowedText(each) === action) ??
+      allowed.find((each) => allowedText(each).trim() === action.trim());
     if (found === undefined) {
-      const list = bot.allowed.map((each) => JSON.stringify(allowedText(each))).join(", ");
+      const list = allowed.map((each) => JSON.stringify(allowedText(each))).join(", ");
       return refuse(
         list === ""
           ? "There is nothing you do without asking by an Always allow. Nothing was changed."

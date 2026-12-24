@@ -136,6 +136,8 @@ export type ApprovalAction = {
   reason?: string;
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
+  /** Answered with "Always allow" on another computer than the engine's own: that one's id. */
+  on?: string;
   /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
   closesAccounts?: true;
 };
@@ -177,11 +179,12 @@ const started = (words: string): string => `${words.charAt(0).toUpperCase()}${wo
 export function allowedActionOf(action: ApprovalAction | undefined): AllowedAction | null {
   if (action?.exact !== true || action.tool?.startsWith("mcp__")) return null;
   const [path] = action.paths ?? [];
+  const on = action.on !== undefined && { on: action.on };
   if (action.kind === "command" && action.command)
-    return { kind: "command", command: action.command };
+    return { kind: "command", command: action.command, ...on };
   if (action.kind === "file_change" && action.paths?.length === 1 && path)
-    return { kind: "file_change", path };
-  if (action.kind === "tool" && action.tool) return { kind: "tool", tool: action.tool };
+    return { kind: "file_change", path, ...on };
+  if (action.kind === "tool" && action.tool) return { kind: "tool", tool: action.tool, ...on };
   return null;
 }
 

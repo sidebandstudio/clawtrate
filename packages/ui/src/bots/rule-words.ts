@@ -73,14 +73,14 @@ export function ruleDetail(pattern: string): string {
 
 /**
  * What a denied call would have done: "running programs", "using mail's send", "messaging another
- * bot". For the web rule it is the engine's `what`: "using the web", or a tool the engine doesn't
- * know, by its name.
+ * bot". For the web rule it is the engine's `what`: "using the web", or a tool by its name, as for
+ * one the engine doesn't know under either rule.
  */
 function usedWords(pattern: string, what: string): string {
   const own = ownOf(pattern);
   if (own) return own.doing;
   const kind = kindOf(pattern);
-  if (kind === "shell") return "running programs";
+  if (kind === "shell") return what.startsWith("using ") ? what : "running programs";
   if (kind === "web") return what;
   if (kind === "builtin") return `using ${pattern}`;
   const { server, tool } = partsOf(pattern);
@@ -326,6 +326,10 @@ export function allowedRow(action: AllowedAction): { title: string; detail: stri
   };
 }
 
+/** Under each action of a bot allowed something on another computer: each counts only where it was. */
+export const allowedOnlyOn = (computer: string | undefined): string =>
+  `Only on ${computer ?? "another computer"}`;
+
 /**
  * Settings › Allowed without asking, over every bot's: with several computers, of which one. With
  * `kept`, the page also lists what a program kept, where another rule may still allow the same, so
@@ -394,9 +398,15 @@ export function neverAskWords(names: readonly string[]): {
   };
 }
 
-/** The chat's line after "Always allow". */
-export const alwaysAllowedLine = (name: string, action: AllowedAction): string =>
-  `Always allowed. ${name} ${allowedDoes(action)} without asking.`;
+/** The chat's line after "Always allow"; with the computer it counts on, when that is another. */
+export const alwaysAllowedLine = (
+  name: string,
+  action: AllowedAction,
+  computer?: string,
+): string => {
+  const there = action.on === undefined ? "" : `On ${computer ?? "that computer"}, `;
+  return `Always allowed. ${there}${name} ${allowedDoes(action)} without asking.`;
+};
 
 // "Ask first" (`Bot.askFirst`): the tools a bot asks about before each use, beside its rules.
 

@@ -1,15 +1,12 @@
 // The words of marking this device as the owner's own on another computer. `here` is this computer
 // as a sentence names it ("this Mac"), `there` the computer it is marked on. What the
-// administrator's Terminal says is the engine's own.
+// administrator's Terminal says is the engine's own. For this Mac's own background engine the row says
+// this Mac, and the sheet the network name, which Terminal asks about too.
 import type { OwnMarkEnd } from "@clawtrate/core";
+import { atStart } from "../format.ts";
 
 /** This device's own row on its computer's page: its test id, and what Settings opens at. */
 export const OWN_MARK_ROW = "own-mark";
-
-const first = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
-/** A computer at the head of a sentence: a name of its own stays as it is written. */
-const atHead = (there: string) => (there.startsWith("this ") ? first(there) : there);
 
 /** What is said of a request that ended with nothing marked. */
 const ENDED: Record<Exclude<OwnMarkEnd, "marked">, (here: string, there: string) => string> = {
@@ -17,8 +14,8 @@ const ENDED: Record<Exclude<OwnMarkEnd, "marked">, (here: string, there: string)
   wrong: () => "The code was typed wrong three times. Nothing changed.",
   expired: () => "This code has expired.",
   replaced: () => "A newer code took this one's place.",
-  failed: (here, there) => `${atHead(there)} couldn't mark ${here} as yours. Nothing changed.`,
-  gone: (here, there) => `${first(here)} can't be marked as yours on ${there} any more.`,
+  failed: (here, there) => `${atStart(there)} couldn't mark ${here} as yours. Nothing changed.`,
+  gone: (here, there) => `${atStart(here)} can't be marked as yours on ${there} any more.`,
   lost: (_here, there) => `The connection to ${there} was lost. Once it's back, get a new code.`,
 };
 
@@ -28,11 +25,11 @@ export const OWN_MARK_WORDS = {
   line: (here: string, there: string) =>
     `Then bots ${here === there ? "here" : "there"} know it's you, for example when you ask about your other computers.`,
   unconfirmable: (there: string) =>
-    `${atHead(there)} doesn't ask for a password in Terminal, so it can't confirm that you're its owner. Turn the password for sudo back on there to mark a device as yours.`,
+    `${atStart(there)} doesn't ask for a password in Terminal, so it can't confirm that you're its owner. Turn the password for sudo back on there to mark a device as yours.`,
   notAdministrator: (there: string) =>
     `Your bots' account on ${there} isn't an administrator, so no device can be marked as yours there.`,
   /** The row once it is. */
-  mine: first,
+  mine: atStart,
   yours: "Yours",
   unmark: "Not mine",
   unmarking: "Saving…",
@@ -64,8 +61,8 @@ export const OWN_MARK_WORDS = {
   /** `there` is this computer too, where the bots run on it apart from the app. */
   marked: (here: string, there: string) =>
     here === there
-      ? `${first(here)} is now marked as yours.`
-      : `${atHead(there)} now knows ${here} is yours.`,
+      ? `${atStart(here)} is now marked as yours.`
+      : `${atStart(there)} now knows ${here} is yours.`,
   ended: (end: Exclude<OwnMarkEnd, "marked">, here: string, there: string) =>
     ENDED[end](here, there),
   done: "Done",

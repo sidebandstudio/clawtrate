@@ -23,6 +23,7 @@ import {
   type OtherComputerPhoneCode,
   type OtherComputerRead,
   type Store,
+  WHILE_OPEN,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import {
@@ -710,7 +711,7 @@ export type OtherComputerRuntime = EngineHostRuntime & {
 /** This Mac's background engine, listed beside the app's own. */
 export const THIS_MAC = "This Mac";
 /** The app's own engine, while the background engine is listed beside it. */
-export const THIS_MAC_OWN = "This Mac, while Clawtrate is open";
+export const THIS_MAC_OWN = `${THIS_MAC}, ${WHILE_OPEN}`;
 
 export function botHome(
   id: string,
@@ -1175,6 +1176,20 @@ export async function withOtherComputer(
     seen.set(code, now());
     for (const old of seen.keys()) if (seen.size > SEEN_CODES) seen.delete(old);
   };
+  /**
+   * The state of this computer's client. On this Mac's background engine it is an engine's, on this
+   * Mac, also before the first welcome says so.
+   */
+  const localState = (): ClawtrateState => {
+    const { state } = localClient;
+    if (!local.joined) return state;
+    const connection = {
+      engine: true as const,
+      computer: local.joined.computer(),
+      ...state.connection,
+    };
+    return { ...state, connection };
+  };
   const shown = (): ClawtrateState => {
     const told = background?.shown();
     const state = listedShown(told);
@@ -1183,9 +1198,10 @@ export async function withOtherComputer(
       : { ...state, connection: { ...state.connection, backgroundEngine: told } };
   };
   const listedShown = (told: BackgroundEngine | undefined): ClawtrateState => {
-    const here = localClient.state.connection.computer ?? "this computer";
+    const mine = localState();
+    const here = mine.connection.computer ?? "this computer";
     const botHomeId = focused?.id ?? localId;
-    if (remotes.size === 0) return { ...localClient.state, botHomeId };
+    if (remotes.size === 0) return { ...mine, botHomeId };
     const state =
       focused && ended(focused)
         ? {
@@ -1196,13 +1212,13 @@ export async function withOtherComputer(
               error: focused.client.state.connection.error,
             },
           }
-        : current().state;
+        : (focused?.client.state ?? mine);
     const beside = !local.joined && [...remotes.values()].some((remote) => isHere(remote.kept));
     const botHomes = [
       homeHere(localId, beside ? THIS_MAC_OWN : here, !focused, {
-        ...localClient.state,
+        ...mine,
         connection: {
-          ...localClient.state.connection,
+          ...mine.connection,
           ...(told && { backgroundEngine: told }),
         },
       }),

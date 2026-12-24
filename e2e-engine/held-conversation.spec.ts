@@ -611,3 +611,38 @@ test("F-081 F-089 F-095 F-433: the busy line shows within a second of a send; wh
   expect(phrases.length).toBeGreaterThan(0);
   expect(phrases.every((phrase) => phrase.trim() !== "" && !/Redpoll/.test(phrase))).toBe(true);
 });
+
+test("#5081: what is typed while the connection drops and comes back goes on where the message was", async ({
+  page,
+}) => {
+  const engine = await startCrashingEngine();
+  try {
+    await seedBot(engine.url, "Razorbill");
+    await openMain(page, "Razorbill", engine.url);
+    const strip = page.getByTestId("status-strip");
+    await field(page).click();
+    await page.keyboard.type("at ");
+    // The field itself, to see that it is never drawn anew.
+    const drawn = await field(page).elementHandle();
+
+    engine.outage(true);
+    await engine.crash();
+    await expect(strip).toContainText(WAITING);
+    await page.keyboard.type("11");
+    await expect(field(page)).toHaveValue("at 11");
+
+    // Retry's own press would take the keyboard from the message: it is pressed without the pointer.
+    engine.outage(false);
+    await strip.getByRole("button", { name: "Retry now" }).evaluate((button) => {
+      (button as HTMLButtonElement).click();
+    });
+    await expect(strip.filter({ hasText: WAITING })).toHaveCount(0);
+    await expect(page.getByTestId("send")).toBeEnabled();
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.type("30");
+    await expect(field(page)).toHaveValue("at 1130");
+    expect(await field(page).evaluate((now, before) => now === before, drawn)).toBe(true);
+  } finally {
+    await engine.stop();
+  }
+});

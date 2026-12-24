@@ -202,17 +202,37 @@ const NAMES_WHO: ReadonlySet<string> = new Set([
   "bot.changed",
 ]);
 
+/** Those that, with a team, also keep who did what reads a chat (`tasks/marks.ts`), or reacted. */
+const NAMES_WHO_READ: ReadonlySet<string> = new Set([
+  "task.pinned",
+  "task.archived",
+  "task.restored",
+  "message.unlinked",
+  "message.reacted",
+  "message.steered",
+  "turn.stopping",
+  "turn.cancelled",
+  "turn.moved-first",
+  "request.skipped",
+]);
+
 /**
  * The events of a client's command, each message it sends, each routine it makes and each change
  * its decider gave `SENDER` stamped with who sent it, whatever the payload said. A chat it makes,
  * a new bot's main one too, keeps the person who sent it (`chatFrom`), but for one a routine's run
  * makes, which is from who the routine is, and a bot's next main chat (`nextMain`). A chat's name
  * keeps who gave it (`titledBy`). An answer to a request keeps who gave it, and a file who put it
- * or took it back.
+ * or took it back. With a team, so does what someone does in a chat, but not a run that ends as
+ * people are changed: that reads no chat.
  * Any other command's events are kept as made: the engine's own messages carry their speaker from
  * where they came.
  */
-export function stamped(kind: string, from: From | undefined, event: NewEvent): NewEvent {
+export function stamped(
+  kind: string,
+  from: From | undefined,
+  event: NewEvent,
+  team: boolean,
+): NewEvent {
   if (from === undefined) return event;
   const { allowed, person } = from;
   const who = senderOf({ from });
@@ -224,7 +244,9 @@ export function stamped(kind: string, from: From | undefined, event: NewEvent): 
     const titled = event.payload.title === "" ? {} : { titledBy: who };
     return { ...event, payload: { ...event.payload, ...speaker, ...titled } };
   }
-  if (NAMES_WHO.has(event.kind)) return { ...event, payload: { ...event.payload, speaker: who } };
+  const reads = team && NAMES_WHO_READ.has(event.kind) && !kind.startsWith("person.");
+  if (reads || NAMES_WHO.has(event.kind))
+    return { ...event, payload: { ...event.payload, speaker: who } };
   const message = event.kind === "message.sent" && event.payload.byClient === true;
   const routine =
     (kind === "checkin.create" && event.kind === "checkin.created") ||

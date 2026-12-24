@@ -832,6 +832,26 @@ describe("a new task on the engine (F-282)", () => {
     expect(drawn.backs).toEqual([]);
   });
 
+  it("#3220: pushed, New task's field takes the focus only once the push has ended, so the bar's Back never empties as it ends", async () => {
+    const ended: Array<() => void> = [];
+    const stop = vi.fn();
+    const drawn = await drawOn(await engineChat([]), {
+      newTask: true,
+      bar: {
+        setOptions: vi.fn(),
+        holdBack: vi.fn(),
+        onShown: (run) => (ended.push(run), stop),
+      },
+    });
+    input.focus.mockClear();
+    expect(field(drawn).props.autoFocus).toBe(false);
+    await act(async () => ended[0]!());
+    expect(input.focus).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalled();
+    // Focused as the field's own autoFocus would, VoiceOver stays where the push left it.
+    expect(native.focused).toEqual([]);
+  });
+
   it("F-708: opens as the start of a conversation with the bot: its picture, its name and what Send does", async () => {
     const drawn = await drawOn(await engineChat([]), { newTask: true });
     expect(drawn.renderer.root.findAllByType(Avatar).map((each) => each.props.size)).toContain(

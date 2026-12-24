@@ -1663,7 +1663,7 @@ it("#4187: a message from there leaves its task unread, and one queued there can
   f.steps = [HOLD];
   f.chat.receive(f.message(link));
   await vi.waitFor(() => expect(f.given.length).toBe(2));
-  expect(f.record.snapshot(taskId).task?.unread).toBe(true);
+  expect(f.record.view((state) => state.unreadOf("sam").has(taskId))).toBe(true);
 
   for (const kind of ["queued.cancel", "queued.take-back"]) {
     const queued = f.chat.receive(f.message(link, { text: kind }));
