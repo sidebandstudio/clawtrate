@@ -76,9 +76,9 @@ export const SERVICE_WORDS = {
   faceName: "Use its own name",
   /** Slack alone: Discord shows every answer as Clawtrate's. */
   faceLine: "Answers in Slack carry the bot's name.",
-  /** From the person's own conversation in Slack: it waits for a mention in the channel. */
+  /** From the person's own conversation: it waits for a mention or the command in the channel. */
   linkChannel: "Link a channel",
-  linkChannelAsking: "Asking Slack…",
+  linkChannelAsking: (service: ChatServiceName) => `Asking ${SERVICE_NAMES[service]}…`,
   readName: "Read channel",
   readLine: (place: string) =>
     `The last messages in ${place}, only when you ask something that needs them.`,

@@ -43,9 +43,9 @@
 // `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, Slack stays open in
 // the browser; `late`, a place's time runs out just before it is confirmed; `not`, linking it ends
 // with nothing linked. `clawtrateServices(step)` in the page has it take the next step: the person
-// comes `back` from Slack, or `mentioned` Clawtrate in a channel there; the wait `expired`, was
-// `refused` or needs the `admin`; a link was `made` on another device; or, from now on, it does
-// `answer` or `refuse`.
+// comes `back` from Slack, or `mentioned` Clawtrate in a channel there, which in Discord is its
+// command used in #rota; the wait `expired`, was `refused` or needs the `admin`; a link was `made`
+// on another device; or, from now on, it does `answer` or `refuse`.
 
 import type {
   BridgeCommand,
@@ -408,7 +408,10 @@ export function servicesStep(
     step === "back"
       ? { linking: BACK_FROM_SLACK }
       : step === "mentioned"
-        ? { linking: { ...MENTIONED, place: null } }
+        ? {
+            linking:
+              links.linking?.service === "discord" ? USED_IN_ROTA : { ...MENTIONED, place: null },
+          }
         : step === "made"
           ? { links: [...links.links, SLACK] }
           : {
@@ -448,14 +451,16 @@ export function servicesCommand(
             : BACK_FROM_DISCORD,
       });
       return Promise.resolve();
-    case "linkServiceChannel":
+    case "linkServiceChannel": {
+      const service = links.links.find((each) => each.id === command.linkId)?.service ?? "slack";
       put({
         linking:
           says === "wait"
-            ? { step: "browser", service: "slack" }
-            : { step: "command", service: "slack", person: null },
+            ? { step: "browser", service }
+            : { step: "command", service, person: null },
       });
       return Promise.resolve();
+    }
     case "cancelServiceLink":
       if (links.linking)
         put({ linking: { step: "ended", service: links.linking.service, why: "cancelled" } });
