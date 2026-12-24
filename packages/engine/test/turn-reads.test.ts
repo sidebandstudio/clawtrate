@@ -1469,17 +1469,21 @@ for (const team of [false, true]) {
     const slack = e.linked();
     const lead = await e.lead();
     const held: ((status: number) => void)[] = [];
+    let reached = () => {};
     e.fake.beforeApi = () =>
       new Promise((resolve) => {
         held.push((status) => {
           e.fake.apiStatus = status;
           resolve();
         });
+        if (held.length === 2) reached();
       });
     const both = async () => {
       held.length = 0;
+      const under = new Promise<void>((resolve) => (reached = resolve));
       const calls = [lead.calendar(), lead.calendar()];
-      await vi.waitFor(() => expect(held.length).toBe(2));
+      // A call that ends before both are held is never held: its answer fails the test at once.
+      expect(await Promise.race([under, ...calls])).toBeUndefined();
       return calls;
     };
     // One fails while the other is under way, and then that one too: neither was made.
