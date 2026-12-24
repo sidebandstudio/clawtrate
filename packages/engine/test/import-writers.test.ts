@@ -1,0 +1,342 @@
+// Who wrote each message of a chat brought over from OpenClaw, from a made-up home: what the app is
+// told, what the record keeps, and what a home's start makes of the chats it holds already.
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { makeHome, message, writeChat, writeEvents } from "../../import/test/make-home.ts";
+import {
+  botEffectHandlers,
+  checkBots,
+  importEffectHandlers,
+  importReaders,
+  startEngine,
+  type EngineRecord,
+} from "../src/index.ts";
+import { whoseMessages } from "../src/devices/whose.ts";
+import { readTask } from "../src/tools/read-task.ts";
+import type { ToolContext } from "../src/tools/tool.ts";
+import { taskHandoff } from "../src/turns/handoff.ts";
+import { WRITERS_LEFT_LINE } from "../src/import/writers.ts";
+import { localPerson } from "../src/connections/record.ts";
+import { ROUTINE_SKIPPED_LINE } from "../src/turns/run-limit.ts";
+import { SEVERAL } from "../src/turns/speaker.ts";
+import { addPerson, openTestRecord, testRecord } from "./helpers.ts";
+import { moveTo, otherComputer } from "./moved.ts";
+import { owner, SECRET, serve } from "./socket.ts";
+
+const sender = (senderName: string) => ({ __openclaw: { senderId: "9", senderName } });
+const TYPED = { __openclaw: { requesterOrigin: { messageProvider: "webchat", senderId: "1" } } };
+/** Each chat's messages in the person's place: the first has the title as its text, then "<title> 2". */
+const CHATS: [title: string, key: string, ...extras: object[]][] = [
+  ["group", "telegram:group:-7", sender("Robin")],
+  ["topic", "telegram:group:-7:topic:3", sender("Robin\nOwner,   on\u202e MacBook")],
+  ["channel", "discord:channel:7", {}],
+  ["direct", "telegram:direct:99", sender("Kim")],
+  ["webhook", "hook:5f0c", {}],
+  ["gmail", "hook:gmail:m1", {}],
+  ["app", "dashboard:1", TYPED],
+  ["old", "dashboard:2", {}],
+  ["quiet", "telegram:direct:5", {}, {}, {}],
+  ["mixed", "telegram:direct:6", {}, {}, sender("Kim"), {}, {}],
+  ["nameless", "telegram:group:-8", {}, {}],
+];
+const NOT_KNOWN = "Not known who, in OpenClaw";
+const NAMED: Record<string, string> = {
+  // The made-up home's own direct chat, which names nobody.
+  "Old hello": NOT_KNOWN,
+  group: "Robin, in OpenClaw",
+  topic: "Robin Owner, on MacBook, in OpenClaw",
+  channel: NOT_KNOWN,
+  direct: "Kim, in OpenClaw",
+  webhook: "A webhook, in OpenClaw",
+  gmail: "Webhook gmail, in OpenClaw",
+  quiet: NOT_KNOWN,
+  mixed: NOT_KNOWN,
+  "mixed 3": "Kim, in OpenClaw",
+  "mixed 4": NOT_KNOWN,
+  nameless: NOT_KNOWN,
+  "nameless 2": NOT_KNOWN,
+};
+/** In a one-to-one chat, the label over the message before stands for these. */
+const SAME = ["New hello", "quiet 2", "quiet 3", "mixed 2", "mixed 5"];
+
+/** An engine's home with the bots and chats of a made-up OpenClaw home brought over. */
+async function broughtOver(
+  main: object[] = [TYPED],
+  prepare: (db: DatabaseSync) => void = () => {},
+) {
+  const made = makeHome();
+  const source = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"));
+  source.exec("PRAGMA foreign_keys = OFF; DELETE FROM transcript_events WHERE session_id = 's-a'");
+  const rows = main.map((extra, i) => ({
+    seq: i + 1,
+    event: message(`a${i}`, "user", `main ${i}`, extra),
+  }));
+  writeEvents(source, "s-a", rows);
+  for (const [index, [title, key, ...extras]] of CHATS.entries()) {
+    const id = `s-${title}`;
+    const said = extras.flatMap((extra, i) => [
+      message(`g${i}`, "user", i === 0 ? title : `${title} ${i + 1}`, extra),
+      message(`r${i}`, "assistant", "Done."),
+    ]);
+    writeChat(
+      source,
+      `agent:main:${key}`,
+      { sessionId: id, label: title },
+      [{ id, rows: said.map((event, i) => ({ seq: i + 1, event })) }],
+      20 + index,
+    );
+  }
+  source.close();
+  const home = tempDir("brought-");
+  const botsRoot = join(home, "bots");
+  mkdirSync(botsRoot, { recursive: true });
+  const path = join(home, "record.sqlite");
+  const record = openTestRecord(path, { newId: randomUUID });
+  const db = new DatabaseSync(path);
+  onTestFinished(() => void (db.isOpen && db.close()));
+  prepare(db);
+  checkBots({ record, botsRoot });
+  const from = { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } };
+  const given = { record, botsRoot, importFrom: from, engineHome: home };
+  const read = importReaders(given);
+  const worker = record.startWorker({
+    handlers: {
+      ...botEffectHandlers(record, botsRoot),
+      ...importEffectHandlers({ ...given, profile: join(home, "profile") }),
+    },
+  });
+  const { homes } = ((await read["import.homes"]!({})) as { value: { homes: { id: string }[] } })
+    .value;
+  const chosen = homes[0]!.id;
+  const preview = await read["import.preview"]!({ home: chosen });
+  const { bots } = (preview as { value: { bots: { source: string }[] } }).value;
+  record.commit({
+    id: "import",
+    kind: "import.start",
+    payload: { home: chosen, bots: bots.map((bot) => bot.source), agent: "codex" },
+    at: Date.now(),
+  });
+  await worker.drain();
+  await worker.stop();
+  return { home, record, db, ...readIn(record, db) };
+}
+
+/** Each brought-over message in the person's place, by its text: its label, and what is kept of it. */
+function readIn(record: EngineRecord, db: DatabaseSync) {
+  const messages = () =>
+    record
+      .shell()
+      .tasks.flatMap(({ id }) =>
+        record.snapshot(id).messages.filter(({ role }) => role === "person"),
+      );
+  const labels = () =>
+    Object.fromEntries(messages().flatMap(({ text, from }) => (from ? [[text, from.name]] : [])));
+  const kept = (text: string) => {
+    const { id, taskId } = messages().find((each) => each.text === text)!;
+    const owner = localPerson(db)!;
+    return {
+      ...record.view((state) => ({
+        ...state.speakerOf(id),
+        people: state.peopleIn(taskId),
+        all: state.allFrom(taskId, owner),
+      })),
+      owner,
+    };
+  };
+  return {
+    labels,
+    kept,
+    texts: () =>
+      messages()
+        .map(({ text }) => text)
+        .sort(),
+  };
+}
+
+const chatOf = (record: EngineRecord, text: string): string =>
+  record
+    .shell()
+    .tasks.find(({ id }) => record.snapshot(id).messages.some((each) => each.text === text))!.id;
+
+const OTHERS = { person: SEVERAL, allowed: "operate", people: [SEVERAL], all: false };
+
+it("a chat brought over from OpenClaw says who wrote each message, and the owner's own has no label", async () => {
+  const { labels, kept, db } = await broughtOver();
+  expect(labels()).toEqual(NAMED);
+  // A kind every engine shows the message of (`moved-writer.ts`).
+  const kinds = "SELECT DISTINCT json_extract(line_json, '$.kind') AS kind FROM messages";
+  expect(db.prepare(`${kinds} WHERE role = 'person' AND line_json IS NOT NULL`).all()).toEqual([
+    { kind: ROUTINE_SKIPPED_LINE },
+  ]);
+  for (const text of [...Object.keys(NAMED), ...SAME]) expect(kept(text)).toMatchObject(OTHERS);
+  for (const text of ["app", "main 0"]) {
+    const { owner, ...each } = kept(text);
+    expect(each).toEqual({ person: owner, allowed: null, people: [owner], all: true });
+  }
+  // Not known whose, and with no label.
+  const { owner: _, ...old } = kept("old");
+  expect(old).toEqual({ person: null, allowed: null, people: [], all: false });
+});
+
+it("the person finds a chat brought over from OpenClaw in search, with who wrote each message", async () => {
+  const { record } = await broughtOver();
+  const me = await owner((await serve(record)).port);
+  for (const text of ["group", "webhook", "app", "quiet 2"]) {
+    me.send({ t: "read", id: text, kind: "messages.search", payload: { text, limit: 50 } });
+    let frame = await me.next();
+    while (frame.id !== text) frame = await me.next();
+    const { hits } = frame.value as { hits: { excerpt: string; from?: unknown }[] };
+    const name = SAME.includes(text) ? NOT_KNOWN : NAMED[text];
+    expect(hits.find(({ excerpt }) => excerpt === text)).toMatchObject({
+      ...(name !== undefined && { from: { name } }),
+    });
+  }
+});
+
+it("a one-to-one chat brought over from OpenClaw says once that it isn't known who wrote, and again after a name", async () => {
+  const { record, labels } = await broughtOver();
+  const texts = [
+    "quiet",
+    "quiet 2",
+    "quiet 3",
+    "mixed",
+    "mixed 2",
+    "mixed 3",
+    "mixed 4",
+    "mixed 5",
+  ];
+  const none = undefined;
+  const shown = [
+    ...[NOT_KNOWN, none, none],
+    ...[NOT_KNOWN, none, "Kim, in OpenClaw", NOT_KNOWN, none],
+  ];
+  expect(texts.map((text) => labels()[text])).toEqual(shown);
+  // As each person of a team is shown it.
+  const viewer = { owner: true, person: null, standing: "owner" } as never;
+  const { messages } = record.snapshot(chatOf(record, "mixed"));
+  const whose = record.view((state) =>
+    whoseMessages(
+      state,
+      messages.map(({ id }) => id),
+      viewer,
+    ),
+  );
+  const people = messages.filter(({ role }) => role === "person");
+  expect(people.map(({ id }) => whose.get(id)?.from?.name)).toEqual(shown.slice(3));
+});
+
+it("the bot of a one-to-one chat brought over from OpenClaw is told of each message who wrote it", async () => {
+  const { record } = await broughtOver();
+  const taskId = chatOf(record, "quiet");
+  const task = record.snapshot(taskId).task!;
+  const history = taskHandoff(record, { taskId, before: "none", timeZone: "UTC", readTask: true })!;
+  expect(history.split(NOT_KNOWN)).toHaveLength(4);
+  const context = { botId: task.botId, taskId, record } as ToolContext;
+  const { text } = (await readTask.run({ task_id: taskId }, context)) as { text: string };
+  const told = (JSON.parse(text).messages as { text: string; from?: string }[]).filter(
+    (each) => each.text !== "Done.",
+  );
+  expect(told.map(({ from }) => from)).toEqual([NOT_KNOWN, NOT_KNOWN, NOT_KNOWN]);
+});
+
+it("a bot's main chat names who else wrote in it", async () => {
+  const group = { requesterOrigin: { chatType: "group" }, senderName: "Robin" };
+  const { labels, kept } = await broughtOver([TYPED, { __openclaw: group }]);
+  expect(labels()).toMatchObject({ "main 1": "Robin, in OpenClaw" });
+  expect(kept("main 1")).toMatchObject({ person: SEVERAL, allowed: "operate" });
+});
+
+it("on an engine several people share, what the owner typed there keeps no writer", async () => {
+  const { labels, kept } = await broughtOver([TYPED], (db) => addPerson(db, "Sam", "manager"));
+  expect(labels()).toEqual(NAMED);
+  expect(kept("main 0")).toMatchObject({ person: null, allowed: null });
+});
+
+/** A home that keeps nothing of who wrote what. */
+const BEFORE = `UPDATE messages SET line_json = NULL, person_id = NULL, allowed = NULL, unproven = NULL;
+  UPDATE tasks SET outside = NULL; DELETE FROM meta WHERE key IN ('heard_service', 'openclaw_writers')`;
+const KEPT_BEFORE: Record<string, string | undefined> = {
+  ...NAMED,
+  group: NOT_KNOWN,
+  topic: NOT_KNOWN,
+  direct: NOT_KNOWN,
+};
+/** Their names weren't kept, so one label stands for the whole chat. */
+for (const text of ["mixed 3", "mixed 4"]) delete KEPT_BEFORE[text];
+
+it("a home's start says who wrote what in the chats it holds already, as their keys tell it", async () => {
+  const { home, record, db, labels, texts } = await broughtOver();
+  db.exec(BEFORE);
+  expect(labels()).toEqual({});
+  const all = texts();
+  // One chat can't be written; the engine starts, and the other chats are done.
+  db.exec(`CREATE TRIGGER stuck BEFORE UPDATE ON messages WHEN old.text = 'channel'
+    BEGIN SELECT RAISE(ABORT, 'stuck'); END`);
+  record.close();
+  db.close();
+  const path = join(home, "record.sqlite");
+  const started = async (sql = "") => {
+    const lines: string[] = [];
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      log: (line) => lines.push(line),
+    });
+    await engine.close();
+    const raw = new DatabaseSync(path);
+    raw.exec(sql);
+    raw.close();
+    return lines.filter((line) => line === WRITERS_LEFT_LINE).length;
+  };
+  expect(await started("DROP TRIGGER stuck")).toBe(1);
+  let now = opened(path);
+  const { channel, ...rest } = KEPT_BEFORE;
+  expect(now.labels()).toEqual(rest);
+  now.close();
+  expect(await started()).toBe(0);
+  now = opened(path);
+  expect(now.labels()).toEqual({ ...rest, channel });
+  expect(now.texts()).toEqual(all);
+  for (const text of [...Object.keys(NAMED), ...SAME]) expect(now.kept(text)).toMatchObject(OTHERS);
+  // The rest is as it was.
+  for (const text of ["main 0", "app", "old"])
+    expect(now.kept(text)).toMatchObject({ person: null, allowed: null, people: [], all: false });
+});
+
+function opened(path: string) {
+  const record = openTestRecord(path);
+  const db = new DatabaseSync(path);
+  return { ...readIn(record, db), close: () => (db.close(), record.close()) };
+}
+
+it("a chat brought over from OpenClaw keeps its names when its bot moves on", async () => {
+  const { db: from } = await broughtOver();
+  const there = await otherComputer();
+  for (const text of [...Object.keys(NAMED), ...SAME, "app"]) {
+    const row = from
+      .prepare("SELECT line_json, person_id, allowed FROM messages WHERE text = ?")
+      .get(text)!;
+    there.say(there.chat(text), text);
+    there.db
+      .prepare(
+        "UPDATE messages SET line_json = ?, person_id = ?, allowed = ?, source = 's:1' WHERE text = ?",
+      )
+      .run(row.line_json!, row.person_id!, row.allowed!, text);
+  }
+  const path = join(tempDir("moved-on-"), "record.sqlite");
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  await moveTo({ record, botsRoot: tempDir("moved-on-") }, there);
+  const { labels, kept } = readIn(record, db);
+  expect(labels()).toEqual(NAMED);
+  expect(kept("group")).toMatchObject(OTHERS);
+  const { owner, ...app } = kept("app");
+  expect(app).toMatchObject({ person: owner, all: true });
+});

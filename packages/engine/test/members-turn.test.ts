@@ -322,7 +322,7 @@ describe("#3617: a Member's turn asks before every change", () => {
     const unasked = "This run changes things without asking, so it can't read a chat sam wrote in.";
     expect(await reads(claude.opened[1]!, e.taskId)).toEqual({
       refused: true,
-      text: `${unasked} To allow it, turn on Ask before changes for this bot.`,
+      text: `${unasked} Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings.`,
     });
     expect(await set("ask")).toMatchObject({ ok: true });
     expect(await reads(claude.opened[1]!, e.taskId)).toEqual({
@@ -373,7 +373,7 @@ describe("#3617: a Member's turn asks before every change", () => {
     await e.asked("q1", chat);
     expect(await reads(claude.opened[1]!, e.taskId)).toEqual({
       refused: true,
-      text: "This bot can't ask before it makes changes, so it can't read a chat sam wrote in.",
+      text: "This bot can't ask before it makes changes, so it can't read a chat sam wrote in. Tell the person they can ask you in that chat itself.",
     });
   });
 

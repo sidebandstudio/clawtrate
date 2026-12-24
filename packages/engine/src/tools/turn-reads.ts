@@ -38,10 +38,10 @@ const SOMEONE_ELSE = "someone else";
 
 /** `on`: the bot asks from its next run, as it was set to since this one began. */
 const DOES_NOT_ASK = (who: string, on: boolean): string =>
-  `This run changes things without asking, so it can't read a chat ${who} wrote in. ${on ? NEXT : "To allow it, turn on Ask before changes for this bot."}`;
+  `This run changes things without asking, so it can't read a chat ${who} wrote in. ${on ? NEXT : "Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings."}`;
 
 const CANT_ASK = (who: string): string =>
-  `This bot can't ask before it makes changes, so it can't read a chat ${who} wrote in.`;
+  `This bot can't ask before it makes changes, so it can't read a chat ${who} wrote in. Tell the person they can ask you in that chat itself.`;
 
 /** The events after which what a turn did may no longer count. */
 const ENDS: ReadonlySet<string> = new Set(["turn.ended", "turn.retry.cancelled", "task.deleted"]);
