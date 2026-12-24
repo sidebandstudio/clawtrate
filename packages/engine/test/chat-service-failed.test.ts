@@ -5,6 +5,8 @@ import type { ChatFailed, ChatSend } from "@clawtrate/core/chat-service";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
+import { ONLY_ANSWERS_HERE } from "../src/chat/work.ts";
+import { noSubscriptionLine } from "../src/turns/commands.ts";
 import {
   chatEngine,
   chatService,
@@ -101,23 +103,35 @@ it.each([
 );
 
 it.each([
-  { what: "works on another computer now", now: "works_on = 'mac-2', subscription_chosen = 0" },
+  {
+    what: "works on another computer now",
+    now: `INSERT INTO devices (id, name, scopes_json, token_hash, created_at, last_seen_at, claimed)
+        VALUES ('mac-2', 'Mac', '["work"]', 'hash', 0, ${Date.now()}, 1);
+      UPDATE bots SET works_on = 'mac-2', subscription_chosen = 0`,
+    line: ONLY_ANSWERS_HERE,
+  },
   // The computer it worked on was removed.
-  { what: "has no subscription chosen", now: "subscription_chosen = 0" },
+  {
+    what: "has no subscription chosen",
+    now: "UPDATE bots SET subscription_chosen = 0",
+    line: noSubscriptionLine("Maple"),
+  },
 ])(
   "#4187: a bot linked before that $what says to look in Clawtrate, not to ask again",
-  async ({ now }) => {
+  async ({ now, line }) => {
     const service = await chatService();
     const first = await chatEngine(service);
     const linkId = await first.link();
     await first.close();
     const db = new DatabaseSync(join(first.home, "record.sqlite"));
-    db.exec(`UPDATE bots SET ${now}`);
+    db.exec(now);
     db.close();
     const engine = await chatEngine(service, { home: first.home });
     await soon(() => expect(engine.links()?.reachable).toBe(true));
     service.deliver(linkId, { threadId: "100.1" });
     await soon(() => expect(endings(service.sends)).toEqual([failed("look")]));
+    const { turns } = await engine.snapshot(engine.tasks()[0]!.id);
+    expect(turns).toMatchObject([{ status: "failed", failureMessage: line }]);
     expect(engine.opened).toEqual([]);
   },
 );
