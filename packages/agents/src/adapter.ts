@@ -126,8 +126,10 @@ export interface OpenSessionInput {
    * With `asksEveryTime`: every web address and search is put to the person too, no file outside
    * `cwd` and no skill but the bot's own is read, only a file in `filesFolder`, and a turn's text
    * reaches the program as written. The person's own settings, instructions, memory and connectors
-   * aren't there, nor any tool server but `toolServer`. Only for an agent whose capabilities say
-   * `ownFolderOnly`: opening fails with `CantAskEveryTimeError` when it can't be held to it.
+   * aren't there, nor any tool server but `toolServer`. Of the program's own tools it has those of
+   * a fixed list alone, its helpers too. Only for an agent whose capabilities say `ownFolderOnly`:
+   * opening fails with `CantAskEveryTimeError` when it can't be held to it, and a turn whose program
+   * doesn't say it started with nothing more ends with a failure marked `notKept`.
    */
   readonly ownFolderOnly?: true;
   /**
@@ -752,6 +754,7 @@ export type TurnFailure =
    * `acted`, beside it: the program did something in the turn that none of the turn's events show.
    * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
+   * `notKept`: the program didn't say it started with no tool but those an `ownFolderOnly` session has.
    */
   | {
       readonly kind: "other";
@@ -760,6 +763,7 @@ export type TurnFailure =
       readonly tooLong?: true;
       readonly acted?: true;
       readonly rulesNotHeld?: true;
+      readonly notKept?: true;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the

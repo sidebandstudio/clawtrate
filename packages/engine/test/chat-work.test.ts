@@ -712,6 +712,29 @@ it("#4187: one that turns out too old as its session opens ends the request with
   expect(f.calls(next.turnId)[0]!.status).toBe("completed");
 });
 
+it("#4187: one whose program starts with more tools than its list ends the request with that, on a later one too, and closes no account", async () => {
+  const { f, linked } = await atWork();
+  const end = {
+    type: "end",
+    outcome: "failed",
+    failure: { kind: "other", notKept: true },
+  } as const;
+  const first = f.ask(linked, [end]);
+  expect(await f.over(first.turnId)).toBe("failed");
+  expect(f.record.view((state) => state.turn(first.turnId))).toMatchObject({
+    failureKind: "other",
+    failureMessage: CANT_WORK,
+  });
+  const next = f.ask(linked, [calendar()]);
+  await f.press(next.turnId, "allow_request");
+  expect(await f.over(next.turnId)).toBe("finished");
+  expect(next.taskId).toBe(first.taskId);
+  const later = f.ask(linked, [end]);
+  expect(await f.over(later.turnId)).toBe("failed");
+  expect(f.record.view((state) => state.turn(later.turnId))?.failureMessage).toBe(CANT_WORK);
+  expect(f.posts).toEqual([]);
+});
+
 it("#4187: a program that needs an update first says so, is never answered without tools, and closes no account", async () => {
   const f = await open();
   f.grant("calendar-read", "allow");

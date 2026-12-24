@@ -1,7 +1,8 @@
 // What a Stop asks Claude Code to end besides its turn (#4312): every helper agent it runs, and every
 // command but one an earlier turn started. A stand-in for the SDK's query plays hand-made frames,
 // typed from the SDK, as the test says; no recording and no program is used. No real Claude Code
-// has been seen doing any of this: these frames are what the SDK's types say it sends.
+// has been seen doing any of this: these frames are what the SDK's types say it sends. And, of a
+// session kept to the bot's folder, what its helpers may do and the tools it may start with.
 import { randomUUID } from "node:crypto";
 import type {
   Options,
@@ -21,6 +22,7 @@ import {
   type AgentSession,
   type Clock,
 } from "../../src/index.ts";
+import { KEPT_TOOLS } from "../../src/claude/asks.ts";
 import type { QueryLike, RunQuery } from "../../src/claude/launch.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
@@ -581,15 +583,40 @@ describe("what a Stop asks Claude Code to end (#4312)", () => {
   });
 });
 
-describe("a helper in a session kept to the bot's folder", () => {
+describe("a session kept to the bot's folder", () => {
   const NO_TURN = "No turn is running.";
-  const kept = (p: Program) =>
-    open(p, {
+  const LIST = [...KEPT_TOOLS];
+  const OWN = "mcp__clawtrate__note";
+  /** The program's first frame of a turn, with the tools it says it has. */
+  const first = (tools: unknown) => ({
+    type: "system",
+    subtype: "init",
+    session_id: SESSION,
+    tools,
+    mcp_servers: [],
+    slash_commands: [],
+    skills: [],
+  });
+  const says = {
+    type: "assistant",
+    message: { id: "m1", role: "assistant", content: [{ type: "text", text: "Done." }] },
+    parent_tool_use_id: null,
+    session_id: SESSION,
+  };
+  /** Such a session, whose program says `frames` before its first turn. */
+  const kept = async (p: Program, frames: readonly unknown[] = [first(LIST)], more = {}) => {
+    const opened = await open(p, {
       cwd: tempDir("claude-helpers-"),
       permissionMode: "ask",
       asksEveryTime: true,
       ownFolderOnly: true,
+      toolServer: { url: "http://127.0.0.1:1/mcp", bearerToken: "t".repeat(32) },
+      ...more,
     });
+    for (const frame of frames) p.query().say(frame);
+    await flush();
+    return opened;
+  };
   let calls = 0;
   /** A call as the program makes it, the bot's own or `helper`'s: its hook, then its callback. */
   const call = async (p: Program, tool: string, input: object, helper?: string) => {
@@ -670,6 +697,100 @@ describe("a helper in a session kept to the bot's folder", () => {
       }
     expect(cards(heard)).toHaveLength(had);
   };
+
+  /** The turn ended, and the program with it: nothing it tries is taken, and no card is up. */
+  const endedFor = async (p: Program, heard: Heard, turnId: string) => {
+    expect(heard.ended(turnId)).toEqual([
+      { type: "turn_ended", turnId, outcome: "failed", failure: { kind: "other", notKept: true } },
+    ]);
+    expect(p.query().closed).toBe(true);
+    expect(heard.closed()).toHaveLength(1);
+    for (const [tool, input] of [
+      ["Bash", { command: "git status" }],
+      ["Read", { file_path: "notes.md" }],
+      ["MadeUpTool", {}],
+    ] as const) {
+      const { decision } = await call(p, tool, input);
+      expect(decision, tool).toBe("deny");
+    }
+    expect(cards(heard)).toEqual([]);
+  };
+
+  it.each([
+    { what: "one tool more than its list", frame: first([...LIST, OWN, "NotebookEdit"]) },
+    { what: "a tool nobody named yet", frame: first(["MadeUpTool"]) },
+    { what: "a tool of another server", frame: first([...LIST, "mcp__mail__send"]) },
+    { what: "no list of tools", frame: first(undefined) },
+  ])(
+    "#4187: a program that starts with $what is ended before a tool runs, on a later turn too",
+    async ({ frame }) => {
+      const p = program();
+      const { session, heard } = await kept(p, []);
+      await begin(p, session, "t1");
+      p.query().say(frame);
+      p.query().say(says);
+      await flush();
+      await endedFor(p, heard, "t1");
+      // Nothing of it is the engine's to take up again.
+      const named = heard.events.filter((event) => "agentSessionId" in event);
+      expect([...named, ...heard.events.filter(({ type }) => type === "message")]).toEqual([]);
+
+      const later = program();
+      const second = await kept(later);
+      await finishedRun(later, second.session, "t1", [first(LIST), says]);
+      expect(second.heard.ended("t1")).toMatchObject([{ outcome: "finished" }]);
+      await begin(later, second.session, "t2");
+      later.query().say(frame);
+      await flush();
+      await endedFor(later, second.heard, "t2");
+    },
+  );
+
+  it("#4187: a program that answers before it said what it has is ended before a tool runs", async () => {
+    const p = program();
+    const { session, heard } = await kept(p, []);
+    await begin(p, session, "t1");
+    p.query().say(says);
+    p.query().say(first(LIST));
+    await flush();
+    await endedFor(p, heard, "t1");
+    expect(heard.events.filter(({ type }) => type === "message")).toEqual([]);
+  });
+
+  it.each([
+    { what: "its whole list and the engine's own", tools: [...LIST, OWN] },
+    { what: "fewer", tools: ["Read", "Task"] },
+    { what: "none", tools: [] },
+  ])(
+    "#4187: a program that starts with $what does its work, and the engine hears of it as ever",
+    async ({ tools }) => {
+      const p = program();
+      const { session, heard } = await kept(p, []);
+      await begin(p, session, "t1");
+      p.query().say(first(tools));
+      await flush();
+      expect((await call(p, "Bash", { command: "git status" })).decision).toBe("ask");
+      p.query().say(result(p.query().prompts[0]!.uuid!));
+      await flush();
+      expect(heard.ended("t1")).toMatchObject([{ outcome: "finished" }]);
+      expect(p.query().closed).toBe(false);
+      expect(heard.events).toContainEqual(
+        expect.objectContaining({ type: "session", agentSessionId: SESSION }),
+      );
+      const said = heard.events.filter(({ type }) => type === "tools");
+      expect(said).toEqual([{ type: "tools", tools: tools.filter((tool) => tool !== OWN) }]);
+      await session.close();
+    },
+  );
+
+  it("#4187: a session that asks every time but isn't kept to the bot's folder may start with any tool", async () => {
+    const p = program();
+    const { session, heard } = await kept(p, [], { ownFolderOnly: undefined });
+    await finishedRun(p, session, "t1", [says, first([...LIST, "MadeUpTool", "mcp__mail__send"])]);
+    expect(heard.ended("t1")).toMatchObject([{ outcome: "finished" }]);
+    expect(p.query().closed).toBe(false);
+    await session.close();
+  });
 
   it("#4320: a helper's card and ticket name the call shown that waits for it, also from a helper it started, and none in the background", async () => {
     const p = program();
