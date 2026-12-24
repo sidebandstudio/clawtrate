@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { readLastUpdate, type LastUpdate } from "./last-update.ts";
 import { readBack, readSwitch, switchedAt } from "./record-switch.ts";
 import { CURRENT_LINK } from "./service.ts";
-import { sameFolder, updateLockHeld, versionInUse } from "./update.ts";
+import { sameFolder, updateRunning, versionInUse } from "./update.ts";
 import {
   updateBackSaid,
   updateBusyThen,
@@ -24,17 +24,24 @@ export type UpdateSaid = Partial<Omit<LastUpdate, "result" | "home">> & {
 };
 
 const without = ({ home: _, ...update }: LastUpdate) => update;
+/** Whether the update is `home`'s, or no home's of its own. */
+const isOf = (kept: LastUpdate, home: string) =>
+  kept.home === undefined || sameFolder(kept.home, home);
 
 /**
  * The last update of the program in `root` as far as `home` goes; undefined when none is known: it
  * was another home's, another version was put in use since, as an install does, or an older version
- * made it.
+ * made it. One that runs now is said for every home, as it is their program too, and what it does
+ * only for its own.
  */
 export function lastUpdateOf(root: string, home: string): UpdateSaid | undefined {
   const running = (): UpdateSaid | undefined => {
-    if (!updateLockHeld(root)) return undefined;
+    const run = updateRunning(root);
+    if (run === undefined) return undefined;
     const kept = readLastUpdate(root);
-    return { ...(kept && kept.endedAt === undefined && without(kept)), result: "running" };
+    // One begun before this run's program started is an earlier run's, which was cut off.
+    const its = kept?.endedAt === undefined && (kept?.begunAt ?? 0) > (run.startedAt ?? 0) - 2_000;
+    return { ...(kept && its && isOf(kept, home) && without(kept)), result: "running" };
   };
   const now = running();
   if (now !== undefined) return now;
@@ -55,8 +62,7 @@ function overOf(root: string, home: string): UpdateSaid | undefined {
       const begunAt = same ? kept.begunAt : switchedAt(home);
       return { result: "unfinished", from, to, ...(begunAt !== undefined && { begunAt }) };
     }
-    if (kept === undefined || (kept.home !== undefined && !sameFolder(kept.home, home)))
-      return undefined;
+    if (kept === undefined || !isOf(kept, home)) return undefined;
     const inUse = versionInUse(root);
     const linkedAt = Math.floor(lstatSync(join(root, CURRENT_LINK)).mtimeMs);
     const { result, from, to, endedAt } = kept;

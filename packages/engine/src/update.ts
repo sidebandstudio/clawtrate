@@ -310,12 +310,15 @@ export function processStartedAt(pid: number): number | undefined {
 /**
  * What the lock at `lock` is, and whether the run that made it is gone: its pid not there, not a
  * pid, a pid that is another process's now (another start than the lock says), or older than
- * `LOCK_STALE_MS`. Undefined for none, or one that is not a file of ours.
+ * `LOCK_STALE_MS`. `startedAt`: when that run's program started, as the lock says. Undefined for
+ * none, or one that is not a file of ours.
  */
-function lookAtLock(lock: string): { found: Stats; gone: boolean } | undefined {
+function lookAtLock(
+  lock: string,
+): { found: Stats; gone: boolean; startedAt: number | undefined } | undefined {
   let fd: number;
   try {
-    fd = openSync(lock, constants.O_RDONLY | constants.O_NOFOLLOW);
+    fd = openSync(lock, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch {
     return undefined;
   }
@@ -333,15 +336,19 @@ function lookAtLock(lock: string): { found: Stats; gone: boolean } | undefined {
   const now = startedAt === undefined || pid < 2 ? undefined : processStartedAt(pid);
   const reused = startedAt !== undefined && now !== undefined && Math.abs(now - startedAt) > 2_000;
   const gone = Date.now() - found.mtimeMs > LOCK_STALE_MS || pid < 2 || !alive(pid) || reused;
-  return { found, gone };
+  return { found, gone, startedAt };
 }
 
-/** Whether a live run holds the update lock of `root`, only looked at: it is never taken or moved. */
-export function updateLockHeld(root: string): boolean {
+/**
+ * The live run that holds the update lock of `root`, with when its program started where the lock
+ * says it, to about two seconds; undefined for none. Only looked at: it is never taken or moved.
+ */
+export function updateRunning(root: string): { startedAt: number | undefined } | undefined {
   try {
-    return lookAtLock(join(root, UPDATE_LOCK))?.gone === false;
+    const looked = lookAtLock(join(root, UPDATE_LOCK));
+    return looked?.gone === false ? { startedAt: looked.startedAt } : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 

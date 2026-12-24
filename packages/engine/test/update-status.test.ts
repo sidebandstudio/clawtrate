@@ -214,6 +214,8 @@ describe("#5167: what an update left is read only whole, and in this version's s
       { from: "0.2.214" },
       { ...begun, from: "../0.2.214" },
       { ...begun, begunAt: "today" },
+      { ...begun, begunAt: 8.64e15 + 1 },
+      { ...UPDATE, endedAt: 8.64e15 + 1, result: "updated" },
       { ...begun, home: "here" },
       { ...begun, note: "from a later version" },
       { ...begun, result: "updated" },
