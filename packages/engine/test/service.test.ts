@@ -195,6 +195,9 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
   return s;
 }
 
+const APP_LINES = `  <key>AssociatedBundleIdentifiers</key>
+  <string>dev.clawtrate.desktop</string>
+`;
 const plist = (home: string, node = NODE) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- ${MARKER} -->
@@ -231,9 +234,11 @@ const plist = (home: string, node = NODE) => `<?xml version="1.0" encoding="UTF-
   <string>${home}/service.log</string>
   <key>StandardErrorPath</key>
   <string>${home}/service.log</string>
-</dict>
+${APP_LINES}</dict>
 </plist>
 `;
+/** As a version from before #5313 wrote it. */
+const earlierPlist = (home: string, node = NODE) => plist(home, node).replace(APP_LINES, "");
 
 const unit = (home: string, node = NODE) => `# ${MARKER}
 [Unit]
@@ -574,6 +579,30 @@ describe("service install", () => {
         ...(platform === "linux" ? [LINGER_OFF] : []),
         "",
       ]);
+    }
+  });
+
+  it("#5313: a new launch file names the app; one that is there is left as it is, and never comes to name it", async () => {
+    const fresh = stand("darwin");
+    await runService(fresh.options(["install", "--home", fresh.home]));
+    expect(readFileSync(fresh.file, "utf8")).toContain(APP_LINES);
+    // As the app runs it on another computer over SSH, whatever version wrote the file.
+    for (const there of [plist, earlierPlist]) {
+      const s = stand("darwin");
+      mkdirSync(s.unitFolder, { recursive: true });
+      writeFileSync(s.file, there(s.home));
+      const before = lstatSync(s.file);
+      s.state = "running";
+      s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+      await runService(s.options(["install", "--json", "--home", s.home]));
+      expect(s.commands).toEqual([MAC_STATE]);
+      expect(lstatSync(s.file).ino).toBe(before.ino);
+      expect(lstatSync(s.file).mtimeMs).toBe(before.mtimeMs);
+
+      // Its program moved: written again, and naming the app only where it did.
+      const node = "/made/up/moved/node";
+      await runService(s.options(["install", "--home", s.home], { node }));
+      expect(readFileSync(s.file, "utf8")).toBe(there(s.home, node));
     }
   });
 
