@@ -2629,6 +2629,8 @@ export interface MemoryEntry {
   taskId?: string;
   /** With a team, in the notes of a chat that isn't theirs who asks: they can't change it. */
   cantChange?: true;
+  /** The size limit cuts it, or leaves it out, when the bot's next turn starts (#5363). */
+  leftOut?: true;
   /** Its file: `USER.md` of the profile, or a path in the bot's folder. */
   file: string;
   text: string;

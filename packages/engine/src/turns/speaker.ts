@@ -24,6 +24,7 @@
 // person also says whether anything not known to be theirs is behind it (`unproven`).
 import type { DatabaseSync } from "node:sqlite";
 import type { Outside } from "../chat/tables.ts";
+import { worksElsewhere } from "../bots/bot.ts";
 import { localPerson } from "../connections/record.ts";
 import { stillHere } from "../devices/writes.ts";
 import { retriedTurns } from "../tools/tool.ts";
@@ -675,6 +676,19 @@ export function chatMayUseProfile(state: StateView, taskId: string | undefined):
     state.peopleIn(taskId).every((person) => person === owner)
   );
 }
+
+/** Whether the bot is given the original owner's profile at all: it uses it, and works on this computer. */
+export function botGetsProfile(state: StateView, botId: string): boolean {
+  const bot = state.bot(botId);
+  return bot?.usesProfile === true && !worksElsewhere(bot.worksOn);
+}
+
+/** Whether the bot's next turn in the task is given the profile. */
+export const turnGetsProfile = (
+  state: StateView,
+  botId: string,
+  taskId: string | undefined,
+): boolean => botGetsProfile(state, botId) && chatMayUseProfile(state, taskId);
 
 /**
  * Whether a turn's words may change a bot's settings: none was said with less than `manage`. A
