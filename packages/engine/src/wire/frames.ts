@@ -4167,6 +4167,9 @@ export const lanPortTaken = (port: number): string =>
 /** Why no code for the local network is made while the engine doesn't listen there; told as above. */
 export const LAN_NO_ADDRESS = "This computer has no address on the local network now.";
 
+/** Why no phone's code is made while neither Tailscale nor the local network has an address; told as above. */
+export const NO_PHONE_HOST = "No phone can reach this computer yet.";
+
 /**
  * The engine on the local network. `on` as a person last set it, kept across restarts; `listening`
  * while its TLS listener is open. Only to the owner and to a device on the local network: `port`,

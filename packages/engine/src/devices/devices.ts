@@ -12,6 +12,7 @@ import type { Payload } from "../types.ts";
 import {
   isDeviceName,
   lanPortTaken,
+  NO_PHONE_HOST,
   type DeviceSummary,
   type JoinRequest,
   type PersonShown,
@@ -1017,7 +1018,6 @@ const LET_IN_ELSEWHERE = "To let it in, answer on another device.";
 const NO_SUCH_MACHINE = "No such machine.";
 const SHARING_TURNED_OFF = "Sharing was turned off. No code was made.";
 const DEVICE_OWN_HOST = "A device can only name the host it came in by.";
-const NO_PHONE_HOST = "No phone can reach this computer yet.";
 const HOST_OR_LAN = "A host or the local network may be asked for, not both.";
 const PUSH_NO_DEVICE = "Only a paired device can keep a push address.";
 const PUSH_BAD_ADDRESS = "That push address can't be used.";
