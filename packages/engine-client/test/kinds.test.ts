@@ -78,7 +78,7 @@ const EVERY: Record<Kind, 0> = {
   readUsage: 0, readUsageLimits: 0, readWorkCounts: 0, readUsageHistory: 0, changeBudget: 0, refreshUsage: 0, listRoutines: 0,
   searchMessages: 0, searchRoutines: 0, searchFiles: 0, endFileSearches: 0,
   readBotDelete: 0, deleteBot: 0, finishBotDelete: 0, restoreBot: 0,
-  readBotCopy: 0, duplicateBot: 0, checkBotCopy: 0, retryBotCopy: 0, findBotCopy: 0,
+  readBotCopy: 0, duplicateBot: 0, checkBotCopy: 0, retryBotCopy: 0, readBotMade: 0, giveBotFiles: 0,
   readBotExport: 0, checkBotImport: 0, importBot: 0,
   helpReadAgain: 0, switchToClaudeCode: 0,
 };

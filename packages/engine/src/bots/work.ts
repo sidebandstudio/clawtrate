@@ -1170,7 +1170,8 @@ export function botCallers(options: {
       const name = payloadText(payload, "name");
       const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
       const text = payloadText(payload, "text");
-      const { hash, size } = addReferenceFile(join(botsRoot, botId), name, text, files);
+      const onlyNew = payload.onlyNew === true;
+      const { hash, size } = addReferenceFile(join(botsRoot, botId), name, text, files, onlyNew);
       // Rows the new one takes the place of leave the record for good: those of a name the folder
       // takes as the same, and, with the bot at its limit, the oldest missing one, whose file is the
       // bot's own if it comes back.

@@ -3,7 +3,6 @@
 // refused, and the review of what Add Bot will create. Every sentence a person reads is here.
 
 import {
-  IMPORT_MODELS_UNREAD,
   megabytes,
   shownExactly,
   type BotExportRead,
@@ -285,7 +284,10 @@ export function settingsRow(
     } else {
       out.push({
         what: `Model: ${model}`,
-        word: check.model === "unknown" ? "Not checked" : "Not available here, left out",
+        word:
+          check.model === "unknown"
+            ? "Can't be checked now, left out"
+            : "Not available here, left out",
       });
       after =
         engine && check.defaultModel !== null
@@ -309,24 +311,16 @@ export function settingsRow(
               : "Couldn't check this level. Left out.";
     out.push({ what: `${EFFORT_LABEL}: ${shownExactly(file.effort)}`, word });
   }
-  if (model !== null && check?.model === "listed")
-    out.push({ what: "Fallback list: none", word: "Will be written" });
   const writes = out.filter((line) => line.word === "Will be written").length;
   const title =
     model !== null && check === null
       ? `Settings · ${engine ? ENGINE_MODELS_READING : MODELS_READING}`
-      : check?.model === "unknown"
-        ? `Settings · ${MODELS_UNREAD_TITLE}`
-        : `Settings · ${writes} to write`;
+      : `Settings · ${writes} to write`;
   return { title, lines: out, after };
 }
 
 export const MODELS_READING = "Reading this gateway's models…";
 export const ENGINE_MODELS_READING = "Reading the models…";
-export const MODELS_UNREAD_TITLE = "Couldn't read this gateway's models";
-/** The failed read's one line, as the host says it when Add Bot meets one. */
-export const MODELS_UNREAD_LINE = IMPORT_MODELS_UNREAD;
-export const WITHOUT_MODEL = "Add it without the model";
 
 export const NOT_CREATED_TITLE = "Not created · a Clawtrate file never carries these";
 export const NO_ACCOUNT_LINE =

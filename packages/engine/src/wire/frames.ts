@@ -1615,6 +1615,8 @@ export interface FolderFilePiece {
 export const FILE_NOT_ALLOWED = "The bot isn't allowed to read this file.";
 export const FILE_GONE = "This file is gone.";
 export const FILE_UNREADABLE = "The bot can't read this file.";
+/** Why `bot.reference.add` with `onlyNew` left the file that is there as it is; no screen says it. */
+export const REFERENCE_THERE = "A file of that name is there already.";
 
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** A turn's `failureChoice` when a rule of its bot's that its agent can't be held to stopped it. */
@@ -4157,6 +4159,19 @@ export interface BotPurged {
   folder?: "trash" | "deleted";
   copy?: { failure: BotFailure; file?: string };
 }
+
+/**
+ * What became of one `bot.create` or `bot.duplicate`, by its command's own id (`bot.created`): made,
+ * still being made, refused or failed with why (`copy` as in `BotPurged`), made and removed since,
+ * or none yet. None yet is never final: the command may still arrive.
+ */
+export type BotCreated =
+  | { state: "made"; botId: string }
+  | { state: "making" }
+  | { state: "refused"; refused: string; copy?: undefined }
+  | { state: "refused"; copy: NonNullable<BotPurged["copy"]> }
+  | { state: "removed" }
+  | { state: "none" };
 
 /**
  * A change to the person's computers a bot asked for, sent to one app of the owner's that said it
