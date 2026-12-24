@@ -53,6 +53,7 @@ import {
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
 import { useShowCommands } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
+import { requestRunModel } from "./task-model-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { WithLinkSites } from "./LinkSites.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -421,13 +422,14 @@ function RunEndingCard({
   const bridge = useBridge();
   const announce = useAnnounce();
   const openHelp = useOpenHelp();
-  const { bots, connection, computerUseUndo, accounts, engineAgents } = useClawtrateSelector(
+  const { bots, connection, computerUseUndo, accounts, ...programs } = useClawtrateSelector(
     (s) => ({
       bots: s.bots,
       connection: s.connection,
       computerUseUndo: s.computerUseUndo,
       accounts: s.accounts,
       engineAgents: s.engineAgents,
+      workMachines: s.workMachines,
     }),
     shallowEqual,
   );
@@ -707,7 +709,20 @@ function RunEndingCard({
       ? ranOn(run, accounts.accounts)
       : undefined;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const error = turnErrorOf(run, ending, transcript, taskKey, bot.name, connection ?? undefined);
+  // One whose program was missing or signed out on another computer names that one.
+  const there = run.error?.worksOn;
+  const ranAt =
+    there === undefined
+      ? connection?.computer
+      : (programs.workMachines?.find((each) => each.id === there)?.name ?? "the other computer");
+  const error = turnErrorOf(
+    run,
+    ending,
+    transcript,
+    taskKey,
+    bot.name,
+    there === undefined ? (connection ?? undefined) : { engine: true, computer: ranAt },
+  );
   // A turn the engine's agent wouldn't run on its model, effort or speed: the model it asked for by
   // the name its agent gives it, else the engine's words, and its program's own under Details.
   const refused = connection?.engine === true && run.error?.kind === "model-refused";
@@ -795,7 +810,8 @@ function RunEndingCard({
   );
   // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
   // the first-run page at that agent's row. Once the record shows that agent ready, it says so,
-  // with Try again.
+  // with Try again. That page and record are the engine's computer's alone: of a turn on another
+  // one, only Try again is offered, for once it is put right there.
   const agent = binding?.provider;
   const missing = run.error?.kind === "not-found";
   if (
@@ -803,15 +819,17 @@ function RunEndingCard({
     (agent === "claude" || agent === "codex") &&
     (missing || run.error?.kind === "not-signed-in")
   ) {
-    const where = connection.computer ?? "this computer";
+    const where = ranAt ?? "this computer";
     const name = AGENT_FACTS[agent].name;
     // Ready only by a look that ended after the turn did: an earlier one said ready before it failed.
-    const look = engineAgents?.find((each) => each.agent === agent);
+    const look = programs.engineAgents?.find((each) => each.agent === agent);
     const ready =
+      there === undefined &&
       look?.state === "ready" &&
       typeof look.lookedAt === "number" &&
       run.endedAt !== null &&
       look.lookedAt > run.endedAt;
+    const retries = ready || there !== undefined;
     return (
       <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
         <p className="fr-name">{ready ? FR.readyOn(name, where) : FR.cantAnswer(bot.name)}</p>
@@ -820,13 +838,13 @@ function RunEndingCard({
             {missing ? FR.notOn(name, where) : FR.notSignedInOn(name, where)}
           </p>
         )}
-        {ready && retryError && (
+        {retries && retryError && (
           <p className="fr-line" role="alert">
             {retryError}
           </p>
         )}
-        {ready && refusedAtLimit}
-        {(ready ? resend !== null && !refusing : connection.canManage) && (
+        {retries && refusedAtLimit}
+        {(retries ? resend !== null && !refusing : connection.canManage) && (
           <div className="fr-acts">
             <button
               ref={retryRef}
@@ -834,10 +852,10 @@ function RunEndingCard({
               className="button"
               data-size="sm"
               data-variant="primary"
-              disabled={ready && (retrying || behind)}
-              onClick={ready ? () => tryAgain() : () => requestAgentsPage(agent)}
+              disabled={retries && (retrying || behind)}
+              onClick={retries ? () => tryAgain() : () => requestAgentsPage(agent)}
             >
-              {ready ? "Try again" : missing ? FR.setUp : FR.signIn}
+              {retries ? "Try again" : missing ? FR.setUp : FR.signIn}
             </button>
           </div>
         )}
@@ -951,7 +969,7 @@ function RunEndingCard({
   // A stop at the turn limit stops the other bots' runs it started too, as Stop does (F-296).
   const also =
     ending.kind === "turn-limit" ? stoppedWithLines(run, (key) => botOfSession(bots, key)) : [];
-  // A refused model: the bot's model menu, as a model the gateway couldn't run offers it.
+  // A refused model: the menu of the model the run went by, as a model the gateway couldn't run offers it.
   const ways = run.retryGatewayChanged ? [] : refused ? (["model"] as const) : (notRun?.ways ?? []);
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
@@ -974,7 +992,11 @@ function RunEndingCard({
       type="button"
       className="button"
       data-size="sm"
-      onClick={() => requestBotSettings(bot.id, way)}
+      onClick={() =>
+        way === "model"
+          ? requestRunModel(bridge.getState(), bot.id, taskKey)
+          : requestBotSettings(bot.id, way)
+      }
     >
       {way === "model" ? "Change model" : "Change account"}
     </button>

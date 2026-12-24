@@ -3,7 +3,7 @@
 import { folderWords } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { engineHelpChecks, helpViewer, type HelpViewer } from "../src/commands/help.ts";
-import { bot, engine, peer, until } from "./engine.ts";
+import { bot, engine, peer, stamp, until } from "./engine.ts";
 
 const OWNER: HelpViewer = { computer: "this Mac", manage: true, owner: true };
 
@@ -299,6 +299,32 @@ describe("Get help on the engine", () => {
       });
       expect(attempt(kind, false)).not.toHaveProperty("fix");
     }
+  });
+
+  it("#5230: a refused model is said to be the chat's when the chat has one of its own, else the bot's", async () => {
+    const refused = [
+      { type: "end", outcome: "failed", failure: { kind: "model_refused" } },
+    ] as const;
+    const { address } = await engine([refused, refused]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Notes" });
+    await me.apply({ type: "openSession", key });
+    /** What Get help says of the chat's `n`th run, once it has failed. */
+    const line = async (n: number) => {
+      const run = await until(me.client, (state) => {
+        const each = state.transcripts[key]?.runs[n];
+        return each?.state === "failed" && each;
+      });
+      await me.apply({ type: "helpCheck", subject: { botId, run: { key, runId: run.id } } });
+      return me.client.state.help!.checks.at(-1)!.line;
+    };
+    expect(await line(0)).toBe("Codex wouldn't run this bot's model.");
+    const task = { key, botId, sessionId: key };
+    const patch = { model: "codex/gpt-b" };
+    await me.apply({ type: "setTaskModel", task, stamp: stamp(me.client), patch });
+    await me.apply({ type: "sendMessage", key, text: "Again", mode: "auto", attachmentIds: [] });
+    expect(await line(1)).toBe("Codex wouldn't run this chat's model.");
   });
 
   it("#1649: a missing folder says the chat's own next step, with the path only where the chat has it", () => {

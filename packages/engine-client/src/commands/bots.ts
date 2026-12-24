@@ -39,6 +39,7 @@ import {
 import {
   BOT_EFFORT_CHANGED,
   BOT_NAME_CHANGED,
+  CHOICE_REQUIRED,
   isKnown,
   KNOWN_AGENTS,
   type BotAgent,
@@ -404,7 +405,10 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     const { botId, effort } = command;
     const on = runsOn(client, command.account, command.provider);
-    await client.command("bot.update", { botId, ...on, model: modelOf(command.model), effort });
+    const model = modelOf(command.model);
+    // With none named, the engine starts the bot on the subscription's own (#2988), as it needs one.
+    const starts = model === null && CHOICE_REQUIRED[on.agent];
+    await client.command("bot.update", { botId, ...on, ...(!starts && { model }), effort });
   },
 
   async moveBot(command, { client }) {

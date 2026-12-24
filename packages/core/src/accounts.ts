@@ -14,7 +14,7 @@ import { openClawAtLeast } from "./gateway-version.ts";
 import type { FoundAccounts } from "./found-accounts.ts";
 import { type FastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
-import type { EngineAgent, ReadStamp } from "./types.ts";
+import type { ClawtrateState, EngineAgent, ReadStamp } from "./types.ts";
 
 // Bounds --------------------------------------------------------------------------
 
@@ -437,12 +437,34 @@ export type LockEvidence = {
   error: string | null;
 };
 
+/** On the engine, the model an account offers first: none named, so the agent runs its own default. */
+export const DEFAULT_MODEL = "default";
+
+/**
+ * Whether the chat `key` of `botId` has a model of its own, which its runs go by whatever its bot
+ * has. "Change model" on a run and Get help's line on it both go by this (#5230).
+ */
+export const chatsOwnModel = (
+  state: Pick<ClawtrateState, "tasksByBot">,
+  botId: string | undefined,
+  key: string | undefined,
+): boolean =>
+  botId !== undefined &&
+  key !== undefined &&
+  state.tasksByBot[botId]?.find((each) => each.key === key)?.modelOverride !== undefined;
+
 export type BotBinding = {
   botId: string;
   /** The bot's own model as configured, with its account suffix; null when it has none. */
   primary: string | null;
   provider: string | null;
   model: string | null;
+  /**
+   * On the engine, for an agent that runs only on a model chosen for the subscription the bot is on:
+   * whether `model` is one. `needed`: it isn't, so a run asks for one and no menu shows it as chosen.
+   * Not there for an agent that picks one itself. No menu offers `DEFAULT_MODEL` where it is.
+   */
+  modelChoice?: "made" | "needed";
   account: string | null;
   /**
    * `account`: its model names an account; `gateway`: its own model with no

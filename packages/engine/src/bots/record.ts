@@ -1511,10 +1511,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       const subscription = there ? undefined : named;
       // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
-      // on that one's own, as a new bot does, since a choice made elsewhere is no choice there.
+      // on that one's own, as a new bot does, since a choice made elsewhere is no choice there. With
+      // none known, another agent's model goes too: it is none of this one's.
       if (CHOICE_REQUIRED[agent] && subscription !== undefined && !("model" in payload)) {
         const starting = startingModel(state, subscription);
-        if (starting !== null) change.model = starting;
+        if (starting !== null || agent !== row.agent) change.model = starting;
       }
       // Rules and the limit live in the record alone: nothing of the bot's files changes with them.
       if (

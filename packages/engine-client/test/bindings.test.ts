@@ -1,6 +1,7 @@
 // Each bot's account binding on the engine: the account of its subscription and its model, as Settings
 // reads them, against a real engine in this process.
 import { realpathSync } from "node:fs";
+import { ScriptedAgent, type AgentLook, type AgentModel } from "@clawtrate/agents";
 import { CHANGED_WHILE_CHOOSING, type BotBinding, type ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -85,6 +86,47 @@ describe("bots' account bindings on the engine", () => {
     });
     const moved = await bindingWhen(me, botId, (binding) => binding.account === work);
     expect(moved).toMatchObject({ provider: "codex", model: DEFAULT_MODEL, mode: "account" });
+  });
+
+  it("#5230: a bot moved to an agent that needs a model chosen starts on the subscription's own, or needs one while none is known", async () => {
+    const own = {
+      id: "bravo/large",
+      name: "Bravo Large",
+      isDefault: true,
+      efforts: [],
+      fast: false,
+    };
+    const moved = async (models: AgentModel[] | undefined) => {
+      const look = async (): Promise<AgentLook> => ({
+        found: true,
+        signedIn: true,
+        ...(models && { models }),
+      });
+      const { address } = await engine([], {
+        agents: new Map([
+          ["codex", new ScriptedAgent({ turns: [] })],
+          ["opencode", Object.assign(new ScriptedAgent({ turns: [] }), { look })],
+        ]),
+      });
+      const me = await peer(address);
+      const botId = await bot(me);
+      const ready = (state: ClawtrateState) =>
+        state.engineAgents?.some((each) => each.agent === "opencode" && each.state === "ready") &&
+        (models === undefined || state.accounts.models.some((each) => each.id === own.id));
+      await until(me.client, ready);
+      await me.apply({
+        type: "changeBotAccount",
+        botId,
+        account: "opencode:opencode",
+        provider: "opencode",
+        model: DEFAULT_MODEL,
+        effort: null,
+        stamp: stamp(me.client),
+      });
+      return bindingWhen(me, botId, (binding) => binding.provider === "opencode");
+    };
+    expect(await moved([own])).toMatchObject({ model: own.id, modelChoice: "made" });
+    expect(await moved(undefined)).toMatchObject({ model: DEFAULT_MODEL, modelChoice: "needed" });
   });
 
   it("gives the binding the model set for the bot", async () => {
