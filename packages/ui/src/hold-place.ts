@@ -50,6 +50,9 @@ const loadingIn = (row: Element): HTMLElement[] =>
  * the view by what the layout moved it and no more: a scroll since then is the reader's own, even
  * one that lands after rows are drawn and before the resize is seen (#3399).
  *
+ * A working line holds the place itself, never its words: they slide in as they change, and a place
+ * read meanwhile would be off by the rest of their way.
+ *
  * An item a search has landed on holds the place instead of the reading line, wherever in the view
  * it was put, so a preview or a picture that loads above it doesn't move it. The reader's next
  * scroll, a press on something above it, or Find moving to a match (#4294) gives the place back to
@@ -193,14 +196,16 @@ export function useHoldPlace(
       const to = rowAtEdge(rows, line + height, "bottom");
       const near = Array.from(rows).slice(from, to + 1);
       const under = kept ? null : underLoading(column, near, line, top + height / 2);
-      const block = kept ?? under?.block ?? blockAtLine(column, line);
+      const read = kept ?? under?.block ?? blockAtLine(column, line);
+      const live = read?.closest(".status-line");
+      const block = live ?? read;
       if (!block) {
         place = null;
         return;
       }
       const edge = under?.edge ?? line;
       const rect = block.getBoundingClientRect();
-      const found = kept ? null : caretAt(rect.left + 2, Math.max(edge + 2, rect.top + 2));
+      const found = kept || live ? null : caretAt(rect.left + 2, Math.max(edge + 2, rect.top + 2));
       const caret = found && block.contains(found.node) ? found : null;
       const items = new Map<string, number>();
       let turn = block.closest<HTMLElement>("[data-item]");
@@ -218,7 +223,7 @@ export function useHoldPlace(
       const panel = block.closest(".status-panel");
       const working = panel
         ? element.querySelector(`[aria-controls="${CSS.escape(panel.id)}"]`)
-        : block.closest(".status-line");
+        : live;
       const held = {
         block,
         caret,

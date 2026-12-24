@@ -766,6 +766,7 @@ export function ActionScope({
   readOnly,
   effort = null,
   runEfforts,
+  quick,
   ctx: given,
   children,
 }: {
@@ -778,6 +779,8 @@ export function ActionScope({
   effort?: string | null;
   /** The effort each run asked for, by run id, as recorded when it was first seen under way (F-044). */
   runEfforts?: ReadonlyMap<string, string | null>;
+  /** The calls that have just ended and still say they run (`useQuickSteps`). */
+  quick?: ReadonlySet<string> | undefined;
   ctx: ReadingContext;
   children: ReactNode;
 }) {
@@ -1116,9 +1119,11 @@ export function ActionScope({
         arrived.current.has(callId) ? "again" : drawn.current ? "new" : "first",
       drew: (callId: string) => void arrived.current.add(callId),
       on,
+      quick,
     };
   }, [
     on,
+    quick,
     taskKey,
     transcript.runs,
     transcript.sessionKey,

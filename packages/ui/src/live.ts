@@ -101,14 +101,34 @@ export function retryPhrase(retry: NonNullable<Run["retry"]>): string {
 /**
  * The call whose running words the status line says: the latest to start
  * while it runs, then the earliest still running (7.8), by the engine's
- * reading of each call.
+ * reading of each call. While none runs and no reply is being written, the last one still says its
+ * words for a moment if it ended at once (`quick`, `useQuickSteps`).
  */
-export function phraseCallOf(run: Run, ctx: ReadingContext = {}): ActionCall | null {
+export function phraseCallOf(
+  run: Run,
+  ctx: ReadingContext = {},
+  quick?: ReadonlySet<string>,
+): ActionCall | null {
   const calls = run.steps
     .filter((step) => step.kind === "tool" && step.toolCallId)
     .map((step) => callFromStep(step, run));
-  return phraseCall(calls, ctx);
+  const last = calls.at(-1);
+  const still = last && quick?.has(last.id) && !writes(run) ? asRunning(last) : null;
+  return phraseCall(calls, ctx) ?? still;
 }
+
+/** `call` as it was while it ran, for its words and its state mark alone. */
+export const asRunning = (call: ActionCall): ActionCall => ({
+  ...call,
+  status: "running",
+  isError: false,
+  text: null,
+  details: null,
+  endedAt: null,
+});
+
+/** While reply text arrives and the reply waits behind its dots, the bot is writing (#3080). */
+const writes = (run: Run) => run.text.trim() !== "" && !run.textComplete;
 
 /**
  * Which of the engine's own tools a call is, as the engine's record says its handler took it
@@ -573,12 +593,14 @@ export function statusLineFor(
     nothingNewFor?: number | null;
     /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
     personAtMac?: boolean | undefined;
+    /** The calls that have just ended and still say they run (`phraseCallOf`). */
+    quick?: ReadonlySet<string>;
   },
 ): StatusLineView {
   let view: StatusLineView;
   // Read as the cards read it: with what the gateway said of the task's tools and workspace.
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
-  const found = phraseCallOf(run, ctx);
+  const found = phraseCallOf(run, ctx, options.quick);
   const call = found && options.readCall ? options.readCall(found) : found;
   // Only for the iPhone, which has no switches: the Mac's note stands in the chat, right above.
   const note = options.quiet === undefined ? liveNote(run, transcript) : null;
@@ -662,12 +684,10 @@ export function statusLineFor(
       callId: !options.quiet || hasCardInView(call, ctx) ? call.id : null,
     };
   } else {
-    // While reply text arrives and the reply waits behind its dots, the bot is writing (#3080).
-    const writing = run.text.trim() !== "" && !run.textComplete;
     view = {
       state: "thinking",
       badge: null,
-      phrase: writing
+      phrase: writes(run)
         ? actionWords.PHRASES.writing
         : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
@@ -679,7 +699,9 @@ export function statusLineFor(
   view.startedAt = run.reportedStartAt;
   // "Show thinking" decides the thinking under the line, with commands shown or hidden (7.11).
   view.thought =
-    options.thinking && view.state === "thinking" && view.tone === "live" ? liveThought(run) : null;
+    options.thinking && view.tone === "live" && (view.state === "thinking" || options.quick?.size)
+      ? liveThought(run)
+      : null;
   if (!options.connected || options.current === false) {
     const last = view.phrase.replace(/…$/, "");
     const seen = `Last seen ${last.charAt(0).toLowerCase()}${last.slice(1)}`;
