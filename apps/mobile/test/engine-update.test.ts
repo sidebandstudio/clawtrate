@@ -64,6 +64,22 @@ describe("#3737: iPhone update words name the computer and Clawtrate", () => {
   });
 });
 
+describe("#5144: on iPhone, an update that was cut off", () => {
+  it("says it was cut off and offers Try again, while a file that couldn't change keeps its sentence", () => {
+    const on = { computer: "Garden Mac", working: [], connected: true };
+    expect(
+      updateView({ phase: "failed", reason: "failed", asked: true, cutOff: true }, on),
+    ).toMatchObject({
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "The update on Garden Mac was cut off. Try again to finish it.",
+      primary: { label: "Try again" },
+    });
+    expect(updateView({ phase: "failed", reason: "failed", asked: true }, on).line).toBe(
+      "A file of Clawtrate's on Garden Mac couldn't be changed.",
+    );
+  });
+});
+
 describe("#4704: on iPhone, an update that waits for the bots before its restart", () => {
   const waiting = { phase: "updating", waitsForBots: true } as const;
   const strip = (status: ConnectionState["status"]) =>
