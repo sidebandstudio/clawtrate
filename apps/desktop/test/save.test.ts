@@ -91,6 +91,7 @@ vi.mock("electron", () => {
     enableSandbox() {},
     setAppUserModelId() {},
     getVersion: () => "1.0.0",
+    getSystemLocale: () => "en-US",
     getAppPath: () => electron.appDir,
     getPath: () => electron.appDir,
     setPath: (_name: string, path: string) => electron.userData.push(path),
@@ -142,6 +143,7 @@ vi.mock("electron", () => {
     // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
     systemPreferences: {
       isTrustedAccessibilityClient: () => false,
+      getUserDefault: () => false,
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},
       subscribeNotification: () => 0,

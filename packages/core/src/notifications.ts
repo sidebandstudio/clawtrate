@@ -7,7 +7,7 @@
 // by the wall clock, none is shown. A task's own setting takes precedence over its bot's switch.
 
 import { openServiceWaits, serviceWaitId } from "./service-waits.ts";
-import type { OffFor, OffForAWhile, OffWhat } from "./off-for-a-while.ts";
+import type { ClockStyle, OffFor, OffForAWhile, OffWhat } from "./off-for-a-while.ts";
 import type { ClawtrateState, ReadStamp, Task } from "./types.ts";
 
 /** The longest title or task name a notification carries, in characters; a longer one is cut with "…". */
@@ -152,6 +152,8 @@ export type NotificationsSnapshot = {
    * Absent when nothing is.
    */
   forAWhile?: OffForAWhile;
+  /** How this device writes a time of day; absent, as the page's own language does. */
+  clock?: ClockStyle;
 };
 
 /**

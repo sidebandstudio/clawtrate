@@ -176,8 +176,8 @@ export type SelectRow = {
   label: string;
   note?: string;
   disabled?: boolean;
-  /** Whether the menu closes before it runs. */
-  close?: boolean;
+  /** Whether the menu closes before it runs; "back" gives the keyboard back to the select. */
+  close?: boolean | "back";
   /** It shows a second section in place: focus moves to that section's first choice. */
   expands?: boolean;
   /** One line of text under the row, such as what its action found. */
@@ -274,7 +274,7 @@ export function Select({
     ...(each.disabled ? { disabled: true } : {}),
     onSelect: () => {
       if (unavailable) return;
-      if (each.close) close(false);
+      if (each.close) close(each.close === "back");
       if (each.expands) setExpanding(true);
       each.onSelect();
     },

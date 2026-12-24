@@ -11,6 +11,7 @@ import {
   QUIET_HOURS_DEFAULT,
   quietEnds,
   stillOff,
+  untilFirst,
   type QuietHours,
 } from "../src/index.ts";
 
@@ -59,6 +60,12 @@ describe("#5081: when notifications off for a while end", () => {
     expect(until(7, 0, at(23))).toBe(at(7, 0, 24).getTime());
     // The very minute it is now is a day away, never nothing.
     expect(until(17, 40, at(17, 40))).toBe(at(17, 40, 24).getTime());
+  });
+
+  it("#5081: a time to choose starts at the next full hour at least an hour away", () => {
+    expect(untilFirst(at(17, 40))).toEqual({ hour: 19, minute: 0 });
+    expect(untilFirst(at(17))).toEqual({ hour: 18, minute: 0 });
+    expect(untilFirst(at(22, 1))).toEqual({ hour: 0, minute: 0 });
   });
 
   it("#5081: the night the clocks go back, a time shown twice ends at the next one, and 8 AM is 8 AM", () => {
@@ -132,5 +139,9 @@ describe("#5081: the words for when it ends", () => {
     const day = { locale: "en-GB", hour12: false };
     expect(endWords(at(8, 0, 24).getTime(), at(17, 40), day)).toBe("tomorrow, 08:00");
     expect(endOnWeekday(at(8, 0, 24).getTime(), US)).toBe("Thursday, 8 AM");
+    // 24 hours chosen where the region writes 12.
+    const chosen = { locale: "en-US", hour12: false };
+    expect(endWords(at(21, 30).getTime(), at(17, 40), chosen)).toBe("21:30");
+    expect(endWords(at(0, 0, 24).getTime(), at(17, 40), chosen)).toBe("tomorrow, 00:00");
   });
 });

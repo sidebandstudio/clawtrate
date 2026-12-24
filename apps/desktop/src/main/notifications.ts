@@ -29,6 +29,7 @@ import {
   taskNotifies,
   waitingNotices,
   waitingWords,
+  type ClockStyle,
   type ClockTime,
   type Notifier,
   type NoticeState,
@@ -501,6 +502,8 @@ export function startNotifications(options: {
   openedWith?: string | null;
   /** This device's clock, in milliseconds: quiet hours go by it, in its own time zone. */
   now(): number;
+  /** How this device writes a time of day. */
+  clock?(): ClockStyle;
   /** Whether a task's end is still being checked. */
   settling?(taskKey: string): boolean;
   setTimer(run: () => void, ms: number): unknown;
@@ -599,6 +602,7 @@ export function startNotifications(options: {
       quiet,
       tasks: [...tasks],
       ...(countOf(now) > 0 && { forAWhile: now }),
+      ...(options.clock && { clock: options.clock() }),
     };
   };
   const setSystem = (next: SystemNotifications) => {

@@ -7,6 +7,7 @@ import {
   parseBridgeCommand,
   crossedRefusal,
   type ClawtrateState,
+  type ClockStyle,
   type HandedFilesSaveResult,
   type HandedSaveResult,
   type HostInfo,
@@ -411,6 +412,20 @@ function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">):
     documentUrl(frame.url) === APP_DOCUMENT
   );
 }
+
+/** How this computer writes a time of day, as the times in Settings do. */
+const clockHere = (): ClockStyle => {
+  const locale = app.getSystemLocale();
+  const chosen = (key: string) =>
+    process.platform === "darwin" && systemPreferences.getUserDefault(key, "boolean");
+  return {
+    ...(locale !== "" && { locale }),
+    // 12 or 24 hours where the person chose other than their region's.
+    ...(chosen("AppleICUForce24HourTime")
+      ? { hour12: false }
+      : chosen("AppleICUForce12HourTime") && { hour12: true }),
+  };
+};
 
 /** The settings the app's page keeps, asked of the page the window shows now. */
 const pageSettingsHere = pageSettings((id, ask) => {
@@ -1800,6 +1815,7 @@ async function startInterface(): Promise<void> {
     openedWith,
     startedAway: atLogin,
     now: () => Date.now(),
+    clock: clockHere,
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     changed(snapshot) {
