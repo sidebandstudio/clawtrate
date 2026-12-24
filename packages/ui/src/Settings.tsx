@@ -15,12 +15,10 @@ import type {
 import {
   useContext,
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
-  type ReactNode,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
@@ -28,7 +26,6 @@ import { versionLabel } from "./version-label.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
-import { defaultModelName, useModelsSection } from "./bots/ModelsSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { notYetOf } from "./background-engine.ts";
 import { useUsagePage } from "./settings/UsagePage.tsx";
@@ -184,9 +181,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
 }
 
 /** A page one level down: the section whose row opens it, and its heading. */
-export type SettingsPage = "models" | "credits" | "about-you";
+export type SettingsPage = "credits" | "about-you";
 export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
-  models: ["accounts", "Default model"],
   credits: ["advanced", "Credits and licenses"],
   "about-you": ["general", ABOUT_YOU],
 };
@@ -198,70 +194,6 @@ export function viewMove(
 ): "in" | "back" | "cross" {
   if (from.section !== to.section) return "cross";
   return to.depth > from.depth ? "in" : to.depth < from.depth ? "back" : "cross";
-}
-
-/**
- * A row that opens a page or a sheet: its name, at most one grey line under it and one short value,
- * and a chevron. The button is named by its name and value; the line describes it.
- */
-function OpenRow({
-  name,
-  value,
-  line,
-  page,
-  onOpen,
-  testId,
-  whole = false,
-}: {
-  name: string;
-  value?: ReactNode;
-  line?: string;
-  page?: SettingsPage;
-  onOpen: () => void;
-  testId?: string;
-  /** A value shown whole, never cut: under its name, left-aligned, when it doesn't fit beside. */
-  whole?: boolean;
-}) {
-  const id = useId();
-  const main = line ? (
-    <span className="b-row-main">
-      <span id={`${id}-name`}>{name}</span>
-      <small id={`${id}-line`}>{line}</small>
-    </span>
-  ) : (
-    <span>{name}</span>
-  );
-  const shown = value && (
-    <span className="b-open-value">
-      <span id={`${id}-value`}>{value}</span>
-    </span>
-  );
-  return (
-    <div>
-      <button
-        type="button"
-        className="b-open"
-        data-page={page}
-        data-testid={testId}
-        aria-labelledby={line ? (value ? `${id}-name ${id}-value` : `${id}-name`) : undefined}
-        aria-describedby={line ? `${id}-line` : undefined}
-        onClick={onOpen}
-      >
-        {whole ? (
-          <span className="b-open-body">
-            {main}
-            {shown}
-          </span>
-        ) : (
-          <>
-            {main}
-            {shown}
-          </>
-        )}
-        <ChevronIcon />
-      </button>
-    </div>
-  );
 }
 
 /**
@@ -649,15 +581,6 @@ export function Settings({
     onClose,
     ...(shown.runsBots && { onUsage: () => setSection("usage") }),
   });
-  const showGatewayBot = useClawtrateState().showGatewayBot === true;
-  const modelsView = useModelsSection({
-    accounts,
-    bots,
-    connection,
-    announce,
-    toNav: null,
-    showGatewayBot,
-  });
   const usageSection = useUsageSection({
     bots,
     connection,
@@ -750,36 +673,11 @@ export function Settings({
           ),
           foot: null,
         };
-      const shown = page === "models" ? modelsView : { body: <CreditsPane />, foot: null };
-      return { title, back: pageBack, body: shown.body, foot: shown.foot };
+      return { title, back: pageBack, body: <CreditsPane />, foot: null };
     }
     switch (section) {
-      case "accounts": {
-        if (engine) return providersView;
-        const view = accountsSection.view!;
-        // The list ends with the default model, for new bots; an account's own page has only
-        // that account.
-        if (view.back !== toNav) return view;
-        return {
-          ...view,
-          body: (
-            <>
-              {view.body}
-              <h4 className="b-group">New bots</h4>
-              <dl className="facts settings-card settings-new-bots">
-                <OpenRow
-                  name={SETTINGS_PAGES.models[1]}
-                  value={defaultModelName(accounts)}
-                  line="A new bot starts on this unless you choose another."
-                  page="models"
-                  whole
-                  onOpen={() => openPage("models")}
-                />
-              </dl>
-            </>
-          ),
-        };
-      }
+      case "accounts":
+        return engine ? providersView : accountsSection.view!;
       case "general":
         return {
           title: "General",

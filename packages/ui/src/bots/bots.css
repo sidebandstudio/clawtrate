@@ -1558,8 +1558,8 @@ select.input {
   line-height: 1.4;
 }
 
-/* A row that opens a page, with a value that must stay whole (Settings' Default model): the same
-   rule, its chevron kept at the right end. */
+/* A row that opens a page, with a value that must stay whole: the same rule, its chevron kept at
+   the right end. */
 .b-open-body {
   display: flex;
   flex: 1;
