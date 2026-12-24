@@ -72,6 +72,7 @@ import {
 } from "./fold/record.ts";
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
+import { listAfter, type Listed } from "./fold/shell-changes.ts";
 import { foldUsage, toldLimits } from "./fold/usage.ts";
 import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
@@ -608,6 +609,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let live = false;
   /** The shell the engine sends for the follow after a welcome: what it holds, not news. */
   let shellRead = false;
+  /**
+   * The engine's list as this connection has it, which each shell with only the changes is put
+   * into; undefined before a whole one came, also while one is asked for again.
+   */
+  let listed: Listed | undefined;
+  let shellFollow: ClientFrame = { t: "follow", stream: "shell" };
   /** Each task's follows still to be answered: an answer holds what was, not news. */
   const unanswered = new Map<string, number>();
   /**
@@ -848,7 +855,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         anothers = device ? undefined : false;
         sayCarries();
         sayCarriesApp();
-        send({ t: "follow", stream: "shell", ...(frame.botTeams && { botTeams: true as const }) });
+        shellFollow = {
+          ...{ t: "follow", stream: "shell" },
+          ...(frame.botTeams && { botTeams: true as const }),
+          ...(frame.shellChanges && { changes: true as const }),
+        };
+        send(shellFollow);
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));
@@ -904,6 +916,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // A refusal can quote what it was sent, this device's own credential too.
         return requests.settle(frame.ok ? frame : { ...frame, reason: hideOwn(frame.reason) });
       case "shell": {
+        const next = listAfter(listed, frame);
+        // Never shown half: asked for whole again, once, and what changed until then is in it.
+        if (next === undefined) {
+          if (listed !== undefined) send(shellFollow);
+          listed = undefined;
+          return;
+        }
+        listed = next;
         bots = frame.bots;
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
@@ -926,7 +946,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   {
                     ...frame,
                     bots: frame.bots.map(shownAllowed),
-                    tasks: frame.tasks.map(shownPreview),
+                    tasks: next.tasks.map(shownPreview),
                   },
                   read,
                   pictures.urlOf,

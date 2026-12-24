@@ -74,7 +74,14 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
       : f.ok === false && strings(f, ["reason"])),
   answer: (f) =>
     strings(f, ["id"]) && (f.ok === true || (f.ok === false && strings(f, ["reason"]))),
-  shell: (f) => numbers(f, ["sequence"]) && arrays(f, ["tasks", "bots"]),
+  shell: (f) =>
+    numbers(f, ["sequence"]) &&
+    arrays(f, ["tasks", "bots"]) &&
+    (f.changed === undefined ||
+      (isObject(f.changed) &&
+        numbers(f.changed, ["nth", "of"]) &&
+        Array.isArray(f.changed.at) &&
+        Array.isArray(f.changed.gone))),
   "task.events": (f) =>
     strings(f, ["taskId"]) &&
     arrays(f, ["events"]) &&
