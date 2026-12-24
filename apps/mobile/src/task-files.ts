@@ -104,7 +104,9 @@ export function previewVersion(
         )
         .map((step) => step.toolCallId ?? step.stepId)
     : [];
-  const changedAt = list?.files.find((entry) => paths.includes(entry.path))?.updatedAt ?? null;
+  const changedAt =
+    list?.files.find((entry) => paths.includes(entry.path) && entry.worksOn === file.worksOn)
+      ?.updatedAt ?? null;
   return JSON.stringify([changedAt, [...new Set(changes)].sort()]);
 }
 

@@ -390,6 +390,59 @@ describe("Task details", () => {
     },
   );
 
+  it("#2531: two files called report.md, one changed on another computer, keep their own rows, marks and words", async () => {
+    const row = { path: "report.md", name: "report.md", kind: "modified", missing: false };
+    const files = () =>
+      Promise.resolve({
+        key: TASK.key,
+        files: [
+          { ...row, workspacePath: "report.md", size: 5, updatedAt: 1 },
+          { ...row, workspacePath: null, size: null, updatedAt: 2, worksOn: "m1" },
+        ],
+        omitted: 0,
+        checkedAt: 2,
+      });
+    const write = { kind: "tool", toolName: "write", status: "running" };
+    // The one here is being written now.
+    const writing = {
+      items: [],
+      runs: [
+        {
+          state: "running",
+          steps: [{ ...write, files: { paths: ["report.md"], changed: null, created: null } }],
+        },
+      ],
+    };
+    const studio = { id: "m1", name: "Studio", connected: true, lastSeenAt: 1 };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const renderer = await draw(
+        TASK,
+        files,
+        true,
+        { ...state, workMachines: [studio] },
+        writing,
+        undefined,
+        { ...BOT, worksOn: "m1" },
+      );
+      const rows = fileRows(renderer);
+      expect(rows).toHaveLength(2);
+      expect(rows.filter((label) => label.endsWith("Writing…"))).toHaveLength(1);
+      const keys = errors.mock.calls.filter(([said]) => String(said).includes("the same key"));
+      expect(keys).toEqual([]);
+      const there = byId(renderer, "task-file-row").find(
+        (each) => !String(each.props.accessibilityLabel).endsWith("Writing…"),
+      );
+      await act(async () => there!.props.onPress({ nativeEvent: {} }));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(textOf(byId(renderer, "task-files-error")[0]!)).toContain(
+        "report.md is on Studio. Ask Ada to send it.",
+      );
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it("F-446: with no files, shows only No files yet and the workspace, with no sort, Refresh or Checked line (#2432)", async () => {
     const renderer = await draw(TASK, listed([]), false);
     expect(texts(renderer)).toContain("No files yet");

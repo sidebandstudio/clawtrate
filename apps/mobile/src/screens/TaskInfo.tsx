@@ -33,7 +33,11 @@ import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { workPlace } from "../../../../packages/ui/src/bots/works-on-words.ts";
-import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
+import {
+  folderOf,
+  formatSize,
+  taskFileKey,
+} from "../../../../packages/ui/src/work/files-format.ts";
 import { BotDocument, BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
 import { useReduceMotion } from "../components/motion.ts";
@@ -1045,7 +1049,8 @@ export function TaskInfo({
                     {kind === "modified" ? "Changed" : "Read"}
                   </Txt>
                   {entries.map((entry) => {
-                    const mark = marks.get(entry.path);
+                    // No step names a file on another computer: one with its path is a file's here.
+                    const mark = entry.worksOn === undefined ? marks.get(entry.path) : undefined;
                     const detail = [
                       redact(folderOf(entry.workspacePath ?? entry.path)),
                       formatSize(entry.size),
@@ -1057,7 +1062,7 @@ export function TaskInfo({
                       .join(" · ");
                     return (
                       <FileRow
-                        key={entry.path}
+                        key={taskFileKey(entry)}
                         name={redact(entry.name)}
                         detail={detail}
                         time={entry.updatedAt === null ? "" : stampTime(entry.updatedAt)}

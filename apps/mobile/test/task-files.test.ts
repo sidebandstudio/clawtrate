@@ -3,6 +3,7 @@ import {
   type BridgeCommand,
   type BridgeResultFor,
   type FileRead,
+  type TaskFileList,
   type WorkMachine,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
@@ -11,6 +12,7 @@ import {
   isHtmlSource,
   outsideSentence,
   previewBody,
+  previewVersion,
   readPreview,
   taskDocumentBytes,
   type FileSelection,
@@ -152,6 +154,19 @@ describe("a file the task changed on another computer", () => {
   it("#2531: to ask the bot to send it", async () => {
     for (const machine of [studio, { ...studio, sendsFiles: true }])
       expect(await opened([machine], "m1")).toBe("report.md is on Studio. Ask Otto to send it.");
+  });
+
+  it("#2531: of two files called report.md, each reloads for its own change", () => {
+    const row = { path: "report.md", name: "report.md", kind: "modified", missing: false };
+    const list = {
+      files: [
+        { ...row, workspacePath: null, size: null, updatedAt: 2, worksOn: "m1" },
+        { ...row, workspacePath: "report.md", size: 5, updatedAt: 1 },
+      ],
+    } as unknown as TaskFileList;
+    const here: FileSelection = { ...file, source: "task", name: "report.md", path: "report.md" };
+    expect(previewVersion(undefined, list, report)).toBe(JSON.stringify([2, []]));
+    expect(previewVersion(undefined, list, here)).toBe(JSON.stringify([1, []]));
   });
 });
 
