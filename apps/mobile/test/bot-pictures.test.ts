@@ -300,6 +300,30 @@ it("F-115: opening a file beside chat carries its send time to the reader", asyn
   expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, sentAt: 42 }));
 });
 
+it("#1488: a file that won't open in the reader says the engine's reason in the Mac's words, and Try again only while asking again may help", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce({ status: "failed", message: "The file didn't load." })
+    .mockResolvedValueOnce({ status: "failed", message: "This file is gone.", gone: true });
+  phone(send);
+  await act(async () => {
+    tree = create(
+      createElement(BotFiles, {
+        taskKey: key,
+        drawnOn: stamp,
+        files: [{ artifactId, name: "plan.md", mimeType: "text/markdown", sizeBytes: 4 }],
+        onScreen: false,
+        canLoad: true,
+      }),
+    );
+  });
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(host("bot-file-note").props.children).toBe("Couldn't open plan.md. The file didn't load.");
+  await act(async () => host("bot-file-preview-retry").props.onPress({ nativeEvent: {} }));
+  expect(host("bot-file-note").props.children).toBe("Couldn't open plan.md. This file is gone.");
+  expect(() => host("bot-file-preview-retry")).toThrow();
+});
+
 it("F-535: the same picture in the task's file list keeps its file preview and Save button", async () => {
   const send = vi.fn();
   await phone(send).show(false, true, true);

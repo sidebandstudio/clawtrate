@@ -30,6 +30,7 @@ import {
 } from "../presentation/document-previews.ts";
 import { fileSize } from "../presentation/sent-files.ts";
 import { stampTime } from "../../../../packages/ui/src/format.ts";
+import { readFailedTitle } from "../../../../packages/ui/src/bots/knowledge-words.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
@@ -79,7 +80,7 @@ function usePreview(
   drawnOn: ShownStamp,
   onOpen: ((file: Attachment) => void) | undefined,
 ) {
-  const { send, client, previews } = useRuntime();
+  const { send, client, previews, redact } = useRuntime();
   // A row that has left the screen reads nothing more and opens no sheet. It is marked gone in
   // the commit that removes it (a layout effect's cleanup runs then, not after paint), and that
   // reaches a share waiting to be presented at once (`host/share.ts`).
@@ -132,10 +133,7 @@ function usePreview(
           return fail(W.tooLarge, false);
         }
         if (read.status === "failed")
-          return fail(
-            read.retryable ? "Couldn't read this file." : "This file is unavailable.",
-            read.retryable,
-          );
+          return fail(redact(`${readFailedTitle(name)} ${read.message}`), read.retryable);
         setReading(false);
         const time = file.sentAt === undefined ? null : `Sent ${stampTime(file.sentAt)}`;
         const end = await previews.open(name, read.bytes, shown, time);

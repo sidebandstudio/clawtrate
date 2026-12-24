@@ -110,7 +110,11 @@ export async function readBotFile(
   if (read.status !== "content")
     return gone()
       ? null
-      : { status: "failed", message: read.message, retryable: read.status === "failed" };
+      : {
+          status: "failed",
+          message: read.message,
+          retryable: read.status === "failed" && !read.gone,
+        };
   if (gone()) {
     if (read.transfer.id) void send({ type: "releaseFile", id: read.transfer.id }).catch(() => {});
     return null;
