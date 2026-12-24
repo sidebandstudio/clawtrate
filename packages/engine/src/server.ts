@@ -678,7 +678,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       programs?.endSignInsBy(ids);
       sessionsChanged?.();
       peopleRead();
-      for (const machineId of machines) machineGone(machineId);
+      for (const { id, name } of machines) machineGone(id, name);
       queueEnded();
     },
     sharingChanged: () => queueShell(),
@@ -2663,17 +2663,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
   };
   /**
-   * A machine bots work on has ended, however it ended: its bots work on this engine from their
-   * next task, each keeping the subscription chosen here before only while it is signed in.
-   * Committed once for each machine.
+   * A machine bots work on has ended, however it ended: its bots are back on this engine, and each
+   * needs a subscription chosen here again. Committed once for each machine. `name`, the one it
+   * had, isn't known at a start.
    */
-  const machineGone = (machineId: string): void => {
-    const signedIn = readyHere();
+  const machineGone = (machineId: string, name?: string): void => {
     try {
       record.commit({
         id: `${REPORT_ID_PREFIX}machine.gone:${machineId}`,
         kind: "machine.gone",
-        payload: { machineId, signedIn },
+        payload: { machineId, here: names.own(), there: names.gone(name) },
         at: clock.now(),
       });
     } catch (error) {

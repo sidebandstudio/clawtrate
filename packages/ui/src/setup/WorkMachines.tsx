@@ -132,8 +132,8 @@ export function WorkPage({
 
 /**
  * Remove: it takes effect at once, while the computer is away too, and chooses no subscription.
- * Every bot that works there needs one chosen on the engine's computer: nothing a bot ran on there
- * counts as chosen here (`machine.gone`).
+ * Every bot that works there needs one chosen on the engine's computer: nothing chosen before
+ * counts (`machine.gone`).
  */
 export function WorkRemoveSheet({
   machine,

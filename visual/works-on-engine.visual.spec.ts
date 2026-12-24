@@ -335,10 +335,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await openFixture(page, CHAT);
       await onEngine(page, { needsSubscription: true });
+      // What the engine wrote in its chat as it came back.
+      const back =
+        "Otto is back on this Mac. Its instructions, memory and routines may have been changed on Spare laptop. Check them before you choose a subscription.";
+      await page.evaluate((text) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const [key, transcript] = Object.entries(state.transcripts).find(([, each]) =>
+            each.items.some((item) =>
+              JSON.stringify(item.blocks).includes("The disk is now at 61%"),
+            ),
+          )!;
+          const item = {
+            ...{ id: "back", messageId: "back", role: "system" as const, model: null },
+            timestamp: transcript.items.at(-1)!.timestamp,
+            blocks: [{ kind: "text" as const, text }],
+          };
+          const items = [...transcript.items, item];
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [key]: { ...transcript, items } },
+          };
+        });
+      }, back);
+      await expect(page.getByTestId("transcript")).toContainText(back);
       const line = page.getByTestId("needs-subscription-line");
-      await expect(line).toContainText(
-        "Otto needs a subscription on this Mac before it can work there",
-      );
+      await expect(line).toContainText("Otto needs a subscription on this Mac before it can work");
       await page.getByTestId("composer").locator("textarea").fill("Check the disks again.");
       await expect(page.getByTestId("send")).toBeDisabled();
       await picture(page, `works-on-needs-subscription-dark-${size.name}.png`);

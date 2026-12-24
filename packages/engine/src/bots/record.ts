@@ -195,8 +195,8 @@ export interface BotRow {
   /** The machine bots work on that it works on, by its session's id; null for this engine's own. */
   worksOn: string | null;
   /**
-   * Whether the person chose what it runs on here: false only for one that came here from a machine
-   * with none chosen here before, which starts no work until one is.
+   * Whether the person chose what it runs on here: false only for one that came here from a machine,
+   * or a copy of one, which starts no work until one is chosen.
    */
   subscriptionChosen: boolean;
   /** Dropped here by a move whose home hasn't confirmed it arrived: moving it again finishes it. */
@@ -767,6 +767,13 @@ function line(
   return { kind: "message.sent", taskId, payload: shown ? { ...payload, line: shown } : payload };
 }
 
+/** What a bot's chat says once the computer it worked on is gone, naming it and this one. */
+export const backHereLine = (bot: string, here: unknown, there: unknown): string =>
+  `${bot} is back on ${typeof here === "string" ? here : "the computer your bots live on"}. ` +
+  "Its instructions, memory and routines may have been changed on " +
+  `${typeof there === "string" ? there : "the other computer"}. ` +
+  "Check them before you choose a subscription.";
+
 /** The agent a command names, which this engine offers; one it knows and doesn't offer says so. */
 function agentOf(value: unknown): BotAgent {
   if (isKnown(value) && !AGENTS.includes(value as BotAgent))
@@ -1297,6 +1304,10 @@ export const duplicateBot = (
         ...(closedTo === null
           ? []
           : [{ kind: "bot.closed", payload: { botId: bot.id, closedTo } }]),
+        // Its copy has what it brought too, so it waits for the same choice.
+        ...(needsSubscription(source)
+          ? [{ kind: "bot.set", payload: { botId: bot.id, set: {}, chosen: false } }]
+          : []),
         mainTaskCreated(bot.id, newId()),
       ],
       effects: [{ kind: "bot.create", payload: { ...bot, botId: bot.id, copyOf: source.id } }],
@@ -1771,19 +1782,21 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * The engine's own, once a machine bots work on has ended, however it ended: each bot that
-   * worked there works here from its next task. Nothing chooses a subscription for it: one chosen
-   * here before is kept only while `signedIn` names it. A turn waiting for that machine stays bound
-   * to it.
+   * worked there is back here, and starts nothing until a person chooses a subscription for it,
+   * whatever was chosen here before. Its chat says so, naming this computer (`here`) and that one
+   * (`there`). A turn waiting for that machine stays bound to it.
    */
-  "machine.gone"(state, command) {
-    const { machineId, signedIn } = command.payload;
-    const signed = Array.isArray(signedIn) ? signedIn : [];
+  "machine.gone"(state, command, newId) {
+    const { machineId, here, there } = command.payload;
     const back = state.bots().filter((bot) => bot.worksOn === machineId);
     if (back.length === 0) return { events: [], effects: [] };
-    const botIds = back.map((bot) => bot.id);
-    const unchosen = back.filter((bot) => !signed.includes(bot.subscription)).map((bot) => bot.id);
-    const payload = { machineId, botIds, unchosen };
-    return { events: [{ kind: "machine.gone", payload }], effects: [] };
+    const payload = { machineId, botIds: back.map((bot) => bot.id) };
+    const lines = back.flatMap((bot) => {
+      const main = state.mainTask(bot.id);
+      const text = backHereLine(bot.name, here, there);
+      return main === undefined ? [] : [line(state, main.id, text, newId)];
+    });
+    return { events: [{ kind: "machine.gone", payload }, ...lines], effects: [] };
   },
 };
 
@@ -2047,12 +2060,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
   },
   "machine.gone"(db, event) {
-    db.prepare("UPDATE bots SET works_on = NULL WHERE works_on = ?").run(
+    db.prepare("UPDATE bots SET works_on = NULL, subscription_chosen = 0 WHERE works_on = ?").run(
       String(event.payload.machineId),
     );
-    db.prepare(
-      "UPDATE bots SET subscription_chosen = 0 WHERE id IN (SELECT value FROM json_each(?))",
-    ).run(JSON.stringify(event.payload.unchosen ?? []));
   },
   /** A person's `bot.update`: the settings it names, in its own commit. */
   "bot.set"(db, event) {
