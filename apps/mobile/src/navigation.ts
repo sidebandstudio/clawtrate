@@ -217,7 +217,7 @@ export type LeftPage =
   | { name: "all" }
   | { name: "bot"; botId: string }
   | { name: "read"; task: Task }
-  | { name: "info"; task: Task; opened: GatewayStamp }
+  | { name: "info"; task: Task; opened: GatewayStamp; model?: true }
   | { name: "file"; task: Task; opened: GatewayStamp; file: Attachment };
 
 export function leftTask(page: LeftPage, state: ConversationLists) {

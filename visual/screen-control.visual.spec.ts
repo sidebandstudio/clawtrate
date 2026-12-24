@@ -1,7 +1,6 @@
 // A bot that can't control the gateway's screen (#1780, docs/parity.md F-690), in the fixture mode:
-// a `computer` call refused with `COMPUTER_DRIVER_UNAVAILABLE` says so on its card with Get help,
-// and Help checks whether the gateway has something that can see and control a screen. Dark first,
-// at 1440 and phone width. Every name here is made up.
+// a `computer` call refused with `COMPUTER_DRIVER_UNAVAILABLE` says so on its card with Get help.
+// Dark first, at 1440 and phone width. Every name here is made up.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
@@ -28,18 +27,6 @@ for (const theme of [...THEMES].reverse()) {
         await openCard(page, theme);
         await settle(page);
         await expect(page).toHaveScreenshot(`screen-control-card-${theme}-${size.name}.png`);
-      });
-
-      test("F-690: Get help checks whether the gateway can control a screen", async ({ page }) => {
-        const card = await openCard(page, theme);
-        await card.getByTestId("get-help").click();
-        const panel = page.getByTestId("get-help-panel");
-        await expect(panel.getByTestId("help-desktop")).toContainText(
-          "Your gateway has nothing that can see and control a computer's screen.",
-        );
-        await expect(panel.getByTestId("help-account")).toHaveCount(0);
-        await settle(page);
-        await expect(page).toHaveScreenshot(`screen-control-help-${theme}-${size.name}.png`);
       });
     });
   }

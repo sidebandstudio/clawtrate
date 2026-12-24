@@ -1,47 +1,64 @@
+- banner: Clawtrate
 - status
-- dialog "Get help":
-  - banner:
-    - heading "Get help" [level=2]
-    - button "Close"
-  - paragraph: These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else.
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
   - list:
     - listitem:
-      - text: "Fine: Your gateway answered."
-      - button "About Your gateway answered."
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
-      - text: "Fine: No restart or approval is waiting."
-      - button "About No restart or approval is waiting."
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
-      - text: "Fine: This is the gateway you asked about."
-      - button "About This is the gateway you asked about."
-    - listitem:
-      - text: "Fine: Clawtrate has been checked with this version of OpenClaw."
-      - button "About Clawtrate has been checked with this version of OpenClaw."
-    - listitem:
-      - text: "Fine: OpenClaw is running on this computer."
-      - button "About OpenClaw is running on this computer."
-    - listitem:
-      - text: "Fine: OpenClaw is set up here."
-      - button "About OpenClaw is set up here."
-    - listitem:
-      - text: "Fine: This bot has an account for its model."
-      - button "About This bot has an account for its model."
-    - listitem:
-      - text: "Fine: The gateway confirmed the sign-in."
-      - button "About The gateway confirmed the sign-in."
-    - listitem:
-      - text: "Fine: This model is listed for the bot's account."
-      - button "About This model is listed for the bot's account."
-    - listitem:
-      - text: "Problem: The provider refused the last attempt for billing."
-      - button "About The provider refused the last attempt for billing."
+      - button "Show all 5 bots": All 5 bots
   - status
-  - contentinfo:
-    - button "Check again"
-    - button "Copy AI prompt…"
+  - text: "A new device joined as you: iPhone. Noor made its code."
+  - button "Remove"
+  - button "Dismiss notice"
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
-  - button "Back to bots"
-  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
@@ -108,18 +125,9 @@
         - text: I will remove it in a week unless you say otherwise. The size check (
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
-    - group "You":
-      - paragraph: Can you check the backup log from last night too?
-    - alert:
-      - paragraph: The gateway couldn't run this message
-      - button "Dismiss this error"
-      - paragraph: The gateway's reason is under Details.
-      - button "Try again"
-      - button "Get help"
-      - button "Details"
     - status
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- status
+- status: "A new device joined as you: iPhone. Noor made its code."

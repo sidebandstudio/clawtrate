@@ -667,9 +667,7 @@ export function CodeSheet({
                   ? `${W.on(joined.device)}${mayRemove ? W.notThem(name) : W.notThemTell(name)}`
                   : own
                     ? W.notYours
-                    : mayRemove
-                      ? W.notTheirs(name)
-                      : W.notTheirsTell(name)}
+                    : W.notTheirs(name)}
               </p>
             </div>
             <div className="b-actions phone-sheet-foot">

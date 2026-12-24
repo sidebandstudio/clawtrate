@@ -190,6 +190,8 @@ export type RunningLine = {
   label?: string;
   tone: "live" | "lost" | "off";
   warn?: true;
+  /** It waits for someone else, whom `text` names (`statusLineName`). */
+  waitsForAnother?: true;
   state: AvatarState;
   badge: "waiting" | "blocked" | null;
   shimmer: boolean;
@@ -202,6 +204,12 @@ export type RunningLine = {
  * not given.
  */
 export type Link = { connected: boolean; closed: boolean; current?: boolean; canApprove?: boolean };
+
+/** Whether this phone answers what the run waits on: a question, or an approval where it may approve. */
+export const answersHere = (transcript: Transcript, run: Run, canApprove: boolean | undefined) =>
+  questionPending(transcript, run) ||
+  (canApprove === true &&
+    transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id));
 
 /** A credential scrubber (`Runtime.redact`). */
 type Scrub = (text: string) => string;
@@ -310,10 +318,7 @@ export function runningWords(
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
       current,
-      interactive:
-        questionPending(transcript, run) ||
-        (link.canApprove === true &&
-          transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id)),
+      interactive: answersHere(transcript, run, link.canApprove),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
     });
     const phrase = link.closed
@@ -324,6 +329,7 @@ export function runningWords(
       name: botName,
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),
+      ...(view.waitsForAnother ? { waitsForAnother: true as const } : {}),
       state: view.state,
       badge: view.badge,
       // The desktop's light crosses the phrase while the bot thinks or works.

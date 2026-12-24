@@ -60,6 +60,9 @@ export type DevicesOn = {
   thisMac?: { homeId: string };
 };
 
+/** A device that joined as this person: the client that told of it, its engine then, and its id. */
+export type JoinedDevice = { client: EngineClient; gatewayId: string | null; deviceId: string };
+
 /** The host's side of Paired devices, each answered for the app's own page only (`caller`). */
 export interface PairedDevicesHost {
   list(caller: () => boolean): Promise<PairedDevicesRead>;
@@ -70,6 +73,12 @@ export interface PairedDevicesHost {
     caller: () => boolean,
   ): Promise<PairedDeviceChange>;
   remove(stamp: DevicesStamp, deviceId: string, caller: () => boolean): Promise<PairedDeviceChange>;
+  /**
+   * Remove on the notice of a device that joined as this person, on the engine that told of it,
+   * whichever is in use. A person's other devices are theirs to remove whatever their role, so only
+   * the engine says no.
+   */
+  removeJoined(id: string, caller: () => boolean): Promise<PairedDeviceChange>;
   /**
    * Only the engine says whether this app may: it is the owner's, on the engine's own computer.
    * `code`: what that device shows, for `mine`, which the engine takes only with it.
@@ -96,11 +105,18 @@ export const sameConnection = (a: Connection, b: Connection) =>
 /** Whether this app's session there may manage its devices, as its welcome said. */
 const manages = (client: EngineClient) => client.state.connection.canManage;
 
+/** Who made its code, where the engine says so. */
+function madeByOf(value: unknown): Pick<ListedDevice, "by"> {
+  if (typeof value !== "object" || value === null) return {};
+  const { name, you } = value as Record<string, unknown>;
+  return { by: { ...(typeof name === "string" && { name }), ...(you === true && { you }) } };
+}
+
 /** A device as the list gives it, every field checked; null for anything else. */
 function listedOf(value: unknown): ListedDevice | null {
   if (typeof value !== "object" || value === null) return null;
   const { id, name, createdAt, lastSeenAt, connected, ...more } = value as Record<string, unknown>;
-  const { ownerDevice, cantChange, mayMark, waits, iphone, markCode } = more;
+  const { ownerDevice, cantChange, mayRemove, by, mayMark, waits, iphone, markCode } = more;
   if (typeof id !== "string" || id === "" || typeof name !== "string") return null;
   if (typeof createdAt !== "number" || typeof lastSeenAt !== "number") return null;
   if (typeof connected !== "boolean") return null;
@@ -111,7 +127,8 @@ function listedOf(value: unknown): ListedDevice | null {
     lastSeenAt,
     connected,
     ...(ownerDevice === true && { mine: true }),
-    ...(cantChange === true && { cantChange }),
+    ...(cantChange === true && { cantChange, ...(mayRemove === true && { mayRemove }) }),
+    ...madeByOf(by),
     ...((mayMark === "alone" || mayMark === "team") && { mayMark }),
     ...(waits === true && { waits }),
     ...(iphone === true && { iphone }),
@@ -119,8 +136,11 @@ function listedOf(value: unknown): ListedDevice | null {
   };
 }
 
-/** Paired devices on the client `on` gives, as it is at each press. */
-export function pairedDevicesHost(on: () => DevicesOn | null): PairedDevicesHost {
+/** Paired devices on the client `on` gives, as it is at each press; `joined`: a notice's device. */
+export function pairedDevicesHost(
+  on: () => DevicesOn | null,
+  joined: (id: string) => JoinedDevice | null = () => null,
+): PairedDevicesHost {
   /** The number of the latest list read. */
   let lists = 0;
   /** The latest list read, where it was read, and its devices' ids. */
@@ -200,6 +220,20 @@ export function pairedDevicesHost(on: () => DevicesOn | null): PairedDevicesHost
       return change(stamp, deviceId, caller, (client) =>
         client.call("device.revoke", { deviceId }),
       );
+    },
+    async removeJoined(id, caller) {
+      const told = joined(id);
+      if (!caller() || told === null) return { kind: "failed", reason: "other" };
+      const { client, gatewayId, deviceId } = told;
+      if (connectionOf(client)?.gatewayId !== gatewayId) return { kind: "stale" };
+      try {
+        await client.call("device.revoke", { deviceId });
+      } catch (error) {
+        const came = failedWith(error);
+        // Removed already, on another device.
+        return came.kind === "failed" && came.reason === "gone" ? { kind: "done" } : came;
+      }
+      return { kind: "done" };
     },
     mark: (stamp, deviceId, mine, code, caller) =>
       change(stamp, deviceId, caller, (client) =>

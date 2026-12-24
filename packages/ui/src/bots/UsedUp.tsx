@@ -10,6 +10,7 @@ import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
+import type { RunNowParts } from "../routines/RunNow.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import {
   carryOnWith,
@@ -100,6 +101,7 @@ export function UsedUp({
   connection,
   help,
   retry,
+  runNow,
 }: {
   runId: string;
   botName: string;
@@ -110,6 +112,8 @@ export function UsedUp({
   /** The card's Get help, while the subscription it names is still the bot's. */
   help?: ReactNode;
   retry: Retry | null;
+  /** On a routine's run: Run now, where a person's message is sent again. */
+  runNow?: RunNowParts | undefined;
 }) {
   const bridge = useBridge();
   const now = useNow();
@@ -154,6 +158,7 @@ export function UsedUp({
       : used.until === null
         ? W.usedUpForNow(name)
         : W.usedUp(name, untilWords(used.until, now));
+  const runs = movedTo !== undefined && runNow?.button;
   const refused = error ?? (canRetry ? retry.error : null);
   return (
     <div className="card fr-notice" data-testid="used-up" data-run={runId}>
@@ -164,8 +169,10 @@ export function UsedUp({
         </p>
       )}
       {canRetry && retry.atLimit}
-      {((canRetry && !retry.refusing) || other || movedTo === undefined) && (
+      {runNow?.under}
+      {((canRetry && !retry.refusing) || runs || other || movedTo === undefined) && (
         <div className="fr-acts">
+          {runs}
           {canRetry ? (
             <button
               ref={retry.button}

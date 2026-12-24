@@ -8,14 +8,22 @@ import type { PairedDevicesHost } from "../host/paired-devices.ts";
 
 export type PairedDeviceCommand = Extract<
   BridgeCommand,
-  { type: "pairedDevices" | "pairedDeviceRename" | "pairedDeviceRemove" | "pairedDeviceMark" }
+  {
+    type:
+      | "pairedDevices"
+      | "pairedDeviceRename"
+      | "pairedDeviceRemove"
+      | "pairedDeviceMark"
+      | "removeDeviceJoined";
+  }
 >;
 
 export const isPairedDeviceCommand = (command: BridgeCommand): command is PairedDeviceCommand =>
   command.type === "pairedDevices" ||
   command.type === "pairedDeviceRename" ||
   command.type === "pairedDeviceRemove" ||
-  command.type === "pairedDeviceMark";
+  command.type === "pairedDeviceMark" ||
+  command.type === "removeDeviceJoined";
 
 /** One of them, on `devices`; refused on a host without the engine. */
 export async function answerPairedDeviceCommand<C extends PairedDeviceCommand>(
@@ -49,6 +57,8 @@ export async function answerPairedDeviceCommand<C extends PairedDeviceCommand>(
           command.code,
           caller,
         )) as Answer;
+      case "removeDeviceJoined":
+        return (await devices.removeJoined(command.id, caller)) as Answer;
       default:
         return (await devices.remove(command.stamp, command.deviceId, caller)) as Answer;
     }

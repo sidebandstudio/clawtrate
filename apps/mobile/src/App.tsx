@@ -1060,9 +1060,11 @@ function Screens({
           sidebar={split ? { hidden: listHidden, toggle: toggleList } : undefined}
           onInfo={
             duo
-              ? (opened, file) =>
+              ? (opened, file, model) =>
                   pushLeft(
-                    file ? { name: "file", task, opened, file } : { name: "info", task, opened },
+                    file
+                      ? { name: "file", task, opened, file }
+                      : { name: "info", task, opened, ...(model && { model }) },
                   )
               : undefined
           }
@@ -1230,8 +1232,14 @@ function Screens({
       selected &&
       listed && (
         <TaskInfo
-          key={JSON.stringify([page.task.key, page.name === "file" && page.file.artifactId])}
+          // Change model on a page already open opens it again at its Model page.
+          key={JSON.stringify([
+            page.task.key,
+            page.name === "file" && page.file.artifactId,
+            page.name === "info" && page.model,
+          ])}
           attachment={page.name === "file" ? page.file : undefined}
+          model={page.name === "info" && page.model === true}
           opened={page.opened}
           state={state}
           bot={listed}

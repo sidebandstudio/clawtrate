@@ -1,0 +1,13 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 8:30 AM
+  - group: Routine Check last night's backup finished. Failed
+  - alert:
+    - paragraph: Otto couldn't finish an earlier turn
+    - button "Dismiss this error"
+    - paragraph: The reason is under Details.
+    - 'button "Run now: Nightly backup check"': Run now
+    - button "Get help"
+    - button "Details"
+  - status

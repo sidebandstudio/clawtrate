@@ -335,7 +335,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Bots: 32 bots
   - Unrouted approvals: 16 approval cards
   - Task creations: 8 creations
-  - Accounts: 64 accounts, 32 sign-in methods, 64 key providers, 128 models and 64 providers' cut counts, the config's model list, 32 bots' bindings, one sign-in, one creation, one write
+  - Accounts: 64 accounts, each with at most 51 models of its own, 32 sign-in methods, 64 key providers, 128 models and 64 providers' cut counts, the config's model list, 32 bots' bindings, one sign-in, one creation, one write
   - Routines: 200 routines from `cron.list`, each instruction at most 65,536, and the last one removed; runs and conversations are not kept
   - Usage: 16 warning budgets and their counts, 16 providers' limits × 8 windows
   - Task list, connection and the rest: 500 listed tasks across 32 bots, the connection, field names
@@ -370,7 +370,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Outgoing message: 150,000, today's figure plus headroom: 134,822 on 2026-12-15
   - Question card: 120,000, today's figure plus headroom: 81,509 on 2026-11-29
   - Approval card: 130,000, today's figure plus headroom: 88,109 on 2026-11-29
-  - Per task: 36,000,000, today's figure plus headroom: 35,634,628 on 2026-12-24
+  - Per task: 37,000,000, today's figure plus headroom: 36,204,500 on 2026-12-24
   - State: 397,000,000, today's figure plus headroom: 394,959,840 on 2026-12-24
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
   - Host: 1,680,000,000, today's figure plus headroom: 1,600,121,219 on 2026-12-20

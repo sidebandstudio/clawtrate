@@ -77,9 +77,7 @@ export function RunActivity({
   const toggle = () => onToggle(taskKey, id, !open);
 
   if (line && !hasDetails) return <StatusLine line={line} bot={bot} onScreen={onScreen} />;
-  const label = line
-    ? statusLineName({ name: line.name }, { state: line.state, phrase: text }, false)
-    : text;
+  const label = line ? statusLineName({ name: line.name }, { ...line, phrase: text }, false) : text;
   const summary = (
     <Txt testID="run-line-text" size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
       {finished?.head ?? text}

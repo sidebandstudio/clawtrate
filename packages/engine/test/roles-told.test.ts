@@ -1,6 +1,6 @@
 // What a connection's app is told of what its person may not ask for, so it offers none of it: the
 // engine's computer (`cantRunComputer`), what is its owner's alone (`ownersAlone`), and each paired
-// device they can't rename or remove (`cantChange`). Each is held to what the engine answers. Each
+// device they can't rename or remove (`cantChange`, and `mayRemove`). Each is held to what the engine answers. Each
 // person here is a stand-in written into the row. No agent runs.
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
@@ -28,9 +28,10 @@ async function request(peer: Peer, t: "call" | "command" | "read", kind: string,
 
 /**
  * An engine and the apps on it: its owner's, three people's, one nobody marked, one that joined
- * since the team began and waits to be marked, and one marked as the owner's.
+ * since the team began and waits to be marked, and one marked as the owner's. `more`: whose another
+ * device each is, by its id in `others`.
  */
-async function people() {
+async function people(more: readonly string[] = []) {
   const path = recordPath();
   const record = testRecord(path);
   onTestFinished(() => record.close());
@@ -44,6 +45,10 @@ async function people() {
     waiting: addDevice(record, db, null, DEVICES, false, Date.now()),
     marked: addDevice(record, db, null, DEVICES, true),
   };
+  const others = more.map((person) => {
+    addDevice(record, db, person, DEVICES);
+    return String(db.prepare("SELECT id FROM devices ORDER BY rowid DESC LIMIT 1").get()!.id);
+  });
   const server = await serve(record, { macComputer: true });
   const peers: Record<string, Peer> = { owner: await owner(server.port) };
   const idOf = (where: string) =>
@@ -91,7 +96,7 @@ async function people() {
       (whose) => listed.find((each) => each.id === device[whose])!.cantChange === true,
     );
   };
-  return { peers, device, enter, team, told, kept };
+  return { peers, device, others, enter, team, told, kept };
 }
 
 /** The answers by which the engine says that a request isn't for that person or device. */
@@ -177,6 +182,28 @@ it("#3617: a listed device says it can't be changed where renaming and removing 
   expect(await removes("manager", "member")).toBe(false);
   expect(await removes("second", "marked")).toBe(false);
   expect(await removes("second", "member")).toBe(true);
+});
+
+it("#3617: beside a device they can't rename, another of their own says that they may remove it, and the engine takes that", async () => {
+  const { peers, device, others, team } = await people(["kit", "noor"]);
+  const [managers, seconds] = others as [string, string];
+  const listed = async (who: string) => {
+    const { value } = await request(peers[who]!, "read", "devices.list", {});
+    return (value as { id: string; cantChange?: true; mayRemove?: true }[]).flatMap((each) =>
+      each.mayRemove ? [each] : [],
+    );
+  };
+  for (const who of Object.keys(peers)) if (who !== "member") expect(await listed(who)).toEqual([]);
+  team();
+  for (const who of ["owner", "marked", "second"]) expect(await listed(who), who).toEqual([]);
+  // Their own device in use isn't another, and one that is nobody's has none.
+  expect(await listed("manager")).toMatchObject([{ id: managers, cantChange: true }]);
+  const removes = async (deviceId: string) =>
+    (await request(peers.manager!, "call", "device.revoke", { deviceId })).ok;
+  for (const id of [seconds, device.member!, device.nobody!, device.marked!])
+    expect(await removes(id)).toBe(false);
+  expect(await removes(managers)).toBe(true);
+  expect(await listed("manager")).toEqual([]);
 });
 
 it("#3617: with one person on the engine no app is told any of it", async () => {

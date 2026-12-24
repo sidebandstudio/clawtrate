@@ -30,6 +30,7 @@ import {
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge } from "../bridge.tsx";
 import { fullDate, stampTime } from "../format.ts";
+import { PEOPLE_WORDS } from "../settings/people-words.ts";
 import { PAIRED_WORDS as W, type DeviceAction as Action } from "./paired-device-words.ts";
 
 type Listed = Extract<PairedDevicesRead, { kind: "listed" }>;
@@ -536,6 +537,7 @@ export function PairedDevices({
                             detail ?? W.joined(fullDate(device.createdAt), null),
                           ].join(" · ")}
                         </small>
+                        {device.by && <small>{PEOPLE_WORDS.madeCode(device.by)}</small>}
                         {needs !== null && <small>{needs}</small>}
                       </span>
                       <span className="pd-acts">
@@ -577,7 +579,7 @@ export function PairedDevices({
                             {W.rename}
                           </button>
                         )}
-                        {!self && !device.cantChange && (
+                        {!self && (!device.cantChange || device.mayRemove) && (
                           <button
                             type="button"
                             className="button"

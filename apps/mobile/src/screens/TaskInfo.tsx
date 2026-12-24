@@ -737,6 +737,7 @@ export function TaskInfo({
   besideChat = false,
   ownScreen = false,
   attachment,
+  model = false,
 }: {
   state: ClawtrateState;
   opened: GatewayStamp;
@@ -751,6 +752,8 @@ export function TaskInfo({
   ownScreen?: boolean;
   attachment?: Attachment | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
+  /** Opens at its Model page: Get help's Change model on a run of this chat (#5230). */
+  model?: boolean;
 }) {
   const indicators = useSidePaneIndicators(besideChat);
   const { c } = useTheme();
@@ -763,7 +766,7 @@ export function TaskInfo({
   );
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
   const [file, setFile] = useState<FileSelection | null>(attachment ?? null);
-  const [pickingModel, setPickingModel] = useState(false);
+  const [pickingModel, setPickingModel] = useState(model);
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
   // On the engine a model goes by its name (desk rule 16).

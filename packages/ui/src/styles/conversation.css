@@ -2634,6 +2634,15 @@ button.reaction {
   text-align: center;
 }
 
+/* On a run's card or page, at its start as its other words. */
+.engine-line-note[data-look="card"] {
+  text-align: start;
+}
+
+.turn-error > .engine-line-note {
+  grid-column: 2;
+}
+
 .engine-line code {
   font-family: var(--font-mono);
   font-size: 0.92em;

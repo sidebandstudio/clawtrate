@@ -2,7 +2,13 @@
 // it. Pressing it opens a sheet with every subscription and what is left on each; one press moves
 // the bot, from its next task.
 
-import type { AccountsState, BotBinding, ConnectionState, GatewayAccount } from "@clawtrate/core";
+import {
+  withModelsOf,
+  type AccountsState,
+  type BotBinding,
+  type ConnectionState,
+  type GatewayAccount,
+} from "@clawtrate/core";
 import { useState } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
@@ -148,7 +154,10 @@ export function RunsOnSheet({
         botId,
         account: account.id,
         provider: account.provider,
-        model: (same ? binding.model : null) ?? firstModel(accounts, account.provider) ?? "",
+        model:
+          (same ? binding.model : null) ??
+          firstModel(withModelsOf(accounts, account.id), account.provider) ??
+          "",
         effort: same ? binding.effort : null,
         stamp: await screenStamp(bridge, shownOn),
       });

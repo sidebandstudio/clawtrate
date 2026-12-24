@@ -2132,7 +2132,7 @@ describe("#3617: what each role may ask for", () => {
     // A new command, read or call fails here until it is named: below when anyone in the team, a
     // Member or a Manager may ask for it, else in `devices/roles.ts` as refused to them.
     const managers = [
-      // For Members alone, which each asks beside its scope (`people.test.ts`).
+      // For Members, or a device of their own, which each asks beside its scope (`people.test.ts`).
       "people.list",
       "person.invite",
       "person.invite.cancel",
@@ -2457,35 +2457,49 @@ describe("#3617: what each role may ask for", () => {
     expect(await see(sam.peer)).not.toBe("not allowed");
   });
 
-  it("#3617: anyone may remove the device they are on, and only the owner another, also of their own; the person stays", async () => {
+  it("#3617: anyone may remove the device they are on and another of theirs, and only the owner any other; the person stays", async () => {
     const e = engine();
     addPerson(e.db);
     addPerson(e.db, "kit", "manager");
     const devices = () => e.record.deviceRows().all();
-    const tokens = ["sam", "sam", "kit", null].map((person) => {
+    const whose = ["sam", "sam", "kit", "kit", null, null];
+    const tokens = whose.map((person) => {
       const before = devices().map((row) => row.id);
       const credential = deviceOf(e, person, DEVICES);
-      return { credential, id: devices().find((row) => !before.includes(row.id))!.id };
+      return { person, credential, id: devices().find((row) => !before.includes(row.id))!.id };
     });
+    deviceOf(e, null, DEVICES, true);
+    const owners = devices().find((row) => row.ownerDevice)!.id;
     const server = await serve(e.record);
-    const all: { id: string; peer: Peer }[] = [];
-    for (const { credential, id } of tokens)
-      all.push({ id, peer: (await welcomed(server.port, { credential })).peer });
+    const all: { person: string | null; id: string; peer: Peer }[] = [];
+    for (const { person, credential, id } of tokens)
+      all.push({ person, id, peer: (await welcomed(server.port, { credential })).peer });
     const revoke = (peer: Peer, deviceId: string) =>
       request(peer, "call", "device.revoke", { deviceId });
-    for (const { id, peer } of all)
-      for (const other of all)
-        if (other.id !== id)
+    for (const { person, id, peer } of all)
+      for (const other of [...all, { person: "owner", id: owners }])
+        if (other.id !== id && (person === null || other.person !== person))
           expect(await revoke(peer, other.id)).toMatchObject({ ok: false, reason: "not allowed" });
-    expect(devices()).toHaveLength(4);
-    const [sam, ...rest] = all;
+    expect(devices()).toHaveLength(7);
+    const [sam, samsOther, kit, kitsOther, ...rest] = all;
+    for (const [one, other] of [
+      [sam, samsOther],
+      [kit, kitsOther],
+    ]) {
+      expect(await revoke(one!.peer, other!.id)).toMatchObject({ ok: true });
+      expect(await until(other!.peer, (frame) => frame.t === "refused")).toMatchObject({
+        reason: "revoked",
+      });
+    }
+    rest.push(kit!);
     for (const { id, peer } of rest) expect(await revoke(peer, id)).toMatchObject({ ok: true });
-    expect(devices().map((row) => row.id)).toEqual([sam!.id]);
+    expect(devices().map((row) => row.id)).toEqual(expect.arrayContaining([sam!.id, owners]));
+    expect(devices()).toHaveLength(2);
     expect(await revoke(sam!.peer, sam!.id)).toMatchObject({ ok: true });
     expect(await until(sam!.peer, (frame) => frame.t === "refused")).toMatchObject({
       reason: "revoked",
     });
-    expect(devices()).toEqual([]);
+    expect(devices().map((row) => row.id)).toEqual([owners]);
     expect(e.record.view((state) => state.person("sam"))).toMatchObject({ removed: false });
   });
 

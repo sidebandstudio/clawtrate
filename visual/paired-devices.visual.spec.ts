@@ -741,6 +741,70 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await notice.getByRole("button", { name: "Dismiss notice" }).click();
       await expect(notice).toHaveCount(0);
     });
+
+    const joinedAs = (page: Page, device: string) =>
+      page.evaluate((called) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          deviceJoined: {
+            ...{ id: "joined-1", name: called, computer: "Studio" },
+            by: { name: "Noor" },
+          },
+        }));
+      }, device);
+
+    test("#3617: another device that joined as this person is said with who made its code, and Remove", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
+      await joinedAs(page, "iPhone");
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText("A new device joined as you: iPhone.");
+      await expect(notice).toContainText("Noor made its code.");
+      await picture(page, name("joined"));
+      await notice.getByRole("button", { name: "Remove", exact: true }).click();
+      const question = page.getByTestId("joined-remove-confirm");
+      await expect(question).toContainText("iPhone will no longer open the bots on Studio.");
+      await question.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(question).toHaveCount(0);
+      await expect(notice.filter({ hasText: "Removed iPhone" })).toBeVisible();
+      const removed = await page.evaluate(() =>
+        (
+          window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+        ).clawtrateFixture.sent.filter(({ type }) => type === "removeDeviceJoined"),
+      );
+      expect(removed).toEqual([{ type: "removeDeviceJoined", id: "joined-1" }]);
+    });
+
+    test("#3617: with the sidebar folded it stands above the message box, and the longest name leaves who made the code whole", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
+      if (size.name !== "phone") await page.keyboard.press("ControlOrMeta+b");
+      await joinedAs(page, "Noor's old travel laptop. You made its code. Nothing to do.");
+      const notice = page.locator(".conversation > [data-testid=rail-notice]");
+      await expect(notice).toContainText(
+        "A new device joined as you: Noor's old travel laptop You mad…",
+      );
+      const made = notice.getByText("Noor made its code.", { exact: true });
+      await expect(made).toBeVisible();
+      const [line, box, composer] = await Promise.all([
+        made.evaluate((each) => [
+          each.scrollWidth <= each.clientWidth,
+          each.scrollHeight <= each.clientHeight,
+        ]),
+        notice.boundingBox(),
+        page.locator(".composer-inner").boundingBox(),
+      ]);
+      expect(line).toEqual([true, true]);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(composer!.y);
+      await picture(page, name("joined-longest"));
+      await notice.getByRole("button", { name: "Dismiss notice" }).click();
+      await expect(notice).toHaveCount(0);
+    });
   });
 }
 

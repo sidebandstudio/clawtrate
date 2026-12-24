@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ScriptStep } from "@clawtrate/agents";
 import { fieldsOf, type NewRoutine, type RoutineSchedule } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
@@ -51,6 +52,47 @@ const writes = (me: Peer) =>
     .filter((frame) => frame.t === "command" && String(frame.kind).startsWith("checkin."));
 
 describe("routines on the engine", () => {
+  it("#5276: a failed run's message names its routine, can't be sent again as the person's, and Run now starts a new run", async () => {
+    const fails: ScriptStep[] = [
+      { type: "end", outcome: "failed", failure: { kind: "other", message: "It broke." } },
+    ];
+    const { address } = await engine([fails]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    const runNow = () =>
+      me.apply({
+        type: "runRoutineNow",
+        id,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+    await runNow();
+    const key = (await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs[0]!.sessionKey!;
+    await me.apply({ type: "openSession", key });
+    const run = await until(me.client, (state) =>
+      state.transcripts[key]?.runs.find((each) => each.state === "failed"),
+    );
+    const message = me.client.state.transcripts[key]!.items.find(
+      (each) => each.id === run.anchorItemId,
+    )!;
+    expect(message).toMatchObject({ sender: "check-in", routineId: id });
+    await expect(me.apply({ type: "sendAgain", key, messageId: message.id })).rejects.toThrow(
+      "That message is no longer available to retry.",
+    );
+    expect(await runNow()).toEqual({ status: "started", runId: null });
+    const { runs } = await me.apply({ type: "readRoutineRuns", id, offset: 0 });
+    expect(new Set(runs.map((each) => each.sessionKey)).size).toBe(2);
+  });
+
   it("makes, lists, reads, changes, pauses, runs and removes a routine", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["All", " watered."] }]]);
     const me = await peer(address);

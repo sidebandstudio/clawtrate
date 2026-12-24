@@ -16,6 +16,8 @@ export type Person = {
   role: PersonRole;
   /** The person who asks. */
   you?: true;
+  /** The person who asks may make a code for another device of theirs. */
+  addsDevice?: true;
   devices: { id: string; name: string }[];
 };
 

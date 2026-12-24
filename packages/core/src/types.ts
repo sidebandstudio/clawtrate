@@ -30,7 +30,7 @@ import { initialUsage, type UsageState } from "./usage.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
-import type { MarkedNotice } from "./paired-devices.ts";
+import type { JoinedNotice, MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
 import type { ComputerAsks } from "./computer-asks.ts";
 import type { Joining, JoinWait } from "./joining.ts";
@@ -1186,6 +1186,8 @@ export type TranscriptItem = {
    * check-in's (`check-in`). Present only then; a machine's kept view never takes it as theirs.
    */
   sender?: "bot" | "check-in";
+  /** With `sender` a check-in's: the routine whose message it is. */
+  routineId?: string;
   /** On the engine, a person's message that came from Slack or Discord, and which of them. */
   via?: ChatServiceName;
   /** On the engine, with a team, on a message a person sent: who. None when nobody is known to. */
@@ -2249,6 +2251,8 @@ export type ClawtrateState = {
   botHomes?: BotHome[];
   /** Another device was marked as the owner's own: said once, then dismissed. */
   deviceMarked?: MarkedNotice;
+  /** Another device joined as this person: said until they close it or the device is gone. */
+  deviceJoined?: JoinedNotice;
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];

@@ -487,10 +487,19 @@ export function ArchivedGroup({
  * A notice's button. `undo`: it puts back what was just done, and Cmd/Ctrl+Z runs it (#3355).
  * `disabled`: shown but not usable, and Cmd/Ctrl+Z doesn't run it.
  */
-type NoticeAction = { label: string; onSelect: () => void; undo?: boolean; disabled?: boolean };
+type NoticeAction = {
+  label: string;
+  onSelect: () => void;
+  undo?: boolean;
+  disabled?: boolean;
+  /** The notice stays: its press only asks. */
+  keeps?: true;
+};
 
 export type RailNotice = {
   text: string;
+  /** Drawn in place of `text`. */
+  shown?: ReactNode;
   tone: "danger" | "info";
   action?: NoticeAction;
   second?: NoticeAction;
@@ -588,7 +597,7 @@ export function RailNoticeLine({
           holdBy("keyboard", false);
       }}
     >
-      <span>{notice.text}</span>
+      <span>{notice.shown ?? notice.text}</span>
       {[notice.action, notice.second].map(
         (action) =>
           action && (
@@ -601,7 +610,7 @@ export function RailNoticeLine({
               onClick={() =>
                 leave(() => {
                   action.onSelect();
-                  dismiss();
+                  if (!action.keeps) dismiss();
                 })
               }
             >

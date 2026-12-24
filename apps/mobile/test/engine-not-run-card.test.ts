@@ -279,3 +279,42 @@ describe("#5236: a usage limit's reset on a failed turn's card, on iPhone", () =
     expect(reset()).toEqual([]);
   });
 });
+
+describe("#5230: a program missing or signed out on another computer, on iPhone", () => {
+  const ids = () =>
+    view!.root
+      .findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          ["turn-error-retry", "turn-error-help"].includes(node.props.testID as string),
+      )
+      .map((node) => node.props.testID as string);
+
+  it("#5230: the card offers only Try again, as its main button, and no Get help; on the engine's own computer it stays as it was", async () => {
+    for (const failureKind of ["not-found", "not-signed-in"] as const) {
+      const card = (worksOn?: string) => {
+        const transcript = stateWith(true, OPENED, {
+          failureKind,
+          failureMessage: "codex: command not found",
+          ...(worksOn !== undefined && { worksOn }),
+        }).transcripts[KEY]!;
+        return endingRows(transcript.runs[0]!, transcript, "Ada", true, [], "Garden Mac").find(
+          (each): each is TurnErrorRow => each.kind === "turn-error",
+        );
+      };
+      expect(card("shed-mini")).toMatchObject({
+        tryAgain: "offered",
+        tryAgainLeads: true,
+        help: false,
+      });
+      expect(card()).toMatchObject({ tryAgain: "offered", tryAgainLeads: false, help: true });
+
+      await drawn(true, undefined, { failureKind, worksOn: "shed-mini" });
+      expect(ids()).toEqual(["turn-error-retry"]);
+      await act(async () => view?.unmount());
+      await drawn(true, undefined, { failureKind });
+      expect(ids()).toEqual(["turn-error-retry", "turn-error-help"]);
+      await act(async () => view?.unmount());
+    }
+  });
+});

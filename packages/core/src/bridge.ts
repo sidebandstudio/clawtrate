@@ -419,6 +419,13 @@ export type BridgeCommand =
   /** The notice of another device marked as the owner's own was said (`deviceMarked`). */
   | { type: "dismissDeviceMarked"; id: string }
   /**
+   * The notice of another device that joined as this person was closed (`deviceJoined`), and Remove on
+   * it, once confirmed: on the engine that told of it, which need not be the one in use. The host answers Remove on
+   * the same terms as the paired devices.
+   */
+  | { type: "dismissDeviceJoined"; id: string }
+  | { type: "removeDeviceJoined"; id: string }
+  /**
    * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
    * to join, or remove one.
    */
@@ -1118,9 +1125,10 @@ export type BridgeCommand =
   /**
    * Refresh in the Model menu (#565): ask the gateway to look for one provider's models again,
    * for the gateway the screen was read on (`stamp`). What it found is this command's result,
-   * kept nowhere; the rows go into the accounts' `models`.
+   * kept nowhere; the rows go into the accounts' `models`. On the engine, `account` is the
+   * subscription the menu is for, whose own program is asked.
    */
-  | { type: "refreshModels"; provider: string; stamp: GatewayStamp }
+  | { type: "refreshModels"; provider: string; account?: string; stamp: GatewayStamp }
   /** Start one of the gateway's sign-ins, for the bot the person works on (or null). */
   | { type: "startSignIn"; methodId: string; botId: string | null; signInId?: string }
   /** The code or address pasted back, or a company address. Sent once and kept nowhere. */
@@ -1978,6 +1986,8 @@ export type BridgeResultByType = {
   ownMarkTerminal: boolean;
   ownMarkDrop: PairedDeviceChange;
   dismissDeviceMarked: void;
+  dismissDeviceJoined: void;
+  removeDeviceJoined: PairedDeviceChange;
   workCode: WorkCode;
   workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
@@ -4285,6 +4295,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "refreshModels",
         provider: providerId(command.provider),
+        ...(command.account === undefined ? {} : { account: profileId(command.account) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "allowBotModel": {
@@ -5037,6 +5048,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "ownMarkEnd":
     case "dismissDeviceMarked":
       return { type: command.type, id: id(command.id, "mark") };
+    case "dismissDeviceJoined":
+    case "removeDeviceJoined":
+      return { type: command.type, id: id(command.id, "device") };
     case "ownMarkTerminal":
       return { type: "ownMarkTerminal", homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "moveBots": {

@@ -77,6 +77,8 @@ vi.mock("../src/runtime.ts", async () => {
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>(async () => undefined);
 const onClose = vi.fn();
 const onOpenTask = vi.fn();
+/** As a chat's run gives it: Change model is offered. */
+const onModel = vi.fn();
 const SUBJECT = { botId: "pip", run: { key: "task-1", runId: "run-1" } };
 const COMPUTER = "Garden Mac";
 /** The joined phone: it manages the engine, and isn't its owner's own app. */
@@ -159,6 +161,7 @@ afterEach(async () => {
   send.mockImplementation(async () => undefined);
   onClose.mockReset();
   onOpenTask.mockReset();
+  onModel.mockReset();
   native.opened.length = 0;
   native.announced.length = 0;
 });
@@ -170,7 +173,7 @@ async function open(checks: HelpCheck[], connection: Partial<ClawtrateState["con
       createElement(
         ThemeContext.Provider,
         { value: themeFor("light") },
-        createElement(HelpSheet, { subject: SUBJECT, onClose, onOpenTask }),
+        createElement(HelpSheet, { subject: SUBJECT, onClose, onModel, onOpenTask }),
       ),
     );
   });
@@ -633,5 +636,30 @@ describe("#1649: Get help asks a bot to fix the problem, on iPhone", () => {
     expect(byId("help-engine-fix").props.label).toBe("Reconnect");
     expect(modifierOf(byId("help-ask").props, "buttonStyle")).toBe("bordered");
     expect(modifierOf(byId("help-ask").props, "foregroundStyle")).toBeUndefined();
+  });
+
+  it("#1649: on iPhone, Change model is a repair of the sheet's own: Ask is the second button beside it, and with no bot to ask the sheet says to fix it here first", async () => {
+    // Pip's agent wouldn't run its model, which keeps Pip from answering.
+    const turn = { id: "run-1", status: "failed", failureKind: "model-refused", resetsAt: null };
+    await open(engineHelpChecks(answer({ turn } as Partial<Answer>), PHONE), CHECKS_BOTS);
+    expect(byId("help-attempt-fix").props.label).toBe("Change model");
+    expect(all("help-ask")).toHaveLength(0);
+    expect(textOf(byId("help-ask-none"))).toBe(HELP_ASK_WORDS.none(true));
+
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        bots: [...state.bots, { ...state.bots[0]!, id: "otto", name: "Otto" }],
+        accounts: {
+          ...state.accounts,
+          bindings: [
+            ...state.accounts.bindings,
+            { botId: "otto", provider: "codex", account: "codex:codex" } as BotBinding,
+          ],
+        },
+      })),
+    );
+    expect(byId("help-ask").props.label).toBe(HELP_ASK_WORDS.ask("Otto"));
+    expect(modifierOf(byId("help-ask").props, "buttonStyle")).toBe("bordered");
   });
 });
