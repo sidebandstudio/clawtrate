@@ -751,7 +751,7 @@ it("#2531: a moved chat whose computer doesn't say who wrote it keeps that it is
   const { call, cards } = await s.started(s.send(chatOf("mine")));
   expect(await call("read_calendar")).toEqual({
     refused: true,
-    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here.",
+    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here. They can ask you in a new chat with you.",
   });
   expect(cards()).toEqual([]);
   const other = taskIdOf(s.commit("task.create", { botId, title: "" }, OWNERS));
