@@ -363,6 +363,12 @@ export interface EngineClient extends HostClient {
    * transcript.
    */
   unfollow(taskId: string, unseen?: boolean): void;
+  /**
+   * Tells the engine that somebody is at the chat of a followed task, or, with null, no more: the
+   * same person's phones aren't told of its answer meanwhile. It holds for less than a minute, so
+   * the host says it again. An engine that doesn't know it changes nothing.
+   */
+  present(taskId: string | null): void;
   /** Reads a followed task again, whole. */
   reload(taskId: string): void;
   /** Joins the page before a followed task's oldest message to what it holds, when there is one. */
@@ -458,6 +464,8 @@ const APP_CARRY_CALL_ID = "app-settings-carry";
 const APP_ANSWER_CALL_ID = "app-settings-answer";
 /** The id of each `task.unseen` call; its answer is not waited for. */
 const UNSEEN_CALL_ID = "task-unseen";
+/** The id of each `task.present` call; its answer is not waited for. */
+const PRESENT_CALL_ID = "task-present";
 /** The id of each `device.here` call; its answer is not waited for. */
 const HERE_CALL_ID = "device-here";
 
@@ -1733,6 +1741,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       // is still never given back, or its Try again freed, to be sent twice.
       if (ready) send({ t: "unfollow", stream: "task", taskId });
       setTranscript(taskId, undefined);
+    },
+    present(taskId) {
+      if (!ready) return;
+      send({ t: "call", id: PRESENT_CALL_ID, kind: "task.present", payload: { taskId } });
     },
     reload(taskId) {
       if (!follows.has(taskId)) return;

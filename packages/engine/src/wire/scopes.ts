@@ -218,6 +218,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "connection.understands": "read",
   // That a task this connection follows is only held, not read: a reply there is left unread.
   "task.unseen": "read",
+  // That somebody is at a chat this connection follows: their own phones aren't told of its answer.
+  "task.present": "read",
   // The owner was told of deleted bots (`bots.deleted`); from anyone else it does nothing.
   "bots.deleted.said": "read",
   "connection.connect": "owner",
