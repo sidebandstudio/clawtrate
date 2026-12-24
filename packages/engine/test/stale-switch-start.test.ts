@@ -138,10 +138,14 @@ async function killed(home: string, at: "settling" | "marked"): Promise<void> {
   const ended = new Promise((resolve) => child.once("exit", resolve));
   let said = "";
   child.stdout.on("data", (chunk: Buffer) => (said += chunk.toString("utf8")));
-  if (at === "marked") await expect.poll(() => said, { timeout: 20_000 }).toContain("marked\n");
-  else await expect.poll(async () => (await status(home)).reason, { timeout: 20_000 }).toBe(at);
-  child.kill("SIGKILL");
-  await ended;
+  try {
+    if (at === "marked") await expect.poll(() => said, { timeout: 20_000 }).toContain("marked\n");
+    else await expect.poll(async () => (await status(home)).reason, { timeout: 20_000 }).toBe(at);
+  } finally {
+    // Also when the poll fails, which is then what the test reports.
+    child.kill("SIGKILL");
+    await ended;
+  }
 }
 
 /** A start of `version`, which opens as soon as its checks are done. */
@@ -432,6 +436,26 @@ describe("the notes of an update cut short, with a third version in use since", 
     await start(at, { log: (line) => lines.push(line) });
     expect(notes(at.home)).toEqual(NONE);
     expect(lines).toEqual([SWITCH_NOT_ENDED_LINE]);
+  });
+
+  it("#312: a log that fails as it says so leaves 3.0.0 open all the same", async () => {
+    const at = place();
+    writeSwitch(pair(at.home, "1.0.0", "2.0.0"));
+    const before = notes(at.home);
+    lock.taken = () => {
+      throw Object.assign(new Error("EACCES: /private/place"), { code: "EACCES" });
+    };
+    const lines: string[] = [];
+    const third = await start(at, {
+      log: (line) => {
+        lines.push(line);
+        throw new Error("The log failed.");
+      },
+    });
+    expect(await status(at.home)).toMatchObject({ ok: true, version: "3.0.0", running: true });
+    await setLimit(third, 47);
+    expect(lines).toEqual([SWITCH_NOT_ENDED_LINE]);
+    expect(notes(at.home)).toEqual(before);
   });
 });
 

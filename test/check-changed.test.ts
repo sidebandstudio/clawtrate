@@ -421,6 +421,14 @@ test("#4022: editing a child program checks its callers as well as imports", asy
   expect(vitest).not.toContain("./packages/engine/test/start.test.ts");
 });
 
+test("#312: editing the held start's child checks both tests that start it", async () => {
+  const { put, run } = repository();
+  put("packages/engine/test/held-start-child.ts");
+  const { vitest } = await run();
+  expect(vitest).toContain("./packages/engine/test/held-start.test.ts");
+  expect(vitest).toContain("./packages/engine/test/stale-switch-start.test.ts");
+});
+
 test("#4022: packaged scripts keep their readers and share one sandbox check", async () => {
   const { put, run } = repository();
   put("e2e-packaged/launch.spec.ts");
