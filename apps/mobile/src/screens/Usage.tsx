@@ -642,7 +642,7 @@ export function Usage({
 }: {
   state: Pick<
     ClawtrateState,
-    "connection" | "discovery" | "bots" | "engineAgents" | "accounts" | "routines"
+    "connection" | "discovery" | "bots" | "engineAgents" | "accounts" | "routines" | "usage"
   >;
   now: number;
   botId: string | null;
@@ -745,6 +745,13 @@ export function Usage({
     : sameGateway && status === "connected" && answered
       ? answer.read
       : null;
+  // On the engine the state holds the plans' limits as its read answers them, so they show while
+  // the read is out: the page slides in with its plans, not "Reading…".
+  const limits =
+    fresh?.limits ??
+    (connection.engine && mayRead && state.usage?.limits.status === "ok"
+      ? { status: "ready" as const, value: state.usage.limits }
+      : null);
   const report = fresh?.report.status === "ready" ? fresh.report.value : null;
   const differentGateway = opened.target !== target || (gatewayId !== null && !sameGateway);
   const discoveryFinished =
@@ -784,10 +791,10 @@ export function Usage({
       {botId === null ? (
         <>
           <Heading>Limits</Heading>
-          {fresh?.limits?.status === "ready" ? (
+          {limits?.status === "ready" ? (
             connection.engine ? (
               <PlanList
-                limits={fresh.limits.value}
+                limits={limits.value}
                 accounts={state.accounts.accounts}
                 agents={state.engineAgents ?? []}
                 online={status === "connected"}
@@ -796,23 +803,23 @@ export function Usage({
               />
             ) : (
               <LimitList
-                limits={fresh.limits.value}
+                limits={limits.value}
                 clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt, on)}
                 now={now}
               />
             )
-          ) : fresh?.limits?.status === "unavailable" ? (
+          ) : limits?.status === "unavailable" ? (
             <Note>
               {on === undefined
                 ? "This gateway doesn't report provider limits."
                 : `No limits reported on ${on}.`}
             </Note>
-          ) : fresh?.limits?.status === "not-yet" ? (
+          ) : limits?.status === "not-yet" ? (
             <Note testID="usage-limits-not-yet">{NOT_YET.limits}</Note>
-          ) : fresh?.limits?.status === "error" ? (
+          ) : limits?.status === "error" ? (
             <>
               <Note>{on === undefined ? LIMITS_ERROR : limitsErrorOn(on)}</Note>
-              <LimitsDetails text={fresh.limits.message} />
+              <LimitsDetails text={limits.message} />
               <Button
                 label={TRY_AGAIN}
                 onPress={() => retry(false, true)}
@@ -856,7 +863,7 @@ export function Usage({
         !engine && <ReportNotice name={name} result={fresh?.report} onRetry={() => retry()} />
       )}
       {((report && stillCounted(report)) ||
-        (fresh?.limits?.status === "ready" && fresh.limits.value.refreshing)) && (
+        (limits?.status === "ready" && limits.value.refreshing)) && (
         <Note testID="usage-counting">
           {on === undefined ? USAGE_COUNTING : ENGINE_USAGE_COUNTING}
         </Note>
