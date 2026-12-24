@@ -19,6 +19,7 @@
     "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
     "./subscription-name": "./src/wire/subscription-name.ts",
+    "./key-check": "./src/key-check.ts",
     "./key-words": "./src/key-words.ts",
     "./schedule-words": "./src/checkins/schedule-words.ts",
     "./version": "./src/version.ts",

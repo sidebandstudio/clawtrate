@@ -64,6 +64,7 @@ import {
 } from "./carry.ts";
 import { CANT_ASK_REFUSED } from "./devices/roles.ts";
 import { prepareHome } from "./home.ts";
+import { keyedSocket, keyUrl, showsKey } from "./key-check.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
 import {
   MOVE_LOST,
@@ -127,6 +128,10 @@ export const SWITCH_OFF =
 export const NOT_JOINED = "The machine this bot works on hasn't joined another engine.";
 const ADDRESS_LINE =
   "The home's address is wss:// with its host, or ws:// with this computer's own 127.0.0.1, localhost or [::1] and a port, as an SSH forward gives it.";
+const NOT_THE_CODES =
+  "That address answered as another engine than the code's. Nothing was joined.";
+const JOINED_MEANWHILE = "This computer joined another engine meanwhile. Nothing else was joined.";
+const NOT_THE_JOINED = "The engine there is not the one this computer joined; it was not linked.";
 const LEAVE = JSON.stringify({ t: "leave" });
 const PING = JSON.stringify({ t: "ping" });
 
@@ -135,8 +140,13 @@ export interface Joined {
   address: string;
   /** The home's engine id, which every welcome must carry. */
   engineId: string;
-  /** The home's key, for an address on the local network: no authority vouches for it there. */
+  /** The home's key, for an address on the local network: the connection itself shows it there. */
   pin?: string;
+  /**
+   * The home's key, for any other address but this computer's own: checked at the home's `/key`.
+   * None from a program before this, or for a home that shows none.
+   */
+  key?: string;
   id: string;
   token: string;
   /** Left here and not yet confirmed there: `work` tells the home when it next reaches it. */
@@ -144,6 +154,9 @@ export interface Joined {
   /** The home's computer, as its engine named it in its welcome; none from an engine not told. */
   name?: string;
 }
+
+/** How the home is reached: its address, and its key where that is known. */
+type Reached = Pick<Joined, "address" | "pin" | "key">;
 
 export interface WorkState {
   /** "Let ‹home› run bots here". */
@@ -564,10 +577,25 @@ function socketUrl(address: string, pin?: string): string {
   return new URL("/ws", url).href;
 }
 
+const isPin = (value: unknown): value is string =>
+  typeof value === "string" && PIN_PATTERN.test(value);
+
+/**
+ * An address as `work join` is given it, with the home's key after `#key=`. A program from before
+ * the key reads the address alone, and keeps both.
+ */
+function withKey(given: string): { address: string; key?: string } {
+  const [address = "", key] = given.split("#key=", 2);
+  return { address, ...(key !== undefined && { key }) };
+}
+
+/** Whether an address is this computer's own, whose engine is known without its key. */
+const isOwn = (address: string): boolean => LOOPBACK.has(new URL(address).hostname);
+
 const isJoined = (kept: Record<string, unknown>): boolean => {
-  const { address, engineId, pin, id, token, leaving } = kept;
+  const { address, engineId, pin, key, id, token, leaving } = kept;
   if (typeof address !== "string" || !isId(engineId) || !isId(id) || !isToken(token)) return false;
-  if (pin !== undefined && !(typeof pin === "string" && PIN_PATTERN.test(pin))) return false;
+  if ((pin !== undefined && !isPin(pin)) || (key !== undefined && !isPin(key))) return false;
   if (leaving !== undefined && leaving !== true) return false;
   try {
     socketUrl(address, pin);
@@ -593,23 +621,31 @@ const readSwitch = (home: string): Pick<WorkState, "on" | "limit"> => {
 
 function readJoined(home: string): Joined | undefined {
   const kept = readKept<Joined>(join(home, JOINED_FILE), isJoined);
+  if (kept === undefined) return undefined;
   // A name that doesn't read leaves the join as it is, unnamed.
-  if (kept?.name !== undefined && !isDeviceName(kept.name)) delete kept.name;
-  return kept;
+  if (kept.name !== undefined && !isDeviceName(kept.name)) delete kept.name;
+  const { address, key } = withKey(kept.address);
+  const named = kept.pin === undefined && isPin(key) && !isOwn(address) ? { key } : {};
+  return { ...named, ...kept, address };
 }
 
-/** Keeps the home's name as its engine says it now, while the join kept is still `joined`. */
-function rename(home: string, joined: Joined, name: string): void {
+/** Keeps what the home's engine says now, while the join kept is still `joined`. */
+function keepSaid(home: string, joined: Joined, said: Pick<Joined, "name" | "key">): void {
   try {
     locked(home, () => {
       const kept = readJoined(home);
-      if (sameJoin(kept, joined) && kept!.name !== name)
-        writeKept(join(home, JOINED_FILE), { ...kept, name });
+      if (kept === undefined || !sameJoin(kept, joined)) return;
+      // A key is for the address it was shown at, and never takes another's place.
+      if (said.key !== undefined && (kept.address !== joined.address || knownKey(kept))) return;
+      writeKept(join(home, JOINED_FILE), { ...kept, ...said });
     });
   } catch {
-    // Unreadable, or busy: the next welcome names it.
+    // Unreadable, or busy: the next welcome says it again.
   }
 }
+
+/** The key the home is checked against, on whichever way in; none while it isn't known. */
+const knownKey = ({ pin, key }: { pin?: string; key?: string }): string | undefined => pin ?? key;
 
 /** What this computer keeps; switched off, at no limit and joined to nothing when it keeps nothing. */
 export function readWork(home: string): WorkState {
@@ -656,13 +692,19 @@ export function stricter(
 }
 
 /**
- * A socket to the home. At an address with a pin, the key the home shows is checked against it
- * before anything is sent, and another key ends the socket.
+ * A socket to the home. Where its key is known, the key the home shows is checked before anything is
+ * sent, and another key ends the socket: with a pin, the one the connection itself shows; else the
+ * one at the home's `/key`. `other` is called for another key there.
  */
-function socketTo(address: string, pin: string | undefined): WebSocket {
-  const socket = new WebSocket(socketUrl(address, pin), {
-    handshakeTimeout: DIAL_MS,
-    maxPayload: HARD_FRAME_BYTES,
+function socketTo({ address, pin, key }: Reached, other?: () => void): WebSocket {
+  const options = { handshakeTimeout: DIAL_MS, maxPayload: HARD_FRAME_BYTES };
+  const url = socketUrl(address, pin);
+  if (pin === undefined && key !== undefined) {
+    const carrier = new WebSocket(keyUrl(url), options);
+    return keyedSocket(carrier, key, (found) => found === "other" && other?.(), options);
+  }
+  const socket = new WebSocket(url, {
+    ...options,
     ...(pin !== undefined && { rejectUnauthorized: false }),
   });
   // Every failure also closes the socket, which is where each is handled.
@@ -706,11 +748,12 @@ function endedThere(frame: Record<string, unknown> | undefined, joined: Joined):
  * socket ends whenever `signal` aborts.
  */
 function dial(
-  at: { address: string; pin?: string | undefined },
+  at: Reached,
   hello: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<{ socket: WebSocket; answer: Record<string, unknown> }> {
-  const socket = socketTo(at.address, at.pin);
+  let said = "The home didn't answer.";
+  const socket = socketTo(at, () => (said = NOT_THE_CODES));
   const stop = (): void => socket.terminate();
   signal?.addEventListener("abort", stop, { once: true });
   socket.once("close", () => signal?.removeEventListener("abort", stop));
@@ -726,7 +769,7 @@ function dial(
     });
     socket.once("close", () => {
       clearTimeout(late);
-      reject(signal?.aborted ? signal.reason : new Error("The home didn't answer."));
+      reject(signal?.aborted ? signal.reason : new Error(said));
     });
   });
 }
@@ -758,7 +801,10 @@ async function closed(socket: WebSocket): Promise<void> {
   await shut;
 }
 
-/** Where the home is, as its work code came: the engine's id, and the pin of its key on the local network. */
+/**
+ * Where the home is, as its work code came: its address, with its key after `#key=`, the engine's
+ * id, and the pin of its key on the local network.
+ */
 export interface HomeAddress {
   address: string;
   engineId: string;
@@ -766,10 +812,42 @@ export interface HomeAddress {
 }
 
 /**
+ * Whether the home, which has a new key and took a new code, still takes the session kept here too:
+ * it then goes on with that key, in the place it had. One the home refuses, or a Leave that waited
+ * and is told now, leaves the place to the session the code made.
+ */
+async function goesOn(
+  home: string,
+  joined: Joined,
+  at: Reached,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const hello = { t: "hello", protocol: ENGINE_PROTOCOL, credential: joined.token };
+  const { socket, answer } = await dial(at, hello, signal);
+  try {
+    if (!fromHome(answer, joined.engineId)) return false;
+    if (joined.leaving) {
+      await told(socket, LEAVE);
+      return false;
+    }
+    locked(home, () => {
+      const kept = readJoined(home);
+      if (kept === undefined || !sameJoin(kept, joined)) throw new Error(JOINED_MEANWHILE);
+      const { pin: _pin, key: _key, ...session } = kept;
+      writeKept(join(home, JOINED_FILE), { ...session, ...at });
+    });
+    return true;
+  } finally {
+    await closed(socket);
+  }
+}
+
+/**
  * Joins the home with a work code its person made, once this computer's switch is on: both are
  * needed. The home must answer as the engine the code came from. A computer works for one home at a
- * time. Resolves with whether the home confirmed the session kept; unconfirmed, it stays kept, and
- * `work` links it, or forgets it once the home says it ended.
+ * time; one that joined already takes a code only from that home, and only with a new key of its.
+ * Resolves with whether the home confirmed the session kept; unconfirmed, it stays kept, and `work`
+ * links it, or forgets it once the home says it ended.
  */
 export async function joinHome(
   home: string,
@@ -778,52 +856,66 @@ export async function joinHome(
   name: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  socketUrl(at.address, at.pin);
-  if (!isId(at.engineId)) throw new Refusal("Give the home's engine id with --engine.", "usage");
-  if (at.pin !== undefined && !PIN_PATTERN.test(at.pin)) {
+  const { engineId, pin } = at;
+  const { address, key } = withKey(at.address);
+  socketUrl(address, pin);
+  if (!isId(engineId)) throw new Refusal("Give the home's engine id with --engine.", "usage");
+  if ([pin, key].some((each) => each !== undefined && !isPin(each))) {
     throw new Refusal("That is not an engine's pin.", "usage");
   }
+  const reached: Reached = {
+    address,
+    ...(pin !== undefined ? { pin } : key !== undefined && { key }),
+  };
+  // This computer's own address keeps no key: it is checked for the code alone.
+  const kept: Reached = isOwn(address) && pin === undefined ? { address } : reached;
   const state = readWork(home);
   if (!state.on) throw new Error(`${SWITCH_OFF} Turn it on first: clawtrate-engine work on`);
   if (state.home !== undefined) {
-    throw new Error("This computer works for another engine already. Leave it first.");
+    const known = knownKey(state.home);
+    const given = knownKey(kept);
+    const renewed = known !== undefined && given !== undefined && given !== known;
+    if (state.home.engineId !== engineId || !renewed) {
+      throw new Error("This computer works for another engine already. Leave it first.");
+    }
   }
   const { socket, answer } = await dial(
-    at,
+    reached,
     { t: "hello", protocol: ENGINE_PROTOCOL, join: { code, name } },
     signal,
   );
   try {
     const machine = (answer.machine ?? {}) as Record<string, unknown>;
-    if (!fromHome(answer, at.engineId) || !isId(machine.id) || !isToken(machine.token)) {
+    if (!fromHome(answer, engineId) || !isId(machine.id) || !isToken(machine.token)) {
       // A session another engine gave is not kept there either.
       if (answer.t === "welcome") await told(socket, LEAVE);
       throw new Error(
         answer.t === "welcome"
-          ? "That address answered as another engine than the code's. Nothing was joined."
+          ? NOT_THE_CODES
           : "The home didn't take that code. A work code is good once, for 5 minutes.",
       );
     }
-    const { address, engineId, pin } = at;
     const host = (answer.computer as Record<string, unknown> | undefined)?.host;
     const joined: Joined = {
-      address,
+      ...kept,
       engineId,
-      ...(pin !== undefined && { pin }),
       id: machine.id,
       token: machine.token,
       ...(isDeviceName(host) && { name: host }),
     };
     try {
       prepareHome(home);
+      // The home showed the new key and took the code: the session the code made isn't needed.
+      if (state.home !== undefined && (await goesOn(home, state.home, kept, signal))) {
+        await told(socket, LEAVE);
+        return true;
+      }
       // Checked again as it is kept: the switch may have turned off, or another join been kept.
       locked(home, () => {
         const now = readWork(home);
         if (!now.on) throw new Error(`${SWITCH_OFF} Nothing was joined.`);
-        if (now.home !== undefined) {
-          throw new Error(
-            "This computer joined another engine meanwhile. Nothing else was joined.",
-          );
+        if (now.home !== undefined && !(state.home && sameJoin(now.home, state.home))) {
+          throw new Error(JOINED_MEANWHILE);
         }
         writeKept(join(home, JOINED_FILE), joined);
       });
@@ -1632,12 +1724,25 @@ export function startWork(options: WorkOptions): Work {
       wake = done;
     });
 
+  /**
+   * Keeps the key the home's welcome named, for a computer that joined before it was told: only
+   * once a second connection at the same address, which says nothing, shows that key.
+   */
+  const learnKey = async (joined: Joined, key: string): Promise<void> => {
+    const socket = socketTo({ address: joined.address, key });
+    const stop = (): void => socket.terminate();
+    signal.addEventListener("abort", stop, { once: true });
+    const shows = await showsKey(socket);
+    signal.removeEventListener("abort", stop);
+    if (shows && !signal.aborted) keepSaid(home, joined, { key });
+  };
+
   /** One link: `ended` when the home ended this computer's session, `lost` for any other close. */
   const linkTo = (joined: Joined, welcomed: () => void): Promise<"ended" | "lost"> =>
     new Promise((resolve) => {
       let socket: WebSocket;
       try {
-        socket = socketTo(joined.address, joined.pin);
+        socket = socketTo(joined, () => log?.(NOT_THE_JOINED));
       } catch {
         return resolve("lost");
       }
@@ -1689,14 +1794,16 @@ export function startWork(options: WorkOptions): Work {
         }
         // Its first answer must be the home's, as it was when this computer joined.
         if (frame === undefined || !fromHome(frame, joined.engineId)) {
-          log?.("The engine there is not the one this computer joined; it was not linked.");
+          log?.(NOT_THE_JOINED);
           return socket.terminate();
         }
         // Every frame of work out passes here, as every one in passes above.
         const out = (body: object): void =>
           refusal(joined) === undefined ? sendWork(socket, body) : check();
         const host = (frame.computer as Record<string, unknown> | undefined)?.host;
-        if (isDeviceName(host) && host !== joined.name) rename(home, joined, host);
+        if (isDeviceName(host) && host !== joined.name) keepSaid(home, joined, { name: host });
+        if (knownKey(joined) === undefined && isPin(frame.key) && !isOwn(joined.address))
+          learnKey(joined, frame.key).catch(() => {});
         serving = serve(out, joined, frame.takesFiles === true);
         link = {
           socket,
