@@ -51,6 +51,9 @@ export interface AcpAdapterOptions {
   readonly startProgram?: StartProgram;
 }
 
+/** How long a look waits to hear which of the agent's own models are free. */
+const PRICES_DEADLINE_MS = 5_000;
+
 export class AcpAdapter implements AgentAdapter {
   readonly kind: string;
   readonly reportsFirstOutput: boolean;
@@ -282,9 +285,12 @@ export class AcpAdapter implements AgentAdapter {
     if (input.home !== undefined && agent.homeVariable === undefined) return COULD_NOT_LOOK;
     const start = this.#options.startProgram ?? spawnProgram;
     /** One short run of the program with `args`: what it printed, or undefined when it failed. */
-    const runOf = async (args: readonly string[]): Promise<string | undefined> => {
+    const runOf = async (
+      args: readonly string[],
+      signal = input.signal,
+    ): Promise<string | undefined> => {
       const launch = acpLaunch({ ...agent, args }, program, input, host);
-      const result = await runProgram(start, { ...launch, stdin: "" }, agent.name, input.signal);
+      const result = await runProgram(start, { ...launch, stdin: "" }, agent.name, signal);
       return result.code === 0 ? result.stdout : undefined;
     };
     const run = async (): Promise<AgentLook> => {
@@ -314,11 +320,27 @@ export class AcpAdapter implements AgentAdapter {
           return { found: true, ...known };
         models ??= await listModels();
         if (models === undefined) return COULD_NOT_LOOK;
+        const { free } = listing;
+        // The list stands without the prices: they never use up the look's own time.
+        const limits = { deadlineMs: PRICES_DEADLINE_MS, signal: input.signal };
+        const priced = models.some((model) => free?.of(model.id))
+          ? await withDeadline(agent.name, limits, (signal) => runOf(free!.args, signal)).catch(
+              () => undefined,
+            )
+          : undefined;
+        const isFree = priced === undefined ? undefined : free!.read(priced);
         const own = await this.#ownModel(program, input, host, runOf).catch(() => undefined);
         return {
           found: true,
           ...known,
-          models: models.map((model) => ({ ...model, isDefault: model.id === own })),
+          models: models.map((model) => {
+            const said = isFree?.get(model.id);
+            return {
+              ...model,
+              isDefault: model.id === own,
+              ...(said === undefined ? {} : { free: said }),
+            };
+          }),
         };
       } catch {
         return COULD_NOT_LOOK;

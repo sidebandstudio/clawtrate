@@ -122,9 +122,11 @@ export function ownListed(
 const modelsOf = (context: ToolContext, programs: ToolPrograms, subscription: Subscription) =>
   ownListed(context, programs, subscription) ?? agentListed(programs, subscription.agent) ?? [];
 
-/** A model as these tools name it: its id, then its name. */
-const modelWords = (model: Pick<ShellModel, "id" | "name">) =>
-  model.name === model.id ? model.id : `${model.id} (${model.name})`;
+/** A model as these tools name it: its id, then its name and what to know before choosing it. */
+const modelWords = ({ id, name, note }: Pick<ShellModel, "id" | "name" | "note">) => {
+  const more = [...(name === id ? [] : [name]), ...(note === undefined ? [] : [note])];
+  return more.length === 0 ? id : `${id} (${more.join("; ")})`;
+};
 
 /**
  * What a subscription's models are, in a sentence: the agent's own choice first where a turn can
@@ -204,7 +206,8 @@ export const listSubscriptions = defineTool({
     "Lists the subscriptions the bots can run on, as Settings › Providers (called " +
     "Subscriptions in the iPhone app and older apps) shows them, after " +
     "the same look at the agents' programs: each one's agent, name and id, whether it is signed " +
-    "in, whether it is at its usage limit, the models it offers (each model's id, then its name) " +
+    "in, whether it is at its usage limit, the models it offers (each model's id, then its name " +
+    "and, for some, what the person should know before it is chosen: say so when you suggest it) " +
     "and the bots on it with their models. Use its ids with set_bot_model and refresh_models.",
   input: {},
   async run(_input, context) {

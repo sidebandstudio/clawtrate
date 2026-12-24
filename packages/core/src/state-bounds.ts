@@ -2065,6 +2065,7 @@ const catalogModel = object<CatalogModel>()({
   defaultLevel: ENUM,
   supportsFast: FLAG,
   today: NAME,
+  note: NAME,
 });
 const account = object<GatewayAccount>()({
   id: ID,

@@ -106,6 +106,16 @@ export interface AcpAgent {
   readonly modelList?: {
     readonly args: readonly string[];
     readonly read: (stdout: string) => readonly AgentModel[] | undefined;
+    /**
+     * How a look learns which of them are the agent's own free ones, for an agent that has some:
+     * one more short run, only when the list has a model `of` takes, and whether each model it
+     * names is free. A run that fails says nothing of any.
+     */
+    readonly free?: {
+      readonly of: (id: string) => boolean;
+      readonly args: readonly string[];
+      readonly read: (stdout: string) => ReadonlyMap<string, boolean>;
+    };
   };
   /**
    * For an agent with no `modelList`: how a look reads its models from a session it opens with no

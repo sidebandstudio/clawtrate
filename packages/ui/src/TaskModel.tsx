@@ -29,7 +29,7 @@ import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
-import { EFFORT_LABEL, levelWord, modelsOf, noFastLine, todayNote } from "./bots/words.ts";
+import { EFFORT_LABEL, levelWord, modelNote, modelsOf, noFastLine } from "./bots/words.ts";
 import {
   liveRead,
   modelChangeWords,
@@ -402,13 +402,15 @@ export function TaskModel({
   const modelChoices = [
     // The chosen model always has a checked row, listed or not.
     ...(row || unchosen ? [] : [{ value: ref.model, label: nameOf(ref.model) }]),
-    ...list.map((m) => ({
-      value: m.id,
-      label: (engine && m.name) || m.id,
-      ...(m.available ? {} : { disabled: true, note: "Not available" }),
-      // On the engine, the agent's default names the model it runs today.
-      ...(m.available && m.today ? { note: todayNote(m.today) } : {}),
-    })),
+    ...list.map((m) => {
+      const note = modelNote(m);
+      return {
+        value: m.id,
+        label: (engine && m.name) || m.id,
+        ...(m.available ? {} : { disabled: true }),
+        ...(note === undefined ? {} : { note }),
+      };
+    }),
   ];
   const levels = row?.levels ?? [];
   // While a change waits or goes, the selects show what was chosen; then what the gateway has.
@@ -440,6 +442,7 @@ export function TaskModel({
           labelShown={false}
           value={shownModel}
           choices={modelChoices}
+          roomy={list.some((m) => m.note !== undefined)}
           rows={
             // The bot's own is no way on while it needs a model itself.
             own || (needed && task.modelOverride !== undefined)

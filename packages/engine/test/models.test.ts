@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentModel, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { shellModels, type KeptModel } from "../src/agents/models.ts";
+import { shellModels, shownModels, type KeptModel } from "../src/agents/models.ts";
 import {
   createTurnRunner,
   FAILURE_TEXT_MAX_CHARS,
@@ -386,6 +386,28 @@ describe("the models the engine keeps of a look", () => {
   it("is null when the program gave no list, and empty when it gave an empty one", () => {
     expect(shellModels(undefined)).toBeNull();
     expect(shellModels([])).toEqual([]);
+  });
+
+  it("#5402: shows what to know of a free model before it is chosen, and keeps only that it is free", () => {
+    const kept = shellModels([
+      given("opencode/new-one", { free: true }),
+      given("opencode/paid", { free: false }),
+      given("bravo/large"),
+    ])!;
+    expect(kept.map((each) => each.free)).toEqual([true, false, undefined]);
+    expect(kept.some((each) => "note" in each)).toBe(false);
+    const shown = shownModels(kept);
+    expect(shown.map((each) => each.note)).toEqual([
+      "Free. Its maker may use your chats.",
+      undefined,
+      undefined,
+    ]);
+    expect(shown.map((each) => each.pickNote)).toEqual([
+      "Free. The model's maker may use your chats.",
+      undefined,
+      undefined,
+    ]);
+    expect(shown.some((each) => "free" in each)).toBe(false);
   });
 
   it("cuts a list past its limits, and never refuses one", () => {

@@ -183,6 +183,7 @@ const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
   levels: model.efforts,
   defaultLevel: model.defaultEffort,
   supportsFast: model.fast,
+  ...(model.note === undefined ? {} : { note: model.note }),
 });
 
 /**
@@ -222,6 +223,8 @@ export const machineCatalog = (agents: MachineModels["agents"]): CatalogModel[] 
 
 function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogModel[] {
   const own = listed.find((each) => each.isDefault);
+  // What a bot made on it with no model named starts on, as the engine chooses it (`startingModel`).
+  const starts = own ?? (CHOICE_REQUIRED[agent] ? listed[0] : undefined);
   return [
     {
       ...catalogOf(agent, {
@@ -231,6 +234,7 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
         efforts: own?.efforts ?? [],
         defaultEffort: own?.defaultEffort ?? null,
         fast: own?.fast === true,
+        ...(starts?.pickNote === undefined ? {} : { note: starts.pickNote }),
       }),
       ...(own ? { today: own.name } : {}),
     },
