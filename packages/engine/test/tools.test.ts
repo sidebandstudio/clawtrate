@@ -2694,6 +2694,7 @@ if (process.argv[2] === "serve") {
       "set_job",
       "set_instructions",
       "set_asking",
+      "remove_skill",
       "set_effort",
       "set_fast_mode",
       "set_run_limit",

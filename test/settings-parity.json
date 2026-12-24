@@ -22,6 +22,9 @@
     "refreshAccounts": "refresh_models",
     "refreshModels": "refresh_models",
     "removeAllowedAction": "ask_again",
+    "removeBotSkill": "remove_skill",
+    "renameBot": "rename_bot",
+    "restoreBotSkill": "remove_skill",
     "setAccountLabel": "rename_subscription",
     "setBotClosedTo": "set_messages_from",
     "setBotComputer": "set_mac_access",
@@ -51,8 +54,8 @@
     "otherComputerForget": "remove_computer",
     "otherComputerRename": "rename_computer"
   },
+  "files": ["addBotSkill", "saveBotSkill"],
   "notYet": [
-    "addBotSkill",
     "importRelease",
     "importSettle",
     "importStart",
@@ -69,10 +72,6 @@
     "phoneAddressCode",
     "phoneWifiCode",
     "phoneWifiOn",
-    "removeBotSkill",
-    "renameBot",
-    "restoreBotSkill",
-    "saveBotSkill",
     "sendSetupMessage",
     "setBotAskFirst",
     "setBotRules",
@@ -219,7 +218,6 @@
     "useClaudeCode"
   ],
   "otherTools": [
-    "rename_bot",
     "set_bot_picture",
     "send_file",
     "preview_page",

@@ -1,5 +1,6 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
 import { LEARNED_DECIDERS } from "./bots/learned.ts";
+import { SKILL_CHANGE_DECIDERS } from "./bots/skill-changes.ts";
 import { ASKED_BOT_DECIDERS } from "./bots/asked.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
 import { CHANGE_DECIDERS } from "./bots/changes.ts";
@@ -176,6 +177,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...APP_SETTING_DECIDERS,
   ...COMPUTER_ADD_DECIDERS,
   ...DEVICE_CHANGE_DECIDERS,
+  ...SKILL_CHANGE_DECIDERS,
   ...INSTALL_LINE_DECIDERS,
   ...ASKED_UPDATE_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,

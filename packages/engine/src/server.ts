@@ -31,6 +31,8 @@ import { briefOf } from "./devices/brief.ts";
 import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import { deletedBots } from "./bots/deleted.ts";
+import type { OwnSkills } from "./bots/own-skills.ts";
+import { isOwnSkillKey, putSkillBack } from "./bots/skill-changes.ts";
 import {
   markFromTerminal,
   markRequests,
@@ -331,6 +333,8 @@ export interface EngineServerOptions {
   ownWork?: Pick<KeptWork, "shell" | "subscribe">;
   /** Whether the engine's own update waits for turns before its restart, sent in the shell. */
   updates?: Pick<EngineUpdates, "waits" | "subscribe">;
+  /** The bots' own skills, for the Undo of a bot's change to one. */
+  skills?: OwnSkills;
   /** A device session has been made or has ended. */
   sessionsChanged?: () => void;
   /**
@@ -1794,7 +1798,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
     if (!(theirs ?? scopes.includes(needs)))
       return { t: "result", id, ok: false, reason: "not allowed" };
-    const refused = theirs === true ? undefined : roleRefusal(role, kind, names.own());
+    const refused =
+      theirs === true ? undefined : roleRefusal(role, judgedAs(kind, payload), names.own());
     if (refused !== undefined) return { t: "result", id, ok: false, reason: refused };
     // The rest of a call's commands still work, so one from before calls went off can be ended.
     if (kind === "call.start" && !callsOn) return { t: "result", id, ok: false, reason: CALLS_OFF };
@@ -2289,6 +2294,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return taken
       ? { t: "answer", id, ok: true, value: null }
       : { t: "answer", id, ok: false, reason: "not allowed" };
+  };
+  /**
+   * What a role is judged by for a command of `kind`: the Undo of what a bot did to its own skill is
+   * for whoever may remove and put back that skill in its settings.
+   */
+  const judgedAs = (kind: string, { changeId }: Payload): string => {
+    if (kind !== "setting.undo" || typeof changeId !== "string") return kind;
+    const change = record.view((state) => state.settingChange(changeId))?.change;
+    return change !== undefined && isOwnSkillKey(change.setting) ? "bot.skill.undo" : kind;
   };
   /** The change of an app's own setting that `setting.undo` names; undefined for any other. */
   const appChange = ({ changeId }: Payload): SettingChange | undefined => {
@@ -2855,6 +2869,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (change.undone || change.replacedBy !== undefined) return undefined;
     return putDeviceNameBack(pairedDevices, change) ?? true;
   };
+  /** The same for what `setting.undo` names a bot did to one of its own skills. */
+  const skillBack = ({ changeId }: Payload, from: From | undefined) => {
+    if (typeof changeId !== "string") return undefined;
+    const change = record.view((state) => state.settingChange(changeId))?.change;
+    if (change === undefined || !isOwnSkillKey(change.setting) || !options.skills) return undefined;
+    if (change.undone || change.replacedBy !== undefined) return undefined;
+    if (record.view((state) => state.bot(change.botId))?.status !== "ready") return undefined;
+    return putSkillBack(options.skills, change, { from }) ?? true;
+  };
   /** The other computer a bot works on, for Get help: as a move would find it now. */
   const helpThere: HelpThere = (worksOn, agent) => {
     const found = thereNow(worksOn);
@@ -3087,10 +3110,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const { worksOn } = frame.payload;
         const onto =
           frame.kind === "bot.relocate" && typeof worksOn === "string" ? worksOn : undefined;
-        const may = scopes.includes("manage") && roleRefusal(role, frame.kind) === undefined;
-        // The Undo of a paired device's new name: the server has the name, and puts it back.
+        const may =
+          scopes.includes("manage") &&
+          roleRefusal(role, judgedAs(frame.kind, frame.payload)) === undefined;
+        // The Undo of a paired device's new name, or of what a bot did to its own skill: the server has
+        // the name, or the folder, and puts it back.
         const back =
-          may && frame.kind === "setting.undo" ? deviceNameBack(frame.payload) : undefined;
+          may && frame.kind === "setting.undo"
+            ? (deviceNameBack(frame.payload) ?? skillBack(frame.payload, fromOf(scopes, deviceId)))
+            : undefined;
         if (back === true) return answer(role, true);
         if (back !== undefined)
           return send(connection, { t: "result", id: frame.id, ok: false, ...back });

@@ -27,6 +27,8 @@ import { SETTING_CHANGE_TOOLS } from "../packages/engine/src/tools/change-settin
 import { DEVICE_TOOLS } from "../packages/engine/src/tools/devices.ts";
 import { installAgent } from "../packages/engine/src/tools/install-agent.ts";
 import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/remove-computer.ts";
+import { removeOwnSkill } from "../packages/engine/src/tools/remove-skill.ts";
+import { renameBot } from "../packages/engine/src/tools/rename-bot.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { UPDATE_TOOLS } from "../packages/engine/src/tools/update-clawtrate.ts";
@@ -41,6 +43,8 @@ const SETTINGS_TOOLS = [
   setJob,
   setInstructions,
   setAsking,
+  renameBot,
+  removeOwnSkill,
   setMacAccess,
   setMacLevel,
   ...RUN_SETTING_TOOLS,
@@ -85,7 +89,7 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 26;
+const NOT_YET = 21;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
@@ -96,6 +100,11 @@ interface Parity {
   readonly tools: Readonly<Record<string, string>>;
   /** The actions the Mac app carries out itself when a bot's tool asks it (#3873), and that tool. */
   readonly hostTools: Readonly<Record<string, string>>;
+  /**
+   * What a bot does by writing a file of its own folder, which the engine finds as the turn ends and
+   * says in a line with Undo: a skill of its own, made or changed.
+   */
+  readonly files: readonly string[];
   readonly notYet: readonly string[];
   readonly reads: readonly string[];
   readonly person: readonly string[];
@@ -115,6 +124,7 @@ const parity = JSON.parse(readFileSync(join(ROOT, LIST), "utf8")) as Parity;
 const LISTED = [
   ...Object.keys(parity.tools),
   ...Object.keys(parity.hostTools),
+  ...parity.files,
   ...parity.notYet,
   ...parity.reads,
   ...parity.person,
@@ -440,6 +450,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       expect(action in ANSWERED, action).toBe(false);
     }
     expect(sorted(new Set(Object.values(parity.hostTools)))).toEqual(sorted(computers));
+  });
+
+  it("#3873: what a bot does by writing a file of its own is a save the engine answers, in the bot's own folder", () => {
+    expect(parity.files).toEqual(["addBotSkill", "saveBotSkill"]);
+    for (const action of parity.files) expect(action in ANSWERED, action).toBe(true);
   });
 
   it("#4093: only actions the engine doesn't answer are listed as the gateway's", () => {

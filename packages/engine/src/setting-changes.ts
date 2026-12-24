@@ -14,6 +14,13 @@ import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
 import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
+import {
+  isOwnSkillKey,
+  OWN_SKILL,
+  ownSkillUndone,
+  skillGone,
+  skillMoved,
+} from "./bots/skill-changes.ts";
 import type { ENGINE_CARD } from "./chat/tables.ts";
 import { isComputerName, renameUndone } from "./computer-renames.ts";
 import { DEVICE_CALLS, deviceRenameUndone, isDeviceNameKey } from "./device-changes.ts";
@@ -264,6 +271,7 @@ export function settingOf(
 /** The changes that are no setting of the table above, each by the command or call it stands for. */
 const OTHER_CARDS: Readonly<Record<string, string>> = {
   "bot-copied": "bot.duplicate",
+  [OWN_SKILL]: "bot.skill.remove",
   ...DEVICE_CALLS,
 };
 
@@ -452,13 +460,22 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
           ? deviceRenameUndone
           : isAppSettingKey(found.change.setting)
             ? appSettingUndone
-            : undefined);
+            : isOwnSkillKey(found.change.setting)
+              ? ownSkillUndone
+              : undefined);
     if (found !== undefined && putElsewhere !== undefined) {
       const { change, messageId, taskId } = found;
       if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
       if (change.undone || putBack !== true) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
-      const payload = { changeId, messageId, undoneText: putElsewhere(change) };
-      return { events: [{ kind: "setting.undone", taskId, payload }], effects: [] };
+      const payload = { changeId, messageId, undoneText: putElsewhere(change, state) };
+      const skill = isOwnSkillKey(change.setting) ? skillMoved(change) : undefined;
+      return {
+        events: [
+          { kind: "setting.undone", taskId, payload },
+          ...(skill?.back ? [skillGone(change.botId, skill.name)] : []),
+        ],
+        effects: [],
+      };
     }
     const kept = found && settingOf(found.change.setting);
     if (found === undefined || kept === undefined || kept.entry.final || found.change.undone) {
