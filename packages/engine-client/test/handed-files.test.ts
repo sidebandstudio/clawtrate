@@ -405,13 +405,21 @@ describe("the files of one name sent before a message", () => {
     at: ordinal,
     ordinal,
   });
-  /** The ids of the files named report.csv before the message at `ordinal`, as the engine pages them. */
-  const listed = async (all: HandedFile[], ordinal: number, endless = false) => {
-    const connection = { gatewayId: "engine-a", target: 1 };
+  const connection = { gatewayId: "engine-a", target: 1 };
+  /**
+   * An engine that holds the files `all`, as it pages them, and a client that holds two messages: the
+   * question at `ordinal` and its answer at 900.
+   */
+  const engineOf = (all: HandedFile[], ordinal: number, endless = false) => {
     const newest = all.toSorted((a, b) => b.ordinal - a.ordinal);
     const client = {
       state: { connection },
-      record: () => ({ messages: [{ id: "asked", ordinal }] }),
+      record: () => ({
+        messages: [
+          { id: "asked", ordinal },
+          { id: "answer", ordinal: 900 },
+        ],
+      }),
       read: async (_kind: string, { after = Infinity }: { after?: number }) => {
         const left = newest.filter((file) => file.ordinal < after);
         const files = left.slice(0, 200);
@@ -419,13 +427,21 @@ describe("the files of one name sent before a message", () => {
         return { files, next };
       },
     } as unknown as EngineClient;
-    const viewer = { client, mine: (key: string) => key } as unknown as Viewer;
-    const named = { title: "report.csv", before: "asked" };
-    const command = { type: "listHandedFiles" as const, key: KEY, stamp: { ...connection }, named };
-    const list = await HANDED_COMMANDS.listHandedFiles(command, viewer);
+    return client;
+  };
+  const list = (client: EngineClient, named?: { title: string; before: string; until?: string }) =>
+    HANDED_COMMANDS.listHandedFiles(
+      { type: "listHandedFiles", key: KEY, stamp: { ...connection }, ...(named && { named }) },
+      { client, mine: (key: string) => key } as unknown as Viewer,
+    );
+  const REPORT = { title: "report.csv", before: "asked" };
+  /** The ids of the files named report.csv before the message at `ordinal`. */
+  const listed = async (all: HandedFile[], ordinal: number, endless = false, until?: string) => {
+    const client = engineOf(all, ordinal, endless);
+    const { files, total } = await list(client, { ...REPORT, ...(until && { until }) });
     // Each says when it was sent, as the line that asks which one is meant shows it.
-    expect(list.files.map((entry) => entry.at)).toEqual(list.files.map((entry) => entry.seq));
-    return [list.total, list.files.map((entry) => entry.artifactId)];
+    expect(files.map((entry) => entry.at)).toEqual(files.map((entry) => entry.seq));
+    return [total, files.map((entry) => entry.artifactId)];
   };
   const notes = Array.from({ length: 450 }, (_, index) => at(index + 2));
 
@@ -437,6 +453,33 @@ describe("the files of one name sent before a message", () => {
   it("#4223: a file sent after the question, as during the press, isn't one of them", async () => {
     expect(await listed([at(1, "report.csv"), at(601, "report.csv")], 600)).toEqual([1, ["f1"]]);
     expect(await listed([at(601, "report.csv")], 600)).toEqual([0, []]);
+  });
+
+  it("#5262: one sent during the answer is there beside the older one, past more files than a page holds", async () => {
+    const files = [
+      at(1, "report.csv"),
+      at(3, "report.csv"),
+      ...notes.slice(2),
+      at(950, "report.csv"),
+    ];
+    // Asked before the second one came: none sent once the answer was there.
+    expect(await listed(files, 2, false, "answer")).toEqual([2, ["f3", "f1"]]);
+    // Alone it isn't the one asked about.
+    expect(await listed(files.slice(1), 2, false, "answer")).toEqual([0, []]);
+    expect(await listed(files, 2)).toEqual([1, ["f1"]]);
+    // An answer that is no message held here: the files before the question, never a refusal.
+    expect(await listed(files, 2, false, "elsewhere")).toEqual([1, ["f1"]]);
+  });
+
+  it("#5262: a file found by its name can be saved at once, and those listed before still can", async () => {
+    const client = engineOf([at(1, "report.csv"), ...notes], 600);
+    const save = (id: string) => handedForSave(client, connection, KEY, id).name;
+    expect(() => save("f1")).toThrow("The file didn't load.");
+    await list(client, REPORT);
+    expect(save("f1")).toBe("report.csv");
+    await list(client);
+    await list(client, REPORT);
+    expect([save("f1"), save("f300")]).toEqual(["report.csv", "note-300.txt"]);
   });
 
   it("#4223: a list that can't be read to its end is refused, never taken for all", async () => {

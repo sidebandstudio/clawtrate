@@ -701,13 +701,14 @@ export type BridgeCommand =
   /**
    * The files the bot handed over in the task, as the gateway lists them (`HandedFileList`). With
    * `named`, only those a quote names `title` (`quoteTitle`), of messages before the message
-   * `before`, however many files the task has (#4223): refused when they can't all be read.
+   * `before`, however many files the task has (#4223): refused when they can't all be read. Beside
+   * one of those, also those sent since, before the message `until` (#5262).
    */
   | {
       type: "listHandedFiles";
       key: string;
       stamp: GatewayStamp;
-      named?: { title: string; before: string };
+      named?: { title: string; before: string; until?: string };
     }
   /**
    * The messages between the open task's bot and `botId` that this task started, a page at a time:
@@ -5548,13 +5549,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles": {
-      const named = command.named as { title?: unknown; before?: unknown } | null | undefined;
+      const named = command.named as Record<string, unknown> | null | undefined;
       return {
         type: "listHandedFiles",
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...(named != null && {
-          named: { title: id(named.title, "file name"), before: id(named.before, "message id") },
+          named: {
+            title: id(named.title, "file name"),
+            before: id(named.before, "message id"),
+            ...(named.until !== undefined && { until: id(named.until, "message id") }),
+          },
         }),
       };
     }
