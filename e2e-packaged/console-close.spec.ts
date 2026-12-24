@@ -408,17 +408,28 @@ test.afterAll(async () => {
   if (problems.length > 0) throw new Error(problems.join("\n"));
 });
 
+/** What the Codex stand-in wrote so far: nothing before its first line, or while it holds the file. */
+function recorded(): string {
+  try {
+    return readFileSync(first.record, "utf8");
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "EBUSY") return "";
+    throw error;
+  }
+}
+
 test("#312: an agent program the engine starts opens no console window", async () => {
   // The stand-in compiles its helper as it starts, which can be slow on a runner's first compile.
   test.setTimeout(150_000);
   // The window follows the engine's shell once it shows, and the engine then looks at Codex.
+  let said = "";
   await expect
-    .poll(() => readFileSync(first.record, { encoding: "utf8", flag: "a+" }), {
+    .poll(() => (said = recorded()), {
       message: "the Codex stand-in reported its console",
       timeout: 120_000,
     })
     .toMatch(/^window \d+ -?\d+\r?$/m);
-  const said = readFileSync(first.record, "utf8");
   const windows = [...said.matchAll(/^window (\d+) (-?\d+)\r?$/gm)];
   expect(
     windows.map((match) => ({ pid: Number(match[1]), window: Number(match[2]) })),
