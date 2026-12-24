@@ -264,6 +264,9 @@ import {
   MAX_COPY_SETTING_CHARS,
   MAX_COPY_SHOWN_CHARS,
   type BotCopyOutcome,
+  type BotMade,
+  type GivenToBot,
+  type ImportRunsOn,
   type BotCopySource,
   type BotExportRead,
   type ImportModelCheck,
@@ -1917,13 +1920,20 @@ export type BridgeCommand =
       account?: string | null;
       /** What the copy is for: written as New bot writes a job, and read back. */
       job: string;
+      /** The copy's own id on the engine: tried again under it, there is never a second one. */
+      commandId?: string;
     }
   /** Check again: the copy's rows read again, nothing written. */
   | { type: "checkBotCopy"; plan: CopyPlan }
   /** Try again: the rows still at their starting values written once more. */
   | { type: "retryBotCopy"; plan: CopyPlan }
-  /** Check again after a create whose answer didn't come: the bot list, read. */
-  | { type: "findBotCopy"; name: string; stamp: ReadStamp }
+  /**
+   * What became of an `importBot` or a `duplicateBot` whose answer didn't come, by its `commandId`.
+   * It only reads. `copyOf`: the bot a copy was of, for the words of one that failed.
+   */
+  | { type: "readBotMade"; commandId: string; stamp: GatewayStamp; copyOf?: string }
+  /** Gives a bot found that way the files of its Clawtrate file it doesn't have yet. */
+  | { type: "giveBotFiles"; botId: string; stamp: GatewayStamp; attachmentId: string }
   // Export and import (`bot-copy.ts`, `bot-file.ts`). Reading needs `operator.read`; Add Bot, admin.
   /** What a Clawtrate file of this bot would hold, read now. */
   | { type: "readBotExport"; botId: string }
@@ -1938,8 +1948,12 @@ export type BridgeCommand =
       attachmentId: string;
       stamp: ReadStamp;
       name: string;
-      /** The person chose to go on without the file's model, the models unread. */
-      withoutModel?: boolean;
+      /** As for `duplicateBot`. */
+      commandId?: string;
+      /** An earlier try under that id went without an answer: the bot may be there, with files. */
+      again?: true;
+      /** What the review showed the bot would run on; without it, the file's is looked up again. */
+      runsOn?: ImportRunsOn;
       /** What the new bot is for, as the review's field has it. */
       job: string;
       /** The review showed the files the file holds for the bot; without it, such a file is refused. */
@@ -2332,7 +2346,8 @@ export type BridgeResultByType = {
   duplicateBot: BotCopyOutcome;
   checkBotCopy: CopyPlan;
   retryBotCopy: CopyPlan;
-  findBotCopy: BotCopyOutcome;
+  readBotMade: BotMade;
+  giveBotFiles: GivenToBot;
   readBotExport: BotExportRead;
   checkBotImport: ImportModelCheck;
   importBot: BotCopyOutcome;
@@ -3382,6 +3397,17 @@ const COPY_STATUSES: readonly CopyRowStatus[] = [
   "no-source",
   "too-large",
 ];
+
+/** What an import's review showed the bot would run on. */
+function runsOnOf(value: unknown): ImportRunsOn {
+  const runsOn = record(value, "agent");
+  const setting = (v: unknown) => shortText(v, MAX_SHOWN_NAME_CHARS, "setting");
+  return {
+    agent: setting(runsOn.agent),
+    model: nullable(runsOn.model, setting),
+    effort: nullable(runsOn.effort, setting),
+  };
+}
 
 /** A copy's plan as the dialog sends it back, field by field. */
 function copyPlan(value: unknown): CopyPlan {
@@ -6216,7 +6242,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         attachmentId: id(command.attachmentId, "attachment id"),
         stamp: readStampOf(command.stamp),
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
-        ...(command.withoutModel === undefined ? {} : { withoutModel: flag(command.withoutModel) }),
+        ...(command.commandId === undefined
+          ? {}
+          : { commandId: id(command.commandId, "create command") }),
+        ...(command.again === true ? { again: true as const } : {}),
+        ...(command.runsOn === undefined ? {} : { runsOn: runsOnOf(command.runsOn) }),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
         ...(command.references === true ? { references: true as const } : {}),
       };
@@ -6234,17 +6264,28 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { account: nullable(command.account, (v) => id(v, "account")) }),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
+        ...(command.commandId === undefined
+          ? {}
+          : { commandId: id(command.commandId, "create command") }),
       };
     }
     case "checkBotCopy":
       return { type: "checkBotCopy", plan: copyPlan(command.plan) };
     case "retryBotCopy":
       return { type: "retryBotCopy", plan: copyPlan(command.plan) };
-    case "findBotCopy":
+    case "readBotMade":
       return {
-        type: "findBotCopy",
-        name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
-        stamp: readStampOf(command.stamp),
+        type: "readBotMade",
+        commandId: id(command.commandId, "create command"),
+        stamp: gatewayStampOf(command.stamp),
+        ...(command.copyOf === undefined ? {} : { copyOf: botId(command.copyOf) }),
+      };
+    case "giveBotFiles":
+      return {
+        type: "giveBotFiles",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+        attachmentId: id(command.attachmentId, "attachment id"),
       };
     case "readBotDelete":
       return { type: "readBotDelete", botId: botId(command.botId) };
