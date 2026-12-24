@@ -2931,11 +2931,7 @@ export function Conversation({
       : connection.status === "connected"
         ? "Connected"
         : null,
-    granted
-      ? "You can now send, stop and answer"
-      : connection.upgrade.status === "pending"
-        ? "Access requested"
-        : null,
+    granted ? "You can now send, stop and answer" : null,
     // No run waits on it, so the run's own words never say it.
     oldestCard?.kind === "service" ? (needs?.title ?? null) : null,
   ];
