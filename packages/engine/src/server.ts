@@ -323,7 +323,7 @@ export interface EngineServerOptions {
    * server's checks as a device only; a code the owner makes without a host while it listens is for
    * it, and `sharing.off` turns it off.
    */
-  lan?: Pick<Lan, "attach" | "hosts" | "shown" | "shell" | "subscribe" | "off">;
+  lan?: Pick<Lan, "attach" | "hosts" | "shown" | "shell" | "subscribe" | "off" | "retry">;
   /** Slack and Discord, sent in the shell as each person may see them (`chat/service.ts`). */
   serviceLinks?: {
     shown(from: From | undefined): ShellServiceLinks | undefined;

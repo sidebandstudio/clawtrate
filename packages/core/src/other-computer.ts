@@ -190,11 +190,13 @@ export type OtherComputerAnswer =
  * "Connect a phone" there: a link to that computer, made by its engine. On a machine reached over
  * SSH, `made` also carries the Tailscale name the link leads to and the code's id (never the code)
  * once its engine gives one, and a code its engine didn't make is `refused`, with the machines
- * package's `state` (and `at`).
+ * package's `state` (and `at`). For an app on that engine's own computer, `port-taken` names the
+ * port another program holds, which keeps the engine off the local network.
  */
 export type OtherComputerPhoneCode =
   | { kind: "made"; link: string; expiresAtMs: number; host?: string; codeId?: string }
   | KeyMissing
+  | { kind: "port-taken"; port: number }
   | { kind: "failed" }
   | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }
   | { kind: "refused"; state: "phone-code-failed"; at: "status" | "pair" };

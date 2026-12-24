@@ -48,7 +48,7 @@ import { CommandLine } from "./ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf } from "./EngineKey.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
 import { PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
-import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
+import { clockTime, daysAgo, fullDate, hereOf, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
@@ -61,6 +61,7 @@ import {
   type LinePart,
   type StopWords,
 } from "./setup/machine-words.ts";
+import { problemLine, WIFI_WORDS } from "./ThisMacPhone.tsx";
 
 /** The device session that engine ended: revoked there, or unused for 30 days. */
 const SESSION_ENDED = "DEVICE_SESSION_ENDED";
@@ -2014,6 +2015,8 @@ export function OtherPhone({
   >(null);
   const made = typeof code === "object" && code !== null && "link" in code ? code : null;
   const noKey = typeof code === "object" && code !== null && "why" in code ? code : null;
+  // The port that stopped the last ask: the button says Try again until another answer comes.
+  const [port, setPort] = useState<number | null>(null);
   // A code past its time is no use: Make a code takes its place.
   useEffect(() => {
     if (made === null) return;
@@ -2032,8 +2035,14 @@ export function OtherPhone({
       setCode(next);
     };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
-      (answer) => settled(answer.kind === "made" || answer.kind === "no-key" ? answer : "failed"),
-      () => settled("failed"),
+      (answer) => {
+        setPort(answer.kind === "port-taken" ? answer.port : null);
+        settled(answer.kind === "made" || answer.kind === "no-key" ? answer : "failed");
+      },
+      () => {
+        setPort(null);
+        settled("failed");
+      },
     );
   };
   usePressOnAsk(ask, made === null && code !== "asking", make, onAsked);
@@ -2057,7 +2066,7 @@ export function OtherPhone({
               aria-disabled={code === "asking" || undefined}
               onClick={make}
             >
-              {OTHER_WORDS.makeCode}
+              {port === null ? OTHER_WORDS.makeCode : WIFI_WORDS.tryAgain}
             </button>
           )}
         </div>
@@ -2068,7 +2077,11 @@ export function OtherPhone({
         )}
         {(code === "failed" || noKey) && (
           <p className="form-error" role="alert">
-            {noKey ? keyWords[noKey.why](other.name) : OTHER_WORDS.problems.phone}
+            {noKey
+              ? keyWords[noKey.why](other.name)
+              : port === null
+                ? OTHER_WORDS.problems.phone
+                : problemLine({ kind: "port-taken", port }, hereOf(connection))}
           </p>
         )}
         {noKey && keyWords.command && (

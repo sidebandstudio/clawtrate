@@ -99,6 +99,8 @@ export interface Lan {
    * withdrawal from Bonjour goes on in the background.
    */
   off(): void;
+  /** While another program holds the kept port, tries it once more: the port, if it is still held. */
+  retry(): Promise<number | undefined>;
   readonly callers: Readonly<Record<string, DirectCall>>;
   close(): Promise<void>;
 }
@@ -343,22 +345,40 @@ export function createLan(options: LanOptions): Lan {
   /** The kept port, tried again on the address timer while another program holds it. */
   const retryLater = (): void => {
     cancelRetry?.();
+    cancelRetry = clock.after(LAN_ADDRESS_LOOK_MS, () => void tryAgain());
+  };
+
+  let trying: Promise<boolean> | undefined;
+  /**
+   * One try of the kept port. Asked for while one is under way, it is that one. It never rejects:
+   * false when it couldn't be tried, as when the record can't be read, and it is tried again later.
+   */
+  const tryAgain = (): Promise<boolean> => {
+    if (trying !== undefined) return trying;
+    cancelRetry?.();
+    cancelRetry = undefined;
     const mine = epoch;
-    cancelRetry = clock.after(LAN_ADDRESS_LOOK_MS, () => {
-      cancelRetry = undefined;
-      void inTurn(async () => {
-        const { on, port } = record.lanKept();
-        if (mine !== epoch || !on || listening !== undefined || port === undefined) return;
-        const material = kept();
-        if ("refused" in material) return changed();
-        const opened = await open(material, port);
-        // Turned off while it opened: what it opened goes.
-        if (mine !== epoch) return void (typeof opened === "string" ? undefined : stop());
-        if (opened === "taken") retryLater();
-        else if (opened === "failed") reason = "failed";
-        changed();
-      });
-    });
+    trying = inTurn(async () => {
+      const { on, port } = record.lanKept();
+      if (mine !== epoch || !on || listening !== undefined || port === undefined) return;
+      const material = kept();
+      if ("refused" in material) return changed();
+      const opened = await open(material, port);
+      // Turned off while it opened: what it opened goes.
+      if (mine !== epoch) return void (typeof opened === "string" ? undefined : stop());
+      if (opened === "taken") retryLater();
+      else if (opened === "failed") reason = "failed";
+      changed();
+    })
+      .then(
+        () => true,
+        () => {
+          if (mine === epoch && !closing.signal.aborted) retryLater();
+          return false;
+        },
+      )
+      .finally(() => (trying = undefined));
+    return trying;
   };
 
   /** `mine`: the turns off so far when it was asked for; one after it lets go of what it made. */
@@ -443,6 +463,15 @@ export function createLan(options: LanOptions): Lan {
       return () => listeners.delete(listener);
     },
     off,
+    async retry() {
+      if (reason !== "port-taken" || !(await tryAgain()) || reason !== "port-taken")
+        return undefined;
+      try {
+        return record.lanKept().port;
+      } catch {
+        return undefined;
+      }
+    },
     callers: {
       async "lan.on"(payload) {
         try {
