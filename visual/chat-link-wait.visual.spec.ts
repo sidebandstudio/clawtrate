@@ -801,6 +801,24 @@ test.describe("In one pane", () => {
     await row(page, "Pip", "This Mac").click();
     await expect(input(page)).toBeVisible();
     await watchLiveRegions(page);
+    // Whenever the page changes, a shadow over the chat that holds no notice, as while a held link
+    // turns from its wait into its offer.
+    await page.evaluate(() => {
+      const at = window as unknown as { emptyShadows: number };
+      at.emptyShadows = 0;
+      const NOTICE = '[data-testid="rail-notice"]';
+      new MutationObserver(() => {
+        for (const float of document.querySelectorAll("body > div"))
+          if (getComputedStyle(float).position === "fixed")
+            for (const box of [float, ...float.querySelectorAll("*")])
+              if (
+                getComputedStyle(box).boxShadow !== "none" &&
+                !box.closest(NOTICE) &&
+                !box.querySelector(NOTICE)
+              )
+                at.emptyShadows += 1;
+      }).observe(document.body, { subtree: true, childList: true });
+    });
     await link(page);
     await expect(notice(page)).toHaveText(WAITS);
     await expect.poll(() => timesSaid(page, WAITS)).toBe(1);
@@ -820,5 +838,8 @@ test.describe("In one pane", () => {
     expect(await timesSaid(page, WAITS)).toBe(1);
     expect(await timesSaid(page, READY)).toBe(1);
     expect(await asked(page)).toEqual([]);
+    expect(
+      await page.evaluate(() => (window as unknown as { emptyShadows: number }).emptyShadows),
+    ).toBe(0);
   });
 });

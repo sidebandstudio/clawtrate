@@ -195,13 +195,16 @@ import { NeedsYou } from "./needs-you/NeedsYou.tsx";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { railTaskTitle } from "./rail-task-title.ts";
 
-/** Where a chat link's notice floats in one pane: under the header, on a solid card. */
+/** Where a chat link's notice floats in one pane: under the header. */
 const LINK_FLOAT: CSSProperties = {
   position: "fixed",
   zIndex: 9,
   top: "calc(var(--titlebar-height, 0px) + var(--header-height, 56px) + 8px)",
   left: 12,
   right: 12,
+};
+/** The solid card it floats on, drawn only with a line in it: a held link can be between lines. */
+const LINK_CARD: CSSProperties = {
   overflow: "hidden",
   borderRadius: "var(--radius-md)",
   background: "var(--bg-raised)",
@@ -3741,7 +3744,11 @@ export const Rail = memo(function Rail({
         ? createPortal(
             <div style={LINK_FLOAT} inert={inert}>
               {announcer}
-              <div style={{ margin: "0 -12px -8px" }}>{linkLine}</div>
+              {linkLine && (
+                <div style={LINK_CARD}>
+                  <div style={{ margin: "0 -12px -8px" }}>{linkLine}</div>
+                </div>
+              )}
             </div>,
             document.body,
           )
