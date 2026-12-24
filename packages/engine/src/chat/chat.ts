@@ -1251,12 +1251,23 @@ export class Chat {
     };
   }
 
-  /** The person was told that this message won't run, as the engine's word came too late. */
-  late(linkId: string, eventId: string): void {
+  /**
+   * The person was told that this message won't run, as the engine's word came too late. One that
+   * waited for Start and that they started goes on, and is given back.
+   */
+  late(linkId: string, eventId: string): number | undefined {
     const row = this.#db
-      .prepare(`SELECT seq FROM chat_events WHERE link_id = ? AND event_id = ? AND ${OPEN}`)
-      .get(linkId, eventId);
-    if (row !== undefined) this.#end(Number(row.seq));
+      .prepare(
+        `SELECT seq, received_at - provider_at > ? AND (state <> 'waiting' OR begun = 1) AS started
+         FROM chat_events LEFT JOIN chat_files USING (seq)
+         WHERE link_id = ? AND event_id = ? AND ${OPEN}`,
+      )
+      .get(LATE_MS, linkId, eventId);
+    if (row === undefined) return undefined;
+    const seq = Number(row.seq);
+    if (row.started === 1) return seq;
+    this.#end(seq);
+    return undefined;
   }
 
   /** The replies that wait for their person's yes, oldest first. */

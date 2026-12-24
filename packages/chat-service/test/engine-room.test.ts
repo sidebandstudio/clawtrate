@@ -1,6 +1,13 @@
 // An engine's room by itself, for what no real socket shows: an installation that can't be reached,
 // an answer that is lost, sockets nobody signs in on, and how often the store is read.
-import { CHAT_PROTOCOL, chatSignInText, type ChatDelivery } from "@clawtrate/core";
+import {
+  CHAT_FRAME_MAX_BYTES,
+  CHAT_GOT_MS,
+  CHAT_PROTOCOL,
+  chatSignInText,
+  type ChatDelivery,
+  type ChatSend,
+} from "@clawtrate/core";
 import { sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -9,6 +16,7 @@ import {
   CLOSED,
   FRAMES_A_DAY,
   IDLE_FRAMES_A_DAY,
+  MAX_LATE,
   SIGN_IN_MS,
 } from "../src/engine-room.ts";
 import {
@@ -325,6 +333,185 @@ describe("an engine's day", () => {
     const third = signed();
     await room.message(third.made, got);
     expect(third.closed).toEqual([]);
+  });
+});
+
+describe("a question its person read won't run", () => {
+  const link: [string, unknown] = ["link:link-1", { installationId: "slack:T0" }];
+  const question = {
+    t: "event",
+    kind: "message",
+    linkId: "link-1",
+    eventId: "e1",
+    threadId: "1",
+    text: "hello",
+    files: [],
+  };
+  /** Has the engine send something about it, and gives what the service says of that. */
+  const sender =
+    (room: EngineRoom, made: RoomSocket, frames: unknown[]) =>
+    async (what: object, more: object = {}) => {
+      const sendId = `send-${frames.length}`;
+      const call = { t: "call", id: "c1", kind: "send", sendId, linkId: "link-1", threadId: "1" };
+      const given = { ...call, eventId: "e1", at: Date.now(), what, ...more };
+      await room.message(made, JSON.stringify(given));
+      return (frames.at(-1) as { value: object }).value;
+    };
+  /** The engine says nothing to this one in time. */
+  const givenUp = async (delivery: object, id?: string) => {
+    vi.useFakeTimers();
+    const { room, signed, values } = createRoom([link], {}, id);
+    signed();
+    const result = room.deliver(delivery as ChatDelivery);
+    await vi.advanceTimersByTimeAsync(CHAT_GOT_MS);
+    expect(await result).toBe("silent");
+    return [...values];
+  };
+
+  it("#5338: is kept, so a room that rested refuses all that would show there and uses up no id", async () => {
+    const sent: ChatSend["what"][] = [];
+    const { room, signed, values } = createRoom(await givenUp(question), {
+      send: async (_, { what }) => (sent.push(what), { outcome: "posted" }),
+    });
+    const { made, frames } = signed();
+    const send = sender(room, made, frames);
+    const kept = [...values];
+    for (const what of [
+      { as: "post", text: "the answer" },
+      { as: "files", files: ["F1"] },
+      { as: "card", card: "card-1", text: "the answer" },
+      { as: "offer", card: "card-2", text: "a new chat" },
+      // Where no card can show the answer.
+      { as: "status", status: "waiting", why: "too-long" },
+    ])
+      expect(await send(what)).toEqual({ outcome: "failed", why: "too-late" });
+    expect([...values]).toEqual(kept);
+    expect(sent).toEqual([]);
+
+    // What takes a sign away goes through, and says nothing else.
+    const gone = { as: "card-gone", card: "card-1" };
+    const done = { as: "status", status: "done" };
+    for (const what of [{ as: "status", status: "failed", why: "kept" }, done, gone])
+      expect(await send(what)).toEqual({ outcome: "posted" });
+    expect(sent).toEqual([done, done, gone]);
+    // At an address of its own the line that it won't run is all there is, and stays.
+    expect(await send(done, { reply: "token" })).toEqual({ outcome: "posted" });
+    expect(await send({ ...done, alone: "e1" })).toEqual({ outcome: "posted" });
+    expect(sent).toHaveLength(3);
+
+    // Any other question of that thread is answered.
+    expect(await send({ as: "post", text: "another" }, { eventId: "e2" })).toEqual({
+      outcome: "posted",
+    });
+  });
+
+  it("#5338: takes no sign of another question there away as it ends, whether that runs or has just come", async () => {
+    const sent: ChatSend["what"][] = [];
+    const { room, signed } = createRoom(await givenUp(question), {
+      send: async (_, { what }) => (sent.push(what), { outcome: "posted" }),
+    });
+    const { made, frames } = signed();
+    const send = sender(room, made, frames);
+    const done = { as: "status", status: "done" };
+    const next = room.deliver({ ...question, eventId: "e2" } as unknown as ChatDelivery);
+    expect(await send(done)).toEqual({ outcome: "posted" });
+    const got = { t: "got", linkId: "link-1", eventId: "e2", result: "running" };
+    await room.message(made, JSON.stringify(got));
+    expect(await next).toBe("running");
+    expect(await send(done)).toEqual({ outcome: "posted" });
+    expect(sent).toEqual([]);
+    // The second one's own end, and then there is none it could take away.
+    await send(done, { eventId: "e2" });
+    await send(done);
+    expect(sent).toEqual([done, done]);
+  });
+
+  it("#5338: isn't given up once a send names it, though its engine's word was lost", async () => {
+    vi.useFakeTimers();
+    const { room, signed, values } = createRoom([link], {
+      send: async () => ({ outcome: "posted" }),
+    });
+    const { made, frames } = signed();
+    const result = room.deliver(question as unknown as ChatDelivery);
+    const send = sender(room, made, frames);
+    expect(await send({ as: "post", text: "the answer" })).toEqual({ outcome: "posted" });
+    expect(await result).toBe("running");
+    await vi.advanceTimersByTimeAsync(CHAT_GOT_MS);
+    expect(about(values, "e1")).toEqual([]);
+    expect(made.state!.runs).toMatchObject([{ eventId: "e1" }]);
+  });
+
+  it("#5338: is told what became of a post from before, asked for again after it", async () => {
+    const outcome = { outcome: "posted" };
+    const before: [string, unknown] = ["send:send-1", { at: Date.now(), outcome }];
+    const { room, signed } = createRoom([before, ...(await givenUp(question))], {});
+    const { made, frames } = signed();
+    const send = sender(room, made, frames);
+    const post = { as: "post", text: "the answer" };
+    expect(await send(post, { sendId: "send-1" })).toEqual(outcome);
+    expect(await send(post, { sendId: "send-2" })).toMatchObject({ outcome: "failed" });
+  });
+
+  it("#5338: is told at once to an engine that is there, and the newest ones at a sign-in", async () => {
+    vi.useFakeTimers();
+    const own = engineKey();
+    const { room, signed } = createRoom([link], {});
+    const { frames } = signed();
+    void room.deliver(question as unknown as ChatDelivery);
+    await vi.advanceTimersByTimeAsync(CHAT_GOT_MS);
+    const late = { linkId: "link-1", eventId: "e1" };
+    expect(frames).toMatchObject([{ t: "event" }, { t: "late", ...late }]);
+
+    // Each as long as an id can be.
+    const many = Array.from({ length: MAX_LATE + 1 }, (_, at): [string, unknown] => {
+      const [linkId, eventId] = ["l".repeat(64), `${at}`.padStart(128, "e")];
+      return [`late:${linkId} ${eventId}`, { at, linkId, eventId }];
+    });
+    const next = createRoom([link, ...many], {}, own.id);
+    const { made, frames: told } = next.socket();
+    next.room.opened(made);
+    await next.room.message(made, signedIn(own, told[0]));
+    const ready = told[1] as unknown as { late: { eventId: string }[] };
+    expect(ready.late).toHaveLength(MAX_LATE);
+    expect(ready.late[0]!.eventId).toBe(`${MAX_LATE}`.padStart(128, "e"));
+    expect(JSON.stringify(ready).length).toBeLessThan(CHAT_FRAME_MAX_BYTES / 2);
+  });
+
+  it("#5338: is told to its engine after each sign-in, for a day", async () => {
+    const own = engineKey();
+    let entries = await givenUp(question, own.id);
+    const told = async () => {
+      const { room, socket, values } = createRoom(entries, {}, own.id);
+      const { made, frames } = socket();
+      room.opened(made);
+      await room.message(made, signedIn(own, frames[0]));
+      entries = [...values];
+      return frames.slice(1);
+    };
+    const late = { linkId: "link-1", eventId: "e1" };
+    // In what an engine reads before it sends anything, and once more for an older one.
+    for (const _ of ["first", "second"])
+      expect(await told()).toMatchObject([
+        { t: "ready", late: [late] },
+        { t: "late", ...late },
+      ]);
+    vi.advanceTimersByTime(KEEP_MS);
+    const { room, values } = createRoom(entries, {}, own.id);
+    await room.wake();
+    entries = [...values];
+    expect(about(values, "e1")).toEqual([]);
+    const [ready, ...more] = await told();
+    expect(ready).not.toHaveProperty("late");
+    expect(more).toEqual([]);
+  });
+
+  it.each([
+    ["a stop", { kind: "stop" }],
+    ["a press on Post", { kind: "press", card: "card-1", press: "post" }],
+  ])("#5338: is kept only where it begins something, and not for %s", async (_, what) => {
+    const { files: _files, text: _text, ...event } = question;
+    const kept = await givenUp({ ...event, ...what });
+    expect(kept.filter(([name]) => name.startsWith("late:"))).toEqual([]);
   });
 });
 

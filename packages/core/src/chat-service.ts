@@ -188,6 +188,11 @@ export interface ChatReady {
    * it ends what it has there, an answer that is ready included. Said again until its next frame.
    */
   stopped: { linkId: string; threadId: string }[];
+  /**
+   * The questions given up in the last day, the newest ones (`ChatLate`). The engine goes by them
+   * before it sends anything, as with `stopped`. Not said: there is none.
+   */
+  late?: { linkId: string; eventId: string }[];
   /** This service lets a bot read the last messages of its linked Slack channel, where it may. */
   reads?: true;
   /** With `reads`: the links it holds that for. What only one end has as on is off at both. */
@@ -429,8 +434,14 @@ export interface ChatGot {
 /**
  * The answer to a `got` nobody waits for any more, because it took longer than `CHAT_GOT_MS` or the
  * service started again meanwhile: the person was told this won't run. The engine doesn't start it
- * by itself, and stops it if it did. Never sent for a `duplicate`, for `removed` or for a second
- * `got` of something the service has as running. The engine sends one `got` for each delivery.
+ * by itself, and stops it if it did. One its person started in Clawtrate goes on, and its answer
+ * stays there. Never sent for a `duplicate`, for `removed` or for a second `got` of something the
+ * service has as running. The engine sends one `got` for each delivery.
+ *
+ * The `got` may be lost too. So a question that took longer than `CHAT_GOT_MS` is also named as it is
+ * given up, where the engine is connected, and after each `ready` for a day. For that day the service
+ * answers all that names it and would show there with `too-late`, and takes its sign away without a
+ * word. A send that names a question whose `got` hasn't come yet counts as its `running`.
  */
 export interface ChatLate {
   t: "late";
