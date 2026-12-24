@@ -2,6 +2,7 @@
 // refuses the task's files, the same read failing on a gateway, and the line under the title.
 // React Native's components are host elements that keep their props, as in settings.test.ts.
 
+import { readFileSync } from "node:fs";
 import { initialState, type Bot, type BridgeCommand, type ClawtrateState } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { createElement } from "react";
@@ -182,18 +183,19 @@ describe("Task details", () => {
       (node) => String(node.type) === "Pressable" && node.props.accessibilityLabel === "Preview",
     );
 
+  const machine: ClawtrateState = {
+    ...state,
+    connection: {
+      ...state.connection,
+      engine: true,
+      virtualScreen: true,
+      scopes: ["manage"],
+      computer: "Garden",
+      hello: 7,
+    },
+  };
+
   it("#3764: Watch screen requests only live pictures while this task is open in front", async () => {
-    const machine: ClawtrateState = {
-      ...state,
-      connection: {
-        ...state.connection,
-        engine: true,
-        virtualScreen: true,
-        scopes: ["manage"],
-        computer: "Garden",
-        hello: 7,
-      },
-    };
     const screen = await draw(TASK, listed([]), true, machine);
     const shots = () => byId(screen, "virtual-screen-picture");
     const open = () => byId(screen, "virtual-screen-open");
@@ -229,6 +231,25 @@ describe("Task details", () => {
     expect(open()).toHaveLength(0);
     await screen.redraw(state);
     expect(open()).toHaveLength(0);
+  });
+
+  it("#2185: the app switcher covers the computer screen being watched", async () => {
+    const screen = await draw(TASK, listed([]), true, machine);
+    screen.send.mockResolvedValueOnce({ status: "frame", jpeg: "picture" });
+    await act(async () =>
+      byId(screen, "virtual-screen-open")[0]!.props.onPress({ nativeEvent: {} }),
+    );
+    const picture = screen.root.find(
+      (node) =>
+        String(node.type) === "Image" && node.props.accessibilityLabel === "Desktop of Garden",
+    );
+    // The scene delegate finds the screens it covers by these testIDs as the app leaves the front.
+    const swift = readFileSync(
+      new URL("../config/switcher-privacy.swift", import.meta.url),
+      "utf8",
+    );
+    const covered = swift.match(/privateViews: Set<String> = \[([^\]]*)\]/)![1];
+    expect(covered).toContain(`"${picture.props.testID}"`);
   });
 
   it("#4316: on the engine, a row names the computer the bot works on and whether it's connected, with when it was last seen", async () => {
