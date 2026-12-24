@@ -155,4 +155,21 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect((await open()).hasUnsaved("engine-a", "pip")).toBe(false);
     expect(field().props.value).toBe("Waters the beds.");
   });
+
+  it("#1474: unsaved instructions of any number of bots all stay, the first typed too", async () => {
+    await open();
+    await type("Plans my week.");
+    // The same page, typed in for forty more bots.
+    const drafts = await open();
+    const kept = storage.get("clawtrate.instructions-draft.engine-a\npip")!;
+    for (let bot = 0; bot < 40; bot++)
+      storage.set(`clawtrate.instructions-draft.engine-a\nbot-${bot}`, kept);
+    for (let bot = 0; bot < 40; bot++)
+      expect(drafts.hasUnsaved("engine-a", `bot-${bot}`)).toBe(true);
+    await type("Plans my week and my garden.");
+    const after = await open();
+    expect(field().props.value).toBe("Plans my week and my garden.");
+    for (let bot = 0; bot < 40; bot++)
+      expect(after.hasUnsaved("engine-a", `bot-${bot}`)).toBe(true);
+  });
 });
