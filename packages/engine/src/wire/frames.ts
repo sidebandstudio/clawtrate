@@ -1065,6 +1065,17 @@ export interface BotChange extends ChangedPart {
   device?: string;
 }
 
+/**
+ * What Claude Code kept of "Always allow" in the bot's own folder (`bot.kept-always`): the texts as
+ * its settings file has them, in its order, and the hash a removal is held to. `more`: a repository
+ * above the folder may hold others.
+ */
+export interface KeptAlways {
+  rules: string[];
+  hash: string;
+  more?: true;
+}
+
 /** What a `bot-changed` line says of some changes: whose, what, and when the first and last was. */
 export interface BotChangesSaid {
   /** Their names then, two at most. */

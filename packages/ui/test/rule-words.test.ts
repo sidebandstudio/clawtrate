@@ -327,6 +327,12 @@ describe("#4315: what a bot does without asking, in words", () => {
     expect(allowedPageLead("studio")).toBe(`On studio: ${line}`);
   });
 
+  it("#4443: over a program's kept entries too, the top line speaks only of what was answered in Clawtrate", () => {
+    const line = "Answered with Always allow in Clawtrate. Remove one and that bot asks again.";
+    expect(allowedPageLead(undefined, true)).toBe(line);
+    expect(allowedPageLead("studio", true)).toBe(`On studio: ${line}`);
+  });
+
   it("#4315: a bot that never asks is never said to ask again once one is removed", () => {
     expect(allowedLead("Pip", true)).toBe(
       "You answered Always allow for these. Remove one and Pip asks again.",

@@ -969,7 +969,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       callers: {
         ...accounts.callers,
-        ...botCallers({ record, botsRoot, profile, shared: library.copies }),
+        ...botCallers({
+          ...{ record, botsRoot, profile, shared: library.copies },
+          reopen: (botId) => runner?.reopen(botId),
+        }),
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
         ...VIEW_UNAVAILABLE_CALLERS,
