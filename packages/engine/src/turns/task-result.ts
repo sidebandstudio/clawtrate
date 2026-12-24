@@ -1,7 +1,7 @@
 import type { MessageEvent } from "@clawtrate/agents";
 import type { Handoff, NewEvent, StateView, Turn } from "../types.ts";
 import { MAX_TASK_FILE_BYTES, type Payload } from "../wire/frames.ts";
-import { SEVERAL } from "./speaker.ts";
+import { allowedNow, SEVERAL } from "./speaker.ts";
 
 /**
  * handoffs.reply_back: 0 independent, 1 return the reply, 2 late reply, 3 hand off and keep it there,
@@ -27,14 +27,14 @@ export const PRESSED = `(answers_json IS NOT NULL AND EXISTS (SELECT 1 FROM requ
                AND json_extract(requests.answer_json, '$.optionId') IS NOT NULL))`;
 
 /**
- * In SQL, whether the task `task` names holds words written with less than `manage`: with a team a
- * Member's, and with none only those from Slack or Discord.
+ * In SQL, whether the task `task` names holds words that count as less than `manage` now: with a
+ * team a Member's, and with none only those from Slack or Discord.
  */
 export const memberWrote = (task: string): string => `(EXISTS (SELECT 1 FROM messages AS said
-    WHERE said.task_id = ${task} AND said.allowed = 'operate' AND NOT ${PRESSED}
+    WHERE said.task_id = ${task} AND ${allowedNow("said")} = 'operate' AND NOT ${PRESSED}
       AND (said.via IS NOT NULL OR said.person_id = '${SEVERAL}' OR EXISTS (SELECT 1 FROM people)))
   OR EXISTS (SELECT 1 FROM handoffs WHERE handoffs.source_task_id = ${task}
-    AND handoffs.reply_back = ${REPLY_GIVEN} AND handoffs.allowed = 'operate'
+    AND handoffs.reply_back = ${REPLY_GIVEN} AND ${allowedNow("handoffs")} = 'operate'
     AND (handoffs.person_id = '${SEVERAL}' OR EXISTS (SELECT 1 FROM people))))`;
 
 /**

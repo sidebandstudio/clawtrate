@@ -62,7 +62,12 @@ export interface HandoffEntry {
   readonly files: readonly string[];
   /** Said in an earlier run of the message about to be given. */
   readonly attempt?: true;
+  /** Another bot's words, or a routine's: as the task's first message, it is what the task is for. */
+  readonly asks?: true;
 }
+/** Whether `entry`, said first in a task, is its opening request: a person's, or one that `asks`. */
+const opens = (entry: HandoffEntry | undefined): boolean =>
+  entry !== undefined && (entry.who === PERSON || entry.asks === true);
 
 export interface HandoffParts {
   /** What the history is, said first. */
@@ -193,8 +198,7 @@ export const buildHandoff = (parts: HandoffParts): string | undefined => fitHand
 export function fitHandoff(parts: HandoffParts): { text: string; kept: number } | undefined {
   const { entries, timeZone, quoted: inQuotes = false } = parts;
   // The opening request: what the task is for, kept whatever came after it.
-  const inWindow =
-    !parts.earlier && !inQuotes && entries[0]?.who === PERSON ? entries[0] : undefined;
+  const inWindow = !parts.earlier && !inQuotes && opens(entries[0]) ? entries[0] : undefined;
   const opening = parts.opening ?? inWindow;
   // An opening read on its own is also the first entry when the line it follows is just before
   // the messages read: it is said once.
@@ -319,13 +323,18 @@ export function taskHandoff(
       (file) => file.name,
     ),
     ...(message.turnId !== null && attempts.has(message.turnId) && { attempt: true }),
+    // Neither the engine's word of a run that didn't finish nor news of a T3 Code thread asks.
+    ...(message.fromBot !== null &&
+      message.handedTo === undefined &&
+      message.unfinished === undefined &&
+      message.t3Code === undefined && { asks: true as const }),
   });
   const entries = messages
     .filter((message) => message.role !== "system")
     .map(entryOf)
     .filter((entry) => entry.text.trim() !== "" || entry.files.length > 0);
   const earlier = brought === -1 && read.earlier;
-  // Past the messages read, the opening is read on its own: a person's is kept.
+  // Past the messages read, the opening is read on its own, and kept as one among them is.
   const first = earlier ? record.openingMessage(taskId) : undefined;
   const opening = first === undefined || !isSaid(first) ? undefined : entryOf(first);
   const changes = record.readers()["task.changes"]?.({
@@ -345,7 +354,7 @@ export function taskHandoff(
       : HANDOFF_INTRO,
     entries,
     earlier,
-    ...(opening?.who === PERSON ? { opening } : {}),
+    ...(opening !== undefined && opens(opening) ? { opening } : {}),
     files,
     moreFiles: listed.next !== null,
     timeZone: input.timeZone,

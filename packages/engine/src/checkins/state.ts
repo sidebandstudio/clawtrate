@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { hashText } from "../bots/files.ts";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
 import type { BotCheckIns, PersonShown } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
@@ -134,6 +135,8 @@ export type ShownCheckIn = CheckIn & {
    */
   person?: PersonShown;
   nobodys?: true;
+  /** To the owner, beside one they may take as theirs: what `checkin.claim` holds it to. */
+  mark?: string;
   /** Beside a routine that is off: the person whose removal turned it off, by their name. */
   offWith?: string;
   /** With a team, to everyone but the person it is from: they can't change its words or run it now. */
@@ -189,6 +192,21 @@ export const toCheckIn = (row: Row): CheckIn => ({
       }
     : {}),
 });
+
+/**
+ * What the owner says yes to when they take a routine as theirs (`checkin.claim`), as one hash:
+ * all of it that a run goes by.
+ */
+export const routineMark = (routine: CheckIn): string => {
+  const { botId, name, text, schedule, target, taskId, enabled } = routine;
+  const { purpose = null, reads = null, deliver = null } = routine;
+  return hashText(
+    JSON.stringify([
+      ...[botId, name, text, schedule, target, taskId, enabled],
+      ...[purpose, reads, deliver],
+    ]),
+  );
+};
 
 export const toRun = (row: Row): CheckInRun => ({
   id: String(row.id),

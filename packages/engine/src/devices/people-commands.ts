@@ -2,6 +2,8 @@
 // another role, or is removed; and the original owner takes a routine that is nobody's as theirs.
 // Who may ask is the server's to say (`roles.ts`). No client sends `person.join`: the engine's own,
 // with the row of the device that gave the code (`record.ts`).
+import { CHANGED } from "../checkins/commands.ts";
+import { routineMark } from "../checkins/state.ts";
 import { SENDER, asksForWords, begunBy, stoppedBy } from "../turns/speaker.ts";
 import { handoffStop, lineIn, setAside, stopTurn, targetEnded } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
@@ -66,6 +68,19 @@ function endWork(
   return { events, effects };
 }
 
+/** Whose a routine is: the owner's, someone's still here, or undefined for one the owner may take. */
+export function routineOf(
+  state: StateView,
+  checkInId: string,
+): "owner" | { name: string } | undefined {
+  const person = state.checkInFrom(checkInId);
+  const { unproven } = state.checkInSpeaker(checkInId);
+  if (person === null) return undefined;
+  if (person === state.ownerPerson()) return unproven === true ? undefined : "owner";
+  const whose = state.person(person);
+  return whose === undefined || whose.removed ? undefined : whose;
+}
+
 export const PERSON_DECIDERS: Record<string, Decider> = {
   "person.join"(state, { payload }) {
     const personId = String(payload.personId);
@@ -127,17 +142,18 @@ export const PERSON_DECIDERS: Record<string, Decider> = {
     return { events: [...events, ...routines, removed], effects };
   },
 
-  /** The original owner's yes to a routine as it is: from now its words count as theirs. */
+  /**
+   * The original owner's yes to a routine as they were shown it (`mark`): from now its words count
+   * as theirs. One that isn't that any more is refused.
+   */
   "checkin.claim"(state, { payload }) {
-    const { checkInId } = payload;
+    const { checkInId, mark } = payload;
     const routine = typeof checkInId === "string" ? state.checkIn(checkInId) : undefined;
     if (routine === undefined) return { refused: "That routine does not exist." };
-    const person = state.checkInFrom(routine.id);
-    const { unproven } = state.checkInSpeaker(routine.id);
-    if (person !== null && person === state.ownerPerson() && unproven !== true) return NOTHING;
-    const whose = person === null ? undefined : state.person(person);
-    if (whose !== undefined && !whose.removed)
-      return { refused: `This routine belongs to ${whose.name}.` };
+    const whose = routineOf(state, routine.id);
+    if (whose === "owner") return NOTHING;
+    if (whose !== undefined) return { refused: `This routine belongs to ${whose.name}.` };
+    if (mark !== routineMark(routine)) return CHANGED;
     return {
       events: [
         {

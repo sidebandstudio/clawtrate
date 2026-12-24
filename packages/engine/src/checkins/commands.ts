@@ -471,7 +471,7 @@ function checkInOf(state: StateView, command: Command): CheckIn | undefined {
 }
 
 const GONE = { refused: "That routine does not exist." };
-const CHANGED = { refused: "the routine has changed since." };
+export const CHANGED = { refused: "the routine has changed since." };
 /** Why a put-back is refused once the routine is no longer kept: purged, or past its hour. */
 const NOT_KEPT = { refused: "That routine can't be put back." };
 
