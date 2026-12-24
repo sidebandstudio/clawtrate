@@ -85,7 +85,7 @@ describe("#5144: on iPhone, an update that was cut off", () => {
   });
 });
 
-describe("#5198: on iPhone, an update that didn't go through", () => {
+describe("#5164: on iPhone, an update that didn't go through", () => {
   const on = { computer: "Garden Mac", working: [], connected: true };
   const failed = { phase: "failed", reason: "failed", asked: true } as const;
   const noRoom =
