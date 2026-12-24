@@ -10,6 +10,8 @@ import {
   type AppUpdateAsk,
   type NoticeState,
   type PageSetting,
+  SPEECH_KEY,
+  type SpeechKeyAsk,
 } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import { onEachHome } from "./home-clients.ts";
@@ -28,6 +30,11 @@ export interface AppSettingsPart {
   ask(ask: AppSettingAsk, home: AskingHome): AppSettingAnswer | Promise<AppSettingAnswer>;
   /** Looks for an update of the app, or downloads it; only the part that keeps the updates. */
   update?(act: AppUpdateAct): Promise<AppSettingAnswer>;
+  /**
+   * Offers the person the page of a speech service's key, and waits until something came of it;
+   * only the part that keeps those pages.
+   */
+  open?(ask: SpeechKeyAsk, home: AskingHome): Promise<AppSettingAnswer>;
 }
 
 /** The most request ids the app keeps for each engine, so none is carried out twice; oldest go first. */
@@ -41,7 +48,7 @@ const isValue = (value: unknown): value is string =>
   typeof value === "string" && value !== "" && value.length <= MAX_VALUE_CHARS;
 
 /** What a request asks, with exactly the fields its kind has; undefined for anything else. */
-export function askOf(request: unknown): AppSettingAsk | AppUpdateAsk | undefined {
+export function askOf(request: unknown): AppSettingAsk | AppUpdateAsk | SpeechKeyAsk | undefined {
   if (typeof request !== "object" || request === null) return undefined;
   const { requestId, do: act, ...rest } = request as Record<string, unknown>;
   if (typeof requestId !== "string" || !REQUEST_ID.test(requestId)) return undefined;
@@ -56,6 +63,10 @@ export function askOf(request: unknown): AppSettingAsk | AppUpdateAsk | undefine
       ? undefined
       : { do: act, ...of };
   if (typeof setting !== "string" || !isValue(value)) return undefined;
+  if (act === "open")
+    return setting === SPEECH_KEY && isValue(given) && !Object.hasOwn(rest, "was")
+      ? { do: act, setting, value, of: given }
+      : undefined;
   if (act === "set")
     return Object.hasOwn(rest, "was") ? undefined : { do: act, setting, value, ...of };
   return act === "put-back" && isValue(was) ? { do: act, setting, value, was, ...of } : undefined;
@@ -77,6 +88,10 @@ export function carryOn(
     (await parts.find(({ update }) => update !== undefined)?.update?.(act)) ?? {
       refused: "not-allowed",
     };
+  const opened = async (ask: SpeechKeyAsk): Promise<AppSettingAnswer> =>
+    (await parts
+      .find(({ open }) => open !== undefined)
+      ?.open?.(ask, { id, state: client.state })) ?? { refused: "not-allowed" };
   const carriedOut = async (ask: AppSettingAsk): Promise<AppSettingAnswer> => {
     const home: AskingHome = { id, state: client.state };
     if (ask.do !== "read") {
@@ -97,11 +112,14 @@ export function carryOn(
       const ask = askOf(request);
       if (ask === undefined) return answer({ refused: "not-allowed" });
       // One that throws may have been half done: that isn't known, so it isn't said to be nothing.
-      // A look for an update can take a while, and holds up no change of a setting.
+      // A look for an update can take a while, and the person's own time for a key longer still:
+      // neither holds up a change of a setting.
       void (
         ask.do === "check" || ask.do === "download"
           ? updated(ask.do)
-          : inTurn(() => carriedOut(ask))
+          : ask.do === "open"
+            ? opened(ask)
+            : inTurn(() => carriedOut(ask))
       )
         .catch((): AppSettingAnswer => ({ refused: "no-answer" }))
         .then(answer);

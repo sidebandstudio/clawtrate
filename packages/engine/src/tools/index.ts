@@ -97,7 +97,9 @@ export const SETTINGS_RULES = settingsRules(
     "the theme, how their messages and the sidebar's pictures look, whether the chat shows your " +
     "commands and thinking, and the notifications there: all of them, a bot's, this chat's and " +
     "quiet hours, and whether that app is offered Stable or Beta builds; check_app_update looks " +
-    "for an update of that app, and downloads it when they ask, but never restarts it.",
+    "for an update of that app, and downloads it when they ask, but never restarts it; " +
+    "open_voice_settings has that app show the way to the page where the person adds their own " +
+    "OpenAI or ElevenLabs key for dictation, and tells you what came of it, never the key.",
 );
 
 /**

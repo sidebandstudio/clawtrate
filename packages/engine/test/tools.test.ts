@@ -2729,6 +2729,7 @@ if (process.argv[2] === "serve") {
       "read_app_settings",
       "change_app_setting",
       "check_app_update",
+      "open_voice_settings",
     ]);
     // Its one other bot is the one kept out: it names none whose own messages change.
     expect(Object.keys(setMessagesFrom.input)).toEqual(["on", "bot"]);

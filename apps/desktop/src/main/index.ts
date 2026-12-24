@@ -79,6 +79,7 @@ import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
 import { speechLanguage, type SpeechLanguage } from "./speech-language.ts";
 import { type Carry, requestsWith } from "./speech-request.ts";
+import { speechKeyAsks } from "./speech-key-asks.ts";
 import { bindSpeechServices, speechServices, type SpeechServiceStore } from "./speech-services.ts";
 import { callSounds } from "./call-sound.ts";
 import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
@@ -429,12 +430,23 @@ const clockHere = (): ClockStyle => {
   };
 };
 
+/** The window, while it shows a page of the app. */
+const appWindow = () =>
+  window && !window.isDestroyed() && committedPage?.contents === window.webContents ? window : null;
+
 /** The settings the app's page keeps, asked of the page the window shows now. */
 const pageSettingsHere = pageSettings((id, ask) => {
-  if (!window || window.isDestroyed() || committedPage?.contents !== window.webContents)
-    return false;
-  window.webContents.send("clawtrate:app-setting", id, ask);
-  return true;
+  const shown = appWindow();
+  shown?.webContents.send("clawtrate:app-setting", id, ask);
+  return shown !== null;
+});
+
+/** Where a bot asked for a speech service's key that the person hasn't added yet (#5132). */
+const keyAsks = speechKeyAsks({
+  services: () => speech?.services.now(),
+  microphone: () => speech?.choice.on() === true,
+  hasPage: () => appWindow() !== null,
+  changed: () => serviceSettings?.tell(),
 });
 
 /**
@@ -546,7 +558,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   });
   if (speech) {
     const { services } = speech;
-    serviceSettings = bindSpeechServices(win, services, stillAppPage);
+    serviceSettings = bindSpeechServices(win, services, stillAppPage, keyAsks);
     dictation = bindDictate(
       win,
       speech.start,
@@ -1842,6 +1854,7 @@ async function startInterface(): Promise<void> {
     pageSettingsHere,
     notificationSettings(notifications, clockHere, Date.now),
     updateSettings(updates),
+    keyAsks.part,
   ]);
   // A question a bot on another computer brings up, while no window is in use to open it in.
   void followAsks(asking, notifications, openWindow);

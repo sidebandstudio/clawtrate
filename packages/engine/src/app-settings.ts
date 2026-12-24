@@ -11,6 +11,7 @@ import { cleanText } from "@clawtrate/agents";
 import type { NotPutBack } from "./computer-renames.ts";
 import { THIS_COMPUTER } from "./computer-requests.ts";
 import { SETTING_CHANGE_CHANGED_SINCE, settingKey, settingWritten } from "./setting-written.ts";
+import type { TurnClock } from "./turns/runner.ts";
 import type { Decider } from "./types.ts";
 import type { AppSettingsRequest, SettingChange } from "./wire/frames.ts";
 
@@ -177,6 +178,33 @@ export interface AppUpdate {
   byItself?: true;
 }
 
+/** The setting an app names when it has a page for a speech service's key (#5132). */
+export const SPEECH_KEY = "speech_key";
+/** The speech services with such a page, by what the app knows each as, and what each is called. */
+export const SPEECH_SERVICES = { openai: "OpenAI", elevenlabs: "ElevenLabs" } as const;
+/**
+ * What came of the person's key on that page: all the engine and a bot are ever told of one. An
+ * answer with anything beside these is dropped whole (`checkedAppAnswer`).
+ */
+const KEY_RESULTS = [
+  "works",
+  "refused",
+  "unchecked",
+  "no-credit",
+  "not-allowed",
+  "kept",
+  "in-use",
+  "closed",
+  "later",
+] as const;
+export interface AppKey {
+  result: (typeof KEY_RESULTS)[number];
+  /** Whether that app shows its microphone, which Dictate needs. */
+  microphone: boolean;
+}
+/** How long a bot waits for the person to add a key: as long as for a sign-in. */
+export const KEY_LIMIT_MS = 10 * 60_000;
+
 /** What an app answered, after the engine checked its shape. */
 export type AppAnswer =
   /** `time`: what that device's clock shows. */
@@ -184,6 +212,7 @@ export type AppAnswer =
   /** `stays`: the Beta version that goes on running until a newer Stable one is out. */
   | { set: { from: AppValue; to: AppValue; stays?: string } }
   | { update: AppUpdate }
+  | { key: AppKey }
   | { refused: AppRefusal; choices?: string[] };
 
 /** How a request ended, for the tool to word. */
@@ -196,7 +225,9 @@ export type AppOutcome =
   /** Its connection went before it answered: whether it was done isn't known. */
   | { kind: "gone" }
   /** The call ended first. */
-  | { kind: "ended" };
+  | { kind: "ended" }
+  /** The person added no key in time (`KEY_LIMIT_MS`). */
+  | { kind: "late" };
 
 /** What the engine server knows of the app a message came from. */
 export interface AppDevice {
@@ -271,8 +302,21 @@ export function checkedAppAnswer(
   value: unknown,
 ): AppAnswer | undefined {
   if (!isRecord(value)) return undefined;
+  // Fixed words and a yes or no, with nothing beside them: whatever else came in it, came from
+  // where a key was typed.
+  if (act === "open" && !Object.hasOwn(value, "refused")) {
+    const { key } = value;
+    if (!keysAre(value, ["key"]) || !isRecord(key) || !keysAre(key, ["result", "microphone"]))
+      return undefined;
+    const result = KEY_RESULTS.find((each) => each === key.result);
+    const { microphone } = key;
+    return result === undefined || typeof microphone !== "boolean"
+      ? undefined
+      : { key: { result, microphone } };
+  }
   if (Object.hasOwn(value, "refused")) {
     const refused = REFUSALS.find((each) => each === value.refused);
+    if (act === "open" && Object.keys(value).length > 1) return undefined;
     if (refused === undefined || !keysAre(value, ["refused"], ["choices"])) return undefined;
     if (value.choices === undefined) return { refused };
     const choices = choicesOf(value.choices);
@@ -332,7 +376,8 @@ export function checkedAppAnswer(
   return fits(from) && fits(to) ? { set: { from, to, ...(stays && { stays }) } } : undefined;
 }
 
-export function createAppRequests(): AppRequests {
+/** `after` runs what it is given once so many milliseconds have passed; what it returns calls that off. */
+export function createAppRequests(after: TurnClock["after"]): AppRequests {
   /** Each carrier, by when it joined: the newest last. */
   const carriers: AppCarrier[] = [];
   const waiting = new Map<
@@ -387,8 +432,11 @@ export function createAppRequests(): AppRequests {
         const settle = (outcome: AppOutcome) => {
           if (!waiting.delete(requestId)) return;
           signal?.removeEventListener("abort", ended);
+          cancel?.();
           resolve(outcome);
         };
+        const cancel =
+          asked.do === "open" ? after(KEY_LIMIT_MS, () => settle({ kind: "late" })) : undefined;
         waiting.set(requestId, { asked, carrier, settle });
         signal?.addEventListener("abort", ended);
         carrier.send({ requestId, ...sent });

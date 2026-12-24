@@ -41,6 +41,8 @@ const ALLOWED: Record<string, string> = {
     "static, the notification settings a bot changes",
   "apps/desktop/src/main/update/update-settings.ts:UPDATE_SETTINGS":
     "static, the one setting of the app's updates a bot changes",
+  "apps/desktop/src/main/speech-key-asks.ts:speechKeyAsks>lines":
+    "one line for a chat and a speech service, gone with a key for it or as the person closes it",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",

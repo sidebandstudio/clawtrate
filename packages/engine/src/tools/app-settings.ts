@@ -12,8 +12,11 @@ import {
   appValueOf,
   hasEnd,
   isOrAre,
+  SPEECH_KEY,
+  SPEECH_SERVICES,
   type AppAnswer,
   type AppDevice,
+  type AppKey,
   type AppOutcome,
   type AppRequests,
   type AppSetting,
@@ -129,13 +132,65 @@ export const APP_SETTINGS_TOOL_WORDS = {
 } as const;
 const W = APP_SETTINGS_TOOL_WORDS;
 
+const NO_KEY_YET = "No key was added yet. You can add one any time in Settings › Voice.";
+/**
+ * What a person is told of a key for `name`, a speech service (#5132): the words of its own page in
+ * Settings › Voice wherever that says it too.
+ */
+export const SPEECH_KEY_WORDS = {
+  works: (name: string) => `Your ${name} key works. Dictation uses it now.`,
+  refused: (name: string) => `${name} refused the key. Paste another one on the same page.`,
+  unchecked: (name: string) => `The key is saved, but Clawtrate couldn't check it with ${name}.`,
+  "no-credit": (name: string) =>
+    `Your ${name} account is out of credit or over its limit. Check it with ${name}.`,
+  "not-allowed": (name: string) =>
+    `${name} didn't allow this request. Check what this key may do with ${name}.`,
+  /** One kept from before, which isn't tried again: nothing here sounds as if it was. */
+  kept: (name: string) => `Dictation uses the ${name} key you saved earlier.`,
+  /** The same, where no page was opened. */
+  "in-use": (name: string) =>
+    `Dictation uses the ${name} key you saved earlier. To replace it, open Settings › Voice.`,
+  closed: () => "The page was closed before a key was added.",
+  later: () => NO_KEY_YET,
+} as const satisfies Record<AppKey["result"], (name: string) => string>;
+/** The same, where no key was taken. */
+export const NO_SPEECH_KEY_WORDS = {
+  late: NO_KEY_YET,
+  cant: "Clawtrate can't use a speech service on this computer.",
+  phone: "That key is kept on your Mac. Ask again in Clawtrate there.",
+} as const;
+const showMicrophone = (where: string) =>
+  `To get the Dictate button beside Send, turn on Show microphone ${where}.`;
+/** After a key Dictate can work with, where its button is off: turning it on is the person's. */
+export const SHOW_MICROPHONE: Partial<Record<AppKey["result"], string>> = {
+  works: showMicrophone("on the same page"),
+  kept: showMicrophone("on the same page"),
+  "in-use": showMicrophone("in Settings › Voice"),
+};
+/** What only the bot is told around them. */
+export const OPEN_VOICE_WORDS = {
+  tell: (said: string) => `Tell the person: "${said}"`,
+  again: "Then call open_voice_settings for it again: it waits for the next key on that page.",
+  wrote:
+    "The person wrote something new before they added a key. The button stays in the chat. " +
+    "Go by what they wrote.",
+  gone: (device: string | undefined) =>
+    `${on(device)} closed before it answered, so it isn't known whether a key was added.`,
+} as const;
+
 /** As the Computers tools' (`REFUSED_IN_TURN`): refused once for whose words a turn has, it stays so. */
 const REFUSED_IN_TURN = "\u0000app-settings";
 
 type Asked = { app: string; device: AppDevice; requests: AppRequests };
 
-/** The app the running turn's words came from; or why the call may ask none. */
-export function appAsked(context: ToolContext): { refused: string } | Asked {
+/**
+ * The app the running turn's words came from; or why the call may ask none, `phone` where it is an
+ * iPhone's.
+ */
+export function appAsked(
+  context: ToolContext,
+  phone: string = W.phone,
+): { refused: string } | Asked {
   const { turnId, appSettings: requests } = context;
   const turn = turnId === undefined ? undefined : context.record.view((s) => s.turn(turnId));
   if (turn?.status !== "running") return { refused: W.notAsked };
@@ -155,7 +210,7 @@ export function appAsked(context: ToolContext): { refused: string } | Asked {
   }
   if (apps.size !== 1 || app === undefined || device === undefined || requests === undefined)
     return { refused: W.whichDevice };
-  return device.phone ? { refused: W.phone } : { app, device, requests };
+  return device.phone ? { refused: phone } : { app, device, requests };
 }
 
 /** The app's answer, or the tool's refusal for every other end. */
@@ -173,6 +228,9 @@ function answerOf(
       return refuse(gone);
     case "ended":
       return refuse(W.ended);
+    // Only of a key, whose call words it before this.
+    case "late":
+      return refuse(gone);
     case "answered":
       break;
   }
@@ -413,4 +471,70 @@ export const checkAppUpdate = defineTool({
   },
 });
 
-export const APP_SETTINGS_TOOLS = [readAppSettings, changeAppSetting, checkAppUpdate] as const;
+const services = Object.keys(SPEECH_SERVICES) as [
+  keyof typeof SPEECH_SERVICES,
+  ...(keyof typeof SPEECH_SERVICES)[],
+];
+
+export const openVoiceSettings = defineTool({
+  name: "open_voice_settings",
+  description:
+    "For a person who wants dictation to use their own OpenAI or ElevenLabs account. Shows a line " +
+    "in this chat that says what to do, with a button that opens the page for that service's API " +
+    "key in Settings › Voice of the Clawtrate app they are writing from, and waits until they have " +
+    "added a key there. Call it only when the person asks for that in this chat. Never ask for a " +
+    "key in the chat, and don't repeat the line. They add the key themselves: you are never told " +
+    "it, only what came of it, in words to tell them.",
+  input: {
+    service: z.enum(services).describe("The service the person asked for."),
+  },
+  async run({ service }, context) {
+    const { tell } = OPEN_VOICE_WORDS;
+    const may = appAsked(context, tell(NO_SPEECH_KEY_WORDS.phone));
+    if ("refused" in may) return refuse(may.refused);
+    const { app, device, requests } = may;
+    const { taskId } = context;
+    const { signal, release } = whileAsked(context);
+    // Whatever the person writes next here comes before a key they may not have.
+    const wrote = new AbortController();
+    void context
+      .nextEvent(
+        ({ kind, taskId: task, payload }) =>
+          kind === "message.sent" && task === taskId && payload.byClient === true,
+      )
+      .then((event) => event && wrote.abort());
+    try {
+      const outcome = await context.waitsFor(
+        requests.ask(
+          app,
+          { do: "open", setting: SPEECH_KEY, value: service, of: taskId },
+          AbortSignal.any([signal, wrote.signal]),
+        ),
+      );
+      if (outcome.kind === "late") return refuse(tell(NO_SPEECH_KEY_WORDS.late));
+      if (outcome.kind === "ended" && wrote.signal.aborted) return refuse(OPEN_VOICE_WORDS.wrote);
+      if (outcome.kind === "answered" && "refused" in outcome.answer) {
+        const { refused } = outcome.answer;
+        if (refused === "not-here") return refuse(tell(NO_SPEECH_KEY_WORDS.cant));
+        if (refused === "not-found") return refuse(W.notListed("chat", device.name));
+      }
+      const gone = OPEN_VOICE_WORDS.gone(device.name);
+      const answer = answerOf(outcome, device.name, { place: "Settings › Voice", gone });
+      if (!("key" in answer)) return refuse(gone);
+      const { result, microphone } = answer.key;
+      const words = SPEECH_KEY_WORDS[result](SPEECH_SERVICES[service]);
+      const more = microphone ? undefined : SHOW_MICROPHONE[result];
+      const said = tell(more ? `${words} ${more}` : words);
+      return result === "refused" ? `${said} ${OPEN_VOICE_WORDS.again}` : said;
+    } finally {
+      release();
+    }
+  },
+});
+
+export const APP_SETTINGS_TOOLS = [
+  readAppSettings,
+  changeAppSetting,
+  checkAppUpdate,
+  openVoiceSettings,
+] as const;
