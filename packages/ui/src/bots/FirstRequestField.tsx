@@ -48,13 +48,6 @@ export function FirstRequestField({
     if (given && document.activeElement === field.current)
       line.current?.scrollIntoView?.({ block: "nearest" });
   }, [request, given]);
-  // First setup's field is one line until more is typed: it takes the height of its words.
-  useLayoutEffect(() => {
-    const typed = field.current;
-    if (!grow || !typed) return;
-    typed.style.height = "auto";
-    typed.style.height = `${typed.scrollHeight}px`;
-  }, [grow, request]);
   // Arriving with a request already written, as on again from the step before: its line in view.
   useLayoutEffect(() => {
     if (given) line.current?.scrollIntoView?.({ block: "nearest" });
