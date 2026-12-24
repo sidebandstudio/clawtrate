@@ -852,9 +852,87 @@ describe("#2112: Turn off while the add may still show", () => {
     shows(state);
     const next = tunnelWith(state, home);
     expect(next.recorded()).toMatchObject([{ off: true }]);
+    expect(next.tunnel.shell()).toMatchObject({ on: false, offPending: true });
     await followed(next.clock);
     expect(state.changes()).toEqual([AT_443, OFF_443]);
     expect(next.recorded()).toEqual([]);
+  });
+
+  /** Turned off while its add may still show, then closed, and the engine started next on the same
+   * home `down` ms later, its clock going on from where the first one stopped. */
+  async function restarted(state: Stand, down: number, beforeClose = () => {}) {
+    const home = tempDir("tunnel-");
+    const first = await cutAdd(state, home);
+    expect(await first.call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    expect(first.tunnel.shell()).toMatchObject({ on: false, offPending: true });
+    beforeClose();
+    first.tunnel.close();
+    const next = tunnelWith(state, home);
+    next.clock.jump(first.clock.now() + down);
+    expect(next.tunnel.shell()).toMatchObject({ on: false, offPending: true });
+    return next;
+  }
+
+  it("#2112: across a restart, an add that shows before it is removed by the engine started next", async () => {
+    const state = stand();
+    const next = await restarted(state, 20_000, () => shows(state));
+    await followed(next.clock);
+    expect(state.changes()).toEqual([AT_443, OFF_443]);
+    expect(next.recorded()).toEqual([]);
+    expect(next.tunnel.shell()).toMatchObject({ available: true, on: false });
+    expect(next.tunnel.shell()).not.toHaveProperty("offPending");
+  });
+
+  it("#2112: across a restart, an add that shows after it, inside the add's wait, is removed then", async () => {
+    const state = stand();
+    const next = await restarted(state, 20_000);
+    await followed(next.clock, 2);
+    expect(state.changes()).toEqual([AT_443]);
+    expect(next.tunnel.shell()).toMatchObject({ available: true, on: false, offPending: true });
+    shows(state);
+    await followed(next.clock);
+    expect(state.changes()).toEqual([AT_443, OFF_443]);
+    expect(next.recorded()).toEqual([]);
+    expect(next.tunnel.shell()).not.toHaveProperty("offPending");
+  });
+
+  it("#2112: across a restart, an add that shows after the add's wait is on, added outside Clawtrate", async () => {
+    const state = stand();
+    const next = await restarted(state, 20_000);
+    // The add was written at 0: the engine looks until the wait is over, then forgets it.
+    const looks = (TUNNEL_ADD_WAIT_MS - next.clock.now()) / TUNNEL_OFF_LOOK_MS;
+    await followed(next.clock, looks - 1);
+    expect(next.tunnel.shell()).toMatchObject({ on: false, offPending: true });
+    await followed(next.clock);
+    expect(next.recorded()).toEqual([]);
+    expect(next.tunnel.shell()).not.toHaveProperty("offPending");
+    shows(state);
+    next.clock.advance(TUNNEL_LOOK_AGAIN_MS);
+    await next.call("tunnel.look");
+    expect(next.tunnel.shell()).toMatchObject({ available: true, on: true, ours: false });
+    expect(state.changes()).toEqual([AT_443]);
+  });
+
+  it("#2112: an engine down past the add's wait removes an add that showed meanwhile, and leaves one that shows later on", async () => {
+    // Seen at its first look, exactly as it was added: removed.
+    const state = stand();
+    const next = await restarted(state, TUNNEL_ADD_WAIT_MS, () => shows(state));
+    await followed(next.clock);
+    expect(state.changes()).toEqual([AT_443, OFF_443]);
+    expect(next.recorded()).toEqual([]);
+    expect(next.tunnel.shell()).toMatchObject({ available: true, on: false });
+
+    // Not there at its first look: forgotten, and on once it shows.
+    const later = stand();
+    const after = await restarted(later, TUNNEL_ADD_WAIT_MS);
+    await followed(after.clock);
+    expect(after.recorded()).toEqual([]);
+    expect(after.tunnel.shell()).not.toHaveProperty("offPending");
+    shows(later);
+    after.clock.advance(TUNNEL_LOOK_AGAIN_MS);
+    await after.call("tunnel.look");
+    expect(after.tunnel.shell()).toMatchObject({ available: true, on: true, ours: false });
+    expect(later.changes()).toEqual([AT_443]);
   });
 
   it("#2112: shows it on, for Turn off again, when its remove fails", async () => {
