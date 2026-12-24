@@ -23,6 +23,7 @@ import { shellImport } from "./import/record.ts";
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
+import { keepWriters } from "./import/writers.ts";
 import { withCheckIns } from "./checkins/state.ts";
 import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
@@ -707,6 +708,11 @@ export class EngineRecord {
       access.pruneAccess(this.#db, now);
       return log.prune(this.#db, now);
     });
+  }
+
+  /** Keeps who wrote what in the chats brought over before (`import/writers.ts`). */
+  keepWriters(): number {
+    return keepWriters(this.#db);
   }
 
   /** Finish moves before any other file work can mistake a removed folder for a missing one. */

@@ -56,6 +56,11 @@
           "shipsIn": []
         },
         {
+          "repoPath": "packages/import/src/writers.ts",
+          "upstream": "src/sessions/session-chat-type-shared.ts (which chat keys are a group's, a channel's or one person's, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
           "repoPath": "packages/import/src/file-chats.ts",
           "upstream": "src/config/sessions/paths.ts, legacy-store-inspection.ts, transcript-file-names.ts (older chat files, commit 82cdef4)",
           "shipsIn": []

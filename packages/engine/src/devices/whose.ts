@@ -9,7 +9,7 @@ import type { StateView, StoredEvent } from "../types.ts";
 import { routineMark, type ShownCheckIn } from "../checkins/state.ts";
 import { wordsPutBack } from "../checkins/bot-changes.ts";
 import { reworded } from "../checkins/words.ts";
-import { writerLabel } from "../moved-writer.ts";
+import { labelShown, writerLabel } from "../moved-writer.ts";
 import type { Message, Payload, PersonShown, Task, TaskLine } from "../wire/frames.ts";
 import type { Devices } from "./devices.ts";
 import { REMOVED_WITH, routineOf } from "./people-commands.ts";
@@ -315,7 +315,8 @@ export function hitsFor<T extends { messageId: string }>(
   viewer: Viewer,
 ): (T & Pick<Message, "from">)[] {
   const ids = hits.map(({ messageId }) => messageId);
-  const whose = whoseMessages(state, ids, viewer);
+  // Each stands alone here.
+  const whose = whoseMessages(state, ids, viewer, writerLabel);
   return hits.map((hit) => {
     const from = whose.get(hit.messageId)?.from;
     return { ...hit, ...(from && { from }) };
@@ -367,6 +368,7 @@ export function whoseMessages(
   state: StateView,
   messageIds: readonly string[],
   viewer: Viewer,
+  label = labelShown,
 ): ReadonlyMap<string, Pick<Message, "from" | "cantChange">> {
   const writers = state.writersOf(messageIds);
   const team = state.team();
@@ -380,7 +382,7 @@ export function whoseMessages(
   return new Map(
     messageIds.map((id) => {
       const { person = null, sender, moved } = writers.get(id) ?? {};
-      const name = moved && writerLabel(moved, owner);
+      const name = moved && label(moved, owner);
       const from = name === undefined ? names.get(sender) : { name };
       const cant =
         team &&

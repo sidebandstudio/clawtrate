@@ -75,6 +75,7 @@ import {
   retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
+import { WRITERS_LEFT_LINE } from "./import/writers.ts";
 import { engineKey } from "./lan/key.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
@@ -1121,6 +1122,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       removeHalfMade(botsRoot);
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
       retireGatewayGuides(record, botsRoot, clock.now());
+      // Nothing it meets stops a start: what it left, the next one tries again.
+      try {
+        if (record.keepWriters() > 0) log?.(WRITERS_LEFT_LINE);
+      } catch {
+        log?.(WRITERS_LEFT_LINE);
+      }
       // A copy of the record an update kept, and a record it set aside, go at the date in its name:
       // looked for now, which catches one whose date came while the engine was off, and once a day.
       const lookForExpired = (): void => {

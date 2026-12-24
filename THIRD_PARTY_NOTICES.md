@@ -19,6 +19,7 @@ Source: https://github.com/openclaw/openclaw, versions 2026.10.6, 2026.11.13 and
 | `packages/import/src/cold-archive.ts`      | `src/config/sessions/session-cold-storage-codec.ts, session-cold-storage-chunks.ts, paths.ts (cold archive layout, chunk list and record checks, commit 82cdef4)`  |
 | `packages/import/src/chats.ts`             | `src/config/sessions/session-cold-storage-records.ts (where restored archive events go, commit 82cdef4)`                                                           |
 | `packages/import/src/session-key.ts`       | `src/routing/session-key.ts, packages/session-url-contract/src/session-key.ts, src/config/sessions/paths.ts (chat keys and session ids, commit 82cdef4)`           |
+| `packages/import/src/writers.ts`           | `src/sessions/session-chat-type-shared.ts (which chat keys are a group's, a channel's or one person's, commit 82cdef4)`                                            |
 | `packages/import/src/file-chats.ts`        | `src/config/sessions/paths.ts, legacy-store-inspection.ts, transcript-file-names.ts (older chat files, commit 82cdef4)`                                            |
 | `packages/import/test/openclaw-tables.ts`  | `src/state/openclaw-state-schema.sql, src/state/openclaw-agent-schema.sql (table definitions, commit 82cdef4)`                                                     |
 | `packages/import/src/hermes/homes.ts`      | `extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)`                                                 |
