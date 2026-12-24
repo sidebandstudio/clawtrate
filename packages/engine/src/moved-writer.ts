@@ -1,4 +1,4 @@
-// Who wrote each message of a moved chat (`move.ts`), or of one brought over from OpenClaw (`import/`):
+// Who wrote each message of a moved chat (`move.ts`), or of one brought over (`import/`):
 // how it is said of it, how its home keeps it on the message's row, and what an app and the bot are
 // told, in the one name every app shows (`Message.from`).
 import { cleanText } from "@clawtrate/agents";
@@ -23,7 +23,7 @@ const LABELS = {
 };
 
 const KINDS = ["owner", "person", "routine", "bot", "t3-code", "webhook"] as const;
-const PRODUCTS = { openclaw: "OpenClaw" };
+const PRODUCTS = { openclaw: "OpenClaw", hermes: "Hermes" };
 const NAME_CHARS = 80;
 /**
  * An engine from before this reads the kind as no line at all, so it still shows the message: an app
@@ -53,14 +53,20 @@ export interface KeptWriter {
   on?: string;
 }
 
-/** Who wrote a message of an OpenClaw chat, as its reader says it (`import/`). */
-export const writtenIn = ({ who, name, same }: OpenClawWriter): Writer => ({
+/** Who wrote a message of a product's chat, as its reader says it (`import/`). */
+export const writtenIn = (
+  { who, name, same }: OpenClawWriter,
+  product: keyof typeof PRODUCTS,
+): Writer => ({
   who,
   ...(name !== undefined && { name }),
   ...(who === "owner" && { owners: true }),
-  in: "openclaw",
+  in: product,
   ...(same && { same }),
 });
+
+const isProduct = (value: unknown): value is keyof typeof PRODUCTS =>
+  typeof value === "string" && Object.hasOwn(PRODUCTS, value);
 
 /** What a computer said of a message's writer, as the home takes it: undefined unless it knows it. */
 function writerIn(value: unknown): Writer | undefined {
@@ -76,7 +82,7 @@ function writerIn(value: unknown): Writer | undefined {
     ...(called !== "" && { name: called }),
     ...(via !== undefined && { via: via as ChatService }),
     ...(owners === true && known !== "person" && via === undefined && { owners }),
-    ...(product === "openclaw" && { in: product, ...(same === true && unnamed && { same }) }),
+    ...(isProduct(product) && { in: product, ...(same === true && unnamed && { same }) }),
   };
 }
 

@@ -557,6 +557,7 @@ function skillFiles(
 /** A reader's message as what it brings to a task; pictures and files in it are left. */
 function entriesOf(
   message: OpenClawMessage,
+  product: Product,
   leave: (code: string, count: number) => void,
 ): ChatEntry[] {
   for (const part of message.skipped) {
@@ -581,7 +582,7 @@ function entriesOf(
   const entries: ChatEntry[] = [];
   if (message.text.trim() !== "") {
     const role = message.role === "user" ? "person" : "bot";
-    const by = message.writer && writtenIn(message.writer);
+    const by = message.writer && writtenIn(message.writer, product);
     entries.push({ type: "message", source, role, text: message.text, at, ...(by && { by }) });
   }
   message.toolCalls.forEach((call, index) => {
@@ -921,7 +922,9 @@ export function importEffectHandlers(options: {
             break;
           }
           if (next.done) break;
-          const entries = entriesOf(next.value, (code, by) => leave(result, code, named, by));
+          const entries = entriesOf(next.value, product, (code, by) =>
+            leave(result, code, named, by),
+          );
           if (entries.length === 0) continue;
           if (page.length === 0) first = messageSource(next.value);
           page.push(...entries);

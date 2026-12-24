@@ -246,6 +246,7 @@ Source: https://github.com/NousResearch/hermes-agent, commit 8f4d72f. Licence: M
 | `packages/import/src/hermes/skills.ts`         | `agent/skill_utils.py (EXCLUDED_SKILL_DIRS, commit 8f4d72f)`                                                                                                                 |
 | `packages/import/src/hermes/schedules.ts`      | `cron/jobs.py (jobs.json shapes, schedule kinds, when a job is on, commit 8f4d72f)`                                                                                          |
 | `packages/import/src/hermes/chats.ts`          | `persistence/sqlite/conversation/_store/messages.py, timeline.py, compaction_display.py (content decoding, the rows shown and their order, commit 8f4d72f)`                  |
+| `packages/import/src/hermes/writers.ts`        | `gateway/session.py, gateway/config.py, gateway/platforms/webhook.py (a chat's kinds, its key, and the services' names, commit 8f4d72f)`                                     |
 | `packages/import/test/hermes/hermes-tables.ts` | `persistence/sqlite/_schema_ddl.py (table definitions, commit 8f4d72f)`                                                                                                      |
 
 ```text
