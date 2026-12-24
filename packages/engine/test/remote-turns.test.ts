@@ -980,12 +980,11 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     }
   });
 
-  it("#2531: a remote session has no send_file, which can't take a file from its folder there, and isn't told of it", async () => {
+  it("#2531: a remote session has send_file where that computer offers its files, and is told of it", async () => {
     const { client, instructions } = await reading();
     const names = (await client.listTools()).tools.map((tool) => tool.name);
-    expect(names).toContain("render_page");
-    expect(names).not.toContain("send_file");
-    expect(instructions).not.toContain("send_file");
+    expect(names).toEqual(expect.arrayContaining(["render_page", "send_file"]));
+    expect(instructions).toContain("handed with send_file");
   });
 
   it("#2531: a remote session's memory tools offer only its own memory and this task's notes, never the person's profile", async () => {
@@ -1063,7 +1062,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const at = await machineAndHome(agent, undefined, undefined, { record: listed(list) });
     const { canAsk } = (await botNow(at.me, "Pip")) as { canAsk?: { without?: string[] } };
     const without = own(...canAsk!.without!);
-    expect(list.filter((tool) => !without.includes(tool))).toEqual(own("message_bot"));
+    expect(list.filter((tool) => !without.includes(tool))).toEqual(own("message_bot", "send_file"));
     const started = async (askFirst: string[], count: number) => {
       expect(await command(at.me, "bot.update", { botId: at.botId, askFirst })).toMatchObject({
         ok: true,
@@ -1075,8 +1074,10 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       return agent.opened.at(-1)!.instructions;
     };
     const some = await started(list, 1);
-    expect(some).toContain("The person is asked before each use of message_bot: if they say no");
-    expect(await started(own("make_bot", "send_file"), 2)).not.toContain("before each use of");
+    expect(some).toContain(
+      "The person is asked before each use of message_bot and send_file: if they say no",
+    );
+    expect(await started(own("make_bot"), 2)).not.toContain("before each use of");
   });
 
   it("#4320: a bot that works there can't send to T3 Code or start a thread, also with both on its list: nobody is asked", async () => {

@@ -51,6 +51,7 @@ import type {
   TurnLink,
 } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
+import { partsInside } from "./bots/index.ts";
 import { hashText, isDeviceName as isWindowsDevice, readSteadyBytes, walk } from "./bots/files.ts";
 import { RECEIVED_FOLDER, receiveFiles } from "./bots/received.ts";
 import {
@@ -73,11 +74,13 @@ import {
   type Moved,
   type OwnBots,
 } from "./move.ts";
+import { notOffered, type Offer, offerFile } from "./offer.ts";
 import { Refusal } from "./refusal.ts";
 import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
-import { startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
+import { messagesOf, startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
 import { engineCard } from "./tools/message-bot.ts";
 import { setEffort } from "./tools/run-settings.ts";
+import { sendFile } from "./tools/send-file.ts";
 import { processStartedAt } from "./update.ts";
 import { ENGINE_PROTOCOL, isDeviceName, isOffered } from "./wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
@@ -236,6 +239,8 @@ interface Serving {
   readonly botId: string;
   /** The bot's copies of the next turn's files, by the home's id for each. */
   files?: ReadonlyMap<string, TurnFile>;
+  /** The files offered to the home with calls it hasn't answered yet, by the number of each offer. */
+  readonly offers: Map<string, { turnId: string; offer: Offer }>;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -1051,7 +1056,7 @@ export function startWork(options: WorkOptions): Work {
    * events back, and its tool requests through this computer's proxy. Every session it opened ends
    * with the link.
    */
-  const serve = (out: (body: object) => void, joined: Joined): Served => {
+  const serve = (out: (body: object) => void, joined: Joined, homeTakesFiles: boolean): Served => {
     const opened = new Map<string, Serving>();
     const toolCalls = new Map<string, { sid: string; resolve: (answer: ToolAnswer) => void }>();
     const moving = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
@@ -1107,6 +1112,36 @@ export function startWork(options: WorkOptions): Work {
         toolCalls.set(id, { sid, resolve });
         out({ kind: "tool", id, sid, ...request });
       });
+
+    /**
+     * Offers the file a call of `send_file` names (`offer.ts`), for the turn it was made in; or says
+     * why there is none. Undefined for any other request.
+     */
+    const offerIn = (held: Serving, { turnId, body }: ToolRequest) => {
+      const [call, ...more] = messagesOf(body) ?? [];
+      const { name, arguments: given } = isObject(call?.params) ? call.params : {};
+      if (call?.method !== "tools/call" || more.length > 0 || name !== sendFile.name)
+        return undefined;
+      const path = isObject(given) && isText(given.path) ? given.path : "";
+      try {
+        const offer = offerFile(botsRoot, [joined.engineId, held.botId, ...partsInside(path)]);
+        held.offers.set(offer.file.id, { turnId: turnId!, offer });
+        return { said: offer.file, id: offer.file.id };
+      } catch (error) {
+        return { said: { why: notOffered(error) } };
+      }
+    };
+    /** The next part of a file on offer, by its number: only in the turn it was offered in. */
+    const partOffered = (held: Serving, input: unknown) => {
+      const { id, offset } = isObject(input) ? input : {};
+      const found = isText(id) ? held.offers.get(id) : undefined;
+      if (found === undefined || found.turnId !== held.turnId) throw new Said(REFUSED);
+      // Once a part isn't given, the number is good for nothing more.
+      held.offers.delete(found.offer.file.id);
+      const bytes = Buffer.from(found.offer.part(offset)).toString("base64");
+      held.offers.set(found.offer.file.id, found);
+      return { bytes };
+    };
 
     /** Whether `held` is sent a message's files now, whose turn starts next. */
     const takes = (held: Serving): boolean => incoming?.held === held;
@@ -1169,7 +1204,7 @@ export function startWork(options: WorkOptions): Work {
         asked.homeAsks = homeAsks;
       }
       // Its id is taken before anything waits, so a second open with it is refused.
-      const held: Serving = { turnId: undefined, requests: new Map(), botId };
+      const held: Serving = { turnId: undefined, requests: new Map(), botId, offers: new Map() };
       opened.set(sid, held);
       let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
       // Its program reached this proxy, and hasn't another server under the engine's name: until
@@ -1191,9 +1226,19 @@ export function startWork(options: WorkOptions): Work {
         // The engine's tools only when the home gave the session them, through a proxy made here.
         if (names !== undefined) {
           proxy = await startToolProxy(
-            (request) => {
+            async (request) => {
               reached = true;
-              return forward(sid, limitAsks() ? { ...request, asks: true } : request);
+              const offer = homeTakesFiles ? offerIn(held, request) : undefined;
+              const asks = limitAsks() && { asks: true as const };
+              try {
+                return await forward(sid, {
+                  ...request,
+                  ...asks,
+                  ...(offer && { offer: offer.said }),
+                });
+              } finally {
+                if (offer?.id !== undefined) held.offers.delete(offer.id);
+              }
             },
             () => held.turnId,
           );
@@ -1406,6 +1451,8 @@ export function startWork(options: WorkOptions): Work {
         case "files.drop":
           delete held.files;
           return dropIncoming(held);
+        case "file.part":
+          return partOffered(held, input);
         case "start": {
           const turn = turnInputOf(input, held.files);
           delete held.files;
@@ -1488,7 +1535,7 @@ export function startWork(options: WorkOptions): Work {
             async () => {
               if (held === undefined) throw new Said(REFUSED);
               const value = await callFor(held, body.call, body.input);
-              return Array.isArray(value) ? value : undefined;
+              return isObject(value) || Array.isArray(value) ? value : undefined;
             },
             PROGRAM_REFUSED,
           );
@@ -1650,7 +1697,7 @@ export function startWork(options: WorkOptions): Work {
           refusal(joined) === undefined ? sendWork(socket, body) : check();
         const host = (frame.computer as Record<string, unknown> | undefined)?.host;
         if (isDeviceName(host) && host !== joined.name) rename(home, joined, host);
-        serving = serve(out, joined);
+        serving = serve(out, joined, frame.takesFiles === true);
         link = {
           socket,
           joined,
@@ -1670,8 +1717,8 @@ export function startWork(options: WorkOptions): Work {
               .map(([kind, adapter]) => [kind, adapter.capabilities()]),
           );
         // This computer tells its program to ask when the home's `open` says so (`asksEveryTime`).
-        // And it takes the files of a message (`takeFiles`).
-        const does = { asksWhenTold: true, takesFiles: true };
+        // It takes the files of a message (`takeFiles`), and offers a file its bot sends (`offerIn`).
+        const does = { asksWhenTold: true, takesFiles: true, sendsFiles: true };
         out({ kind: "agents", agents: offered(), ...does });
         // Then what each one's own sign-in here is, once looked at, and again whenever the home
         // asks: it moves a bot here only onto one signed in (#2534). One look at a time.

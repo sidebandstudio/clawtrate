@@ -1162,7 +1162,7 @@ export const linkBotSkills = (root: string, id: string, calls?: SkillCalls): Lef
   guard(label(id), () => linkSkills(openBot(root, id).folder, calls));
 
 /** The parts of a path inside a bot's folder, with `/` between them; any other path is refused. */
-function partsInside(path: string): string[] {
+export function partsInside(path: string): string[] {
   const parts = path.split("/");
   const inside =
     !/[\\\0:]/.test(path) &&

@@ -314,6 +314,7 @@ const readable = (tool: string) => {
  * input gives only by id. `known.taskTitle`: the current title of the task `message_task` sends
  * to, as the engine has it.
  * `known.timeZone`: the engine's own time zone, for a card the engine itself makes (`when`).
+ * `known.from`: the other computer a file `send_file` sends is on.
  * `known.asks`: whether a bot `make_bot` makes will ask before changes; it will when not given.
  */
 export function engineToolPrompt(
@@ -326,6 +327,7 @@ export function engineToolPrompt(
     readonly taskTitle?: string;
     readonly timeZone?: string;
     readonly asks?: boolean;
+    readonly from?: string;
   } = {},
 ): string {
   const kept = quoted(known.routineName);
@@ -422,11 +424,13 @@ export function engineToolPrompt(
         who === undefined ? "Change how hard it thinks" : `Change how hard ${who} thinks`;
       return joined(head, level === undefined ? undefined : levelName(level));
     }
-    case "send_file":
+    case "send_file": {
+      const from = named(known.from);
       return joined(
-        `Send you the file ${quoted(input.path) ?? "it names"}`,
+        `Send you the file ${quoted(input.path) ?? "it names"}${from ? ` from ${from}` : ""}`,
         firstWords(input.caption),
       );
+    }
     case "pause_routine":
       return `Pause ${routine}`;
     case "remove_routine":

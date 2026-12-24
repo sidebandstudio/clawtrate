@@ -57,7 +57,7 @@ import {
 } from "./record-switch.ts";
 import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
-import { EXPIRED_LOOK_MS, removeExpired } from "./record-copy.ts";
+import { EXPIRED_LOOK_MS, freeBytes, removeExpired } from "./record-copy.ts";
 import { lowOnSpace } from "./help.ts";
 import {
   ACTIVATION_LOOK_MS,
@@ -92,7 +92,7 @@ import { recoverQuestionFolders } from "./tasks/question-folders.ts";
 import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
-import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
+import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE, TOOLS_RULES_SENDING } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
@@ -615,6 +615,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const { botsRoot } = prepareHome(folder);
     const says = (agent: string) => agents.get(agent)?.capabilities?.();
     const reachesT3 = options.t3Code !== undefined || options.setUp !== undefined;
+    /** Whether a bot that works there can send a file from there, as that computer last said. */
+    const sendsFiles = (machine: string | null | undefined): boolean | undefined =>
+      machine == null ? undefined : (machines || undefined)?.sendsFiles(machine);
     // What `bot.update` takes and the shell offers.
     const canAskOf = canAsk({
       here: says,
@@ -623,7 +626,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ?.adapter(worksOn, { botId: id, agent, subscription: agent })
           ?.capabilities(),
       notGiven: ({ agent, rules, worksOn }, here) =>
-        notGivenTo(here, reachesT3)(agent, rules, worksOn != null),
+        // One that hasn't said counts as one that can, as an agent there does (`there`).
+        notGivenTo(here, reachesT3)(agent, rules, worksOn != null, sendsFiles(worksOn) !== false),
     });
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
@@ -734,7 +738,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
-    const elsewhereRules = `${ENGINE_RULES}\n${TOOLS_RULES_ELSEWHERE}`;
+    const elsewhereRules = (machine: string) =>
+      `${ENGINE_RULES}\n${sendsFiles(machine) ? TOOLS_RULES_SENDING : TOOLS_RULES_ELSEWHERE}`;
     const profile = join(folder, PROFILE_FOLDER);
     const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
     // Ends with the record: what a turn changed in its bot's memory files is that turn's.
@@ -816,6 +821,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           : {}),
       computerName: names.own,
       ...(t3Code && { t3Code }),
+      offered: (word) => (machines || undefined)?.offered(word),
     });
     const held = record;
     /** The bytes of a file in a task. */
@@ -870,6 +876,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           }
         },
         lost: (machineId) => lostAt.set(machineId, clock.now()),
+        machineName: names.machine,
+        free: () => freeBytes(folder),
         land: moveLander({ record, botsRoot, machineName: names.machine, now: clock.now }),
       });
     own = ownBots({
@@ -1113,10 +1121,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         botsRoot,
         clock,
         ...(computer && { computer }),
-        notGiven(bot, elsewhere) {
-          return bot.forWork !== undefined && !elsewhere
+        notGiven(bot, machine) {
+          const { agent, botRules } = bot;
+          return bot.forWork !== undefined && machine === undefined
             ? T3_CHANGES
-            : notGivenTo(says, reachesT3)(bot.agent, bot.botRules, elsewhere);
+            : notGivenTo(says, reachesT3)(
+                agent,
+                botRules,
+                machine !== undefined,
+                sendsFiles(machine),
+              );
         },
       });
       runner = createTurnRunner({
