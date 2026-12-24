@@ -746,7 +746,9 @@ export function BotSettings({
 
   // --- The tab's first page --------------------------------------------------------------
   if (view === "main") {
-    const model = binding.model;
+    // One that doesn't count where the bot runs now isn't shown as chosen, so it can be chosen again.
+    const needed = binding.modelChoice === "needed";
+    const model = needed ? null : binding.model;
     // Where the page shown was read: a restored copy has the same bot ids.
     const shownOn = accounts.readOn ?? shownStamp(connection);
     const saveModel = async (nextModel: string, nextEffort: string | null) => {
@@ -920,7 +922,7 @@ export function BotSettings({
               chosen={bot.needsSubscription !== true}
             />
           )}
-          {provider && model && (
+          {provider && (model || needed) && (
             <>
               <div style={{ marginTop: 8 }}>
                 <ModelPair
@@ -929,6 +931,7 @@ export function BotSettings({
                   announce={announce}
                   model={model}
                   list={mainModels}
+                  choiceOnly={binding.modelChoice !== undefined}
                   effort={effortFor(row, binding.effort)}
                   disabled={!admin}
                   modelLabelShown={false}
@@ -944,7 +947,7 @@ export function BotSettings({
                     }
                     void saveModel(next, effort);
                   }}
-                  onEffort={(effort) => void saveEffort({ provider, model }, effort)}
+                  onEffort={(effort) => model && void saveEffort({ provider, model }, effort)}
                 />
               </div>
               {(error ?? effortNote) && (

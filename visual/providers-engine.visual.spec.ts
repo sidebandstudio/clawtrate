@@ -1568,6 +1568,52 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(menu.getByRole("menuitemradio").first()).toBeVisible();
     });
 
+    test("#5230: Change model on a run of a chat with a model of its own opens that chat's menu", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=not-run-no-account&access=admin&${OTTO_DISK}&panel=closed&taskmodel=own`,
+      );
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        const error = { message: "", kind: "model-refused" as const, choice: "dev-2" };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot["otto"]!.map((task) => ({
+              ...task,
+              modelOverride: "scripted/dev-2",
+            })),
+          },
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) => (run.error ? { ...run, error } : run)),
+              },
+            ]),
+          ),
+        }));
+      });
+      const card = page.getByTestId("turn-error");
+      await card.getByRole("button", { name: "Change model" }).click();
+      const model = page.getByTestId("task-model-select");
+      await expect(model).toHaveAccessibleName("Model: dev-2");
+      await expect(model).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByTestId("model-select")).toHaveCount(0);
+      // Once: closed, it stays closed.
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(model).toBeFocused();
+    });
+
     test("F-477 F-480: used up: View in Providers opens the page of the subscription the turn's record names, says it's used up, and writes nothing", async ({
       page,
     }) => {

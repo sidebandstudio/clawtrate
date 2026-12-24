@@ -13,12 +13,17 @@ const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone === true
 
 async function openHelp(
   page: Page,
-  { state, access = "admin", owner }: { state?: string; access?: string; owner?: boolean } = {},
+  {
+    state,
+    access = "admin",
+    owner,
+    more = "",
+  }: { state?: string; access?: string; owner?: boolean; more?: string } = {},
 ) {
   const asked = state === undefined ? "" : `&enginehelp=${state}`;
   await openFixture(
     page,
-    `scene=not-run-sign-in&${OTTO_DISK}&panel=closed&access=${access}${asked}`,
+    `scene=not-run-sign-in&${OTTO_DISK}&panel=closed&access=${access}${asked}${more}`,
     "dark",
   );
   await onEngine(page);
@@ -451,9 +456,40 @@ test.describe("behaviour", () => {
 
   test("#1649: Change model in Get help opens the bot's model menu", async ({ page }) => {
     const panel = await openHelp(page, { state: "model" });
+    await expect(panel.getByTestId("help-attempt")).toContainText(
+      "Claude Code wouldn't run this bot's model.",
+    );
     await panel.getByTestId("help-attempt-fix").click();
     await expect(panel).toHaveCount(0);
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitemradio").first()).toBeVisible();
+  });
+
+  test("#5230: Change model in Get help opens the chat's own model menu where the chat has one", async ({
+    page,
+  }) => {
+    const panel = await openHelp(page, { state: "model", more: "&taskmodel=own" });
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot["otto"]!.map((task) => ({
+            ...task,
+            modelOverride: "scripted/dev-2",
+          })),
+        },
+      }));
+    });
+    await panel.getByTestId("help-check").click();
+    await expect(panel.getByTestId("help-attempt")).toContainText(
+      "Claude Code wouldn't run this chat's model.",
+    );
+    await panel.getByTestId("help-attempt-fix").click();
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByTestId("task-model-select")).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("menu").getByRole("menuitemradio").first()).toBeVisible();
+    await expect(page.getByTestId("model-select")).toHaveCount(0);
   });
 });

@@ -96,6 +96,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
+import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
 import { awayMachine, seenWords, workPlace, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
@@ -537,6 +538,26 @@ export function Shell({
     // The selection's own functions change with it; the latest is the one registered.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [setPanel, setWorkTab, settingsBotId, selection.selectBot],
+  );
+  // The same for a chat with a model of its own: that chat's Details (#5230).
+  const detailsKey = task?.key;
+  useEffect(
+    () =>
+      setTaskModelOpener((botId, key) => {
+        setRoutines(null);
+        if (key !== detailsKey) selection.selectTask(botId, key);
+        setPanel(true);
+        setWorkTab("details");
+      }),
+    // As above: the latest of the selection's own functions is the one registered.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [setPanel, setWorkTab, detailsKey, selection.selectTask],
+  );
+  // Left before its menu opened, the request goes: it never opens on a later look at Details.
+  const detailsShown = panelOpen && routines === null && workTab === "details";
+  useEffect(
+    () => leaveTaskModelRequest(detailsShown ? (detailsKey ?? null) : null),
+    [detailsShown, detailsKey],
   );
   // "Open file" on a step, the file the reader shows, and the way back after "Show in chat".
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);

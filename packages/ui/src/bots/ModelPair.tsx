@@ -5,6 +5,7 @@
 // person's press only, and says once what changed (#565).
 
 import {
+  DEFAULT_MODEL,
   gatewayStamp,
   MAX_MODEL_ID_CHARS,
   modelIdProblem,
@@ -101,10 +102,17 @@ export function rowFor(
 
 /**
  * What the menu lists for a provider: the agent's models, and the chosen model pinned first when
- * they don't have it, so it always has a checked row.
+ * they don't have it, so it always has a checked row. `choiceOnly`: the agent runs only on a model
+ * chosen, so its own pick isn't one to choose.
  */
-export function modelMenu(accounts: AccountsState, provider: string, model: string | null) {
-  const picker = modelsOf(accounts, provider);
+export function modelMenu(
+  accounts: AccountsState,
+  provider: string,
+  model: string | null,
+  choiceOnly = false,
+) {
+  const all = modelsOf(accounts, provider);
+  const picker = choiceOnly ? all.filter((each) => each.id !== DEFAULT_MODEL) : all;
   const row: CatalogModel | undefined = picker.find((m) => m.id === model);
   return {
     picker,
@@ -170,6 +178,7 @@ export function ModelPair({
   onModel,
   onEffort,
   placeholder,
+  choiceOnly = false,
   modelLabelShown = true,
   announce,
 }: {
@@ -186,12 +195,14 @@ export function ModelPair({
   onEffort: (effort: string) => void;
   /** Shown while no model is chosen: "Choose". */
   placeholder?: string;
+  /** The agent runs only on a model chosen (`BotBinding.modelChoice`): "OpenCode picks" isn't offered. */
+  choiceOnly?: boolean;
   /** False where a heading above already names Model: the select shows its value alone. */
   modelLabelShown?: boolean;
   /** The screen's polite announcer: what a Refresh found is said there once. */
   announce: (text: string) => void;
 }) {
-  const menu = modelMenu(accounts, provider, model);
+  const menu = modelMenu(accounts, provider, model, choiceOnly);
   const who = providerName(provider);
   const found = list.refresh;
   // A model goes by its name where it has one.
@@ -253,7 +264,8 @@ export function ModelPair({
     if ("error" in result) return setTypedError(result.error);
     // An id the menu lists is that row: one the picker disables can't be had by typing it.
     const listed = menu.picker.find((m) => m.id === result.id);
-    if (listed && !listed.available) return setTypedError("Not available");
+    if ((listed && !listed.available) || (choiceOnly && result.id === DEFAULT_MODEL))
+      return setTypedError("Not available");
     backToSelect();
     stopTyping();
     setTypedId(result.id);

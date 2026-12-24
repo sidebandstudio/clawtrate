@@ -10,7 +10,7 @@ import {
 } from "@clawtrate/core";
 import type { Shell, ShellAgent, ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { agentModels, DEFAULT_MODEL, subscriptionModels } from "../fold/accounts.ts";
+import { agentModels, DEFAULT_MODEL, needsModel, subscriptionModels } from "../fold/accounts.ts";
 import type { Handlers } from "../session.ts";
 import { agentOf, heldTo } from "./bots.ts";
 
@@ -99,7 +99,7 @@ export const MODEL_COMMANDS = {
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("This bot no longer exists.");
     const { model, thinkingLevel, fastMode } = command.patch;
-    // The bot's own model, or the agent's default, puts back the bot's choice.
+    // The bot's own model, or the agent's default, puts back the bot's choice, where it has one.
     const prefix = `${bot.agent}/`;
     const id =
       typeof model !== "string"
@@ -107,7 +107,7 @@ export const MODEL_COMMANDS = {
         : model.startsWith(prefix)
           ? model.slice(prefix.length)
           : model;
-    const own = id === null || id === DEFAULT_MODEL || id === bot.model;
+    const own = id === null || id === DEFAULT_MODEL || (id === bot.model && !needsModel(bot));
     const before = client.state.tasksByBot[botId]?.find((each) => each.key === key);
     await client.command("task.model.set", {
       taskId: key,

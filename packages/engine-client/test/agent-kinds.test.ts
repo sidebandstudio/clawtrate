@@ -6,6 +6,7 @@ import { initialState, type ClawtrateState } from "@clawtrate/core";
 import { offeredBy, type Shell, type StoredEvent } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { importModel } from "../src/commands/bot-copy.ts";
+import { MODEL_COMMANDS } from "../src/commands/models.ts";
 import { foldAccounts } from "../src/fold/accounts.ts";
 import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
 import { foldShell } from "../src/fold/shell.ts";
@@ -167,6 +168,55 @@ describe("an agent's sign-in, as the app reads it", () => {
   });
 });
 
+describe("the model of a bot whose agent runs only on one chosen for its subscription", () => {
+  /** What `cora`'s binding says of its model's choice, her row as `more` has it. */
+  const choice = (more: Record<string, unknown>) => {
+    const shell = {
+      ...SHELL,
+      bots: [{ ...bot("cora", "opencode"), ...more }],
+    } as unknown as Shell;
+    const binding = foldAccounts(initialState, shell, READ, 10).accounts.bindings[0]!;
+    return [binding.model, binding.modelChoice];
+  };
+
+  it("#5230: is needed again once the bot runs on another one, and where none was chosen", () => {
+    const chosen = { model: "bravo/large", modelSubscription: "opencode" };
+    expect(choice(chosen)).toEqual(["bravo/large", "made"]);
+    expect(choice({ ...chosen, subscription: "work" })).toEqual(["bravo/large", "needed"]);
+    expect(choice({})).toEqual(["default", "needed"]);
+  });
+
+  it("#5230: goes to a chat that picks it as the chat's own, and as the bot's where the bot has it", async () => {
+    const chosen = { model: "bravo/large", modelSubscription: "opencode" };
+    const sent = async (more: Record<string, unknown>) => {
+      const payloads: unknown[] = [];
+      const client = {
+        bot: () => ({ ...bot("cora", "opencode"), ...chosen, ...more }),
+        state: { ...initialState, connection: { ...initialState.connection, ...READ } },
+        command: async (_kind: string, payload: unknown) => void payloads.push(payload),
+      };
+      await MODEL_COMMANDS.setTaskModel(
+        {
+          type: "setTaskModel",
+          task: { key: "t1", botId: "cora", sessionId: "t1" },
+          stamp: { gatewayId: READ.gatewayId, target: READ.target },
+          patch: { model: "opencode/bravo/large" },
+        },
+        { client } as unknown as Parameters<typeof MODEL_COMMANDS.setTaskModel>[1],
+      );
+      return payloads;
+    };
+    expect(await sent({})).toEqual([{ taskId: "t1", model: null }]);
+    expect(await sent({ subscription: "work" })).toEqual([{ taskId: "t1", model: "bravo/large" }]);
+  });
+
+  it("#5230: is never needed on an agent that picks one itself", () => {
+    const moved = { agent: "codex", subscription: "work", model: "gpt-a" };
+    expect(choice({ ...moved, modelSubscription: "codex" })).toEqual(["gpt-a", undefined]);
+    expect(choice({ ...moved, model: null })).toEqual(["default", undefined]);
+  });
+});
+
 describe("a turn the agent refused for one model choice", () => {
   let sequence = 0;
   const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
@@ -189,7 +239,7 @@ describe("a turn the agent refused for one model choice", () => {
     requests: [],
     earlier: false,
   });
-  const ended = (payload: Record<string, unknown>) =>
+  const ended = (payload: Record<string, unknown>, sent: Record<string, unknown> = {}) =>
     transcriptOf(
       "t1",
       applyEvents(empty, [
@@ -199,6 +249,7 @@ describe("a turn the agent refused for one model choice", () => {
           text: "Hi",
           ordinal: 1,
           startsTurn: "u1",
+          ...sent,
         }),
         event("turn.began", { turnId: "u1", canSteer: false, subscriptionId: "codex" }),
         event("turn.ended", { turnId: "u1", status: "failed", ...payload }),
@@ -236,6 +287,18 @@ describe("a turn the agent refused for one model choice", () => {
       detail: "model 'bravo/large' is not available",
       subscription: "codex",
     });
+  });
+
+  it("#5230: names the computer a missing or signed-out agent was on, when it was another one", () => {
+    const there = { worksOn: "m1" };
+    for (const failureKind of ["not-found", "not-signed-in"]) {
+      const failed = { failureKind, failureMessage: "No." };
+      expect(ended(failed, there)).toMatchObject({ kind: failureKind, worksOn: "m1" });
+      expect(ended(failed)).not.toHaveProperty("worksOn");
+    }
+    expect(ended({ failureKind: "other", failureMessage: "No." }, there)).not.toHaveProperty(
+      "worksOn",
+    );
   });
 
   it("#4332: keeps the program's own words beside the engine's line for a conversation too long", () => {
