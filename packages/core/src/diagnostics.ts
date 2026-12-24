@@ -54,8 +54,9 @@ export type HelpCheckId = (typeof HELP_CHECK_IDS)[number];
  * The app's own repair a check offers, opened for the person and never done by Help: the bot's
  * model menu, its Change account page, the Connect page (the gateway's own sign-in), or reading
  * the bot's accounts again. On an engine, each the same as the app's own button elsewhere: the
- * agent's sign-in or install, the bot's subscription, a moved folder confirmed, or the
- * connection's Reconnect (Restart engine for this computer's own engine that stopped answering).
+ * agent's sign-in or install, the bot's subscription, its model menu, a moved folder confirmed, or
+ * the connection's Reconnect (Restart engine for this computer's own engine that stopped
+ * answering).
  */
 export type HelpFix =
   | "model"

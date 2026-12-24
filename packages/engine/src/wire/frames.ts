@@ -3724,7 +3724,15 @@ export interface HelpAnswer {
      */
     elsewhere?: true;
   };
-  turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt">;
+  turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt"> & {
+    /**
+     * The run was sent for another computer than the engine's, wherever its bot works now. Absent
+     * from an engine before it.
+     */
+    elsewhere?: boolean;
+    /** That computer's name, to a connection with `manage` alone, while the engine still has it. */
+    computer?: string;
+  };
 }
 
 export const googleScopes = [

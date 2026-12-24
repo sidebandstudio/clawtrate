@@ -1,14 +1,16 @@
 // Get help on the engine (#1649): what the engine knows of why a bot may not answer
 // (`help.check`), each fact in one fixed sentence, with its reason and where it came from. Nothing
 // here asks a model or signs anything in; Check again has the engine look at the program again.
-import type {
-  ConnectionState,
-  HelpCheck,
-  HelpCheckId,
-  HelpFix,
-  HelpOutcome,
-  HelpState,
-  HelpSubject,
+import {
+  type Bot,
+  type ConnectionState,
+  folderWords,
+  type HelpCheck,
+  type HelpCheckId,
+  type HelpFix,
+  type HelpOutcome,
+  type HelpState,
+  type HelpSubject,
 } from "@clawtrate/core";
 import type { FailureKind, HelpAnswer, HelpProgram } from "@clawtrate/engine/wire";
 import { NotAvailable } from "../errors.ts";
@@ -246,12 +248,12 @@ function subscriptionCheck(
   );
 }
 
-/** A failed run's line, naming the bot's program. */
-const failed = (kind: FailureKind, name: string): string =>
+/** A failed run's line, naming the bot's program and the computer the run was on. */
+const failed = (kind: FailureKind, name: string, computer: string): string =>
   ({
     busy: `${name} was busy and didn't take this run.`,
     "usage-limit": "This run stopped at a usage limit.",
-    "not-found": `${name} wasn't on the engine's computer for this run.`,
+    "not-found": `${name} wasn't on ${computer} for this run.`,
     "not-signed-in": `${name} was signed out for this run.`,
     "process-ended": `${name} ended in the middle of this run.`,
     "engine-restarted": "The engine restarted during this run.",
@@ -264,7 +266,16 @@ const failed = (kind: FailureKind, name: string): string =>
     other: `This run failed, and ${name} didn't say why.`,
   })[kind];
 
-function attemptCheck(turn: NonNullable<HelpAnswer["turn"]>, name: string): HelpCheck {
+/** The runs that another model, or one chosen at last, lets start: the bot's own model menu. */
+const NEEDS_MODEL: ReadonlySet<FailureKind | null> = new Set(["model-refused", "choice-needed"]);
+
+/** `elsewhere`: the bot works on another computer now. */
+function attemptCheck(
+  turn: NonNullable<HelpAnswer["turn"]>,
+  name: string,
+  viewer: HelpViewer,
+  elsewhere: boolean,
+): HelpCheck {
   if (turn.status === "finished")
     return check("attempt", "ok", "This run finished.", "The engine recorded its end.", RUN_SOURCE);
   if (turn.status === "stopped")
@@ -283,13 +294,19 @@ function attemptCheck(turn: NonNullable<HelpAnswer["turn"]>, name: string): Help
       "Choose Check again once it ends.",
       RUN_SOURCE,
     );
-  return check(
-    "attempt",
-    "problem",
-    failed(turn.failureKind ?? "other", name),
-    "The engine recorded this when the run ended.",
-    RUN_SOURCE,
-  );
+  // An engine from before it said where the run was: where the bot works now.
+  const computer =
+    turn.computer ?? ((turn.elsewhere ?? elsewhere) ? "the other computer" : viewer.computer);
+  return {
+    ...check(
+      "attempt",
+      "problem",
+      failed(turn.failureKind ?? "other", name, computer),
+      "The engine recorded this when the run ended.",
+      RUN_SOURCE,
+    ),
+    ...(NEEDS_MODEL.has(turn.failureKind) && repair("model", viewer.manage, NOT_YOURS)),
+  };
 }
 
 /** The bot's program on the other computer it works on, as that computer last said it. */
@@ -392,11 +409,17 @@ const spaceCheck = (low: boolean, computer: string): HelpCheck =>
 /**
  * The checks for an engine's answer, in the order the panel shows them, each repair as `viewer`
  * may make it: the engine, the bot's computer, its program, its subscription, its folder, the
- * engine's computer's space, and the run.
+ * engine's computer's space, and the run. `shown` is the bot as this person's app has it: only from
+ * there comes the path of a missing folder, as its chat says it.
  */
-export function engineHelpChecks(answer: HelpAnswer, viewer: HelpViewer): HelpCheck[] {
+export function engineHelpChecks(
+  answer: HelpAnswer,
+  viewer: HelpViewer,
+  shown?: Pick<Bot, "name" | "missingFolder">,
+): HelpCheck[] {
   const { bot, turn } = answer;
   const [program] = answer.agents;
+  const putBack = folderWords(shown)?.reason;
   // A bot on another computer runs there, on its sign-in: none of this one's is said for it.
   const elsewhere = bot !== undefined && (bot.elsewhere === true || bot.computer !== undefined);
   // The subscription a program's sign-in or install is for: the bot's, else the agent's own.
@@ -410,13 +433,16 @@ export function engineHelpChecks(answer: HelpAnswer, viewer: HelpViewer): HelpCh
     ...(bot
       ? [
           bot.folderMissing
-            ? check(
-                "folder",
-                "problem",
-                "This bot's folder is missing.",
-                "The engine can't start its runs until the folder is back.",
-                BOT_SOURCE,
-              )
+            ? {
+                ...check(
+                  "folder",
+                  "problem",
+                  "This bot's folder is missing.",
+                  "The engine can't start its runs until the folder is back.",
+                  BOT_SOURCE,
+                ),
+                ...(putBack !== undefined && { instead: putBack }),
+              }
             : check(
                 "folder",
                 "ok",
@@ -431,7 +457,7 @@ export function engineHelpChecks(answer: HelpAnswer, viewer: HelpViewer): HelpCh
       ? []
       : [spaceCheck(answer.lowOnSpace, viewer.computer)]),
     // Asked about a bot, the one program listed is its.
-    ...(turn && program ? [attemptCheck(turn, AGENT_NAMES[program.agent])] : []),
+    ...(turn && program ? [attemptCheck(turn, AGENT_NAMES[program.agent], viewer, elsewhere)] : []),
   ];
 }
 
@@ -461,7 +487,12 @@ export const HELP_COMMANDS = {
       reading === null
         ? [engineCheck("not-connected")]
         : await reading.then(
-            (answer) => engineHelpChecks(answer as HelpAnswer, helpViewer(client.state.connection)),
+            (answer) =>
+              engineHelpChecks(
+                answer as HelpAnswer,
+                helpViewer(client.state.connection),
+                client.state.bots.find((each) => each.id === subject?.botId),
+              ),
             (error: unknown) => [
               olderEngine(error)
                 ? olderEngineCheck(engineComputer(client.state.connection))

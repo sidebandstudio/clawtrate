@@ -3008,6 +3008,49 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     });
   });
 
+  it("#1649: Get help names the machine a run was on, also once its bot works here again", async () => {
+    const failure = { kind: "not_found" } as const;
+    const first = Object.assign(homeAgent([], { text: "At home" }), {
+      look: async () => ({ found: true as const, signedIn: true }),
+    });
+    const script = scripted([{ type: "end", outcome: "failed", failure }]);
+    let token = "";
+    const pairs = async (me: Peer, _taskId: string, _botId: string, port: number) => {
+      const { value } = await ask(me, "call", "device.code.create");
+      const pair = { code: (value as { code: string }).code, name: "Reader" };
+      const phone = await connect(port);
+      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+      const { device } = await until(phone, (frame) => frame.t === "welcome");
+      token = String((device as Frame).token);
+    };
+    const reads = `UPDATE devices SET scopes_json = '["read"]' WHERE name = 'Reader'`;
+    const record = (db: DatabaseSync) => db.exec(reads);
+    const at = await machineAndHome(script, undefined, pairs, { first, record });
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    const [{ id: turnId }] = (await at.turns()) as [{ id: string }];
+    const run = async (peer = at.me) => {
+      const read = await ask(peer, "read", "help.check", { botId: at.botId, turnId });
+      return (read.value as { turn: Frame }).turn;
+    };
+    expect(await run()).toMatchObject({
+      failureKind: "not-found",
+      elsewhere: true,
+      computer: "Spare laptop",
+    });
+    // A device that doesn't manage is told that it was another computer, never which.
+    const reader = await connect(at.running.port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    await until(reader, (frame) => frame.t === "welcome");
+    const told = await run(reader);
+    expect(told).toMatchObject({ elsewhere: true });
+    expect(told).not.toHaveProperty("computer");
+    await ask(at.me, "call", "agents.look");
+    const back = { botId: at.botId, worksOn: null, subscription: "codex" };
+    expect(await command(at.me, "bot.relocate", back)).toMatchObject({ ok: true });
+    expect(await run()).toMatchObject({ elsewhere: true, computer: "Spare laptop" });
+  });
+
   it("#4509: a run cut off by a machine that disconnected names it without .local", async () => {
     const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const at = await machineAndHome(agent, undefined, undefined, { name: "Spare laptop.local" });
