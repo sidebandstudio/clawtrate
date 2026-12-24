@@ -73,6 +73,7 @@ import { canReceive, receiveFiles, type ReceivedFile } from "./received.ts";
 import {
   agentSkillFiles,
   isEngineSkillEntry,
+  isSkillName,
   isSkillPlace,
   linkSkills,
   SKILL_PLACES,
@@ -535,7 +536,7 @@ interface Copy {
 /**
  * Reads what a copy of the bot `id` starts with, writing nothing: its `AGENTS.md` and `SOUL.md`, its
  * picture, and each skill of its `skills/` that `listBotFiles` lists, with every plain file and
- * folder of it that has a plain name. The files the person gave it are read by `readGivenFiles`.
+ * folder of it that isn't hidden. The files the person gave it are read by `readGivenFiles`.
  * All in one step, so no write of the engine's comes between two of these files. Nothing is read
  * through a link: a link, a file with a name elsewhere too (a hard link) or anything else that is
  * not a plain file or a folder is skipped. Each file is read whole as `readSteadyBytes` reads one,
@@ -570,7 +571,6 @@ function readCopy(root: string, id: string): Copy {
       picture = { picture: type, bytes: counted(bytes) };
   }
   const skills: Copy["skills"] = [];
-  const plain = (name: string) => SEGMENT.test(name) && !isDeviceName(name);
   const add = (entry: Copy["skills"][number]) => {
     count += 1;
     if (count > BOT_COPY_FILES_MAX) {
@@ -579,8 +579,8 @@ function readCopy(root: string, id: string): Copy {
     skills.push(entry);
   };
   /**
-   * Each plain file and folder below the folder at `parts`, the last of the checked folders `at`,
-   * with the bytes of the skill so far.
+   * Each plain file and folder that isn't hidden below the folder at `parts`, the last of the
+   * checked folders `at`, with the bytes of the skill so far.
    */
   const copyFolder = (at: Folder[], parts: string[], size: number): number => {
     if (parts.length - 2 > BOT_COPY_DEPTH_MAX) {
@@ -588,7 +588,7 @@ function readCopy(root: string, id: string): Copy {
     }
     add({ parts });
     const entries = readdirSync(join(folder, ...parts), { withFileTypes: true })
-      .filter((entry) => plain(entry.name))
+      .filter((entry) => isOwnName(entry.name))
       .sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const entry of entries) {
       const path = [...parts, entry.name];
@@ -613,7 +613,7 @@ function readCopy(root: string, id: string): Copy {
   };
   if (entryAt(join(folder, "skills"))?.isDirectory() === true) {
     const names = readdirSync(join(folder, "skills"), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && plain(entry.name))
+      .filter((entry) => entry.isDirectory() && isSkillName(entry.name))
       .map((entry) => entry.name)
       .sort();
     let made = false;
@@ -1066,10 +1066,10 @@ export function addSkillFile(
  * For each of `names`, the bot's own file of that skill, by its path in the bot's folder, or
  * undefined when it has none: its `skills/<name>/SKILL.md` first, else a skill the agent wrote as a
  * folder of its own in `.claude/skills/` or `.agents/skills/`, as `listBotFiles` lists it. A
- * `SKILL.md` is a plain file with one name, the name a plain one and its folder's exactly as the
- * folder's listing gives it (where case is ignored, another case reaches the folder but is not its
- * name), and no part of the way a link. Nothing is read inside it; a bot whose folder is not there
- * has none. `bot.commands` and `bot.skill` both decide by it.
+ * `SKILL.md` is a plain file with one name, the name its folder's exactly as the folder's listing
+ * gives it (where case is ignored, another case reaches the folder but is not its name), and no
+ * part of the way a link. Nothing is read inside it; a bot whose folder is not there has none.
+ * `bot.commands` and `bot.skill` both decide by it.
  */
 export function ownSkillFiles(
   root: string,
@@ -1093,7 +1093,7 @@ export function ownSkillFiles(
     return names.map(() => undefined);
   }
   return names.map((name) => {
-    if (!SEGMENT.test(name) || isDeviceName(name)) return undefined;
+    if (!isSkillName(name)) return undefined;
     if (listed.has(name)) {
       try {
         const at = join(folder, "skills", name);
@@ -1140,16 +1140,15 @@ export function skillMade(root: string, id: string, file: string): string | unde
 
 /**
  * The bot's own files that are there, by name, with their sizes and hashes; a skill the agent wrote
- * in `.claude/skills/` or `.agents/skills/` among them. Those with plain names, or with `every`
- * all that `isOwnName` lets it have.
+ * in `.claude/skills/` or `.agents/skills/` among them. A name is any that `isOwnName` lets it have.
  */
-export function listBotFiles(root: string, id: string, every = false): BotFileEntry[] {
+export function listBotFiles(root: string, id: string): BotFileEntry[] {
   return guard(label(id), () => {
     const { folder } = openBot(root, id, "read");
     const names = [...OWN_FILES];
     const below = (parts: string[]) =>
-      readdirSync(join(folder, ...parts), { withFileTypes: true }).filter(
-        ({ name }) => isOwnName(name) && (every || SEGMENT.test(name)),
+      readdirSync(join(folder, ...parts), { withFileTypes: true }).filter(({ name }) =>
+        isOwnName(name),
       );
     const memory = (parts: string[]): void => {
       for (const entry of below(parts)) {

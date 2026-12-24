@@ -1,12 +1,13 @@
 // The words for what people changed of what a bot goes by: the line in the owner's chat, the grey
 // line under each changed thing in the bot's Settings, and who else may change it, over its
 // switches in Settings › Connections. Pure, so the phone can take them too.
-import type {
-  BotChange,
-  BotChangedPart,
-  BotChanger,
-  BotChangesSaid,
-  EngineLine,
+import {
+  nameInWords,
+  type BotChange,
+  type BotChangedPart,
+  type BotChanger,
+  type BotChangesSaid,
+  type EngineLine,
 } from "@clawtrate/core";
 import { ASK_FIRST_LABEL } from "./words.ts";
 
@@ -48,7 +49,11 @@ function partsWords(bot: string, changes: BotChangesSaid["changes"], more: numbe
     ...(["skill", "file"] as const).flatMap((what) => {
       const [each] = named(what);
       if (each === undefined) return [];
-      return [each.count === undefined ? `${what} ${each.name ?? ""}` : `${each.count} ${what}s`];
+      return [
+        each.count === undefined
+          ? `${what} ${nameInWords(each.name ?? "")}`
+          : `${each.count} ${what}s`,
+      ];
     }),
   ];
   const allowed = named("allowed").length > 0;
@@ -191,7 +196,8 @@ export function changedByWords(change: BotChange, now: number): string {
  * removed during a run that Kit started, Monday", or "Invoices was removed on Monday".
  */
 export function removedByWords(change: BotChange, now: number): string {
-  const { name, run, at } = change;
+  const { run, at } = change;
+  const name = nameInWords(change.name ?? "");
   const day = changedDay(at, now);
   if (run) return `${name} was removed ${duringRun(run)}, ${day}`;
   const who = whoOf(change, true);

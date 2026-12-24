@@ -444,7 +444,7 @@ export function BotSettings({
           admin={admin}
           connection={connection}
           announce={announce}
-          onBack={() => go("main", `[data-bs='skill-${skill}']`)}
+          onBack={() => go("main", `[data-bs='skill-${CSS.escape(skill)}']`)}
           onRemoved={(removed) => {
             setRemovedSkill(removed);
             go("main", "[data-testid='bot-skills'] h3");

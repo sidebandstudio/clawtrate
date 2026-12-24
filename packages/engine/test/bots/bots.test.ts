@@ -331,27 +331,24 @@ describe("bot folders", () => {
     }
   });
 
-  it("#2531: a bot's note may have any name that is one part of a path and isn't hidden, and only plain ones are listed unless all are asked for", () => {
+  it("#5249: a bot's note may have any name that is one part of a path and isn't hidden, and is listed under it", () => {
     const root = tempDir("bots-names-");
     const { id } = createBot(root, { name: "Ada", job: "", agent: "claude" });
-    const listed = (every?: boolean) =>
-      listBotFiles(root, id, every).flatMap(({ name }) =>
-        name.startsWith("memory/") ? [name] : [],
-      );
+    const listed = () =>
+      listBotFiles(root, id).flatMap(({ name }) => (name.startsWith("memory/") ? [name] : []));
     const signs = diskNames(root).takesNames ? " 9:10" : "";
     const names = [`memory/Caf\u00e9 notes${signs}.md`, "memory/plan.md"];
     for (const name of names) {
       writeBotFile(root, id, name, "Kept.", null);
       expect(readBotFile(root, id, name).text).toBe("Kept.");
     }
-    expect(listed()).toEqual(["memory/plan.md"]);
-    expect(listed(true).toSorted()).toEqual(names);
+    expect(listed().toSorted()).toEqual(names);
     for (const name of [".a", "..", "", "a\\b", "a\nb", "a\u2028b", "a\ufffdb", "con"])
       for (const path of [`memory/${name}.md`, `memory/${name}/b.md`, `skills/${name}/SKILL.md`])
         expect(() => writeBotFile(root, id, path, "No.", null)).toThrow(
           "not one of the bot's files",
         );
-    expect(listed(true)).toHaveLength(2);
+    expect(listed()).toHaveLength(2);
   });
 
   it("#2531: on Windows a file's name is also one that names that file alone, as it is written", () => {

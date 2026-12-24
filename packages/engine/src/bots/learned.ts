@@ -16,6 +16,7 @@
 // size: one not known whole is held to its listing instead (`LISTED`). A change Undo could not bring
 // back whole, such as one to a skill too large to read, gets its line with `noUndo`: this app offers
 // none there, and one from before it is refused.
+import { nameInWords } from "@clawtrate/core";
 import { renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
@@ -23,7 +24,6 @@ import {
   BotError,
   confirmFolders,
   entryAt,
-  PLAIN_NAME,
   readSteadyBytes,
   walk,
   writeFile,
@@ -220,7 +220,7 @@ function readCopy(folder: string, path: string, room: Room): SeenSkill | null {
 }
 
 /**
- * Each real folder with a plain name where a skill is kept, `skills/` and the places the agents'
+ * Each real folder with a name of a skill where one is kept, `skills/` and the places the agents'
  * programs look, that holds no `SKILL.md`: by its name and the path its `SKILL.md` would have. None in
  * a place at a name of a folder in `skills/`, in any case or form, which is in the way there.
  */
@@ -407,7 +407,7 @@ function copyChange(was: SeenSkill | undefined, now: SeenSkill): SkillChange | u
 /** The parts of a skill's file in the bot's folder, or a refusal for any other path. */
 function partsOf(name: string, path: string): string[] {
   const parts = path.split("/");
-  if (SKILL_FILE.exec(path)?.[1] !== name || !PLAIN_NAME.test(name)) {
+  if (SKILL_FILE.exec(path)?.[1] !== name || !isSkillName(name)) {
     throw new BotError("invalid", "not a skill's file");
   }
   return parts;
@@ -605,7 +605,9 @@ const text = (payload: Payload, key: string): string | undefined => {
 
 /** What a line says of a learned skill, as the task's text holds it. */
 export const learnedText = (name: string, change: "made" | "changed"): string =>
-  change === "made" ? `Learned a skill: ${name}` : `Updated the skill ${name}`;
+  change === "made"
+    ? `Learned a skill: ${nameInWords(name)}`
+    : `Updated the skill ${nameInWords(name)}`;
 
 export const LEARNED_DECIDERS: Record<string, Decider> = {
   /**
@@ -638,7 +640,7 @@ export const LEARNED_DECIDERS: Record<string, Decider> = {
       task.botId === botId &&
       turnId !== undefined &&
       name !== undefined &&
-      PLAIN_NAME.test(name) &&
+      isSkillName(name) &&
       (change === "made" || change === "changed") &&
       copies.length === listed.length &&
       copies.length >= 1 &&

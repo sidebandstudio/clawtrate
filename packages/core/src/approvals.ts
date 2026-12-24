@@ -249,6 +249,15 @@ export function shownExactly(text: string): string {
   return text.replace(SHOWN_OR_HIDDEN, (found, shown?: string) => shown ?? codeOf(found));
 }
 
+/**
+ * A file's or a skill's name as a sentence says it: what would not show as its code, and in quotes
+ * where it begins or ends with a space, so that no two names read the same.
+ */
+export function nameInWords(name: string): string {
+  const shown = shownExactly(name);
+  return /^\s|\s$/u.test(shown) ? `\u201c${shown}\u201d` : shown;
+}
+
 /** The code `shownExactly` writes for the first character in `text` that would not show; none. */
 export function firstUnseen(text: string): string | undefined {
   for (const [found, shown] of text.matchAll(SHOWN_OR_HIDDEN)) {
