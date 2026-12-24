@@ -1524,3 +1524,51 @@ it("#3396: a routine's page puts Run now and a menu of Edit and Delete in its he
   expect(view!.root.findAllByProps({ testID: "routine-more" })).toHaveLength(0);
   expect(labels("Run now")).toHaveLength(0);
 });
+
+it("#5276: a routine's failed run on its page offers Run now, or Run once now while paused, until the routine has run since; a skipped run doesn't count", async () => {
+  onEngine = true;
+  const state = fixture(true);
+  send.mockImplementation(async (command) =>
+    command.type === "readRoutineRuns"
+      ? { runs: [run(NOW, { status: "error", error: "It broke." })], nextOffset: null }
+      : { status: "started", runId: null },
+  );
+  const showing = (routine: Partial<Routine>) =>
+    render({
+      ...state,
+      routines: { ...state.routines, routines: [paused, { ...active, ...routine }] },
+    });
+  const again = () =>
+    view!.root
+      .findAll(
+        (node) =>
+          node.type === nativeType("Button") &&
+          node.props.testID === `routine-run-again-${active.id}:at:${NOW}`,
+      )
+      .map((node) => node.props.label);
+  await showing({ lastRunAt: NOW, lastStatus: "error" });
+  expect(again()).toEqual(["Run now"]);
+  await showing({ lastRunAt: NOW + 1, lastStatus: "ok" });
+  expect(again()).toEqual([]);
+  await showing({ lastRunAt: NOW + 1, lastStatus: "skipped" });
+  expect(again()).toEqual(["Run now"]);
+  await showing({ lastRunAt: NOW, lastStatus: "error", enabled: false });
+  expect(again()).toEqual(["Run once now"]);
+
+  await showing({ lastRunAt: NOW, lastStatus: "error" });
+  send.mockClear();
+  await press(
+    view!.root.find((node) => node.props.testID === `routine-run-again-${active.id}:at:${NOW}`),
+  );
+  expect(send.mock.calls).toEqual([
+    [
+      {
+        type: "runRoutineNow",
+        id: active.id,
+        listedOn: 3,
+        stamp: { gatewayId: "notes-gateway", target: 5 },
+      },
+    ],
+  ]);
+  expect(tree()).toContain("Queued");
+});

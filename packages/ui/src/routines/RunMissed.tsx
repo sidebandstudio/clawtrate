@@ -4,7 +4,8 @@
 import type { ConnectionState, MissedRun, Routine, Task, Transcript } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { useCardEnv } from "../cards/context.tsx";
-import { runnable, RunNow } from "./RunNow.tsx";
+import { RunNow } from "./RunNow.tsx";
+import { runnable } from "./runnable.ts";
 
 /** The routine `line` offers to run, or null: gone, another person's, run since, or a later line. */
 export function runsMissed(

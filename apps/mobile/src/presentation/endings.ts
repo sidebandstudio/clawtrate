@@ -83,6 +83,8 @@ export type TurnErrorRow = {
   help: boolean;
   /** On the engine, when a usage limit that stopped the run resets, as reported; said while ahead. */
   resetsAt: number | null;
+  /** A routine's run: the routine Run now runs, and when the run began (`failedRunOffer`). */
+  routine: { id: string; at: number } | null;
 };
 
 /** "Worked for 1m 12s · 14 actions · 1 failed" (7.7). */
@@ -234,7 +236,8 @@ function stopNote(
  * what this device still holds of it doesn't matter there (`again`). A routine's message, or another
  * bot's, is not the person's to send again (`isPersonsOwn`, as the engine client refuses it), and
  * with a team neither is someone else's (`isElses`), as the desktop offers it only to its sender.
- * Nor does a bot that takes no message of this person's (`withTeam`).
+ * Nor does a bot that takes no message of this person's (`withTeam`). A routine's run offers Run
+ * now of its routine (`routineId`) in place of every way to send its message again.
  */
 export function turnErrorPlan(
   run: Run,
@@ -247,10 +250,12 @@ export function turnErrorPlan(
   const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot, onEngine(on));
   // Only the person's own message: a routine's or another bot's is never sent again as theirs.
   const anchor = transcript.items.find((item) => item.id === run.anchorItemId);
+  const routineId = on === undefined ? null : (anchor?.routineId ?? null);
+  if (routineId !== null) return { ...said, resend: null, retry: null, routineId };
   const again = on !== undefined && anchor && isPersonsOwn(anchor, []) ? anchor.id : null;
-  if (again === null) return said;
+  if (again === null) return { ...said, routineId };
   const resend = isElses(transcript, again) ? null : ({ kind: "again", messageId: again } as const);
-  return { ...said, resend, retry: null };
+  return { ...said, resend, retry: null, routineId };
 }
 
 /** A failed turn's card, as the desktop's says it; null where it draws none. */
@@ -329,6 +334,10 @@ function turnError(
     // rest; the phone has no used-up card, so every such run says it here.
     resetsAt:
       on !== undefined && run.error?.kind === "usage-limit" ? (run.error.resetsAt ?? null) : null,
+    routine:
+      said.routineId === null
+        ? null
+        : { id: said.routineId, at: run.startedAt ?? run.endedAt ?? 0 },
   };
 }
 

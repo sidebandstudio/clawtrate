@@ -36,7 +36,6 @@ import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { Select, useAnnouncer } from "../bots/parts.tsx";
 import {
-  canManage,
   DeleteRoutine,
   deletesAtOnce,
   routineEntries,
@@ -67,7 +66,8 @@ import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
 import { History } from "./History.tsx";
-import { failedRunOffer, RunNow } from "./RunNow.tsx";
+import { RunNow } from "./RunNow.tsx";
+import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runTask, useRunRefresh } from "./runHistory.ts";
