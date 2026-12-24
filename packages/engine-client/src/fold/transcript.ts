@@ -162,13 +162,13 @@ const CHANGED_PARTS: ReadonlySet<string> = new Set<BotChangedPart["what"]>([
 
 /** What a `bot-changed` line says, of the parts this build names; a newer engine's others are counted. */
 function changesSaid(said: WireChangesSaid): BotChangesSaid {
-  const { people, others = 0, unknown = false, since, at } = said;
+  const { people, others = 0, unknown = false, device, since, at } = said;
   const changes = said.changes.filter(({ what }) => CHANGED_PARTS.has(what));
   const more = said.changes.reduce(
     (sum, { what, count = 1 }) => (CHANGED_PARTS.has(what) ? sum : sum + count),
     0,
   );
-  return { people, others, unknown, changes, more, since, at };
+  return { people, others, unknown, ...(device && { device }), changes, more, since, at };
 }
 
 /**

@@ -105,6 +105,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // Who last changed each part of what a bot goes by, and who else may, to the owner alone.
   "bot.changes": "read",
   "bots.changers": "read",
+  // The bots others deleted, to the owner alone.
+  "bots.deleted": "read",
   "bot.reference": "read",
   // How the files an answer read stand now, for those named alone (#3867).
   "bot.references.check": "read",
@@ -205,6 +207,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "connection.understands": "read",
   // That a task this connection follows is only held, not read: a reply there is left unread.
   "task.unseen": "read",
+  // The owner was told of deleted bots (`bots.deleted`); from anyone else it does nothing.
+  "bots.deleted.said": "read",
   "connection.connect": "owner",
   "connection.reconnect": "owner",
   "connection.scope.add": "owner",

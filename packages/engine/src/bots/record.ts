@@ -25,6 +25,7 @@ import {
 import { forgetBotChat } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
+import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
@@ -94,7 +95,6 @@ import {
   type SettingChange,
 } from "../wire/frames.ts";
 import { asMessage, BotError, isDeviceName } from "./files.ts";
-import { senderOf } from "../turns/sender.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
@@ -1652,10 +1652,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const botId = botIdOf(command);
       if (command.payload.stopWork === true) {
-        return stoppingRemoval(state, state.bot(botId), command.at);
+        return stoppingRemoval(state, state.bot(botId), command.at, deletedBy(state, command));
       }
       if (state.botTurnRunning(botId)) return { refused: WORKING };
-      return removal(state.bot(botId), command.at);
+      return removal(state.bot(botId), command.at, deletedBy(state, command));
     }),
 
   "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),
@@ -1666,8 +1666,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (state.botTurnRunning(botId)) return { refused: WORKING };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
-        // Who sent it goes no further than what its teams tell their other bots (`changes.ts`).
-        payload: { botId: id, entry: removedEntry, ...(state.team() && { by: senderOf(command) }) },
+        payload: { botId: id, entry: removedEntry, ...deletedBy(state, command) },
       }));
     }),
 
@@ -2184,7 +2183,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       forgetBotChat(db, id);
     }
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
-    if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
+    if (is === "ready" && was === "removed") {
+      botChanged(db, id, "restored", event.occurredAt);
+      forgetDeleted(db, id);
+    }
     // A copy's files the person gave its source: given to it in the commit it is ready in.
     if (is === "ready" && Array.isArray(payload.references)) {
       const give = db.prepare(

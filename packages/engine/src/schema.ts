@@ -47,6 +47,11 @@ export const SETTING_LINES_MIGRATION = 116;
 export const BOT_CHANGES_MIGRATION = 117;
 /** A bot that may read its linked Slack channel (`chat/reading.ts`). Its number is given here alone. */
 export const CHANNEL_READ_MIGRATION = 118;
+/**
+ * The bots others deleted (`bots/deleted.ts`), and the device a bot was changed from. Its number is
+ * given here alone.
+ */
+export const DELETED_BOTS_MIGRATION = 119;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2302,6 +2307,32 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE chat_events ADD COLUMN read_at INTEGER;
       ALTER TABLE chat_events ADD COLUMN read_count INTEGER;
       ALTER TABLE chat_events ADD COLUMN read_last TEXT;
+    `,
+  },
+  {
+    version: DELETED_BOTS_MIGRATION,
+    // Each bot someone besides the original owner deleted (`bots/deleted.ts`): its name then, the
+    // person, or for nobody known the device it came from with its name then, each empty for none;
+    // whether its folder was kept or is gone too, empty for one that had none; and whether the owner
+    // was told. And of a change by nobody known, the device the last came from with its name then,
+    // and whether those since the owner was last told came from more than one.
+    sql: `
+      CREATE TABLE deleted_bots (
+        bot_id TEXT NOT NULL,
+        bot_sequence INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        device_name TEXT NOT NULL,
+        folder TEXT NOT NULL CHECK (folder IN ('kept', 'gone', '')),
+        deleted_at INTEGER NOT NULL,
+        sequence INTEGER NOT NULL,
+        told INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (bot_id, bot_sequence, person_id, device_id)
+      );
+      ALTER TABLE bot_changes ADD COLUMN device_id TEXT NOT NULL DEFAULT '';
+      ALTER TABLE bot_changes ADD COLUMN device_name TEXT NOT NULL DEFAULT '';
+      ALTER TABLE bot_changes ADD COLUMN devices_differ INTEGER NOT NULL DEFAULT 0;
     `,
   },
 ];

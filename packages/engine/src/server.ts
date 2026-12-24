@@ -23,6 +23,7 @@ import {
 import { briefOf } from "./devices/brief.ts";
 import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
+import { deletedBots } from "./bots/deleted.ts";
 import {
   markFromTerminal,
   markRequests,
@@ -723,6 +724,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }),
     "bots.changers": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
       value: caller?.owner ? record.view(botChangers) : [],
+    }),
+    "bots.deleted": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
+      value: caller?.owner ? record.view((state) => deletedBots(state, clock.now())) : { bots: [] },
     }),
     "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     // Today is the engine's clock's, as it is where a run is stopped.

@@ -17,6 +17,7 @@ import { BELOW, keyOf, LOOKED_AT, ownFiles, partOf, UNREAD, type OwnFiles } from
 import type { EngineRecord } from "../record.ts";
 import type { LibraryRows } from "../library/rows.ts";
 import type { KeptBotTeam } from "./teams.ts";
+import { nobodysDevice, type NobodysDevice } from "../turns/sender.ts";
 import { type From, speakerColumns, turnSpeaker, wordsMayUse } from "../turns/speaker.ts";
 import type { Command, Decider, NewEvent, Projector, StateView } from "../types.ts";
 import type {
@@ -256,6 +257,10 @@ interface Kept extends ChangedPart {
   found: boolean;
   /** Found in them while no run went (`lookOutside`): nor is that. */
   outside: boolean;
+  /** For nobody known: the device it came from, with its name then. */
+  device: { id: string; name: string } | null;
+  /** Not all of these changes that no line said yet came from it. */
+  devicesDiffer: boolean;
   state: string | null;
   /** When the first of these changes was made that no line said yet. */
   since: number;
@@ -286,6 +291,11 @@ export const changesView = (db: DatabaseSync): ChangesView => ({
         person: row.person_id === "" ? null : String(row.person_id),
         found: row.found === FOUND,
         outside: row.found === FOUND_OUTSIDE,
+        device:
+          row.device_id === ""
+            ? null
+            : { id: String(row.device_id), name: String(row.device_name) },
+        devicesDiffer: row.devices_differ === 1,
         state: row.state === null ? null : String(row.state),
         since: Number(row.since),
         at: Number(row.changed_at),
@@ -294,6 +304,10 @@ export const changesView = (db: DatabaseSync): ChangesView => ({
         toldAt: row.told_at === null ? null : Number(row.told_at),
       })),
 });
+
+/** The device's name now, or once it isn't paired any more the one it had then. */
+const nameOf = (state: StateView, device: Kept["device"] | undefined): string | undefined =>
+  device ? (state.deviceName(device.id) ?? device.name) || undefined : undefined;
 
 /** The last change of each part of the bot's, newest first. */
 function lastChanges(state: StateView, botId: string): Kept[] {
@@ -304,10 +318,13 @@ function lastChanges(state: StateView, botId: string): Kept[] {
 
 /**
  * `bot.changes`, for the owner alone: the last change of each part, and who made it, or of one that
- * was found who started the run (`run`), or that no run went (`outside`).
+ * was found who started the run (`run`), or that no run went (`outside`). For nobody known, the
+ * device it came from.
  */
 export const botChanges = (state: StateView, botId: string): BotChange[] =>
-  lastChanges(state, botId).map(({ what, name, person, found, outside, state: now, at }) => {
+  lastChanges(state, botId).map((each) => {
+    const { what, name, person, found, outside, state: now, at } = each;
+    const device = nameOf(state, each.device);
     const known = person === null ? undefined : state.person(person)?.name;
     const by: Pick<BotChange, "by"> =
       person !== null && person === state.ownerPerson()
@@ -322,6 +339,7 @@ export const botChanges = (state: StateView, botId: string): BotChange[] =>
       at,
       ...(found ? { run: by } : by),
       ...(outside && { outside: true as const }),
+      ...(device && { device }),
     };
   });
 
@@ -342,10 +360,15 @@ function saidOf(state: StateView, kept: readonly Kept[]): BotChangesSaid {
     person === null ? undefined : state.person(person)?.name,
   );
   const people = [...new Set(names.filter((name) => name !== undefined))];
+  // Named only when all of it is from nobody known, and came from that one device.
+  const from = kept[0]?.device;
+  const one = kept.every((each) => !each.devicesDiffer && each.device?.id === from?.id);
+  const device = people.length === 0 && one ? nameOf(state, from) : undefined;
   return {
     people: people.slice(0, LINE_PEOPLE),
     ...(people.length > LINE_PEOPLE && { others: people.length - LINE_PEOPLE }),
     ...(names.includes(undefined) && { unknown: true }),
+    ...(device && { device }),
     changes: [...kinds].map(([what, [only, ...rest]]) => ({
       what,
       ...(rest.length > 0
@@ -437,14 +460,16 @@ function teamChanged(state: StateView, { kind, payload }: NewEvent): NewEvent[] 
   return toldAnew(state, was, kind === "botTeam.restored" ? state.removedBotTeam(id)?.team : given);
 }
 
-/** The other bots of the bot teams that a bot deleted for good leaves, from who deleted it. */
+/** The other bots of a deleted bot's bot teams, from who deleted it: none of them is told of it now. */
 function teamsLeft(state: StateView, botId: string, by: unknown): NewEvent[] {
+  const { device, deviceName } = by as NobodysDevice;
+  const from = device === undefined ? {} : { device, deviceName };
   return state.botTeams().flatMap((team) => {
     const members = team.members.filter((member) => member.botId !== botId);
     if (members.length === team.members.length) return [];
     const leadBotId = team.leadBotId === botId ? null : team.leadBotId;
     return toldAnew(state, team, { ...team, leadBotId, members }).flatMap(({ kind, payload }) =>
-      payload.botId === botId ? [] : [{ kind, payload: { ...payload, speaker: by } }],
+      payload.botId === botId ? [] : [{ kind, payload: { ...payload, speaker: by, ...from } }],
     );
   });
 }
@@ -478,17 +503,19 @@ const SETTING_EVENTS = new Set(["bot.ruled", "bot.asks-first", "bot.allowed", "b
 /**
  * With a team, what a command's events change of what the record alone holds of a bot: its rules,
  * what it may do without asking, Ask before changes, and what a bot team tells it. `stamped` names
- * who sent the command; a bot's own change is from its turn.
+ * who sent the command, and for nobody known this its device; a bot's own change is from its turn.
  */
 export function settingsChanged(
   state: StateView,
   command: Pick<Command, "from" | "payload">,
   events: readonly NewEvent[],
 ): NewEvent[] {
-  return events.flatMap((event) => {
+  const from = nobodysDevice(state, command);
+  const changed = events.flatMap((event): NewEvent[] => {
     const { kind, payload } = event;
     if (TEAM_EVENTS.has(kind)) return state.team() ? teamChanged(state, event) : [];
-    if (kind === "bot.purged")
+    // As it is deleted, whether its folder stays or goes later: from then on no team tells of it.
+    if (kind === "bot.settled" && payload.status === "removed" && command.payload.by !== undefined)
       return state.team() ? teamsLeft(state, String(payload.botId), command.payload.by) : [];
     if (!SETTING_EVENTS.has(kind)) return [];
     const bot = state.bot(String(payload.botId));
@@ -514,6 +541,7 @@ export function settingsChanged(
     const kept = { botId: bot.id, changes, ...(speaker && { speaker }) };
     return [{ kind: "bot.changed", payload: kept }];
   });
+  return changed.map((event) => ({ ...event, payload: { ...event.payload, ...from } }));
 }
 
 export const CHANGE_DECIDERS: Record<string, Decider> = {
@@ -521,7 +549,8 @@ export const CHANGE_DECIDERS: Record<string, Decider> = {
    * The engine's, after a write to a bot's own files. A state already kept as a part's last change
    * is that change, made while this turn ran, not another; but for the skill that is `sure`.
    */
-  "bot.files.changed"(state, { payload }) {
+  "bot.files.changed"(state, command) {
+    const { payload } = command;
     const { botId, turnId, beside, found, outside } = payload as {
       botId: string;
       turnId?: string;
@@ -547,6 +576,7 @@ export const CHANGE_DECIDERS: Record<string, Decider> = {
       ...(speaker && one && { speaker }),
       ...(found && { found }),
       ...(outside && { outside }),
+      ...nobodysDevice(state, command),
     };
     return { events: [{ kind: "bot.changed", payload: kept }], effects: [] };
   },
@@ -557,10 +587,14 @@ export const CHANGE_PROJECTORS: Record<string, Projector> = {
     const [person] = speakerColumns(db, payload.speaker);
     const keep = db.prepare(
       `INSERT INTO bot_changes
-         (bot_id, what, name, person_id, found, state, since, changed_at, sequence, said)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+         (bot_id, what, name, person_id, found, state, since, changed_at, sequence, device_id,
+          device_name, said)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
        ON CONFLICT (bot_id, what, name, person_id, found) DO UPDATE SET state = excluded.state,
          since = CASE WHEN said = 1 THEN excluded.since ELSE since END,
+         devices_differ = CASE WHEN said = 1 THEN 0
+           ELSE MAX(devices_differ, device_id <> excluded.device_id) END,
+         device_id = excluded.device_id, device_name = excluded.device_name,
          said = 0, changed_at = excluded.changed_at, sequence = excluded.sequence`,
     );
     for (const { what, name = "", state } of payload.changes as Change[])
@@ -574,6 +608,8 @@ export const CHANGE_PROJECTORS: Record<string, Projector> = {
         occurredAt,
         occurredAt,
         sequence,
+        String(payload.device ?? ""),
+        String(payload.deviceName ?? ""),
       );
   },
   "bot.changes.said"(db, { payload, occurredAt }) {

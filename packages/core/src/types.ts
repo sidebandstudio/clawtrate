@@ -1709,6 +1709,8 @@ export type BotChange = BotChangedPart & {
   by?: { name?: string; owner?: boolean; you?: boolean };
   run?: { by?: { name?: string; owner?: boolean; you?: boolean } };
   outside?: boolean;
+  /** For nobody known, the device it came from, when that is known. */
+  device?: string;
 };
 /**
  * What a `bot-changed` line says of some changes: at most two `people` by name and how many `others`,
@@ -1719,6 +1721,8 @@ export type BotChangesSaid = {
   people: string[];
   others: number;
   unknown: boolean;
+  /** Nobody is known, and all of it came from this one device. */
+  device?: string;
   changes: (BotChangedPart & { count?: number; removed?: boolean })[];
   more: number;
   since: number;
@@ -1726,6 +1730,22 @@ export type BotChangesSaid = {
 };
 /** Someone besides the owner who may change a bot. */
 export type BotChanger = { name: string; role: "owner" | "manager" };
+/** A bot someone else deleted: by whom, or for nobody known from which device, when that is known. */
+export type DeletedBot = {
+  id: number;
+  name: string;
+  at: number;
+  /** Its folder went too. */
+  forGood?: boolean;
+  /** Its folder was kept; with neither, it had none any more. */
+  folderKept?: boolean;
+  by?: string;
+  device?: string;
+  /** The owner was told of it. */
+  told?: boolean;
+};
+/** Newest first. With `wait`, whether one's folder goes too isn't known yet: read again. */
+export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
 
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as

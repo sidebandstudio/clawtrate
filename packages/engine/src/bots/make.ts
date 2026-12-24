@@ -17,6 +17,7 @@ import { commandScope } from "../wire/scopes.ts";
 import { chatOfTurn } from "../turns/speaker.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
+import { deletedBy } from "./deleted.ts";
 import { BOT_DECIDERS, stoppingRemoval, type BotRow } from "./record.ts";
 
 /**
@@ -305,7 +306,8 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (state.usedByPerson(row.id)) return { refused: usedRefusal(row.name) };
     if (row.pending > 0 || state.botWorkWaiting(row.id)) return { refused: BUSY };
     // A turn another bot's message or its own check-in started is stopped.
-    return stoppingRemoval(state, row, command.at, { makeId: make.id });
+    const by = deletedBy(state, command);
+    return stoppingRemoval(state, row, command.at, { makeId: make.id, ...by });
   },
 
   /** The engine's, after a client wrote one of the bot's files: a bot a bot made notes it. */
