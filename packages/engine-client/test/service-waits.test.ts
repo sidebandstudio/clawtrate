@@ -252,6 +252,12 @@ it("#4187: a message from Slack says so in its chat, and one written there in Cl
     return all?.length === 2 ? all : undefined;
   });
   expect(items.map(({ via }) => via)).toEqual(["slack", undefined]);
+  // A search says the same of each it finds, by the message's id.
+  const { hits } = await me.apply({ type: "searchMessages", query: "the", botId: null });
+  const found = hits.filter(({ role }) => role === "user");
+  expect(new Map(found.map(({ messageId, via }) => [messageId, via]))).toEqual(
+    new Map(items.map(({ messageId, via }) => [messageId, via])),
+  );
 });
 
 it("#4187: an app that has no place for it says nothing waits, and so does one before an engine that doesn't tell", async () => {

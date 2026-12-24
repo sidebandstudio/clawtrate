@@ -555,6 +555,13 @@
   min-width: 0;
 }
 
+/* A choice looks like the time beside it: the card has the colour a choice has elsewhere. */
+.rrepeat-field .b-select {
+  min-height: 48px;
+  padding-block: 0;
+  background: var(--bg-inset);
+}
+
 .rrepeat-chips {
   display: flex;
   flex-wrap: wrap;

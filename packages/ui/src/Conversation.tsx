@@ -106,6 +106,8 @@ import {
   type UnsentDraft,
 } from "./bots/first-request.ts";
 import { TEAM_CHAT_WORDS, TeamHeading } from "./TeamChat.tsx";
+import { namesHomes } from "./computer-title.ts";
+import { TitleHome } from "./TitleHome.tsx";
 import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
@@ -131,7 +133,6 @@ import {
 } from "./cards/index.ts";
 import { waitTitle } from "./cards/service-card-words.ts";
 import type { ShownWait } from "./cards/service-waits.ts";
-import { SERVICE_NAMES } from "./connections/service-words.ts";
 import { approvalView, questionName } from "./cards/model.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
@@ -223,7 +224,7 @@ import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
 import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
-import { NO_BOTS_WORDS, sentBy, takesChats } from "./whose.ts";
+import { NO_BOTS_WORDS, takesChats, writtenBy } from "./whose.ts";
 import { citedPlace } from "./work/cited-place.ts";
 import type { Handed } from "./work/reader-steps.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
@@ -311,7 +312,7 @@ const Turn = memo(function Turn({
     return <BriefTurn text={itemText(item)} messageId={item.messageId} starter={starter} />;
   const role = item.role === "user" ? "user" : "assistant";
   const time = role === "user" && item.timestamp !== null ? fullDate(item.timestamp) : undefined;
-  const by = sentBy(item.from);
+  const by = writtenBy(item);
   return (
     <div
       className="turn"
@@ -327,14 +328,13 @@ const Turn = memo(function Turn({
     >
       {item.replyTo && <ReplyQuote item={item} />}
       {item.answers && <QuestionQuote item={item} />}
-      {named && by !== null && (
-        <div className="msg-caption" data-over="" data-testid="message-from">
+      {(named || item.via) && by !== null && (
+        <div
+          className="msg-caption"
+          data-over=""
+          data-testid={item.via ? "message-via" : "message-from"}
+        >
           <span>{by}</span>
-        </div>
-      )}
-      {item.via && (
-        <div className="msg-caption" data-over="" data-testid="message-via">
-          <span>From {SERVICE_NAMES[item.via]}</span>
         </div>
       )}
       {role === "assistant" ? (
@@ -358,6 +358,7 @@ const Turn = memo(function Turn({
                   text: itemText(item),
                   cut: userCut(item),
                   from: item.from,
+                  via: item.via,
                 }
               : null
           }
@@ -1465,7 +1466,7 @@ const TranscriptView = memo(function TranscriptView({
       }
       if (at !== null) previous = at;
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
-      const by = item.handedTo ? null : sentBy(item.from);
+      const by = item.handedTo ? null : writtenBy(item);
       const named = by !== lastBy;
       if (!live.echoes.has(item.id)) lastBy = by;
       rows.push(
@@ -2731,14 +2732,14 @@ export function Conversation({
     const from = `${draftScope ?? ""}|${standIn}`;
     if (drawn.carried && draftHome(from) !== from) holdFiles(from, 0);
   }, [drawn.carried, draftScope, standIn]);
-  const homeName = useClawtrateSelector(
-    (state) => state.botHomes?.find((home) => home.current)?.name,
+  const onHome = useClawtrateSelector((state) =>
+    namesHomes(state.botHomes) ? state.botHomes?.find((home) => home.current)?.name : undefined,
   );
   // The team of a team's chat: absent for any other task, and once the team is removed.
   const botTeams = useClawtrateSelector((state) => state.botTeams);
   const team = botTeams?.find((each) => each.id === task?.teamChat?.teamId);
   const [measureName, nameClipped] = useClippedText(bot?.name);
-  const who = homeName ? `${bot?.name}, ${homeName}` : bot?.name;
+  const who = onHome ? `${bot?.name}, ${onHome}` : bot?.name;
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
@@ -2747,8 +2748,8 @@ export function Conversation({
       : `${who}, no task selected. Show details.`
     : "";
 
-  const pillTitle = homeName
-    ? [bot?.name, homeName, task && !task.isMain && !firstRun ? task.title : null]
+  const pillTitle = onHome
+    ? [bot?.name, onHome, task && !task.isMain && !firstRun ? task.title : null]
         .filter(Boolean)
         .join(" · ")
     : task && !firstRun && task.isMain !== true
@@ -3447,7 +3448,7 @@ export function Conversation({
             team={team}
             chat={task!.teamChat!}
             lead={bot}
-            machine={homeName}
+            machine={onHome}
             savedAt={saved?.at ?? null}
           />
         ) : bot ? (
@@ -3462,11 +3463,8 @@ export function Conversation({
             onClick={onOpenPanel}
           >
             <Avatar bot={bot} />
-            {homeName ? (
-              <span className="title-pill-home">
-                <bdi className="title-pill-name">{bot.name}</bdi>
-                <bdi className="title-pill-machine">{homeName}</bdi>
-              </span>
+            {onHome ? (
+              <TitleHome name={bot.name} home={onHome} />
             ) : (
               <bdi ref={measureName} className="title-pill-name">
                 {bot.name}

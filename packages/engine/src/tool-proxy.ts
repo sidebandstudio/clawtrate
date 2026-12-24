@@ -20,6 +20,8 @@ export interface ToolRequest {
   readonly body: string;
   /** This computer's own limit asks before changes, and its program leaves that to the home. */
   readonly asks?: true;
+  /** The file a call of `send_file` names, as this computer offers it, or why it doesn't (`offer.ts`). */
+  readonly offer?: object;
 }
 
 export interface ToolAnswer {

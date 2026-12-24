@@ -404,6 +404,20 @@ describe("the saved views on disk", () => {
     ]);
   });
 
+  it("#4187: keeps the service a message came through, so a kept chat names its account as the live one does", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const items: TranscriptItem[] = [
+      { ...text("u0", "user", "Hello"), via: "slack" },
+      { ...text("u1", "user", "Hi"), via: "elsewhere" as "slack" },
+      text("u2", "user", "Hm"),
+    ];
+    views.keep(PAIRING, live({ a: chat("a", items) }), "a", new Map([["a", null]]));
+    await views.flush();
+    const kept = (await savedViews(dir, testBox()).load(PAIRING))!.chat!.items;
+    expect(kept.map((each) => each.via)).toEqual(["slack", undefined, undefined]);
+  });
+
   it("#3617: keeps that a bot takes none of the person's messages, so its chat opens without the box", async () => {
     const dir = tempDir("views-");
     const views = savedViews(dir, testBox(), { writeMs: 5 });

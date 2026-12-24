@@ -22,6 +22,7 @@ import type {
 import { openTask } from "./handed.ts";
 import { ownEngine } from "./own-engine.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 const url = ownEngine();
 const NY = "America/New_York";
@@ -404,7 +405,7 @@ test("#3890: a save in a time zone chosen by another of its names leaves its rec
   await send(page, PROPOSE_AGAIN);
   const proposal = page.getByTestId("transcript").getByTestId("proposal");
   const card = proposal.getByTestId("repeat-card");
-  await card.getByLabel("Time zone").selectOption("US/Eastern");
+  await pickFrom(card.getByLabel("Time zone"), "Eastern");
   await card.getByRole("button", { name: "Save change" }).click();
   await expect(proposal.getByTestId("proposal-changed")).toHaveText(
     /^Changed to weekdays at 8:30 AM \S.*\.$/,

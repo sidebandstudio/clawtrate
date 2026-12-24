@@ -13,7 +13,6 @@ import {
   refusedWeekLimit,
   saidErrorRows,
   type OutgoingMessage,
-  type PersonShown,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
@@ -39,7 +38,7 @@ import { copyText } from "./clipboard.ts";
 import { wordsShown } from "./cards/question-draft.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
-import { messageOfWords, namedAfter, sentBy } from "./whose.ts";
+import { messageOfWords, namedAfter, writtenBy, type Sent } from "./whose.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { ShelfRow } from "./Composer.tsx";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
@@ -848,7 +847,7 @@ export function MessageActions({
     event.currentTarget.querySelectorAll<HTMLButtonElement>(":scope > button")[next]?.focus();
   };
   const tab = (name: string) => (inside && order.indexOf(name) === at ? 0 : -1);
-  const whose = role === "user" ? messageOfWords(message?.from) : `${env.botName}'s message`;
+  const whose = role === "user" ? messageOfWords(message ?? {}) : `${env.botName}'s message`;
 
   const reactEntries: MenuEntry[] = REACTIONS.map(({ emoji, name }) => ({
     kind: "item",
@@ -1042,13 +1041,14 @@ const accepted = (message: OutgoingMessage) =>
 
 type Replies = {
   // Each with its cut mark (#1257): a reply drawn in part says so in the thread too.
-  history: Array<{
-    key: string;
-    role: "user" | "assistant";
-    text: string;
-    from?: PersonShown | undefined;
-    cut?: CutRef | undefined;
-  }>;
+  history: Array<
+    {
+      key: string;
+      role: "user" | "assistant";
+      text: string;
+      cut?: CutRef | undefined;
+    } & Sent
+  >;
   pending: OutgoingMessage[];
   count: number;
 };
@@ -1078,6 +1078,7 @@ function threadsOf(transcript: Transcript) {
         role: "user",
         text: itemText(item),
         from: item.from,
+        via: item.via,
         cut: userCut(item),
       });
     if (item.role !== "assistant") continue;
@@ -1369,9 +1370,8 @@ export function ThreadView({
       role: string;
       text: string;
       author?: string;
-      from?: PersonShown | undefined;
       cut?: CutRef | undefined;
-    },
+    } & Sent,
     key: string,
   ) => {
     const role = item.role === "user" ? "user" : "assistant";
@@ -1386,7 +1386,7 @@ export function ThreadView({
         data-testid="thread-message"
       >
         <p className="thread-author">
-          {item.author ?? (role === "user" ? (sentBy(item.from) ?? "You") : env.botName)}
+          {item.author ?? (role === "user" ? (writtenBy(item) ?? "You") : env.botName)}
         </p>
         <MessageWords text={item.text} person={role === "user"} bubble={inBubble}>
           {role === "user" ? (

@@ -373,6 +373,10 @@ function opened(
   };
 }
 
+/** Frames asked for and not yet run, so a check waits for the chat's frames and not for a time. */
+let frames = new Set<unknown>();
+/** A frame asked for inside another joins in the same tick the outer one leaves, so this waits for both. */
+const framesRun = () => until(() => frames.size === 0);
 beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
@@ -381,7 +385,15 @@ beforeEach(() => {
   scroll.scrollTo.mockClear();
   scroll.scrollToEnd.mockClear();
   scroll.setVisibleContentAnchorOffset.mockClear();
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  const pending = (frames = new Set());
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
+    const id = setTimeout(() => {
+      pending.delete(id);
+      run();
+    }, 0);
+    pending.add(id);
+    return id;
+  });
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -610,7 +622,7 @@ async function scrolled(drawn: Drawn, y: number, content: number) {
 async function grows(drawn: Drawn, content: number) {
   await act(async () => {
     one(drawn, "transcript").props.onContentSizeChange(390, content);
-    await sleep(5);
+    await framesRun();
   });
 }
 
@@ -1090,7 +1102,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
             layoutMeasurement: { height: 700 },
           },
         });
-        await sleep(5);
+        await framesRun();
       });
     };
     const backBy = () =>

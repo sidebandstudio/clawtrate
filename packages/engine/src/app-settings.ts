@@ -21,13 +21,18 @@ export interface AppSetting {
   /** What it is called where a sentence starts, and inside one where that differs. */
   readonly title: string;
   readonly inside?: string;
+  /** Whether a sentence says "are" of it. */
+  readonly plural?: true;
   /** The values a bot may give; absent where they are the app's own names. */
   readonly values?: readonly string[];
+  /** Whose it is, where a device has one for each: a bot's or a chat's. */
+  readonly of?: "bot" | "chat";
 }
 
 const SWITCH = ["on", "off"] as const;
 const APPEARANCE = "Settings › Appearance";
 const ADVANCED = "Settings › Advanced";
+const NOTIFICATIONS = "Settings › Notifications";
 
 /** Every setting of the app's a bot changes. The app keeps its own list of them. */
 export const APP_SETTINGS = {
@@ -41,6 +46,21 @@ export const APP_SETTINGS = {
   },
   show_commands: { place: ADVANCED, title: "Show commands", values: SWITCH },
   show_thinking: { place: ADVANCED, title: "Show thinking", values: SWITCH },
+  notifications: {
+    ...{ place: NOTIFICATIONS, title: "Notifications", inside: "notifications" },
+    ...{ plural: true, values: SWITCH },
+  },
+  bot_notifications: {
+    ...{ place: NOTIFICATIONS, title: "Notifications", inside: "notifications" },
+    ...{ plural: true, values: SWITCH, of: "bot" },
+  },
+  chat_notifications: {
+    ...{ place: "the chat's Details", title: "Notifications", inside: "notifications" },
+    ...{ plural: true, values: ["on", "off", "bot"], of: "chat" },
+  },
+  quiet_hours: {
+    ...{ place: NOTIFICATIONS, title: "Quiet hours", inside: "quiet hours", plural: true },
+  },
 } as const satisfies Record<string, AppSetting>;
 export type AppSettingName = keyof typeof APP_SETTINGS;
 
@@ -60,10 +80,47 @@ export interface AppValue {
   name: string;
 }
 
+/** The times quiet hours are from and until, as a bot gives them. */
+const HOURS = /^([01]?\d|2[0-3]):([0-5]\d)\s*[-–]\s*([01]?\d|2[0-3]):([0-5]\d)$/;
+/** A time of day, as a bot gives one. */
+const CLOCK = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+/** Quiet hours as an app keeps them: whether they are on, and their times, which stay while off. */
+const QUIET = /^(on|off) ([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
+
+/** What an app's read has beside its settings: its device's clock, as "Wednesday, 17:40". */
+const DEVICE_TIME = "device_time";
+/** Off until a moment (#5081), as an app keeps it; a chat's own setting may be on after it. */
+const OFF_UNTIL = /^off until \d{1,16}(?: then on)?$/;
+/** Whether `value` is off until a moment. Its name is that end, by the device's clock. */
+export const hasEnd = ({ value }: Pick<AppValue, "value">): boolean => OFF_UNTIL.test(value);
+
+/**
+ * The end a bot gave notifications that go off, as the app is sent it: in an hour, tomorrow morning
+ * or the next time the device's clock shows a time. Undefined for anything else.
+ */
+export function appEndOf(name: AppSettingName, until: string): string | undefined {
+  const given = until.trim().toLowerCase();
+  const time = CLOCK.exec(given);
+  const end = time ? `${time[1]!.padStart(2, "0")}:${time[2]}` : given;
+  return isNotifications(name) && (time || ["hour", "morning"].includes(end))
+    ? `off ${end}`
+    : undefined;
+}
+/** Whether it is about whether notifications come, which can be off for a while. */
+const isNotifications = (name: string) => name.endsWith("notifications");
+
 /** A value a bot gave, as the app is sent it; undefined for one the setting doesn't have. */
 export function appValueOf(name: AppSettingName, given: string): string | undefined {
   const { values } = settingOf(name);
   const value = given.trim();
+  if (name === "quiet_hours") {
+    if (["on", "off"].includes(value.toLowerCase())) return value.toLowerCase();
+    const [from, to] = [HOURS.exec(value)].flatMap(
+      (at) => at && [`${at[1]!.padStart(2, "0")}:${at[2]}`, `${at[3]!.padStart(2, "0")}:${at[4]}`],
+    );
+    // From and until the same minute is no time at all.
+    return from == null || from === to ? undefined : `${from}-${to}`;
+  }
   if (values === undefined) return nameOf(value) === value ? value : undefined;
   return values.find((each) => each === value.toLowerCase());
 }
@@ -77,6 +134,10 @@ export type AppRefusal =
   | "changed"
   /** The person is editing a theme, which a pick would close. */
   | "busy"
+  /** Notifications are off on that device, where nothing else of them can be changed. */
+  | "notifications-off"
+  /** The end an Undo would put back is over. */
+  | "passed"
   /** The device didn't keep it, so nothing was changed. */
   | "not-saved"
   /** The app has no window open, which holds this setting. */
@@ -88,6 +149,8 @@ const REFUSALS: readonly AppRefusal[] = [
   "not-found",
   "changed",
   "busy",
+  "notifications-off",
+  "passed",
   "not-saved",
   "no-window",
   "no-answer",
@@ -95,7 +158,8 @@ const REFUSALS: readonly AppRefusal[] = [
 
 /** What an app answered, after the engine checked its shape. */
 export type AppAnswer =
-  | { settings: { setting: AppSettingName; name: string; choices?: string[] }[] }
+  /** `time`: what that device's clock shows. */
+  | { settings: { setting: AppSettingName; name: string; choices?: string[] }[]; time?: string }
   | { set: { from: AppValue; to: AppValue } }
   | { refused: AppRefusal; choices?: string[] };
 
@@ -201,15 +265,22 @@ export function checkedAppAnswer(
         ? []
         : [{ setting: each.setting, name, ...(choices && { choices }) }];
     });
-    return { settings: settings.slice(0, MAX_CHOICES) };
+    const clock = value.settings.find((each) => isRecord(each) && each.setting === DEVICE_TIME);
+    const time = nameOf((clock as Record<string, unknown> | undefined)?.name);
+    return { settings: settings.slice(0, MAX_CHOICES), ...(time !== undefined && { time }) };
   }
   if (!keysAre(value, ["set"]) || !isRecord(value.set) || !keysAre(value.set, ["from", "to"]))
     return undefined;
   const [from, to] = [valueOf(value.set.from), valueOf(value.set.to)];
   if (from === undefined || to === undefined || !isAppSettingName(setting)) return undefined;
-  // A line says a switch's own value: anything else isn't one.
+  // A line goes by the value where the setting has fixed ones: anything else isn't one.
   const { values } = settingOf(setting);
-  const fits = ({ value: each }: AppValue) => values !== SWITCH || values.includes(each as "on");
+  const fits = ({ value: each }: AppValue) =>
+    setting === "quiet_hours"
+      ? QUIET.test(each)
+      : values === undefined ||
+        values.includes(each) ||
+        (isNotifications(setting) && hasEnd({ value: each }));
   return fits(from) && fits(to) ? { set: { from, to } } : undefined;
 }
 
@@ -257,6 +328,9 @@ export function createAppRequests(): AppRequests {
       if (asked.setting !== undefined && !carrier.carries(asked.setting))
         return Promise.resolve({ kind: "older" });
       const requestId = randomUUID();
+      // The chat a read is asked in says nothing to an app that keeps nothing of a chat.
+      const { of: _, ...rest } = asked;
+      const sent = asked.do === "read" && !carrier.carries("chat_notifications") ? rest : asked;
       return new Promise<AppOutcome>((resolve) => {
         const ended = () => settle({ kind: "ended" });
         const settle = (outcome: AppOutcome) => {
@@ -266,7 +340,7 @@ export function createAppRequests(): AppRequests {
         };
         waiting.set(requestId, { asked, carrier, settle });
         signal?.addEventListener("abort", ended);
-        carrier.send({ requestId, ...asked });
+        carrier.send({ requestId, ...sent });
       });
     },
   };
@@ -276,25 +350,73 @@ const PREFIX = settingKey("app-setting", "");
 /** Whether a line's setting is one of the app's, which only that app can put back. */
 export const isAppSettingKey = (setting: string): boolean => setting.startsWith(PREFIX);
 
-/** What a line keeps of the change: its app, the setting, and its value before and after. */
+/** Where a change was made, and the name then of the bot it is about, or whose chat it is. */
+export interface AppChangeAt {
+  device?: string;
+  about?: string;
+}
+
+/**
+ * What a line keeps of the change: its app, the setting, the bot or chat it is `of`, and its value
+ * before and after.
+ */
 export function appSettingChange({ setting: key, from, to }: SettingChange) {
-  const [app, setting] = key.slice(PREFIX.length).split("/") as [string, AppSettingName];
-  return { app, setting, from: from as AppValue, to: to as AppValue & { device?: string } };
+  const [app, setting, of] = key.slice(PREFIX.length).split("/") as [
+    ...[app: string, setting: AppSettingName],
+    of?: string,
+  ];
+  return { app, setting, of, from: from as AppValue, to: to as AppValue & AppChangeAt };
 }
 
 const onDevice = (device: string | undefined) => (device === undefined ? "" : ` on ${device}`);
 const isSwitch = (setting: AppSettingName) => settingOf(setting).values === SWITCH;
+/** Whether quiet hours are off, by the value the app keeps. */
+const isOff = ({ value }: AppValue) => value.startsWith("off ");
+/** What a setting is called where a sentence starts, of the bot or chat `about`. */
+export const appSettingTitle = (setting: AppSettingName, about?: string): string => {
+  const { title, of } = settingOf(setting);
+  if (of === undefined) return title;
+  return of === "chat" ? `${title} for this chat` : `${title} from ${about ?? "that bot"}`;
+};
+export const isOrAre = (setting: AppSettingName) => (settingOf(setting).plural ? "are" : "is");
 
 /** What a person reads of a change and of its Undo. */
 export const APP_SETTING_WORDS = {
-  said(bot: string, setting: AppSettingName, to: AppValue, device: string | undefined) {
+  said(
+    bot: string,
+    setting: AppSettingName,
+    to: AppValue,
+    { device, about, own }: AppChangeAt & { own?: boolean },
+  ) {
     const { title, inside = title } = settingOf(setting);
+    const until = hasEnd(to) ? ` until ${to.name}` : "";
+    const turned = `${bot} turned ${until === "" ? to.value : "off"}`;
+    if (setting === "quiet_hours")
+      return isOff(to)
+        ? `${bot} turned off ${inside}${onDevice(device)}.`
+        : `${bot} set ${inside}${onDevice(device)}: ${to.name}.`;
+    if (setting === "bot_notifications")
+      return own
+        ? `${turned} its own ${inside}${onDevice(device)}${until}.`
+        : `${turned} ${inside} from ${about ?? "that bot"}${onDevice(device)}${until}.`;
+    if (setting === "chat_notifications")
+      return to.value === "bot"
+        ? `${appSettingTitle(setting)} now follow ${bot}'s${onDevice(device)}.`
+        : `${turned} ${inside} for this chat${onDevice(device)}${until}.`;
     return isSwitch(setting)
-      ? `${bot} turned ${to.value} ${inside}${onDevice(device)}.`
+      ? `${turned} ${inside}${onDevice(device)}${until}.`
       : `${bot} set ${inside} to ${to.name}${onDevice(device)}.`;
   },
-  undone: (setting: AppSettingName, from: AppValue, device: string | undefined) =>
-    `${settingOf(setting).title} is ${isSwitch(setting) ? from.value : from.name} again${onDevice(device)}.`,
+  undone(setting: AppSettingName, from: AppValue, { device, about }: AppChangeAt) {
+    const title = appSettingTitle(setting, about);
+    if (hasEnd(from))
+      return `${title} ${isOrAre(setting)} off again${onDevice(device)} until ${from.name}.`;
+    if (setting === "chat_notifications" && from.value === "bot")
+      return `${title} follow ${about ?? "its bot"}'s again${onDevice(device)}.`;
+    const fixed = isSwitch(setting) || setting === "chat_notifications";
+    const now = setting === "quiet_hours" && isOff(from) ? "off" : fixed ? from.value : from.name;
+    return `${title} ${isOrAre(setting)} ${now} again${onDevice(device)}.`;
+  },
   /** Why an Undo is refused, said after "Undo didn't go through:". */
   noApp: (device: string | undefined) =>
     `Open Clawtrate on ${device ?? "that device"} to change this back.`,
@@ -307,6 +429,9 @@ export const APP_SETTING_WORDS = {
     "through. Open it there, then try again.",
   busy: (device: string | undefined) =>
     `A theme is being edited on ${device ?? "that device"}. Try again once that's done.`,
+  notificationsOff: (device: string | undefined) =>
+    `Notifications are off on ${device ?? "that device"}. Turn them on there first.`,
+  passed: "That time has passed, so nothing was changed.",
   notSaved: (device: string | undefined) =>
     `Clawtrate on ${device ?? "that device"} couldn't save it. Try again.`,
   notThere: (name: string) => `${name} isn't there any more, so nothing was changed.`,
@@ -315,7 +440,7 @@ export const APP_SETTING_WORDS = {
 /** The sentence of a change's line once it is undone. */
 export const appSettingUndone = (change: SettingChange): string => {
   const { setting, from, to } = appSettingChange(change);
-  return APP_SETTING_WORDS.undone(setting, from, to.device);
+  return APP_SETTING_WORDS.undone(setting, from, to);
 };
 
 export const APP_SETTING_DECIDERS: Record<string, Decider> = {
@@ -325,17 +450,25 @@ export const APP_SETTING_DECIDERS: Record<string, Decider> = {
    * of earlier changes of that setting there lose their Undo.
    */
   "app-setting.changed.bot"(state, command, newId) {
-    const { botId, taskId, app, setting, from, to, device } = command.payload;
+    const { botId, taskId, app, setting, of, from, to, device } = command.payload;
     const bot = typeof botId === "string" ? state.bot(botId) : undefined;
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
     if (bot === undefined || task === undefined || task.botId !== bot.id)
       return { refused: "That task is not the bot's." };
-    const named = typeof device === "string" ? device : undefined;
-    const key = `${PREFIX}${String(app)}/${String(setting)}`;
+    const name = setting as AppSettingName;
+    // The bot it is about, by its name now; a chat's is its own bot, whose setting it may follow.
+    const about = settingOf(name).of === "chat" ? bot : state.bot(String(of));
+    const at: AppChangeAt = {
+      ...(typeof device === "string" && { device }),
+      ...(about !== undefined && { about: about.name }),
+    };
+    const key = [`${PREFIX}${String(app)}`, name, ...(typeof of === "string" ? [of] : [])].join(
+      "/",
+    );
     const after = to as AppValue;
     const change: SettingChange = {
       ...{ changeId: command.id, setting: key, botId: bot.id, from },
-      ...{ to: { ...after, ...(named !== undefined && { device: named }) }, undone: false },
+      ...{ to: { ...after, ...at }, undone: false },
     };
     return {
       events: [
@@ -346,7 +479,7 @@ export const APP_SETTING_DECIDERS: Record<string, Decider> = {
           payload: {
             messageId: newId(),
             role: "system",
-            text: APP_SETTING_WORDS.said(bot.name, setting as AppSettingName, after, named),
+            text: APP_SETTING_WORDS.said(bot.name, name, after, { ...at, own: of === bot.id }),
             status: "whole",
             ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
             change,
@@ -368,7 +501,7 @@ export async function putAppSettingBack(
   change: SettingChange,
 ): Promise<NotPutBack | undefined> {
   const W = APP_SETTING_WORDS;
-  const { app, setting, from, to } = appSettingChange(change);
+  const { app, setting, of, from, to } = appSettingChange(change);
   const known = requests.device(app);
   if (known === undefined && app !== THIS_COMPUTER) return { reason: W.notPaired };
   const device = known?.name ?? to.device;
@@ -376,6 +509,7 @@ export async function putAppSettingBack(
   const unknown: NotPutBack = { reason: W.gone(device), kind: "undo-unknown" };
   const outcome = await requests.ask(app, {
     ...{ do: "put-back", setting, value: from.value, was: to.value },
+    ...(of !== undefined && { of }),
   });
   if (outcome.kind === "closed") return again(W.noApp(device));
   if (outcome.kind === "older") return again(W.olderApp(device));
@@ -390,12 +524,20 @@ export async function putAppSettingBack(
       return unknown;
     case "busy":
       return again(W.busy(device));
+    case "notifications-off":
+      return again(W.notificationsOff(device));
+    case "passed":
+      return { reason: W.passed };
     case "not-saved":
       return again(W.notSaved(device));
     case "not-allowed":
       return again(W.olderApp(device));
     case "not-found":
-      return { reason: W.notThere(from.name) };
+      return {
+        reason: W.notThere(
+          of === undefined ? from.name : setting === "chat_notifications" ? "That chat" : to.about!,
+        ),
+      };
     case "changed":
       return { reason: SETTING_CHANGE_CHANGED_SINCE };
   }

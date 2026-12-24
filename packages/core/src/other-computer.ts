@@ -6,6 +6,12 @@ import type { JoinWait } from "./joining.ts";
 import type { KeyMissing } from "./phone-wifi.ts";
 import type { ConnectionState, KeyFound } from "./types.ts";
 
+/**
+ * The end of the name of the app's own engine while this Mac's background engine is listed beside it
+ * ("This Mac, while Clawtrate is open"): until when its bots work.
+ */
+export const WHILE_OPEN = "while Clawtrate is open";
+
 /** The other computer the host remembers, on the connection the window draws. */
 export type OtherComputer = {
   /** What the app calls it: the name its engine reports, else its address without the port. */

@@ -867,8 +867,9 @@ export class EngineRecord {
       ...botsDeleted(state, command, decision.events),
     ];
     // Who sent a client's messages and routines is the server's word, never the payload's.
+    const team = state.team();
     const events = [...decision.events, ...changed].map((event) =>
-      this.#append(command, stamped(command.kind, command.from, event)),
+      this.#append(command, stamped(command.kind, command.from, event, team)),
     );
     // A line about words taken back goes as a waiting message does, so every app drops it.
     for (const { kind, taskId } of decision.events) {

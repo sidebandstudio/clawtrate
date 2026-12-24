@@ -21,6 +21,7 @@ import type { SettingsView } from "./settings.ts";
 import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
+import type { KeptReaction } from "./tasks/marks.ts";
 import type { Retry } from "./turns/retry.ts";
 import type { From, SaidThere, Speaker } from "./turns/speaker.ts";
 import type {
@@ -311,6 +312,13 @@ export interface StateView
   outside(taskId: string): Outside | undefined;
   /** Who started the chat; null for the original owner, and for one several people's words did. */
   chatFrom(taskId: string): string | null;
+  /**
+   * With a team, the chats unread for a person besides the original owner, by id, each with when they
+   * marked it so themselves, else null.
+   */
+  unreadOf(person: string): ReadonlyMap<string, number | null>;
+  /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
+  reactionsOn(messageIds: readonly string[]): ReadonlyMap<string, readonly KeptReaction[]>;
   /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */
   chatsFrom(): ReadonlyMap<string, string>;
   /** The first open request of the task that `takes` says yes to, as the list carries it. */
@@ -320,7 +328,8 @@ export interface StateView
   ): ShellAsking | undefined;
   /**
    * Of each of these messages, by its id, whose words it holds (`speakerOf`) and who sent it: null
-   * for nobody's device, undefined for a message no person sent. One with no person from before
+   * for nobody's device, undefined for a message no person sent. One from Slack or Discord holds
+   * several people's words, and who linked the bot there sent it. One with no person from before
    * the team began is the original owner's, as in `wordsOf`.
    */
   writersOf(

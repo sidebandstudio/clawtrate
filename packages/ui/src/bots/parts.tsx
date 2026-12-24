@@ -4,10 +4,19 @@
 
 import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB, type ConnectionState } from "@clawtrate/core";
 import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { spokenAfter } from "../announcer.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
+import { isTyped, typedOn, type Typed } from "../type-ahead.ts";
 import { CheckIcon, ChevronIcon, ClockIcon, CloseIcon, CopyIcon, WarnIcon } from "../icons.tsx";
 import { CopyValue } from "../AccessBar.tsx";
 import { CommandText } from "../CommandText.tsx";
@@ -169,7 +178,14 @@ export function CodeBlock({ code }: { code: string }) {
   );
 }
 
-type Choice = { value: string; label: string; disabled?: boolean; note?: string };
+type Choice = {
+  value: string;
+  label: string;
+  disabled?: boolean;
+  note?: string;
+  /** Choices one after another with the same group stand under its name. */
+  group?: string;
+};
 
 /** A row of a select's menu that does something other than choose. */
 export type SelectRow = {
@@ -203,12 +219,15 @@ export function Select({
   rows = [],
   section,
   onChoose,
+  onKeep,
   disabled,
   testId,
   labelShown = true,
   describedBy,
   none,
   roomy = false,
+  field = {},
+  overPage = false,
 }: {
   label: string;
   value: string;
@@ -217,7 +236,10 @@ export function Select({
   rows?: SelectRow[];
   /** A second section after them. */
   section?: SelectSection;
+  /** Another choice than the one it has. */
   onChoose: (value: string) => void;
+  /** The choice it has already, chosen again. */
+  onKeep?: () => void;
   disabled?: boolean;
   testId?: string;
   /** False where a heading above already says it: the label is then only the select's name. */
@@ -228,9 +250,32 @@ export function Select({
   none?: string;
   /** Its choices' notes stand on lines of their own, each half a row more. */
   roomy?: boolean;
+  /** Its place in a form: the id its label names, its own class, and the form's marks on it. */
+  field?: Pick<ComponentProps<"button">, "id" | "className" | "aria-invalid"> & {
+    [mark: `data-${string}`]: string | boolean | undefined;
+  };
+  /** In a place that cuts off what reaches past it, such as a card in a chat: see `Menu`. */
+  overPage?: boolean;
 }) {
+  const button = useRef<HTMLButtonElement>(null);
+  // A press on its label puts the keyboard in it, as in any field, and opens nothing.
+  useEffect(() => {
+    const press = (event: MouseEvent) => {
+      event.preventDefault();
+      button.current?.focus();
+    };
+    const labels = [...(button.current?.labels ?? [])];
+    for (const each of labels) each.addEventListener("click", press);
+    return () => {
+      for (const each of labels) each.removeEventListener("click", press);
+    };
+  }, [field.id]);
   // Where the menu opens: the select's own box, taken when it opens.
-  const [anchor, setAnchor] = useState<{ rect: DOMRect; element: HTMLButtonElement } | null>(null);
+  const [anchor, setAnchor] = useState<{
+    rect: DOMRect;
+    element: HTMLButtonElement;
+    typed: Typed | null;
+  } | null>(null);
   // Nothing to choose, or not allowed: an open menu closes, and none opens (#406). The rows after
   // the choices ("View more", a typed id) and the second section count as something to choose.
   const unavailable =
@@ -245,6 +290,29 @@ export function Select({
   const [moreFor, setMoreFor] = useState<string | null>(null);
   const moreKey = (each: SelectRow) => `${each.label}\n${each.line ?? ""}`;
   const panelId = useId();
+  const opened = anchor?.element;
+  // The menu stays by the field when the page scrolls under it or the window's size changes, and
+  // closes when the field scrolls out of sight.
+  useEffect(() => {
+    if (!opened) return;
+    const place = (event: Event) => {
+      const scrolled = event.target instanceof Element ? event.target : null;
+      if (scrolled?.closest('[role="menu"]')) return;
+      const rect = opened.getBoundingClientRect();
+      const seen = scrolled?.contains(opened) ? scrolled.getBoundingClientRect() : null;
+      if (seen && (rect.bottom <= seen.top || rect.top >= seen.bottom)) {
+        setAnchor(null);
+        opened.focus({ preventScroll: true });
+      } else setAnchor((was) => was && { ...was, rect });
+    };
+    const view = document.defaultView;
+    document.addEventListener("scroll", place, true);
+    view?.addEventListener("resize", place);
+    return () => {
+      document.removeEventListener("scroll", place, true);
+      view?.removeEventListener("resize", place);
+    };
+  }, [opened]);
   const close = useCallback(
     (refocus: boolean) => {
       const element = anchor?.element;
@@ -253,11 +321,15 @@ export function Select({
     },
     [anchor],
   );
-  const openFrom = (element: HTMLButtonElement) => {
+  // Its form became one to read only: an open menu closes too.
+  useEffect(() => {
+    if (opened?.matches?.(":disabled")) close(false);
+  });
+  const openFrom = (element: HTMLButtonElement, typed: Typed | null = null) => {
     if (unavailable) return;
     setExpanding(false);
     setMoreFor(null);
-    setAnchor({ rect: element.getBoundingClientRect(), element });
+    setAnchor({ rect: element.getBoundingClientRect(), element, typed });
   };
   const radio = (choice: Choice): MenuEntry => ({
     kind: "radio",
@@ -267,7 +339,8 @@ export function Select({
     onSelect: () => {
       if (unavailable || choice.disabled) return;
       close(true);
-      onChoose(choice.value);
+      if (choice.value === value) onKeep?.();
+      else onChoose(choice.value);
     },
   });
   const row = (each: SelectRow): MenuEntry => ({
@@ -283,7 +356,15 @@ export function Select({
     },
   });
   const entries: MenuEntry[] = [
-    ...choices.map(radio),
+    ...choices.flatMap((choice, n): MenuEntry[] =>
+      choice.group === undefined || choice.group === choices[n - 1]?.group
+        ? [radio(choice)]
+        : [
+            ...(n > 0 ? [{ kind: "rule" as const }] : []),
+            { kind: "label", text: choice.group },
+            radio(choice),
+          ],
+    ),
     ...rows.flatMap((each, n): MenuEntry[] => {
       if (each.line === undefined) return [row(each)];
       const id = `${panelId}-${n}`;
@@ -339,7 +420,9 @@ export function Select({
   // The menu stays inside the dialog it opens in (or the window): under the select when it fits,
   // else above it where there is more room, and it scrolls past that height.
   const box = anchor?.element.closest("dialog")?.getBoundingClientRect() ?? null;
-  const floor = Math.min(innerHeight, box?.bottom ?? innerHeight) - 8;
+  // Only an open one asks how large the window is.
+  const [wide, tall] = anchor ? [innerWidth, innerHeight] : [0, 0];
+  const floor = Math.min(tall, box?.bottom ?? tall) - 8;
   const ceiling = Math.max(0, box?.top ?? 0) + 8;
   // A panel of text takes about a row for each of its lines.
   const rowsTall = entries.reduce(
@@ -352,12 +435,16 @@ export function Select({
   const above = rect ? rect.top - 6 - ceiling : 0;
   const under = below >= wanted || below >= above;
   const height = Math.max(MENU_ROW, Math.min(wanted, under ? below : above));
+  const right = box?.right ?? wide;
+  const left = rect ? Math.max(8, Math.min(rect.left, right - 228)) : 0;
   const top = rect ? (under ? rect.bottom + 6 : rect.top - 6 - height) : 0;
   return (
     <>
       <button
+        {...field}
+        ref={button}
         type="button"
-        className="b-select"
+        className={field.className ? `b-select ${field.className}` : "b-select"}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${label}: ${shown}`}
@@ -367,10 +454,10 @@ export function Select({
         data-testid={testId}
         onClick={(event) => (open ? setAnchor(null) : openFrom(event.currentTarget))}
         onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            openFrom(event.currentTarget);
-          }
+          const typed = isTyped(event) ? typedOn(null, event.key, event.timeStamp) : null;
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && !typed) return;
+          event.preventDefault();
+          openFrom(event.currentTarget, typed);
         }}
       >
         {labelShown && <small>{label}</small>}
@@ -383,14 +470,17 @@ export function Select({
           entries={entries}
           onClose={close}
           trigger={anchor.element}
+          typed={anchor.typed}
           onEscape={onEscape}
           className="b-menu"
+          overPage={overPage}
           {...(focusAt !== undefined ? { focusAt } : {})}
           style={{
             position: "fixed",
-            left: Math.max(8, Math.min(rect.left, innerWidth - 228)),
+            left,
             top,
             minWidth: Math.max(200, rect.width),
+            maxWidth: right - left - 8,
             maxHeight: height,
             overflowY: "auto",
           }}

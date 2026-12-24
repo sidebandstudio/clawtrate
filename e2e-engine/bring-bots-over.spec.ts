@@ -11,6 +11,7 @@ import { scriptedAgents } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import { makeHome } from "../packages/import/test/make-home.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 /** The scripted agents, each signed in as the engine's look sees it. */
 const signedIn = () =>
@@ -93,8 +94,8 @@ async function bringsBoth(
     await sheet.getByRole("button", { name: "Bring over" }).click();
     await expect(sheet.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
     await expect(sheet.getByTestId("bring-bot")).toHaveText([/^Pebble/, /^Scout/]);
-    await sheet.getByRole("combobox", { name: "Runs on, Pebble" }).selectOption("codex");
-    await sheet.getByRole("combobox", { name: "Runs on, Scout" }).selectOption("claude");
+    await pickFrom(sheet.getByRole("button", { name: /^Runs on, Pebble: / }), "Codex");
+    await pickFrom(sheet.getByRole("button", { name: /^Runs on, Scout: / }), "Claude Code");
     await sheet.getByRole("button", { name: "Bring 2 bots over" }).click();
     await expect(sheet.getByRole("heading", { name: "2 bots are here" })).toBeVisible({
       timeout: 30_000,

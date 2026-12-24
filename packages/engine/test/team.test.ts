@@ -19,6 +19,7 @@ import { mayAllow, roleRefusal } from "../src/devices/roles.ts";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
 import { ONLY_THEIRS } from "../src/chat/work.ts";
 import type { GoogleUse } from "../src/connections/accounts.ts";
+import { localPerson } from "../src/connections/record.ts";
 import { computerTool } from "../src/tools/computer.ts";
 import { createFileStore, taskFileReader } from "../src/tools/files.ts";
 import { googleTools } from "../src/tools/google.ts";
@@ -1398,7 +1399,7 @@ describe("#3617: what each role may ask for", () => {
     expect(turn(lead.messageId)?.stopRequested).toBe(true);
   });
 
-  it("#3617: a message that came through Slack or Discord is nobody's own in the app", async () => {
+  it("#3617: a message that came through Slack or Discord is nobody's own to change in the app", async () => {
     const e = engine();
     const { sam, me } = await apps(e);
     const { taskId, messageId } = e.send(e.chat(e.ada, MEMBERS), MEMBERS);
@@ -1409,11 +1410,48 @@ describe("#3617: what each role may ask for", () => {
     };
     expect(await shown(sam)).toMatchObject({ from: { you: true }, message: undefined });
     e.db.prepare("UPDATE messages SET via = 'slack' WHERE id = ?").run(messageId);
-    expect(await shown(sam)).toEqual({ from: undefined, message: true });
-    expect(await shown(me)).toEqual({ from: undefined, message: undefined });
+    // It says whose account it came from, and is still not theirs to change.
+    expect(await shown(sam)).toEqual({ from: { name: "sam", you: true }, message: true });
+    expect(await shown(me)).toEqual({ from: { name: "sam" }, message: undefined });
     expect(await request(sam, "command", "message.delete", { messageId })).toMatchObject(
       only("change this message"),
     );
+  });
+
+  it("#4187: with a team, each app is told whose account a message from Slack or Discord came from, with no link left to it, also as a search finds it", async () => {
+    const e = engine();
+    const { sam, kit, me } = await apps(e);
+    const came = (person: string, via: string) => {
+      const said = { botId: e.ada, person, text: "Hello", via, waits: false };
+      const { events } = e.commit("chat.message", said);
+      return events.find(({ kind }) => kind === "message.sent")!;
+    };
+    const sent = [came(localPerson(e.db), "slack"), came("kit", "discord")];
+    expect(e.db.prepare("SELECT count(*) AS n FROM chat_links").get()).toEqual({ n: 0 });
+    const told = async (peer: Peer) => {
+      const { value } = await request(peer, "read", "messages.search", { text: "Hello" });
+      const { hits } = value as { hits: Frame[] };
+      const shown = [];
+      for (const { taskId, payload } of sent) {
+        const { messages } = await snapshotOf(peer, taskId!);
+        const { from, via } = messages.find(({ id }) => id === payload.messageId)!;
+        const hit = hits.find(({ messageId }) => messageId === payload.messageId)!;
+        expect({ from: hit.from, via: hit.via }).toEqual({ from, via });
+        shown.push({ from, via });
+      }
+      return shown;
+    };
+    const as = (owner: Frame, kits: Frame) => [
+      { from: owner, via: "slack" },
+      { from: kits, via: "discord" },
+    ];
+    const [mine, kits] = [{ owner: true }, { name: "kit" }];
+    expect(await told(me)).toEqual(as({ ...mine, you: true }, kits));
+    expect(await told(kit)).toEqual(as(mine, { ...kits, you: true }));
+    expect(await told(sam)).toEqual(as(mine, kits));
+    // Someone who left the team is still who sent it.
+    e.db.exec("UPDATE people SET removed_at = 5 WHERE id = 'kit'");
+    expect(await told(me)).toEqual(as({ ...mine, you: true }, kits));
   });
 
   it("#3617: a Member's device reads a chat, and gets no usage in it, in its list or in the counts", async () => {
@@ -2423,31 +2461,6 @@ describe("#3617: what each role may ask for", () => {
     const named = await request(peer, "call", "device.rename", { deviceId, name: "Kitchen" });
     expect(named).toMatchObject({ ok: true });
     expect(await request(peer, "call", "device.revoke", { deviceId })).toMatchObject({ ok: true });
-  });
-
-  it("#3617: with a team, what one person has read is read for everyone, and a message's reactions are one set", async () => {
-    const e = engine();
-    addPerson(e.db);
-    const { taskId, messageId, turnId } = e.working(e.ada, OWNERS);
-    e.end(turnId);
-    const credential = deviceOf(e, "sam", DEVICES);
-    const server = await serve(e.record);
-    const sam = (await welcomed(server.port, { credential })).peer;
-    const me = await owner(server.port);
-    const seen = () => {
-      const task = e.record.shell().tasks.find(({ id }) => id === taskId)!;
-      const message = e.record.snapshot(taskId).messages.find(({ id }) => id === messageId)!;
-      return [task.unread, message.reactions];
-    };
-    const send = async (peer: Peer, kind: string, payload: Frame) =>
-      expect(await request(peer, "command", kind, payload)).toMatchObject({ ok: true });
-    await send(me, "task.mark", { taskId, unread: true });
-    await send(me, "message.react", { messageId, emoji: "👍" });
-    expect(seen()).toEqual([true, ["👍"]]);
-    await send(sam, "task.mark", { taskId, unread: false });
-    await send(sam, "message.react", { messageId, emoji: "🎉" });
-    await send(sam, "message.react", { messageId, emoji: "👍", remove: true });
-    expect(seen()).toEqual([false, ["🎉"]]);
   });
 
   it("#3617: a Manager may add a bot from a Clawtrate file, and a Member may not", async () => {

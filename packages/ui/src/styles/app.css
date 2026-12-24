@@ -1007,6 +1007,23 @@ textarea {
   color: var(--text-muted);
 }
 
+/* Until when the app's own bots work is never cut: it goes under the name, and the pill grows. */
+.title-pill:has(.title-pill-machine[data-until]) {
+  height: auto;
+  min-height: var(--title-pill-height);
+  padding-block: 2px;
+}
+
+.title-pill-machine[data-until] {
+  max-width: none;
+  overflow: visible;
+  white-space: normal;
+}
+
+.title-pill-machine[data-until] > span {
+  display: inline-block;
+}
+
 .conversation-header .title-pill-task {
   flex: 1 1 0;
 }
@@ -4943,6 +4960,18 @@ button.settings-card-open:hover {
 
 .rail .bot:has(.bot-machine) > .presence {
   grid-row: 1 / 3;
+}
+
+/* Until when the app's own bots work has the third line, and wraps rather than being cut. */
+.rail .bot:has(.bot-until) > .presence {
+  grid-row: 1 / 4;
+}
+
+.bot-until {
+  grid-column: 2;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.25;
 }
 
 .bot-machine {

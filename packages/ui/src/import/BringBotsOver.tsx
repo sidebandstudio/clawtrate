@@ -13,6 +13,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { Select } from "../bots/parts.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
@@ -387,7 +388,8 @@ function Choose({
               data-testid="bring-bot"
             >
               {/* The row is the checkbox's label, so a press anywhere on it toggles; the checkbox
-                  keeps its own name, and a press on the select inside it only opens the select. */}
+                  keeps its own name, and a press on the choice inside it, or in that choice's
+                  menu, stays there. */}
               <label className="fr-row bring-toggle">
                 <input
                   type="checkbox"
@@ -402,20 +404,20 @@ function Choose({
                   <span className="fr-line">{chooseLine(bot, anyBefore)}</span>
                 </span>
                 {on && agent !== null && ready.length > 1 ? (
-                  <select
-                    className="bring-pick"
-                    aria-label={`${W.runsOn}, ${bot.name}`}
-                    value={agent}
-                    onChange={(event) =>
-                      setAgents({ ...agents, [bot.source]: event.target.value as EngineAgentKind })
-                    }
-                  >
-                    {ready.map((each) => (
-                      <option key={each} value={each}>
-                        {AGENT_FACTS[each].name}
-                      </option>
-                    ))}
-                  </select>
+                  <span className="bring-pick" onClick={(event) => event.preventDefault()}>
+                    <Select
+                      label={`${W.runsOn}, ${bot.name}`}
+                      labelShown={false}
+                      value={agent}
+                      choices={ready.map((each) => ({
+                        value: each,
+                        label: AGENT_FACTS[each].name,
+                      }))}
+                      onChoose={(kind) =>
+                        setAgents({ ...agents, [bot.source]: kind as EngineAgentKind })
+                      }
+                    />
+                  </span>
                 ) : on && agent !== null ? (
                   <span className="bring-word">{AGENT_FACTS[agent].name}</span>
                 ) : null}

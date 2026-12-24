@@ -350,15 +350,18 @@ button.b-job-text {
   margin: 14px 0 6px;
 }
 
-.b-job-label select.b-select {
+.b-job-label .b-select {
   min-height: 30px;
   max-width: 100%;
   padding-block: 4px;
-  font-size: var(--text-sm);
   border-radius: var(--radius-pill);
 }
 
-[data-input="touch"] .b-job-label select.b-select {
+.b-job-label .b-select span {
+  font-size: var(--text-sm);
+}
+
+[data-input="touch"] .b-job-label .b-select {
   min-height: 44px;
 }
 
@@ -368,11 +371,24 @@ button.b-job-text {
   max-height: 35vh;
 }
 
-/* It grows with its words, and scrolls once a long request reaches the field's cap. */
+/* First setup's request: one line until more is typed, then as tall as its words, and it scrolls
+   once a long one reaches the field's cap. */
 .b-job[data-grow] {
   min-height: 0;
   resize: none;
   overflow-y: auto;
+}
+
+/* Empty, it stays one line: an example longer than the field is cut, not wrapped. */
+.b-job[data-grow]::placeholder {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The subscriptions stand clear of the field over them, and of the ring it has while typed in. */
+.b-sheet[data-first] .b-field + [role="radiogroup"] {
+  margin-top: var(--space-3);
 }
 
 .b-job {
@@ -953,6 +969,13 @@ button.b-choice[data-state="unready"]:hover {
   z-index: 40;
   width: auto;
   min-width: 200px;
+  color: var(--text);
+}
+
+/* Over the page as a popover, it keeps its own place and look. */
+.b-menu[popover] {
+  inset: auto;
+  border: 0;
 }
 
 /* A select's section line wraps rather than widening the menu past its dialog. */
@@ -1341,13 +1364,26 @@ button.b-choice[data-state="unready"]:hover {
   height: 44px;
 }
 
+/* First-bot setup's fields are as tall as their words, at every width and on touch. */
+.b-sheet[data-first] .b-job.input {
+  height: auto;
+  field-sizing: content;
+}
+
+/* On touch, one line is as tall as Name. */
+[data-input="touch"] .b-sheet[data-first] .b-job[data-grow] {
+  min-height: 56px;
+}
+
 /* First-bot setup fits whole in a 1440×900 window (#2913): its job field starts one line tall,
    like Name, and grows as the person types, and its gaps are a step tighter. A phone scrolls. */
 @media (min-width: 688px) {
   .b-sheet[data-first] .b-job {
-    height: auto;
     min-height: 44px;
-    field-sizing: content;
+  }
+
+  [data-input="touch"] .b-sheet[data-first] .b-job {
+    min-height: 56px;
   }
 
   /* Empty, it stays one line: its example, longer than the field, doesn't widen it to two. */
@@ -1398,8 +1434,7 @@ button.b-choice[data-state="unready"]:hover {
   visibility: hidden;
 }
 
-select.input,
-select.b-select {
+select.input {
   appearance: none;
   padding-right: 36px;
   background-image:

@@ -14,6 +14,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import {
   APP_SETTING_WORDS,
   APP_SETTINGS,
+  appEndOf,
   appValueOf,
   checkedAppAnswer,
   createAppRequests,
@@ -318,7 +319,7 @@ describe("#3873: a bot changes a setting of the app the person writes from", () 
     await carries(e.app);
     const place = "Settings › Appearance";
     const ends: [Frame, string][] = [
-      [{ set: { from: D, to: D } }, W.already("Appearance", "Dark", "Studio")],
+      [{ set: { from: D, to: D } }, W.already("Appearance", "is", "Dark", "Studio")],
       [{ refused: "busy" }, W.busy("Studio")],
       [{ refused: "not-saved" }, W.notSaved("Studio")],
       [{ refused: "no-window" }, W.closed("Studio")],
@@ -356,7 +357,7 @@ describe("#3873: a bot changes a setting of the app the person writes from", () 
       { setting: "newer_than_this_engine", name: "On" },
     ];
     expect(await answers(e.app, { settings })).toEqual({
-      ...{ t: "app-settings.request", requestId: expect.any(String), do: "read" },
+      ...{ t: "app-settings.request", requestId: expect.any(String), do: "read", of: e.taskId },
     });
     expect(await e.said(1)).toBe(
       `${W.read("Studio")}\n- appearance: Dark\n- theme: Ocean (it has Clawtrate, Ocean)`,
@@ -393,6 +394,308 @@ describe("#3873: a bot changes a setting of the app the person writes from", () 
     expect(await says(device)).toMatchObject({ ok: false, reason: "not allowed" });
     expect(await says(e.app)).toMatchObject({ ok: true });
     expect(await says(e.app)).toMatchObject({ ok: false, reason: "not allowed" });
+  });
+});
+
+describe("#3873: a bot changes the notifications of the app the person writes from", () => {
+  const ON = { value: "on", name: "On" };
+  const OFF = { value: "off", name: "Off" };
+  const NONE = { value: "off 22:00-08:00", name: "Off" };
+  const NIGHT = { value: "on 22:00-08:00", name: "10 PM to 8 AM" };
+  const FOLLOWS = { value: "bot", name: "the same as Ada's" };
+  const change = (input: Frame) => [tool("change", "change_app_setting", input)];
+
+  it("#3873: each change is asked of the app with whose it is, has its own words, and Undo has its own too", async () => {
+    const e = await engineWith({ [DARK]: [] });
+    const otto = madeBy(
+      await send(e.app, "command", "bot.create", {
+        ...{ name: "Otto", job: "Helps.", agent: "claude", permissions: "full" },
+      }),
+    );
+    await carries(e.app);
+    const { botId, taskId } = e;
+    type Case = [Frame, Frame, { from: Frame; to: Frame }, string, string];
+    const cases: Case[] = [
+      [
+        { setting: "notifications", value: "off" },
+        { value: "off" },
+        { from: ON, to: OFF },
+        "Ada turned off notifications on Studio.",
+        "Notifications are on again on Studio.",
+      ],
+      [
+        { setting: "bot_notifications", value: "off", bot: "otto" },
+        { value: "off", of: otto },
+        { from: ON, to: OFF },
+        "Ada turned off notifications from Otto on Studio.",
+        "Notifications from Otto are on again on Studio.",
+      ],
+      [
+        { setting: "bot_notifications", value: "off" },
+        { value: "off", of: botId },
+        { from: ON, to: OFF },
+        "Ada turned off its own notifications on Studio.",
+        "Notifications from Ada are on again on Studio.",
+      ],
+      [
+        { setting: "chat_notifications", value: "off" },
+        { value: "off", of: taskId },
+        { from: FOLLOWS, to: OFF },
+        "Ada turned off notifications for this chat on Studio.",
+        "Notifications for this chat follow Ada's again on Studio.",
+      ],
+      [
+        { setting: "chat_notifications", value: "bot" },
+        { value: "bot", of: taskId },
+        { from: ON, to: FOLLOWS },
+        "Notifications for this chat now follow Ada's on Studio.",
+        "Notifications for this chat are on again on Studio.",
+      ],
+      [
+        { setting: "quiet_hours", value: "22:00 - 8:00" },
+        { value: "22:00-08:00" },
+        { from: NONE, to: NIGHT },
+        "Ada set quiet hours on Studio: 10 PM to 8 AM.",
+        "Quiet hours are off again on Studio.",
+      ],
+      [
+        { setting: "quiet_hours", value: "off" },
+        { value: "off" },
+        { from: NIGHT, to: NONE },
+        "Ada turned off quiet hours on Studio.",
+        "Quiet hours are 10 PM to 8 AM again on Studio.",
+      ],
+    ];
+    for (const [n, [input, asked, { from, to }, said, undone]] of cases.entries()) {
+      e.plays[DARK] = change(input);
+      await e.say(DARK);
+      const request = await answers(e.app, { set: { from, to } });
+      const { setting } = input;
+      expect(request).toEqual({
+        ...{
+          t: "app-settings.request",
+          requestId: expect.any(String),
+          do: "set",
+          setting,
+          ...asked,
+        },
+      });
+      const stays = setting !== "quiet_hours" && to === OFF ? ` ${W.staysOff} ${W.notPhones}` : "";
+      expect(await e.said(n + 1)).toBe(`${W.done(said)}${stays}`);
+      const line = (await e.lines()).at(-1)!;
+      expect(line.text).toBe(said);
+      const { request: back, result } = await undoWith(e.app, e.app, line, {
+        set: { from: to, to: from },
+      });
+      expect(back).toMatchObject({ do: "put-back", value: from.value, was: to.value });
+      expect(back.of).toBe(asked.of);
+      expect(result).toMatchObject({ ok: true });
+      expect(changeOf((await e.lines()).at(-1)!).undoneText).toBe(undone);
+    }
+  });
+
+  /** Off until Tuesday, as an app answers. */
+  const TUESDAY = { value: "off until 1782190800000", name: "Tuesday, 8 AM" };
+
+  it("#5081: off for a while is asked with its end, its line says until when, and Undo has its words", async () => {
+    const e = await engineWith({ [DARK]: [] });
+    await carries(e.app);
+    const { botId, taskId } = e;
+    type Case = [Frame, Frame, { from: Frame; to: Frame }, string, string];
+    const cases: Case[] = [
+      [
+        { setting: "notifications", value: "off", until: "Morning" },
+        { value: "off morning" },
+        { from: ON, to: TUESDAY },
+        "Ada turned off notifications on Studio until Tuesday, 8 AM.",
+        "Notifications are on again on Studio.",
+      ],
+      [
+        { setting: "bot_notifications", value: "off", until: "hour" },
+        { value: "off hour", of: botId },
+        { from: ON, to: TUESDAY },
+        "Ada turned off its own notifications on Studio until Tuesday, 8 AM.",
+        "Notifications from Ada are on again on Studio.",
+      ],
+      [
+        { setting: "bot_notifications", value: "on" },
+        { value: "on", of: botId },
+        { from: TUESDAY, to: ON },
+        "Ada turned on its own notifications on Studio.",
+        "Notifications from Ada are off again on Studio until Tuesday, 8 AM.",
+      ],
+      [
+        { setting: "chat_notifications", value: "off", until: "9:30" },
+        { value: "off 09:30", of: taskId },
+        { from: FOLLOWS, to: { ...TUESDAY, value: `${TUESDAY.value} then on` } },
+        "Ada turned off notifications for this chat on Studio until Tuesday, 8 AM.",
+        "Notifications for this chat follow Ada's again on Studio.",
+      ],
+    ];
+    for (const [n, [input, asked, { from, to }, said, undone]] of cases.entries()) {
+      e.plays[DARK] = change(input);
+      await e.say(DARK);
+      expect(await answers(e.app, { set: { from, to } })).toMatchObject(asked);
+      const ends = to === ON ? "" : ` ${W.endsThen} ${W.notPhones}`;
+      expect(await e.said(n + 1)).toBe(`${W.done(said)}${ends}`);
+      const line = (await e.lines()).at(-1)!;
+      expect(line.text).toBe(said);
+      const { request } = await undoWith(e.app, e.app, line, { set: { from: to, to: from } });
+      expect(request).toMatchObject({ value: from.value, was: to.value });
+      expect(changeOf((await e.lines()).at(-1)!).undoneText).toBe(undone);
+    }
+  });
+
+  it("#5081: an Undo of an end that is over by then says so, and changes nothing", async () => {
+    const e = await engineWith({ [DARK]: change({ setting: "notifications", value: "on" }) });
+    await carries(e.app);
+    await e.say(DARK);
+    await answers(e.app, { set: { from: TUESDAY, to: ON } });
+    await e.said(1);
+    const line = (await e.lines()).at(-1)!;
+    const { result } = await undoWith(e.app, e.app, line, { refused: "passed" });
+    const reason = "That time has passed, so nothing was changed.";
+    expect(result).toMatchObject({ ok: false, reason });
+    expect(result.kind).toBeUndefined();
+  });
+
+  it("#5081: a bot that asks for an end that stands is told until when they are off, and that it ends then", async () => {
+    const e = await engineWith({
+      [DARK]: change({ setting: "notifications", value: "off", until: "morning" }),
+    });
+    await carries(e.app);
+    await e.say(DARK);
+    await answers(e.app, { set: { from: TUESDAY, to: TUESDAY } });
+    expect(await e.said(1)).toBe(
+      "Notifications are already off until Tuesday, 8 AM on Studio. Nothing was changed. " +
+        "They come on again by themselves then.",
+    );
+    expect(await e.lines()).toEqual([]);
+  });
+
+  it("#5081: an app that carries only the look counts as too old, and an end for anything else asks no app", async () => {
+    const e = await engineWith({ [DARK]: [] });
+    await carries(e.app, ["appearance", "theme"]);
+    const cases: [Frame, string][] = [
+      [
+        { setting: "notifications", value: "off", until: "hour" },
+        W.older("Studio", "Settings › Notifications"),
+      ],
+      [{ setting: "notifications", value: "on", until: "hour" }, W.badEnd],
+      [{ setting: "notifications", value: "off", until: "friday" }, W.badEnd],
+      [{ setting: "quiet_hours", value: "off", until: "hour" }, W.badEnd],
+    ];
+    for (const [n, [input, said]] of cases.entries()) {
+      e.plays[DARK] = change(input);
+      await e.say(DARK);
+      expect(await e.said(n + 1)).toBe(said);
+    }
+    expect(askedEver(e.app)).toBe(false);
+    expect(await e.lines()).toEqual([]);
+  });
+
+  it("#5081: an end is taken from an app only as a moment, and only for notifications", () => {
+    const from = ON;
+    const taken = (setting: string, to: Frame) =>
+      checkedAppAnswer({ do: "set", setting }, { set: { from, to } }) !== undefined;
+    expect(taken("bot_notifications", TUESDAY)).toBe(true);
+    expect(taken("bot_notifications", { ...TUESDAY, value: "off until Tuesday" })).toBe(false);
+    expect(taken("show_commands", TUESDAY)).toBe(false);
+    expect(appEndOf("notifications", " 7:05 ")).toBe("off 07:05");
+    for (const bad of ["24:00", "tomorrow", ""])
+      expect(appEndOf("notifications", bad), bad).toBeUndefined();
+  });
+
+  it("#3873: Undo about a bot or a chat the app shows no more says so, and changes nothing", async () => {
+    const e = await engineWith({ [DARK]: [] });
+    await carries(e.app);
+    const cases = [
+      ["bot_notifications", "Ada isn't there any more, so nothing was changed."],
+      ["chat_notifications", "That chat isn't there any more, so nothing was changed."],
+    ] as const;
+    for (const [n, [setting, reason]] of cases.entries()) {
+      e.plays[DARK] = change({ setting, value: "off" });
+      await e.say(DARK);
+      await answers(e.app, { set: { from: ON, to: OFF } });
+      await e.said(n + 1);
+      const line = (await e.lines()).at(-1)!;
+      const { result } = await undoWith(e.app, e.app, line, { refused: "not-found" });
+      expect(result).toMatchObject({ ok: false, reason });
+      expect(result.kind).toBeUndefined();
+    }
+  });
+
+  it("#3873: one bot's change leaves the Undo of another bot's", async () => {
+    const e = await engineWith({ [DARK]: [] });
+    await send(e.app, "command", "bot.create", {
+      ...{ name: "Otto", job: "Helps.", agent: "claude", permissions: "full" },
+    });
+    await carries(e.app);
+    for (const [n, more] of [{ bot: "Otto" }, {}, { bot: "Otto" }].entries()) {
+      e.plays[DARK] = change({
+        setting: "bot_notifications",
+        value: n < 2 ? "off" : "on",
+        ...more,
+      });
+      await e.say(DARK);
+      await answers(e.app, { set: n < 2 ? { from: ON, to: OFF } : { from: OFF, to: ON } });
+      await e.said(n + 1);
+    }
+    const replaced = (await e.lines()).map((line) => changeOf(line).replacedBy !== undefined);
+    expect(replaced).toEqual([true, false, false]);
+  });
+
+  it("#3873: a bot there isn't, a bot named for another setting and times that aren't any ask no app", async () => {
+    const e = await engineWith({ [DARK]: [] });
+    await carries(e.app);
+    const cases: [Frame, string][] = [
+      [{ setting: "bot_notifications", value: "off", bot: "Nobody" }, W.noBot],
+      [{ setting: "notifications", value: "off", bot: "Ada" }, W.noBotHere],
+      [
+        { setting: "quiet_hours", value: "until tomorrow" },
+        W.badValue("quiet_hours", ["on", "off", "times such as 22:00-08:00"]),
+      ],
+    ];
+    for (const [n, [input, said]] of cases.entries()) {
+      e.plays[DARK] = change(input);
+      await e.say(DARK);
+      expect(await e.said(n + 1)).toBe(said);
+    }
+    expect(askedEver(e.app)).toBe(false);
+  });
+
+  it("#3873: a change the app refuses while notifications are off, or of a chat it doesn't show, says so with no line", async () => {
+    const e = await engineWith({ [DARK]: change({ setting: "chat_notifications", value: "off" }) });
+    await carries(e.app);
+    const ends: [Frame, string][] = [
+      [{ refused: "notifications-off" }, W.notificationsOff("Studio")],
+      [{ refused: "not-found" }, W.notListed("chat", "Studio")],
+      [
+        { set: { from: OFF, to: OFF } },
+        W.already("Notifications for this chat", "are", "Off", "Studio"),
+      ],
+    ];
+    for (const [n, [answer, said]] of ends.entries()) {
+      await e.say(DARK);
+      await answers(e.app, answer);
+      expect(await e.said(n + 1)).toBe(said);
+    }
+    expect(await e.lines()).toEqual([]);
+  });
+
+  it("#3873: a read names the chat it is asked in to an app that keeps chats, and lists the bots that are off", async () => {
+    const e = await engineWith({ [READ]: [tool("read", "read_app_settings")] });
+    await carries(e.app);
+    await e.say(READ);
+    const settings = [
+      { setting: "notifications", name: "On" },
+      { setting: "bot_notifications", name: "Off for some bots", choices: ["Otto"] },
+      { setting: "device_time", name: "Wednesday, 17:05" },
+    ];
+    expect(await answers(e.app, { settings })).toMatchObject({ do: "read", of: e.taskId });
+    expect(await e.said(1)).toBe(
+      `${W.read("Studio")}\n- notifications: On\n- bot_notifications: Off for some bots (off for Otto)\nIts clock shows Wednesday, 17:05.`,
+    );
   });
 });
 
@@ -653,6 +956,18 @@ describe("#3873: what the engine takes from an app", () => {
     expect(checkedAppAnswer({ do: "read" }, { settings })).toEqual({
       settings: [{ setting: "theme", name: "Theme 1", choices: names.slice(0, 64) }],
     });
+  });
+
+  it("#3873: quiet hours are taken as times of day, and an answer only with whether they are on", () => {
+    expect(appValueOf("quiet_hours", "9:00–17:30")).toBe("09:00-17:30");
+    for (const bad of ["22:00", "24:00-08:00", "22:00-22:00", "10 PM to 8 AM"])
+      expect(appValueOf("quiet_hours", bad), bad).toBeUndefined();
+    const set = { do: "set", setting: "quiet_hours" } as const;
+    const from = { value: "off 22:00-08:00", name: "Off" };
+    const to = { value: "on 22:00-08:00", name: "10 PM to 8 AM" };
+    expect(checkedAppAnswer(set, { set: { from, to } })).toEqual({ set: { from, to } });
+    const bare = { value: "22:00-08:00", name: "10 PM to 8 AM" };
+    expect(checkedAppAnswer(set, { set: { from, to: bare } })).toBeUndefined();
   });
 
   it("#3873: a value is taken as the setting has it, and a theme only by a name with nothing hidden", () => {

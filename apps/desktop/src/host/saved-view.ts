@@ -6,6 +6,7 @@
 // source of every chat: a record is a copy to read while it answers, never live state.
 
 import {
+  CHAT_SERVICES,
   choiceFromPicture,
   emptyActivity,
   GATEWAY_CUT_NOTE,
@@ -13,6 +14,7 @@ import {
   MAX_PICTURE_CHARS,
   textBlockCut,
   type Bot,
+  type ChatServiceName,
   type ClawtrateState,
   type PersonShown,
   type ReadingPlace,
@@ -117,6 +119,8 @@ type SavedItem = {
   cut?: string[];
   /** With a team, who sent a person's message, as the live chat names them. */
   from?: PersonShown;
+  /** The service a person's message came through (`TranscriptItem.via`). */
+  via?: ChatServiceName;
 };
 
 /**
@@ -155,6 +159,7 @@ export function visibleItems(transcript: Transcript): SavedItem[] {
         blocks,
         ...(cut.length > 0 ? { cut } : {}),
         ...(item.from ? { from: item.from } : {}),
+        ...(item.via ? { via: item.via } : {}),
       });
   }
   return kept;
@@ -349,6 +354,7 @@ function readItem(value: unknown): SavedItem | null {
     )
   )
     return null;
+  const via = CHAT_SERVICES.find((each) => each === value.via);
   return {
     id: value.id,
     role: value.role,
@@ -356,6 +362,7 @@ function readItem(value: unknown): SavedItem | null {
     blocks,
     ...(cut === undefined ? {} : { cut: [...(cut as string[])] }),
     ...(isObject(value.from) ? { from: readPerson(value.from) } : {}),
+    ...(via === undefined ? {} : { via }),
   };
 }
 

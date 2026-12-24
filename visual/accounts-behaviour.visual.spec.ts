@@ -65,7 +65,7 @@ test("F-034 F-035: the picker's groups are radio groups of one tab stop; arrows 
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   // The job picker and its editable text come between the name and the picture.
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("combobox", { name: "Choose a job" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Choose a job: Write my own" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("textbox", { name: "What is it for?" })).toBeFocused();
   await page.keyboard.type("Keeps my notes in order.");
@@ -153,7 +153,7 @@ test("#531: Tab pressed right after New bot changes step stays where it went, on
   await tabRightAfter(page, () => page.keyboard.press("Enter"), heading);
   await page.getByRole("button", { name: "Back to the picture" }).focus();
   await tabRightAfter(page, () => page.keyboard.press("Enter"), name);
-  await expect(page.getByRole("combobox", { name: "Choose a job" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Choose a job: Write my own" })).toBeFocused();
 });
 
 test("F-472: Create writes the bot on the account chosen, with its model and effort, then opens it", async ({

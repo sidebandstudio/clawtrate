@@ -336,10 +336,19 @@ export const personOf = ({ name, owner, you, unknown }: PersonShown): PersonShow
   ...(unknown === true && { unknown }),
 });
 
-/** Who sent a person's message, and whether it isn't this person's to change, as the engine says. */
-function whoseOf({ from, cantChange }: Message): Pick<TranscriptItem, "from" | "cantChange"> {
+/** The service a message came through, where this app knows it. */
+export const viaOf = ({ via }: Pick<Message, "via">): Pick<TranscriptItem, "via"> =>
+  via !== undefined && CHAT_SERVICES.includes(via) ? { via } : {};
+
+/**
+ * Who sent a person's message, the service it came through, and whether it isn't this person's to
+ * change, as the engine says.
+ */
+function whoseOf(message: Message): Pick<TranscriptItem, "from" | "via" | "cantChange"> {
+  const { from, cantChange } = message;
   return {
     ...(from && { from: personOf(from) }),
+    ...viaOf(message),
     ...(cantChange === true && { cantChange }),
   };
 }
@@ -679,7 +688,6 @@ function itemOf(
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
-    ...(message.via !== undefined && CHAT_SERVICES.includes(message.via) && { via: message.via }),
     ...whoseOf(message),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),

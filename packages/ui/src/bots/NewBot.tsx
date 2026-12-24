@@ -1055,23 +1055,17 @@ export function NewBot({
   const jobLabel = (
     <div className="b-job-label">
       <label htmlFor="b-job">{JOB_PROMPT}</label>
-      <select
-        className="b-select"
-        aria-label="Choose a job"
+      <Select
+        label="Choose a job"
+        labelShown={false}
         value={idea ?? ""}
+        choices={[
+          { value: "", label: "Write my own" },
+          ...JOB_IDEAS.map(({ title }) => ({ value: title, label: title })),
+        ]}
         disabled={preparing || held}
-        onChange={(event) => {
-          const title = event.currentTarget.value;
-          setDraft((was) => ({ ...was, ...chooseJob(was, title) }));
-        }}
-      >
-        <option value="">Write my own</option>
-        {JOB_IDEAS.map(({ title }) => (
-          <option key={title} value={title}>
-            {title}
-          </option>
-        ))}
-      </select>
+        onChoose={(title) => setDraft((was) => ({ ...was, ...chooseJob(was, title) }))}
+      />
     </div>
   );
   // New bot's job field. First setup offers the same one, which may be left empty there.

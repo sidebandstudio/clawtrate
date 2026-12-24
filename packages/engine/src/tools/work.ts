@@ -8,7 +8,7 @@ import { accountsClosedBy, SERVICE_NAMES, workIn } from "../turns/speaker.ts";
 import type { StateView } from "../types.ts";
 import { askQuestion } from "./ask-question.ts";
 import { NotAllowed, NOT_ANSWERED, STOPPED } from "./asking.ts";
-import { ACCOUNT_TOOLS, refusedAccess } from "./google.ts";
+import { refusedAccess, usedFor } from "./google.ts";
 import { MEMORY_TOOLS_ELSEWHERE } from "./memory.ts";
 import { readTask } from "./read-task.ts";
 import { sendFile } from "./send-file.ts";
@@ -68,7 +68,7 @@ export async function allowedAccounts(
   context: ToolContext,
   held: () => void,
 ): Promise<void> {
-  const capability = Object.hasOwn(ACCOUNT_TOOLS, tool.name) ? ACCOUNT_TOOLS[tool.name] : undefined;
+  const capability = usedFor(tool.name);
   const { botId, record, turnId } = context;
   if (capability === undefined || turnId === undefined) return;
   const sends = capability === "send";

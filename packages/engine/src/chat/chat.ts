@@ -28,6 +28,7 @@ import { ENGINE_ID, readMeta, transaction } from "../schema.ts";
 import type { ServerClock } from "../server.ts";
 import { stateView } from "../state.ts";
 import { titleFrom } from "../tasks/commands.ts";
+import { whyTaskNotRunnable } from "../turns/commands.ts";
 import { accountsClosedIn, type From } from "../turns/speaker.ts";
 import type { CommitResult, Payload, StateView, StoredEvent } from "../types.ts";
 import type { ChatService, ServiceLink, TaskFile, Turn } from "../wire/frames.ts";
@@ -1327,6 +1328,12 @@ export class Chat {
     if (turn.stopRequested) return undefined;
     const answered = this.#answerOf(turn.id) !== undefined;
     return turn.status === "failed" || (turn.status === "finished" && !answered) ? turn : undefined;
+  }
+
+  /** Whether the turn's bot can't run now, whatever is asked of it, until something is changed. */
+  cantRun({ taskId }: Turn): boolean {
+    const bot = this.#state.bot(this.#state.task(taskId)?.botId ?? "");
+    return bot?.status !== "ready" || whyTaskNotRunnable(this.#state, { taskId }) !== undefined;
   }
 
   /**

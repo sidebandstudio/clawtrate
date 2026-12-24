@@ -4,12 +4,19 @@
 // job changed in Settings is that file, and sends nothing. A cleared Personality is no job, and a
 // job saved over a Personality changed since is refused.
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { JOB_CHANGED, type InstructionRead } from "../packages/core/src/index.ts";
 import { botFile, botNamed } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { command, seedBot } from "./seed.ts";
 import { openBotSettings, openInstructions } from "./bot-settings-page.ts";
+
+/** Chooses `job` in New bot's list of jobs. */
+async function pickJob(picker: Locator, job: string): Promise<void> {
+  await picker.click();
+  await picker.page().getByRole("menuitemradio", { name: job, exact: true }).click();
+  await expect(picker).toHaveAccessibleName(`Choose a job: ${job}`);
+}
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const JOB = "Keeps my reading list and tells me what to read next.";
@@ -219,18 +226,18 @@ test("#3631: a ready-made job can be edited and is saved only when I create the 
   await expect(page.getByTestId("plus")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+n");
   const dialog = page.getByTestId("new-bot");
-  const picker = dialog.getByRole("combobox", { name: "Choose a job" });
+  const picker = dialog.getByRole("button", { name: /^Choose a job: / });
   const job = dialog.getByRole("textbox", { name: "What is it for?" });
   await dialog.getByRole("textbox", { name: "Name" }).fill("Tamarack");
   await job.fill("Organize notes");
-  await picker.selectOption("Inbox triage");
+  await pickJob(picker, "Inbox triage");
   await expect(job).toHaveValue(/Leave every message unchanged/);
   await job.fill("Draft replies to yesterday’s invitations in chat.");
-  await picker.selectOption("Meeting prep");
+  await pickJob(picker, "Meeting prep");
   await expect(job).toHaveValue(/agenda/);
-  await picker.selectOption("");
+  await pickJob(picker, "Write my own");
   await expect(job).toHaveValue("Organize notes");
-  await picker.selectOption("Inbox triage");
+  await pickJob(picker, "Inbox triage");
   await expect(job).toHaveValue("Draft replies to yesterday’s invitations in chat.");
   expect(botNamed("Tamarack")).toBeNull();
   await dialog.getByRole("button", { name: "Next" }).click();
@@ -256,9 +263,9 @@ test("#3631: a bot without a typed name takes the selected job’s name", async 
     await expect(page.getByTestId("plus")).toBeVisible();
     await page.keyboard.press("ControlOrMeta+n");
     const dialog = page.getByTestId("new-bot");
-    const picker = dialog.getByRole("combobox", { name: "Choose a job" });
+    const picker = dialog.getByRole("button", { name: /^Choose a job: / });
     const name = dialog.getByRole("textbox", { name: "Name" });
-    await picker.selectOption("Meeting prep");
+    await pickJob(picker, "Meeting prep");
     await expect(name).toHaveAttribute("placeholder", "Meeting prep");
     await dialog.getByRole("button", { name: "Next" }).click();
     await dialog.getByRole("radio", { name: /^Codex/ }).click();
@@ -269,7 +276,7 @@ test("#3631: a bot without a typed name takes the selected job’s name", async 
 
     // The same job stays available, but its name is now taken.
     await page.keyboard.press("ControlOrMeta+n");
-    await picker.selectOption("Meeting prep");
+    await pickJob(picker, "Meeting prep");
     await expect(name).toHaveAttribute("placeholder", "Name");
     await expect(name).toHaveValue("");
     await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(/agenda/);

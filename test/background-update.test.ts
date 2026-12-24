@@ -21,6 +21,7 @@ import {
 import {
   appProcesses,
   appWindow,
+  asksWhere,
   AUTOMATED,
   mainProcesses,
   notChecked,
@@ -30,8 +31,14 @@ import {
   questionsIn,
   readScreen,
   REHEARSED,
+  showed,
+  SKIP,
   summarize,
   systemQuestions,
+  towardOffer,
+  WELCOME,
+  welcomeIn,
+  WHERE,
   type Seen,
 } from "../e2e-packaged/background-update/verdict.ts";
 import { CodexAdapter } from "../packages/agents/src/index.ts";
@@ -40,6 +47,8 @@ import { ENGINE_PROTOCOL, startEngine } from "../packages/engine/src/index.ts";
 import { connect, type Frame } from "../packages/engine/test/socket.ts";
 import { BACKGROUND_WORDS } from "../packages/ui/src/background-engine.ts";
 import { JOIN_WORDS, LET_IN_WORDS } from "../packages/ui/src/join-words.ts";
+import { FIRST_RUN_WORDS } from "../packages/ui/src/setup/first-run-words.ts";
+import { MACHINE_WORDS } from "../packages/ui/src/setup/machine-words.ts";
 import { tempDir } from "./temp-dir.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -71,6 +80,86 @@ const good: Seen = {
     chatShown: true,
   },
 };
+
+/** The welcome page, as the check read it on GitHub's Mac. */
+const WELCOME_READ = [
+  "AXWindow\tAXStandardWindow\tClawtrate",
+  "AXWebArea\t\tClawtrate",
+  "AXGroup\tAXApplicationDialog\tWelcome to Clawtrate",
+  "AXHeading\t\tWelcome to Clawtrate",
+  "AXStaticText\t\tWelcome to Clawtrate",
+  "AXStaticText\t\tYour bots work around the clock on a computer you choose, with the agent you already have.",
+  "AXHeading\t\tWhere your bots live",
+  "AXStaticText\t\tWhere your bots live",
+  "AXStaticText\t\tYou can add more later.",
+  "AXStaticText\t\tThis Mac",
+  "AXStaticText\t\tReady now. Bots work while this Mac is on.",
+  "AXButton\t\tUse this Mac",
+  "AXButton\t\tAnother computer A server or another computer, over SSH or with a setup code",
+  "AXButton\t\tSkip for now",
+  "AXButton\tAXCloseButton\t",
+  "AXButton\tAXFullScreenButton\t",
+  "AXButton\tAXMinimizeButton\t",
+  "",
+].join("\n");
+
+describe("the welcome page", () => {
+  const welcome = readScreen(WELCOME_READ);
+  const heading = "AXHeading\t\tWhere your bots live";
+
+  it("#4124: a rehearsal skips the welcome page to get to the update, and the other rounds stop at it at once", () => {
+    expect(welcomeIn(welcome)).toBe(true);
+    expect(welcome.filter(({ role, text }) => role === "AXButton" && text === SKIP)).toHaveLength(
+      1,
+    );
+    expect(towardOffer(welcome, "rehearse")).toBe("skip");
+    expect(towardOffer(welcome, "first")).toBe("no bots");
+    expect(towardOffer(welcome, "let-in")).toBe("no bots");
+    const past = readScreen(
+      "AXHeading\t\tSet up your first bot\nAXButton\t\tUpdate available: Clawtrate 0.2.215\n",
+    );
+    expect(towardOffer(past, "rehearse")).toMatchObject({ step: "download", version: "0.2.215" });
+    expect(towardOffer(past, "first")).toMatchObject({ version: "0.2.215" });
+    expect(towardOffer(readScreen("AXButton\t\tSettings\n"), "rehearse")).toBeNull();
+  });
+
+  it("#4124: the welcome page counts as a question after the update", () => {
+    expect(questionsIn(welcome)).toEqual([WELCOME]);
+  });
+
+  it("#4124: only the page of an app on an engine of its own asks where the bots live", () => {
+    expect(asksWhere(welcome)).toBe(true);
+    // An app beside a background engine with no bots yet has the page's other form.
+    const other = readScreen(WELCOME_READ.replace(heading, "AXHeading\t\tWhat your bots run on"));
+    expect(welcomeIn(other)).toBe(true);
+    expect(asksWhere(other)).toBe(false);
+    expect(asksWhere(readScreen(heading))).toBe(false);
+  });
+
+  it("#4124: the check's words for the page are the app's own", () => {
+    expect([MACHINE_WORDS.welcome, FIRST_RUN_WORDS.welcome]).toEqual([WELCOME, WELCOME]);
+    expect([MACHINE_WORDS.skip, FIRST_RUN_WORDS.skip]).toEqual([SKIP, SKIP]);
+    expect(MACHINE_WORDS.part).toBe(WHERE);
+  });
+
+  it("#4124: a wait that ends says what the window showed: the app's headings and buttons, nothing of the chat", () => {
+    expect(showed(welcome)).toBe(
+      'the window showed "Welcome to Clawtrate", "Where your bots live", "Use this Mac", "Another computer A server or another com…", "Skip for now"',
+    );
+    const chat = [
+      "AXHeading\t\tPlan the garden",
+      "AXStaticText\t\tWhat grows in the shade?",
+      "AXButton\t\tAda, 2 tasks",
+      "AXButton\t\tPlan the garden, unread",
+      "AXButton\t\tSettings",
+    ].join("\n");
+    expect(showed(readScreen(chat))).toBe('the window showed "Settings"');
+    expect(showed(readScreen("AXWebArea\t\tClawtrate"))).toBe(
+      "the window showed no heading or button",
+    );
+    expect(showed(null)).toBe("the window couldn't be read");
+  });
+});
 
 describe("what a round passes on", () => {
   it("#4124: a round passes only when the app came back as the same device, on an engine that never stopped, with no question", () => {
@@ -174,6 +263,8 @@ describe("what a round passes on", () => {
     expect(named("Restart to Update: Clawtrate 1.0.1")).toMatchObject({ step: "restart" });
     expect(named("Downloading 40%: Clawtrate 1.0.1. Open Updates")).toBeNull();
     expect(named("Engine update")).toBeNull();
+    // The words read aloud for the same offer are no button to press.
+    expect(offerIn(readScreen("AXStaticText\t\tRestart to Update: Clawtrate 1.0.1"))).toBeNull();
   });
 
   it("#4124: the app is never opened as an automated launch: every variable that makes it one is looked for", () => {

@@ -50,17 +50,21 @@ import {
 import {
   appProcesses,
   appWindow,
+  asksWhere,
   AUTOMATED,
   mainProcesses,
   notChecked,
-  offerIn,
   ownEngines,
   problems,
   questionsIn,
   readScreen,
   REHEARSED,
+  showed,
   shows,
+  SKIP,
   systemQuestions,
+  towardOffer,
+  welcomeIn,
   type Element,
   type EngineIs,
   type Round,
@@ -121,13 +125,22 @@ const log = (line: string) => console.log(`[${new Date().toISOString()}] ${line}
 /** A stop with nothing checked: said on its own, with no details beside it. */
 class Unchecked extends Error {}
 
-async function until<T>(what: string, ms: number, probe: () => Promise<T | null> | T | null) {
+/** `last`: what to say of the wait's end, beside what it waited for. */
+async function until<T>(
+  what: string,
+  ms: number,
+  probe: () => Promise<T | null> | T | null,
+  last?: () => string,
+) {
   const deadline = Date.now() + ms;
   for (;;) {
     const value = await probe();
     if (value !== null) return value;
     const left = deadline - Date.now();
-    if (left <= 0) throw new Error(`timed out waiting for ${what} (${ms / 1000} s)`);
+    if (left <= 0) {
+      const end = last === undefined ? "" : `; at the end ${last()}`;
+      throw new Error(`timed out waiting for ${what} (${ms / 1000} s)${end}`);
+    }
     await sleep(Math.min(500, left));
   }
 }
@@ -285,12 +298,20 @@ async function screen(pid: number, name: string): Promise<Element[] | null> {
   }
 }
 
-/** Waits for the window to show what `find` finds. */
-const onScreen = <T>(pid: number, what: string, ms: number, find: (s: Element[]) => T | null) =>
-  until(what, ms, async () => {
-    const read = await screen(pid, "wait");
+/** Waits for the window to show what `find` finds, and says what it showed when it didn't. */
+function onScreen<T>(
+  pid: number,
+  what: string,
+  ms: number,
+  find: (read: Element[]) => Promise<T | null> | T | null,
+) {
+  let read: Element[] | null = null;
+  const look = async () => {
+    read = await screen(pid, "wait");
     return read === null ? null : find(read);
-  });
+  };
+  return until(what, ms, look, () => showed(read));
+}
 
 /** Whether there was a button of that name to press. */
 const pressed = async (pid: number, label: string, match: "is" | "starts" = "is") =>
@@ -347,12 +368,14 @@ const notes = () => {
   }
 };
 
-/** Waits for the app to be the engine's first device. */
-async function appConnects(): Promise<void> {
-  const connected = await until("the app's connection", 90_000, async () =>
-    (await askStatus(HOME))?.devices === 1 ? true : null,
-  ).catch(() => false);
-  if (connected) return;
+/** Waits for the app to be the engine's first device, or to ask what only an app without it asks. */
+async function appConnects(pid: number): Promise<void> {
+  const connected = await until("the app's connection", 90_000, async () => {
+    if ((await askStatus(HOME))?.devices === 1) return "yes";
+    const read = await screen(pid, "connect");
+    return read !== null && asksWhere(read) ? "no" : null;
+  }).catch(() => "no");
+  if (connected === "yes") return;
   if (notes().length === 0) throw new Unchecked(notChecked(round, from));
   throw new Error("the app didn't connect to this Mac's engine");
 }
@@ -401,9 +424,14 @@ const codeOf = (target: string) =>
 
 async function update(pid: number) {
   const offered = (step: "download" | "restart", what: string, ms: number) =>
-    onScreen(pid, what, ms, (read) => {
-      const offer = offerIn(read);
+    onScreen(pid, what, ms, async (read) => {
+      const offer = towardOffer(read, round);
       if (offer === null) return null;
+      if (offer === "no bots") throw new Error("the app showed its welcome page, not its bots");
+      if (offer === "skip") {
+        if (await pressed(pid, SKIP)) log(`pressed "${SKIP}"`);
+        return null;
+      }
       if (offer.version !== to) {
         throw new Unchecked(
           `The app was offered v${offer.version}, not v${to}. Nothing was checked.`,
@@ -448,7 +476,7 @@ async function main(): Promise<{ verdict: "passed" | "failed" | "rehearsed"; why
     appWindow(await windows(), pid) ? true : null,
   );
   log(`v${from}'s app is open`);
-  if (!rehearsal) await appConnects();
+  if (!rehearsal) await appConnects(pid);
 
   // The second device: it makes the bot and the chat, and reads the engine's record throughout.
   const made = code(true);
@@ -457,6 +485,12 @@ async function main(): Promise<{ verdict: "passed" | "failed" | "rehearsed"; why
   if (!rehearsal) log("the app is connected to the engine");
   const chat = await makeChat(second.session);
   log("the second device made a bot and a chat with words in it");
+  // With no bot yet, the app may stand on its welcome page. The bot takes that away.
+  if (!rehearsal) {
+    await onScreen(pid, "the app to show the bot", 60_000, (read) =>
+      !welcomeIn(read) && shows(read, BOT_NAME) ? true : null,
+    );
+  }
   if (round === "let-in") device = await letIn(pid, second, device);
   if (!rehearsal) {
     if (ownEngines(processes()).length > 0) throw new Error("the app started an engine of its own");
@@ -478,12 +512,18 @@ async function main(): Promise<{ verdict: "passed" | "failed" | "rehearsed"; why
 
   // The updater opened it with no arguments: its page's elements have to be asked for.
   await windowScript(reopened, "reveal").catch(() => "");
-  // A cover while the bots load is no question: only one that stays.
+  // A cover while the bots load is no question: only one that stays. A rehearsal's app has no bots:
+  // its welcome page is back, and has to go with a press, as before the update.
   let read: Element[] | null = null;
   await until("the app's window to settle", 120_000, async () => {
     read = (await screen(reopened, "after")) ?? read;
-    const settled = read !== null && questionsIn(read, !rehearsal).length === 0;
-    return settled && (rehearsal || shows(read!, BOT_NAME)) ? true : null;
+    if (read === null) return null;
+    if (rehearsal && welcomeIn(read)) {
+      if (await pressed(reopened, SKIP)) log(`pressed "${SKIP}" after the update`);
+      return null;
+    }
+    const settled = questionsIn(read, !rehearsal).length === 0;
+    return settled && shows(read, rehearsal ? "Settings" : BOT_NAME) ? true : null;
   }).catch(() => {});
   asked.push(...systemQuestions(await windows()));
   const questions = new Set([...asked, ...(read === null ? [] : questionsIn(read, !rehearsal))]);

@@ -301,7 +301,11 @@ The tests and the unsigned launch check show the release files, the redirect rul
 
 ### Check that the previous release updates in place
 
-The [Real update](../../.github/workflows/real-update.yml) workflow runs a real signed release through a whole update on GitHub-hosted Macs that are discarded afterwards: macOS 15, the newest generally available image and the newest preview image. It installs the previous release into `/Applications` as `install.sh` does, opens it through Launch Services with its own data folder, and drives Settings → Updates over the Chrome DevTools protocol ([check.ts](../../e2e-packaged/real-update/check.ts)): check, download, inspection, Restart to Update. An image passes only when the system updater replaced the bundle with the candidate, that copy's signature meets the previous release's designated requirement, and the app that reopens runs the replacement's code (its CDHash matches the installed bundle's). Never run `check.ts` on a person's Mac: the app writes to the login keychain and replaces itself.
+The [Real update](../../.github/workflows/real-update.yml) workflow runs a real signed release through a whole update on GitHub-hosted Macs that are discarded afterwards: macOS 15, the newest generally available image and the newest preview image. It installs the previous release into `/Applications` as `install.sh` does, opens it through Launch Services in the ordinary data folder, where the updated app opens too, and drives Settings → Updates over the Chrome DevTools protocol ([check.ts](../../e2e-packaged/real-update/check.ts)): check, download, inspection, Restart to Update. An image passes only when the system updater replaced the bundle with the candidate, that copy's signature meets the previous release's designated requirement, the app that reopens runs the replacement's code (its CDHash matches the installed bundle's), and that app has its window open again within 30 seconds. The window counts only when the window server lists it on screen for the reopened app's own process, at the ordinary window level and at least 400 by 300; the check touches nothing in the app before it looks.
+
+One more macOS 15 Mac (`macos-15-window-closed`) closes the window with File › Close Window before the restart. It passes only when the updated app runs without a window for the same 30 seconds, with its Dock icon as it was. Its result has a line of its own in the summary. When the update went through and only the window or the Dock icon isn't as it was, the image is `failed` with `"warning": true`: the run's verdict leaves it out, its conclusion stays green, its page shows a warning with the outcome, and releases go on, since nobody is kept on an old version. Any other failure on this Mac, no result included, counts as one on a release image does. It can't pass from a release before [#5142](https://github.com/sidebandstudio/clawtrate/pull/5142) to one with it: the new version ignores the older one's note, so the window opens.
+
+Never run `check.ts` on a person's Mac: the app writes to the login keychain and replaces itself.
 
 ```sh
 gh workflow run real-update.yml -f previous=<the release before> -f candidate=<the release just published>
@@ -312,10 +316,10 @@ Both inputs are optional: empty ones take the two newest published releases. The
 Each image ends with one of three verdicts, and so does the run ([verdict.ts](../../e2e-packaged/real-update/verdict.ts)):
 
 - **passed**: the image updated in place.
-- **failed**: it didn't: no offer, an offer without a version or of an older version than the candidate, a refused inspection, no restart offered, or a replacement that doesn't meet the checks above; also an image that left no result, such as one cancelled or timed out before the check finished.
-- **inconclusive**: the feed offered a newer release than the candidate, so the run couldn't test it. That happens when a release is published while the run goes, or when the feed has moved past an explicit `candidate`. The run page shows a warning for it. It is never a pass. Run the check again with the versions the feed now offers.
+- **failed**: it didn't: no offer, an offer without a version or of an older version than the candidate, a refused inspection, no restart offered, or a replacement that doesn't meet the checks above; no window within the 30 seconds, where the previous release had one open, and `outcome` then lists what was on screen and of which process; also an image that left no result, such as one cancelled or timed out before the check finished.
+- **inconclusive**: the run couldn't tell. Either the windows on screen couldn't be listed, the previous release had no window open before the restart or its window couldn't be closed, the Dock icon couldn't be read, or the new one opened in another data folder; `outcome` says which. Or the feed offered a newer release than the candidate, so the run couldn't test it. That happens when a release is published while the run goes, or when the feed has moved past an explicit `candidate`. The run page shows a warning for it. It is never a pass. Run the check again, with the versions the feed now offers.
 
-The run is failed if any image failed, otherwise inconclusive if any image was, otherwise passed. Its conclusion is red only when it failed, so read the verdict from the `real-update-summary` artifact, `real-update-summary.json`:
+The run is failed if any image failed without being a warning, otherwise inconclusive if any image was, otherwise passed. Its conclusion is red only when it failed, so read the verdict from the `real-update-summary` artifact, `real-update-summary.json`:
 
 ```json
 {
@@ -327,6 +331,7 @@ The run is failed if any image failed, otherwise inconclusive if any image was, 
     "macos-15": {
       "verdict": "passed",
       "passed": true,
+      "warning": false,
       "outcome": "updated in place",
       "system": "15.7.2",
       "offered": "0.1.1-beta.20261123.7",
@@ -337,11 +342,11 @@ The run is failed if any image failed, otherwise inconclusive if any image was, 
 }
 ```
 
-`images` has one entry per image (`macos-15`, `macos-26`, `xcode-27`), so a caller can weigh the preview image apart. The run's step summary gives the same answer in one line per image. Each image's own artifact holds `result.json` with every snapshot, the running app's signature as the update helper reads it ([running-signature-probe.m](../../e2e-packaged/real-update/running-signature-probe.m)), how each helper process ended, the unified log and any crash report.
+`images` has one entry per image (`macos-15`, `macos-26`, `xcode-27`) and one for the closed window (`macos-15-window-closed`), so a caller can weigh the preview image and the closed window apart. The run's step summary gives the same answer in one line for each, which says whether the window was open or closed. Each image's own artifact holds `result.json` with every snapshot, the running app's signature as the update helper reads it ([running-signature-probe.m](../../e2e-packaged/real-update/running-signature-probe.m)), how each helper process ended, the unified log and any crash report.
 
 **For the release job.** Read `real-update-summary.json`, never the run's conclusion, because an inconclusive run is green.
 
-- **Pause releases** when a release image (`macos-15`, `macos-26`) `failed`, when a verdict is anything other than the three values above, and when the run has no `real-update-summary` artifact (the `versions` job failed, or the run was cancelled before its summary). A failure on the preview image alone (`xcode-27`) is a warning, not a pause.
+- **Pause releases** when a release image (`macos-15`, `macos-26`) `failed`, when `macos-15-window-closed` `failed` without `warning`, when a verdict is anything other than the three values above, and when the run has no `real-update-summary` artifact (the `versions` job failed, or the run was cancelled before its summary). A failure on the preview image alone (`xcode-27`) is a warning, not a pause.
 - **A release counts as checked** when at least one release image `passed` and no release image `failed`, whatever the run's own `verdict` and whatever the preview image did. An image that started after a newer release was published ends `inconclusive`, which says nothing against an image that passed.
 - **A release with no passing release image** isn't recorded as checked, and isn't a reason to pause by itself. A release counts here when its check was started or couldn't be started; one from before the check existed doesn't. After three such releases in a row, hold the next release until the newest one's check has a passing or failing release image. Nothing newer is published in that time, so the images still waiting are offered the candidate.
 - **The hold always waits on a check.** If the newest release's check never completed and none is running, dispatch a new one for it, with the release before it as `previous`, and hold on that. If its check completed with every release image inconclusive, whatever the preview image did, the feed offers something newer than the release job knows of: don't hold, and log a warning.
@@ -383,7 +388,7 @@ It runs two rounds, each on a Mac of its own. In `first`, the app connects by it
 
 A round fails, and says that it wasn't checked, when the first version gave it nothing to check. It also fails when the app is offered another version than the second. The run passes only when both rounds do. The `background-update-summary` artifact holds the answer, with the macOS each round ran on.
 
-`-f rehearse=true` tries only the update and the presses, in one round. Its verdict is `rehearsed`, never `passed`.
+`-f rehearse=true` tries only the update and the presses, in one round. Its app has no bots and opens on the welcome page, so the check presses Skip for now there, before the update and after it. Its verdict is `rehearsed`, never `passed`.
 
 ### The owner's signed trial
 

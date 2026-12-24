@@ -257,8 +257,13 @@ export interface Message {
    * app from before shows `text`, the whole sentence, without Undo.
    */
   change?: SettingChange;
-  /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
+  /**
+   * The emoji a person put on it, in the order they were added; empty for none. Never the bot's. With
+   * a team, only this connection's own person's.
+   */
   reactions: string[];
+  /** With a team, everyone's, each emoji once with who gave it; absent when it has none. */
+  reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
   quotes?: MessageQuote[];
@@ -2228,6 +2233,12 @@ export interface PersonShown {
   unknown?: true;
 }
 
+/** An emoji on a message and who gave it, in the order they did (`Message.reactedBy`). */
+export interface MessageReactions {
+  emoji: string;
+  by: PersonShown[];
+}
+
 /** Someone in `people.list`: the original owner has no `id`, and no name until they gave one. */
 export interface PersonListed {
   id?: string;
@@ -4155,6 +4166,8 @@ export interface AppSettingsRequest {
   setting?: string;
   value?: string;
   was?: string;
+  /** The bot or chat whose setting it is, by its id; the chat a read is asked in. */
+  of?: string;
 }
 
 /** The most characters of a device's name. */

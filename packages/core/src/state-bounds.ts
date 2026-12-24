@@ -855,6 +855,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   unmarked: FLAG,
   gatewayId: ID,
   from: person,
+  via: ENUM,
   cantChange: FLAG,
 });
 const questionOption = object<QuestionOption>()({
