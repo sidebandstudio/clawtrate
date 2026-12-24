@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
-  ciaoBonjour,
   defaultWorkHome,
   FILE_NOT_REMOVED_LINE,
   ownEnvironment,
@@ -147,11 +146,8 @@ export type FromThisComputer = Pick<
   | "clock"
 >;
 
-/** The local network, listened on, and Bonjour loaded, only once the person turns it on from the app. */
-export const realLan = (platform: NodeJS.Platform): LanSetUp => ({
-  bonjour: ciaoBonjour(),
-  platform,
-});
+/** The local network, listened on only once the person turns it on from the app. */
+export const realLan = (platform: NodeJS.Platform): LanSetUp => ({ platform });
 
 /**
  * What a start gets of this computer: every one, what it is; only one that reaches the person's

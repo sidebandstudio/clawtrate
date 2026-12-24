@@ -231,8 +231,8 @@ export interface StartEngineOptions {
   tunnel?: TunnelStarter;
   /**
    * Lets the engine listen on the local network once a person turns it on (`lan.on`, `lan.off`),
-   * with its own key and certificate, and publish itself on Bonjour, for an engine started for the
-   * person at this computer. Without it, the shell has no `lan` and the calls are refused.
+   * with its own key and certificate, for an engine started for the person at this computer.
+   * Without it, the shell has no `lan` and the calls are refused.
    */
   lan?: LanSetUp;
   /**

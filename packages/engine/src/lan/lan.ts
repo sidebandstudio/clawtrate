@@ -1,7 +1,7 @@
 // The engine on the local network, turned on by a person: a TLS listener (`wss://`) on the
 // computer's private addresses, on a port of its own kept in the record, with the engine's own key,
-// which a device pins at pairing; and the engine on Bonjour while it listens. The loopback listener
-// is not touched. What comes in is let in by the server's own checks, as a device only.
+// which a device pins at pairing. The loopback listener is not touched. What comes in is let in by the
+// server's own checks, as a device only.
 import { createServer as createHttpsServer, type Server } from "node:https";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -65,7 +65,11 @@ export interface LanKept {
  * engine. Tests give a stand-in Bonjour, their own addresses and loopback to listen on.
  */
 export interface LanSetUp {
-  bonjour: Bonjour;
+  /**
+   * Publishes the engine while it listens. No launch gives it: no app looks for an engine this way
+   * yet, and for a published one macOS asks the person about the local network.
+   */
+  bonjour?: Bonjour;
   /** The computer's private IPv4 addresses now; by default read from its interfaces. */
   addresses?: () => string[];
   /** Where the listener binds: every IPv4 address by default. */
@@ -250,9 +254,9 @@ export function createLan(options: LanOptions): Lan {
       });
     });
 
-  const publish = (port: number): Promise<BonjourPublished | undefined> =>
+  const publish = async (port: number): Promise<BonjourPublished | undefined> =>
     setUp.bonjour
-      .publish({ name: bonjourName(engineId), type: BONJOUR_TYPE, port, txt: { engineId } })
+      ?.publish({ name: bonjourName(engineId), type: BONJOUR_TYPE, port, txt: { engineId } })
       .then(
         async (published) => {
           // A listener that stopped meanwhile is withdrawn as soon as it is published.
@@ -495,7 +499,7 @@ export function createLan(options: LanOptions): Lan {
       void stop();
       await within(Promise.all([...withdrawing]), BONJOUR_WAIT_MS);
       await within(
-        setUp.bonjour.close().catch(() => {}),
+        Promise.resolve(setUp.bonjour?.close()).catch(() => {}),
         BONJOUR_WAIT_MS,
       );
     },
