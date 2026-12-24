@@ -84,6 +84,11 @@ async function drawn(people: People, mail = false) {
     createdAt: 1,
     ...people,
   };
+  return drawnOf(request);
+}
+
+/** `drawn`, of a request as the engine sends it. */
+async function drawnOf(request: AgentRequest) {
   const connection = {
     ...initialState.connection,
     status: "connected" as const,
@@ -193,4 +198,33 @@ describe("#5010: a card this iPhone may not decide", () => {
     }
     expect(shown).toEqual(asked);
   });
+});
+
+describe("#3617: an email from someone else's account on iPhone", () => {
+  const asked = "Robin was asked about an email.";
+
+  it.each([
+    ["sending", "Sending…", asked],
+    ["sent", "Sent", asked],
+    ["not-sent", "Not sent", asked],
+    ["unconfirmed", "Not confirmed", `${asked} Gmail didn't say whether it went.`],
+  ] as const)(
+    "#3617: one that is %s says how it ended and who was asked, with nothing to press",
+    async (mailState, title, line) => {
+      const card = await drawnOf({
+        id: "a1",
+        turnId: "turn-1",
+        taskId: "t1",
+        kind: "approval",
+        prompt: asked,
+        options: [{ id: "decline", label: "Don't send" }],
+        status: "answered",
+        answer: { optionId: "allow_once" },
+        createdAt: 1,
+        mailState,
+      });
+      expect([card.text("mail-title"), card.text("mail-line")]).toEqual([title, line]);
+      expect(card.buttons()).toEqual([]);
+    },
+  );
 });

@@ -26,7 +26,11 @@ import {
   whoAllows,
 } from "../../../../packages/ui/src/cards/model.ts";
 import { macControlWords } from "../../../../packages/ui/src/cards/mac-control-words.ts";
-import { draftWords } from "../../../../packages/ui/src/cards/mail-words.ts";
+import {
+  draftWords,
+  MAIL_TITLES,
+  mailLineForOthers,
+} from "../../../../packages/ui/src/cards/mail-words.ts";
 import { stopAskingWords } from "../../../../packages/ui/src/cards/stop-asking-words.ts";
 import {
   allowedOn,
@@ -164,6 +168,18 @@ export function ApprovalCard({
     );
   }
   if (card.status !== "pending") {
+    // An email from someone else's account: how it ended, and that its person was asked.
+    if (card.mailState)
+      return (
+        <RequestFrame testID="mail-card">
+          <Txt testID="mail-title" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
+            {MAIL_TITLES[card.mailState]}
+          </Txt>
+          <Txt testID="mail-line" size={S["text-sm"]} color="text-muted">
+            {redact(mailLineForOthers(card.plugin?.title ?? "", card.mailState))}
+          </Txt>
+        </RequestFrame>
+      );
     const { tag, sentence } = resolvedView(card, [bot], bot, undefined, mac);
     const outcome = asks ? redact(sentence) : title;
     return (
