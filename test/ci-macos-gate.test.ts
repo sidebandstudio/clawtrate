@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MACOS_PATHS, DESKTOP_PACKAGE_PATHS } from "../.github/scripts/ci-plan.ts";
+import { MACOS_PACKAGE_PATHS, MACOS_PATHS } from "../.github/scripts/ci-plan.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -18,7 +18,7 @@ const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), 
 };
 const jobs = [
   ["macos", MACOS_PATHS],
-  ["macos-package", DESKTOP_PACKAGE_PATHS],
+  ["macos-package", MACOS_PACKAGE_PATHS],
 ] as const;
 const macosSteps = jobs.flatMap(([name]) => workflow.jobs[name]!.steps);
 
@@ -30,6 +30,9 @@ const APP = [
   "apps/desktop/src/preload/index.ts",
   "apps/desktop/src/renderer",
 ];
+
+/** The packaged app's launch checks. */
+const SPECS = tracked("e2e-packaged/*.spec.ts");
 
 /** What each step uses besides the test files its command names. A path may be a folder. */
 const STEPS: { step: string; uses: string[] }[] = [
@@ -114,6 +117,11 @@ const STEPS: { step: string; uses: string[] }[] = [
       "packages/machines",
     ],
   },
+  {
+    step: "pnpm check:packaged",
+    uses: ["playwright.packaged.config.ts", "e2e-packaged/global-setup.ts", ...SPECS],
+  },
+  { step: "actions/upload-artifact", uses: [] },
 ];
 
 describe("the macos job's gate", () => {
