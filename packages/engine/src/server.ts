@@ -747,13 +747,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
-    ended: (ids, machines, removed) => {
+    ended: (ids, gone, removed) => {
       for (const id of ids) marks.requests.end(id, "gone");
       closeDevices((id) => ids.includes(id), removed);
       programs?.endSignInsBy(ids);
       sessionsChanged?.();
       peopleRead();
-      for (const { id, name } of machines) machineGone(id, name);
+      for (const { id, name } of gone) {
+        machines?.forget(id);
+        machineGone(id, name);
+      }
       for (const each of connections)
         if (each.deviceId !== undefined && !each.refused) tellOthers(each, each.deviceId);
       queueEnded();
@@ -1149,14 +1152,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
   /**
    * Each machine bots work on, with its agents' own sign-ins while its link says them, whether it
-   * brings its own engine's bots here now, and whether a bot there can send a file.
+   * brings its own engine's bots here now, whether a bot there can send a file, and the mark of the
+   * models its programs list.
    */
   const shellMachines = (kinds: ReadonlySet<string>): ShellMachine[] =>
     devices.list(deviceConnected, "machines").map((machine) => {
       const sendsFiles = machines?.sendsFiles(machine.id);
+      const modelsMark = machines?.allModels(machine.id)?.mark ?? undefined;
       const says = {
         ...(machines?.bringing(machine.id) === true && { bringing: true as const }),
         ...(sendsFiles !== undefined && { sendsFiles }),
+        ...(modelsMark !== undefined && { modelsMark }),
       };
       const signIns = machine.connected ? machines?.signIns(machine.id) : undefined;
       if (signIns === undefined) return { ...machine, ...says };
@@ -3494,11 +3500,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (frame.body.kind !== "agents") return connection.work?.receive(frame.body);
         // Its agents' sign-ins there are in the shell's machines: sent again only once they change,
         // and the hub takes only so many lists a minute. Nothing with remote turns off.
-        // So is whether a bot there can be held to ask first, and whether it can send a file.
+        // So is whether a bot there can be held to ask first, whether it can send a file, and the
+        // mark of its models.
         const says = () =>
           JSON.stringify([
             machines?.signIns(deviceId!),
             machines?.sendsFiles(deviceId!),
+            machines?.allModels(deviceId!)?.mark,
             AGENTS.map((agent) => machines?.canAskEveryTime(deviceId!, agent)),
           ]);
         const said = says();
