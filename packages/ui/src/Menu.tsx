@@ -26,6 +26,8 @@ export type MenuEntry =
       label: string;
       checked: boolean;
       onSelect: () => void;
+      /** As an item's: shown, reachable, and announced as unavailable. */
+      disabled?: boolean;
       note?: string;
       hint?: string;
     }
@@ -308,10 +310,11 @@ export function Menu({
                   className="menu-item"
                   role="menuitemradio"
                   aria-checked={entry.checked}
+                  aria-disabled={entry.disabled || undefined}
                   aria-label={entry.label}
                   aria-description={entry.note}
                   tabIndex={-1}
-                  onClick={entry.onSelect}
+                  onClick={entry.disabled ? undefined : entry.onSelect}
                 >
                   <span className="menu-item-text">
                     {entry.label}

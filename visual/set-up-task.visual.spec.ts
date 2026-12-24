@@ -4,6 +4,7 @@
 // and light.
 
 import { test, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
@@ -21,8 +22,9 @@ const card = (page: Page) => page.getByTestId("connections-task");
 const heading = (page: Page) => card(page).getByRole("heading");
 const press = (page: Page, name: string) =>
   card(page).getByRole("button", { name, exact: true }).click();
-const select = (page: Page, name: string) =>
-  card(page).getByRole("combobox", { name, exact: true });
+/** The field `name`, which says its choice after its name. */
+const select = (page: Page, name: "Bot" | "Account") =>
+  card(page).getByRole("button", { name: new RegExp(`^${name}: `) });
 const access = (page: Page, name: string) =>
   page.getByTestId("connections-account").getByRole("switch", { name, exact: true });
 
@@ -51,7 +53,7 @@ async function connections(
 async function review(page: Page, job: string, bot?: string) {
   await start(page).click();
   await press(page, job);
-  if (bot) await select(page, "Bot").selectOption({ label: bot });
+  if (bot) await pickFrom(select(page, "Bot"), bot);
   await press(page, "Review access");
   await expect(heading(page)).toHaveText("Review access");
 }
@@ -147,8 +149,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(heading(page)).toHaveText("Prepare email drafts");
         await expect(heading(page)).toBeFocused();
         // The chat open behind Settings is Otto's.
-        await expect(select(page, "Bot")).toHaveValue("otto");
-        await expect(select(page, "Account")).toHaveValue("account-desk");
+        await expect(select(page, "Bot")).toHaveAccessibleName("Bot: Otto");
+        await expect(select(page, "Account")).toHaveAccessibleName("Account: desk@example.com");
         // Each row's name stays whole on one line, clear of its menu, and the two menus line up.
         const rows = await card(page)
           .locator(".sp-row")
@@ -157,7 +159,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
               const words = document.createRange();
               words.selectNodeContents(row.querySelector(".sp-title")!);
               const { height, right } = words.getBoundingClientRect();
-              const { left, width } = row.querySelector("select")!.getBoundingClientRect();
+              const { left, width } = row.querySelector(".b-select")!.getBoundingClientRect();
               return { height, clear: left - right, left, width };
             }),
           );
@@ -169,6 +171,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         expect(accountRow!.left).toBeCloseTo(botRow!.left, 0);
         expect(accountRow!.width).toBeCloseTo(botRow!.width, 0);
         await picture(page, name("pick"));
+        await select(page, "Account").click();
+        await picture(page, name("accounts"));
+        await page.keyboard.press("Escape");
 
         await press(page, "Review access");
         await expect(card(page)).toContainText("Otto · desk@example.com");
@@ -273,18 +278,18 @@ test("#4249: by bot, the bot whose page was opened last is chosen first", async 
   await page.getByRole("radio", { name: "By bot" }).click();
   await start(page).click();
   await press(page, "Check availability");
-  await expect(select(page, "Bot")).toHaveValue("otto");
+  await expect(select(page, "Bot")).toHaveAccessibleName("Bot: Otto");
   await page.keyboard.press("Escape");
   await page.getByTestId("connections-by-bot").getByRole("button", { name: /^Pip/ }).click();
   await page.keyboard.press("Escape");
   await start(page).click();
   await press(page, "Check availability");
-  await expect(select(page, "Bot")).toHaveValue("pip");
+  await expect(select(page, "Bot")).toHaveAccessibleName("Bot: Pip");
   // Pip reads club's calendar already, and desk's not.
   await press(page, "Review access");
   await expect(card(page).getByTestId("task-calendar-read")).toBeVisible();
   await press(page, "Back");
-  await select(page, "Account").selectOption("account-club");
+  await pickFrom(select(page, "Account"), "club@example.com");
   await press(page, "Review access");
   await expect(card(page).getByTestId("task-all-on")).toBeVisible();
 });
@@ -371,7 +376,7 @@ test("#4249: with another account to choose, what an Allow left to say stays on 
     "Access isn't on for Otto. Sign in to desk@example.com again, then allow access.",
     "That bot or account can't be used now. Choose again.",
   ]);
-  await expect(select(page, "Account")).toHaveValue("account-club");
+  await expect(select(page, "Account")).toHaveAccessibleName("Account: club@example.com");
 });
 
 test("#4249: with nothing left to set up the card closes itself, and the keyboard goes to the title", async ({
@@ -395,11 +400,54 @@ test("#4249: an account that needs to sign in again can't be chosen, and says wh
   await expect(card(page).getByTestId("task-note")).toHaveText(
     "That bot or account can't be used now. Choose again.",
   );
-  await expect(select(page, "Account")).toHaveValue("account-club");
-  const desk = select(page, "Account").getByRole("option", { name: /desk@example.com/ });
-  await expect(desk).toHaveText("desk@example.com · Needs to sign in again");
+  await expect(select(page, "Account")).toHaveAccessibleName("Account: club@example.com");
+  // Its letter goes to it in the open list, where it says why; Enter leaves the choice as it is.
+  await select(page, "Account").focus();
+  await page.keyboard.press("d");
+  const desk = card(page).getByRole("menuitemradio", { name: "desk@example.com", exact: true });
+  await expect(desk).toBeFocused();
   await expect(desk).toBeDisabled();
+  await expect(desk).toHaveAccessibleDescription("Needs to sign in again");
+  await page.keyboard.press("Enter");
+  await expect(desk).toBeVisible();
+  await expect(select(page, "Account")).toHaveAccessibleName("Account: club@example.com");
+  // Escape closes the list alone, and the keyboard is back in the field.
+  await page.keyboard.press("Escape");
+  await expect(desk).toHaveCount(0);
+  await expect(select(page, "Account")).toBeFocused();
 });
+
+for (const size of SIZES)
+  test.describe(`A long address ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5159: a long address goes on to more lines in the open list, and why it can't be chosen still shows", async ({
+      page,
+    }) => {
+      await connections(page, "on");
+      await page.evaluate(() => {
+        const { clawtrateFixture: host } = window as unknown as Host;
+        host.setState((state) => ({
+          ...state,
+          connections: {
+            ...state.connections!,
+            accounts: state.connections!.accounts.map((each) =>
+              each.id === "account-desk"
+                ? each
+                : { ...each, address: "harbour.street.neighbourhood.garden.club@example.com" },
+            ),
+          },
+        }));
+      });
+      await start(page).click();
+      await press(page, "Prepare email drafts");
+      await select(page, "Account").click();
+      const list = card(page).getByRole("menu", { name: "Account" });
+      await expect(list.getByText("Waiting to confirm")).toBeInViewport({ ratio: 1 });
+      expect(await list.evaluate((menu) => menu.scrollHeight - menu.clientHeight)).toBe(0);
+      expect(await list.evaluate((menu) => menu.scrollWidth - menu.clientWidth)).toBe(0);
+    });
+  });
 
 test("#4249: access from before the bot's setup changed is listed as missing, and turned on", async ({
   page,
@@ -430,7 +478,8 @@ test("#4249: a job no account can be used for isn't listed, and with none there 
   await expect(card(page).getByRole("button", { name: "Check availability" })).toHaveCount(0);
   await press(page, "Prepare email drafts");
   // Club holds the calendar alone, which isn't offered here, so mail can't be added to it.
-  await expect(select(page, "Account").getByRole("option")).toHaveText(["desk@example.com"]);
+  await select(page, "Account").click();
+  await expect(card(page).getByRole("menuitemradio")).toHaveText(["desk@example.com"]);
 });
 
 for (const [bot, send, missing] of [
@@ -444,7 +493,7 @@ for (const [bot, send, missing] of [
     await start(page).click();
     await expect(card(page)).toContainText("Read Gmail and save drafts. Sending stays as it is.");
     await press(page, "Prepare email drafts");
-    await select(page, "Bot").selectOption({ label: bot });
+    await pickFrom(select(page, "Bot"), bot);
     await press(page, "Review access");
     const rows = card(page).getByTestId("task-missing");
     await expect(rows.locator(".sp-row")).toHaveCount(missing.length);
