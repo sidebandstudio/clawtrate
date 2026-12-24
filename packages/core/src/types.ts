@@ -1524,7 +1524,8 @@ export type EngineUpdateFailure =
  * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
  *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
  *   the one it ran, as the new one did not come up.
- * - `failed`: the update was not made, for `reason`.
+ * - `failed`: the update was not made, for `reason`. With `cutOff`, on `failed`, its program ended
+ *   before it was done, and an update asked for again finishes it.
  * `current` and `failed` with `asked` answer an update the person asked for, not a check.
  */
 export type EngineUpdateState =
@@ -1536,7 +1537,7 @@ export type EngineUpdateState =
   | { phase: "restarting" }
   | { phase: "updated"; from: string; to: string; atNextStart?: true }
   | { phase: "rolled-back"; version: string }
-  | { phase: "failed"; reason: EngineUpdateFailure; asked?: true };
+  | { phase: "failed"; reason: EngineUpdateFailure; asked?: true; cutOff?: true };
 
 /**
  * A home of another product the engine found on its computer (`import.homes`), `name` its folder's;

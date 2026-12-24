@@ -34,7 +34,7 @@ export type UpdateOutcome =
    * restarts it stops this engine, and the call is never answered.
    */
   | { result: "updated"; from: string; to: string }
-  /** The program's refusal (`refusal.ts`), `turns-running`, or `not-supported`. */
+  /** The program's refusal (`refusal.ts`), `cut-off`, `turns-running`, or `not-supported`. */
   | { result: "failed"; reason: string };
 
 /**
@@ -51,10 +51,15 @@ const NOT_SUPPORTED: UpdateOutcome = { result: "failed", reason: "not-supported"
 /** What an engine with no way to start the program answers: one not run from a release package. */
 const NOT_PACKAGED: UpdateOutcome = { result: "failed", reason: "not-packaged" };
 const FAILED: UpdateOutcome = { result: "failed", reason: "failed" };
+/** The program of `engine.update` had begun, and ended before it gave its answer: ended or crashed. */
+const CUT_OFF: UpdateOutcome = { result: "failed", reason: "cut-off" };
+/** What `update --json` prints first when an engine started it, so that one can be told (`CUT_OFF`). */
+export const UPDATE_BEGUN = "\n";
 
 /** What the program printed last, one JSON object, as an answer; `failed` for anything else. */
 export function outcomeOf(printed: string | undefined): UpdateOutcome {
   if (printed === undefined) return NOT_SUPPORTED;
+  if (printed === UPDATE_BEGUN) return CUT_OFF;
   let said: Record<string, unknown>;
   try {
     said = JSON.parse(printed.trim().split("\n").at(-1) ?? "") as Record<string, unknown>;
@@ -111,7 +116,8 @@ export function updateCallers(options: {
   // One of each at a time: a second call while one runs gets the first one's answer.
   let checking: Promise<UpdateOutcome> | undefined;
   let updating: Promise<UpdateOutcome> | undefined;
-  // This engine's own program is no longer `current`, so the command would refuse `not-packaged`.
+  // Another version is `current` now, and this engine's own runs until it ends: a later call gets
+  // the same answer, and starts no second update.
   let installed: UpdateOutcome | undefined;
   // An app asked the update under way to go now.
   let hurried = false;

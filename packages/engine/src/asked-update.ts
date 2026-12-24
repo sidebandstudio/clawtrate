@@ -85,6 +85,9 @@ export const UPDATE_WORDS = {
   notUpdated: (computer: string | undefined, to: string, version: string, because = "") =>
     `The update to ${to} didn't go through.${because === "" ? "" : ` ${because}`} ` +
     `Clawtrate${at(computer)} is still on ${version}.`,
+  /** Its program ended before it was done; the next update finishes it. */
+  cutOff: (computer: string | undefined) =>
+    `The update of Clawtrate${at(computer)} was cut off. Ask again to finish it.`,
   /** The new version didn't start, and the update put `version` back. */
   wentBack: (computer: string | undefined, to: string, version: string) =>
     `Clawtrate ${to} didn't start${at(computer)}, so it went back to ${version}.`,
@@ -118,6 +121,7 @@ function endedWords(
   }
   if (ended.result === "called-off") return W.calledOff(computer, version, ended.stopped);
   if (ended.result === "updated") return W.atNextStart(computer, ended.to);
+  if (ended.result === "failed" && ended.reason === "cut-off") return W.cutOff(computer);
   if (ended.result === "failed")
     return W.notUpdated(computer, to, version, why(ended.reason, computer));
   return W.newest(computer, version);
