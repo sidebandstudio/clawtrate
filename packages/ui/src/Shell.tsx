@@ -3042,7 +3042,7 @@ export function Shell({
         {importing && (
           <ImportBot
             connection={state.connection}
-            models={state.accounts.models}
+            accounts={state.accounts}
             onClose={(open, said) => {
               setImporting(false);
               if (open) {
