@@ -231,6 +231,7 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/held-start-kill.ts",
   "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
+  "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
 ];
 
@@ -284,6 +285,7 @@ export const OLDER_CLIENT_PATHS = [
   "packages/engine/test/older-clients-prepare.sh",
   "packages/engine/test/older-clients.connected.ts",
   "packages/engine/test/older-releases.json",
+  "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
   // This app's client against a released engine brings this checkout's client.
   "packages/engine-client/test/older-engine.connected.ts",
@@ -459,6 +461,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "packages/core/test/sent-attachments-rows.ts",
   "packages/engine/test/chat-service-stand-in.ts",
   "packages/engine/test/google-server.ts",
+  "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
   "packages/import/test/make-home.ts",
   "packages/import/test/openclaw-tables.ts",

@@ -152,6 +152,8 @@ async function background(
     env: {},
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
     ...(app ? {} : { control: { platform: process.platform } }),
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(join(home, "record.sqlite")) && { port: await portOfItsOwn() }),
     ...more,
   });
   const owner = createEngineClient({ credential: SECRET, open: dial });
@@ -2286,10 +2288,7 @@ describe("each state the background engine can be in", () => {
 
 /** A port nothing listens on, other than `not`. */
 async function freePort(not: number): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  const port = await portOfItsOwn();
   return port === not ? freePort(not) : port;
 }
 
