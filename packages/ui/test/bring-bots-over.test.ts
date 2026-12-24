@@ -181,10 +181,10 @@ describe("choosing the bots to bring over", () => {
 
   it("with one agent on the computer, says it; with two, offers the choice", () => {
     const one = sheet({ choose: true, agents: ONE });
-    expect(one).not.toContain("<select");
+    expect(one).not.toContain('aria-label="Runs on, ');
     expect(one.match(/class="bring-word">Codex</g)).toHaveLength(4);
     const two = sheet({ choose: true, agents: BOTH });
-    expect(two.match(/<select/g)).toHaveLength(4);
+    expect(two.match(/aria-label="Runs on, [^"]+: (Claude Code|Codex)"/g)).toHaveLength(4);
   });
 
   it("leaves zeros out of a bot's counts", () => {

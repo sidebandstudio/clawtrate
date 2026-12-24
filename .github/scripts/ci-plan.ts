@@ -408,8 +408,9 @@ const NO_BROWSER_PATHS = [
   PACKAGE_TESTS,
 ];
 
-/** The made-up files and designs the screenshot tests and their fixture draw. */
+/** The made-up files and designs the screenshot tests and their fixture draw, and a helper of theirs. */
 export const VISUAL_SHARED_PATHS = [
+  "e2e/pick-from.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/guides-published.ts",
   "packages/ui/test/docx-fixtures.ts",

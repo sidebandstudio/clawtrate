@@ -969,6 +969,13 @@ button.b-choice[data-state="unready"]:hover {
   z-index: 40;
   width: auto;
   min-width: 200px;
+  color: var(--text);
+}
+
+/* Over the page as a popover, it keeps its own place and look. */
+.b-menu[popover] {
+  inset: auto;
+  border: 0;
 }
 
 /* A select's section line wraps rather than widening the menu past its dialog. */
@@ -1427,8 +1434,7 @@ button.b-choice[data-state="unready"]:hover {
   visibility: hidden;
 }
 
-select.input,
-select.b-select {
+select.input {
   appearance: none;
   padding-right: 36px;
   background-image:

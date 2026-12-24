@@ -545,24 +545,25 @@ for (const theme of ["dark", "light"] as const) {
           },
           [agent("claude", "ready"), agent("codex", "ready")],
         );
-        const picks = opened.getByRole("combobox");
+        const picks = opened.getByRole("button", { name: /^Runs on, / });
         await expect(picks).toHaveCount(4);
-        // The arrow is drawn inside the field's right padding, clear of its border.
-        for (const pick of await picks.all()) {
-          await expect(pick).toHaveCSS("appearance", "none");
-          await expect(pick).toHaveCSS("padding-right", "26px");
-        }
         await page.mouse.move(0, 0);
         await expect(
           opened.getByRole("button", { name: "About Bring your bots over" }),
         ).toHaveAttribute("aria-expanded", "false");
         await picture(page, name("choose-two-agents"));
-        // A press on the select, inside the row's label, opens it and leaves the checkbox as it was.
+        // A press on the choice, inside the row's label, opens it and leaves the checkbox as it was;
+        // so does one in its menu (#5148).
         await picks.first().click();
+        const menu = page.getByRole("menu");
+        await expect(menu.getByRole("menuitemradio")).toHaveText(["Claude Code", "Codex"]);
         await expect(opened.getByRole("checkbox", { name: "Otto" })).toBeChecked();
-        await picks.first().selectOption("codex");
+        await picture(page, name("choose-agent-open"));
+        await menu.click({ position: { x: 100, y: 2 } });
         await expect(opened.getByRole("checkbox", { name: "Otto" })).toBeChecked();
-        await expect(picks.first()).toHaveValue("codex");
+        await menu.getByRole("menuitemradio", { name: "Codex" }).click();
+        await expect(opened.getByRole("checkbox", { name: "Otto" })).toBeChecked();
+        await expect(picks.first()).toHaveAccessibleName("Runs on, Otto: Codex");
         await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
         await running(page, {
           ...RUNNING,

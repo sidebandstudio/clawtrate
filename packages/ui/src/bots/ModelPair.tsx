@@ -314,6 +314,7 @@ export function ModelPair({
               menu.picker.find((m) => m.id === next),
             );
           }}
+          onKeep={stopTyping}
           disabled={disabled}
           testId="model-select"
         />
