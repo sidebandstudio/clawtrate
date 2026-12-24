@@ -8,6 +8,8 @@ import {
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
+  randomBytes,
+  randomUUID,
   X509Certificate,
 } from "node:crypto";
 import {
@@ -24,7 +26,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { connect as connectTcp, createServer, type Socket } from "node:net";
+import { connect as connectTcp, createServer, Server, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { createSecureContext, type TLSSocket } from "node:tls";
 import { join } from "node:path";
@@ -39,6 +41,7 @@ import {
   startEngine,
   type Engine,
 } from "../src/index.ts";
+import { MAX_LIVE_CODES } from "../src/devices/devices.ts";
 import { isPrivateIpv4, LAN_ADDRESS_LOOK_MS, privateAddresses } from "../src/lan/addresses.ts";
 import { BONJOUR_TYPE, type Bonjour, type BonjourService } from "../src/lan/bonjour.ts";
 import { KEY_GONE, KEY_UNREADABLE } from "../src/key-words.ts";
@@ -64,6 +67,7 @@ import {
   MAX_LAN_CONNECTIONS,
   type LanSetUp,
 } from "../src/lan/lan.ts";
+import { EngineRecord, openRecord } from "../src/record.ts";
 import type { ShellLan } from "../src/wire/frames.ts";
 import { keyConnect } from "./key-session.ts";
 import {
@@ -1087,5 +1091,243 @@ describe("the engine the app starts", () => {
     expect(String(stdout.read())).toBe(
       `${JSON.stringify({ port: running.engine.port, engineId: running.engine.engineId })}\n`,
     );
+  });
+});
+
+describe("#5146: a phone's code while another program holds the kept port", () => {
+  const NONE = "No phone can reach this computer yet.";
+  const PHONE = { phone: true };
+
+  /** A device paired at the engine's own address, or by `host`, that says whether it runs `here`. */
+  async function app({ engine, me }: Started, here?: boolean, host?: string): Promise<Peer> {
+    const code = codeOf(await ask(me, "device.code.create", { host: host ?? null }));
+    const peer = await connect(engine.port, host === undefined ? {} : { host });
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "App" } });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    if (here !== undefined) await ask(peer, "device.here", { here });
+    return peer;
+  }
+
+  /** How often `port` was opened from now on; each waits for `letGo` once `hold` was called. */
+  function opens(port: number) {
+    const listen = Server.prototype.listen as (this: Server, ...args: unknown[]) => Server;
+    let gate: Promise<void> | undefined;
+    let letGo = () => {};
+    const seen = { count: 0, hold: () => void (gate = new Promise((go) => (letGo = go))) };
+    const spy = vi.spyOn(Server.prototype, "listen").mockImplementation(function (
+      this: Server,
+      ...args: unknown[]
+    ) {
+      if (args[0] !== port) return listen.apply(this, args);
+      seen.count += 1;
+      if (gate === undefined) return listen.apply(this, args);
+      void gate.then(() => listen.apply(this, args));
+      return this;
+    });
+    onTestFinished(() => {
+      letGo();
+      spy.mockRestore();
+    });
+    return Object.assign(seen, { letGo: () => letGo() });
+  }
+
+  /** Asks for a phone's code and returns once the engine has the ask, with its answer to come. */
+  async function asking(peer: Peer) {
+    const id = `asking-${++ids}`;
+    peer.send({ t: "call", id, kind: "device.code.create", payload: PHONE });
+    peer.send({ t: "ping" });
+    while ((await peer.next()).t !== "pong");
+    return async () => {
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t === "answer" && frame.id === id)
+          return frame.ok === true ? { value: frame.value } : { refused: frame.reason };
+      }
+    };
+  }
+
+  it("#5146: an app on this computer is told the port in the answer alone, and gets its code at the next ask once it is free", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    expect(await shellLan(mac)).toEqual({ on: true, listening: false });
+    expect(await ask(mac, "device.code.create", PHONE)).toEqual({
+      refused: lanPortTaken(on.port),
+    });
+    // Nothing the engine shows by itself names it, before the ask or after.
+    mac.send({ t: "unfollow", stream: "shell" });
+    expect(await shellLan(mac)).toEqual({ on: true, listening: false });
+    const told = mac.texts.filter((text) => text.includes(String(on.port)));
+    expect(told.map((text) => (JSON.parse(text) as Frame).t)).toEqual(["answer"]);
+    await free();
+    expect(await ask(mac, "device.code.create", PHONE)).toMatchObject({
+      value: { host: `127.0.0.1:${on.port}`, pin: on.pin },
+    });
+  });
+
+  it("#5146: an app on another computer, and one on this computer that may not make codes, are answered as before, and the port is not tried", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const record = openRecord(join(home, "record.sqlite"));
+    const token = randomBytes(32).toString("base64url");
+    record.deviceRows().insert({
+      id: randomUUID(),
+      name: "Reader",
+      scopes: ["read", "operate"],
+      tokenHash: createHash("sha256").update(token).digest("hex"),
+      host: null,
+      createdAt: 0,
+      lastSeenAt: 0,
+      claimed: true,
+      pushAddress: null,
+      pushChoices: null,
+      pushKey: null,
+    });
+    record.close();
+    const started = await engineIn(home);
+    const forwarded = await app(started, false);
+    const unsaid = await app(started);
+    const host = "engine.example.net";
+    const far = await app(started, false, host);
+    const reader = await connect(started.engine.port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await reader.next()).toMatchObject({ t: "welcome" });
+    await ask(reader, "device.here", { here: true });
+    await free();
+    const opened = opens(on.port);
+    for (const peer of [forwarded, unsaid, started.me])
+      expect(await ask(peer, "device.code.create", PHONE)).toEqual({ refused: NONE });
+    expect(await ask(far, "device.code.create", PHONE)).toMatchObject({ value: { host } });
+    const refused = await ask(reader, "device.code.create", PHONE);
+    expect(refused).toHaveProperty("refused");
+    expect(JSON.stringify(refused)).not.toContain(String(on.port));
+    expect(opened.count).toBe(0);
+    expect(await shellLan(started.me)).toMatchObject({ listening: false, reason: "port-taken" });
+  });
+
+  it("#5146: two asks at once, and one during the engine's own try, open the port once", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    const other = await app(started, true);
+    const opened = opens(on.port);
+    opened.hold();
+    const answers = [await asking(mac), await asking(other)];
+    await vi.waitFor(() => expect(opened.count).toBe(1));
+    opened.letGo();
+    for (const answer of answers)
+      expect(await answer()).toEqual({ refused: lanPortTaken(on.port) });
+    expect(opened.count).toBe(1);
+
+    await free();
+    opened.hold();
+    started.clock.advance(LAN_ADDRESS_LOOK_MS);
+    await vi.waitFor(() => expect(opened.count).toBe(2));
+    const answer = await asking(mac);
+    opened.letGo();
+    expect(await answer()).toMatchObject({ value: { host: `127.0.0.1:${on.port}` } });
+    expect(opened.count).toBe(2);
+  });
+
+  it("#5146: after an ask the engine goes on trying the port by itself", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    expect(await ask(mac, "device.code.create", PHONE)).toHaveProperty("refused");
+    await free();
+    await shellLan(started.me);
+    started.clock.advance(LAN_ADDRESS_LOOK_MS);
+    expect(await lanUntil(started.me, (lan) => lan.listening)).toMatchObject({ port: on.port });
+  });
+
+  it("#5146: a try that fails, by the timer or an ask, leaves the engine running and is made again later", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    const lanKept = vi.spyOn(EngineRecord.prototype, "lanKept");
+    onTestFinished(() => lanKept.mockRestore());
+    const failsOnce = () =>
+      lanKept.mockImplementationOnce(() => {
+        throw new Error("The record can't be read");
+      });
+    const failed = () => lanKept.mock.results.filter(({ type }) => type === "throw").length;
+
+    failsOnce();
+    started.clock.advance(LAN_ADDRESS_LOOK_MS);
+    await vi.waitFor(() => expect(failed()).toBe(1));
+    expect(await shellLan(started.me)).toMatchObject({ listening: false, reason: "port-taken" });
+
+    failsOnce();
+    expect(await ask(mac, "device.code.create", PHONE)).toEqual({ refused: NONE });
+    expect(failed()).toBe(2);
+    expect(await ask(mac, "device.code.create", PHONE)).toEqual({
+      refused: lanPortTaken(on.port),
+    });
+
+    failsOnce();
+    started.clock.advance(LAN_ADDRESS_LOOK_MS);
+    await vi.waitFor(() => expect(failed()).toBe(3));
+    await free();
+    await shellLan(started.me);
+    started.clock.advance(LAN_ADDRESS_LOOK_MS);
+    expect(await lanUntil(started.me, (lan) => lan.listening)).toMatchObject({ port: on.port });
+  });
+
+  it("#5146: sharing turned off while the port is tried stays off, and no code is made", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    await free();
+    const opened = opens(on.port);
+    opened.hold();
+    await asking(mac);
+    expect(await ask(started.me, "sharing.off")).toEqual({ value: null });
+    opened.letGo();
+    // In turn after the late ask, which would have turned sharing on again with a code.
+    await ask(started.me, "lan.on");
+    started.me.send({ t: "follow", stream: "shell" });
+    for (;;) {
+      const frame = await started.me.next();
+      if (frame.t !== "shell") continue;
+      expect(frame.sharing).toEqual({ on: false, devices: 0 });
+      break;
+    }
+  });
+
+  it("#5146: the local network turned off while the port is tried stays off, and no code is made", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    await free();
+    const opened = opens(on.port);
+    opened.hold();
+    const answer = await asking(mac);
+    await ask(started.me, "lan.off");
+    opened.letGo();
+    expect(await answer()).toEqual({ refused: NONE });
+    expect(await shellLan(started.me)).toMatchObject({ on: false, listening: false });
+  });
+
+  it("#5146: an app removed while the port is tried gets no code, and none is made", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    const { device } = JSON.parse(mac.texts[0]!) as { device: { id: string } };
+    await free();
+    const opened = opens(on.port);
+    opened.hold();
+    await asking(mac);
+    await shellLan(started.me);
+    await ask(started.me, "device.revoke", { deviceId: device.id });
+    // As many codes as may be alive: one more would push out the oldest.
+    const codes: string[] = [];
+    for (let at = 0; at < MAX_LIVE_CODES; at += 1)
+      codes.push(codeOf(await ask(started.me, "device.code.create", { host: null })));
+    opened.letGo();
+    await lanUntil(started.me, (lan) => lan.listening);
+    // The late ask is over by the time the engine answers another.
+    await ask(started.me, "lan.on");
+    const peer = await connect(started.engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code: codes[0], name: "Phone" } });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
   });
 });

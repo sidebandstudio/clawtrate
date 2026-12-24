@@ -43,7 +43,7 @@ export interface OwnerEngine extends OwnerCalls {
 export const KEPT_CODES = 8;
 
 /** The port in the engine's refusal for a port another program holds; undefined for any other. */
-function takenPort(error: unknown): number | undefined {
+export function takenPort(error: unknown): number | undefined {
   if (!(error instanceof EngineRefusal)) return undefined;
   const port = Number(/\d+/.exec(error.reason)?.[0]);
   return Number.isInteger(port) && error.reason === lanPortTaken(port) ? port : undefined;

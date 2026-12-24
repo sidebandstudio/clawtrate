@@ -11,6 +11,7 @@ import type { From } from "../turns/speaker.ts";
 import type { Payload } from "../types.ts";
 import {
   isDeviceName,
+  lanPortTaken,
   type DeviceSummary,
   type JoinRequest,
   type PersonShown,
@@ -999,6 +1000,8 @@ export interface DevicesLan {
   shown(): LanShown | undefined;
   /** Turns it off at once. */
   off(): void;
+  /** Tries a port another program held once more: the port, if it is still held. */
+  retry(): Promise<number | undefined>;
 }
 
 /**
@@ -1011,9 +1014,10 @@ export interface DevicesLan {
  * for a device to check. With no key to show there is no code but one for this computer itself:
  * what brings a client to its loopback, SSH among them, has told the computer already.
  * `phone: true`, from a device on this computer, asks for one a phone can use: made as the owner's
- * with no host, or refused with none. `mark` is how a device is marked as the owner's own: with
- * none, no device may ask. `nameOf` names a person of the team. `people` is how a code is made for
- * one, by the same rules for its host.
+ * with no host, or refused with none. For an app that says it runs here, a port another program
+ * held is tried once more first, and a refusal names it. `mark` is how a device is marked as the
+ * owner's own: with none, no device may ask. `nameOf` names a person of the team. `people` is how a
+ * code is made for one, by the same rules for its host.
  */
 export function deviceCalls(
   devices: Devices,
@@ -1107,15 +1111,27 @@ export function deviceCalls(
         if (shown !== undefined && shown.addresses.length > 0) return makeLan(shown);
         return noKeyOf(key) ?? (phone ? { refused: NO_PHONE_HOST } : make(null));
       };
-      if (ownHost === undefined) return lanOrNone();
-      // Sharing turned off while the tunnel's host was looked up: no code turns it on again.
+      // Sharing turned off while something was looked up: no code turns it on again. A device
+      // removed meanwhile gets none: one made would also push out the oldest live code.
       const asked = devices.offs();
-      return ownHost().then((own) => {
+      const endedMeanwhile = (): { refused: string } | undefined => {
         if (devices.offs() !== asked) return { refused: SHARING_TURNED_OFF };
-        // A device removed meanwhile gets none: one made would also push out the oldest live code.
-        if (caller.removed?.()) return { refused: NO_SUCH_DEVICE };
-        return own === undefined ? lanOrNone() : make(own);
-      });
+        return caller.removed?.() ? { refused: NO_SUCH_DEVICE } : undefined;
+      };
+      const here = phone && caller.deviceId !== undefined && devices.isHere(caller.deviceId);
+      const lanOrPort = (): Answered | Promise<Answered> => {
+        const answer = lanOrNone();
+        if (!here || lan === undefined) return answer;
+        if (!("refused" in answer) || answer.refused !== NO_PHONE_HOST) return answer;
+        return lan.retry().then((port) => {
+          const taken = port !== undefined && { refused: lanPortTaken(port) };
+          return endedMeanwhile() ?? (taken || lanOrNone());
+        });
+      };
+      if (ownHost === undefined) return lanOrPort();
+      return ownHost().then(
+        (own) => endedMeanwhile() ?? (own === undefined ? lanOrPort() : make(own)),
+      );
     };
   /**
    * A code for a person, taking what `device.code.create` does beside what says who it is for.
