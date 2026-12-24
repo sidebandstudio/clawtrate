@@ -285,6 +285,141 @@ test.describe("Settings › Voice", () => {
     );
   });
 
+  /** OpenAI's own sheet, with a made-up key pasted in. */
+  async function pasteKey(page: Page, more: string) {
+    const settings = await openVoice(page, "on", "dark", more);
+    const row = settings.getByTestId("voice-transcribe");
+    await row.click();
+    const sheet = page.getByTestId("speech-sheet");
+    await sheet.getByRole("button", { name: "OpenAI" }).click();
+    const field = sheet.getByLabel("OpenAI API key");
+    await field.fill("made-up-key-0123456789");
+    return { row, sheet, field, use: sheet.getByRole("button", { name: "Use OpenAI" }) };
+  }
+  const TRIES = "Clawtrate tries the key once, with a second of silence.";
+
+  test("#5131: a refused key says so in the open sheet, and the choice stays what it was", async ({
+    page,
+  }) => {
+    const { row, sheet, field, use } = await pasteKey(page, "&services=none&tried=refused");
+    await expect(field).toHaveAccessibleDescription(TRIES);
+    await use.click();
+    await expect(sheet.getByRole("alert")).toHaveText("OpenAI refused the key. Paste another one.");
+    await expect(sheet.getByText(TRIES)).toBeHidden();
+    await expect(field).toHaveValue("");
+    await expect(field).toHaveAttribute("placeholder", "Paste the key");
+    await expect(field).toBeFocused();
+    await expect(use).toBeDisabled();
+    await field.fill("another-made-up-key-0123456789");
+    await expect(sheet.getByRole("alert")).toHaveCount(0);
+    await expect(sheet.getByText(TRIES)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(row).toHaveAccessibleName("Transcribe with On this Mac");
+  });
+
+  for (const [tried, line] of [
+    ["nocredit", "Your OpenAI account is out of credit or over its limit. Check it with OpenAI."],
+    ["notallowed", "OpenAI didn’t allow this request. Check what this key may do with OpenAI."],
+    ["unchecked", "The key is saved, but Clawtrate couldn’t check it with OpenAI."],
+  ] as const)
+    test(`#5131: a key kept with something to know (${tried}) is in use, and the sheet says it until it is closed`, async ({
+      page,
+    }) => {
+      const { row, sheet, use } = await pasteKey(page, `&services=none&tried=${tried}`);
+      await use.click();
+      await expect(sheet.getByRole("alert")).toHaveText(line);
+      await expect(sheet.getByRole("heading", { name: "Dictation · OpenAI" })).toBeFocused();
+      await sheet.getByRole("button", { name: "Done" }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(row).toHaveAccessibleName("Transcribe with OpenAI");
+      await expect(row).toBeFocused();
+    });
+
+  test("#5131: while a key is tried it can't be sent twice, and leaving the sheet lets it go", async ({
+    page,
+  }) => {
+    const tries = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { clawtrateSpeech: { keyTries: { asked: number; letGo: number } } })
+            .clawtrateSpeech.keyTries,
+      );
+    const { row, sheet, field, use } = await pasteKey(page, "&services=none&tried=late");
+    await use.click();
+    await expect(use).toBeDisabled();
+    await expect(use).toHaveAttribute("aria-busy", "true");
+    await expect(field).toHaveAttribute("placeholder", "Trying the key…");
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Enter");
+    expect(await tries()).toEqual({ asked: 1, letGo: 0 });
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    expect(await tries()).toEqual({ asked: 1, letGo: 1 });
+    await expect(row).toHaveAccessibleName("Transcribe with On this Mac");
+    // Back lets one go too, and the next is a new one.
+    await row.click();
+    await sheet.getByRole("button", { name: "OpenAI" }).click();
+    await field.fill("made-up-key-0123456789");
+    await use.click();
+    await sheet.getByRole("button", { name: "Back" }).click();
+    expect(await tries()).toEqual({ asked: 2, letGo: 2 });
+    await sheet.getByRole("button", { name: "OpenAI" }).click();
+    await field.fill("made-up-key-0123456789");
+    await use.click();
+    await page.evaluate(() =>
+      (window as unknown as { clawtrateSpeech: { answerKey(): void } }).clawtrateSpeech.answerKey(),
+    );
+    await expect(sheet).toHaveCount(0);
+    await expect(row).toHaveAccessibleName("Transcribe with OpenAI");
+  });
+
+  test("#5131: with a key kept already, a new one is said to be tried, not saved, and after a refusal the earlier one is still there and never used in its place", async ({
+    page,
+  }) => {
+    const answerKey = () =>
+      page.evaluate(() =>
+        (
+          window as unknown as { clawtrateSpeech: { answerKey(): void } }
+        ).clawtrateSpeech.answerKey(),
+      );
+    const late = await pasteKey(page, "&services=openai&tried=late");
+    await late.use.click();
+    await expect(late.field).toHaveAttribute("placeholder", "Trying the key…");
+    await expect(late.sheet.getByRole("status")).toHaveText("Trying the key…");
+    await expect(late.sheet.getByText(TRIES)).toBeVisible();
+    await answerKey();
+    await expect(late.sheet).toHaveCount(0);
+
+    const { sheet, field, use } = await pasteKey(page, "&services=openai&tried=refused");
+    await use.click();
+    await expect(sheet.getByRole("alert")).toHaveText("OpenAI refused the key. Paste another one.");
+    await expect(sheet.getByRole("status")).toBeEmpty();
+    await expect(field).toHaveAttribute("placeholder", "Saved. Paste another to replace it.");
+    await expect(use).toBeDisabled();
+    // An emptied field is no way back to the key kept before.
+    await field.fill("another-made-up-key-0123456789");
+    await expect(use).toBeEnabled();
+    await field.fill("");
+    await expect(use).toBeDisabled();
+    // It is kept all the same, and offered when the sheet is opened anew.
+    await sheet.getByRole("button", { name: "Back" }).click();
+    await sheet.getByRole("button", { name: "OpenAI" }).click();
+    await expect(field).toHaveAttribute("placeholder", "Saved. Paste another to replace it.");
+    await expect(use).toBeEnabled();
+  });
+
+  test("#5131: a key kept already isn't tried, and the sheet doesn't say it would be", async ({
+    page,
+  }) => {
+    const settings = await openVoice(page, "on", "dark", "&services=openai&tried=refused");
+    await settings.getByTestId("voice-transcribe").click();
+    const sheet = page.getByTestId("speech-sheet");
+    await sheet.getByRole("button", { name: "OpenAI" }).click();
+    await expect(sheet.getByText(TRIES)).toBeHidden();
+    await sheet.getByRole("button", { name: "Use OpenAI" }).click();
+    await expect(sheet).toHaveCount(0);
+  });
+
   test("#4658: Off hides Dictate's rows, and Disconnect goes back to this Mac", async ({
     page,
   }) => {
@@ -542,6 +677,22 @@ for (const size of [{ ...WIDE, height: 1300 }, PHONE])
         await page.keyboard.press("Escape");
         await serviced.getByTestId("voice-own-api").click();
         await picture(page, `settings-page-voice-own-${theme}-${size.name}.png`);
+        await openVoice(page, "on", theme, "&languages=several&services=none&tried=refused");
+        await serviced.getByTestId("voice-transcribe").click();
+        await sheet.getByRole("button", { name: "OpenAI" }).click();
+        await sheet.getByLabel("OpenAI API key").fill("made-up-key-0123456789");
+        await sheet.getByRole("button", { name: "Use OpenAI" }).click();
+        await expect(sheet.getByRole("alert")).toBeVisible();
+        await picture(page, `settings-page-voice-refused-${theme}-${size.name}.png`);
+        // With a key kept before: the tests above compare its words.
+        await openVoice(page, "on", theme, "&languages=several&services=openai&tried=late");
+        await serviced.getByTestId("voice-transcribe").click();
+        await sheet.getByRole("button", { name: "OpenAI" }).click();
+        await sheet.getByLabel("OpenAI API key").fill("made-up-key-0123456789");
+        await sheet.getByRole("button", { name: "Use OpenAI" }).click();
+        await pictureOnly(page).toHaveScreenshot(
+          `settings-page-voice-trying-${theme}-${size.name}.png`,
+        );
         for (const what of ["gone", "late", "unread"]) {
           await openVoice(page, "off", theme, `${CALLS}&languages=${what}`);
           await settings.getByRole("heading", { name: "Dictation" }).scrollIntoViewIfNeeded();
