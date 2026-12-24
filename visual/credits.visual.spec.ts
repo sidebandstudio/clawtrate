@@ -39,7 +39,6 @@ test.describe("credits and licenses behaviour", () => {
     const settings = await openCredits(page, "dark");
     await expect(settings.getByRole("link", { name: "OpenClaw" })).toBeVisible();
     await expect(settings.getByRole("link", { name: "T3 Code" })).toBeVisible();
-    await expect(settings.getByRole("link", { name: "noVNC" })).toBeVisible();
     await expect(settings.getByRole("link", { name: "pdf.js" })).toBeVisible();
 
     const filter = settings.getByTestId("credits-filter");
@@ -53,15 +52,13 @@ test.describe("credits and licenses behaviour", () => {
       "SIL OPEN FONT LICENSE Version 1.1",
     );
 
-    await filter.fill("noVNC");
-    const noVncSummary = settings
+    await filter.fill("pdf.js");
+    const pdfSummary = settings
       .getByTestId("credits-notice-list")
-      .locator("summary", { hasText: "noVNC" });
-    await expect(noVncSummary).toHaveCount(1);
-    await noVncSummary.click();
-    await expect(settings.getByTestId("credits-notice-list")).toContainText(
-      "Mozilla Public License Version 2.0",
-    );
+      .locator("summary", { hasText: "pdf.js" });
+    await expect(pdfSummary).toHaveCount(1);
+    await pdfSummary.click();
+    await expect(settings.getByTestId("credits-notice-list")).toContainText("Apache License");
 
     await filter.fill("zzzz-not-a-package");
     await expect(settings.getByTestId("credits-pane")).toContainText(
