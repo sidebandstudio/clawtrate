@@ -13,6 +13,7 @@ import {
   type HelpState,
   type HelpSubject,
 } from "@clawtrate/core";
+import { programNameOf } from "@clawtrate/engine/subscription-name";
 import type { FailureKind, HelpAnswer, HelpProgram } from "@clawtrate/engine/wire";
 import { NotAvailable } from "../errors.ts";
 import { AGENT_NAMES } from "../fold/agent-names.ts";
@@ -217,7 +218,12 @@ function subscriptionCheck(
       ),
       ...change,
     };
-  const { name, homeChanged, out } = subscription;
+  const { id, homeChanged, out } = subscription;
+  // Its one name, as Providers and `check_bot` have it: the agent's own goes by its program.
+  const name =
+    agent === undefined
+      ? subscription.name
+      : programNameOf(agent, id === agent ? null : subscription.name);
   if (homeChanged)
     return {
       ...check(
@@ -229,7 +235,7 @@ function subscriptionCheck(
       ),
       // Only the owner's own app confirms a folder; someone who manages does it on that computer.
       ...(viewer.owner && agent !== undefined
-        ? { fix: "confirm-folder" as const, account: `${agent}:${subscription.id}` }
+        ? { fix: "confirm-folder" as const, account: `${agent}:${id}` }
         : { instead: viewer.manage ? fixOn(viewer.computer) : NOT_YOURS }),
     };
   if (out !== null)

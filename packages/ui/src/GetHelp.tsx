@@ -9,7 +9,8 @@
 // attempts to connect (F-688) are one step away, with their codes.
 // On an engine its checks are the engine's own facts (`help.check`). Each repair there is the app's
 // own button elsewhere, with the same function, offered only to someone who may make it; anyone
-// else reads who can, or where, in its place.
+// else reads who can, or where, in its place. When something is wrong with a bot, one that can
+// answer is offered to take it over (`help-ask.ts`): its new chat opens in the panel's place.
 
 import type { EngineAgentKind, HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
@@ -29,6 +30,7 @@ import {
   systemName,
   type HelpPromptFacts,
 } from "./help-prompt.ts";
+import { helpAsk, HELP_ASK_WORDS } from "./help-ask.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { requestRunModel } from "./task-model-request.ts";
@@ -48,6 +50,11 @@ export function repairOffered(help: HelpState): boolean {
   );
 }
 
+/** Whether a check has a button of its own here: a bot's settings open only for a bot. */
+const offersFix = (check: HelpCheck, botId: string | null): boolean =>
+  check.fix !== undefined &&
+  (botId !== null || !["model", "account", "connect", "subscription"].includes(check.fix));
+
 /** What the panel says it is doing, or how the repair ended. */
 function statusWords(help: HelpState | null): string {
   if (!help || help.status === "checking") return HELP_WORDS.checking;
@@ -60,6 +67,7 @@ function CheckRow({
   onFix,
   restart = false,
   busy = false,
+  primary = false,
 }: {
   check: HelpCheck;
   /** Opens the check's repair; absent where the panel offers none. */
@@ -68,6 +76,8 @@ function CheckRow({
   restart?: boolean;
   /** A repair pressed is still being made. */
   busy?: boolean;
+  /** Its repair is the panel's one main button. */
+  primary?: boolean;
 }) {
   const id = `help-${check.id}`;
   const fix = check.fix;
@@ -85,6 +95,7 @@ function CheckRow({
             type="button"
             className="button"
             data-size="sm"
+            data-variant={primary ? "primary" : undefined}
             aria-disabled={busy || undefined}
             data-testid={`${id}-fix`}
             onClick={() => onFix(check, fix)}
@@ -117,10 +128,13 @@ function CheckRow({
 /** The panel itself, over either screen. Opening it checks; closing it drops what it found. */
 export function GetHelp({
   onClose,
+  onOpenTask,
   subject,
   build,
 }: {
   onClose: () => void;
+  /** Opens a bot's new chat; absent where no chat can be shown. */
+  onOpenTask?: ((botId: string, key: string) => void) | undefined;
   subject?: HelpSubject | undefined;
   /** The running build's date and commit, for the AI prompt, where the host gives them. */
   build?: HelpPromptFacts["build"];
@@ -158,7 +172,7 @@ export function GetHelp({
   };
   return (
     <Dialog kind="confirm" labelledBy="help-title" onClose={close} testId="get-help-panel">
-      <HelpSheet onClose={close} build={build} />
+      <HelpSheet onClose={close} onOpenTask={onOpenTask} build={build} />
     </Dialog>
   );
 }
@@ -166,9 +180,11 @@ export function GetHelp({
 /** What the panel shows: its checks, what it is doing, and its buttons; or the AI prompt. */
 export function HelpSheet({
   onClose,
+  onOpenTask,
   build,
 }: {
   onClose: () => void;
+  onOpenTask?: ((botId: string, key: string) => void) | undefined;
   build?: HelpPromptFacts["build"];
 }) {
   const send = useCommand();
@@ -187,7 +203,8 @@ export function HelpSheet({
     promptButton.current?.focus();
   }, [prompt]);
   const [confirming, setConfirming] = useState(false);
-  const busy = !help || help.status !== "ready" || confirming;
+  const [asking, setAsking] = useState(false);
+  const busy = !help || help.status !== "ready" || confirming || asking;
   const botId = help?.subject?.botId ?? null;
   const onEngine = info.engine === true || state.connection.engine === true;
   const { status } = state.connection;
@@ -261,6 +278,36 @@ export function HelpSheet({
     if (fix === "model") requestRunModel(state, botId, help?.subject?.run?.key);
     else requestBotSettings(botId, fix === "subscription" ? "runs-on" : fix);
   };
+  const taker = onOpenTask ? helpAsk(state) : null;
+  // On an engine the panel has one main button: the first problem's own repair, else the bot to ask.
+  const main = onEngine
+    ? (help?.checks.findIndex((each) => each.outcome === "problem" && offersFix(each, botId)) ?? -1)
+    : -1;
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => void (shown.current = false);
+  }, []);
+  // The person's own message, in a new chat with the bot. One press, one chat; refused, the panel
+  // says why. Closed meanwhile, the chat waits in the sidebar.
+  const ask = () => {
+    if (busy || taker === null || taker === "none") return;
+    const { bot, text } = taker;
+    setRefused(null);
+    setAsking(true);
+    void bridge
+      .invoke({ type: "createTask", botId: bot.id, text, label: null })
+      .then(
+        ({ key }) => {
+          if (!shown.current) return;
+          onClose();
+          onOpenTask?.(bot.id, key);
+        },
+        (failure: unknown) =>
+          setRefused(failure instanceof Error ? failure.message : String(failure)),
+      )
+      .finally(() => setAsking(false));
+  };
   if (prompt !== null)
     return (
       <PromptSheet
@@ -317,16 +364,9 @@ export function HelpSheet({
                 key={`${check.id}:${index}`}
                 check={check}
                 restart={restart}
-                busy={confirming}
-                onFix={
-                  botId === null &&
-                  (check.fix === "model" ||
-                    check.fix === "account" ||
-                    check.fix === "connect" ||
-                    check.fix === "subscription")
-                    ? undefined
-                    : onFix
-                }
+                busy={confirming || asking}
+                primary={index === main}
+                onFix={offersFix(check, botId) ? onFix : undefined}
               />
             ))}
           </ul>
@@ -348,6 +388,11 @@ export function HelpSheet({
             </ol>
           </details>
         )}
+        {taker === "none" && (
+          <p className="help-none" data-testid="help-ask-none">
+            {HELP_ASK_WORDS.none(help?.checks.some((each) => offersFix(each, botId)) ?? false)}
+          </p>
+        )}
         <p className="help-status" role="status" aria-live="polite" data-testid="help-status">
           {(!busy && refused) || said}
         </p>
@@ -366,6 +411,18 @@ export function HelpSheet({
             }}
           >
             Reconnect and check again
+          </button>
+        )}
+        {taker !== null && taker !== "none" && (
+          <button
+            type="button"
+            className="button help-ask"
+            data-variant={main === -1 ? "primary" : undefined}
+            aria-disabled={busy || undefined}
+            data-testid="help-ask"
+            onClick={ask}
+          >
+            {HELP_ASK_WORDS.ask(taker.bot.name)}
           </button>
         )}
         <button

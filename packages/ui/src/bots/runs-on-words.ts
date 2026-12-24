@@ -298,31 +298,31 @@ export function usedUpOf(
 }
 
 /**
- * Another subscription of `account`'s agent a bot can carry on with: not used up (out with no reset
- * time, or one still after `now`), signed out or with a moved folder; the one new bots start on
- * first. An added one is signed out when its own look confirms it, or found its program missing.
- * Undefined when there is none.
+ * Whether nothing known keeps a run from starting on `account`: not used up (out with no reset
+ * time, or one still after `now`), not signed out and no moved folder. An added one is signed out
+ * when its own look confirms it, or found its program missing.
+ */
+export function canStartOn(account: GatewayAccount, now: number): boolean {
+  const usedUp =
+    account.out !== undefined && (account.out.until === null || account.out.until > now);
+  const ownOut =
+    account.ownSignIn === "not-found" ||
+    (account.ownSignIn === "not-signed-in" && account.ownSignedOutBecause !== "unreachable");
+  return !usedUp && !signedOut(account) && !ownOut && !account.homeChanged;
+}
+
+/**
+ * Another subscription of `account`'s agent a bot can carry on with (`canStartOn`), the one new
+ * bots start on first. Undefined when there is none.
  */
 export function carryOnWith(
   account: GatewayAccount,
   accounts: readonly GatewayAccount[],
   now: number,
 ): GatewayAccount | undefined {
-  const usedUp = (each: GatewayAccount) =>
-    each.out !== undefined && (each.out.until === null || each.out.until > now);
-  const ownOut = (each: GatewayAccount) =>
-    each.ownSignIn === "not-found" ||
-    (each.ownSignIn === "not-signed-in" && each.ownSignedOutBecause !== "unreachable");
   const others = (
     subscriptionGroups(accounts).find((group) => group.agent === account.provider)?.accounts ?? []
-  ).filter(
-    (each) =>
-      each.id !== account.id &&
-      !usedUp(each) &&
-      !signedOut(each) &&
-      !ownOut(each) &&
-      !each.homeChanged,
-  );
+  ).filter((each) => each.id !== account.id && canStartOn(each, now));
   return others.find((each) => each.startsHere) ?? others[0];
 }
 

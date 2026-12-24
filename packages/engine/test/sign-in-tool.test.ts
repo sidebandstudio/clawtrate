@@ -1976,6 +1976,88 @@ describe("#1649: a bot finds what is wrong with one, repairs it and checks that 
     expect(await e.theBo()).toMatchObject({ subscription: "codex" });
   });
 
+  it("#1649: the runs of a routine the run makes ask before a move, and are held to the stop too", async () => {
+    const WATCH = "Watch Bo each hour";
+    const STUCK = "Fix Bo and watch";
+    const hourly = { text: WATCH, every_minutes: 60 };
+    const e = await withBo({
+      ...LIMIT,
+      [WATCH]: [move("watched", "claude", "default", "Bo")],
+      [STUCK]: [
+        check("one"),
+        move("model", "codex", "model-2", "Bo"),
+        check("two"),
+        tool("plan", "schedule_check_in", hourly),
+      ],
+      [FIX]: [
+        check("one"),
+        tool("plan", "schedule_check_in", { ...hourly, new_task_each_time: true }),
+      ],
+    });
+    await e.fails();
+    const routines = async () => {
+      const id = `s-${++ids}`;
+      e.peer.send({ t: "read", id, kind: "checkins.list", payload: { botId: e.botId } });
+      const { value } = await until(e.peer, (frame) => frame.id === id);
+      return (value as { checkIns: Frame[] }).checkIns.map((each) => String(each.id));
+    };
+    const run = async (checkInId: string) =>
+      expect(await send(e.peer, "command", "checkin.run", { checkInId })).toMatchObject({
+        ok: true,
+      });
+    // Each of its runs in a new task.
+    await e.say(FIX);
+    await e.ended(1);
+    const [apart] = await routines();
+    await run(apart!);
+    const watch = await e.otherTask(e.botId);
+    const card = openCard(await e.when((each) => !!openCard(each), watch))!;
+    const payload = { turnId: card.turnId, requestId: card.id, answer: { optionId: "decline" } };
+    expect(await send(e.peer, "command", "request.answer", payload)).toMatchObject({ ok: true });
+    const declined = await e.when((each) => item(each, "watched")?.status === "failed", watch);
+    expect(refusal(declined, "watched")).toBe(DECLINED);
+
+    // Its runs in the task that made it.
+    const stuck = await e.newTask("Stuck");
+    await e.say(STUCK, { in: stuck });
+    await e.ended(1, stuck);
+    await run((await routines()).find((id) => id !== apart)!);
+    const over = await e.ended(2, stuck);
+    expect(refusal(over, "watched")).toBe(REPAIRS_OVER);
+    expect(over.requests).toEqual([]);
+    expect(await e.theBo()).toMatchObject({ subscription: "codex" });
+  });
+
+  it("#1649: a call that comes once the run is over is held as the run was", async () => {
+    const e = await withBo({
+      ...LIMIT,
+      [FIX]: [check("one")],
+      [MORE]: [check("one"), move("model", "codex", "model-2", "Bo"), check("two")],
+    });
+    await e.fails();
+    /** What a helper still at work is told of its move, with no run of the task's going on. */
+    const late = async () => {
+      const { url, bearerToken } = e.opened.at(-1)!.toolServer!;
+      const mcp = new Client({ name: "test", version: "1" });
+      const headers = { Authorization: `Bearer ${bearerToken}` };
+      await mcp.connect(
+        new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }),
+      );
+      onTestFinished(() => mcp.close());
+      const input = { bot: "Bo", subscription: "claude", model: "default" };
+      const called = await mcp.callTool({ name: "set_bot_model", arguments: input });
+      return (called.content as { text?: string }[])[0]?.text;
+    };
+    await e.say(FIX);
+    await e.ended(1);
+    // It would ask first, and there is no run to ask in.
+    expect(await late()).toBe("This task has no turn running.");
+    await e.say(MORE);
+    await e.ended(2);
+    expect(await late()).toBe(REPAIRS_OVER);
+    expect(await e.theBo()).toMatchObject({ subscription: "codex" });
+  });
+
   it("#1649: once it has looked, a move to another subscription asks on a card that names the bot and the subscription", async () => {
     const e = await withBo({
       ...LIMIT,

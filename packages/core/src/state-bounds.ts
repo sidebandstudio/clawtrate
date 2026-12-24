@@ -1581,6 +1581,7 @@ const connection = object<ConnectionState>()({
   botTeamOpen: FLAG,
   routineRestore: FLAG,
   routineGuards: FLAG,
+  checksBots: FLAG,
   macComputer: FLAG,
   macAccessOnly: FLAG,
   virtualScreen: FLAG,

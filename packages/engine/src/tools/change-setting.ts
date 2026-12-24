@@ -259,7 +259,7 @@ export const removeSubscription = defineTool({
       "gone",
       SUBSCRIPTION_REFUSALS.noSubscription,
     );
-    context.checks?.repaired(context.turnId, (bot) => on.includes(bot.id));
+    context.checks?.repaired(context, (bot) => on.includes(bot.id));
     return removed;
   },
 });
