@@ -236,8 +236,9 @@ const text = (command: Command, key: string): string | undefined => {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 };
 
+/** The ordinal after the task's newest message, found by its index without reading the messages. */
 export const nextOrdinal = (state: StateView, taskId: string): number =>
-  (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
+  state.lastOrdinal(taskId) + 1;
 
 /** What starts a queued turn, in its task's lane. A turn runs inside the agent process, so it cannot outlive it. */
 const startOf = (taskId: string, turnId: string, messageId: string): NewEffect => ({
