@@ -256,7 +256,7 @@ jobs:
             sampler.unref();
       - run: pnpm install --frozen-lockfile
       - name: Select iPhone Duo on iOS 27.1
-        if: startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)
+        if: "startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'on the engine: F-622') || (inputs.duo && needs.resolve.outputs.check)"
         run: |
           echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"
           echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"
