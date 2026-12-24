@@ -2416,6 +2416,11 @@ button.thread-link:hover {
   gap: 10px;
 }
 
+/* With no levels to choose, the effort is a card of its own under the model. */
+.work-details .task-model-pair + .facts {
+  margin-top: 10px;
+}
+
 /* new: label and value rows in one soft block. */
 .facts {
   margin: 0;
