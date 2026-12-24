@@ -1,0 +1,232 @@
+// Run now on the line of a routine's missed run: on its newest one, until it has run, for who may
+// run it, and once however often it is pressed.
+import {
+  initialState,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type MissedRun,
+  type Routine,
+  type Task,
+  type Transcript,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { describe, expect, it } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
+import { MissedRunLine } from "../src/EngineLine.tsx";
+import { runsMissed } from "../src/routines/RunMissed.tsx";
+import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
+
+setUpRailWorld();
+
+const missed = (day: number, routineId = "brief"): MissedRun => ({
+  kind: "routine-missed",
+  routineId,
+  name: "Morning brief",
+  dueAt: Date.UTC(2026, 11, day, 7, 30),
+  timeZone: "UTC",
+  wallAt: null,
+});
+const first = missed(12);
+const last = missed(14);
+const items = [first, last, missed(15, "backups")].map((missedRun, at) => ({
+  id: `m${at}`,
+  missedRun,
+})) as unknown as Transcript["items"];
+const routine = {
+  id: "brief",
+  botId: "ada",
+  name: "Morning brief",
+  enabled: true,
+  lastStatus: "skipped",
+  lastSkip: "missed",
+  runningAt: null,
+} as unknown as Routine;
+const connection = {
+  ...initialState.connection,
+  ...{ status: "connected" as const, engine: true as const, computer: "this Mac" },
+  ...{ canOperate: true, canManage: true, gatewayId: "engine-a" },
+};
+const here = { taskKey: "chat-1", items };
+/** A chat a run of the routine made. */
+const chat = (key: string, at: number) =>
+  ({ key, botId: "ada", routine: { id: "brief", name: "Morning brief", at } }) as unknown as Task;
+
+/** The newest line drawn, its presses as sent, and an answer for them. */
+async function drawn(held: Routine = routine) {
+  let state = {
+    ...initialState,
+    connection,
+    routines: { ...initialState.routines, routines: [held], listedOn: 4 },
+  } as ClawtrateState;
+  const sent: BridgeCommand[] = [];
+  const listeners = new Set<(state: ClawtrateState) => void>();
+  let answer!: (result: unknown) => void;
+  const bridge = {
+    info: { kind: "desktop", version: "0.1.0" },
+    getState: () => state,
+    subscribe: (listener: (state: ClawtrateState) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    invoke: (command: BridgeCommand) => {
+      sent.push(command);
+      return new Promise((resolve) => (answer = resolve));
+    },
+  } as unknown as ClawtrateBridge;
+  const opened: string[] = [];
+  const env = {
+    ...{ connection, connected: true, transcript: { items }, taskKey: "chat-1" },
+    openTask: (_: string, key: string) => void opened.push(key),
+  } as unknown as CardEnv;
+  const said: string[] = [];
+  const focused: unknown[] = [];
+  let tree!: Renderer;
+  await act(async () => {
+    tree = create(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(CardEnvContext.Provider, {
+          value: env,
+          children: createElement(MissedRunLine, {
+            line: last,
+            announce: (text: string) => void said.push(text),
+          }),
+        }),
+      }),
+      {
+        createNodeMock: ({ props }: { props: Record<string, unknown> }) => ({
+          focus: () => focused.push(props["data-testid"]),
+        }),
+      },
+    );
+  });
+  const button = () => tree.root.findAll((node) => node.type === "button")[0];
+  return {
+    sent,
+    said,
+    opened,
+    focused,
+    button,
+    words: () => tree.root.findAll((node) => node.type === "p").map((node) => textOf(node)),
+    press: () => act(async () => (button()!.props.onClick as () => void)()),
+    /** What the engine lists after: the routine as it is now, and its bot's chats. */
+    now: (next: { [K in keyof Routine]?: Routine[K] | undefined }, tasks: Task[] = []) =>
+      act(async () => {
+        const routines = [{ ...held, ...next } as Routine];
+        state = {
+          ...state,
+          routines: { ...state.routines, routines },
+          tasksByBot: { ada: tasks },
+        };
+        for (const listener of listeners) listener(state);
+      }),
+    answer: (result: unknown) => act(async () => answer(result)),
+  };
+}
+
+describe("Run now on a missed run's line", () => {
+  it("#5255: stands on the routine's newest missed line alone", () => {
+    expect(runsMissed(last, here, [routine], [], connection)).toBe(routine);
+    expect(runsMissed(first, here, [routine], [], connection)).toBeNull();
+  });
+
+  it.each([
+    ["the routine is gone", [], connection],
+    ["it is another person's", [{ ...routine, cantReword: true as const }], connection],
+    ["it has run since", [{ ...routine, lastStatus: "ok" as const }], connection],
+    ["it failed since", [{ ...routine, lastStatus: "error" as const }], connection],
+    ["it runs now", [{ ...routine, runningAt: 1 }], connection],
+    ["its last run still works", [{ ...routine, lastTurn: "running" as const }], connection],
+    [
+      "it was skipped at its bot's limit since",
+      [{ ...routine, lastSkip: "run-limit" as const }],
+      connection,
+    ],
+    ["it was skipped while busy since", [{ ...routine, lastSkip: "busy" as const }], connection],
+    ["the person may not run routines", [routine], { ...connection, canManage: false }],
+  ])("#5255: isn't offered once %s", (_, routines, on) => {
+    expect(runsMissed(last, here, routines, [], on)).toBeNull();
+  });
+
+  it("#5255: of two chats with a missed line, only the later one's offers the run", () => {
+    // Missed on the 12th in a chat of its own; it ran on the 13th in another, missed there after.
+    const earlier = chat("chat-12", Date.UTC(2026, 11, 12, 9));
+    const later = chat("chat-13", Date.UTC(2026, 11, 13, 7, 30));
+    const tasks = [later, earlier];
+    const alone = (missedRun: MissedRun) =>
+      [{ id: "m", missedRun }] as unknown as Transcript["items"];
+    const offered = (line: MissedRun, taskKey: string) =>
+      runsMissed(line, { taskKey, items: alone(line) }, [routine], tasks, connection);
+    expect(offered(first, "chat-12")).toBeNull();
+    expect(offered(last, "chat-13")).toBe(routine);
+  });
+
+  it("#5255: runs the routine as Run now in Routines does, once, and goes as it runs", async () => {
+    const line = await drawn();
+    expect(textOf(line.button()!)).toBe("Run now");
+    await line.press();
+    expect(line.sent).toEqual([
+      {
+        type: "runRoutineNow",
+        id: "brief",
+        listedOn: 4,
+        stamp: { gatewayId: "engine-a", target: connection.target },
+      },
+    ]);
+    // On its way: a second press has nothing to press.
+    expect(line.button()!.props.disabled).toBe(true);
+    expect(line.words()).toContain("Starting…");
+    await line.answer({ status: "started", runId: null });
+    expect(line.button()).toBeUndefined();
+    expect(line.said).toContain("Queued Morning brief");
+  });
+
+  it("#5255: a run that started is said under the line, with the way to its own chat", async () => {
+    const line = await drawn();
+    const old = chat("chat-1", 1);
+    await line.now({}, [old]);
+    await line.press();
+    // The button goes with the run, so the line under it has the focus from the press on.
+    expect(line.focused).toEqual(["missed-run-note"]);
+    await line.answer({ status: "started", runId: null });
+    expect(line.words().at(-1)).toBe("Queued Morning brief");
+    const ran = { lastStatus: "ok" as const, lastSkip: undefined, lastTurn: "running" as const };
+    await line.now(ran, [chat("chat-2", 2), old]);
+    expect(line.words().at(-1)).toBe("Running Morning briefOpen chat");
+    await line.press();
+    expect(line.opened).toEqual(["chat-2"]);
+    // Over: no word of a run under way is left, and the chat still opens.
+    await line.now({ ...ran, lastTurn: "done" }, [chat("chat-2", 2), old]);
+    expect(line.words().at(-1)).toBe("Open chat");
+    expect(line.focused).toEqual(["missed-run-note"]);
+  });
+
+  it("#5255: a run that goes to this same chat offers no way to it", async () => {
+    const line = await drawn({ ...routine, target: "other", sharedSessionKey: "chat-1" });
+    await line.press();
+    await line.answer({ status: "started", runId: null });
+    await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "running" });
+    expect(line.words().at(-1)).toBe("Running Morning brief");
+    expect(line.button()).toBeUndefined();
+    // Over: only the missed line stays.
+    await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "done" });
+    expect(line.words()).toHaveLength(1);
+  });
+
+  it("#5255: a run that didn't start says why under the line, and can be tried again", async () => {
+    const line = await drawn();
+    await line.press();
+    await line.answer({ status: "refused", error: "Ada has no subscription." });
+    expect(line.words()).toContain("Couldn't start a run: Ada has no subscription.");
+    expect(line.button()!.props.disabled).toBe(false);
+  });
+
+  it("#5255: a paused routine runs once, and stays paused", async () => {
+    const line = await drawn({ ...routine, enabled: false });
+    expect(textOf(line.button()!)).toBe("Run once now");
+    await line.press();
+    expect(line.words()).toContain("Starting a run. It stays paused.");
+  });
+});
