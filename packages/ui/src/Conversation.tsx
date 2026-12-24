@@ -2,6 +2,7 @@ import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/Theme
 import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
 import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import type {
+  ApprovalCard,
   ReadingContext,
   Bot,
   ConnectionState,
@@ -224,6 +225,7 @@ import { NO_BOTS_WORDS, sentBy, takesChats } from "./whose.ts";
 import { citedPlace } from "./work/cited-place.ts";
 import type { Handed } from "./work/reader-steps.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
+import { keptApart, MessageBoundary, MessageWords } from "./MessageBoundary.tsx";
 import { ChatDocuments, ChatDocumentsContext } from "./BotFiles.tsx";
 import { FilesSaved, MessageFilesProvider } from "./MessageFiles.tsx";
 import { messageFiles, type MessageFiles } from "./message-files.ts";
@@ -359,7 +361,9 @@ const Turn = memo(function Turn({
           }
         >
           {item.quotes && (
-            <SentReplyQuotes messageKey={item.idempotencyKey ?? item.id} quotes={item.quotes} />
+            <MessageBoundary shows={item.quotes}>
+              <SentReplyQuotes messageKey={item.idempotencyKey ?? item.id} quotes={item.quotes} />
+            </MessageBoundary>
           )}
           <SentFiles
             taskKey={taskKey}
@@ -378,28 +382,27 @@ const Turn = memo(function Turn({
                 {item.blocks.map((block, i) => {
                   if (block.kind !== "text" || !block.text.trim()) return null;
                   const cut = cutOf(item, i);
+                  const inBubble = (words: ReactNode) => (
+                    // Named for a screen reader by who wrote it; to the eye its side says it.
+                    <div
+                      className="msg"
+                      data-role={role}
+                      role="group"
+                      aria-label={by ?? "You"}
+                      tabIndex={-1}
+                    >
+                      <div className="bubble" title={time}>
+                        {to !== undefined && i === 0 && <NamedBot botId={to} />}
+                        {words}
+                      </div>
+                    </div>
+                  );
                   return (
                     <Fragment key={i}>
                       {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
-                      <PersonText
-                        text={block.text}
-                        cut={cut}
-                        bubble={(words) => (
-                          // Named for a screen reader by who wrote it; to the eye its side says it.
-                          <div
-                            className="msg"
-                            data-role={role}
-                            role="group"
-                            aria-label={by ?? "You"}
-                            tabIndex={-1}
-                          >
-                            <div className="bubble" title={time}>
-                              {to !== undefined && i === 0 && <NamedBot botId={to} />}
-                              {words}
-                            </div>
-                          </div>
-                        )}
-                      />
+                      <MessageWords text={block.text} person bubble={inBubble}>
+                        <PersonText text={block.text} cut={cut} bubble={inBubble} />
+                      </MessageWords>
                       <CutNotice text={block.text} cut={cut} />
                     </Fragment>
                   );
@@ -1560,7 +1563,7 @@ const TranscriptView = memo(function TranscriptView({
     callRows(calls.after);
     changeLines(Infinity);
     addExchanges(items.length);
-    return { rows, starts };
+    return { rows: rows.map(keptApart), starts };
   }, [
     withFiles,
     heldCalls,
@@ -1641,9 +1644,9 @@ const TranscriptView = memo(function TranscriptView({
                     jumps={jumps}
                   >
                     {visible}
-                    <BudgetLine bot={bot} />
+                    {keptApart(<BudgetLine bot={bot} />)}
                     <TrailingCards except={live.drawsCards} />
-                    {live.foot}
+                    {Array.isArray(live.foot) ? live.foot.map(keptApart) : live.foot}
                     {teamView ? (
                       <TeamBand current={liveOptions.current} onReview={live.onReview} />
                     ) : (
@@ -2247,6 +2250,15 @@ export function buildLive(
   };
 }
 
+/** An approval's own title, or `otherwise`: one that can't be read never takes the chat with it. */
+function approvalTitle(card: ApprovalCard, bots: Bot[], bot: Bot, otherwise: string): string {
+  try {
+    return approvalView(card, bots, bot).title;
+  } catch {
+    return otherwise;
+  }
+}
+
 /** The oldest card that needs the person, which "Review" and ⌘J go to: the cards' own choice. */
 function needsYouOf(
   bot: Bot,
@@ -2269,10 +2281,9 @@ function needsYouOf(
       const title = card.plugin?.title ?? "";
       return { line: null, title: card.action.computer === "consent" ? macAsk(title, on) : title };
     }
+    const plain = `${bot.name} needs your approval`;
     const text =
-      card.kind === "plugin" && !card.action
-        ? `${bot.name} needs your approval`
-        : approvalView(card, bots, bot).title;
+      card.kind === "plugin" && !card.action ? plain : approvalTitle(card, bots, bot, plain);
     return { line: { kind: "approval", text }, title: text };
   }
   if (oldest?.kind === "question") {

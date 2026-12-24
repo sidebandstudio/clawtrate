@@ -150,6 +150,7 @@ import {
   readingSent,
   useReadingAsk,
 } from "./work/reading-ask.ts";
+import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
@@ -3060,6 +3061,12 @@ export function Composer({
                             mimeType={file.mimeType}
                             picture={file.picture}
                             opened={file.opened ?? null}
+                            onGone={() => {
+                              const title = ARTIFACT_WORDS.failed(file.name);
+                              // Said once, however often it is pressed.
+                              if (!notices.some((notice) => notice.title === title))
+                                onNotice({ title, reason: null });
+                            }}
                           >
                             <img
                               className="chip-preview"

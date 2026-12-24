@@ -776,6 +776,15 @@ button.status-line[data-tool]:hover > .status-meter {
   justify-content: flex-end;
 }
 
+/* That a message is its plain text: at the message's own edge, as a reply has no bubble around it. */
+.msg[data-role="assistant"] + .msg-caption[data-plain] {
+  padding: 0;
+}
+
+.turn[data-role="user"] .msg-caption[data-plain] {
+  justify-content: flex-end;
+}
+
 /* Where a message came from, over it. */
 .msg-caption[data-over] {
   margin: 0 0 4px;

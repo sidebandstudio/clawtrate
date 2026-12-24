@@ -597,16 +597,21 @@ export function OpenablePicture({
   );
 }
 
+/** The last press on an attached picture, or its Close: only that press's read opens a viewer. */
+let lastPress = 0;
+
 /**
  * A picture attached in the composer and not yet sent (#1369): its thumbnail is a button that
  * opens the picture itself in the same view, read on this device from the file it was attached
  * from. Nothing is sent or read from the gateway, and the larger picture is let go when it closes.
+ * Of several pressed before one is read, the last opens (#1394).
  */
 export function OpenableAttachment({
   name,
   mimeType,
   picture,
   opened = null,
+  onGone,
   children,
 }: {
   name: string;
@@ -614,6 +619,8 @@ export function OpenableAttachment({
   picture: File | null;
   /** A reduced copy to open instead of reading the file: one over 5 MB. */
   opened?: string | null;
+  /** The file can't be read any more: it was moved, or its disk is gone. */
+  onGone: () => void;
   /** The thumbnail. */
   children: ReactNode;
 }) {
@@ -627,15 +634,19 @@ export function OpenableAttachment({
         ref={button}
         aria-label={`Open ${name} larger`}
         aria-haspopup="dialog"
-        onClick={() =>
-          opened !== null
-            ? setUrl(opened)
-            : void picture?.arrayBuffer().then(
-                (data) => setUrl(`data:${mimeType};base64,${toBase64(new Uint8Array(data))}`),
-                // A file gone from the disk since it was attached opens nothing.
-                () => {},
-              )
-        }
+        onClick={() => {
+          const press = ++lastPress;
+          if (opened !== null) return setUrl(opened);
+          void picture?.arrayBuffer().then(
+            (data) => {
+              if (press === lastPress)
+                setUrl(`data:${mimeType};base64,${toBase64(new Uint8Array(data))}`);
+            },
+            () => {
+              if (press === lastPress) onGone();
+            },
+          );
+        }}
       >
         {children}
       </button>
@@ -644,6 +655,7 @@ export function OpenableAttachment({
           url={url}
           alt={`Your picture: ${name}`}
           onClose={() => {
+            lastPress++;
             setUrl(null);
             button.current?.focus();
           }}

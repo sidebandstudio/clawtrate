@@ -54,9 +54,10 @@ import { Announcer } from "./parts.tsx";
 import { cardDomId, placeCards, refKey, type CardRef } from "./placement.ts";
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
 import { QuestionCardView } from "./QuestionCard.tsx";
+import { RequestBoundary } from "./RequestBoundary.tsx";
 import { StartedTaskCardView } from "./StartedTaskCard.tsx";
 import { ServiceCardView } from "./ServiceCard.tsx";
-import { ServiceWaitsContext, type ServiceWaits } from "./service-waits.ts";
+import { ServiceWaitsContext, waitsHere, type ServiceWaits } from "./service-waits.ts";
 import { useCards } from "./useCards.ts";
 import "./cards.css";
 
@@ -347,7 +348,35 @@ export const PlacedCardsContext = createContext<ReadonlySet<string>>(new Set());
 
 export { refKey };
 
+/** One card, in a boundary of its own: what fails in it stays there. */
 export function CardFor({ cardRef }: { cardRef: CardRef }) {
+  const { lateQuestions, services } = useScope();
+  const { transcript, bot } = useCardEnv();
+  const { kind, id } = cardRef;
+  const approval = kind === "approval" ? transcript.approvals.find((each) => each.id === id) : null;
+  const question = kind === "question" ? transcript.questions.find((each) => each.id === id) : null;
+  const late = kind === "late-question" ? lateQuestions.find((each) => each.id === id) : null;
+  const wait =
+    kind === "service" ? services.waits.find((each) => serviceWaitId(each.seq) === id) : null;
+  const asks =
+    approval?.status === "pending" || (wait && waitsHere(wait))
+      ? "approval"
+      : question?.status === "pending" || late?.state === "open"
+        ? "question"
+        : null;
+  return (
+    <RequestBoundary
+      shows={approval ?? question ?? late ?? wait ?? cardRef}
+      asks={asks}
+      bot={bot?.name ?? "The bot"}
+      domId={cardDomId(cardRef)}
+    >
+      <CardDrawn cardRef={cardRef} />
+    </RequestBoundary>
+  );
+}
+
+function CardDrawn({ cardRef }: { cardRef: CardRef }) {
   const { cards, startedTasks, lateQuestions, sessionId, listed, services } = useScope();
   const env = useCardEnv();
   const domId = cardDomId(cardRef);
