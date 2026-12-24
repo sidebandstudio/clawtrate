@@ -33,6 +33,7 @@
   - button "Manage Discord"
   - group "Links":
     - heading "Links" [level=4]
+    - button "Link a channel"
     - text: Your direct messages with Clawtrate Goes to Pip.
     - button "Change bot, Your direct messages with Clawtrate": Change bot
     - button "Unlink, Your direct messages with Clawtrate": Unlink
