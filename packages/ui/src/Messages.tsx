@@ -12,6 +12,7 @@ import {
   namesOutgoing,
   refusedWeekLimit,
   saidErrorRows,
+  type MessageReaction,
   type OutgoingMessage,
   type Transcript,
   type TranscriptItem,
@@ -832,6 +833,16 @@ export function MessageActions({
     return () => document.removeEventListener("pointerdown", onDown);
   }, [held, turnRef, measure]);
 
+  // On a narrow screen the bar can stand so far right that its menu would pass the screen's edge.
+  useLayoutEffect(() => {
+    if (menu === null) return;
+    const opened = bar.current?.querySelector<HTMLElement>(".msg-actions-menu");
+    if (!opened) return;
+    opened.style.left = "";
+    const past = opened.getBoundingClientRect().right + 8 - document.documentElement.clientWidth;
+    if (past > 0) opened.style.left = `${-past}px`;
+  }, [menu, place]);
+
   if (!env || (filesOnly && !files)) return null;
   const messageId = id;
   const answers = env.canOperate && !filesOnly;
@@ -883,7 +894,13 @@ export function MessageActions({
       act();
     },
   });
-  const moreEntries = [
+  // A touch has nothing to point with: who gave each reaction stands in the menu there.
+  const touch =
+    typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
+  const givers = message && touch ? badgesOf(message, env).filter(({ others }) => others) : [];
+  const moreEntries: MenuEntry[] = [
+    ...givers.map((each) => ({ kind: "line" as const, text: reactionName(each, false) })),
+    ...(givers.length > 0 ? [{ kind: "rule" as const }] : []),
     ...(message
       ? [
           more("Copy text", () => void copyWhole(message)),
@@ -969,17 +986,38 @@ export function MessageActions({
   );
 }
 
+/**
+ * The reactions drawn as badges. A draft's card shows its discard reaction as its state, not as a
+ * badge; only where it draws.
+ */
+function badgesOf(message: MessageRef, env: Pick<MessageControls, "reactions">): MessageReaction[] {
+  const card = drawsDraftCard(message);
+  return (env.reactions?.[message.messageId] ?? []).filter(
+    (reaction) => reaction.emoji !== DRAFT_DISCARD_EMOJI || !card,
+  );
+}
+
+/**
+ * Puts who gave a reaction below the badges, or above them where the chat ends too soon for it, once
+ * a badge the keyboard came to is scrolled into view.
+ */
+function placeTip({ currentTarget: badge }: { currentTarget: HTMLElement }) {
+  requestAnimationFrame(() => {
+    const tip = badge.querySelector<HTMLElement>(".reaction-tip");
+    const scroller = badge.closest<HTMLElement>(".transcript");
+    if (!tip || !scroller) return;
+    const under = badge.parentElement!.getBoundingClientRect().bottom + 8 + tip.offsetHeight;
+    tip.toggleAttribute("data-below", under <= shownOf(scroller).bottom);
+  });
+}
+
 /** The reactions on a message, as small emoji badges under it. */
 function Reactions({ message, inside }: { message: MessageRef; inside: boolean }) {
   const env = useMessageEnv();
   const bridge = useBridge();
   if (!env) return null;
   const messageId = message.messageId;
-  // A draft's card shows its discard reaction as its state, not as a badge; only where it draws.
-  const card = drawsDraftCard(message);
-  const list = (env.reactions?.[messageId] ?? []).filter(
-    (reaction) => reaction.emoji !== DRAFT_DISCARD_EMOJI || !card,
-  );
+  const list = badgesOf(message, env);
   if (list.length === 0) return null;
   return (
     <div
@@ -989,17 +1027,32 @@ function Reactions({ message, inside }: { message: MessageRef; inside: boolean }
       role="group"
       aria-label="Reactions"
     >
-      {list.map((reaction) =>
-        env.canReact ? (
+      {list.map((reaction) => {
+        const name = reactionName(reaction, env.canReact === true);
+        const badge = (
+          <>
+            <span aria-hidden="true">{reaction.emoji}</span>
+            <span aria-hidden="true">{reaction.count}</span>
+            {reaction.others && (
+              <span className="reaction-tip" aria-hidden="true">
+                {name}
+              </span>
+            )}
+          </>
+        );
+        return env.canReact ? (
           <button
             key={reaction.emoji}
             type="button"
             className="reaction"
             aria-pressed={reaction.mine}
-            aria-label={reactionName(reaction, true)}
-            title={reactionName(reaction, true)}
+            aria-label={name}
+            // Who gave it shows on keyboard focus too, which a title doesn't.
+            title={reaction.others ? undefined : name}
             tabIndex={inside ? 0 : -1}
             data-testid="reaction"
+            onPointerEnter={placeTip}
+            onFocus={placeTip}
             onClick={() =>
               void bridge
                 .invoke({
@@ -1015,22 +1068,24 @@ function Reactions({ message, inside }: { message: MessageRef; inside: boolean }
                 )
             }
           >
-            <span aria-hidden="true">{reaction.emoji}</span>
-            <span aria-hidden="true">{reaction.count}</span>
+            {badge}
           </button>
         ) : (
           <span
             key={reaction.emoji}
             className="reaction"
             role="img"
-            aria-label={reactionName(reaction, false)}
+            aria-label={name}
+            // Nothing to press, but the keyboard comes to it for who gave it.
+            tabIndex={reaction.others && (inside ? 0 : -1)}
             data-testid="reaction"
+            onPointerEnter={placeTip}
+            onFocus={placeTip}
           >
-            <span aria-hidden="true">{reaction.emoji}</span>
-            <span aria-hidden="true">{reaction.count}</span>
+            {badge}
           </span>
-        ),
-      )}
+        );
+      })}
     </div>
   );
 }

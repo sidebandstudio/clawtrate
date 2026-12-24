@@ -358,8 +358,8 @@ export type ConnectionState = {
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
   /**
-   * On an engine with a team, while this device isn't marked as anyone's: it reads, marks as read and
-   * stops runs, and changes nothing else. `canManage` is false with it.
+   * On an engine with a team, while this device isn't marked as anyone's: it reads and stops runs, and
+   * changes nothing else. `canManage` is false with it.
    */
   onlyReads?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
@@ -2059,6 +2059,11 @@ export type MessageReaction = {
   count: number;
   /** True when this connection's own person is among those who reacted with it. */
   mine: boolean;
+  /**
+   * On the engine, with a team: the first few others who gave it, by name
+   * (`MAX_REACTION_NAMES`). Absent when nobody else did.
+   */
+  others?: PersonShown[];
 };
 
 /** One open task: its durable transcript plus its live runs and outgoing messages. */
