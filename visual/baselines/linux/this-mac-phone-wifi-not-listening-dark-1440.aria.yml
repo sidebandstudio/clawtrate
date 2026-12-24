@@ -42,10 +42,10 @@
     - button "About On the same Wi-Fi"
     - text: Your phone connects when it's on the same Wi-Fi as this Mac.
     - button "Try again"
-    - alert: Another program on this Mac is using port 4791. Close it, then press Try again.
+    - alert: Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.
     - button "Have a secure address?"
   - heading "Sharing" [level=4]
-  - text: Not reachable on your Wi-Fi right now. Another program on this Mac is using port 4791. Close it, then press Try again.
+  - text: Not reachable on your Wi-Fi right now. Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.
   - button "Try again"
   - button "Turn off sharing…"
   - region "Paired devices":

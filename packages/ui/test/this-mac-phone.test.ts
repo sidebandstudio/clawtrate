@@ -150,7 +150,7 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
   it("says each failure in the table's words, never the engine's, each with Try again", () => {
     const lines = {
       "port-taken":
-        "Another program on this Mac is using port 4791. Close it, then press Try again.",
+        "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
       "no-network":
         "This Mac isn't on a Wi-Fi or local network right now. Join one, then press Try again.",
       failed: "Clawtrate couldn't turn this on. Press Try again.",
@@ -346,7 +346,7 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(knownProblem(undefined)).toBeNull();
     const html = offer({ kind: "problem", answer: { kind: "port-taken", port: 4791 } });
     expect(html).toContain(
-      "Another program on this Mac is using port 4791. Close it, then press Try again.",
+      "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
     );
     expect(html).toContain(">Try again</button>");
   });
@@ -360,7 +360,7 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(html).toContain("Not reachable on your Wi-Fi right now.");
     expect(html).toContain('data-state="not-listening"');
     expect(html).toContain(
-      "Another program on this Mac is using port 4791. Close it, then press Try again.",
+      "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
     );
     expect(html).not.toContain("Reachable on your Wi-Fi<");
     expect(html).toContain(">Turn off sharing…</button>");

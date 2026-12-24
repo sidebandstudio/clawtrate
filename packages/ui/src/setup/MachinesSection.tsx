@@ -83,6 +83,7 @@ import { unmarkedListWords } from "../others-chat-words.ts";
 import { CommandLine } from "../ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf, type KeyWords } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
+import { LetPhonesIn } from "./LetPhonesIn.tsx";
 import { OwnMark } from "./OwnMark.tsx";
 import { cannotMark } from "./own-mark-words.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
@@ -598,22 +599,11 @@ function NotYetRow() {
 }
 
 /** What only a command in Terminal does on this Mac's background engine, and that command. */
-function TerminalCard({
-  title,
-  line,
-  run,
-  under,
-}: {
-  title?: string;
-  line: string;
-  run: string;
-  under?: string;
-}) {
+function TerminalCard({ line, run, under }: { line: string; run: string; under?: string }) {
   return (
     <div className="facts settings-card" data-testid="in-terminal">
       <div className="settings-card-row">
         <span className="settings-card-text">
-          {title && <span className="settings-card-title">{title}</span>}
           <small>{line}</small>
         </span>
       </div>
@@ -921,14 +911,14 @@ export function MachinePage({
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
   const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
-  // On this Mac's background bots: a command for what only the engine's own computer can do.
-  const { sharingOff, letIn } = notYetOf(connection, botHomes);
+  // On this Mac's background bots: what only the engine's own computer can do.
+  const { phones, sharingOff, letIn } = notYetOf(connection, botHomes);
   const phoneTo =
     machine.kind === "code"
       ? other && otherInside(other, connection.computer)
-      : sharingOff === null
-        ? null
-        : { name: here };
+      : phones
+        ? { name: here }
+        : null;
   const codes = machine.kind === "code" || connection.phoneCodes === true;
   const runs = runsComputer(connection);
   // Who may let no phone in is offered none here.
@@ -975,6 +965,16 @@ export function MachinePage({
             ? OTHER_WORDS.stillConnecting(homeInside(machine))
             : (stateOf(machine, null)?.word ?? null),
     rests: !waits && !again.connecting && !machine.connecting && machine.state !== "trying",
+    place: () => document.querySelector<HTMLElement>("#b-section-title"),
+    announce,
+  });
+  // Let phones in goes once one can: the keyboard then has this page's title.
+  const letInHeld = useHeldPress({
+    said:
+      phones && (connection.tunnel?.on === true || connection.lan?.listening === true)
+        ? BACKGROUND_WORDS.phonesIn.done
+        : null,
+    rests: true,
     place: () => document.querySelector<HTMLElement>("#b-section-title"),
     announce,
   });
@@ -1099,8 +1099,13 @@ export function MachinePage({
       {live && lets && (
         <>
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
-          {letIn !== null ? (
-            <TerminalCard title={OTHER_WORDS.phone} line={BACKGROUND_WORDS.noWayIn} run={letIn} />
+          {letIn !== null && connection.backgroundEngine ? (
+            <LetPhonesIn
+              engine={connection.backgroundEngine}
+              way={letIn}
+              wifiOff={connection.lan?.on === false}
+              onClickCapture={letInHeld}
+            />
           ) : phoneRow === "code" && phoneTo ? (
             <OtherPhone
               other={phoneTo}

@@ -707,6 +707,32 @@ async function notYet(page: Page, name: string, theme?: Theme, unpaired = false)
   return settings;
 }
 
+/** This Mac's page while no phone can reach its background bots (`background`), and the card that lets them in. */
+async function phonesOut(page: Page, background: string, answer?: string) {
+  await openFixture(page, `${ON}&${query(background, answer)}`);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings
+    .getByRole("button", { name: /^Computers/ })
+    .first()
+    .click();
+  await settings.getByTestId("settings-your-phone").click();
+  const card = settings.getByTestId("let-phones-in");
+  await expect(card).toBeVisible();
+  return { settings, card };
+}
+
+/** What the engine says now of its ways in for phones, on the same connection. */
+const waysNow = (page: Page, ways: Pick<ClawtrateState["connection"], "tunnel" | "lan">) =>
+  page.evaluate((ways) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, ...ways },
+    }));
+  }, ways);
+
 /**
  * What `page` says of a key that is gone: the sentence, then the command that makes a new one in the
  * box every command has, whose button copies all of it.
@@ -795,7 +821,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         // Your iPhone asks for a code itself, which the port stops.
         const phone = settings.getByTestId("other-phone");
         await expect(phone.getByRole("alert")).toHaveText(
-          "Another program on this Mac is using port 4791. Close it, then press Try again.",
+          "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
         );
         await expect(phone.getByRole("button")).toHaveText(["Try again"]);
         await picture(page, `background-port-taken-${theme}-${size.name}.png`);
@@ -875,7 +901,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByRole("button", { name: "Add to Slack" })).toBeVisible();
     });
 
-    test("#4124: this Mac's page says how to let phones in, then how to remove every phone and app", async ({
+    test("#4124: this Mac's page has a button that lets phones in, then says how to remove every phone and app", async ({
       page,
     }) => {
       const settings = await notYet(page, "Computers", undefined, true);
@@ -883,32 +909,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByTestId("settings-your-phone")).toContainText("Your iPhone");
       await page.evaluate(() => (window as unknown as { listed: () => void }).listed());
       await settings.getByTestId("settings-your-phone").click();
-      const cards = settings.getByTestId("in-terminal");
-      await expect(cards).toHaveCount(2);
-      await expect(cards.first()).toContainText(
-        "Phones can't reach this Mac yet. To let them in, run this in Terminal:",
+      const card = settings.getByTestId("let-phones-in");
+      await expect(card.locator("small")).toHaveText(
+        "Once you let phones in, they can connect from anywhere with Tailscale.",
       );
-      await expect(cards.first().locator("code")).toHaveText(`${PROGRAM} tunnel on`);
-      await expect(cards.last()).toContainText(
+      await expect(card.getByRole("button", { name: "Let phones in" })).toBeVisible();
+      const off = settings.getByTestId("in-terminal");
+      await expect(off).toHaveCount(1);
+      await expect(off).toContainText(
         "To remove every phone and app at once, including this one, run this in Terminal:",
       );
-      await expect(cards.last().locator("code")).toHaveText(`${PROGRAM} sharing off`);
-      await expect(cards.last()).toContainText(
+      await expect(off.locator("code")).toHaveText(`${PROGRAM} sharing off`);
+      await expect(off).toContainText(
         "This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.",
       );
       // Right under the command, not beside it.
-      const ran = (await cards.last().locator(".command").boundingBox())!;
-      const under = (await cards.last().locator(".other-code-under").boundingBox())!;
+      const ran = (await off.locator(".command").boundingBox())!;
+      const under = (await off.locator(".other-code-under").boundingBox())!;
       expect(under.y).toBeGreaterThanOrEqual(ran.y + ran.height);
       expect(under.y - ran.y - ran.height).toBeLessThan(20);
       await picture(page, `background-phones-no-way-in-dark-${size.name}.png`);
-      // Without Tailscale, the Wi-Fi's command.
+      // Without Tailscale, the Wi-Fi.
       await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: false, available: false } });
-      await expect(cards.first().locator("code")).toHaveText(`${PROGRAM} lan on`);
+      await expect(card.locator("small")).toHaveText(
+        "Once you let phones in, they can connect on the same Wi-Fi as this Mac.",
+      );
       await picture(page, `background-phones-wifi-dark-${size.name}.png`);
-      // Let in: the engine says so, and the code's row takes the command's place.
+      // Let in: the engine says so, and the code's row takes the button's place.
       await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: true, available: true } });
-      await expect(cards).toHaveCount(1);
+      await expect(card).toHaveCount(0);
       await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
       // The press from before there was a way in makes no code now.
       const asked = await page.evaluate(() =>
@@ -918,6 +947,129 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       expect(asked).toEqual([]);
       await picture(page, `background-phones-dark-${size.name}.png`);
+    });
+
+    test("#4124: Let phones in says that it runs, is one press, and gives its place to the code's row once phones can get in", async ({
+      page,
+    }) => {
+      const { settings, card } = await phonesOut(page, "phones-out");
+      await hold(page);
+      await card.getByRole("button", { name: "Let phones in" }).click();
+      const under = card.getByRole("button", { name: "Letting phones in…" });
+      await expect(under).toHaveAttribute("aria-disabled", "true");
+      await under.click({ force: true });
+      await expect
+        .poll(() => presses(page))
+        .toEqual([
+          {
+            type: "backgroundEngineLetIn",
+            drawn: { state: "open", app: "on" },
+            way: "tailscale",
+          },
+        ]);
+      await picture(page, `background-phones-letting-in-dark-${size.name}.png`);
+      await release(page);
+      // Answered, and the engine's own word of it still to come.
+      await expect(under).toHaveAttribute("aria-disabled", "true");
+      await waysNow(page, { tunnel: { on: true, available: true } });
+      await expect(card).toHaveCount(0);
+      await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
+      await expect(settings.locator("#b-section-title")).toBeFocused();
+      await expect(
+        settings.getByRole("status").filter({ hasText: "Phones can connect now." }),
+      ).toHaveCount(1);
+    });
+
+    test("#4124: with Tailscale closed the page says so and stays on it, Try again asks for it again, and Use Wi-Fi instead lets phones in", async ({
+      page,
+    }) => {
+      const { settings, card } = await phonesOut(page, "phones-out", "tailscale-not-running");
+      await card.getByRole("button", { name: "Let phones in" }).click();
+      await expect(card.getByRole("alert")).toHaveText(
+        "Tailscale isn't running on this Mac. Open it, then press Try again.",
+      );
+      // The engine found it closed, and says so of itself too.
+      await waysNow(page, { tunnel: { on: false, available: false } });
+      await expect(card.getByRole("alert")).toBeVisible();
+      await expect(card.locator("small")).toContainText("with Tailscale");
+      await picture(page, `background-phones-tailscale-closed-dark-${size.name}.png`);
+      await card.getByRole("button", { name: "Try again" }).click();
+      await expect
+        .poll(async () => (await presses(page)).map((each) => "way" in each && each.way))
+        .toEqual(["tailscale", "tailscale"]);
+      await expect(card.getByRole("alert")).toBeVisible();
+      await hold(page);
+      await card.getByRole("button", { name: "Use Wi-Fi instead" }).click();
+      const under = card.getByRole("button", { name: "Letting phones in…" });
+      await expect(under).toBeFocused();
+      await expect(card.getByRole("alert")).toHaveCount(0);
+      await expect(card.locator("small")).toContainText("on the same Wi-Fi");
+      expect((await presses(page)).at(-1)).toMatchObject({ way: "wifi" });
+      await release(page);
+      await waysNow(page, { lan: { on: true, listening: true } });
+      await expect(card).toHaveCount(0);
+      await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
+    });
+
+    for (const [answer, name, words] of [
+      [
+        "wifi-port-taken",
+        "port-taken",
+        "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
+      ],
+      [
+        "wifi-key-gone",
+        "key-gone",
+        "This Mac lost the key your devices check. To let phones in, make a new key.",
+      ],
+    ] as const)
+      test(`#4124: on the Wi-Fi, the page says why phones weren't let in and what to do next, until it is opened again (${name})`, async ({
+        page,
+      }) => {
+        const { settings, card } = await phonesOut(page, "phones-out-wifi", answer);
+        await card.getByRole("button", { name: "Let phones in" }).click();
+        await expect(card.getByRole("alert")).toHaveText(words);
+        await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+        await expect(card.locator("code")).toHaveCount(0);
+        await picture(page, `background-phones-${name}-dark-${size.name}.png`);
+        await settings.getByRole("button", { name: "Back to Computers" }).click();
+        await settings.getByTestId("settings-your-phone").click();
+        await expect(card.getByRole("button", { name: "Let phones in" })).toBeVisible();
+        await expect(card.getByRole("alert")).toHaveCount(0);
+      });
+
+    test("#4124: with its key lost the page asks before it makes a new one, and then lets phones in", async ({
+      page,
+    }) => {
+      const { settings, card } = await phonesOut(page, "phones-out-wifi", "wifi-key-gone");
+      await card.getByRole("button", { name: "Let phones in" }).click();
+      await card.getByRole("button", { name: "Make a new key" }).click();
+      const ask = page.getByTestId("new-key");
+      await expect(ask.getByRole("heading")).toHaveText("Make a new key?");
+      await picture(page, `background-phones-new-key-dark-${size.name}.png`);
+      await hold(page);
+      await ask.getByRole("button", { name: "Make a new key" }).click();
+      await expect(ask.getByRole("button", { name: "Making a new key…" })).toBeVisible();
+      await release(page);
+      await expect(ask).toHaveCount(0);
+      await expect
+        .poll(async () => (await presses(page)).map(({ type }) => type))
+        .toEqual(["backgroundEngineLetIn", "backgroundEngineNewKey", "backgroundEngineLetIn"]);
+      await waysNow(page, { lan: { on: true, listening: true } });
+      await expect(card).toHaveCount(0);
+      await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
+    });
+
+    test("#4124: with Tailscale not there and the Wi-Fi already on, no button offers to let phones in", async ({
+      page,
+    }) => {
+      const { settings, card } = await phonesOut(page, "phones-out");
+      await waysNow(page, {
+        tunnel: { on: false, available: false },
+        lan: { on: true, listening: false },
+      });
+      await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
+      await expect(card).toHaveCount(0);
     });
   });
 }

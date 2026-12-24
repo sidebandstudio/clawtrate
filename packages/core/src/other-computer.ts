@@ -3,7 +3,7 @@
 // holds the paired session and answers these; a window only says what was pressed.
 
 import type { JoinWait } from "./joining.ts";
-import type { KeyMissing, MarkMissing } from "./phone-wifi.ts";
+import type { KeyMissing, MarkMissing, TailscaleProblem, WifiProblem } from "./phone-wifi.ts";
 import type { ConnectionState, KeyFound, HeldBack } from "./types.ts";
 
 /**
@@ -167,6 +167,11 @@ export type BackgroundEngineAnswer =
    * macOS lists it as Clawtrate in Login Items, where switched off it doesn't start.
    */
   | { kind: "not-started"; why: BackgroundStartWhy; port?: number; loginItems?: true }
+  /** Let phones in: that way isn't on, and why, as a kind of its own. */
+  | { kind: "not-let-in"; tailscale: TailscaleProblem }
+  | { kind: "not-let-in"; wifi: WifiProblem }
+  /** Make a new key: the engine isn't allowed to move the old one, so none was made. */
+  | { kind: "old-key" }
   /** Nothing was done, and pressing again won't change that: `message` says what to do instead. */
   | { kind: "refused"; message: string };
 
@@ -180,6 +185,30 @@ export type BackgroundStartWhy =
   /** It was started, and answers nothing yet. */
   | "no-answer"
   | "failed";
+
+/** What an engine says of its two ways in for a phone. */
+type PhoneWays = {
+  tunnel?: { on: boolean; available: boolean } | null;
+  lan?: { on: boolean; listening: boolean } | null;
+};
+
+/** Whether an engine that could let phones in says none can reach it, by either way. */
+export const phonesOut = ({ tunnel, lan }: PhoneWays): boolean =>
+  tunnel?.on === false && lan?.listening !== true;
+
+/** The one way Let phones in turns on. */
+export type LetInWay = "tailscale" | "wifi";
+
+/**
+ * That way, for what the engine says: Tailscale where it can be, else the Wi-Fi where it is off.
+ * Null once a phone can get in, and where neither would help: turning on a Wi-Fi that is on and
+ * doesn't listen changes nothing.
+ */
+export function letInWay(ways: PhoneWays): LetInWay | null {
+  if (!phonesOut(ways)) return null;
+  if (ways.tunnel?.available === true) return "tailscale";
+  return ways.lan?.on === false ? "wifi" : null;
+}
 
 /** What a press that did nothing says (`BackgroundEngineAnswer`'s `message`). */
 export const BACKGROUND_ENGINE_SAYS = {
@@ -282,6 +311,8 @@ export type OtherComputerPhoneCode =
     }
   | KeyMissing
   | { kind: "port-taken"; port: number }
+  /** The engine listens on the local network, and its computer has no address there. */
+  | { kind: "no-network" }
   | MarkMissing
   | { kind: "failed" }
   | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }
