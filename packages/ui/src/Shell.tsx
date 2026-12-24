@@ -1380,6 +1380,7 @@ export function Shell({
         bridge.getState().botHomeId !== botHomeId ||
         savedRef.current ||
         keptRef.current.has(key) ||
+        bridge.getState().connection.onlyReads ||
         (!explicitToo && (markersRef.current[key] ?? null) !== null)
       )
         return;
@@ -1409,7 +1410,8 @@ export function Shell({
     } else if (taskUnread && marker === null) readTask(taskKey, false);
   }, [taskKey, taskUnread, marker, connectedNow, savedView, readTask, conversationVisible]);
   // The engine leaves a task some window holds open as it is read. The chat left for a result is
-  // held open unseen, so what arrives there marks it unread; going back reads it.
+  // held open unseen, so what arrives there marks it unread; going back reads it. Not another
+  // person's chat: what is new there is unread for them alone.
   const leftChat = leftKey === null ? undefined : state.transcripts[leftKey];
   const leftNews =
     leftChat?.status === "ready"
@@ -1428,8 +1430,10 @@ export function Shell({
     newsSeen.current = { key: leftKey, ids: new Set(ids) };
     if (seen?.key !== leftKey || ids.every((id) => seen.ids.has(id))) return;
     // In a routine's run it is on the screen.
-    const { connection } = bridge.getState();
+    const { connection, tasksByBot } = bridge.getState();
     if (leftKey === previewKey || !connection.canOperate) return;
+    const left = Object.values(tasksByBot).flat();
+    if (left.some((each) => each.key === leftKey && each.cantWrite)) return;
     void send({
       type: "markTask",
       key: leftKey,

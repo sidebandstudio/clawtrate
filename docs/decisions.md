@@ -382,8 +382,8 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Outgoing message: 150,000, today's figure plus headroom: 134,822 on 2026-12-15
   - Question card: 120,000, today's figure plus headroom: 81,509 on 2026-11-29
   - Approval card: 130,000, today's figure plus headroom: 88,109 on 2026-11-29
-  - Per task: 33,500,000, today's figure plus headroom: 33,118,892 on 2026-12-23
-  - State: 378,000,000, today's figure plus headroom: 376,114,893 on 2026-12-23
+  - Per task: 36,000,000, today's figure plus headroom: 35,634,628 on 2026-12-24
+  - State: 397,000,000, today's figure plus headroom: 394,959,840 on 2026-12-24
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
   - Host: 1,680,000,000, today's figure plus headroom: 1,600,121,219 on 2026-12-20
 

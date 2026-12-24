@@ -2585,7 +2585,7 @@ export const Rail = memo(function Rail({
           ]
         : []),
       { kind: "rule" },
-      ...(interactive && tasks.length > 0
+      ...(interactive && tasks.length > 0 && !connection.onlyReads
         ? [
             unreadTasks.length > 0
               ? {

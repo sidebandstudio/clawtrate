@@ -3864,8 +3864,8 @@ export interface Shell {
   /** With a team, to a Member and a device that is nobody's: no bot is made from here. */
   cantMakeBots?: true;
   /**
-   * With a team, to a device that is nobody's until it is marked: it reads, marks as read and stops
-   * runs, and is refused every other change. Its app offers none.
+   * With a team, to a device that is nobody's until it is marked: it reads and stops runs, and is
+   * refused every other change. Its app offers none.
    */
   onlyReads?: true;
   /**

@@ -611,6 +611,8 @@ export const MAX_REPLY_PREVIEW_CHARS = 512;
 export const MAX_REACTED_MESSAGES = MAX_HISTORY_ITEMS;
 /** Distinct emoji kept per message, the most counted first. */
 export const MAX_REACTIONS_PER_MESSAGE = 12;
+/** Others named on one of them: past three people a badge names two and counts the rest. */
+export const MAX_REACTION_NAMES = 3;
 /** One emoji: the gateway accepts one grapheme of at most 32 code points. */
 export const MAX_EMOJI_CHARS = 66;
 
@@ -1506,6 +1508,7 @@ const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),
   count: NUMBER,
   mine: FLAG,
+  others: list(MAX_REACTION_NAMES, person),
 });
 const interSession = flagged<InterSessionMessage>()({
   itemId: ID,

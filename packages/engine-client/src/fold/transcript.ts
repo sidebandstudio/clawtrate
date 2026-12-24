@@ -22,6 +22,8 @@ import {
   type LimitLowered,
   type MissedRun,
   MAX_HISTORY_ITEMS,
+  MAX_REACTION_NAMES,
+  MAX_REACTIONS_PER_MESSAGE,
   MAX_SHOWN_NAME_CHARS,
   MAX_STEP_BODY_CHARS,
   MAX_TEAM_STOPPED,
@@ -1125,14 +1127,31 @@ function gaveBack(
 }
 
 /**
- * The emoji a person put on each message, by the message's id, as a gateway counts them: every one
- * on the engine is the person's own.
+ * With a team, everyone's reactions on a message, counted, with the first others by name. Of more
+ * than the state keeps, one's own stay and then the newest.
+ */
+function everyones({ reactions, reactedBy = [] }: Message): MessageReaction[] {
+  const all = reactedBy.map(({ emoji, by }) => {
+    const others = by.filter((person) => person.you !== true).slice(0, MAX_REACTION_NAMES);
+    const mine = reactions.includes(emoji);
+    return { emoji, count: by.length, mine, ...(others.length > 0 && { others }) };
+  });
+  let over = all.length - MAX_REACTIONS_PER_MESSAGE;
+  return all.filter((each) => each.mine || over-- <= 0);
+}
+
+/**
+ * The emoji people put on each message, by the message's id, as a gateway counts them. With one
+ * person on the engine every one is their own.
  */
 function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
   const reactions: Record<string, MessageReaction[]> = {};
   for (const message of record.messages) {
-    if (message.reactions.length === 0) continue;
-    reactions[message.id] = message.reactions.map((emoji) => ({ emoji, count: 1, mine: true }));
+    const all =
+      message.reactedBy === undefined
+        ? message.reactions.map((emoji) => ({ emoji, count: 1, mine: true }))
+        : everyones(message);
+    if (all.length > 0) reactions[message.id] = all;
   }
   return reactions;
 }
