@@ -89,6 +89,7 @@ function accountOf(
 ): GatewayAccount {
   const { agent } = subscription;
   const id = accountIdOf(subscription);
+  const models = ownModels(subscription, shell);
   const own = held.accounts.find((each) => each.id === id);
   const found = shell.agents?.find((each) => each.agent === agent);
   // The plan is reported only while ready: a look under way keeps the title it had.
@@ -153,7 +154,14 @@ function accountOf(
         }
       : {}),
     subscription: subscription.id,
+    ...(models === null ? {} : { models }),
   };
+}
+
+/** A named subscription's own models, where they aren't the ones its agent lists. */
+function ownModels({ agent, id }: ShellSubscription, shell: Shell): CatalogModel[] | null {
+  const own = subscriptionModels({ agent, subscription: id }, shell.subscriptions);
+  return JSON.stringify(own) === JSON.stringify(agentModels(agent, shell)) ? null : own;
 }
 
 /** A model the agent's program listed, as the screens read a row of a gateway's catalog. */
@@ -173,9 +181,9 @@ const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
  * listed none offers its default alone, with no effort and no fast mode, as a turn runs it.
  *
  * A bot on a named subscription runs on that subscription's own list when it has one
- * (`modelsListed`), and on its agent's otherwise. The accounts hold one list an agent, as the
- * screens read models by provider alone: they show the agent's list, and the checks this client
- * makes for a bot (its fast mode, a task's models) read the bot's own (`subscriptionModels`).
+ * (`modelsListed`), and on its agent's otherwise. The accounts' `models` hold one list an agent; a
+ * subscription's own is on its account (`GatewayAccount.models`), and the checks this client makes
+ * for a bot (its fast mode, a task's models) read the bot's own (`subscriptionModels`).
  */
 export function agentModels(agent: BotAgent, shell: Shell): CatalogModel[] {
   const found = shell.agents?.find((each) => each.agent === agent);
@@ -311,8 +319,8 @@ export function foldAccounts(
   };
   const shown = (each: AccountsState) =>
     JSON.stringify([each.status, each.readOn, each.labels, each.accounts, each.models]);
-  // Named catalogs stay in the shell. Refresh readers even when only one of those changed
-  // and the provider's shared catalog is identical.
+  // The designer asks for the named catalogs again when the accounts change: also when one was only
+  // read again, with nothing changed in what is shown.
   const ownModelsChanged =
     previous &&
     shell.subscriptions.some((row, index) => {

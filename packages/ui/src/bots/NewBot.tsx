@@ -20,6 +20,7 @@ import {
   NEEDS_A_JOB,
   STARTER_BOTS,
   waitsForMark,
+  withModelsOf,
   type StarterBot,
   type StarterBotId,
 } from "@clawtrate/core";
@@ -644,29 +645,40 @@ export function NewBot({
     : showAccounts
       ? providerOf(draft.account)
       : null;
-  // Refresh for this dialog, and the effort resolved once from the model's row: what Effort
-  // shows and what Create sends.
-  const list = useModelList(provider ?? "", connection, !first && step === "account");
-  const shownEffort = effortFor(rowFor(accounts, provider, draft.model), draft.effort);
+  // The models of the subscription chosen, where it lists its own; Refresh for this dialog; and the
+  // effort resolved once from the model's row: what Effort shows and what Create sends.
+  const offered = withModelsOf(accounts, first ? firstChoice?.account.id : draft.account);
+  const list = useModelList(
+    provider ?? "",
+    draft.account,
+    connection,
+    !first && step === "account",
+  );
+  const shownEffort = effortFor(rowFor(offered, provider, draft.model), draft.effort);
   // An agent the engine can't hold to ask first keeps working without asking, as it always has.
   const canAskFirst =
     state.engineAgents?.find((each) => each.agent === provider)?.canAskFirst !== false;
 
   function choose(value: string) {
     const nextProvider = providerOf(value);
+    const next = withModelsOf(accounts, value);
+    // One chosen from a list stays only where the next subscription lists it too.
     const modelGone =
-      stuck !== null && !choicesUsable({ ...stuck.choices, account: value }, accounts, computer);
+      (stuck !== null &&
+        !choicesUsable({ ...stuck.choices, account: value }, accounts, computer)) ||
+      (rowFor(offered, provider, draft.model) !== undefined &&
+        rowFor(next, nextProvider, draft.model) === undefined);
     if (stuck) attemptDone(stuck, first);
     setDraft((was) => {
       const keepModel =
         nextProvider && providerOf(was.account) === nextProvider && !modelGone ? was.model : null;
-      const model = keepModel ?? (nextProvider ? firstModel(accounts, nextProvider) : null);
+      const model = keepModel ?? (nextProvider ? firstModel(next, nextProvider) : null);
       return {
         ...was,
         account: value,
         chosenOn: homeId ? accounts.readOn : null,
         model,
-        effort: nextProvider ? firstEffort(accounts, nextProvider, model, was.effort) : null,
+        effort: nextProvider ? firstEffort(next, nextProvider, model, was.effort) : null,
       };
     });
   }
@@ -674,14 +686,14 @@ export function NewBot({
   // An account chosen before its provider's rows arrived gets its first model when they do.
   // A model the person chose is never null, so it is never replaced.
   const lateModel =
-    draft.account && provider && !draft.model ? firstModel(accounts, provider) : null;
+    draft.account && provider && !draft.model ? firstModel(offered, provider) : null;
   if (lateModel && provider)
     setDraft((was) =>
       was.model === null && was.account === draft.account
         ? {
             ...was,
             model: lateModel,
-            effort: firstEffort(accounts, provider, lateModel, was.effort),
+            effort: firstEffort(offered, provider, lateModel, was.effort),
           }
         : was,
     );
@@ -713,7 +725,7 @@ export function NewBot({
     name,
     account: firstChoice?.account.id ?? null,
     model: firstChoice?.model ?? null,
-    effort: provider ? firstEffort(accounts, provider, firstChoice?.model ?? null) : null,
+    effort: provider ? firstEffort(offered, provider, firstChoice?.model ?? null) : null,
   });
   /**
    * `ask`: Create and ask, which sends the first request as the field shows it; Create sends none.
@@ -1423,7 +1435,7 @@ export function NewBot({
         ? engineCreateLine(chosenAccount, anyReady, computer)
         : null;
     // An agent that listed its models offers them; one with only its default says it in words.
-    const listed = provider !== null && modelsOf(accounts, provider).length > 1;
+    const listed = provider !== null && modelsOf(offered, provider).length > 1;
     const machines =
       homes ??
       (homeId !== botHomeId && botHomeId
@@ -1536,7 +1548,7 @@ export function NewBot({
           <>
             <h4 className="b-group">Model</h4>
             <p className="b-model-plain" data-testid="model-plain">
-              {modelsOf(accounts, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
+              {modelsOf(offered, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
             </p>
           </>
         )}
@@ -1544,7 +1556,7 @@ export function NewBot({
           <>
             <h4 className="b-group">Model</h4>
             <ModelPair
-              accounts={accounts}
+              accounts={offered}
               provider={provider}
               announce={announce}
               model={draft.model}

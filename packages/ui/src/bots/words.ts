@@ -8,6 +8,7 @@ import {
   normalizeLabel,
   providerName,
   retainedOrder,
+  withModelsOf,
   type AccountsState,
   type Bot,
   type BotBinding,
@@ -448,7 +449,7 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
     if (!account) return null;
     const model = accounts.firstBotModels
       ? (accounts.firstBotModels.find((row) => row.provider === account.provider)?.model ?? null)
-      : firstModel(accounts, account.provider, true);
+      : firstModel(withModelsOf(accounts, account.id), account.provider, true);
     return model ? { account, model } : null;
   };
   const preferred = withModel(eligible.find((account) => account.id === named));

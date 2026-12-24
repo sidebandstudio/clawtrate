@@ -7,6 +7,7 @@ import {
   accountWord,
   EFFORT_CHANGED_ELSEWHERE,
   listedBots,
+  withModelsOf,
   type AccountsState,
   type Bot,
   type ConnectionState,
@@ -207,9 +208,15 @@ export function BotSettings({
   // Each pair counts as shown only while its page is on screen: Settings is the tab in view, and
   // Usage isn't standing in for the page.
   const onScreen = visible && usagePage === null;
-  const mainModels = useModelList(mainProvider ?? "", connection, onScreen && view === "main");
+  const mainModels = useModelList(
+    mainProvider ?? "",
+    binding?.account ?? null,
+    connection,
+    onScreen && view === "main",
+  );
   const changeModels = useModelList(
     changeProvider ?? "",
+    changeChosen,
     connection,
     onScreen && view === "change",
   );
@@ -791,7 +798,9 @@ export function BotSettings({
         );
       }
     };
-    const row = rowFor(accounts, provider, model);
+    // Its own subscription's models, where that lists its own.
+    const offered = withModelsOf(accounts, binding.account);
+    const row = rowFor(offered, provider, model);
     // Changes with each run of the bot's that starts, waits or ends, and with each connection.
     const ranKey = [
       `${connection.gatewayId} ${connection.connectedAt}`,
@@ -926,7 +935,7 @@ export function BotSettings({
             <>
               <div style={{ marginTop: 8 }}>
                 <ModelPair
-                  accounts={accounts}
+                  accounts={offered}
                   provider={provider}
                   announce={announce}
                   model={model}
@@ -998,12 +1007,13 @@ export function BotSettings({
     // Another provider's never keeps or infers one: the person chooses one of its models.
     const sameProvider = targetProvider !== null && targetProvider === binding.provider;
     const needModel = changed && targetProvider !== null && !sameProvider;
+    const offered = withModelsOf(accounts, chosen);
     const model = needModel
       ? pickModel
-      : (binding.model ?? (targetProvider ? firstModel(accounts, targetProvider) : null));
+      : (binding.model ?? (targetProvider ? firstModel(offered, targetProvider) : null));
     const effort =
       targetProvider && model
-        ? effortFor(rowFor(accounts, targetProvider, model), pickEffort ?? binding.effort)
+        ? effortFor(rowFor(offered, targetProvider, model), pickEffort ?? binding.effort)
         : null;
     const running = tasks.some((task) =>
       transcripts[task.key]?.runs.some((run) => run.state === "running" || run.state === "waiting"),
@@ -1077,7 +1087,7 @@ export function BotSettings({
           <>
             <h4 className="b-group">Model</h4>
             <ModelPair
-              accounts={accounts}
+              accounts={offered}
               provider={targetProvider}
               announce={announce}
               model={pickModel}

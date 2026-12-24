@@ -44,14 +44,20 @@ export function heldKey(provider: string, connection: ConnectionState, shown: bo
 /**
  * A screen's Refresh (#565): one at a time, on a press. The rows it found reach the menu through
  * the accounts; what changed is this screen's, held only while the screen shows the pair for the
- * provider and connection it was asked on (`shown` false, or the screen going, drops it).
+ * provider, account and connection it was asked on (`shown` false, or the screen going, drops it).
  */
-export function useModelList(provider: string, connection: ConnectionState, shown: boolean) {
+export function useModelList(
+  provider: string,
+  account: string | null,
+  connection: ConnectionState,
+  shown: boolean,
+) {
   const bridge = useBridge();
   const [refresh, setRefresh] = useState<HeldRefresh | null>(null);
   const stamp = gatewayStamp(connection);
-  const key = heldKey(provider, connection, shown);
-  // What was held, or still on its way, goes with the provider or connection it was for.
+  // An account's id starts with its provider's.
+  const key = heldKey(account ?? provider, connection, shown);
+  // What was held, or still on its way, goes with the account or connection it was for.
   const [heldFor, setHeldFor] = useState(key);
   if (heldFor !== key) {
     setHeldFor(key);
@@ -76,7 +82,7 @@ export function useModelList(provider: string, connection: ConnectionState, show
     };
     setRefresh({ status: "looking" });
     bridge
-      .invoke({ type: "refreshModels", provider, stamp })
+      .invoke({ type: "refreshModels", provider, ...(account && { account }), stamp })
       .then(keep, (error: unknown) =>
         keep({ status: "error", error: error instanceof Error ? error.message : String(error) }),
       );

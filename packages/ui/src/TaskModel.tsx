@@ -12,6 +12,7 @@ import {
   taskFastLine,
   taskFastAnnouncement,
   offersFastMode,
+  withModelsOf,
   type Bot,
   type CatalogModel,
   type ConnectionState,
@@ -144,13 +145,16 @@ export function TaskModel({
 }) {
   const bridge = useBridge();
   const { discovery, accounts } = useClawtrateState();
+  const runsOn = accounts.bindings.find((each) => each.botId === bot.id);
+  // The bot's own subscription's models, where that lists its own.
+  const catalog = withModelsOf(accounts, runsOn?.account);
   const ref = taskModelRef(task);
   // On the engine a model goes by the name its agent gives it; on a gateway, by its id.
   const engine = connection.engine === true;
   const nameOf = (model: string) => {
     if (!engine) return model;
     const id = parseModelRef(model)?.model ?? model;
-    return modelsOf(accounts, ref?.provider ?? "").find((m) => m.id === id)?.name ?? id;
+    return modelsOf(catalog, ref?.provider ?? "").find((m) => m.id === id)?.name ?? id;
   };
   // The models read for this task on this connection, by the key they were read under: an answer
   // under another key is not this one's, and reads as loading.
@@ -176,7 +180,6 @@ export function TaskModel({
     scopeNow.current = scope;
   }, [scope]);
   // The catalog is the bot's agent's and subscription's as well: a move of the bot reads it again.
-  const runsOn = accounts.bindings.find((each) => each.botId === bot.id);
   const readKey = JSON.stringify([scope, runsOn?.provider ?? null, runsOn?.account ?? null]);
   const models = held?.key === readKey ? held.answer : { status: "loading" as const };
   // Only the newest read's answer is taken, and none after the task, connection or bot's
@@ -305,7 +308,7 @@ export function TaskModel({
     // No switch where the gateway reports no fast mode, or confirms it does nothing for the model;
     // on the engine, only where its agent's list says the model can run fast.
     const offers = engine
-      ? modelsOf(accounts, ref.provider).find((m) => m.id === ref.model)?.supportsFast === true
+      ? modelsOf(catalog, ref.provider).find((m) => m.id === ref.model)?.supportsFast === true
       : offersFastMode(modelRow);
     if (!task.fast || !offers) return null;
     const fast = task.fast;
@@ -358,7 +361,7 @@ export function TaskModel({
           ? notAvailable("Choosing a model", models.status === "error" ? models.failure : null)
           : // No model list is read here: the gateway's picker says whether the model takes it.
             fastSwitch(
-              modelsOf(accounts, ref.provider).find((m) => m.id === ref.model),
+              modelsOf(catalog, ref.provider).find((m) => m.id === ref.model),
               false,
             )}
       </>

@@ -15,6 +15,9 @@ describe("F-588: Refresh in the Model menu", () => {
       provider: "acme",
       stamp,
     });
+    const own = { type: "refreshModels", provider: "acme", account: "acme:work", stamp };
+    expect(parseBridgeCommand(own)).toEqual(own);
+    expect(() => parseBridgeCommand({ ...own, account: "" })).toThrow();
     expect(() => parseBridgeCommand({ type: "refreshModels", provider: "acme" })).toThrow();
     expect(() => parseBridgeCommand({ type: "refreshModels", provider: "", stamp })).toThrow();
   });

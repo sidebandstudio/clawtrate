@@ -199,6 +199,7 @@ const stateParts: Row[] = [
     "Accounts",
     [
       max(ACCOUNTS, "accounts"),
+      max(ACCOUNTS, "accounts.item.models"),
       max(ACCOUNTS, "methods"),
       max(ACCOUNTS, "keyProviders"),
       max(ACCOUNTS, "models"),

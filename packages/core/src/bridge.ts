@@ -1119,9 +1119,10 @@ export type BridgeCommand =
   /**
    * Refresh in the Model menu (#565): ask the gateway to look for one provider's models again,
    * for the gateway the screen was read on (`stamp`). What it found is this command's result,
-   * kept nowhere; the rows go into the accounts' `models`.
+   * kept nowhere; the rows go into the accounts' `models`. On the engine, `account` is the
+   * subscription the menu is for, whose own program is asked.
    */
-  | { type: "refreshModels"; provider: string; stamp: GatewayStamp }
+  | { type: "refreshModels"; provider: string; account?: string; stamp: GatewayStamp }
   /** Start one of the gateway's sign-ins, for the bot the person works on (or null). */
   | { type: "startSignIn"; methodId: string; botId: string | null; signInId?: string }
   /** The code or address pasted back, or a company address. Sent once and kept nowhere. */
@@ -4313,6 +4314,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "refreshModels",
         provider: providerId(command.provider),
+        ...(command.account === undefined ? {} : { account: profileId(command.account) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "allowBotModel": {
