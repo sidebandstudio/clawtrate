@@ -334,7 +334,9 @@ export function SettingChangeLine({
 }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const text = aboutItsMac(change) ? macAsk(said, allowedOn(connection)) : said;
+  const whole = aboutItsMac(change) ? macAsk(said, allowedOn(connection)) : said;
+  // What a change still lacks to hold is on a line of its own (#5129).
+  const [text = "", more] = whole.split("\n");
   const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
   const shows = skillLineShows(
     { kind: "setting", undone: change.undone },
@@ -367,6 +369,7 @@ export function SettingChangeLine({
     >
       <p className="name-line-words" role="status">
         {text}
+        {more !== undefined && <span className="name-line-more">{more}</span>}
         {shows.refused !== null &&
           (pressed?.whole ? ` ${shows.refused}` : ` ${UNDO_REFUSED} ${shows.refused}`)}
       </p>

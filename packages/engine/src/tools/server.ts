@@ -43,9 +43,10 @@ import {
 } from "../turns/speaker.ts";
 import type { AskedCall, EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import { TASK_FILES_FOLDER } from "../turns/files.ts";
-import type { FilesRefused, RequestAction } from "../wire/frames.ts";
+import type { CanAsk, FilesRefused, RequestAction } from "../wire/frames.ts";
 import type { MacYes, StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import type { AskingBot } from "../bots/can-ask.ts";
 import { BotError } from "../bots/files.ts";
 import { turnsOff } from "../bots/stop-asking.ts";
 import { sentence } from "../bots/record.ts";
@@ -303,6 +304,8 @@ export interface ToolEndpointOptions {
   computerHost?: ComputerHost | null;
   /** What a sentence calls the engine's computer now (`computerNames`). */
   computerName?: () => string | undefined;
+  /** What a bot can be made to ask about before each use (`bots/can-ask.ts`). */
+  canAsk?: () => (bot: AskingBot) => CanAsk;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
   record: EngineRecord;
@@ -740,6 +743,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
     ownWords: (turnId) => record.view((state) => ownWords(state, turnId)),
     ...(options.computerName && { computerName: options.computerName }),
+    ...(options.canAsk && { canAsk: options.canAsk }),
     ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,
     ...(computer && { endMacUse: () => computer.endOnce(grant.botId) }),

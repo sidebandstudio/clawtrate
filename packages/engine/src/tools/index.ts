@@ -114,7 +114,9 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   (elsewhere
     ? ""
     : "set_messages_from stops another bot messaging you, set_reads_about_you stops you reading " +
-      "About you, and ask_again makes you ask again before something the person always allowed; " +
+      "About you, ask_again makes you ask again before something the person always allowed, and " +
+      "ask_before_each_use makes you ask before each use of a tool, a connected service, programs " +
+      "or the web, which only the person takes back; " +
       "to give back what the first two took, each asks the person on a card; ") +
   (!sends ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +

@@ -11,13 +11,26 @@ import {
   type BotRulesChange,
   type ConnectionState,
 } from "@clawtrate/core";
-import { ASK_FIRST_LABEL, ENGINE_AGENT_NAMES } from "./words.ts";
+import {
+  ASKED_BEFORE,
+  cantAskWhy,
+  FILE_TOOLS,
+  holdsOnce,
+  hooksOffLine,
+  ONLY_FILES_LABEL,
+  OWN,
+  OWN_TOOLS,
+  ownOf,
+  partsOf,
+  updateFirst,
+} from "@clawtrate/engine/ask-words";
+import { ENGINE_AGENT_NAMES } from "./words.ts";
 
 type Rules = NonNullable<Bot["rules"]>;
 type Kind = "shell" | "web" | "server" | "tool" | "builtin";
 
 export const RULES_LABEL = "Rules";
-export const ONLY_FILES_LABEL = "Only these files";
+export { ONLY_FILES_LABEL };
 export const NO_RULES = "None";
 
 /** What rules are, apart from the bot's instructions, which only ask. */
@@ -34,14 +47,6 @@ const kindOf = (pattern: string): Kind => {
   if (!pattern.startsWith("mcp__")) return "builtin";
   return pattern.slice("mcp__".length).includes("__") ? "tool" : "server";
 };
-
-/** A tool server's name and, for one tool, the tool's, with its underscores as spaces. */
-function partsOf(pattern: string): { server: string; tool: string | null } {
-  const rest = pattern.slice("mcp__".length);
-  const at = rest.indexOf("__");
-  const server = at === -1 ? rest : rest.slice(0, at);
-  return { server, tool: at === -1 ? null : rest.slice(at + 2).replaceAll("_", " ") };
-}
 
 /**
  * A rule as a person reads it, by what the bot can't do: "Can't run programs on this computer",
@@ -103,9 +108,6 @@ export function blockedWords(what: string, rule: string): string {
   const named = rule.startsWith("only ") ? `${ONLY_FILES_LABEL}: ${rule.slice(5)}` : rule;
   return `Blocked: ${what}. Rule: ${named.charAt(0).toUpperCase()}${named.slice(1)}.`;
 }
-
-/** Claude Code's tools that write a file: denying all of them holds the bot's writes too. */
-const FILE_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 
 export type RuleTone = "ok" | "warn" | "bad";
 
@@ -435,8 +437,7 @@ export function askFirstAround(
     agent === "claude" &&
     askRows(askFirst, deny).some(({ patterns }) => askKind(patterns[0]!) !== "own");
   const lines = [
-    hooksOff &&
-      `Hooks you set up in Claude Code don't run for ${name} while it asks first, so only you can answer.`,
+    hooksOff && hooksOffLine(name),
     deny.includes("shell")
       ? null
       : askFirst.includes("shell")
@@ -492,82 +493,6 @@ function canNow(
   // the bot works on yet another computer; tell the two apart if that comes up.
   return held.includes(kind) ? (shellAndWeb ?? true) : "needs-update-there";
 }
-/** Programs and the web in a line on asking before them, in the words of the chat's rows. */
-const ASKED_BEFORE: Readonly<Record<string, string>> = {
-  shell: "running programs",
-  web: "using the web",
-};
-/** What a line on why `pattern` can't be asked about names: "can't ask before running programs". */
-const askedBefore = (pattern: string): string =>
-  ASKED_BEFORE[pattern] ?? "each use of a connected tool";
-
-type OwnTool = {
-  tools: readonly string[];
-  title: string;
-  detail: string;
-  /** "Codex can't ask before …" */
-  doing: string;
-};
-const OWN = "mcp__clawtrate__";
-const COMMANDS_APART = "Only Clawtrate's own tool for it, not commands.";
-/** The engine's own tools, as a person says them; the routines' six are one. */
-const OWN_TOOLS: readonly OwnTool[] = [
-  {
-    tools: ["message_bot"],
-    title: "Message another bot",
-    detail: "Starts a task with that bot.",
-    doing: "messaging another bot",
-  },
-  {
-    tools: ["start_task"],
-    title: "Start a task",
-    detail: "A new task of its own.",
-    doing: "starting a task",
-  },
-  {
-    tools: ["make_bot"],
-    title: "Make a bot",
-    detail: "A new bot with a job of its own.",
-    doing: "making a bot",
-  },
-  {
-    tools: [
-      "schedule_check_in",
-      "pause_routine",
-      "resume_routine",
-      "change_routine_schedule",
-      "change_routine_message",
-      "remove_routine",
-    ],
-    title: "Change routines",
-    detail: "Makes, changes, pauses, resumes or removes one.",
-    doing: "changing routines",
-  },
-  {
-    tools: ["send_file"],
-    title: "Send you a file",
-    detail: "A file from its folder, in the chat.",
-    doing: "sending you a file",
-  },
-  {
-    tools: ["send_to_t3_thread"],
-    title: "Send to a T3 Code thread",
-    detail: COMMANDS_APART,
-    doing: "sending to a T3 Code thread",
-  },
-  {
-    tools: ["start_t3_thread"],
-    title: "Start a T3 Code thread",
-    detail: COMMANDS_APART,
-    doing: "starting a T3 Code thread",
-  },
-];
-
-/** The engine's own tool `pattern` is one of, or undefined for any other. */
-const ownOf = (pattern: string): OwnTool | undefined =>
-  pattern.startsWith(OWN)
-    ? OWN_TOOLS.find((each) => each.tools.includes(pattern.slice(OWN.length)))
-    : undefined;
 
 const decapital = (text: string) => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
 
@@ -658,7 +583,7 @@ export function stopsLine(
   const pattern = patterns[0]!;
   const now = askKind(pattern) === "own" || canNow(pattern, offer);
   if (typeof now === "boolean") return null;
-  return `${updateFirst(pattern, now, agent, bot, name)} ${name} won't run until you do, or remove this rule.`;
+  return `${updateFirst(pattern, now, programOf(agent), bot.worksOn !== undefined, name)} ${name} won't run until you do, or remove this rule.`;
 }
 
 /**
@@ -670,29 +595,7 @@ export function askHoldsLine(
   { rules, askFirst = [] }: Pick<Bot, "rules" | "askFirst">,
   name: string,
 ): string | null {
-  const pattern = patterns[0]!;
-  const deny = rules?.deny ?? [];
-  const writesHeld =
-    rules?.writeOnly !== undefined || FILE_TOOLS.every((tool) => deny.includes(tool));
-  if (askKind(pattern) === "own" || writesHeld) return null;
-  const shellHeld = pattern === "shell" || deny.includes("shell") || askFirst.includes("shell");
-  return `Holds once ${name} has ${ONLY_FILES_LABEL}${shellHeld ? "" : " and asks before running programs"}.`;
-}
-
-/** What to update before `pattern` can be asked about, and where. */
-function updateFirst(
-  pattern: string,
-  connected: "needs-update" | "needs-update-there",
-  agent: string | null,
-  bot: Pick<Bot, "worksOn">,
-  name: string,
-): string {
-  const there = ` on the computer ${name} works on`;
-  const what =
-    connected === "needs-update-there"
-      ? `Clawtrate${there}`
-      : `${programOf(agent)}${bot.worksOn === undefined ? "" : there}`;
-  return `To be asked before ${askedBefore(pattern)}, update ${what}.`;
+  return holdsOnce(patterns[0]!, rules, askFirst, name);
 }
 
 /**
@@ -761,11 +664,9 @@ export function cantAskNote(
   if (!line || line.asks || pattern === undefined) return null;
   const now = canNow(pattern, offer);
   if (now === true) return null;
-  const cant = `${programOf(agent)} can't ask before ${askedBefore(pattern)}.`;
-  // Codex asks before commands only all at once, as it asks before changes.
-  if (now === false && pattern === "shell")
-    return `${cant} With ${ASK_FIRST_LABEL} on, it asks before a command that changes something.`;
-  const why = now === false ? cant : updateFirst(pattern, now, agent, bot, name);
+  const why = cantAskWhy(pattern, now, programOf(agent), bot.worksOn !== undefined, name);
+  // For Codex's commands it says what else asks.
+  if (now === false && pattern === "shell") return why;
   const kind = kindOf(pattern);
   const what = kind === "tool" ? "the tool" : kind === "server" ? "its whole server" : "it";
   return `${why} You can turn ${what} off instead.`;

@@ -2281,6 +2281,7 @@ describe("#3617: what each role may ask for", () => {
         "set_messages_from",
         "set_reads_about_you",
         "ask_again",
+        "ask_before_each_use",
         "set_mac_access",
         "set_mac_level",
         "connect_computer_again",

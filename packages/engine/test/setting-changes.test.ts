@@ -3,8 +3,10 @@
 // the same setting stands, and the card a run no person's own words began gets. Each command is
 // committed as the tool endpoint and the runner commit it, against the engine's record alone.
 import {
+  ASK_FIRST_TOOLS,
   ScriptedAgent,
   type AgentAdapter,
+  type AgentCapabilities,
   type RequestAnswer,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -21,17 +23,25 @@ import {
   type CheckInRun,
   type EngineRecord,
 } from "../src/index.ts";
+import { canAsk } from "../src/bots/can-ask.ts";
+import { botUpdate } from "../src/bots/record.ts";
 import {
   cardSetting,
   SETTING_CHANGE_CHANGED_SINCE,
   SETTING_CHANGE_NOTHING_TO_UNDO,
+  settingChangeBot,
   settingCommand,
   settingNotTheOwner,
   SETTINGS,
 } from "../src/setting-changes.ts";
 import { NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
-import { askAgain, setMessagesFrom, setReadsAboutYou } from "../src/tools/access-settings.ts";
+import {
+  askAgain,
+  askBeforeEachUse,
+  setMessagesFrom,
+  setReadsAboutYou,
+} from "../src/tools/access-settings.ts";
 import {
   removeSubscription,
   renameSubscription,
@@ -39,6 +49,7 @@ import {
   setRunTimeLimit,
 } from "../src/tools/change-setting.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
+import { notGivenTo } from "../src/tools/server.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { commandScope } from "../src/wire/scopes.ts";
@@ -86,15 +97,31 @@ interface Card {
 function setting({
   permissions = "full",
   more = [],
+  agent = "codex",
+  tools = [],
+  says = {},
+  notGiven = [],
 }: {
   permissions?: "full" | "ask";
   /** More bots, by name; each one's id is its name's place here: "more-0". */
   more?: string[];
+  /** What Ada runs on, the tools it last reported, and what a stand-in for its program can do. */
+  agent?: "codex" | "claude" | "opencode";
+  tools?: string[];
+  says?: Partial<AgentCapabilities>;
+  /** The engine's tools Ada hasn't got, as a rule names them. */
+  notGiven?: readonly string[];
 } = {}) {
   const path = recordPath();
+  // As the engine's start puts them together.
+  const canAskOf = canAsk({ here: () => says, there: () => undefined, notGiven: () => notGiven });
   const record = testRecord(path, {
     newId: randomUUID,
-    deciders: subscriptionDeciders({ engineHome: tempDir("engine-home-") }),
+    deciders: {
+      ...subscriptionDeciders({ engineHome: tempDir("engine-home-") }),
+      "bot.update": botUpdate(canAskOf),
+      "setting.change.bot": settingChangeBot(botUpdate(canAskOf)),
+    },
   });
   const db = new DatabaseSync(path);
   db.prepare(
@@ -103,6 +130,12 @@ function setting({
        ('kit', 'Kit', 'null', 'codex', 'full', 0, 'ready', 'codex'),
        ('otto', 'Otto', 'null', 'codex', 'full', 0, 'ready', 'codex')`,
   ).run(permissions);
+  if (agent !== "codex" || tools.length > 0)
+    db.prepare("UPDATE bots SET agent = ?, subscription = ?, tools_json = ? WHERE id = 'ada'").run(
+      agent,
+      agent,
+      JSON.stringify({ agent, tools }),
+    );
   for (const [index, name] of more.entries())
     db.prepare(
       `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
@@ -183,6 +216,7 @@ function setting({
       turnId: record.view((state) => state.runningTurn(taskId)?.id),
       record,
       signal: new AbortController().signal,
+      canAsk: canAskOf,
       commit: (kind: string, payload: Record<string, unknown>) =>
         record.commit({ id: `effect:tool:${randomUUID()}`, kind, payload, at: ++at }),
       refusal: (kind: string, payload: Record<string, unknown>) =>
@@ -1123,6 +1157,325 @@ describe("#3873: a bot changes its own access", () => {
     });
   });
 
+  describe("what it asks about before each use", () => {
+    const own = (tool: string) => `mcp__clawtrate__${tool}`;
+    const ROUTINES = ASK_FIRST_TOOLS.filter((tool) => /routine|check_in/u.test(tool)).map(own);
+    /** Ada on Claude Code as it can be held to ask, with mail connected. */
+    const CLAUDE = {
+      agent: "claude",
+      tools: ["mcp__mail__read_all", "mcp__mail__send"],
+      says: { askFirst: true, asksShellAndWeb: true, asksEveryTime: true },
+    } as const;
+    const claude = () => setting({ ...CLAUDE, tools: [...CLAUDE.tools] });
+    const first = (s: Setting, name: string) => s.call(askBeforeEachUse, { name });
+    const HOOKS =
+      " Tell the person: Hooks you set up in Claude Code don't run for Ada while it asks first, so only you can answer.";
+    const NOTHING = " Nothing was changed.";
+
+    it("#5129: a bot adds one of Clawtrate's own tools at once with no card, and Undo takes off only that", async () => {
+      const s = setting({ permissions: "ask" });
+      s.ok("bot.update", { botId: "ada", askFirst: [own("send_file")] });
+      s.asked();
+      const said = "Ada now asks each time before messaging another bot.";
+      expect(await first(s, "message_bot")).toBe(`${said}${TOLD} It holds from the next use.`);
+      expect(s.cards).toEqual([]);
+      expect(ada(s).askFirst).toEqual([own("send_file"), own("message_bot")]);
+      const [line] = s.lines();
+      expect(line).toMatchObject({
+        text: said,
+        change: { setting: "asks-first:ada:message_bot", from: [], to: [own("message_bot")] },
+      });
+      expect(settingCommand(line!.change!.setting)).toBe("bot.update");
+      // In one commit, as the person's own.
+      const events = s.record
+        .eventsAfter(0)
+        .filter((event) => event.commandId === line!.change!.changeId);
+      expect(events.map((event) => event.kind)).toEqual(["bot.asks-first", "message.sent"]);
+      expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+      expect(ada(s).askFirst).toEqual([own("send_file")]);
+      expect(s.lines()[0]!.change).toMatchObject({
+        undone: true,
+        undoneText: "Messaging another bot was taken off Ada's Ask first list.",
+      });
+    });
+
+    it("#5129: on Claude Code a service, one of its tools, programs and the web go on too, from its next run", async () => {
+      const said = {
+        mcp__mail: ["using mail", "Using mail"],
+        mcp__mail__read_all: ["using mail to read all", "Using mail to read all"],
+        shell: ["running programs", "Running programs"],
+        web: ["using the web", "Using the web"],
+      };
+      for (const [name, [doing, back]] of Object.entries(said)) {
+        const s = claude();
+        s.asked();
+        const holds = `For this to hold, set Only these files in Ada's Rules${name === "shell" ? "" : ", and have it ask before running programs"}.`;
+        const said = `From its next run, Ada asks each time before ${doing}.\n${holds}`;
+        expect(await first(s, name)).toBe(`${said}${TOLD}${HOOKS}`);
+        expect(texts(s)).toEqual([said]);
+        expect(ada(s).askFirst).toEqual([name]);
+        s.undo(s.changeOf(0));
+        expect(ada(s).askFirst).toEqual([]);
+        expect(s.lines()[0]!.change!.undoneText).toBe(
+          `${back} was taken off Ada's Ask first list.`,
+        );
+      }
+    });
+
+    it("#5129: the line says what makes it hold only while the Rules page would", async () => {
+      const files = "For this to hold, set Only these files in Ada's Rules.";
+      const web = "From its next run, Ada asks each time before using the web.";
+      for (const [before, line] of [
+        [{ askFirst: ["shell"] }, `${web}\n${files}`],
+        [{ rules: { deny: ["shell"] } }, `${web}\n${files}`],
+        [{ rules: { deny: [], writeOnly: ["notes.md"] } }, web],
+      ] as const) {
+        const s = claude();
+        s.ok("bot.update", { botId: "ada", ...before });
+        s.asked();
+        await first(s, "web");
+        expect(texts(s)).toEqual([line]);
+      }
+    });
+
+    it("#5129: asked to take one off, or for another bot's list, it says where the person does that", async () => {
+      const s = setting();
+      const askFirst = [own("message_bot")];
+      for (const botId of ["ada", "kit"]) s.ok("bot.update", { botId, askFirst });
+      s.asked();
+      const asks = (more: Record<string, unknown>, name = "message_bot") =>
+        s.call(askBeforeEachUse, { name, ...more });
+      const off = {
+        refused: `You can only add to this list. The person can take one off in Bot settings, then Rules.${NOTHING}`,
+      };
+      expect(await asks({ on: false })).toEqual(off);
+      expect(await asks({ on: false, bot: "Ada" }, "send_file")).toEqual(off);
+      for (const on of [true, false, undefined])
+        expect(await asks({ on, bot: "Kit" }, "send_file")).toEqual({
+          refused:
+            "You can only add to your own list. For Kit, the person opens Kit's Bot settings, then Rules.",
+        });
+      expect(await asks({ bot: "Nobody" })).toEqual({
+        refused: `No bot of the person's has that name.${NOTHING}`,
+      });
+      for (const id of ["ada", "kit"])
+        expect(s.record.view((state) => state.bot(id)!.askFirst)).toEqual(askFirst);
+      expect(s.lines()).toEqual([]);
+    });
+
+    it("#5129: a bot only ever adds to its list: nothing it sends takes an entry off or puts another in its place", () => {
+      const s = claude();
+      const askFirst = [own("message_bot"), "shell", "mcp__mail"];
+      s.ok("bot.update", { botId: "ada", askFirst });
+      const turnId = s.asked();
+      const tries: [string, unknown][] = [
+        ["ada:message_bot", []],
+        ["ada:message_bot", null],
+        ["ada:message_bot", ["web"]],
+        ["ada:message_bot", [own("message_bot"), "web"]],
+        ["ada:shell", []],
+        ["ada:shell", ["web"]],
+        ["ada:mcp__mail", ["mcp__mail__send"]],
+        ["ada:web", { remove: ["shell"] }],
+        ["ada:web", ["web", "mcp__mail__send"]],
+        ["ada:", []],
+        ["nobody:web", ["web"]],
+      ];
+      for (const [of, to] of tries) {
+        const forged = s.commit("setting.change.bot", {
+          ...{ botId: "ada", taskId: s.taskId(), turnId, setting: "asks-first", of, to },
+        });
+        expect([of, to, forged.events]).toEqual([of, to, []]);
+      }
+      expect(ada(s).askFirst).toEqual(askFirst);
+      expect(s.lines()).toEqual([]);
+      // Whatever it is given, what it writes is an addition.
+      for (const value of [[], null, ["web"], { remove: ["shell"] }]) {
+        const wrote = s.record.view((state) =>
+          SETTINGS["asks-first"]!.write("ada:shell", value, ["shell"], state),
+        );
+        expect(wrote).toEqual({ botId: "ada", edit: { askFirst: { add: value } } });
+      }
+    });
+
+    it("#5129: any routine tool stands for all six, and Undo leaves the one the person had put there", async () => {
+      const s = setting();
+      s.ok("bot.update", { botId: "ada", askFirst: [own("remove_routine"), own("make_bot")] });
+      s.asked();
+      expect(await first(s, "pause_routine")).toContain(
+        "Ada now asks each time before changing routines.",
+      );
+      expect([...ada(s).askFirst].sort()).toEqual([...ROUTINES, own("make_bot")].sort());
+      expect(await first(s, own("resume_routine"))).toBe(
+        `You ask before that each time already.${NOTHING}`,
+      );
+      s.undo(s.changeOf(0));
+      expect(ada(s).askFirst).toEqual([own("remove_routine"), own("make_bot")]);
+      expect(s.lines()[0]!.change!.undoneText).toBe("Ada's Ask first list is as it was before.");
+    });
+
+    it("#5129: what is on the list already, by itself or with its whole service, writes nothing", async () => {
+      const s = claude();
+      s.ok("bot.update", { botId: "ada", askFirst: ["mcp__mail", own("start_task")] });
+      s.asked();
+      const before = s.record.eventsAfter(0).length;
+      for (const name of ["mcp__mail", "mcp__mail__send", "start_task", own("start_task")])
+        expect(await first(s, name)).toBe(`You ask before that each time already.${NOTHING}`);
+      expect(s.record.eventsAfter(0)).toHaveLength(before);
+      expect(s.lines()).toEqual([]);
+    });
+
+    it("#5129: the person's own change of that entry takes the Undo, and one of another leaves it", async () => {
+      const s = claude();
+      s.asked();
+      await first(s, "message_bot");
+      const edit = (askFirst: Record<string, string[]>) =>
+        s.ok("bot.update", { botId: "ada", edit: { askFirst } });
+      edit({ add: ["shell"] });
+      await first(s, "web");
+      edit({ remove: ["shell"] });
+      expect(s.lines().map((line) => line.change!.replacedBy)).toEqual([undefined, undefined]);
+      const off = edit({ remove: [own("message_bot")] });
+      expect(s.lines()[0]!.change!.replacedBy).toBe(off.receipt.commandId);
+      edit({ add: [own("message_bot")] });
+      expect(s.undo(s.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGE_CHANGED_SINCE });
+      expect(s.undo(s.changeOf(1)).receipt.status).toBe("accepted");
+      expect(ada(s).askFirst).toEqual([own("message_bot")]);
+    });
+
+    it("#5129: half a name is refused with the names it could be, and an unknown one with what there is", async () => {
+      const s = claude();
+      s.asked();
+      const half = (names: string) => ({
+        refused:
+          `That isn't a whole name.${NOTHING} It could be: ${names}. Ask the person which they ` +
+          "mean when their words don't say.",
+      });
+      expect(await first(s, "mail")).toEqual(
+        half("mcp__mail, mcp__mail__read_all, mcp__mail__send"),
+      );
+      expect(await first(s, "mcp__mail__sen")).toEqual(half("mcp__mail__send"));
+      expect(await first(s, "T3")).toEqual(half("send_to_t3_thread, start_t3_thread"));
+      const there =
+        "message_bot, start_task, make_bot, schedule_check_in, send_file, send_to_t3_thread, " +
+        "start_t3_thread, shell, web, mcp__mail, or one tool of a service";
+      for (const name of ["calendar", "mcp__calendar__add", "Write", "rename_bot", "", "  "])
+        expect(await first(s, name), name).toEqual({
+          refused: `You can't be made to ask about that.${NOTHING} What can be on your list: ${there}.`,
+        });
+      expect(await first(s, "send_gmail")).toBe(
+        `Sending from a connected Google account always asks the person already.${NOTHING}`,
+      );
+      expect(ada(s).askFirst).toEqual([]);
+    });
+
+    it("#5129: a service whose name can't be told from its tools' is not one to name", async () => {
+      const s = setting({ ...CLAUDE, tools: ["mcp__my__docs__read"] });
+      s.asked();
+      expect(await first(s, "mcp__my")).toMatchObject({
+        refused: expect.stringContaining("It could be: mcp__my__docs__read."),
+      });
+    });
+
+    it("#5129: what its rules turn off is refused, by itself or with its whole service", async () => {
+      const s = claude();
+      s.ok("bot.update", { botId: "ada", rules: { deny: ["mcp__mail", own("message_bot")] } });
+      s.asked();
+      for (const name of ["mcp__mail", "mcp__mail__send", "message_bot"])
+        expect(await first(s, name)).toEqual({
+          refused: `That is turned off for you in Rules, so there is nothing to ask about.${NOTHING}`,
+        });
+    });
+
+    it("#5129: where its program can't be held to ask, it says so in the Rules page's words", async () => {
+      const codex = setting({ tools: ["mcp__mail__send"] });
+      codex.asked();
+      const cant = "Codex can't ask before";
+      for (const [name, refused] of [
+        [
+          "shell",
+          `${cant} running programs. With Ask before changes on, it asks before a command that changes something.${NOTHING}`,
+        ],
+        ["web", `${cant} using the web.${NOTHING}`],
+        ["mcp__mail", `${cant} each use of a connected tool.${NOTHING}`],
+        ["mcp__mail__send", `${cant} each use of a connected tool.${NOTHING}`],
+      ] as const)
+        expect(await first(codex, name)).toEqual({ refused });
+      const old = setting({
+        ...{ ...CLAUDE, tools: [] },
+        says: { ...CLAUDE.says, asksEveryTime: "needs-update" },
+      });
+      old.asked();
+      expect(await first(old, "shell")).toEqual({
+        refused: `To be asked before running programs, update Claude Code.${NOTHING}`,
+      });
+      const open = setting({ agent: "opencode" });
+      open.write(
+        "UPDATE bots SET model = 'stand-in/one', model_subscription = 'opencode' WHERE id = 'ada'",
+      );
+      open.asked();
+      expect(await first(open, "web")).toEqual({
+        refused: `OpenCode can't ask before using the web.${NOTHING}`,
+      });
+      expect(await first(open, "shell")).toEqual({
+        refused: `OpenCode can't ask before running programs.${NOTHING}`,
+      });
+      const without = setting({ notGiven: [own("send_to_t3_thread")] });
+      without.asked();
+      expect(await first(without, "send_to_t3_thread")).toEqual({
+        refused: `You don't have that tool, so there is nothing to ask about.${NOTHING}`,
+      });
+    });
+
+    it("#5129: a bot moved to another computer mid-run can be put on Ask first for sending files only where that one offers its files", async () => {
+      for (const sends of [true, false]) {
+        const notGiven = notGivenTo(() => undefined, true)("codex", null, true, sends);
+        // A run that begins there has no such tool.
+        expect(notGiven).toContain(own("ask_before_each_use"));
+        const s = setting({ notGiven });
+        s.asked();
+        s.write("UPDATE bots SET works_on = 'far' WHERE id = 'ada'");
+        expect(await first(s, "send_file")).toEqual(
+          sends
+            ? `Ada now asks each time before sending you a file.${TOLD} It holds from the next use.`
+            : { refused: `You don't have that tool, so there is nothing to ask about.${NOTHING}` },
+        );
+        expect(ada(s).askFirst).toEqual(sends ? [own("send_file")] : []);
+        expect(await first(s, "make_bot")).toEqual({
+          refused: `You don't have that tool, so there is nothing to ask about.${NOTHING}`,
+        });
+      }
+    });
+
+    it("#5129: a bot can be put on Ask first only for what it can be asked about, whichever way it tries", () => {
+      const s = setting({ notGiven: [own("send_to_t3_thread")] });
+      const turnId = s.asked();
+      const change = (name: string, pattern: string) =>
+        s.commit("setting.change.bot", {
+          ...{ botId: "ada", taskId: s.taskId(), turnId, setting: "asks-first" },
+          ...{ of: `ada:${name}`, to: [pattern] },
+        }).receipt;
+      expect(change("send_to_t3_thread", own("send_to_t3_thread"))).toMatchObject({
+        status: "refused",
+        error: "Ada isn't given send_to_t3_thread.",
+      });
+      expect(change("shell", "shell").status).toBe("refused");
+      expect(change("message_bot", own("message_bot")).status).toBe("accepted");
+      expect(ada(s).askFirst).toEqual([own("message_bot")]);
+    });
+
+    it("#5129: in a routine's run it is refused, never put on a card", async () => {
+      const s = setting();
+      s.routine();
+      expect(await first(s, "message_bot")).toEqual({
+        refused:
+          "You can change this only when the person asks you to in the chat. Nothing was changed.",
+      });
+      expect(s.cards).toEqual([]);
+      expect(ada(s).askFirst).toEqual([]);
+    });
+  });
+
   it("#3873: another bot's message changes none of them, and gets no card", async () => {
     const s = setting();
     const first = s.asked();
@@ -1142,6 +1495,7 @@ describe("#3873: a bot changes its own access", () => {
       [setMessagesFrom, { on: false, bot: "Kit" }],
       [setReadsAboutYou, { on: false }],
       [askAgain, { action: "WebSearch" }],
+      [askBeforeEachUse, { name: "message_bot" }],
     ];
     for (const [tool, input] of calls)
       expect(await s.call(tool, input)).toEqual({
@@ -1371,6 +1725,44 @@ describe("#3873: who may answer a setting's card and undo its line", () => {
   });
 });
 
+describe("#5129: who may have a bot ask first", () => {
+  it("#5129: words that may not change settings are refused with no card, and the owner's own put it on the list the Rules page shows", async () => {
+    const plays = new Map<string, ScriptStep[]>();
+    const e = await engineWith(plays);
+    const call = (id: string, name: string): ScriptStep => ({
+      ...{ type: "tool", id, tool: "ask_before_each_use", input: { name }, tell: true },
+    });
+    plays.set("Ask me before you message Kit.", [call("first", "message_bot")]);
+    plays.set("And before T3 Code and programs, please.", [
+      call("message", "message_bot"),
+      call("t3", "send_to_t3_thread"),
+      call("shell", "shell"),
+    ]);
+    await e.write(e.operator, "Ask me before you message Kit.");
+    let shown = await e.ended(1);
+    expect(shown.requests).toEqual([]);
+    expect(changes(shown)).toEqual([]);
+    expect(JSON.stringify(shown)).toContain(
+      "You can change this only when the person asks you to in the chat. Nothing was changed.",
+    );
+
+    await e.write(e.peer, "And before T3 Code and programs, please.");
+    shown = await e.ended(2);
+    expect(shown.requests).toEqual([]);
+    expect(changes(shown).map(({ text }) => text)).toEqual([
+      "Ada now asks each time before messaging another bot.",
+    ]);
+    // This engine reaches no T3 Code, and the stand-in for its program asks about nothing itself.
+    expect(JSON.stringify(shown)).toContain("You don't have that tool");
+    expect(JSON.stringify(shown)).toContain("Claude Code can't ask before running programs.");
+    e.peer.send({ t: "follow", stream: "shell" });
+    const { bots } = await until(e.peer, (frame) => frame.t === "shell");
+    expect((bots as Frame[]).find(({ name }) => name === "Ada")!.askFirst).toEqual([
+      "mcp__clawtrate__message_bot",
+    ]);
+  });
+});
+
 describe("#3617: with a team, a bot changes where new bots start only for the owner", () => {
   const ASK = "Start new Codex bots on Work.";
 
@@ -1425,6 +1817,7 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
       ["set_run_time_limit", () => ({ minutes: 30 }), "Settings › General"],
       ["set_messages_from", () => ({ on: false }), "the bot's settings"],
       ["set_reads_about_you", () => ({ on: false }), "the bot's settings"],
+      ["ask_before_each_use", () => ({ name: "message_bot" }), "the bot's settings"],
     ] as const) {
       const e = await shared("full");
       e.plays.set("Change it.", [
