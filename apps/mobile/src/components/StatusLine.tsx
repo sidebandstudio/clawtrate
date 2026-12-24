@@ -7,7 +7,7 @@
 // the phrase wraps. The run's lifecycle is announced as the desktop announces it, in the line's
 // words; a run that ends in the failed turn's card is heard once, in the card's words.
 
-import { activeRun, type Bot, type Transcript } from "@clawtrate/core";
+import { activeRun, runWaits, waitsForAnother, type Bot, type Transcript } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
@@ -216,8 +216,9 @@ export function StatusLine({
  * What the chat says of its run's lifecycle, and the run it follows: the one going on, or, once
  * none is, the one it followed last, whose end is said only as the gateway established it. Where
  * this phone can't answer, the line reads "Waiting for an answer" (`statusLineFor`), and so is
- * the wait said. A failed run's card speaks for its end, as the desktop's alert does: its title
- * and reason (`failedSaid`), in place of "couldn't finish".
+ * the wait said; one for someone else names them, as the desktop does. A failed run's card speaks
+ * for its end, as the desktop's alert does: its title and reason (`failedSaid`), in place of
+ * "couldn't finish".
  */
 function lifecycleSaid(
   name: string,
@@ -227,10 +228,11 @@ function lifecycleSaid(
 ): { words: string | null; follows: string | null; ended: boolean; failed?: boolean; card?: true } {
   const run = activeRun(transcript);
   if (run) {
+    const waits = runWaits(run, transcript);
     const words =
-      run.state === "waiting" && !questionPending(transcript, run)
+      run.state === "waiting" && !questionPending(transcript, run) && !waitsForAnother(name, waits)
         ? `${name} is waiting for an answer`
-        : lifecycleWords({ name }, run, undefined);
+        : lifecycleWords({ name }, run, undefined, undefined, waits);
     return { words, follows: run.id, ended: false };
   }
   const ended = transcript.runs.find((each) => each.id === followed);
