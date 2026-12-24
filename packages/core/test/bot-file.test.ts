@@ -62,6 +62,18 @@ describe("F-265 the order a file is read in", () => {
     });
   });
 
+  it("#1458: a name and a label are read as one line, and a blank label is none", () => {
+    const read = (label: string) =>
+      readBotFile(
+        bytesOf({ ...good(), bot: { ...good().bot, name: " Wren\r\n of\nhome ", label } }),
+      );
+    expect(read("In the\u2028garden")).toMatchObject({
+      ok: true,
+      file: { name: "Wren of home", label: "In the garden" },
+    });
+    expect(read(" \n ")).toMatchObject({ ok: true, file: { label: null } });
+  });
+
   it("F-265 1, the size: past 5 MB is refused before the JSON is read", () => {
     // Not JSON at all: only the size is checked first.
     const big = new Uint8Array(6_200_000).fill(0x7b);

@@ -271,6 +271,8 @@ export function ExportBot({
   };
 
   const save = (read: BotExportRead, picture: Picture, bytes: Uint8Array) => {
+    // What is shown is what is saved: a reload still on its way changes nothing any more.
+    beginRead();
     setPhase({ at: "saving", read, picture, bytes });
     const name = botFileName(read.name);
     const done = (result: SaveResult | "download") => {
