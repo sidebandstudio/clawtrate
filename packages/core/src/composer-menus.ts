@@ -1,6 +1,7 @@
 // What the composer's "/" and "@" menus list (parity F-071, F-070), read from
-// the gateway when a menu opens and kept nowhere: the answer goes to the
-// viewer that asked, and nothing of it stays in the state.
+// the gateway when a menu opens: the answer goes to the viewer that asked, and
+// nothing of it stays in the state. Only a "/" row that was chosen is kept, its
+// kind, name and text, with the draft of its message on that device.
 //
 // "/" lists the skills from the gateway's skill library that the task has
 // (`skills.library.list {sessionKey}` `session.selections`): the person's own,
