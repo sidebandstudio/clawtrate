@@ -4285,7 +4285,16 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("notifications-words-off");
-      await steps("notifications-words-on", [tap(await switchPoint("notifications-words")), still]);
+      // The flow's first tap, which on a hosted runner has at times changed nothing. A press the
+      // switch took shows at once, so it is made again only when none showed.
+      await steps("notifications-words-on", [
+        ...tapUntilShown(
+          await switchPoint("notifications-words"),
+          { id: "notifications-words", checked: true },
+          "Turn on Show what bots say",
+        ),
+        still,
+      ]);
       await shoot("notifications-words-on");
     },
   );
@@ -9322,7 +9331,15 @@ describe("the iOS app", () => {
           expect(shown!.at.top, words).toBeGreaterThanOrEqual(shown!.list.top);
           expect(shown!.at.bottom, words).toBeLessThanOrEqual(shown!.list.bottom);
           await picturedSteps(`engine-fast-refused-${tag}`, [
-            tap({ ...fast, enabled: true }),
+            // The flow's first tap, which on a hosted runner has at times changed nothing. A press
+            // the switch took turns it on and holds it at once, so it is made again only while it
+            // is still off and free. The refusal can come later than that, and it takes the switch
+            // away, so it isn't what the presses wait for.
+            ...tapUntilGone(
+              { ...fast, checked: false, enabled: true },
+              { ...fast, checked: false, enabled: true },
+              "Turn on fast mode",
+            ),
             waitFor(refused, 30_000),
             notSee(fast),
             still,
@@ -9644,7 +9661,14 @@ describe("the iOS app", () => {
       ]);
       expect(await kept()).toBeUndefined();
       await steps("engine-bot-messages-left-out", [
-        tap(await switchPoint(chicorySwitch.id)),
+        // The flow's first tap, which on a hosted runner has at times changed nothing. The switch
+        // shows off once the engine keeps the change, so the press is made again only when it
+        // hasn't; until then a press lands on a held switch.
+        ...tapUntilShown(
+          await switchPoint(chicorySwitch.id),
+          { ...chicorySwitch, checked: false },
+          "Leave out Chicory",
+        ),
         waitFor({ ...chicorySwitch, checked: false, enabled: true }, 30_000),
         still,
       ]);
@@ -12687,8 +12711,18 @@ describe("the iOS app", () => {
       const changeProfile = async (on: boolean) => {
         const name = on ? "memory-profile-on" : "memory-profile-off";
         try {
-          await steps(name + "-tap", [tap(await switchPoint(usesProfile.id))]);
-          // Check the saved choice first so a missed tap and a stale switch fail separately.
+          // The flow's first tap, which on a hosted runner has at times changed nothing. A press
+          // the switch took shows at once, so it is made again only when none showed.
+          await steps(
+            name + "-tap",
+            tapUntilShown(
+              await switchPoint(usesProfile.id),
+              { ...usesProfile, checked: on },
+              on ? "Turn on Uses your profile" : "Turn off Uses your profile",
+            ),
+          );
+          // Check the saved choice first so a press the switch showed but never sent and a stale
+          // switch fail separately.
           await until(
             "the engine keeps Uses your profile " + (on ? "on" : "off"),
             async () => (await profile()) === on,
