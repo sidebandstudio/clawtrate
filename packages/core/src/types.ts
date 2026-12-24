@@ -125,6 +125,8 @@ export type ConnectionState = {
   routineRestore?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
+  /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
+  checksBots?: boolean;
   /**
    * The engine lets this device see and change Google accounts (its welcome's `connections`). False
    * once it said hello without that; absent before.

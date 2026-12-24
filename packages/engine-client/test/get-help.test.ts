@@ -139,6 +139,31 @@ describe("Get help on the engine", () => {
     expect(lines(true)[1]).toEqual(["computer", "ok", "Spare laptop is connected."]);
   });
 
+  it("#1649: a subscription goes by the name Providers shows, in each of its lines", () => {
+    const line = (subscription: { id: string; name: string }, more: object = {}) =>
+      engineHelpChecks(
+        {
+          agents: [{ agent: "codex", state: "ready", signInCommand: null }],
+          bot: {
+            id: "bot-1",
+            folderMissing: false,
+            subscription: { ...subscription, homeChanged: false, out: null, ...more },
+          },
+          lowOnSpace: false,
+        },
+        OWNER,
+      ).find(({ id }) => id === "subscription")?.line;
+    // The engine's record calls the agent's own "Default".
+    const own = { id: "codex", name: "Default" };
+    const work = { id: "sub-1", name: "Work" };
+    expect(line(own)).toBe("Codex isn't at a usage limit.");
+    expect(line(own, { out: { until: null } })).toBe("Codex is at its usage limit.");
+    expect(line(work)).toBe("Codex\u00a0·\u00a0Work isn't at a usage limit.");
+    expect(line(work, { homeChanged: true })).toBe(
+      "Codex\u00a0·\u00a0Work's folder moved or changed, so nothing starts on it.",
+    );
+  });
+
   it("#1649: each repair is offered to someone who may make it, and who can or where is said in its place", () => {
     const subscription = { id: "codex", name: "Codex", homeChanged: false, out: null };
     const bot = { id: "bot-1", folderMissing: false, subscription };

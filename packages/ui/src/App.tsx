@@ -429,6 +429,7 @@ export function App({
                       subject={helpSubject}
                       build={updated.snapshot?.build}
                       onClose={() => setHelpOpen(false)}
+                      onOpenTask={drawn === "shell" ? openTask : undefined}
                     />
                   )}
                   {drawn !== "shell" && settings}

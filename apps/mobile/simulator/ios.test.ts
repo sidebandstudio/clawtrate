@@ -11155,7 +11155,7 @@ describe("the iOS app", () => {
       const bot = [
         ...row("engine", "Fine", "Clawtrate is connected to your bots' engine."),
         ...row("program", "Fine", "Codex is installed and signed in."),
-        ...row("subscription", "Fine", "Default isn't at a usage limit."),
+        ...row("subscription", "Fine", "Codex isn't at a usage limit."),
         ...row("folder", "Fine", "This bot's folder is in place."),
       ];
       const failed = "Codex wouldn't run this bot's model.";

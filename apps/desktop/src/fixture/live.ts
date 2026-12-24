@@ -2058,7 +2058,7 @@ export function liveCommand(
       }));
       return Promise.resolve();
     case "createTask":
-      return Promise.resolve({ key: "agent:otto:new-task" });
+      return Promise.resolve({ key: `agent:${command.botId}:new-task` });
     case "setTurnLimit":
       set({ ...get(), turnLimitMinutes: command.minutes });
       return Promise.resolve();

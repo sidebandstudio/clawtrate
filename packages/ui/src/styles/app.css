@@ -5751,6 +5751,22 @@ button.settings-card-open:hover {
   font-size: var(--text-sm);
 }
 
+/* No bot can take the problem over (GetHelp.tsx, #1649). */
+.help-none {
+  margin: var(--space-4) 0 0;
+  color: var(--text-muted);
+}
+
+/* A bot's name can be long: the button takes more lines, never more than the panel. */
+.help-ask {
+  max-width: 100%;
+  height: auto;
+  min-height: 40px;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* The recent failed attempts to connect (GetHelp.tsx, F-688): how each failed, its time at the
    right, and its stage and codes in a grey line under it. */
 .b-disclosure.help-attempts {

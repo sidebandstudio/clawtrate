@@ -849,7 +849,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const refused = (): string | undefined => {
       try {
         heldToRules(grant, tool.name);
-        heldToWords(tool, turnId);
+        heldToWords(tool, grant.taskId, turnId);
         return undefined;
       } catch (error) {
         if (error instanceof ToolRefusal) return error.message;
@@ -872,10 +872,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
    * Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings, and, with
    * a team or once a message came from Slack or Discord, one that came while no turn ran. One in
    * `OWNERS_CHANGES` is refused to a turn that read someone else's words. One in `REPAIRS` is
-   * refused once a look after a repair still found something wrong.
+   * refused once a look after a repair still found something wrong, also when the run is over.
    */
-  const heldToWords = (tool: Tool, turnId: string | undefined): void => {
-    if (REPAIRS.has(tool) && checks.over(turnId)) throw new ToolRefusal(REPAIRS_OVER);
+  const heldToWords = (tool: Tool, taskId: string, turnId: string | undefined): void => {
+    if (REPAIRS.has(tool) && checks.over({ taskId, turnId })) throw new ToolRefusal(REPAIRS_OVER);
     if (OWNERS_CHANGES.has(tool) && record.view((state) => readIn(state, turnId)) !== undefined)
       throw new ToolRefusal(RUN_READ_OTHERS);
     if (!MANAGING.has(tool)) return;
@@ -979,7 +979,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             heldToWork();
             notHandedOff();
             heldToRules(grant, tool.name, input);
-            heldToWords(tool, turnId);
+            heldToWords(tool, grant.taskId, turnId);
           };
           const call = {
             ...context,
@@ -1012,7 +1012,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           };
           // Before any card, and again after a yes: words can join the turn while it waits.
           heldToWork();
-          heldToWords(tool, turnId);
+          heldToWords(tool, grant.taskId, turnId);
           // From here the call is for one account, also while a card waits.
           if (grant.work) closedToUnnamed(tool, input, call);
           input = withAccount(tool.name, input, call);

@@ -221,6 +221,74 @@ test.describe("each state", () => {
   }
 });
 
+/**
+ * The bots as an engine that lets one check another has them: Otto on Claude Code, which is signed
+ * out, and the rest on Codex, signed in or, with `none`, signed out too.
+ */
+const withTakers = (page: Page, { none = false }: { none?: boolean } = {}) =>
+  page.evaluate((none) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => {
+      const [account] = state.accounts.accounts;
+      const [binding] = state.accounts.bindings;
+      const own = (agent: "claude" | "codex", status: string) => ({
+        ...account!,
+        ...{ id: `${agent}:${agent}`, provider: agent, status, subscription: agent },
+      });
+      return {
+        ...state,
+        connection: { ...state.connection, checksBots: true, canManage: true },
+        accounts: {
+          ...state.accounts,
+          accounts: [own("claude", "missing"), own("codex", none ? "missing" : "ok")],
+          bindings: state.bots.map((bot) => {
+            const agent = bot.id === "otto" ? "claude" : "codex";
+            return {
+              ...binding!,
+              ...{ botId: bot.id, provider: agent, account: `${agent}:${agent}` },
+              ...{ model: "default", mode: "account" as const },
+            };
+          }),
+        },
+      };
+    });
+  }, none);
+
+for (const size of SHOWN) {
+  test.describe(`a bot takes over, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1649: Get help offers a bot that can answer to fix the problem", async ({ page }) => {
+      const panel = await openHelp(page);
+      await expect(panel.getByTestId("help-ask")).toHaveCount(0);
+      await withTakers(page);
+      await expect(panel.getByTestId("help-ask")).toHaveText("Ask Juniper to fix this");
+      // One white button: the panel's own repair, with the bot to ask beside it in grey.
+      await expect(panel.getByTestId("help-program-fix")).toHaveAttribute(
+        "data-variant",
+        "primary",
+      );
+      await expect(panel.getByTestId("help-ask")).not.toHaveAttribute("data-variant");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`get-help-engine-ask-dark-${size.name}.png`);
+    });
+
+    test("#1649: Get help says when no bot can answer, and keeps its own repairs", async ({
+      page,
+    }) => {
+      const panel = await openHelp(page);
+      await withTakers(page, { none: true });
+      await expect(panel.getByTestId("help-ask-none")).toHaveText(
+        "No bot can answer right now. Fix this here first.",
+      );
+      await expect(panel.getByTestId("help-ask")).toHaveCount(0);
+      await expect(panel.getByTestId("help-program-fix")).toHaveText("Sign in");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`get-help-engine-ask-none-dark-${size.name}.png`);
+    });
+  });
+}
+
 test.describe("behaviour", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
@@ -245,6 +313,48 @@ test.describe("behaviour", () => {
       { type: "helpCheck", subject: expect.objectContaining({ run: expect.any(Object) }) },
       { type: "helpCheck" },
     ]);
+  });
+
+  test("#1649: Ask to fix this starts one chat with that bot, and says why when it is refused", async ({
+    page,
+  }) => {
+    const panel = await openHelp(page);
+    await withTakers(page);
+    await page.evaluate(() => {
+      const host = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        asked: Array<{ command: object; refuse: (failure: Error) => void }>;
+      };
+      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+      host.asked = [];
+      host.clawtrateFixture.invoke = (command) =>
+        command.type === "createTask" && host.asked.length === 0
+          ? new Promise((_, refuse) => host.asked.push({ command, refuse }))
+          : invoke(command);
+    });
+    const ask = panel.getByTestId("help-ask");
+    await ask.click();
+    await expect(ask).toBeDisabled();
+    await ask.click({ force: true });
+    const pressed = await page.evaluate(() => {
+      const { asked } = window as unknown as {
+        asked: Array<{ command: object; refuse: (failure: Error) => void }>;
+      };
+      asked[0]!.refuse(new Error("Juniper used up its week."));
+      return asked.map(({ command }) => command);
+    });
+    expect(pressed).toEqual([
+      {
+        type: "createTask",
+        botId: "clawtrate-main-bot",
+        text: "Get help found a problem with Otto. Find out what's wrong, fix what you can and check that it worked.",
+        label: null,
+      },
+    ]);
+    await expect(panel.getByTestId("help-status")).toHaveText("Juniper used up its week.");
+    // Pressed again, it goes, and the chat takes the panel's place.
+    await ask.click();
+    await expect(panel).toHaveCount(0);
   });
 
   test("#1649: Sign in in Get help opens the agent's own page, as the failed run's Sign in does", async ({
