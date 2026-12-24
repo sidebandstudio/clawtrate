@@ -688,9 +688,10 @@ describe("a handoff's budget", () => {
   /**
    * What a handoff gives in a task opened by a person's request, given to its program and answered,
    * then `exchanges` more of a person's message and the bot's reply, each given, before a person's
-   * message not yet given. `first` commits what comes before the opening. The exchanges after it
-   * go into the record's file directly: one commit each took over 15 seconds on a busy runner, and
-   * the handoff reads only the messages.
+   * message not yet given. `first` commits what comes before the opening. The opening and the
+   * newest exchange go through the engine, so the replies these checks look for belong to a turn.
+   * The exchanges between go into the record's file directly, with no turns: committed one by one,
+   * they took over 15 seconds in all on a busy runner, and these checks don't need their turns.
    */
   function longTask(exchanges: number, first?: (commit: Commit, taskId: string) => void) {
     const path = recordPath();
@@ -698,15 +699,19 @@ describe("a handoff's budget", () => {
     const taskId = taskIdOf(createTask(record));
     let at = 2000;
     const commit: Commit = (kind, payload) => record.commit({ id: `c-${++at}`, kind, payload, at });
+    /** A person's message and the bot's reply in its turn, each given to the program. */
+    const exchange = (text: string, reply: string) => {
+      const sent = commit("message.send", { taskId, text });
+      const turnId = String(
+        sent.events.find((event) => event.kind === "message.sent")?.payload.startsTurn,
+      );
+      commit("turn.begin", { turnId });
+      commit("turn.hand", { turnId, told: [] });
+      commit("turn.message", { turnId, messageId: `b-${at}`, text: reply, whole: true });
+      commit("turn.end", { turnId, status: "finished" });
+    };
     first?.(commit, taskId);
-    const sent = commit("message.send", { taskId, text: "Plan the bakery's Saturday orders" });
-    const turnId = String(
-      sent.events.find((event) => event.kind === "message.sent")?.payload.startsTurn,
-    );
-    commit("turn.begin", { turnId });
-    commit("turn.hand", { turnId, told: [] });
-    commit("turn.message", { turnId, messageId: "b-opening", text: "On it.", whole: true });
-    commit("turn.end", { turnId, status: "finished" });
+    exchange("Plan the bakery's Saturday orders", "On it.");
     const db = new DatabaseSync(path);
     try {
       let ordinal = Number(
@@ -714,18 +719,19 @@ describe("a handoff's budget", () => {
       );
       const put = db.prepare(
         `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at)
-         VALUES (?, ?, ?, ?, 'whole', ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       db.exec("BEGIN");
-      for (let index = 0; index < exchanges; index++) {
+      for (let index = 0; index < exchanges - 1; index++) {
         at += 5;
-        put.run(`p-${index}`, taskId, "person", `Update ${index}`, at, ++ordinal, at);
-        put.run(`b-${index}`, taskId, "bot", `Noted ${index}.`, at, ++ordinal, null);
+        put.run(`p-${index}`, taskId, "person", `Update ${index}`, "sent", at, ++ordinal, at);
+        put.run(`b-${index}`, taskId, "bot", `Noted ${index}.`, "whole", at, ++ordinal, null);
       }
       db.exec("COMMIT");
     } finally {
       db.close();
     }
+    exchange(`Update ${exchanges - 1}`, `Noted ${exchanges - 1}.`);
     const last = commit("message.send", { taskId, text: "What is this task for?" });
     const before = String(
       last.events.find((event) => event.kind === "message.sent")?.payload.messageId,
