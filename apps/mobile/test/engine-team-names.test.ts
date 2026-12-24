@@ -1,10 +1,12 @@
 // Who sent and who stopped what, on iPhone, on a computer several people share (#3617): the chat's
 // own rows (`chatRows`, `withOutgoing`, `withTeam`) over the state a real engine in this process
-// gives the owner, a stand-in Member and a device nobody marked, and the one person of an engine
-// with no team. Someone else's name stands over the first of their messages in a row, where
-// VoiceOver reads it before the message; a reply's quote names them; Try again is only on one's own
-// message, to a bot that takes it; a waiting message the engine says isn't one's to change offers
-// no Edit, Cancel or Tell it now; and a stopped run says who stopped it. Every name is invented.
+// gives the owner, a stand-in Member and a device nobody marked from before the team, and the one
+// person of an engine with no team. Everyone reads every chat and each person writes only in their
+// own, so in the owner's chat every message is someone else's to the others: the name stands over
+// the first of a row of them, where VoiceOver reads it before the message, and a reply's quote names
+// them. Try again is only on one's own message, to a bot that takes it; a waiting message the engine
+// says isn't one's to change offers no Edit, Cancel or Tell it now; and a stopped run says who
+// stopped it. Every name is invented.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isTerminal, type ClawtrateState } from "@clawtrate/core";
@@ -43,7 +45,10 @@ async function alone(turns: Turn[] = []) {
   return { e, me, botId, key };
 }
 
-/** The same engine with a team: the owner's app, Sam's, a Member's, and one of a device nobody marked. */
+/**
+ * The same engine with a team: the owner's app, that of Sam, a Member, and one of a device nobody
+ * marked, paired before Sam joined, which only reads.
+ */
 async function team() {
   const { e, me, botId, key } = await alone();
   me.client.stop();
@@ -51,9 +56,9 @@ async function team() {
   const path = join(e.home, "record.sqlite");
   const record = testRecord(path);
   const db = new DatabaseSync(path);
-  addPerson(db);
-  const credential = addDevice(record, db, "sam", ["read", "operate"]);
   const unmarked = addDevice(record, db, null, ["read", "operate"]);
+  addPerson(db, "sam", "member", Date.now() + 1);
+  const credential = addDevice(record, db, "sam", ["read", "operate"]);
   db.close();
   record.close();
   const shared = await engine(TURNS, { home: e.home, agent });
@@ -129,10 +134,7 @@ const behind = (state: ClawtrateState, key: string, texts: string[]) =>
     ),
   );
 
-/**
- * The owner's message fails; the owner's next one runs; then Sam's two, the owner's one and one from
- * the device nobody marked wait behind it.
- */
+/** In the owner's chat, the owner's message fails; their next one runs; two more wait behind it. */
 async function waiting() {
   const { owner, sam, nobody, key } = await team();
   const everyone = [owner, sam, nobody];
@@ -141,50 +143,39 @@ async function waiting() {
   for (const who of everyone) await until(who.client, (state) => failed(state, key));
   await send(owner, key, "Go");
   const run = await until(owner.client, (state) => running(state, key));
-  await send(sam, key, "Two", "queue");
-  await send(sam, key, "Two more", "queue");
-  await send(owner, key, "Three", "queue");
-  await send(nobody, key, "Five", "queue");
-  const queued = ["Two", "Two more", "Three", "Five"];
+  await send(owner, key, "Two", "queue");
+  await send(owner, key, "Two more", "queue");
+  const queued = ["Two", "Two more"];
   for (const who of everyone) await until(who.client, (state) => behind(state, key, queued));
   return { owner, sam, nobody, key, run };
 }
 
-it("#3617: the iPhone names who sent each message that isn't one's own, over the first of theirs in a row, and in a reply's quote; Try again only on one's own; a stopped run says who stopped it", async () => {
+it("#3617: the iPhone names who sent each message in someone else's chat, over the first of theirs in a row, and in a reply's quote; Try again only on one's own; a stopped run says who stopped it", async () => {
   const { owner, sam, nobody, key, run } = await waiting();
   expect(tryAgain(shown(owner, key))).toBe("offered");
   expect(tryAgain(shown(sam, key))).toBeNull();
   expect(tryAgain(shown(nobody, key))).toBeNull();
 
-  // The failed run's card parts the owner's two; Sam's two that wait together are named once.
+  // In their own chat the owner's messages carry no name; the failed run's card and the run going
+  // on each end a row of them for the others.
   expect(names(shown(owner, key))).toEqual([
     ["Start", null],
     ["Go", null],
-    ["Two", "sam"],
-    ["Two more", null],
-    ["Three", null],
-    ["Five", "Someone else"],
-  ]);
-  expect(names(shown(sam, key))).toEqual([
-    ["Start", "The owner"],
-    ["Go", "The owner"],
     ["Two", null],
     ["Two more", null],
-    ["Three", "The owner"],
-    ["Five", "Someone else"],
   ]);
-  // A message nobody is known to have sent never reads as one's own, on its own device either.
-  expect(names(shown(nobody, key))).toEqual([
+  const theOwners = [
     ["Start", "The owner"],
     ["Go", "The owner"],
-    ["Two", "sam"],
+    ["Two", "The owner"],
     ["Two more", null],
-    ["Three", "The owner"],
-    ["Five", "Someone else"],
-  ]);
+  ];
+  expect(names(shown(sam, key))).toEqual(theOwners);
+  expect(names(shown(nobody, key))).toEqual(theOwners);
   expect(quoted(sam.client.state, key, "Start")).toBe("The owner");
   expect(quoted(owner.client.state, key, "Start")).toBe("You");
 
+  // Anyone may stop a run that is under way.
   await sam.apply({ type: "stopRun", key, runId: run.id });
   for (const [who, line] of [
     [sam, "You stopped this."],
@@ -198,47 +189,39 @@ it("#3617: the iPhone names who sent each message that isn't one's own, over the
     const at = rows.findIndex((row) => row.kind === "engine-line");
     expect(rows[at - 1]?.kind).not.toBe("stamp");
   }
-  // Sam's message, out of the queue once the run stopped, is named in a reply's quote too.
-  await until(owner.client, (state) =>
-    state.transcripts[key]?.items.some((item) =>
-      item.blocks.some((block) => block.kind === "text" && block.text === "Two"),
-    ),
-  );
-  expect(quoted(owner.client.state, key, "Two")).toBe("sam");
 });
 
-it("#3617: on iPhone a device nobody marked keeps Edit, Cancel and Tell it now on a waiting message", async () => {
-  const { nobody, key } = await waiting();
-  // The engine refuses only a Member someone else's message, so it marks none for this device.
-  expect(buttons(shown(nobody, key))).toEqual([
+it("#3617: on iPhone the owner's own waiting message keeps Edit, Cancel and Tell it now", async () => {
+  // A device nobody marked writes nowhere, so the owner's own device is the one with a message
+  // that waits and no cantChange.
+  const { owner, key } = await waiting();
+  expect(buttons(shown(owner, key))).toEqual([
     ["Two", ALL],
     ["Two more", ALL],
-    ["Three", ALL],
-    ["Five", ALL],
   ]);
-});
-
-it("#3617: on iPhone a person whose waiting or held message carries cantChange gets no Edit, Cancel or Tell it now", async () => {
-  const { sam, key } = await waiting();
-  expect(buttons(shown(sam, key))).toEqual([
-    ["Two", ALL],
-    ["Two more", ALL],
-    ["Three", []],
-    ["Five", []],
-  ]);
-  const { outbox } = sam.client.state.transcripts[key]!;
-  expect(outbox.filter((each) => each.cantChange).map((each) => each.text)).toEqual([
-    "Three",
-    "Five",
-  ]);
-  // Held for an answer, the same message offers the same.
-  const held = (text: string) =>
-    outgoingRow({ ...outbox.find((each) => each.text === text)!, status: "held" }, true).actions;
-  expect(held("Three")).toEqual([]);
-  expect(held("Two")).toEqual([
+  const { outbox } = owner.client.state.transcripts[key]!;
+  expect(outbox.some((each) => each.cantChange)).toBe(false);
+  // Held for an answer, it offers Edit and Cancel.
+  const two = outbox.find((each) => each.text === "Two")!;
+  expect(outgoingRow({ ...two, status: "held" }, true).actions).toEqual([
     { label: "Edit", command: "takeBackMessage" },
     { label: "Cancel", command: "cancelQueued" },
   ]);
+});
+
+it("#3617: on iPhone a waiting or held message that carries cantChange offers no Edit, Cancel or Tell it now", async () => {
+  // To a Member, and to a device nobody marked, the owner's waiting messages aren't theirs to change.
+  const { sam, nobody, key } = await waiting();
+  for (const who of [sam, nobody]) {
+    expect(buttons(shown(who, key))).toEqual([
+      ["Two", []],
+      ["Two more", []],
+    ]);
+    const { outbox } = who.client.state.transcripts[key]!;
+    expect(outbox.every((each) => each.cantChange)).toBe(true);
+    const two = outbox.find((each) => each.text === "Two")!;
+    expect(outgoingRow({ ...two, status: "held" }, true).actions).toEqual([]);
+  }
 });
 
 it("#3617: on iPhone Try again is hidden for a bot that takes no message of this person's", async () => {
