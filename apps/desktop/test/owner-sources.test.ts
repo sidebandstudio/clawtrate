@@ -113,10 +113,6 @@ const ALLOWED: Record<string, string> = {
     "static, the pinned protocol's connect codes",
   "packages/core/src/connect-errors.ts:SYSTEM_CONNECT_CODES":
     "static, the recognized system codes and their failure kinds",
-  "packages/core/src/diagnostics.ts:APPROVAL_CODES":
-    "static, the six typed refusals that need approval again",
-  "packages/core/src/diagnostics.ts:CHECKED_OPENCLAW_VERSIONS":
-    "static, the OpenClaw versions this build was checked with",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
   "packages/core/src/bot-names.ts:QUIET_TOOLS":
     "static, the tools whose result is no outside content",

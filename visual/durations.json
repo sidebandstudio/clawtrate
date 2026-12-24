@@ -85,7 +85,6 @@
   "visual/gateway-bot.visual.spec.ts": 32.9,
   "visual/gateway-event.visual.spec.ts": 4.6,
   "visual/gateway-restart.visual.spec.ts": 2.7,
-  "visual/get-help-bot.visual.spec.ts": 14.1,
   "visual/get-help-engine.visual.spec.ts": 3.7,
   "visual/handed-files-engine.visual.spec.ts": 18,
   "visual/haptics.visual.spec.ts": 88.2,

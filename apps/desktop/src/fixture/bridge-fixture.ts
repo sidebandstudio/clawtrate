@@ -57,16 +57,8 @@ import {
   cleanJob,
   NEEDS_A_JOB,
   sameStamp,
-  helpChecks,
-  initialSetupState,
-  notRunCause,
-  type BotFacts,
   type ChatLinkDelivery,
-  type ConnectAttempt,
-  repairOutcome,
-  type HelpRead,
   type MemoryItems,
-  type SetupState,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -194,7 +186,6 @@ export const SCENES = [
   "offline-unreachable",
   "offline-down",
   "help-refused",
-  "help-attempts",
   "bots-16",
   "bots-100",
   ...LIVE_SCENES,
@@ -328,29 +319,6 @@ const UNREACHABLE = {
   message: "Nothing answered at 127.0.0.1:18789.",
   hint: "Check that the gateway is running and that the address is right.",
 };
-
-/**
- * The failed attempts the client keeps, as `help-attempts` (F-688) has them: a
- * forward that stopped today, after a rejected pairing, a timeout and a refused token.
- */
-const helpAttempts = (now: number): ConnectAttempt[] => [
-  { at: now - 60_000, stage: "socket", kind: "not-listening", code: "ECONNREFUSED", close: 1006 },
-  {
-    at: now - 3 * 60_000,
-    stage: "asked",
-    kind: "refused",
-    code: "PAIRING_REJECTED",
-    close: 1000,
-  },
-  { at: now - 26 * 3_600_000, stage: "open", kind: "no-answer", code: null, close: 1008 },
-  {
-    at: now - 74 * 3_600_000,
-    stage: "asked",
-    kind: "credentials",
-    code: "AUTH_DEVICE_TOKEN_MISMATCH",
-    close: 1000,
-  },
-];
 
 const withConnection = (state: ClawtrateState, change: Partial<ConnectionState>) => ({
   ...state,
@@ -591,15 +559,6 @@ function scene(
     case "offline-down":
       return {
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
-        steps: [],
-      };
-    case "help-attempts":
-      // Greeted ten minutes ago, before the attempts that failed since (`helpAttempts`).
-      return {
-        initial: withConnection(reconnecting(base), {
-          error: UNREACHABLE,
-          connectedAt: now - 10 * 60_000,
-        }),
         steps: [],
       };
     case "help-refused":
@@ -1463,125 +1422,13 @@ export function createFixtureBridge(
       case "suspend":
         set(withConnection(state, { status: "disconnected", retryAt: null, error: null }));
         return;
-      // Get help (#1649): the checks of core, from this fixture's made-up connection. A connected
-      // fixture's read answers with the gateway's own identity; otherwise nothing is sent.
+      // Get help (#1649): the engine's checks (`engine-help.ts`).
       case "helpReadAgain":
       case "helpCheck":
       case "helpRepair": {
-        // On the engine from its start, its connection screen's Get help is the engine's too.
-        if (state.connection.engine || options.engine) {
-          const subject =
-            command.type === "helpCheck" ? (command.subject ?? state.help?.subject ?? null) : null;
-          set({ ...state, help: engineHelp(state, subject, Date.now()) });
-          return;
-        }
-        if (command.type === "helpReadAgain") {
-          if (!state.help) return;
-          // As core's Read again does: the accounts are read again first, then the checks.
-          await apply({ type: "refreshAccounts" }, view);
-          if (!state.help) return;
-        }
-        const origin = state.help?.origin ?? {
-          gatewayId: state.connection.gatewayId,
-          target: state.connection.target,
-        };
-        const read: HelpRead =
-          state.connection.status === "connected"
-            ? { kind: "answered", gatewayId: state.connection.gatewayId }
-            : { kind: "not-sent" };
-        // This computer as a made-up last look found it: stopped while the gateway is down and
-        // nothing announced a restart, running otherwise.
-        const stopped =
-          state.connection.status !== "connected" && state.connection.restart === null;
-        const setup: SetupState = {
-          ...initialSetupState,
-          look: {
-            outcome: stopped ? "stopped" : "running",
-            reason: null,
-            version: "2026.10.6",
-            profile: "clawtrate",
-            listens: "loopback",
-            service: stopped ? "launchagent-stopped" : "launchagent",
-            port: 18789,
-            authMode: null,
-            access: "paired",
-            others: [],
-          },
-        };
-        // The bot's failure it was opened from, read from this fixture's made-up state as the
-        // client reads its own.
         const subject =
-          state.help?.subject ?? (command.type === "helpCheck" ? (command.subject ?? null) : null);
-        const run = subject?.run
-          ? state.transcripts[subject.run.key]?.runs.find((each) => each.id === subject.run!.runId)
-          : undefined;
-        const routine = subject?.routine
-          ? state.routines.routines.find((each) => each.id === subject.routine)
-          : undefined;
-        const bot: BotFacts | undefined =
-          subject && !subject.desktop
-            ? {
-                botId: subject.botId,
-                accounts: state.accounts,
-                attempt:
-                  subject.run && run
-                    ? {
-                        state:
-                          run.state === "completed" ||
-                          run.state === "failed" ||
-                          run.state === "stopped"
-                            ? run.state
-                            : "running",
-                        beforeReply: run.error?.beforeReply === true,
-                        cause:
-                          run.state === "failed"
-                            ? (notRunCause(run.error?.message)?.kind ?? null)
-                            : null,
-                        reason: run.error?.reason ?? null,
-                        timedOut: Boolean(run.ending?.timeoutPhase),
-                        words: run.state === "failed" ? (run.error?.message ?? null) : null,
-                      }
-                    : null,
-                ...(subject.routine
-                  ? {
-                      routine: routine
-                        ? { status: routine.lastStatus, error: routine.lastError }
-                        : null,
-                    }
-                  : {}),
-              }
-            : undefined;
-        const attempts = name === "help-attempts" ? helpAttempts(now) : [];
-        // Opened from a refused attempt at a screen (#1780): a made-up gateway with no machine
-        // that offers screen control and no desktop of its own.
-        const input = {
-          connection: state.connection,
-          origin,
-          read,
-          setup,
-          lastConnectFailure: attempts[0]?.kind ?? null,
-          ...(bot ? { bot } : {}),
-          ...(subject?.desktop
-            ? {
-                desktop: {
-                  nodes: { connected: 0, away: 0 },
-                  own: { configured: false, available: false, error: null },
-                },
-              }
-            : {}),
-        };
-        set({
-          ...state,
-          help: {
-            status: "ready",
-            origin,
-            checks: helpChecks(input),
-            repair: command.type === "helpRepair" ? repairOutcome(input) : null,
-            checkedAt: Date.now(),
-            subject,
-            attempts,
-          },
-        });
+          command.type === "helpCheck" ? (command.subject ?? state.help?.subject ?? null) : null;
+        set({ ...state, help: engineHelp(state, subject, Date.now()) });
         return;
       }
       case "helpClose":
