@@ -2957,9 +2957,9 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => older.renderer.unmount());
   });
 
-  it("#113: search finds Quiet hours by its name, its line or Until, and turns it on in place with From and Until", async () => {
+  it("#113: search finds Quiet hours by its name or Until, and turns it on in place with From and Until", async () => {
     const { renderer, setQuiet } = open("granted");
-    for (const query of ["quiet", "Quiet hours", "until", "pauses"]) {
+    for (const query of ["quiet", "Quiet hours", "until"]) {
       searchSettings(renderer, query);
       expect(host(renderer, "quiet-hours"), query).toHaveLength(1);
     }

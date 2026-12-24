@@ -1215,7 +1215,7 @@ export function Settings({
     matches(`${alertTerms} ${label} ${kind === "approval" ? "approvals" : ""}`),
   );
   const showWords = !!push?.showWords && matches(`${alertTerms} show what bots say previews`);
-  const quiet = matches(`${alertTerms} ${N.quiet} ${N.phoneQuietLine} ${N.from} ${N.until}`);
+  const quiet = matches(`${alertTerms} ${N.quiet} ${N.from} ${N.until}`);
   const chats =
     !sample && !engine
       ? DEVICE_SWITCHES.filter(({ label, note }) => matches(`${W.conversation} ${label} ${note}`))
