@@ -156,14 +156,55 @@ it("#1649: a refused model is wrong while the bot is set to it, and not while a 
   e.fails(e.runs("kit", { model: "one" }), { failureKind: "model-refused" });
   const turnId = e.runs("ada");
   expect(await e.look(turnId)).toContain(refused);
-  // A later run on another model says nothing of this one.
+  // A later run on another model says nothing of this one, going or finished.
   const other = e.runs("kit", { model: "two" });
   expect(await e.look(turnId)).toContain(refused);
-  e.commit("turn.end", { turnId: other, status: "stopped" });
+  e.commit("turn.end", { turnId: other, status: "finished" });
+  expect(await e.look(turnId)).toContain(refused);
   e.runs("kit", { model: "one" });
   const going = await e.look(turnId);
   expect(going).not.toContain(refused);
   expect(going).toContain("Codex wouldn't run its model.");
+});
+
+it("#1649: a refused model of a chat's own is wrong while the chat is set to it, and not while a later run is on it", async () => {
+  const e = bench({ bots: "UPDATE bots SET model = 'one', model_subscription = 'codex';" });
+  const refused =
+    "- Codex wouldn't run the model chosen in one of the bot's chats. Only the person can choose " +
+    "another, in that chat's model menu.";
+  const chat = (model: string | null) =>
+    e.commit("task.model.set", { taskId: e.main("kit"), model });
+  chat("two");
+  e.fails(e.runs("kit", { model: "two" }), { failureKind: "model-refused" });
+  const turnId = e.runs("ada");
+  const said = await e.look(turnId);
+  expect(said).toContain(refused);
+  // The bot's own is another one, which nothing refused.
+  expect(said).not.toContain("the bot's model");
+  // The chat goes by the bot's again, or by a third.
+  for (const other of [null, "three"]) {
+    chat(other);
+    expect(await e.look(turnId)).not.toContain(refused);
+  }
+  chat("two");
+  expect(await e.look(turnId)).toContain(refused);
+  // A run that finished on the bot's own says nothing of it, also after a repair.
+  e.commit("turn.end", { turnId: e.runs("kit", { model: "one" }), status: "finished" });
+  const later = await e.look(turnId);
+  expect(later).toContain(refused);
+  expect(later).toContain("A later run of it finished.");
+  e.checks.repaired(turnId, () => true);
+  const after = await e.look(turnId);
+  expect(after).toContain(refused);
+  expect(after).toContain(CHECK_BOT_WORDS.stop);
+  // Nobody uses an archived chat.
+  e.db.exec("UPDATE tasks SET archived_at = 1 WHERE bot_id = 'kit'");
+  expect(await e.look(turnId)).not.toContain(refused);
+  e.db.exec("UPDATE tasks SET archived_at = NULL WHERE bot_id = 'kit'");
+  const going = e.runs("kit", { model: "two" });
+  expect(await e.look(turnId)).not.toContain(refused);
+  e.commit("turn.end", { turnId: going, status: "finished" });
+  expect(await e.look(turnId)).not.toContain(refused);
 });
 
 it("#1649: for a bot on another computer, too little space is said of the engine's own, and room of none", async () => {

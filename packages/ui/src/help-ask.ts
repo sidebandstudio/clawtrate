@@ -6,6 +6,8 @@
 // On a subscription at its limit, the panel also says until when, and which other one the bot could
 // use (`limitNote`): the card it was opened from names only one of the same program's.
 import {
+  chatsOwnModel,
+  DEFAULT_MODEL,
   listedBots,
   type Bot,
   type BotBinding,
@@ -47,7 +49,7 @@ export type HelpAsk = { bot: Bot; text: string } | "none" | null;
 export function helpAsk(
   state: Pick<
     ClawtrateState,
-    "connection" | "bots" | "tasksByBot" | "accounts" | "help" | "engineAgents"
+    "connection" | "bots" | "tasksByBot" | "transcripts" | "accounts" | "help" | "engineAgents"
   >,
 ): HelpAsk {
   const { connection, bots, accounts, help, engineAgents } = state;
@@ -61,12 +63,23 @@ export function helpAsk(
   const bindingOf = (bot: Bot): BotBinding | undefined =>
     accounts.bindings.find((each) => each.botId === bot.id);
   const its = bindingOf(failed);
+  // A chat's own model that was refused is the person's to change, with Change model on its line: no
+  // bot has a tool for it. In a new chat the bot goes by its own. The run says which it was refused,
+  // whatever the chat has now.
+  const { key, runId } = help.subject?.run ?? {};
+  const run = state.transcripts[key ?? ""]?.runs.find((each) => each.id === runId);
+  const chats = run
+    ? run.error?.kind === "model-refused" && (run.error.choice ?? DEFAULT_MODEL) !== its?.model
+    : chatsOwnModel(state, failed.id, key);
+  if (chats && wrong.every((check) => check.fix === "model")) return null;
   // What the panel looked at just now holds for each bot on the same subscription here, and a
   // missing program for each bot on it, whatever the app was told before.
   const here = failed.worksOn === undefined;
   const missing = here && wrong.some((check) => check.fix === "install");
   const down = here && wrong.some(({ id }) => id === "program" || id === "subscription");
-  const stopped = wrong.some((check) => STOPS_IT.has(check.id) || check.fix === "model");
+  const stopped = wrong.some(
+    (check) => STOPS_IT.has(check.id) || (check.fix === "model" && !chats),
+  );
   const canAnswer = (bot: Bot): boolean => {
     if (bot.id === failed.id && stopped) return false;
     if (

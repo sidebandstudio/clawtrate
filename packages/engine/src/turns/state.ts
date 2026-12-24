@@ -562,8 +562,8 @@ export function turnView(db: DatabaseSync): TurnView {
     newestFailed(botId) {
       const failed = db
         .prepare(
-          `SELECT turns.id, turns.ended_at FROM tasks JOIN turns ON turns.task_id = tasks.id
-             AND turns.status = 'failed'
+          `SELECT turns.id, turns.ended_at, turns.subscription_id FROM tasks
+             JOIN turns ON turns.task_id = tasks.id AND turns.status = 'failed'
            WHERE tasks.bot_id = ? ORDER BY turns.ended_at DESC, turns.rowid DESC LIMIT 1`,
         )
         .get(botId);
@@ -574,13 +574,13 @@ export function turnView(db: DatabaseSync): TurnView {
           `SELECT EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
                AND turns.status = 'finished'
              WHERE tasks.bot_id = ?1 AND turns.started_at > ?2) AS since,
-             (SELECT json_group_array(turns.id) FROM tasks JOIN turns ON turns.task_id = tasks.id
-               AND turns.status = 'running'
-             WHERE tasks.bot_id = ?1 AND turns.started_at >= ?2) AS going`,
+             EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
+               AND turns.status IN ('finished', 'running') AND turns.id <> ?3
+             WHERE tasks.bot_id = ?1 AND turns.started_at >= ?2
+               AND turns.subscription_id IS ?4 AND ${MODEL} IS (SELECT ${MODEL} FROM turns WHERE turns.id = ?3)) AS same`,
         )
-        .get(botId, Number(failed.ended_at))!;
-      const going = JSON.parse(String(later.going)) as string[];
-      return { id: String(failed.id), since: later.since === 1, going };
+        .get(botId, Number(failed.ended_at), failed.id!, failed.subscription_id!)!;
+      return { id: String(failed.id), since: later.since === 1, same: later.same === 1 };
     },
     stopAskingCard(botId) {
       const row = db
