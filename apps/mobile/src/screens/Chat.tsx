@@ -422,6 +422,8 @@ function useDisclosureChange(at: {
   closedEvent: { current: boolean };
   /** While an opened event is held, the list follows no end. */
   hold: (held: boolean) => void;
+  /** The row stays where it is on screen as it grows or shrinks; `held` while it is open. */
+  keep: (key: string, held: boolean) => void;
 }): DisclosureChange {
   const [change] = useState(() => disclosureChange(at));
   return change;
@@ -440,12 +442,14 @@ function disclosureChange(at: Parameters<typeof useDisclosureChange>[0]): Disclo
       };
       at.following.current = false;
       at.hold(true);
+      if (positioned) at.keep(key, true);
     } else {
       if (at.openedEvent.current?.key === key) {
         at.openedEvent.current = null;
         at.hold(false);
       }
       at.closedEvent.current = true;
+      if (positioned) at.keep(key, false);
     }
   };
 }
@@ -1486,7 +1490,9 @@ export function Chat({
   // A page above comes in: the message being read and where it was on screen, from the last
   // layout. The list anchors rows by their cells, but the loading line, a stamp moving to the new
   // top and the margin that follows also move it (#3400).
-  const pin = useRef<{ key: string; screen: number } | null>(null);
+  // A row opened in place is `held`, with its hold, until the reader moves, jumps to the end or
+  // closes it: its Raw can arrive from the engine well after it opened and grow it again (#1755).
+  const pin = useRef<{ key: string; screen: number; held?: true } | null>(null);
   const shownFirst = useRef(firstItem);
   const shownLoading = useRef(loadingEarlier);
   const loadingGone = shownLoading.current && !loadingEarlier;
@@ -1852,11 +1858,19 @@ export function Chat({
     if (!obscured) look();
   }, [obscured, keyboardInset, shownCard]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const keepRow = useRef((_key: string, _held: boolean) => {});
+  keepRow.current = (key, held) => {
+    const box = boxOf(key);
+    if (!box) return;
+    const screen = box.y - scrollY.current;
+    pin.current = held ? { key, screen, held } : { key, screen };
+  };
   const eventDisclosureChanged = useDisclosureChange({
     openedEvent,
     following,
     closedEvent,
     hold: setHolding,
+    keep: (key, held) => keepRow.current(key, held),
   });
 
   const showOpenedEvent = (opened: OpenedEvent) => {
@@ -2532,7 +2546,8 @@ export function Chat({
                   !moving.current &&
                   left <= NEAR_END));
             if (end && unseenAt !== null) setUnseenAt(null);
-            if (held?.newBelow ? end : !end && held?.positioned) {
+            // The list's own move to keep a row below in place doesn't end the hold of a row it pinned.
+            if (!pin.current?.held && (held?.newBelow ? end : !end && held?.positioned)) {
               openedEvent.current = null;
               setHolding(false);
             }
@@ -2614,9 +2629,10 @@ export function Chat({
             const pinned = pin.current;
             if (pinned) {
               settlePinSoon();
-              setTimeout(() => {
-                if (pin.current === pinned) pin.current = null;
-              }, PIN_MS);
+              if (!pinned.held)
+                setTimeout(() => {
+                  if (pin.current === pinned) pin.current = null;
+                }, PIN_MS);
             }
             requestAnimationFrame(() => {
               if (opened !== null) showOpenedEvent(opened);
