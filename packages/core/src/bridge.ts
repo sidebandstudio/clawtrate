@@ -84,7 +84,6 @@ import {
   type ModelRefresh,
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
-import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import { MAX_SIGN_IN_BYTES, type DesktopRead } from "./desktop.ts";
 import {
   MAX_OTHER_COMPUTER_LINK_CHARS,
@@ -238,14 +237,6 @@ import {
 } from "./search.ts";
 import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
-import {
-  holdsSecret,
-  MAX_SETTING_LABEL_CHARS,
-  settingPathProblem,
-  type ReadValue,
-  type SettingsStamp,
-  type SettingValue,
-} from "./gateway-settings.ts";
 import {
   MAX_ROUTINE_NAME_CHARS,
   validTimeZone,
@@ -495,19 +486,6 @@ export type BridgeCommand =
    * task's kept view (`ConnectionState.saved`); every other host takes it and does nothing.
    */
   | { type: "keepPlace"; key: string; item: string | null; offset: number }
-  /** Ask the gateway's owner for the interactive scopes; shown in `connection.upgrade`. */
-  /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
-  | { type: "requestAccess"; tier?: "admin" | "pairing"; stamp?: GatewayStamp }
-  /**
-   * The one-time offer of full control (setup-effortless.md §6), for the gateway and device
-   * it was shown for: accept it (one request for the six).
-   */
-  | {
-      type: "requestFullControl";
-      gatewayUrl: string;
-      deviceId: string;
-      stamp: GatewayStamp;
-    }
   /**
    * Send to a task this viewer has open. Files are not carried in the command:
    * they are added first (web upload path or Electron IPC) and named by id.
@@ -1269,18 +1247,6 @@ export type BridgeCommand =
       changeId?: string;
     }
   | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId: string; restart?: boolean }
-  /** Save and restart: every waiting edit, in one write, on the connection the screen showed. */
-  | { type: "saveGatewaySettings"; stamp: SettingsStamp }
-  | { type: "discardGatewaySettings" }
-  /** Keep one value of the conflict the screen showed: the other device's and the edit's own. */
-  | {
-      type: "settleGatewaySetting";
-      path: string;
-      keep: "mine" | "theirs";
-      since: ReadValue;
-      value: SettingValue;
-      stamp: SettingsStamp;
-    }
   /**
    * Put back the model a setup sign-in gave a bot (#932): `before` again, only while the bot still
    * has `after`.
@@ -1675,30 +1641,11 @@ export type BridgeCommand =
   | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
   | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
   /**
-   * The Computer tab (`computer.ts`). `computerShow` makes this viewer's pane
-   * about one of its open tasks and answers the pane's id in
-   * `state.computer.panes`; the others act on that pane. Leaving gives
-   * control back first and ends the view.
+   * The iPhone's pane for a task (`computer.ts`): `computerShow` makes it about one of its open
+   * tasks and answers the pane's id in `state.computer.panes`; leaving ends it.
    */
   | { type: "computerShow"; key: string }
   | { type: "computerLeave" }
-  | { type: "computerTabs" }
-  | { type: "computerChoose"; targetId: string }
-  | { type: "computerWatch" }
-  | { type: "computerStopWatching" }
-  /** The view's newest frame once newer than `after`; null when there is none within the wait. */
-  | { type: "computerFrame"; n: number; after: number }
-  | { type: "computerTake" }
-  | { type: "computerCancelTake" }
-  /** Input for the held tab: sent only while this viewer holds the lease. */
-  | { type: "computerInput"; input: ComputerInput }
-  /** Give control back; with `answer`, the question's option goes once the release is confirmed. */
-  | {
-      type: "computerRelease";
-      answer: { questionId: string; itemId: string; option: number } | null;
-    }
-  | { type: "computerCheck" }
-  | { type: "computerStopTask" }
   /**
    * The gateway's own computer (`desktop.ts`), on this viewer's pane: read it again, turn Host
    * Desktop on, sign in to the computer, swap Watching and Take control, and the observer's
@@ -2062,8 +2009,6 @@ export type BridgeResultByType = {
   reloadSession: void;
   loadEarlier: void;
   keepPlace: void;
-  requestAccess: void;
-  requestFullControl: void;
   sendMessage: { messageId: string };
   answerLateQuestion: { messageId: string };
   setReaction: void;
@@ -2235,9 +2180,6 @@ export type BridgeResultByType = {
   moveBot: void;
   setModelDefaults: void;
   putBackModelDefaults: void;
-  saveGatewaySettings: void;
-  discardGatewaySettings: void;
-  settleGatewaySetting: void;
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
@@ -2326,17 +2268,6 @@ export type BridgeResultByType = {
   inputMac: boolean | "own-window";
   computerShow: { viewer: string };
   computerLeave: void;
-  computerTabs: void;
-  computerChoose: void;
-  computerWatch: void;
-  computerStopWatching: void;
-  computerFrame: ComputerFrame | null;
-  computerTake: void;
-  computerCancelTake: void;
-  computerInput: { sent: boolean };
-  computerRelease: void;
-  computerCheck: void;
-  computerStopTask: void;
   desktopRetry: void;
   desktopSetUp: void;
   desktopSignIn: void;
@@ -3028,28 +2959,6 @@ function configuredModel(provider: string, value: unknown): string {
   if (typeof value !== "string" || allowRefProblem({ provider, model: value }) !== null)
     throw new Error("invalid model");
   return value;
-}
-
-/** A config key a command names (`settingPathProblem`). */
-function settingPath(value: unknown): string {
-  if (typeof value !== "string" || settingPathProblem(value) !== null)
-    throw new Error("invalid setting");
-  return value;
-}
-
-/** A setting's value: JSON of at most `MAX_SETTING_VALUE_CHARS`, never the redaction marker. */
-/**
- * A setting's value as these commands take it: a switch's `true` or `false`, or one plain value of
- * a choice (a short text or a number). No object, list or free text crosses for a setting.
- */
-function settingValueOf(value: unknown): SettingValue {
-  if (
-    typeof value === "boolean" ||
-    (typeof value === "number" && Number.isFinite(value)) ||
-    (typeof value === "string" && value.length <= MAX_SETTING_LABEL_CHARS && !holdsSecret(value))
-  )
-    return value;
-  throw new Error("invalid setting value");
 }
 
 /** A Get help subject: a bot's id, a run's task and id or a routine's id, and the desktop flag. */
@@ -3915,18 +3824,6 @@ function startRefOf(value: unknown): string {
   return value;
 }
 
-/** A setting's value as a screen showed it, and whether the config held it. */
-function readValueOf(value: unknown): ReadValue {
-  const shown = record(value, "shown value");
-  if (typeof shown.set !== "boolean") throw new Error("invalid shown value");
-  // A setting the config doesn't hold reads as null; "holds something else" carries no value.
-  if (shown.other === true) {
-    if (!shown.set) throw new Error("invalid shown value");
-    return { value: null, set: true, other: true };
-  }
-  return { value: shown.set ? settingValueOf(shown.value) : null, set: shown.set };
-}
-
 /** A brief's reads as a command gives them: each kind once, at least one, and nothing else. */
 function briefReads(value: unknown): BriefRead[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > BRIEF_READS.length)
@@ -4056,12 +3953,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       }
       return { type: "connect", url: command.url, token: token ?? null };
     }
-    case "requestAccess":
-      return {
-        type: "requestAccess",
-        ...(command.tier === "admin" || command.tier === "pairing" ? { tier: command.tier } : {}),
-        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
-      };
     case "refreshRoutines":
       return { type: command.type };
     case "readCalendarRuns":
@@ -4457,20 +4348,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
-    case "saveGatewaySettings":
-      return { type: "saveGatewaySettings", stamp: phoneStampOf(command.stamp) };
-    case "discardGatewaySettings":
-      return { type: "discardGatewaySettings" };
-    case "settleGatewaySetting":
-      if (command.keep !== "mine" && command.keep !== "theirs") throw new Error("invalid choice");
-      return {
-        type: "settleGatewaySetting",
-        path: settingPath(command.path),
-        keep: command.keep,
-        since: readValueOf(command.since),
-        value: settingValueOf(command.value),
-        stamp: phoneStampOf(command.stamp),
-      };
     case "putBackModelDefaults":
       return {
         type: "putBackModelDefaults",
@@ -5095,18 +4972,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.name !== "string" || command.name.length > 1000)
         throw new Error("invalid name");
       return { type: "nameGateway", gatewayUrl: command.gatewayUrl, name: command.name };
-    case "requestFullControl":
-      if (
-        typeof command.gatewayUrl !== "string" ||
-        command.gatewayUrl.length > MAX_GATEWAY_URL_CHARS
-      )
-        throw new Error("invalid url");
-      return {
-        type: command.type,
-        gatewayUrl: command.gatewayUrl,
-        deviceId: id(command.deviceId, "device id"),
-        stamp: gatewayStampOf(command.stamp),
-      };
     case "helpReadAgain":
       return { type: "helpReadAgain" };
     case "helpCheck":
@@ -6013,24 +5878,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "computerShow":
       return { type: "computerShow", key: sessionKey(command.key) };
     case "computerLeave":
-    case "computerTabs":
-    case "computerWatch":
-    case "computerStopWatching":
-    case "computerTake":
-    case "computerCancelTake":
-    case "computerCheck":
-    case "computerStopTask":
-      return { type: command.type };
-    case "computerChoose":
-      return { type: "computerChoose", targetId: id(command.targetId, "tab id") };
-    case "computerFrame":
-      return {
-        type: "computerFrame",
-        n: count(command.n, Number.MAX_SAFE_INTEGER, "view"),
-        after: count(command.after, Number.MAX_SAFE_INTEGER, "frame"),
-      };
-    case "computerInput":
-      return { type: "computerInput", input: parseInput(command.input) };
     case "desktopRetry":
     case "desktopSetUp":
       return { type: command.type };
@@ -6062,21 +5909,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "desktopWrite",
         n: count(command.n, Number.MAX_SAFE_INTEGER, "view"),
         data: command.data,
-      };
-    }
-    case "computerRelease": {
-      const answer = command.answer;
-      if (answer === null || answer === undefined) return { type: "computerRelease", answer: null };
-      const a = answer as Record<string, unknown>;
-      if (typeof a.itemId !== "string" || !QUESTION_ID_PATTERN.test(a.itemId))
-        throw new Error("invalid answers");
-      return {
-        type: "computerRelease",
-        answer: {
-          questionId: id(a.questionId, "question id"),
-          itemId: a.itemId,
-          option: count(a.option, MAX_PROTOCOL_OPTIONS - 1, "option"),
-        },
       };
     }
     case "changeSidebar":
@@ -6467,7 +6299,7 @@ export type BridgeSession = {
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
   /** The tasks this viewer has open: what its snapshots carry. */
   openTasks(): ReadonlySet<string>;
-  /** This viewer's pane in `state.computer.panes`, once it showed the Computer tab: the only one its snapshots carry. */
+  /** This viewer's pane in `state.computer.panes`, the only one its snapshots carry; null for none. */
   computerViewer(): string | null;
   /**
    * The window is put away (#4760): nobody reads what it holds open, so a reply there is left

@@ -4,6 +4,7 @@
 // tables are made up (apps/desktop/src/fixture/bot-tables.ts, packages/ui/test/xlsx-fixtures.ts).
 import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -13,6 +14,9 @@ const NARROW = { name: "320", width: 320, height: 568, phone: true };
 
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 const chart = (page: Page) => reader(page).getByTestId("table-chart");
+/** The column the bars or the line go by. */
+const column = (page: Page) =>
+  chart(page).getByRole("button", { name: /^(By category|Along the horizontal axis): / });
 const box = (page: Page) => reader(page).getByTestId("chart-box");
 
 /** Two hundred trails with names of a usual length: more bars than fit, and labels wider than one. */
@@ -79,7 +83,7 @@ for (const size of [WIDE, PHONE]) {
         "aria-checked",
         "true",
       );
-      await expect(chart(page).getByRole("combobox")).toHaveValue("0");
+      await expect(column(page)).toHaveAccessibleName("By category: leg");
       await expect(
         chart(page).getByRole("button", { name: "km values", exact: true }),
       ).toHaveAttribute("aria-pressed", "true");
@@ -87,6 +91,10 @@ for (const size of [WIDE, PHONE]) {
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`chart-bars-dark-${size.name}.png`);
+      await column(page).click();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`chart-columns-dark-${size.name}.png`);
     });
 
     test("F-640: a value shown under the pointer matches its baseline", async ({ page }) => {
@@ -104,7 +112,7 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await chartOf(page, "artifact-sheet", "trail-budget.xlsx", "xlsx");
       await chart(page).getByRole("radio", { name: "Line" }).click();
-      await expect(chart(page).getByRole("combobox")).toHaveValue("3");
+      await expect(column(page)).toHaveAccessibleName("Along the horizontal axis: Ordered");
       await chart(page).getByRole("button", { name: "Cost values", exact: true }).click();
       await chart(page).getByRole("button", { name: "Count values", exact: true }).click();
       await expect(box(page).locator("path.chart-line")).toHaveCount(1);
@@ -199,14 +207,24 @@ test.describe("table chart 320", () => {
     await chartOf(page, "artifact-table", "trail-log.csv", "table");
     // "By" on screen; its full name says which axis. The toggles are named as the values drawn.
     await expect(chart(page).getByText("By", { exact: true })).toBeVisible();
-    await expect(chart(page).getByRole("combobox", { name: "By category" })).toHaveValue("0");
+    await expect(column(page)).toHaveAccessibleName("By category: leg");
+    // A press on "By" puts the keyboard in the choice, and opens nothing.
+    await chart(page).getByText("By", { exact: true }).click();
+    await expect(column(page)).toBeFocused();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    // Escape closes its list and not the chart.
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menuitemradio", { name: "leg", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(column(page)).toBeFocused();
     const values = chart(page).getByRole("group", { name: "Values drawn" }).getByRole("button");
     await expect(values).toHaveText(["km", "climb_m"]);
     await expect(values.first()).toHaveAccessibleName("km values");
     await expect(values.nth(1)).toHaveAccessibleName("climb_m values");
     // Every choice whole, within the pane's width.
     const width = page.viewportSize()!.width;
-    for (const control of await chart(page).locator(".chart-controls :is(button, select)").all()) {
+    for (const control of await chart(page).locator(".chart-controls button").all()) {
       const at = (await control.boundingBox())!;
       expect(at.x).toBeGreaterThanOrEqual(0);
       expect(at.x + at.width).toBeLessThanOrEqual(width);
@@ -218,7 +236,7 @@ test.describe("table chart 320", () => {
     await chart(page).getByRole("radio", { name: "Line" }).click();
     await expect(chart(page).getByText("Along", { exact: true })).toBeVisible();
     await expect(
-      chart(page).getByRole("combobox", { name: "Along the horizontal axis" }),
+      chart(page).getByRole("button", { name: /^Along the horizontal axis: / }),
     ).toBeVisible();
   });
 });
@@ -259,7 +277,7 @@ test.describe("table chart behaviour", () => {
         .locator(selector)
         .evaluateAll((all) => all.map((each) => getComputedStyle(each).strokeDasharray));
     await chart(page).getByRole("radio", { name: "Line" }).click();
-    await chart(page).getByRole("combobox").selectOption({ label: "day" });
+    await pickFrom(column(page), "day");
     await chart(page).getByRole("button", { name: "km out values", exact: true }).click();
     await expect(chart(page).locator(".chart-legend li")).toHaveText(["km out", "km back"]);
     expect(await dashes(".chart-svg path.chart-line")).toEqual(["none", "8px, 6px"]);

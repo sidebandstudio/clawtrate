@@ -6,6 +6,7 @@ import type { AllowedAction, Bot, BridgeCommand, KeptRules } from "@clawtrate/co
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { homeInside } from "../computer-title.ts";
 import { availableMac, machineName } from "../format.ts";
 import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
 import { AllowedList, KeptList } from "./AllowedList.tsx";
@@ -154,6 +155,7 @@ export function AllowedSection({
     const { found, others } = keptBy(bot);
     return hasRows(bot) || found !== undefined || others.length > 0 || errorOf(bot) !== undefined;
   });
+  const home = botHomes?.find((each) => each.current);
   const waiting = bots.some((bot) => mayRead(bot) && kept[here(bot.id)] === undefined);
   const free = bots.filter((bot) => bot.permissions === "full");
   const never = neverAskWords(free.map((bot) => bot.name));
@@ -162,7 +164,7 @@ export function AllowedSection({
       {listed.some(hasRows) && (
         <p className="b-lead">
           {allowedPageLead(
-            botHomes?.find((home) => home.current)?.name,
+            home && homeInside(home),
             listed.some((bot) => keptBy(bot).found !== undefined),
           )}
         </p>

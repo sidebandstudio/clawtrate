@@ -108,6 +108,12 @@ export function removalStop(result: MachineResult): RemovalStop {
   if (at === "reach") return "reach";
   return AFTER_SERVICE.includes(at) ? "half" : "there";
 }
+/**
+ * Whether nobody knows if Clawtrate is still there after a removal that ended with `result`: it got no
+ * answer, or an earlier one didn't and none since showed that it is there (`unsure`).
+ */
+export const removalUnsure = (result: MachineResult): boolean =>
+  removalStop(result) === "unknown" || (result as { unsure?: unknown }).unsure === true;
 
 /** The machines on the connection the window draws. */
 export type MachineState = {

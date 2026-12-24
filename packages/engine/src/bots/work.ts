@@ -1376,6 +1376,7 @@ export function taskFileReaders(options: {
           change: String(row.change) as TaskChangedFile["change"],
           at: Number(row.changed_at),
           turnId: String(row.turn_id),
+          ...(row.works_on != null && { worksOn: String(row.works_on) }),
           present: size !== null,
           size,
         };

@@ -28,8 +28,7 @@ import { versionLabel } from "./version-label.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
-import { defaultModelName } from "./bots/ModelsSection.tsx";
-import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
+import { defaultModelName, useModelsSection } from "./bots/ModelsSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { notYetOf } from "./background-engine.ts";
 import { useUsagePage } from "./settings/UsagePage.tsx";
@@ -654,14 +653,12 @@ export function Settings({
     ...(shown.runsBots && { onUsage: () => setSection("usage") }),
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
-  const openClawPages = useOpenClawPages({
+  const modelsView = useModelsSection({
     accounts,
     bots,
     connection,
-    info,
     announce,
-    // All OpenClaw settings was the Gateway's page, which is gone.
-    allShown: false,
+    toNav: null,
     showGatewayBot,
   });
   const usageSection = useUsageSection({
@@ -756,8 +753,7 @@ export function Settings({
           ),
           foot: null,
         };
-      const shown =
-        page === "models" ? openClawPages.models : { body: <CreditsPane />, foot: null };
+      const shown = page === "models" ? modelsView : { body: <CreditsPane />, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
     }
     switch (section) {

@@ -63,8 +63,10 @@ import {
   MAX_SESSIONS,
   PLACED_FILE,
   readWork,
+  RECONNECT_MAX_MS,
   setWork,
   startWork,
+  type WorkClock,
 } from "../src/work.ts";
 import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -119,6 +121,13 @@ vi.mock("node:fs", async (original) => {
 });
 
 const settle = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000, interval: 10 });
+/** The computer dials its home again soon: only its pauses between dials are this short. */
+const dialsSoon: WorkClock = {
+  after(ms, fn) {
+    const timer = setTimeout(fn, ms <= RECONNECT_MAX_MS ? 20 : ms);
+    return () => clearTimeout(timer);
+  },
+};
 let ids = 0;
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -270,6 +279,7 @@ async function movedBot(agent = scripted(SAID, SAID), had?: (folder: string) => 
       ...{ home: work, env: { PATH: "/usr/bin" }, signal: stop.signal },
       agents: new Map([["codex", signedIn(agent)]]),
       own: mac.running.own!,
+      clock: dialsSoon,
     });
     onTestFinished(async () => (stop.abort(), await running.done));
     await connected();
@@ -1379,6 +1389,55 @@ describe("a file a bot moved to another computer sends", { timeout: 60_000 }, ()
     expect(calls.length).toBeGreaterThan(0);
     for (const call of calls) expect(call).not.toHaveProperty("offer");
     await nothingCame(at);
+  });
+});
+
+describe("where a file the bot changed is", { timeout: 60_000 }, () => {
+  /** The computers the home names to an app that manages it. */
+  const machines = async (at: { me: Peer }) =>
+    (await follow(at.me, { stream: "shell" }, "shell")).machines as Payload[];
+
+  it("#2531: a file the bot changed there names that computer, also once the bot is back home and that computer is removed", async () => {
+    const changed: ScriptStep = {
+      ...{ type: "work", id: "w1", kind: "file_change", title: "Edit", status: "completed" },
+      changes: [{ path: "report.md", kind: "made" }],
+    };
+    const at = await movedBot(scripted([changed, SAID[0]!]));
+    await at.send("Write it.");
+    await at.ends({ status: "finished" });
+    const files = async () =>
+      (await done(at.me, "read", "task.files", { taskId: at.taskId })).value as Payload;
+    const there = [{ name: "report.md", outside: true, worksOn: at.machineId }];
+    expect(await files()).toMatchObject({ files: there });
+    const back = { botId: at.botId, worksOn: null, subscription: "codex" };
+    await done(at.me, "command", "bot.relocate", back);
+    expect(await files()).toMatchObject({ files: there });
+    expect(await machines(at)).toMatchObject([{ id: at.machineId, name: "Studio" }]);
+    await done(at.me, "call", "machine.remove", { machineId: at.machineId });
+    expect(await files()).toMatchObject({ files: there });
+    expect(await machines(at)).toEqual([]);
+  });
+
+  it("#2531: an app is told whether files can be sent from that computer once it has said, and again when that changes", async () => {
+    const at = await movedBot();
+    expect(await machines(at)).toMatchObject([{ sendsFiles: true }]);
+    at.relay.toHome = (body) => (body.kind === "agents" ? undefined : body);
+    await at.restartHome();
+    await settle(async () => expect(await machines(at)).toMatchObject([{ connected: true }]));
+    expect((await machines(at))[0]).not.toHaveProperty("sendsFiles");
+    // The app goes on following: it hears of the change with nothing else to tell it.
+    at.me.send({ t: "follow", stream: "shell" });
+    const says = (sendsFiles: boolean) =>
+      until(at.me, (frame) => {
+        const [machine] = (frame.t === "shell" ? frame.machines : []) as Payload[];
+        return machine?.sendsFiles === sendsFiles;
+      });
+    at.relay.toHome = ({ sendsFiles: _, signIns: _signIns, ...body }) => body;
+    at.relay.cut();
+    await says(false);
+    at.relay.pass();
+    at.relay.cut();
+    await says(true);
   });
 });
 

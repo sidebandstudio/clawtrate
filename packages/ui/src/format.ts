@@ -109,7 +109,7 @@ export const hereOf = (connection: ConnectionState, platform?: string): string =
 
 /** The computer as the sidebar names it, including the local fallback. */
 export const computerLabel = (computer: string | undefined): string =>
-  (computer ?? "this computer").replace(/^this /, "This ");
+  atStart(computer ?? "this computer");
 
 /**
  * A machine's name at the head of a sentence: "This Mac", "Your computer". Only the app's own names
@@ -129,6 +129,12 @@ export const homeLabel = (home: Pick<BotHome, "kind" | "name">): string =>
 
 /** Text a person wrote, ended as a sentence: its own final mark kept, else a period added. */
 export const sentence = (text: string): string => (/[.!?…。！？]$/u.test(text) ? text : `${text}.`);
+
+/** Names joined as a person says them: "A", "A and B", "A, B and C". */
+export function joinNames(names: readonly string[]): string {
+  if (names.length < 2) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
 
 /** On the engine, the machine's name for words that take one; on a gateway, undefined. */
 export const engineMachine = (connection: {

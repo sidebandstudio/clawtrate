@@ -1834,20 +1834,6 @@ export function liveCommand(
     set({ ...state, transcripts: { ...state.transcripts, [key]: change(current) } });
   };
   switch (command.type) {
-    case "requestAccess": {
-      set(upgrade(get(), { status: "requesting" }));
-      later(() => {
-        if (get().connection.upgrade.status !== "requesting") return;
-        set(
-          upgrade(get(), {
-            status: "pending",
-            requestId: REQUEST_ID,
-            approveCommand: `openclaw devices approve ${REQUEST_ID}`,
-          }),
-        );
-      }, 300);
-      return Promise.resolve();
-    }
     case "sendMessage": {
       // As the engine refuses a message that links its own thread: the refusal names that task.
       if (get().connection.engine && command.linkKeys?.includes(command.key))

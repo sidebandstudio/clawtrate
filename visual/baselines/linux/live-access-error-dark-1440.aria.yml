@@ -112,8 +112,6 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - status
-  - region "Access":
-    - text: Couldn't send the request. The gateway did not answer within 60 seconds.
-    - button "Try again"
+  - region "Access": Couldn't send the request. The gateway did not answer within 60 seconds.
   - status
 - status

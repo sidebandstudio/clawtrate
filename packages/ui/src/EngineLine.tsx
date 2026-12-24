@@ -21,7 +21,6 @@ import { SkillLine } from "./bots/SkillLine.tsx";
 import { TeamProposal } from "./bots/TeamProposal.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
-import { inside } from "./computer-title.ts";
 import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { RoutineLine } from "./routines/RoutineLine.tsx";
@@ -81,7 +80,7 @@ const CHANGED_OPENS: Record<BotChangedPart["what"], BotSettingsPart> = {
 export function MissedRunLine({ line }: { line: MissedRun }) {
   const { connection } = useCardEnv();
   const now = useMinuteClock();
-  const words = missedRunWords(line, now, inside(connection.computer ?? "this computer"));
+  const words = missedRunWords(line, now, connection.computer ?? "this computer");
   if (words === null) return null;
   return (
     <p className="event-line engine-line" data-side="center" data-testid="engine-line">

@@ -280,6 +280,7 @@ describe("a start that migrates", () => {
         detail: reason,
         service: false,
       },
+      lastUpdate: null,
     });
     await held.close();
     expect(rowsAt(record)).toEqual(before);

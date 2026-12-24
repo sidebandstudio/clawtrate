@@ -28,7 +28,6 @@ import {
   provenLegacyScope,
 } from "./legacy-drafts.ts";
 import {
-  browserUse,
   cutRow,
   echoesError,
   gatewayStamp,
@@ -201,7 +200,7 @@ import {
 } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { VoiceKeyLines } from "./VoiceKeyLine.tsx";
-import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
+import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { RunsUsedLine } from "./bots/RunLimit.tsx";
@@ -1935,8 +1934,6 @@ type LiveOptions = {
   whose?: string | undefined;
   /** What this connection may act on: "Needs you" points only at a card it can answer. */
   may: { canApprove: boolean; canAnswer: boolean };
-  /** Ask for the interactive tier; null where the host never asks (pinned read-only). */
-  onRequestAccess: (() => void) | null;
   /** What waits for the person here from Slack and Discord (`openWaits`). */
   services?: ReturnType<typeof openWaits>;
   /** Bring the running action's card into view; false when there is none. */
@@ -2390,7 +2387,6 @@ export function Conversation({
   current,
   inert = false,
   granted,
-  onShowComputer,
   updatingWords = null,
   onFirstBot,
   firstConversation = false,
@@ -2477,8 +2473,6 @@ export function Conversation({
   inert?: boolean;
   /** Access arrived a moment ago. */
   granted: boolean;
-  /** Open the Work pane on Computer, focusing its tab (work-pane.md, section 15). */
-  onShowComputer?: () => void;
   /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
   updatingWords?: string | null;
 }) {
@@ -2521,8 +2515,6 @@ export function Conversation({
     if (text) add(text, []);
     // Each bot's own words, placed only once each.
   }, [unsentReady, unsentDraft]);
-  // The computer button: once the task used the browser tool; its dot while a call runs (F-139).
-  const computerUse = browserUse(transcript);
   const sectionRef = useRef<HTMLElement>(null);
   // The open task's transcript's wrap, kept through its states (`TaskTranscript`).
   const [transcriptWrap, setTranscriptWrap] = useState<HTMLDivElement | null>(null);
@@ -2840,7 +2832,6 @@ export function Conversation({
 
   // The status line leaves with a short fade when its run ends.
   const ended = !active ? transcript?.runs.findLast((run) => run.state !== "queued") : undefined;
-  const mayRequestAccess = !connection.fullPairing && !connection.engine;
   const liveOptions = useMemo<LiveOptions>(
     () => ({
       connected: online,
@@ -2850,9 +2841,6 @@ export function Conversation({
       whose: othersChat ? task?.whose?.name : undefined,
       may: { canApprove, canAnswer },
       services,
-      onRequestAccess: mayRequestAccess
-        ? () => void send({ type: "requestAccess" }).catch(() => {})
-        : null,
       onShowAction,
       onReview: review,
       leaving:
@@ -2872,8 +2860,6 @@ export function Conversation({
       canApprove,
       canAnswer,
       services,
-      mayRequestAccess,
-      send,
       onShowAction,
       review,
       ended,
@@ -3488,19 +3474,6 @@ export function Conversation({
           <span />
         )}
         <div className="header-side" data-side="end">
-          {bot && task && !firstRun && onShowComputer && computerUse.used && (
-            <button
-              type="button"
-              className="icon-button computer-button"
-              data-active={computerUse.active}
-              aria-label={`${bot.name}'s computer${computerUse.active ? ", in use" : ""}. Show the computer`}
-              title="Computer"
-              data-testid="computer-button"
-              onClick={onShowComputer}
-            >
-              <ScreenIcon />
-            </button>
-          )}
           {bot && (
             <button
               ref={toggleRef}

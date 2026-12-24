@@ -1,28 +1,23 @@
 import { UPGRADE_STOPPED, type ConnectionState } from "@clawtrate/core";
 import type { ReactNode } from "react";
-import { useCommand } from "./bridge.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ApprovalNote, CommandLine } from "./ConnectScreen.tsx";
 import { CopyIcon, EyeIcon } from "./icons.tsx";
 
 /**
  * What stands in the composer's place on the read tier (conversation.md,
- * section 3). One request covers sending, stopping and answering; it is made
- * only when the person chooses "Request access", never silently, and never
- * for admin. The command and the request id are the host's. The engine waits
+ * section 3). It asks for nothing: the engine gives a device its access when
+ * it is let in. The command and the request id are the host's. The engine waits
  * on the gateway's answer continuously (`device.scopes.waitUpgrade`), so the
  * bar says it updates by itself and offers no "Check now" and no countdown;
  * nor "Cancel request", since the gateway has no way to withdraw a request
  * it holds.
  */
 export function AccessBar({ bot, connection }: { bot: string; connection: ConnectionState }) {
-  const send = useCommand();
-  const ask = () => void send({ type: "requestAccess" }).catch(() => {});
   const upgrade = connection.upgrade;
 
   let tone: "danger" | undefined;
   let body: ReactNode;
-  let action: ReactNode = null;
   if (connection.fullPairing) {
     // A full pairing the gateway granted less: its limit stands, and nothing asks again (§2).
     body = (
@@ -58,22 +53,12 @@ export function AccessBar({ bot, connection }: { bot: string; connection: Connec
             <b>The request was denied.</b> Nothing changed. This device can still read.
           </>
         );
-        action = (
-          <button type="button" className="button" onClick={ask}>
-            Request again
-          </button>
-        );
         break;
       case "expired":
         body = (
           <>
             <b>The request expired</b> before it was approved.
           </>
-        );
-        action = (
-          <button type="button" className="button" onClick={ask}>
-            Request again
-          </button>
         );
         break;
       case "error":
@@ -83,11 +68,6 @@ export function AccessBar({ bot, connection }: { bot: string; connection: Connec
             <b>{upgrade.stopped ? UPGRADE_STOPPED : "Couldn't send the request."}</b>{" "}
             {upgrade.error}
           </>
-        );
-        action = (
-          <button type="button" className="button" onClick={ask}>
-            Try again
-          </button>
         );
         break;
       case "idle":
@@ -103,18 +83,10 @@ export function AccessBar({ bot, connection }: { bot: string; connection: Connec
             on this connection.
           </>
         );
-        action = (
-          <button type="button" className="button" data-variant="primary" onClick={ask}>
-            Request access
-          </button>
-        );
         break;
     }
   }
 
-  // Asking needs the gateway: while the connection is down the bar only explains. The engine
-  // gives a device its access when it is let in, so nothing is asked there.
-  if (connection.status !== "connected" || connection.engine) action = null;
   const pending = upgrade.status === "pending";
   return (
     <footer className="composer" data-readonly="true">
@@ -132,7 +104,6 @@ export function AccessBar({ bot, connection }: { bot: string; connection: Connec
             <span className="shelf-text" aria-live="polite">
               {body}
             </span>
-            {action}
           </div>
           {pending && upgrade.approveCommand && (
             <CommandLine command={upgrade.approveCommand} label="Copy approve command" />

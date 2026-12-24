@@ -142,6 +142,11 @@ export type TaskFile = {
   missing: boolean;
   size: number | null;
   updatedAt: number | null;
+  /**
+   * On the engine, the machine bots work on (`WorkMachine.id`) it was changed on: it is there, and
+   * is never read here. Absent for one changed on the engine's computer, and from an older engine.
+   */
+  worksOn?: string;
 };
 
 export type TaskFileList = {

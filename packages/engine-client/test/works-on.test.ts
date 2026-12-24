@@ -151,6 +151,20 @@ describe("where a bot works", () => {
     expect(await dialogOf({ needsSubscription: true })).toEqual([undefined, undefined]);
   });
 
+  it("#2531: whether files can be sent from a computer bots work on reaches the state as it said, and not before", () => {
+    const machine = { id: MACHINE, name: "Studio", createdAt: AT, lastSeenAt: AT, connected: true };
+    const told = (sendsFiles?: boolean) =>
+      foldShell(
+        initialState,
+        shell({ machines: [{ ...machine, ...(sendsFiles !== undefined && { sendsFiles }) }] }),
+        read,
+      ).workMachines;
+    const same = { id: MACHINE, name: "Studio", connected: true, lastSeenAt: AT };
+    expect(told(true)).toEqual([{ ...same, sendsFiles: true }]);
+    expect(told(false)).toEqual([{ ...same, sendsFiles: false }]);
+    expect(told()).toEqual([same]);
+  });
+
   it("#4529: a machine that brings its bots here says so in the state, and stops saying it once the engine does", () => {
     const machine = {
       id: MACHINE,

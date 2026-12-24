@@ -82,6 +82,15 @@ describe("F-783: what a pin is attached to", () => {
     }
   });
 
+  it("#2531: a file on another computer has a pin of its own, not that of one with its name at home", () => {
+    const home = { path: "report.md", workspacePath: "report.md" };
+    const there = { path: "report.md", workspacePath: null, worksOn: "m1" };
+    const keys = matchingKeys(taskFilePin(there, ENGINE, "t")!, "t");
+    expect(keys).toHaveLength(1);
+    expect(engineKeys(home, "t")).not.toContain(keys[0]);
+    expect(taskFilePin({ ...there, worksOn: "m2" }, ENGINE, "t")).not.toBe(keys[0]);
+  });
+
   it("a file handed over in the chat: that file in that task, never a same-named one elsewhere", () => {
     const file = { artifactId: "artifact-1", messageId: "m1", name: "plan.md" };
     expect(sentFilePin(file, "agent:otto:a")).toBe("sent:agent:otto:a:id:artifact-1");

@@ -78,6 +78,10 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.may":
     "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.forget.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.forget.may":
+    "static, the fields a request may have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.fields":
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.may":
@@ -96,14 +100,6 @@ const ALLOWED: Record<string, string> = {
     "the notification of the one question that waits, gone with that question, those in `several`, and all at stop",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
-  "packages/core/src/des.ts:IP": "static, DES's initial permutation",
-  "packages/core/src/des.ts:FP": "static, DES's final permutation",
-  "packages/core/src/des.ts:E": "static, DES's expansion",
-  "packages/core/src/des.ts:P": "static, DES's round permutation",
-  "packages/core/src/des.ts:PC1": "static, DES's first key permutation",
-  "packages/core/src/des.ts:PC2": "static, DES's second key permutation",
-  "packages/core/src/des.ts:SHIFTS": "static, DES's key shifts",
-  "packages/core/src/des.ts:S": "static, DES's eight S-boxes",
   "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
   "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
@@ -157,11 +153,6 @@ const ALLOWED: Record<string, string> = {
     "static, the gateway's five createdVia values for other tools",
   "packages/core/src/origins.ts:OTHER_TOOL_CLASS":
     "static, the gateway's eleven route classes of other surfaces",
-  "packages/core/src/computer.ts:BUSY_REASONS": "static, the plugin's five busy codes",
-  "packages/core/src/computer-words.ts:SCREEN_CONTROL_STEPS":
-    "static, the four steps that turn on screen control",
-  "packages/core/src/desktop.ts:VIEW_ONLY_MESSAGES":
-    "static, the RFB client messages a watching viewer may send",
   "packages/core/src/stop-words.ts:STOP_NOW": "static, the three ways of typing Stop now",
   "packages/core/src/file-paths.ts:FILE_TOOLS": "static, four tool names",
   "packages/core/src/file-paths.ts:CHANGE_TOOLS": "static, three tool names",
@@ -199,7 +190,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/scopes.ts:READ_SCOPES": "static, one scope",
   "packages/core/src/scopes.ts:INTERACTIVE_SCOPES": "static, four scopes",
   "packages/core/src/scopes.ts:ADMIN_SCOPES": "static, five scopes",
-  "packages/core/src/scopes.ts:FULL_SCOPES": "static, six scopes",
   "packages/core/src/accounts.ts:SIGN_IN_BILLING":
     "static, the gateway's sign-ins known to be a plan or per token",
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
@@ -240,18 +230,6 @@ const ALLOWED: Record<string, string> = {
     "static, the outbox statuses still on their way",
   "packages/core/src/types.ts:initialState.openQuestions.open":
     "static, an empty list copied on write",
-  "packages/core/src/types.ts:initialState.computer.control":
-    "static, an empty list copied on write",
-  "packages/core/src/computer.ts:initialComputerState.control":
-    "static, an empty list copied on write",
-  "packages/core/src/computer.ts:readTabs>tabs":
-    "one answer; the tabs it lists, cut to `MAX_COMPUTER_TABS` before they are kept in the pane",
-  "packages/core/src/computer.ts:readNativeTabs>tabs":
-    "one answer of the gateway's own route; the task's tabs it lists, cut to `MAX_COMPUTER_TABS` before they are kept in the pane",
-  "packages/core/src/computer.ts:stopTask>sent.runIds":
-    "the empty list while the stop is sent; the answer replaces it, never grows it",
-  "packages/core/src/computer.ts:stopTask>stop.runIds":
-    "one answer; the runs it names, cut to `MAX_STOPPED_RUNS` before they are kept in the pane",
   "packages/core/src/notifications.ts:createNotifier>told":
     "at most `MAX_REQUESTS_TOLD` requests told of, each with its engine and task, the oldest let go first; cleared on stop",
   "packages/core/src/notifications.ts:createNotifier>held":
@@ -303,10 +281,6 @@ const ALLOWED: Record<string, string> = {
     "static, an empty list copied on write",
   "packages/core/src/accounts.ts:initialAccountsState.modelsRefused":
     "static, an empty list copied on write",
-  "packages/core/src/gateway-settings.ts:CLOSED_SUBTREES":
-    "static, the three subtrees All OpenClaw settings never changes",
-  "packages/core/src/gateway-settings.ts:REACH_SETTINGS":
-    "static, the one setting outside them that decides who can reach OpenClaw",
   "packages/core/src/usage.ts:initialUsage.budgets": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.limits.providers":

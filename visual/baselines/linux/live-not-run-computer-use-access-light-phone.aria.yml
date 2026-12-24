@@ -86,7 +86,6 @@
       - paragraph: Codex couldn't finish checking Computer Use, so your message didn't run.
       - paragraph: This happened on the previous attempt too. Sending again is unlikely to help.
       - paragraph: Turning off Computer Use needs full control of the gateway.
-      - button "Request admin access"
       - button "Try again"
       - button "Get help"
       - button "Details"

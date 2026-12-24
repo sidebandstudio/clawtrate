@@ -20,7 +20,6 @@ import type {
   ChatFileRead,
   ChatPictureRead,
   CheckoutDiff,
-  ComputerFrame,
   ComputerUseChange,
   CopyPlan,
   CreatedBot,
@@ -241,46 +240,36 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
                                                                                                 viewer: string;
                                                                                               }
                                                                                             : C extends {
-                                                                                                  type: "computerFrame";
+                                                                                                  type: "listMemory";
                                                                                                 }
-                                                                                              ? ComputerFrame | null
+                                                                                              ? MemoryList
                                                                                               : C extends {
-                                                                                                    type: "computerInput";
+                                                                                                    type: "readMemory";
                                                                                                   }
-                                                                                                ? {
-                                                                                                    sent: boolean;
-                                                                                                  }
+                                                                                                ? MemoryDocument
                                                                                                 : C extends {
-                                                                                                      type: "listMemory";
+                                                                                                      type:
+                                                                                                        | "checkRoutineCreate"
+                                                                                                        | "checkRoutineUpdate";
                                                                                                     }
-                                                                                                  ? MemoryList
+                                                                                                  ? RoutineSaveCheck
                                                                                                   : C extends {
-                                                                                                        type: "readMemory";
+                                                                                                        type: "readChatPicture";
                                                                                                       }
-                                                                                                    ? MemoryDocument
+                                                                                                    ? ChatPictureRead
                                                                                                     : C extends {
-                                                                                                          type:
-                                                                                                            | "checkRoutineCreate"
-                                                                                                            | "checkRoutineUpdate";
+                                                                                                          type: "readSentPicture";
                                                                                                         }
-                                                                                                      ? RoutineSaveCheck
+                                                                                                      ? SentPictureRead
                                                                                                       : C extends {
-                                                                                                            type: "readChatPicture";
+                                                                                                            type: "readChatFile";
                                                                                                           }
-                                                                                                        ? ChatPictureRead
+                                                                                                        ? ChatFileRead
                                                                                                         : C extends {
-                                                                                                              type: "readSentPicture";
+                                                                                                              type: "readUsageLimits";
                                                                                                             }
-                                                                                                          ? SentPictureRead
-                                                                                                          : C extends {
-                                                                                                                type: "readChatFile";
-                                                                                                              }
-                                                                                                            ? ChatFileRead
-                                                                                                            : C extends {
-                                                                                                                  type: "readUsageLimits";
-                                                                                                                }
-                                                                                                              ? ProviderLimits
-                                                                                                              : void;
+                                                                                                          ? ProviderLimits
+                                                                                                          : void;
 
 type TypeBefore =
   | "connect"
@@ -291,8 +280,6 @@ type TypeBefore =
   | "openSession"
   | "closeSession"
   | "reloadSession"
-  | "requestAccess"
-  | "requestFullControl"
   | "sendMessage"
   | "setReaction"
   | "setTurnLimit"
@@ -377,9 +364,6 @@ type TypeBefore =
   | "setBotModel"
   | "setModelDefaults"
   | "putBackModelDefaults"
-  | "saveGatewaySettings"
-  | "discardGatewaySettings"
-  | "settleGatewaySetting"
   | "putBackModel"
   | "setBotEffort"
   | "allowBotModel"
@@ -409,17 +393,6 @@ type TypeBefore =
   | "changeSidebar"
   | "computerShow"
   | "computerLeave"
-  | "computerTabs"
-  | "computerChoose"
-  | "computerWatch"
-  | "computerStopWatching"
-  | "computerFrame"
-  | "computerTake"
-  | "computerCancelTake"
-  | "computerInput"
-  | "computerRelease"
-  | "computerCheck"
-  | "computerStopTask"
   | "readUsage"
   | "readUsageLimits"
   | "changeBudget"

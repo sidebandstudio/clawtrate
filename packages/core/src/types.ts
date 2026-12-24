@@ -28,7 +28,6 @@ import type { OpenQuestion } from "./open-questions.ts";
 import type { ComputerState } from "./computer.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
-import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
@@ -280,13 +279,6 @@ export type ConnectionState = {
    * narrower grant is kept, said, and never asked again by itself.
    */
   fullPairing: boolean;
-  /**
-   * The one-time offer of full control to a pairing made with less, at a protected address
-   * on a host with secure storage (setup-effortless.md §6): `offer` until the person answers
-   * it, `settings` once they have (it stays in Settings, Gateway, Access), null where it
-   * doesn't apply. Read again at each hello.
-   */
-  fullOffer: "offer" | "settings" | null;
   upgrade: ScopeUpgradeState;
   deviceId: string | null;
   pairing: PairingRequest | null;
@@ -2214,6 +2206,11 @@ export type WorkMachine = {
   agents?: { agent: string; state: EngineAgent["state"] }[];
   /** It brings its own engine's bots to this one now; an older engine never says so. */
   bringing?: true;
+  /**
+   * Whether a bot there can send a file from there: false while its Clawtrate is too old. Absent
+   * until it has said, and from an older engine.
+   */
+  sendsFiles?: boolean;
 };
 
 /** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
@@ -2376,10 +2373,8 @@ export type ClawtrateState = {
    */
   openQuestions?: { kept: "gateway" | "device" | null; open: OpenQuestion[] };
   /**
-   * The Work pane's Computer tab (`computer.ts`): whether the gateway has the
-   * computer plugin, the latest control event of each bot's tab, and each
-   * viewer's pane. Never a ticket, a frame or a lease's generation of this
-   * device's own. Absent where a host does not show it.
+   * The gateway's own computer on the iPhone (`computer.ts`): whether the gateway has one, and
+   * each viewer's pane. Never a ticket. Absent where a host does not show it.
    */
   computer?: ComputerState;
   /**
@@ -2393,11 +2388,6 @@ export type ClawtrateState = {
    * Absent where a host does not read them.
    */
   usage?: UsageState;
-  /**
-   * OpenClaw's own settings (`gateway-settings.ts`): the edits waiting for one Save and restart,
-   * each with its baseline, and the last write's outcome. Absent until the first edit.
-   */
-  gatewaySettings?: GatewaySettingsState;
   /**
    * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
    * what happened and Undo. Absent until the first.
@@ -2571,7 +2561,6 @@ export const initialConnectionState: ConnectionState = {
   canApprove: false,
   canManage: false,
   fullPairing: false,
-  fullOffer: null,
   upgrade: initialScopeUpgrade,
   deviceId: null,
   pairing: null,
@@ -2607,15 +2596,7 @@ export const initialState: ClawtrateState = {
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
   openQuestions: { kept: null, open: [] },
-  computer: {
-    plugin: null,
-    native: null,
-    takeable: null,
-    desktop: null,
-    control: [],
-    panes: {},
-    thisMac: { status: "unavailable", bot: null },
-  },
+  computer: { desktop: null, panes: {} },
   usage: initialUsage,
 };
 

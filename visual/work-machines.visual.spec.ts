@@ -55,6 +55,7 @@ const CODE = {
   code: "PICTURESONLYABCDEFGH",
   expiresAt: NOW.getTime() + 5 * 60_000,
   host: "mac-mini.example.invalid",
+  key: "PicturesOnlyPicturesOnlyPicturesOnlyPicturE",
   engineId: "engine-pictures-only",
 };
 
@@ -159,7 +160,7 @@ for (const theme of ["dark", "light"] as const) {
           /Whoever controls this Mac can then do anything on the other computer that you can\.\s*On the other computer, run this/,
         );
         await expect(add).toContainText(
-          "clawtrate-engine work on && clawtrate-engine work join --address wss://mac-mini.example.invalid --engine engine-pictures-only",
+          "clawtrate-engine work on && clawtrate-engine work join --address 'wss://mac-mini.example.invalid#key=PicturesOnlyPicturesOnlyPicturesOnlyPicturE' --engine engine-pictures-only",
         );
         await picture(page, name("add"));
       });

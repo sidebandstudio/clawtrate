@@ -875,23 +875,9 @@ function PendingApproval({
         <FullRequest view={view} card={card} whole={whole} open={fullOpen} onToggle={setFullOpen} />
       )}
       {readOnly ? (
-        <>
-          <p className="request-ended">
-            You can read this request but not answer it from this device.
-          </p>
-          {!env.connection.fullPairing && !env.connection.engine && (
-            <div className="request-actions">
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                onClick={() => void env.send({ type: "requestAccess" })}
-              >
-                Request access
-              </button>
-            </div>
-          )}
-        </>
+        <p className="request-ended">
+          You can read this request but not answer it from this device.
+        </p>
       ) : (
         <>
           {card.decisionCut && !whole && (

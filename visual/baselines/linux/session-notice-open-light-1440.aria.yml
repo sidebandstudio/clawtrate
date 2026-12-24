@@ -64,8 +64,6 @@
       - paragraph: OpenClaw's own notice to the bot that another task changed.
       - paragraph: "Session \"agent:otto:backup-check\" changed (other actor). Reconcile before acting: session_status sessionKey \"agent:otto:backup-check\" changesSince 4."
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
   - status
 - status

@@ -685,18 +685,15 @@ test.describe("approval cards", () => {
     await expect(panel.locator("pre")).toHaveText(/^Nov 16/);
   });
 
-  test("F-163: a request this device can read but not answer has no decisions and offers Request access", async ({
+  test("F-163: a request this device can read but not answer has no decisions", async ({
     page,
   }) => {
     await openFixture(page, "commands=show&scene=approval-readonly", "light");
-    await recordCommands(page);
     const card = approvalCard(page);
     await expect(
       card.getByText("You can read this request but not answer it from this device."),
     ).toBeVisible();
     await expect(card.getByRole("button", { name: /Allow|Deny/ })).toHaveCount(0);
-    await card.getByRole("button", { name: "Request access" }).click();
-    expect(await sent(page)).toEqual([{ type: "requestAccess" }]);
   });
 
   test("F-163: on a connection without approval access neither the shortcut nor anything else sends a decision", async ({

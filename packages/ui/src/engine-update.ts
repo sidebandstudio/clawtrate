@@ -8,10 +8,13 @@ import type {
   EngineUpdateState,
 } from "@clawtrate/core";
 import {
+  ENGINE_REASONS,
   MAKE_ROOM,
   UPDATE_REASONS,
+  updateBackSaid,
   updateBusy,
   updateDiskFull,
+  updateFileKept,
   updateNoRoom,
   updateUnexpected,
   updateUnfinished,
@@ -50,10 +53,10 @@ const FAILURES: Record<
   "bad-signature": { why: () => UPDATE_REASONS["bad-signature"], retry: true },
   "bad-feed": { why: () => UPDATE_REASONS["bad-feed"], retry: true },
   "no-file": {
-    why: () => "There's no engine release for this kind of computer yet.",
+    why: () => ENGINE_REASONS["no-file"],
     retry: false,
   },
-  "not-newer": { why: () => "The newest release is older than this engine.", retry: false },
+  "not-newer": { why: () => ENGINE_REASONS["not-newer"], retry: false },
   "bad-download": { why: () => UPDATE_REASONS["bad-download"], retry: true },
   "bad-package": { why: () => UPDATE_REASONS["bad-package"], retry: true },
   busy: { why: (on) => updateBusy(`on ${on}`), retry: true },
@@ -78,7 +81,7 @@ const FAILURES: Record<
       "This engine wasn't installed from a release, so update it the way it was installed.",
     retry: false,
   },
-  failed: { why: (on) => `A file of the engine's on ${on} couldn't be changed.`, retry: true },
+  failed: { why: (on) => updateFileKept(`on ${on}`), retry: true },
 };
 
 /** The same for what a detail says in place of its reason. */
@@ -178,7 +181,7 @@ export function engineCard(
         return { title: "Restarting the engine…", actions: [], busy: true };
       case "rolled-back":
         return {
-          title: `The new engine didn't start, so ${on} went back to ${update.version}.`,
+          title: updateBackSaid(on, update.version),
           actions: [TRY_AGAIN],
         };
       case "failed": {
