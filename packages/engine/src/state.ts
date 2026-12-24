@@ -482,10 +482,11 @@ const SQL_CHATS_FROM = "SELECT id, person_id FROM tasks WHERE person_id IS NOT N
 const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, ${PERSON_WROTE} AS wrote,
              ${UNKNOWN_WORDS} AS unknown
            FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
-const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1 AND allowed = 'operate'
-             AND NOT ${PRESSED}
+const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1
+             AND ${allowedNow("messages")} = 'operate' AND NOT ${PRESSED}
            UNION SELECT person_id FROM handoffs
-           WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN} AND allowed = 'operate'`;
+           WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
+             AND ${allowedNow("handoffs")} = 'operate'`;
 // The engine's own answer from an "Always allow" before is nobody's.
 const SQL_DECIDED_BY = `SELECT DISTINCT answered_by FROM requests
            WHERE turn_id IN (SELECT value FROM json_each(?)) AND kind = 'approval'

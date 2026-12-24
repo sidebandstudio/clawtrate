@@ -669,6 +669,46 @@ it("#3617: a brief on a bot that doesn't ask leaves out the chats with a Member'
   expect(off.read).toMatchObject({ leftOut: 1 });
 });
 
+it.each([
+  ["what they wrote there", false],
+  ["a bot's reply from their words", true],
+])(
+  "#3617: once a Manager becomes a Member, a run that doesn't ask can't read a chat from before with %s, and its brief leaves it out",
+  async (_, reply) => {
+    const e = await engine({ asks: false });
+    addPerson(e.db, "kit", "manager");
+    const taskId = e.wrote(reply ? OWNERS : KITS);
+    if (reply) {
+      const turnId = e.begin(e.send(taskId, OWNERS));
+      const startedBy = { botId: BOT, taskId, turnId, tool: "message_bot" };
+      const started = e.commit("task.start", { botId: BOT, text: "Plan", startedBy });
+      const child = started.events.find(({ kind }) => kind === "message.sent")!.taskId;
+      e.end(turnId);
+      // Given to the call that waited for it, from words of Kit's alone.
+      e.db
+        .prepare(
+          "UPDATE handoffs SET reply_back = 4, person_id = 'kit', allowed = 'manage', given_at = 1 WHERE task_id = ?",
+        )
+        .run(String(child));
+    }
+    const leftOut = async () => {
+      const mine = await e.mine();
+      expect(await mine.brief()).toMatchObject(OK);
+      const { read } = e.record.view((state) => state.briefHandoff(mine.turnId))!;
+      e.end(mine.turnId);
+      return (read as { leftOut?: number }).leftOut ?? 0;
+    };
+    expect(await (await e.mine()).read(taskId)).toMatchObject(OK);
+    expect(await leftOut()).toBe(0);
+    e.commit("person.role.set", { personId: "kit", role: "member" }, OWNERS);
+    expect(await (await e.mine()).read(taskId)).toEqual(refused(unasked("kit")));
+    expect(await leftOut()).toBe(1);
+    // It goes by their role now.
+    e.commit("person.role.set", { personId: "kit", role: "manager" }, OWNERS);
+    expect(await (await e.mine()).read(taskId)).toMatchObject(OK);
+  },
+);
+
 it("#3617: someone else's typed answer in the owner's chat ends its use of their accounts, said once in the chat after", async () => {
   const e = await engine();
   const tokens = ["kit", "sam"].map((person) =>

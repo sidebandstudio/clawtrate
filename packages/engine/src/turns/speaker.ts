@@ -206,8 +206,9 @@ const NAMES_WHO: ReadonlySet<string> = new Set([
  * The events of a client's command, each message it sends, each routine it makes and each change
  * its decider gave `SENDER` stamped with who sent it, whatever the payload said. A chat it makes,
  * a new bot's main one too, keeps the person who sent it (`chatFrom`), but for one a routine's run
- * makes, which is from who the routine is. A chat's name keeps who gave it (`titledBy`). An answer
- * to a request keeps who gave it, and a file who put it or took it back.
+ * makes, which is from who the routine is, and a bot's next main chat (`nextMain`). A chat's name
+ * keeps who gave it (`titledBy`). An answer to a request keeps who gave it, and a file who put it
+ * or took it back.
  * Any other command's events are kept as made: the engine's own messages carry their speaker from
  * where they came.
  */
@@ -217,6 +218,7 @@ export function stamped(kind: string, from: From | undefined, event: NewEvent): 
   const who = senderOf({ from });
   if (event.kind === "task.titled")
     return { ...event, payload: { ...event.payload, titledBy: who } };
+  if (kind === "task.main.new") return event;
   if (event.kind === "task.created" && !kind.startsWith("checkin.")) {
     const speaker = person === undefined ? {} : { speaker: { person } };
     const titled = event.payload.title === "" ? {} : { titledBy: who };
@@ -505,6 +507,34 @@ export function chatOfTurn(state: StateView, turnId: string | undefined): { spea
   const turn = turnId === undefined ? undefined : state.turn(turnId);
   if (person !== undefined || turn === undefined) return chatFrom(state, person ?? null);
   return chatFrom(state, state.chatFrom(turn.taskId));
+}
+
+/**
+ * Whose a bot's next main chat is: whose the `last` one is, whoever starts it. With no last one, or
+ * once that person isn't in the team any more, it is the starter's. `said`: the line the chat
+ * gets when somebody else starts it.
+ */
+export function nextMain(
+  state: StateView,
+  last: string | undefined,
+  from: From | undefined,
+): { whose: { speaker?: Payload }; said?: { text: string; line: TaskLine; speaker?: Payload } } {
+  const person = last === undefined ? undefined : state.chatFrom(last);
+  // Null is the original owner; undefined for a device that is nobody's.
+  const starter = from?.owner ? null : from?.person;
+  if (person === undefined || (person !== null && stillHere(state, person) === null))
+    return { whose: chatFrom(state, starter ?? null) };
+  const whose = chatFrom(state, person);
+  if (starter === undefined || starter === person) return { whose };
+  const name = starter === null ? state.ownerName() : state.person(starter)?.name;
+  const line = {
+    kind: "main-started" as const,
+    ...(name !== undefined && { name }),
+    ...(starter === null && { owner: true as const }),
+  };
+  const said = { text: `${name ?? "The owner"} started a new main chat.`, line };
+  // Whose the line is, for `lineFor`, as in `stoppedBy`.
+  return { whose, said: starter === null ? said : { ...said, speaker: { person: starter } } };
 }
 
 /** Whose a chat a routine's run starts is: whose the routine is. */
