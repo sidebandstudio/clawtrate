@@ -962,7 +962,9 @@ it("F-523: a missing button or a different document leaves only the native menu"
   commit(win, "about:blank");
   press();
   expect(measure).toHaveBeenCalledTimes(1);
-  expect(send).toHaveBeenCalledTimes(1);
+  // The page may be told of its notifications meanwhile, once startup has read their file.
+  const keys = send.mock.calls.filter(([channel]) => channel === "clawtrate:window-menu-key");
+  expect(keys).toHaveLength(1);
   expect(recorded.popup).toHaveBeenCalledTimes(2);
   for (const [options] of recorded.popup.mock.calls)
     expect(options).toEqual({ window: win, x: 0, y: 40, sourceType: "keyboard" });
@@ -1583,6 +1585,10 @@ describe("Mac computer use at launch", () => {
     await win.listeners.get("ready-to-show")!();
     const embedded = recorded.computer!;
     expect(host.local).toHaveBeenCalledOnce();
+    // The last thing startup tells the page, once it has read the notifications' file.
+    await vi.waitFor(() =>
+      expect(recorded.calls).toContain("send clawtrate:notifications:changed with data"),
+    );
     recorded.calls.length = 0;
     await host.connect();
     expect(recorded.windows).toEqual([win]);
