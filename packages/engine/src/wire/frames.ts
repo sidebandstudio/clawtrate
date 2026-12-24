@@ -3890,7 +3890,8 @@ export interface MachineModels {
 
 /**
  * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
- * message first, without their messages; and the bots.
+ * message first, without their messages; and the bots. A run's step that changed no file sends none,
+ * so a task's `updatedAt` and `lastSequence` can be behind it.
  */
 export interface Shell {
   /** The last event sequence this state reflects. */
