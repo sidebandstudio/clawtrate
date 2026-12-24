@@ -942,6 +942,26 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     expect(native.announced).toEqual(["Otto is waiting for an answer", "Otto is waiting for you"]);
   });
 
+  it("#3617: says whom the wait is for where the engine names someone else; one for you as before", async () => {
+    const waiting = (kind: "approval" | "question", you: object, canAnswer?: object[]) => {
+      const card = { id: "card-1", runId: RUN, status: "pending", you, canAnswer } as never;
+      return transcript(
+        [run({ state: "waiting", pendingCards: [{ kind, id: "card-1", since: 10 }] })],
+        kind === "approval" ? { approvals: [card] } : { questions: [card] },
+      );
+    };
+    const others = { answer: false, decline: true, team: true };
+    const hear = await hearing(transcript([]));
+    await hear(waiting("question", others, [{ name: "Robin" }]));
+    await hear(waiting("question", { answer: true, decline: true, team: true }));
+    await hear(waiting("approval", others, [{ name: "Sam" }]));
+    expect(native.announced).toEqual([
+      "Otto is waiting for Robin",
+      "Otto is waiting for you",
+      "Otto is waiting for Sam",
+    ]);
+  });
+
   it("opened on a run going on, says nothing of it while the history loads empty, then only its end", async () => {
     const hear = await hearing(transcript([], { status: "loading", loadedAt: null }));
     await hear(transcript([run({ id: "run-a" })]));

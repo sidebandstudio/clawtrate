@@ -352,8 +352,9 @@ describe("#4647: a phone already connected lets a new device in", () => {
     const count = alerts.length;
 
     const join = await waitingJoin(set, phoneCodes().codes);
-    const { id } = phone.client.state.joining!.requests[0]!;
+    // The request comes on the phone's own socket, maybe after the joiner hears it waits.
     (await nextAlert(count + 1)).press(JOIN_WORDS.letIn);
+    const { id } = phone.client.state.joining!.requests[0]!;
     (await nextAlert(count + 2)).press("OK");
     const again = await nextAlert(count + 3);
     // The engine takes the answer only now: the phone had asked again, still told it waits.

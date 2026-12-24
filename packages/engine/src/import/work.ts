@@ -36,6 +36,7 @@ import {
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
@@ -580,7 +581,8 @@ function entriesOf(
   const entries: ChatEntry[] = [];
   if (message.text.trim() !== "") {
     const role = message.role === "user" ? "person" : "bot";
-    entries.push({ type: "message", source, role, text: message.text, at });
+    const by = message.writer && writtenIn(message.writer);
+    entries.push({ type: "message", source, role, text: message.text, at, ...(by && { by }) });
   }
   message.toolCalls.forEach((call, index) => {
     const title = cut(call.name || "Tool", TITLE_MAX_CHARS);

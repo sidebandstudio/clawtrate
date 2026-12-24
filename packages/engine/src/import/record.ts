@@ -9,7 +9,7 @@ import { checkPicture } from "../bots/bot.ts";
 import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
 import { othersWrote } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
-import { landedWriter, type KeptWriter } from "../moved-writer.ts";
+import { landedWriter, type KeptWriter, type Writer } from "../moved-writer.ts";
 import { TASK_DECIDERS } from "../tasks/commands.ts";
 import { SEVERAL } from "../turns/speaker.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
@@ -154,7 +154,7 @@ export type ChatEntry =
       role: "person" | "bot";
       text: string;
       at: number;
-      /** In a chat that moves, who wrote a message in the person's place (`moved-writer.ts`). */
+      /** Who wrote a message in the person's place, where it is told (`moved-writer.ts`). */
       by?: unknown;
     }
   | { type: "call"; id: string; title: string; at: number }
@@ -620,6 +620,9 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
         const turn = turnOf(place, entry.at, id);
         const { source, role, text, at } = entry;
         const status = person ? "sent" : "whole";
+        const by = entry.by as Writer | undefined;
+        // With several people here, nobody is known to be the owner of another product's home.
+        const told = from !== undefined || (by !== undefined && !(shared && by.who === "owner"));
         messages.push({
           id,
           source,
@@ -629,7 +632,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
           status,
           ordinal: ++ordinal,
           turnId: person ? null : turn,
-          ...(from && person && { writer: landedWriter(entry.by, from.computer, shared) }),
+          ...(told && person && { writer: landedWriter(entry.by, from?.computer, shared) }),
         });
         continue;
       }
@@ -791,8 +794,8 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
     }
     const message = db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal, source,
-         line_json, person_id, allowed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         line_json, person_id, allowed, unproven)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     let others = event.payload.others === true;
     let last = 0;
@@ -816,6 +819,8 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
         writer === undefined ? null : owners ? localPerson(db) : SEVERAL,
         // Any but the owner's is a Member's, whoever wrote it.
         writer === undefined || owners ? null : "operate",
+        // Typed by the owner, with nobody else behind it.
+        owners && writer.by?.in !== undefined ? 0 : null,
       );
       if (turnId !== null) ended.run(at, turnId);
       last = Math.max(last, at);
