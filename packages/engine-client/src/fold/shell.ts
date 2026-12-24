@@ -83,6 +83,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
       canAsk: {
         ...(bot.canAsk.without && { without: [...bot.canAsk.without] }),
         connected: bot.canAsk.connected,
+        ...(bot.canAsk.shellAndWeb && { shellAndWeb: bot.canAsk.shellAndWeb }),
       },
     }),
     ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),

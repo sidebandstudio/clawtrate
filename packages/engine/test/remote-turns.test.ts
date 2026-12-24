@@ -230,6 +230,8 @@ async function machineAndHome(
     there?: string[];
     name?: string;
     record?: (db: DatabaseSync) => void;
+    /** The agent program the machine runs `machineAgent` as. */
+    agent?: string;
   } = {},
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
@@ -302,7 +304,7 @@ async function machineAndHome(
     const stop = new AbortController();
     const running = startWork({
       home: work,
-      agents: new Map([["codex", machineAgent]]),
+      agents: new Map([[options.agent ?? "codex", machineAgent]]),
       env: MACHINE_ENV,
       signal: stop.signal,
     });
@@ -1112,6 +1114,31 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
           status: "failed",
           failureChoice: "rules",
           failureMessage: updateThereLine("Spare laptop", ["asking before using mail's send"]),
+        },
+      ]),
+    );
+  });
+
+  it("#5080: a bot whose computer has a Clawtrate from before commands and the web could be asked about isn't offered them, and with them on its list doesn't run and says to update it there", async () => {
+    const claude = "agent = 'claude', subscription = 'claude', subscription_chosen = 1";
+    const before = new ScriptedAgent({
+      turns: [],
+      capabilities: { canSteer: true, permissionModes: [...MODES], askFirst: true },
+    });
+    const at = await machineAndHome(before, claude, undefined, {
+      record: listed(["shell", "mcp__mail__send"]),
+      agent: "claude",
+    });
+    expect(await botNow(at.me, "Pip")).toMatchObject({
+      canAsk: { connected: true, shellAndWeb: "needs-update-there" },
+    });
+    await at.send("Hello.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        {
+          status: "failed",
+          failureChoice: "rules",
+          failureMessage: updateThereLine("Spare laptop", ["asking before running commands"]),
         },
       ]),
     );
