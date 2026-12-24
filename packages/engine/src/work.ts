@@ -30,6 +30,7 @@ import {
   CantAskEveryTimeError,
   checkAskFirst,
   checkRules,
+  COMMAND_TEXT_MAX_CHARS,
   engineToolPrompt,
   OWN_SETTINGS_FOLDERS,
   OwnSettings,
@@ -413,9 +414,10 @@ function changesWork(settings: OwnSettings, action: RequestAction | undefined): 
 
 /**
  * Makes an event as the home is sent it: a file a work item names inside the bot's folder here is
- * named from that folder, and the folder is "." in its detail, in a message and in a question. A
- * question's option keeps its id, which the answer names. An approval stays exact. No path here
- * names the home's.
+ * named from that folder, and the folder is "." in its detail, in a message, a question, a failed
+ * turn's words, a warning, and what a command says of itself. A question's option keeps its id,
+ * which the answer names. An approval stays exact, and so do a work item's title and input: they
+ * are what ran. No path here names the home's.
  */
 function outwardFrom(given: readonly (string | undefined)[]): (event: AgentEvent) => AgentEvent {
   // The longer first: one can end with the other.
@@ -464,6 +466,25 @@ function outwardFrom(given: readonly (string | undefined)[]): (event: AgentEvent
           label: asked(option.label, ASK_LABEL_MAX_CHARS),
         })),
         ...(event.text !== undefined && { text: without(event.text) }),
+      };
+    }
+    if (event.type === "turn_ended" && event.outcome === "failed") {
+      const { message } = event.failure;
+      if (message === undefined) return event;
+      return { ...event, failure: { ...event.failure, message: without(message) } };
+    }
+    if (event.type === "notice" && event.notice.kind === "warning") {
+      return { ...event, notice: { ...event.notice, text: without(event.notice.text) } };
+    }
+    if (event.type === "commands") {
+      const said = (text: string) => asked(text, COMMAND_TEXT_MAX_CHARS);
+      return {
+        ...event,
+        commands: event.commands.map((command) => ({
+          ...command,
+          ...(command.description !== undefined && { description: said(command.description) }),
+          ...(command.hint !== undefined && { hint: said(command.hint) }),
+        })),
       };
     }
     if (event.type !== "work_item") return event;

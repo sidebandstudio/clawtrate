@@ -24,6 +24,7 @@ import {
   ASK_PROMPT_MAX_CHARS,
   CantAskEveryTimeError,
   CodexAdapter,
+  COMMAND_TEXT_MAX_CHARS,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
   notHeldLine,
@@ -4895,6 +4896,64 @@ describe("a machine's own checks, whatever its home asks", () => {
     const picked = { requestId: "q1", answer: { optionId: `${given}/notes.md` } };
     expect(await at.call("s1", "respond", picked)).toMatchObject({ ok: true });
     expect(answers.at(-1)).toMatchObject(picked);
+  });
+
+  it("#2531: a failed turn's words, a warning and a command's words name the bot's folder there as \".\", and what ran stays exact", async () => {
+    const steps: ScriptStep[] = [];
+    const agent = new ScriptedAgent({ turns: [steps] });
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const folder = agent.opened[0]!.cwd;
+    const ran = { title: `cat ${folder}/a.md`, input: { command: "cat a.md", cwd: folder } };
+    // As an adapter leaves one it cut inside the folder.
+    const words = "w".repeat(COMMAND_TEXT_MAX_CHARS - 31);
+    steps.push(
+      {
+        type: "commands",
+        commands: [
+          {
+            name: "tidy",
+            kind: "skill",
+            description: `Tidies ${folder}.`,
+            hint: `${folder}/[file]`,
+          },
+          { name: "sort", kind: "command", hint: `${words} ${folder.slice(0, 30)}` },
+          { name: "root", kind: "command", hint: "/" },
+        ],
+      },
+      { type: "notice", notice: { kind: "warning", text: `Can't read ${folder}/b.json.` } },
+      { type: "work", id: "w1", kind: "command", status: "completed", ...ran },
+      {
+        type: "end",
+        outcome: "failed",
+        failure: { kind: "other", message: `${folder}/c.json isn't valid.`, requestLimit: true },
+      },
+    );
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    const events = () => at.heard.flatMap((body) => (body.event ? [body.event as AgentEvent] : []));
+    await settle(() =>
+      expect(events()).toContainEqual(
+        expect.objectContaining({
+          type: "turn_ended",
+          failure: { kind: "other", message: "./c.json isn't valid.", requestLimit: true },
+        }),
+      ),
+    );
+    expect(events()).toContainEqual({
+      type: "commands",
+      commands: [
+        { name: "tidy", kind: "skill", description: "Tidies ..", hint: "./[file]" },
+        { name: "sort", kind: "command", hint: `${words} ` },
+        { name: "root", kind: "command", hint: "/" },
+      ],
+    });
+    expect(events()).toContainEqual({
+      type: "notice",
+      notice: { kind: "warning", text: "Can't read ./b.json." },
+    });
+    expect(events()).toContainEqual(expect.objectContaining({ id: "w1", ...ran }));
   });
 
   it("#2531: a question its program's adapter cut inside the bot's folder there names no part of it, and a short one stays as it is", async () => {
