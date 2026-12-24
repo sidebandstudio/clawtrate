@@ -150,14 +150,15 @@ export const MACHINE_STEPS = ["connected", "installing", "keep-running", "connec
  */
 export const KEY_FOUND = {
   list: { other: "Key changed", none: "No key" },
-  words: (found: KeyFound, name: string, ssh: boolean) =>
+  /** `atStart`: the name as listed, for the head of a sentence. */
+  words: (found: KeyFound, name: string, ssh: boolean, atStart = name) =>
     found === "other"
       ? {
-          title: `${name} shows a new key`,
+          title: `${atStart} shows a new key`,
           line: `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on ${name}, ${ssh ? "press Connect again" : "make a setup code there and paste it here"}. If not, another computer may be answering at its address, so don't connect.`,
         }
       : {
-          title: `${name} has no key to show`,
+          title: `${atStart} has no key to show`,
           line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${ssh ? "press Connect again" : "paste a new setup code here"}.`,
           code: `${ENGINE_PROGRAM} pair --new-key`,
         },

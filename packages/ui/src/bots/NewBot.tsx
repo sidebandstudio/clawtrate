@@ -40,7 +40,7 @@ import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
-import { homeInside, inside } from "../computer-title.ts";
+import { homeInside } from "../computer-title.ts";
 import { homeLabel } from "../format.ts";
 import { systemName } from "../help-prompt.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
@@ -1594,7 +1594,7 @@ export function NewBot({
           </>
         );
       if (focus === "pending" || focus === "accepted")
-        return <Wait>Connecting to {home ? homeInside(home) : inside(computer)}…</Wait>;
+        return <Wait>Connecting to {home ? homeInside(home) : computer}…</Wait>;
       if (!canSubmitHere) {
         const resume = !focus && home && homeId !== botHomeId;
         return (

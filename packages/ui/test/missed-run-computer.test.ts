@@ -41,7 +41,8 @@ const brief = {
 
 it.each([
   ["this Mac", "this Mac"],
-  ["This Mac", "this Mac"],
+  // As a person called it.
+  ["This Mac", "This Mac"],
   ["this computer", "this computer"],
   ["This old Mac", "This old Mac"],
 ])(

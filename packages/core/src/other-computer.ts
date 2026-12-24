@@ -177,12 +177,20 @@ export type OtherComputerAnswer =
   | { kind: "connecting"; name: string }
   /**
    * For a code pasted on a listed computer's page: it was for another one, connected now by the
-   * name it is listed by, or still `connecting`, and the page's is as it was (`was`: that other one
-   * before: not listed, connected already, or listed and not connected); another change to the
-   * computers runs, and nothing was done; or the page's computer isn't listed any more, and nothing
-   * was done.
+   * name it is listed by, or still `connecting`, and
+   * the page's is as it was (`was`: that other one before: not listed, connected already, or listed
+   * and not connected); another change to the computers runs, and nothing was done; or the page's
+   * computer isn't listed any more, and nothing was done.
    */
-  | { kind: "another"; name: string; was: "new" | "connected" | "away"; connecting?: true }
+  | {
+      kind: "another";
+      /** As inside a sentence. */
+      name: string;
+      /** As the list has it, where that differs: "This Mac". */
+      listed?: string;
+      was: "new" | "connected" | "away";
+      connecting?: true;
+    }
   | { kind: "busy" }
   | { kind: "gone" };
 

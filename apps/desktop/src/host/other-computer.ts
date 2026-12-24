@@ -1028,6 +1028,9 @@ export async function withOtherComputer(
   const ownName = (kept: KeptComputer) =>
     isHere(kept) ? THIS_MAC : kept.name || computerOf(kept.host);
   const nameOf = ({ kept }: Remote) => kept.called ?? ownName(kept);
+  /** The same inside a sentence: this Mac's background engine is "this Mac", unless it was named. */
+  const insideOf = (remote: Remote) =>
+    isHere(remote.kept) && remote.kept.called === undefined ? "this Mac" : nameOf(remote);
   const load = async () => {
     const saved = await kept$.load();
     if (!saved) return [];
@@ -1256,7 +1259,7 @@ export async function withOtherComputer(
       ? {
           ...state.connection,
           engine: true as const,
-          computer: name,
+          computer: insideOf(focused),
           otherComputer,
           ...(focused.wait && { wait: focused.wait }),
         }
@@ -1723,8 +1726,16 @@ export async function withOtherComputer(
       };
     // The code is used up and the session kept, so it is no failure: its client goes on trying.
     const connecting = added.client.state.connection.status !== "connected";
-    if (!its)
-      return { kind: "another", name: nameOf(added), was, ...(connecting && { connecting }) };
+    if (!its) {
+      const [name, listed] = [insideOf(added), nameOf(added)];
+      return {
+        kind: "another",
+        name,
+        ...(listed !== name && { listed }),
+        was,
+        ...(connecting && { connecting }),
+      };
+    }
     return connecting && !switches
       ? { kind: "connecting", name: nameOf(added) }
       : { kind: "connected" };

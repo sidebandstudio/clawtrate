@@ -282,7 +282,7 @@ describe("an engine that says its bots can work on another computer", () => {
       botHomes: homes as unknown as BotHome[],
       connection: {
         ...connection,
-        computer: "This Mac",
+        computer: "this Mac",
         otherComputer: { name: "This Mac", host: "127.0.0.1", current: true, here: "this Mac" },
       },
     });

@@ -680,10 +680,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const { otherComputer } = state.connection;
     if (!otherComputer) return { ...state, botHomes };
     const name = codeName(otherComputer.name, known);
+    const { computer } = state.connection;
     const connection = {
       ...state.connection,
       otherComputer: { ...otherComputer, name },
-      ...(otherComputer.current && { computer: name }),
+      // This Mac's background engine is listed as "This Mac", and `computer` stays "this Mac".
+      ...(otherComputer.current && computer === otherComputer.name && { computer: name }),
     };
     return { ...state, botHomes, connection };
   };
@@ -963,10 +965,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const withMarked = (state: ClawtrateState): ClawtrateState => {
     const mark = marks.next();
     if (mark === null) return state;
+    const home = state.botHomes?.find((each) => each.id === mark.homeId);
+    // Said inside a sentence, where this Mac's background engine is "this Mac", unless it was named.
     const computer =
-      state.botHomes?.find((home) => home.id === mark.homeId)?.name ??
-      mark.client.state.connection.gatewayName ??
-      "";
+      home?.thisMac && home.called === undefined
+        ? "this Mac"
+        : (home?.name ?? mark.client.state.connection.gatewayName ?? "");
     if (saying?.id !== mark.id || saying.computer !== computer)
       saying = { id: mark.id, name: mark.name, computer, app: mark.app };
     return { ...state, deviceMarked: saying };

@@ -331,6 +331,14 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
           KEY_WORDS.there[why]("studio"),
           null,
         ],
+        // One a person called so: its name stays as it is, also at the head of the sentence.
+        [
+          phone("this Mac"),
+          { otherComputerPhoneCode: [noKey] },
+          elsewhere,
+          KEY_WORDS.there[why]("this Mac"),
+          null,
+        ],
         [add("studio"), { workCode: [noKey] }, elsewhere, KEY_WORDS.there[why]("studio"), null],
       ] as const) {
         await mount(page, answers as unknown as Parameters<typeof mount>[1], connection);

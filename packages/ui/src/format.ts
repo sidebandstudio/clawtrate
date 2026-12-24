@@ -109,7 +109,7 @@ export const hereOf = (connection: ConnectionState, platform?: string): string =
 
 /** The computer as the sidebar names it, including the local fallback. */
 export const computerLabel = (computer: string | undefined): string =>
-  (computer ?? "this computer").replace(/^this /, "This ");
+  atStart(computer ?? "this computer");
 
 /**
  * A machine's name at the head of a sentence: "This Mac", "Your computer". Only the app's own names

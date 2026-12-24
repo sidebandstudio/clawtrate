@@ -304,7 +304,7 @@ describe("Connect to another computer", () => {
   });
 
   it("#4082: says why a code pasted on a computer's page changed nothing: another change runs, or that computer isn't listed", () => {
-    const studio = { homeId: "home-studio", name: "studio" };
+    const studio = { homeId: "home-studio", name: "studio", listed: "studio" };
     expect(connectProblem({ kind: "busy" }, "this Mac", studio)).toEqual({
       line: "A computer is being added or removed. Try again when that's done.",
     });
