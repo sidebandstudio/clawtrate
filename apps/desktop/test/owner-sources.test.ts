@@ -299,10 +299,6 @@ const ALLOWED: Record<string, string> = {
     "static, an empty list copied on write",
   "packages/core/src/accounts.ts:initialAccountsState.modelsRefused":
     "static, an empty list copied on write",
-  "packages/core/src/gateway-settings.ts:CLOSED_SUBTREES":
-    "static, the three subtrees All OpenClaw settings never changes",
-  "packages/core/src/gateway-settings.ts:REACH_SETTINGS":
-    "static, the one setting outside them that decides who can reach OpenClaw",
   "packages/core/src/usage.ts:initialUsage.budgets": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.limits.providers":

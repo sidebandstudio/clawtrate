@@ -154,7 +154,6 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_QUESTION_CHARS` 2,048: questions
   - `MAX_RECORD_CHARS` 2,048: records as received
   - `MAX_RUN_TEXT_CHARS` 16,384: a run's text
-  - `MAX_SETTING_PATH_CHARS` 200: the key of one of OpenClaw's settings that Clawtrate changes
   - `MAX_STEP_BODY_CHARS` 2,048: step texts
   - `MAX_T3_REASON_CHARS` 1,024: what became of a call to T3 Code, in the engine's words
   - `MAX_T3_SENT_CHARS` 2,000: the start of what a bot sent to T3 Code, on its step. The engine keeps up to 20,000 characters, and the open card reads the whole of a longer one with its call

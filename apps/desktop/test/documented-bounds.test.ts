@@ -51,7 +51,6 @@ import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
 import * as desktop from "../../../packages/core/src/desktop.ts";
 import * as fileNames from "../../../packages/core/src/file-names.ts";
 import * as files from "../../../packages/core/src/files.ts";
-import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
 import * as notifications from "../../../packages/core/src/notifications.ts";
 import * as nothingNew from "../../../packages/core/src/nothing-new.ts";
@@ -335,7 +334,6 @@ const constantModules = {
   diagnostics,
   fileNames,
   files,
-  gatewaySettings,
   mapping,
   notifications,
   nothingNew,
