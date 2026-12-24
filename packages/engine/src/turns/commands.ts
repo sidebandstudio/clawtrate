@@ -1395,6 +1395,13 @@ function mayJoin(
   return said.every(({ by }) => by !== undefined && isTheirs(by));
 }
 
+/**
+ * Whether a message with `files` has to wait for a turn of its own while `running` goes: on a
+ * machine, files go ahead of a turn's start, never into one (`MachineHub.carry`).
+ */
+const filesWait = (running: Turn, files: readonly unknown[] = []): boolean =>
+  running.worksOn !== undefined && files.length > 0;
+
 /** What a person sends while a turn runs. Each is in the scope table. */
 const PERSON: Record<string, Decider> = {
   "message.send"(state, command, newId) {
@@ -1431,6 +1438,7 @@ const PERSON: Record<string, Decider> = {
       command.payload.queue === true ||
       !running.canSteer ||
       running.stopRequested ||
+      filesWait(running, carries.files) ||
       !mayJoin(state, running, command, { spoken: call !== undefined }) ||
       !wordsMayJoin(state, running.id, command.from)
     ) {
@@ -1628,6 +1636,7 @@ const PERSON: Record<string, Decider> = {
     }
     if (running !== undefined) {
       const joins =
+        !filesWait(running, message.files) &&
         mayJoin(state, running, command, { queued: message.id }) &&
         wordsMayJoin(state, running.id, { turnId: turn.id });
       if (!running.canSteer || running.stopRequested || !joins) {

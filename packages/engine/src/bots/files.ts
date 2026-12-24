@@ -412,6 +412,34 @@ export function writeFile(
   }
 }
 
+/**
+ * Opens a new file `name` in the last of `folders`, for its owner alone, to be written a part at a
+ * time: `confirmNewFile` before each. Refused when anything has the name.
+ */
+export function openNewFile(folders: readonly Folder[], name: string): number {
+  const fd = openSync(
+    join(lastOf(folders).path, name),
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    confirmNewFile(folders, name, fd);
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+  return fd;
+}
+
+/** Throws unless the open file is still the plain file `name` there, with no other name. */
+export function confirmNewFile(folders: readonly Folder[], name: string, fd: number): void {
+  confirm(folders);
+  const opened = fstatSync(fd);
+  if (opened.nlink !== 1 || !same(opened, entryAt(join(lastOf(folders).path, name)))) {
+    throw new BotError("invalid", "the file changed");
+  }
+}
+
 /** Writes a new file in a folder only this code knows yet, flushed. */
 export function writeNewFile(folder: string, name: string, data: string | Uint8Array): void {
   const fd = openSync(
