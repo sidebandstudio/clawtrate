@@ -230,7 +230,7 @@ describe("a bot's Settings on the engine", () => {
     expect(html).toContain("Quicker and costs more:");
     expect(html).not.toContain("gateway");
 
-    // Fast mode left on, on a model the list doesn't say can run fast: no switch beside it.
+    // Fast mode left on, on a model the list doesn't say can run fast: the switch says so.
     const unlisted = foldAccounts(
       { ...initialState, connection: connectionOf(true) },
       { ...listed, bots: [{ ...SHELL.bots[0]!, model: "gpt-old", fast: true }] },
@@ -238,7 +238,49 @@ describe("a bot's Settings on the engine", () => {
       9,
     ).accounts;
     expect(unlisted.bindings[0]).toMatchObject({ model: "gpt-old", fast: true });
-    expect(draw(true, "ready", unlisted)).not.toContain('data-testid="bot-fast-mode-switch"');
+    const left = draw(true, "ready", unlisted);
+    expect(left).toMatch(/aria-checked="true"[^>]*data-testid="bot-fast-mode-switch"/);
+    expect(left).toContain("gpt-old has no fast mode, so runs go at the usual speed.");
+    expect(left).not.toContain("Quicker and costs more:");
+  });
+
+  it("#4240: fast mode left on says the bot's model has none, only where that is known", () => {
+    const shown = (
+      models: { id: string; name: string; isDefault: boolean; fast: boolean }[],
+      { model = null, fast = true }: { model?: string | null; fast?: boolean } = {},
+      bot = BOT,
+    ) => {
+      const { accounts } = foldAccounts(
+        { ...initialState, connection: connectionOf(true) },
+        {
+          ...SHELL,
+          agents: [
+            {
+              ...{ agent: "codex", state: "ready", modelsListed: models.length > 0 },
+              models: models.map((each) => ({ ...each, efforts: [], defaultEffort: null })),
+            },
+          ],
+          bots: [{ ...SHELL.bots[0]!, model, fast }],
+        } as unknown as Parameters<typeof foldAccounts>[1],
+        { gatewayId: "gw", target: 1, connectedAt: 9 },
+        9,
+      );
+      const html = draw(true, "ready", accounts, { bot });
+      return /data-testid="bot-fast-mode-line">([^<]*)</.exec(html)?.[1] ?? null;
+    };
+    const slow = { id: "gpt-b", name: "GPT B", isDefault: true, fast: false };
+    const quick = { id: "gpt-a", name: "GPT A", isDefault: false, fast: true };
+    // The agent's own pick goes by the model it runs today; nothing is known while it names none.
+    const usual = "has no fast mode, so runs go at the usual speed.";
+    expect(shown([slow, quick])).toBe(`GPT B ${usual}`);
+    expect(shown([slow, quick], { model: "gpt-b" })).toBe(`GPT B ${usual}`);
+    expect(shown([{ ...slow, isDefault: false }, quick])).toBeNull();
+    expect(shown([slow, quick], { model: "gpt-a" })).toMatch(/^Quicker and costs more:/);
+    // Off, there is no switch, as ever; nor while the agent has listed nothing, or for a bot on
+    // another computer, whose models these aren't.
+    expect(shown([slow, quick], { fast: false })).toBeNull();
+    expect(shown([])).toBeNull();
+    expect(shown([slow, quick], {}, { ...BOT, worksOn: "m-mini" })).toBeNull();
   });
 
   it("#4240: a bot on an added subscription is shown that one's own models, not its agent's", () => {

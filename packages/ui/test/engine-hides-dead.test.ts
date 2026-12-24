@@ -229,7 +229,8 @@ describe("the main window and a task on the engine", () => {
     );
     expect(html).toContain('data-testid="task-effort-select"');
     expect(html).toContain('data-testid="task-fast-mode-switch"');
-    // Its own fast mode left on, on a model the list doesn't say can run fast: no switch.
+    // Its own fast mode left on, on a model not in a list that names only the agent's own pick:
+    // nothing is known of it, and there is no switch.
     const unlisted = (state: ClawtrateState): ClawtrateState => {
       const shown = listed(state);
       return {
@@ -246,6 +247,33 @@ describe("the main window and a task on the engine", () => {
     expect(text(draw(true, undefined, unlisted))).not.toContain(
       'data-testid="task-fast-mode-switch"',
     );
+    // #4240: with models listed, the switch stays while it is on, and says why it does nothing.
+    const left = (fast: boolean, more: Partial<Bot> = {}) =>
+      text(
+        draw(true, undefined, (state) => {
+          const shown = unlisted(state);
+          const models = [
+            ...shown.accounts.models,
+            { ...shown.accounts.models[0]!, id: "gpt-old", name: "GPT Old", supportsFast: false },
+          ];
+          return {
+            ...shown,
+            accounts: { ...shown.accounts, models },
+            bots: shown.bots.map((bot) => ({ ...bot, ...more })),
+            tasksByBot: {
+              ada: shown.tasksByBot.ada!.map((task) => ({
+                ...task,
+                fast: { mode: fast, from: "task" as const, own: fast },
+              })),
+            },
+          };
+        }),
+      );
+    const said = "GPT Old has no fast mode, so runs go at the usual speed.";
+    expect(left(true)).toContain(said);
+    expect(left(true)).toMatch(/aria-checked="true"[^>]*data-testid="task-fast-mode-switch"/);
+    expect(left(false)).not.toContain('data-testid="task-fast-mode-switch"');
+    expect(left(true, { worksOn: "m-mini" })).not.toContain('data-testid="task-fast-mode-switch"');
     // On a gateway the model goes by its id, as before.
     expect(text(draw(false, undefined, listed))).toContain('aria-label="Model: default"');
   });
