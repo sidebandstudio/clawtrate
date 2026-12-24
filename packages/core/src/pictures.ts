@@ -126,6 +126,14 @@ export const isReducedPictureSize = (bytes: number): boolean =>
   bytes > MAX_PICTURE_BYTES && bytes <= MAX_REDUCED_PICTURE_BYTES;
 
 /**
+ * Whether what follows a JPEG's marker isn't a length: the image's data, its start or end, or a
+ * marker that stands alone. Before the frame's header no size can be read past one: a decoder goes
+ * on from there in its own way.
+ */
+export const hasNoLength = (marker: number): boolean =>
+  marker <= 0x01 || (marker >= 0xd0 && marker <= 0xda);
+
+/**
  * A picture's width and height as its header says them, never decoded: what a viewer checks
  * before it decodes a picture to reduce it. Undefined when the header is cut short or says none.
  * The engine's agents read the same headers (`pictureSize` in `@clawtrate/agents`).
@@ -168,16 +176,32 @@ export function pictureDimensions(
   for (let offset = 2; has(offset, 4);) {
     if (view.getUint8(offset) !== 0xff) return undefined;
     const marker = view.getUint8(offset + 1);
+    // Any number of 0xFF may stand before a marker.
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
     if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
       return has(offset + 5, 4)
         ? { width: view.getUint16(offset + 7), height: view.getUint16(offset + 5) }
         : undefined;
     }
-    if (marker === 0xd9 || marker === 0xda) return undefined;
+    if (hasNoLength(marker)) return undefined;
     offset += 2 + view.getUint16(offset + 2);
   }
   return undefined;
 }
+
+/** The widest or tallest picture of a bot's that is decoded, and the most pixels. */
+const MAX_BOT_PICTURE_SIDE = 8192;
+const MAX_BOT_PICTURE_PIXELS = 16_000_000;
+/** Whether a bot's picture of this size, as its header says it, may be decoded. */
+export const isDecodableSize = ({ width, height }: { width: number; height: number }): boolean =>
+  width >= 1 &&
+  height >= 1 &&
+  width <= MAX_BOT_PICTURE_SIDE &&
+  height <= MAX_BOT_PICTURE_SIDE &&
+  width * height <= MAX_BOT_PICTURE_PIXELS;
 
 /** Whether a conversation draws pictures of this type (PNG, JPEG, GIF or WebP). */
 export function isShownPictureType(mimeType: string | null | undefined): boolean {

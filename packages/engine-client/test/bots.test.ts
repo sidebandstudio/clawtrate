@@ -13,12 +13,29 @@ import {
   PictureSaveRefused,
   reviewOf,
 } from "@clawtrate/core";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { BOT_COMMANDS } from "../src/commands/bots.ts";
 import { CHANGED_SINCE_READ, RETRY_FIRST_MS, type BotPurged } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+describe("the bots others deleted", () => {
+  it("#3617: an engine from before it kept them has none, and one that can't be asked isn't read", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address, {
+      // Asked under a kind it doesn't know, as an engine from before is.
+      rewrite: (frame) => {
+        if (frame.kind === "bots.deleted") frame.kind = "bots.deleted.later";
+      },
+    });
+    expect(await me.apply({ type: "listDeletedBots" })).toEqual({ bots: [] });
+    expect(await (await peer(address)).apply({ type: "listDeletedBots" })).toEqual({ bots: [] });
+    me.client.stop();
+    await expect(me.apply({ type: "listDeletedBots" })).rejects.toThrow();
+  });
+});
 
 describe("a bot's files on the engine", () => {
   it("F-714: a failed folder creation keeps the reserved ID for a confirmed retry", async () => {
@@ -101,6 +118,70 @@ describe("a bot's files on the engine", () => {
       stamp: at,
     });
     expect(changed.outcome).toBe("changed");
+  });
+
+  it("#5249: lists and opens notes and skills under names in any language, and saves, removes and puts back such a skill", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const put = (path: string, text: string) => {
+      const file = join(home, "bots", botId, path);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, text);
+    };
+    const [note, name] = ["memory/Caf\u00e9 & \u65c5\u884c notes.md", "Caf\u00e9 orders (new)"];
+    put(note, "Trains.");
+    put(`skills/${name}/SKILL.md`, "---\ndescription: Orders.\n---\n\nAsk first.\n");
+    put(".agents/skills/\u6f6e\u6c50 table/SKILL.md", "Read it.");
+
+    const { files } = await me.apply({ type: "listMemory", botId });
+    expect(files.map(({ path }) => path)).toEqual([note]);
+    expect(await me.apply({ type: "readMemory", botId, path: note })).toMatchObject({
+      content: "Trains.",
+    });
+    const own = async () => (await me.apply({ type: "listBotSkills", botId })).own;
+    const other = { name: "\u6f6e\u6c50 table", editable: false };
+    expect(await own()).toEqual([{ name, editable: true }, other]);
+    const skill = await me.apply({ type: "readBotSkill", botId, name });
+    expect(skill).toMatchObject({ name, description: "Orders.", editable: true });
+
+    const at = stamp(me.client);
+    await me.apply({
+      ...{ type: "saveBotSkill", botId, name, description: "Orders." },
+      ...{ text: "Ask twice.", hash: skill.hash, stamp: at },
+    });
+    expect((await me.apply({ type: "readBotSkill", botId, name })).text).toContain("Ask twice.");
+    const { archived } = await me.apply({ type: "removeBotSkill", botId, name, stamp: at });
+    expect(await own()).toEqual([other]);
+    await me.apply({ type: "restoreBotSkill", botId, archived, stamp: at });
+    expect(await own()).toHaveLength(2);
+  });
+
+  it("#5249: a note is listed with when it was last written, and with no date by an older engine", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const file = join(home, "bots", botId, "memory", "beds.md");
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, "Raised.");
+    const at = Date.UTC(2026, 10, 9, 6, 40);
+    utimesSync(file, new Date(at), new Date(at));
+    const list = async (as: Peer) => (await as.apply({ type: "listMemory", botId })).files;
+    expect(await list(me)).toMatchObject([{ path: "memory/beds.md", modifiedAt: at }]);
+    // The reader opens it from the bot's folder, as any other file there.
+    const read = { type: "readWorkspaceFile", botId, path: "memory/beds.md" } as const;
+    expect(await me.apply({ ...read, size: null, key: null })).toMatchObject({
+      status: "content",
+      kind: "text",
+      facts: { name: "beds.md", updatedAt: at },
+    });
+    const { listMemory } = BOT_COMMANDS;
+    const older = {
+      client: { read: async () => ({ files: [{ name: "memory/beds.md", size: 7, hash: "a" }] }) },
+    } as unknown as Parameters<typeof listMemory>[1];
+    expect((await listMemory({ type: "listMemory", botId }, older)).files).toEqual([
+      { path: "memory/beds.md", hash: "a", modifiedAt: null },
+    ]);
   });
 
   it("#3561: reads what the bot gets at the start of its next turn, its memory labelled, and changes nothing", async () => {

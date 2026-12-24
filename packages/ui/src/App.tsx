@@ -27,6 +27,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { connectionsAsked } from "./chat-links.ts";
+import { answerAppSetting } from "./app-settings.ts";
 import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
@@ -49,6 +50,7 @@ import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
+import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { watchTypedWords } from "./typed-words.ts";
 import { useUndoShortcut } from "./undo-shortcut.ts";
@@ -190,6 +192,8 @@ export function App({
   useUndoShortcut();
   // The chosen theme painted over the page, following the system where that is chosen.
   useLayoutEffect(() => appearanceStore().start(), []);
+  // What a bot the person asked from here changes of what this page keeps (#3873).
+  useEffect(() => bridge.onAppSetting?.((ask) => answerAppSetting(bridge, ask)), [bridge]);
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
   // takes the rail's list and the chat's place; on the connection screen, the whole window. Each
   // time it is asked for it opens afresh, on the section asked for.
@@ -300,6 +304,18 @@ export function App({
     : state.botHomes?.length
       ? onOther === "ended"
       : onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
+  // The engine shows this device nothing until its owner marked it: its code, in the bots' place.
+  const unclaimed = useUnclaimed(state) && screen === "shell" && !backgroundCover && !otherScreen;
+  // Kept here: the page is drawn in another place at phone width, with the same code.
+  const markCode = useMarkCode(state.connection, unclaimed);
+  const waited = useRef(false);
+  useEffect(() => {
+    const over = waited.current && !unclaimed;
+    waited.current = unclaimed;
+    // The page went, and the keyboard with it.
+    if (over && (document.activeElement ?? document.body) === document.body)
+      firstControl()?.focus();
+  }, [unclaimed]);
   // When one screen replaces another and takes focus with it, focus the first
   // control of the new one. Not on launch: nothing had focus to lose. The other
   // computer's cover is the shell's: focus stays through its wait.
@@ -352,6 +368,11 @@ export function App({
   }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
+  /** Settings at the page of the computer in use, another one than this. */
+  const openComputer = () => {
+    openSettings("gateway");
+    setOpenMachine(state.connection.machine?.kept?.current === true ? "ssh" : "code");
+  };
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
   const [helpOpen, setHelpOpen] = useState(false);
   // The bot's failure it was opened from, when it was; the panel checks that bot too.
@@ -421,6 +442,7 @@ export function App({
                       subject={helpSubject}
                       build={updated.snapshot?.build}
                       onClose={() => setHelpOpen(false)}
+                      onOpenTask={drawn === "shell" ? openTask : undefined}
                     />
                   )}
                   {drawn !== "shell" && settings}
@@ -438,24 +460,17 @@ export function App({
                           : otherScreen
                             ? {
                                 cover: (
-                                  <OtherComputerCover
-                                    state={state}
-                                    onOpenMachine={() => {
-                                      openSettings("gateway");
-                                      setOpenMachine(
-                                        state.connection.machine?.kept?.current === true
-                                          ? "ssh"
-                                          : "code",
-                                      );
-                                    }}
-                                  />
+                                  <OtherComputerCover state={state} onOpenMachine={openComputer} />
                                 ),
                               }
-                            : {})}
+                            : unclaimed
+                              ? { cover: <UnclaimedCover code={markCode} /> }
+                              : {})}
                         info={info}
                         onUnreadCount={onUnreadCount}
                         railTop={railTop}
                         onOpenSettings={openSettings}
+                        onOpenComputer={openComputer}
                         settings={settings || null}
                         onCloseSettings={closeSettings}
                         inert={helpOpen}

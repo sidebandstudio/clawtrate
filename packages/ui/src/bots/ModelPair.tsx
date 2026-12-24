@@ -5,6 +5,7 @@
 // person's press only, and says once what changed (#565).
 
 import {
+  DEFAULT_MODEL,
   gatewayStamp,
   MAX_MODEL_ID_CHARS,
   modelIdProblem,
@@ -43,14 +44,20 @@ export function heldKey(provider: string, connection: ConnectionState, shown: bo
 /**
  * A screen's Refresh (#565): one at a time, on a press. The rows it found reach the menu through
  * the accounts; what changed is this screen's, held only while the screen shows the pair for the
- * provider and connection it was asked on (`shown` false, or the screen going, drops it).
+ * provider, account and connection it was asked on (`shown` false, or the screen going, drops it).
  */
-export function useModelList(provider: string, connection: ConnectionState, shown: boolean) {
+export function useModelList(
+  provider: string,
+  account: string | null,
+  connection: ConnectionState,
+  shown: boolean,
+) {
   const bridge = useBridge();
   const [refresh, setRefresh] = useState<HeldRefresh | null>(null);
   const stamp = gatewayStamp(connection);
-  const key = heldKey(provider, connection, shown);
-  // What was held, or still on its way, goes with the provider or connection it was for.
+  // An account's id starts with its provider's.
+  const key = heldKey(account ?? provider, connection, shown);
+  // What was held, or still on its way, goes with the account or connection it was for.
   const [heldFor, setHeldFor] = useState(key);
   if (heldFor !== key) {
     setHeldFor(key);
@@ -75,7 +82,7 @@ export function useModelList(provider: string, connection: ConnectionState, show
     };
     setRefresh({ status: "looking" });
     bridge
-      .invoke({ type: "refreshModels", provider, stamp })
+      .invoke({ type: "refreshModels", provider, ...(account && { account }), stamp })
       .then(keep, (error: unknown) =>
         keep({ status: "error", error: error instanceof Error ? error.message : String(error) }),
       );
@@ -101,10 +108,17 @@ export function rowFor(
 
 /**
  * What the menu lists for a provider: the agent's models, and the chosen model pinned first when
- * they don't have it, so it always has a checked row.
+ * they don't have it, so it always has a checked row. `choiceOnly`: the agent runs only on a model
+ * chosen, so its own pick isn't one to choose.
  */
-export function modelMenu(accounts: AccountsState, provider: string, model: string | null) {
-  const picker = modelsOf(accounts, provider);
+export function modelMenu(
+  accounts: AccountsState,
+  provider: string,
+  model: string | null,
+  choiceOnly = false,
+) {
+  const all = modelsOf(accounts, provider);
+  const picker = choiceOnly ? all.filter((each) => each.id !== DEFAULT_MODEL) : all;
   const row: CatalogModel | undefined = picker.find((m) => m.id === model);
   return {
     picker,
@@ -170,6 +184,7 @@ export function ModelPair({
   onModel,
   onEffort,
   placeholder,
+  choiceOnly = false,
   modelLabelShown = true,
   announce,
 }: {
@@ -186,12 +201,14 @@ export function ModelPair({
   onEffort: (effort: string) => void;
   /** Shown while no model is chosen: "Choose". */
   placeholder?: string;
+  /** The agent runs only on a model chosen (`BotBinding.modelChoice`): "OpenCode picks" isn't offered. */
+  choiceOnly?: boolean;
   /** False where a heading above already names Model: the select shows its value alone. */
   modelLabelShown?: boolean;
   /** The screen's polite announcer: what a Refresh found is said there once. */
   announce: (text: string) => void;
 }) {
-  const menu = modelMenu(accounts, provider, model);
+  const menu = modelMenu(accounts, provider, model, choiceOnly);
   const who = providerName(provider);
   const found = list.refresh;
   // A model goes by its name where it has one.
@@ -253,11 +270,12 @@ export function ModelPair({
     if ("error" in result) return setTypedError(result.error);
     // An id the menu lists is that row: one the picker disables can't be had by typing it.
     const listed = menu.picker.find((m) => m.id === result.id);
-    if (listed && !listed.available) return setTypedError("Not available");
+    if ((listed && !listed.available) || (choiceOnly && result.id === DEFAULT_MODEL))
+      return setTypedError("Not available");
+    backToSelect();
     stopTyping();
     setTypedId(result.id);
     onModel(result.id, listed);
-    requestAnimationFrame(backToSelect);
   };
 
   const rows: SelectRow[] = [];
@@ -272,7 +290,7 @@ export function ModelPair({
   rows.push({
     label: "Use another model…",
     note: "Type its id",
-    close: true,
+    close: "on",
     onSelect: () => setTyping(true),
   });
 
@@ -314,6 +332,7 @@ export function ModelPair({
               menu.picker.find((m) => m.id === next),
             );
           }}
+          onKeep={stopTyping}
           disabled={disabled}
           testId="model-select"
         />
@@ -353,8 +372,8 @@ export function ModelPair({
                   // Escape belongs to the field first, not the dialog around it.
                   event.preventDefault();
                   event.stopPropagation();
+                  backToSelect();
                   stopTyping();
-                  requestAnimationFrame(backToSelect);
                 }
               }}
             />

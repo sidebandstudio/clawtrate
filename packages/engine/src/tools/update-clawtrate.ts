@@ -39,8 +39,7 @@ function held(context: ToolContext): { updates: AskedUpdates; turnId: string } {
 async function newer(context: ToolContext, updates: AskedUpdates) {
   const found = await context.waitsFor(updates.check());
   const computer = context.computerName?.();
-  if (found.result === "failed")
-    return refuse(UPDATE_TOOL_WORDS.notChecked(updates.why(found.reason)));
+  if (found.result === "failed") return refuse(UPDATE_TOOL_WORDS.notChecked(updates.why(found)));
   if (found.result === "current") return UPDATE_WORDS.newest(computer, found.current);
   if (found.result === "updated") return UPDATE_WORDS.atNextStart(computer, found.to);
   return { from: found.current, to: found.newest, computer };
@@ -51,8 +50,8 @@ export const checkForUpdate = defineTool({
   description:
     "Looks for a newer version of Clawtrate for the computer you run on, as Settings › Updates " +
     "does. It changes nothing. Use it when the person asks whether Clawtrate there is up to date. " +
-    "It doesn't look for an update of the Clawtrate app on their Mac or iPhone. Returns the version " +
-    "it is on and the one that is out.",
+    "It doesn't look for an update of the Clawtrate app they are writing from: check_app_update " +
+    "does. Returns the version it is on and the one that is out.",
   input: {},
   async run(_input, context) {
     const found = await newer(context, held(context).updates);
@@ -70,7 +69,7 @@ export const updateClawtrate = defineTool({
     "for about a minute. when idle, the usual one, waits until no bot is at work, you included, so " +
     "finish your reply after it. when now stops every run at once, yours too, so it always asks the " +
     "person on a card; use it only when they said not to wait. It doesn't update the Clawtrate app " +
-    "on their Mac or iPhone: that is theirs, in Settings › Updates. The task shows a line now, and " +
+    "they are writing from: check_app_update downloads that. The task shows a line now, and " +
     "another after the restart that says whether it worked, so don't say yourself that it did. " +
     "cancel_update calls off one that still waits. Returns what was started, or why nothing was.",
   input: {
@@ -93,7 +92,7 @@ export const updateClawtrate = defineTool({
     if (typeof found === "string") return found;
     const { from, to, computer } = found;
     heldToRun(context);
-    if (now || runAsks(context, callScope(UPDATE_CALL))) {
+    if (now || context.checks?.asks(context) || runAsks(context, callScope(UPDATE_CALL))) {
       await ask(context, UPDATE_KEY, { card: UPDATE_WORDS.card(computer, to, now) });
       // Allow does what the card showed: one that came out meanwhile is another version.
       const still = await newer(context, updates);
@@ -111,6 +110,7 @@ export const updateClawtrate = defineTool({
     });
     if (receipt.status === "refused") return refuse(receipt.error ?? UPDATE_TOOL_WORDS.notHere);
     updates.begin(turnId, now);
+    context.checks?.repaired(context, () => true);
     const said = String(events.find((event) => event.kind === "message.sent")!.payload.text);
     return (
       `${said} The task shows a line saying so, and one that says how it went after the restart. ` +

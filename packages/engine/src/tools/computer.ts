@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
-import { macLevelOf } from "../bots/mac-level.ts";
+import { macLevelOf } from "../bots/mac-access.ts";
 import type { MacLevel } from "../wire/frames.ts";
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
@@ -19,7 +19,7 @@ import {
   type ComputerResult,
 } from "../computer.ts";
 import { defineTool, refuse, RuledOut, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
-import { askedBy, ownersTurn } from "../turns/speaker.ts";
+import { askedBy, ownersTurn, readIn } from "../turns/speaker.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { startedByOwn } from "./written.ts";
 
@@ -43,7 +43,9 @@ export const COMPUTER_RULES =
   "Only the person answers Mac permission dialogs. Never answer one yourself. " +
   "Before you click something that sends, posts, buys, deletes, or changes an account or a " +
   "setting for the person, ask them with ask_question, unless they already asked for exactly " +
-  "that. " +
+  "that. This is an approval: ask in a routine's run too. " +
+  "If the answer comes later as a new message, look again first, and ask again if anything has " +
+  "changed, such as the price, the recipient or the page. " +
   "If computer says the engine runs in the background, tell the person that plainly in " +
   "one line, and don't send them to permissions, System Settings or a restart: none of them " +
   "changes it. " +
@@ -129,7 +131,12 @@ async function ask(
   level: MacLevel,
   once: boolean,
 ) {
-  const by = once ? context.record.view((state) => askedBy(state, turnId)) : undefined;
+  const by = once
+    ? context.record.view(
+        (state) =>
+          askedBy(state, turnId) ?? (readIn(state, turnId) && "a chat someone else wrote in"),
+      )
+    : undefined;
   const request = {
     turnId,
     requestId: `computer-${randomUUID()}`,
@@ -237,8 +244,8 @@ type Waiting = { turnId: string; requestId: string; open: boolean };
 /**
  * Whether the run may use the Mac now. A run that a message from the bot itself started asks in its
  * task even while that is allowed (`asks`), and the owner's yes there holds for the rest of the run.
- * "Always allow" covers it as any other. With a team, none of these counts once a word in the turn
- * isn't the owner's: the run asks, and the yes is for that turn alone (`yes`).
+ * "Always allow" covers it as any other. With a team, none of these counts once a word in the turn,
+ * or in a chat it read, isn't the owner's: the run asks, and the yes is for that turn alone (`yes`).
  */
 const mayUse = (
   { record }: Pick<ToolContext, "record">,
@@ -278,7 +285,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         turnId: string;
         /** The bot's own message started it, and the owner has said no yes in it yet (`mayUse`). */
         asks: boolean;
-        /** Set once a word in the turn isn't the owner's: whether they have said yes to it. */
+        /** Set once a word it was given isn't the owner's: whether they have said yes to it. */
         yes?: boolean;
         stop: AbortController;
         busy: boolean;
@@ -443,7 +450,10 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       if (run.stop.signal.aborted) return refuse(stopped);
       if (run.busy) return refuse(words.inUse);
       run.busy = true;
-      if (record.view((state) => state.team() && !ownersTurn(state, turn.id))) run.yes ??= false;
+      const others = record.view(
+        (state) => state.team() && (!ownersTurn(state, turn.id) || readIn(state, turn.id)),
+      );
+      if (others) run.yes ??= false;
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       try {
         const allowed = () => mayUse(context, run);
@@ -721,6 +731,16 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         owner.stop.abort();
         host?.close();
       }
+    },
+    /**
+     * Ends the bot's use of the Mac on a yes for one run alone, which no setting keeps, and answers
+     * whether there was one. A card still open stays: it asks, as the bot should.
+     */
+    endOnce(botId: string): boolean {
+      if (owner?.botId !== botId || !owner.yes || owner.stop.signal.aborted) return false;
+      owner.stop.abort();
+      host?.close();
+      return true;
     },
     /**
      * The bot's level changed. A card open for the level before closes, and its call asks anew. Down

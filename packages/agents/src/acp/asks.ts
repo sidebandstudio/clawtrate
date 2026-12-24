@@ -161,6 +161,9 @@ interface Asked {
   readonly events: readonly RequestEvent[];
 }
 
+/** What the id of each request here starts with. */
+export const ACP_ASK = "acp:";
+
 /** The agent's requests waiting for the person. */
 export class OpenAsks {
   readonly #byEvent = new Map<string, Asked>();
@@ -171,7 +174,7 @@ export class OpenAsks {
     const events = ask.parts.map((part, index): RequestEvent => ({
       type: "request",
       turnId,
-      id: single ? `acp:${rpcId}` : `acp:${rpcId}/${index + 1}`,
+      id: `${ACP_ASK}${rpcId}${single ? "" : `/${index + 1}`}`,
       kind: part.kind,
       prompt: part.prompt,
       options: part.options,

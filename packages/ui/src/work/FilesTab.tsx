@@ -36,8 +36,8 @@ import { hostReadsSave } from "../BotFiles.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
-import { folderOf, shownFolder } from "./files-format.ts";
-import type { FileRequest } from "./links.tsx";
+import { folderOf, shownFolder, taskFileKey } from "./files-format.ts";
+import { choose, type FileRequest } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
@@ -102,6 +102,8 @@ export type Level =
       /** On the engine, its name and its folder in the engine's names (null: outside it). */
       name?: string;
       folder?: string | null;
+      /** On the engine, the other computer it was changed on (`TaskFile.worksOn`). */
+      worksOn?: string;
       size: number | null;
       view: View | null;
       stepId: string | null;
@@ -156,7 +158,9 @@ const levelKey = (level: Level) =>
     ? "task"
     : level.kind === "artifact"
       ? `artifact:${level.request.rowId}`
-      : `${level.kind}:${level.kind === "file" ? level.source : ""}:${level.path}`;
+      : level.kind === "file" && level.source === "task"
+        ? `file:${taskFileKey(level)}`
+        : `${level.kind}:${level.kind === "file" ? level.source : ""}:${level.path}`;
 
 /** Markers show in the workspace only when the task's folder is established as it. */
 const NO_MARKS = new Map<string, FileMark>();
@@ -216,7 +220,7 @@ export function FilesTab({
   onShowArtifact?: ((rowId: string) => void) | undefined;
   /** The file open in the reader, or null: so a step's "Back to <file>" knows. */
   onPathChange: (path: string | null) => void;
-  /** The pane has the whole window (a handed-over file's view asks for it). */
+  /** The pane has the whole window (the view of a handed-over file or a PDF asks for it). */
   wide?: boolean | undefined;
   onWide?: ((wide: boolean, asked?: boolean) => void) | undefined;
 }) {
@@ -275,7 +279,11 @@ export function FilesTab({
       stack: stack.filter((each) => each.kind !== "artifact"),
       scroll: scrolls.current,
     });
-    onPathChange(level.kind === "file" && level.source === "task" ? level.path : null);
+    onPathChange(
+      level.kind === "file" && level.source === "task" && level.worksOn === undefined
+        ? level.path
+        : null,
+    );
     // The handed-over file open now is the one to reopen; none once it is closed (F-634).
     keepOpen(
       gatewayOf(bridge.getState().connection),
@@ -286,6 +294,7 @@ export function FilesTab({
 
   const scroller = () => rootRef.current?.closest<HTMLElement>(".work-sections") ?? null;
   const push = (next: Level, from: string | null) => {
+    choose();
     const el = scroller();
     if (el) scrolls.current[levelKey(level)] = el.scrollTop;
     focusNext.current = openedTarget(next);
@@ -410,6 +419,7 @@ export function FilesTab({
     const target = to === "previous" ? from.previous : from.next;
     // A file the group opened, or one restored with its task, has no request in the pane.
     if (!target || level.kind !== "artifact") return;
+    choose();
     const moved = steppedRequest(level.request, target);
     if (artifactRequest) stepped.set(artifactRequest, moved);
     stepFocus.current = to;
@@ -613,6 +623,7 @@ export function FilesTab({
                   ? {
                       name: file.name,
                       folder: file.workspacePath === null ? null : folderOf(file.workspacePath),
+                      ...(file.worksOn !== undefined && { worksOn: file.worksOn }),
                     }
                   : {}),
                 size: file.size,
@@ -620,7 +631,7 @@ export function FilesTab({
                 stepId: null,
                 from: null,
               },
-              `task:${file.path}`,
+              taskFileKey(file),
             )
           }
           onWorkspace={() => push({ kind: "folder", path: "", from: null }, "workspace")}
@@ -673,7 +684,7 @@ export function FilesTab({
       )}
       {level.kind === "file" && (
         <Reader
-          key={`${level.source}:${level.path}:${request?.nonce ?? 0}`}
+          key={`${levelKey(level)}:${request?.nonce ?? 0}`}
           bridge={bridge}
           source={
             level.source === "task"
@@ -683,6 +694,8 @@ export function FilesTab({
                   path: level.path,
                   name: level.name,
                   folder: level.folder,
+                  worksOn: level.worksOn,
+                  botId,
                 }
               : {
                   kind: "workspace",
@@ -695,7 +708,10 @@ export function FilesTab({
                 }
           }
           bot={bot}
-          transcript={level.source === "task" ? transcript : undefined}
+          // No step names a file on another computer: one with its path is a file's at home.
+          transcript={
+            level.source === "task" && level.worksOn === undefined ? transcript : undefined
+          }
           list={level.source === "task" ? files.list : null}
           now={now}
           initialView={level.view}
@@ -705,6 +721,9 @@ export function FilesTab({
           onShowInChat={onShowInChat && ((stepId) => onShowInChat(stepId, { path: level.path }))}
           announce={announce}
           headingRef={headingRef}
+          wide={wide}
+          onWide={onWide}
+          creature={creature}
         />
       )}
       {level.kind === "artifact" && (
@@ -868,7 +887,10 @@ function TaskLevel({
   const all = list?.files ?? [];
   // A file being written that the list does not have yet shows at the top of Changed.
   const writingNew: TaskFile[] = [...marks]
-    .filter(([path, mark]) => mark === "writing" && !all.some((file) => file.path === path))
+    .filter(
+      ([path, mark]) =>
+        mark === "writing" && !all.some((file) => file.path === path && file.worksOn === undefined),
+    )
     .map(([path]) => ({
       path,
       workspacePath: null,
@@ -1224,12 +1246,12 @@ function TaskFileRow({
 }: TaskRowProps & { file: TaskFile; pin: RowPin | undefined }) {
   return (
     <FileRow
-      rowKey={`task:${file.path}`}
+      rowKey={taskFileKey(file)}
       name={file.name}
       folder={shownFolder(file.path, file.workspacePath) || null}
       size={file.size}
       updatedAt={file.updatedAt}
-      mark={marks.get(file.path)}
+      mark={file.worksOn === undefined ? marks.get(file.path) : undefined}
       missing={file.missing}
       bot={bot}
       now={now}
@@ -1255,7 +1277,7 @@ function FileGroup({
       <h3>{title}</h3>
       <ul className="file-list" aria-label={title}>
         {files.map((file) => (
-          <TaskFileRow key={file.path} file={file} pin={pinFor(file)} {...row} />
+          <TaskFileRow key={taskFileKey(file)} file={file} pin={pinFor(file)} {...row} />
         ))}
       </ul>
     </>

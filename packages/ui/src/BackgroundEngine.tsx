@@ -23,8 +23,10 @@ import { OpenSettings } from "./settings-close.ts";
 import {
   BACKGROUND_WORDS as W,
   backgroundRow,
+  BESIDE_ROW,
   botsOnScreen,
   isBareOffer,
+  unfinishedWords,
   type BackgroundButton,
   type BackgroundRow,
 } from "./background-engine.ts";
@@ -152,7 +154,9 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
       // The host's own words for a press that did nothing.
       else if (answer.kind === "busy" || answer.kind === "refused")
         setSaid({ ...still, words: answer.message });
-      else if (answer.kind === "working") setSaid({ ...still, words: W.working });
+      else if (answer.kind === "working")
+        setSaid({ ...still, words: unfinishedWords(bridge.getState()) });
+      else if (answer.kind === "sending") setSaid({ ...still, words: W.sending });
       else if (answer.kind === "sharing-off") setSaid({ row: on, sharing: true });
       else setSaid(null);
     };
@@ -247,12 +251,28 @@ function Card({
   size?: "sm" | undefined;
 }) {
   const [announcer, announce] = useAnnouncer();
+  const beside = row === BESIDE_ROW;
+  useEffect(() => {
+    if (beside) announce(W.nowBeside);
+  }, [beside, announce]);
+  const focused = useRef(false);
   const { main: mainRef, title } = useFocusOnShow(cover, announce);
   const { shown, words, press, pressed } = usePresses(engine, row);
   const bridge = useBridge();
   const enterLink = useEnterLink();
   const waitTitle = useRef<HTMLParagraphElement>(null);
   const join = waitingJoin(engine?.join);
+  const waits = join !== undefined;
+  // The wait went with the button the keyboard was on: its place stays on the card.
+  useEffect(() => {
+    if (!waits && focused.current && document.activeElement === document.body)
+      title.current?.focus({ preventScroll: true });
+  }, [waits, title]);
+  const place = {
+    onFocus: () => void (focused.current = true),
+    // The window going to the back takes nothing from the card.
+    onBlur: () => void (focused.current = !document.hasFocus()),
+  };
   const drawn = shown ?? row;
   const held = useHeldPress({
     said: `${drawn.title}${drawn.line ?? ""}`,
@@ -262,7 +282,12 @@ function Card({
   const { grey, main } = Buttons({ row: drawn, pressed, press, mainRef, size });
   if (join)
     return (
-      <div className="facts settings-card" data-testid="background-engine" onClickCapture={held}>
+      <div
+        className="facts settings-card"
+        data-testid="background-engine"
+        onClickCapture={held}
+        {...place}
+      >
         <JoinWaiting join={join} computer="this Mac" title={waitTitle} />
         <div key="wait" className="settings-card-row other-actions">
           <JoinButtons
@@ -275,7 +300,12 @@ function Card({
       </div>
     );
   return (
-    <div className="facts settings-card" data-testid="background-engine" onClickCapture={held}>
+    <div
+      className="facts settings-card"
+      data-testid="background-engine"
+      onClickCapture={held}
+      {...place}
+    >
       <div className="settings-card-row">
         <span className="settings-card-text" role={cover ? "status" : undefined}>
           <span className="settings-card-title other-wrap" ref={title} tabIndex={-1}>
@@ -300,7 +330,7 @@ function Card({
           {words}
         </p>
       )}
-      {cover && announcer}
+      {(cover || beside) && announcer}
     </div>
   );
 }
@@ -388,11 +418,17 @@ export function BackgroundEngineCard({ wrap, size }: { wrap?: string; size?: "sm
   const engine = state.connection.backgroundEngine;
   const beside = engine?.app === "beside" ? engine : undefined;
   useLookOnOpen(beside);
-  const row = backgroundRow(beside, {
+  const drawn = backgroundRow(beside, {
     read: true,
     listed: listedOf(state),
     app: bridge.info?.version ?? "",
   });
+  // Listed after a wait for a yes, or by Connect after one, while this card was on screen.
+  const [cameIn, setCameIn] = useState(false);
+  const comesIn = waitingJoin(beside?.join) !== undefined || beside?.offer === "let-in";
+  if (comesIn && !cameIn) setCameIn(true);
+  const listed = state.botHomes?.some((home) => home.thisMac && !home.current) === true;
+  const row = drawn ?? (cameIn && beside?.state === "open" && listed ? BESIDE_ROW : null);
   if (row === null) return null;
   const card = <Card engine={beside} row={row} size={size} />;
   return wrap === undefined ? card : <div className={wrap}>{card}</div>;

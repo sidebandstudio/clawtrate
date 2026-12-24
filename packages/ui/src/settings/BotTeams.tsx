@@ -52,6 +52,7 @@ import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { CoveredBot } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { holdWords } from "../unsent-here.ts";
+import { startsChats } from "../whose.ts";
 import homes from "../assets/team-homes.webp";
 import outreach from "../assets/team-outreach.webp";
 import release from "../assets/team-release.webp";
@@ -263,7 +264,10 @@ export function BotTeamsSection({
     addLinkWords({ gatewayId: gatewayId!, taskKey, text, onlyEmpty: true, over });
     onOpenBot!(asked!.id);
   };
-  const chats = onOpenTask !== null && connection.canOperate;
+  const opens = onOpenTask !== null && connection.canOperate;
+  const starts = opens && (!lead?.bot || startsChats(connection, lead.bot));
+  /** The chat this team has: whoever may start none there still reads it. */
+  const read = opens && lead?.bot ? (team?.chatKey ?? null) : null;
   const removeTeam = canManage && team !== null && (
     <button
       type="button"
@@ -349,13 +353,13 @@ export function BotTeamsSection({
                   )}
                 </p>
                 {lead !== null
-                  ? chats && (
+                  ? (starts || read !== null) && (
                       <button
                         type="button"
                         className="button"
                         data-testid="open-team-chat"
                         disabled={busy}
-                        onClick={() => openChat(team)}
+                        onClick={() => (starts ? openChat(team) : onOpenTask!(lead.botId, read!))}
                       >
                         <ChatsIcon />
                         Open chat
@@ -404,7 +408,7 @@ export function BotTeamsSection({
               {team.example !== null && (
                 <SettingsCard testId="team-example">
                   <SettingsRow icon={<SparkIcon />} title="Example task" line={team.example}>
-                    {chats && lead !== null && (
+                    {starts && lead !== null && (
                       <button
                         type="button"
                         className="button"

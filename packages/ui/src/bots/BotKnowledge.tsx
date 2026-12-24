@@ -1034,7 +1034,7 @@ export function KnowledgePage({
                       </span>
                       {gone !== null && <span className="kn-line">{fileGoneLine(gone)}</span>}
                     </span>
-                    {admin && optionsButton(key, each.text.slice(0, 40))}
+                    {admin && !each.cantChange && optionsButton(key, each.text.slice(0, 40))}
                   </div>
                   {options === key && (
                     <div className="b-actions kn-end kn-options">

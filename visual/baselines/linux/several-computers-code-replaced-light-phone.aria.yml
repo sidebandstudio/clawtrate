@@ -4,6 +4,6 @@
   - heading "studio" [level=3]
   - text: Setup code Another Clawtrate answers at its address now. If you installed it again there, paste a new setup code. Not connected
   - button "Paste a setup code"
-  - button "Remove studio from This Mac…"
+  - button "Remove studio from this Mac…"
   - status
 - status

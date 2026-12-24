@@ -84,3 +84,13 @@ it("#3535: my spoken message stays off the hidden badge while queued or running,
       expect(badgeCount({ otto: [failure] }, {}, null, heard, calling)).toBe(1);
   }
 });
+
+it("#3617: another person's chat has no place on the badge while it waits for someone else, and one's own keeps it", () => {
+  const badge = (each: Task) => badgeCount({ otto: [each] }, {}, null);
+  const own: Task = { ...task(100), status: "running", waitsForOthers: true };
+  expect(own.unread).toBe(true);
+  expect(badge(own)).toBe(1);
+  expect(badge({ ...own, cantWrite: true })).toBe(0);
+  const mine = { status: "waiting", waitingFor: "approval", cantWrite: true } as const;
+  expect(badge({ ...task(100), ...mine })).toBe(1);
+});

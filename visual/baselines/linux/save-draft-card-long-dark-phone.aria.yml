@@ -1,0 +1,14 @@
+- region "Save this draft?":
+  - heading "Save this draft?" [level=2]
+  - paragraph: Otto asks to save it to the Gmail drafts of desk@example.com. It isn't sent.
+  - article "The draft":
+    - term: From
+    - definition: desk@example.com
+    - term: To
+    - definition: ferry@example.com
+    - term: Cc
+    - definition: dock@example.com
+    - heading "Berths for Monday" [level=3]
+    - paragraph: Berth 1 is free from nine. Berth 2 is free from nine. Berth 3 is free from nine. Berth 4 is free from nine. Berth 5 is free from nine. Berth 6 is free from nine. Berth 7 is free from nine. Berth 8 is free from nine. Berth 9 is free from nine. Berth 10 is free from nine. Berth 11 is free from nine. Berth 12 is free from nine. Berth 13 is free from nine. Berth 14 is free from nine. Berth 15 is free from nine. Berth 16 is free from nine. Berth 17 is free from nine. Berth 18 is free from nine. Berth 19 is free from nine. Berth 20 is free from nine. Berth 21 is free from nine. Berth 22 is free from nine. Berth 23 is free from nine. Berth 24 is free from nine. Berth 25 is free from nine. Berth 26 is free from nine. Berth 27 is free from nine. Berth 28 is free from nine. Berth 29 is free from nine. Berth 30 is free from nine. Berth 31 is free from nine. Berth 32 is free from nine. Berth 33 is free from nine. Berth 34 is free from nine. Berth 35 is free from nine. Berth 36 is free from nine. Berth 37 is free from nine. Berth 38 is free from nine. Berth 39 is free from nine. Berth 40 is free from nine. Berth 41 is free from nine. Berth 42 is free from nine. Berth 43 is free from nine. Berth 44 is free from nine. Berth 45 is free from nine. Berth 46 is free from nine. Berth 47 is free from nine. Berth 48 is free from nine. Berth 49 is free from nine. Berth 50 is free from nine. Berth 51 is free from nine. Berth 52 is free from nine. Berth 53 is free from nine. Berth 54 is free from nine. Berth 55 is free from nine. Berth 56 is free from nine. Berth 57 is free from nine. Berth 58 is free from nine. Berth 59 is free from nine. Berth 60 is free from nine. Berth 61 is free from nine. Berth 62 is free from nine. Berth 63 is free from nine. Berth 64 is free from nine. Berth 65 is free from nine. Berth 66 is free from nine. Berth 67 is free from nine. Berth 68 is free from nine. Berth 69 is free from nine. Berth 70 is free from nine. Berth 71 is free from nine. Berth 72 is free from nine. Berth 73 is free from nine. Berth 74 is free from nine. Berth 75 is free from nine. Berth 76 is free from nine. Berth 77 is free from nine. Berth 78 is free from nine. Berth 79 is free from nine. Berth 80 is free from nine. The last word.
+  - button "Save draft"
+  - button "Don't save"

@@ -1,0 +1,68 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+      - button "Notifications"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Notifications":
+  - heading "Notifications" [level=3]
+  - group "This Mac":
+    - heading "This Mac" [level=4]
+    - text: Notifications on this Mac
+    - button "About Notifications on this Mac"
+    - text: Get an alert when a bot needs you or finishes.
+    - switch "Notifications on this Mac" [checked]
+    - text: Quiet hours
+    - button "About Quiet hours"
+    - text: Pause notifications during these hours. Quiet hours here don't apply to your iPhone.
+    - switch "Quiet hours"
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - text: Juniper Off until tomorrow, 8 AM
+    - 'button "Juniper: Off for a while"': Off for a while
+    - switch "Juniper"
+    - text: Marlow Off until 7 PM
+    - 'button "Marlow: Off for a while"': Off for a while
+    - switch "Marlow"
+    - group "Marlow":
+      - text: Until
+      - textbox "Until": 19:00
+    - text: Otto
+    - switch "Otto" [checked]
+    - text: Pip
+    - 'button "Pip: Off for a while" [expanded]': Off for a while
+    - menu "Pip":
+      - menuitem "For an hour"
+      - menuitem "Until tomorrow morning": Until tomorrow morning Tomorrow, 8 AM
+      - menuitem "Until…"
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands
+    - switch "Quartermaster of the Family Calendar and Errands" [checked]
+  - group "Your iPhone":
+    - heading "Your iPhone" [level=4]
+    - text: Phone notifications Set on the iPhone, in Clawtrate's Settings.
+  - status: Notifications off for Marlow until 7 PM
+- status

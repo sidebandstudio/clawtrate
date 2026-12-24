@@ -7,11 +7,15 @@ import type {
 import { hereOf, machineName } from "./format.ts";
 import { versionLabel } from "./version-label.ts";
 
+export { downloadBlocked } from "@clawtrate/core";
+
 type Reason = Extract<DesktopUpdateState, { kind: "handoff-failed" }>["reason"];
 const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "windows-install-pending-trial": "Restart to update on Windows is unavailable in this build.",
   "build-not-signed": "This build can't install updates itself.",
   "no-installer-path": "Clawtrate can't install updates on this system.",
+  "windows-folder-quote":
+    "This copy can't update itself because the path to its folder has an apostrophe. Download the new installer from clawtrate.dev/download/windows, quit Clawtrate, then run it.",
   "artifact-changed": "Couldn't verify the saved update again.",
   "mac-designated-requirement": "The update doesn't meet this app's macOS signing requirement.",
   "inspection-failed": "Couldn't finish checking the downloaded update.",
@@ -92,15 +96,6 @@ export function inspectionFailureDetails(
     `Error code: ${f.errorCode ?? "none"}`,
     `Duration: ${f.durationMs} ms`,
   ].join("\n");
-}
-
-export function downloadBlocked(install: DesktopUpdateSnapshot["install"]) {
-  return (
-    install.kind === "unavailable-in-this-build" &&
-    (install.reason === "build-not-signed" ||
-      install.reason === "windows-install-pending-trial" ||
-      install.reason === "no-installer-path")
-  );
 }
 
 export function restartCapability(s: DesktopUpdateSnapshot) {
@@ -249,3 +244,7 @@ export function restartStopsLine(state: BotsShown): string | null {
     ? `1 run on ${here.name} stops when Clawtrate restarts.`
     : `${runs} runs on ${here.name} stop when Clawtrate restarts.`;
 }
+
+/** After that warning, where the update also installs with no press (`installsByItself`). */
+export const OR_LEAVE_IT =
+  "Or leave it. It installs by itself while you're away and no bot is working.";

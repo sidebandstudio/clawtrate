@@ -449,6 +449,7 @@ test.describe("1440 dark", () => {
         await updateButton(page).click();
         await expect(panel(page)).toContainText("1 run on this Mac stops when Clawtrate restarts.");
         await expect(panel(page)).not.toContainText("Your bots keep working");
+        await expect(panel(page)).not.toContainText("Or leave it");
         await settle(page);
         await expect(panel(page)).toHaveScreenshot(`titlebar/panel-here-${size.name}-dark.png`);
         // While the panel is open: a second run starts, then both end.
@@ -468,6 +469,22 @@ test.describe("1440 dark", () => {
         await expect(restarting).not.toContainText("Your bots keep working");
         await settle(page);
         await expect(page).toHaveScreenshot(`titlebar/restarting-here-${size.name}-dark.png`);
+      });
+
+      test(`#5276: beside Restart, that the update also installs by itself, only while a run would stop (${size.name})`, async ({
+        page,
+      }) => {
+        await openFixture(page, "scene=main&updates=ready&buildTrack=nightly&leave=on", "dark");
+        await setFixture(page, "here");
+        await showList(page);
+        await updateButton(page).click();
+        await expect(panel(page)).toContainText(
+          "1 run on this Mac stops when Clawtrate restarts. Or leave it. It installs by itself while you're away and no bot is working.",
+        );
+        await settle(page);
+        await expect(panel(page)).toHaveScreenshot(`titlebar/panel-leave-it-${size.name}-dark.png`);
+        await setFixture(page, "ended");
+        await expect(panel(page)).not.toContainText("Or leave it");
       });
     });
 

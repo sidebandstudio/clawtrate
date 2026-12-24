@@ -25,6 +25,7 @@ import { join } from "node:path";
 import type { TurnFile } from "@clawtrate/agents";
 import { receiveBotFiles } from "../bots/index.ts";
 import type { EngineRecord } from "../record.ts";
+import type { FileToCarry } from "../carry.ts";
 import type { FileStore } from "../tools/files.ts";
 
 /** Why a turn could not start with its files. */
@@ -68,6 +69,11 @@ export interface TaskFiles {
    * `given`: the agent was given the message before, so the copies already there are the bot's.
    */
   receive(taskId: string, botId: string, fileIds: readonly string[], given: boolean): TurnFile[];
+  /**
+   * The task's files as they go to the machine its bot works on, read from the store: nothing is
+   * copied here. Its reads throw `FILES_NOT_READY`.
+   */
+  stored(taskId: string, fileIds: readonly string[]): FileToCarry[];
   /** The task's own folder the copies go in, whether any is there yet or not. */
   folder(taskId: string): string;
   /** Stops removing folders as tasks go, and copies no agent was given. */
@@ -271,6 +277,21 @@ export function createTaskFiles(
       for (const part of parts) ungiven.delete(part);
       return files;
     },
+    stored: (taskId, fileIds) =>
+      fileIds.flatMap((id) => {
+        const row = storedRow(taskId, id);
+        if (row === null) return [];
+        const hash = String(row.hash);
+        const read = (offset: number, length: number): Uint8Array => {
+          try {
+            return store.read(hash, offset, length);
+          } catch {
+            throw new Error(FILES_NOT_READY);
+          }
+        };
+        const { name, type, size } = row;
+        return [{ id, name: String(name), type: String(type), size: Number(size), hash, read }];
+      }),
     folder: taskFolder,
     close() {
       unsubscribe();

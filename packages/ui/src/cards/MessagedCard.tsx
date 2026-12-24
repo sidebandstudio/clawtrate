@@ -3,13 +3,14 @@
 // own tool events as the engine reads them. No state claims more than an
 // event established, and the app makes no connection to T3 Code.
 
-import type {
-  Bot,
-  BotMessageCard,
-  InterSessionMessage,
-  Run,
-  T3CodeCard,
-  Task,
+import {
+  runWaits,
+  type Bot,
+  type BotMessageCard,
+  type InterSessionMessage,
+  type Run,
+  type T3CodeCard,
+  type Task,
 } from "@clawtrate/core";
 import {
   useContext,
@@ -643,11 +644,14 @@ export function ReceivedCardView({
   const sender = botFor(env.bots, senderId, senderName);
   const me = env.bot?.name ?? "This bot";
   const state = receivedState(run);
-  const [mark, word, tone] = RECEIVED_STATES[state];
+  const [mark, stateWord, tone] = RECEIVED_STATES[state];
+  const waits = state === "waiting" && run ? runWaits(run, env.transcript) : undefined;
+  const word = waits ?? stateWord;
   const first = firstLineOf(message.text);
   const lost = env.connection.status !== "connected";
   const pending = receivedPending(state, run, env.transcript.approvals, env.transcript.questions);
-  const line = receivedLine(state, lost);
+  const at = receivedLine(state, lost);
+  const line = { ...at, word: waits ?? at.word };
   const landed = useLanded(line.inFlight);
   const id = `received-${message.itemId.replace(/[^\w-]/g, "_")}`;
 
@@ -678,7 +682,9 @@ export function ReceivedCardView({
         )}
         {state !== "queued" && state !== "working" && (
           <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
-            <p className="exchange-note">{receivedNote(state, me, pending?.kind ?? null, run)}</p>
+            <p className="exchange-note">
+              {receivedNote(state, me, pending?.kind ?? null, run, waits)}
+            </p>
           </NoteItem>
         )}
       </ol>

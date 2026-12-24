@@ -100,6 +100,8 @@ export const T3_WORDS = {
   line: "Lets every bot read your T3 Code threads, write in them and start new ones.",
   on: "On",
   off: "Off",
+  /** After the engine's reason, on a device that can be marked as the owner's. `here`: this one. */
+  markFirst: (why: string, here: string) => `${why} If that's you, mark ${here} as yours first.`,
   turned: (on: boolean) => `T3 Code turned ${on ? "on" : "off"} for your bots`,
   install: (computer: string) =>
     `Install T3 Code on ${computer} and turn on its t3 command in its Settings, under About.`,

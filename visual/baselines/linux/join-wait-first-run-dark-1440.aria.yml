@@ -31,7 +31,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots work around the clock on a computer you choose, with the agent you already have.
+  - paragraph: Your bots work on a computer you choose, on your own Claude or ChatGPT plan.
   - paragraph: Waiting for your yes on another device.
   - paragraph: "No other device? Run this in Terminal on this Mac:"
   - code: sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine --here
@@ -49,7 +49,7 @@
       - button "Use studio"
     - listitem:
       - paragraph: This Mac
-      - paragraph: Ready now. Bots work while this Mac is on.
+      - paragraph: Ready now. Bots work while Clawtrate is open and this Mac is awake.
       - button "Use this Mac"
     - listitem:
       - button "Another computer A server or another computer, over SSH or with a setup code"

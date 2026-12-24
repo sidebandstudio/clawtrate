@@ -7,9 +7,9 @@ import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./sch
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
-import { macLevelOf } from "./bots/mac-level.ts";
+import { macLevelOf } from "./bots/mac-access.ts";
 import { markClientUse } from "./bots/make.ts";
-import { listBotRows, toShellBot } from "./bots/record.ts";
+import { forgetLastLook, lastLookOf, listBotRows, toShellBot } from "./bots/record.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
@@ -23,6 +23,7 @@ import { shellImport } from "./import/record.ts";
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
+import { keepWriters } from "./import/writers.ts";
 import { withCheckIns } from "./checkins/state.ts";
 import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
@@ -30,6 +31,7 @@ import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
+import { botsDeleted, deletedSaid } from "./bots/deleted.ts";
 import {
   accountsEnded,
   chatsStillUsing,
@@ -45,6 +47,7 @@ import type {
   FollowCursor,
   FollowResult,
   Message,
+  ModelsThere,
   NewEvent,
   Payload,
   Projector,
@@ -118,7 +121,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
 export type MarkTurn = (
   turnId: string,
   what: "read_service" | "read_unproven" | "used_account",
-  on?: boolean,
+  on?: boolean | number,
 ) => void;
 
 export class EngineRecord {
@@ -136,6 +139,8 @@ export class EngineRecord {
       stop?: () => void;
     }
   >();
+  /** The models an agent's program lists on another computer (`MachineHub.models`). */
+  modelsThere: ModelsThere = () => undefined;
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -181,7 +186,10 @@ export class EngineRecord {
   viewMarking<T>(read: (state: StateView, mark: MarkTurn) => T): T {
     return this.view((state) =>
       read(state, (turnId, what, on = true) => {
-        this.#db.prepare(`UPDATE turns SET ${what} = ? WHERE id = ?`).run(Number(on), turnId);
+        const value = what === "read_unproven" ? "MAX(read_unproven, ?)" : "?";
+        this.#db
+          .prepare(`UPDATE turns SET ${what} = ${value} WHERE id = ?`)
+          .run(Number(on), turnId);
       }),
     );
   }
@@ -271,11 +279,7 @@ export class EngineRecord {
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
-        tasks: withTeamChats(
-          this.#db,
-          stateView(this.#db, this.#botsRoot, this.pendingMail),
-          shellTasks(this.#db, computer),
-        ),
+        tasks: withTeamChats(this.#db, this.#state(this.#db), shellTasks(this.#db, computer)),
         bots: withLastUse(
           this.#db,
           withArchivedTasks(
@@ -308,7 +312,8 @@ export class EngineRecord {
     return Object.fromEntries(
       Object.entries(READERS).map(([kind, reader]) => [
         kind,
-        (payload: Payload) => transaction(this.#db, () => reader(this.#db, payload), "DEFERRED"),
+        (payload: Payload) =>
+          transaction(this.#db, () => reader(this.#db, payload, this.#state(this.#db)), "DEFERRED"),
       ]),
     );
   }
@@ -339,10 +344,30 @@ export class EngineRecord {
 
   /**
    * The device sessions and the sharing switch, which no command or event touches; a mark is
-   * written with what it turns off (`markDevice`).
+   * written with what it turns off (`markDevice`), and a person who joins with their first device.
    */
   deviceRows(): DeviceRows {
-    return { ...deviceRows(this.#db), setOwnerDevice: (id, mine) => this.markDevice(id, mine) };
+    const rows = deviceRows(this.#db);
+    return {
+      ...rows,
+      setOwnerDevice: (id, mine) => this.markDevice(id, mine),
+      insert: (row, joins) => {
+        if (joins === undefined) return rows.insert(row);
+        const refused = new Error("They can't join.");
+        const { id, personId, createdAt: at } = row;
+        const payload = { personId, ...joins };
+        try {
+          this.#commit({ id: `person-join:${id}`, kind: "person.join", payload, at }, (result) => {
+            if (result.receipt.status !== "accepted") throw refused;
+            rows.insert(row);
+          });
+        } catch (error) {
+          if (error === refused) return false;
+          throw error;
+        }
+        return true;
+      },
+    };
   }
 
   /**
@@ -426,6 +451,35 @@ export class EngineRecord {
       .prepare("SELECT id, files_before FROM turns WHERE files_before IS NOT NULL ORDER BY rowid")
       .all()
       .map((row) => ({ turnId: String(row.id), look: String(row.files_before) }));
+  }
+
+  /**
+   * The last look at a bot's files outside its runs, or as one ended, to tell what changed outside
+   * them since; null drops it.
+   */
+  lastLook(botId: string): string | undefined {
+    return readMeta(this.#db, lastLookOf(botId));
+  }
+  keepLastLook(botId: string, look: string | null): void {
+    if (look === null) forgetLastLook(this.#db, botId);
+    else writeMeta(this.#db, lastLookOf(botId), look);
+  }
+
+  /** The owner was told of these deleted bots (`bots/deleted.ts`). */
+  deletedSaid(ids: readonly number[]): void {
+    transaction(this.#db, () => deletedSaid(this.#db, ids));
+  }
+
+  /** Whether a turn of the bot is running that keeps the look it began with. */
+  runsWithLook(botId: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM turns JOIN tasks ON tasks.id = turns.task_id
+           WHERE tasks.bot_id = ? AND turns.status = 'running' AND files_before IS NOT NULL LIMIT 1`,
+        )
+        .get(botId) !== undefined
+    );
   }
 
   /** Whether a turn of one of the bot's tasks is running. */
@@ -529,12 +583,17 @@ export class EngineRecord {
       .run(botId, name, at);
   }
 
-  /** The machines bots work on that some bot works on, by their sessions' ids. */
+  /** The machines some bot works on, or was allowed something for good on, by their sessions' ids. */
   machinesWorkedOn(): string[] {
     return this.#db
-      .prepare("SELECT DISTINCT works_on FROM bots WHERE works_on IS NOT NULL")
+      .prepare(
+        `SELECT works_on AS id FROM bots WHERE works_on IS NOT NULL
+         UNION
+         SELECT json_extract(value, '$.on') FROM bots, json_each(bots.allowed_json)
+         WHERE json_extract(value, '$.on') IS NOT NULL`,
+      )
       .all()
-      .map((row) => String(row.works_on));
+      .map((row) => String(row.id));
   }
 
   /** The port the engine keeps between starts, once a device or a tunnel points at it. */
@@ -603,11 +662,7 @@ export class EngineRecord {
 
   /** Reads the state as a decider sees it, in one read. */
   view<T>(read: (state: StateView) => T): T {
-    return transaction(
-      this.#db,
-      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail)),
-      "DEFERRED",
-    );
+    return transaction(this.#db, () => read(this.#state(this.#db)), "DEFERRED");
   }
 
   /**
@@ -646,6 +701,11 @@ export class EngineRecord {
     });
   }
 
+  /** Keeps who wrote what in the chats brought over before (`import/writers.ts`). */
+  keepWriters(): number {
+    return keepWriters(this.#db);
+  }
+
   /** Finish moves before any other file work can mistake a removed folder for a missing one. */
   recoverRemovals(root: string, at: number): void {
     if (this.#worker) return;
@@ -662,8 +722,8 @@ export class EngineRecord {
       if (!result) continue;
       const id = String(effect.effect_id);
       // As the work's own report carries them (`report` in `bots/work.ts`).
-      const { removedBy, makeId, requestId, deletedBy } = asked;
-      const said = { removedBy, makeId, requestId, deletedBy };
+      const { removedBy, by, makeId, requestId, deletedBy } = asked;
+      const said = { removedBy, by, makeId, requestId, deletedBy };
       const payload = { botId, work: "remove", ...result, ...said };
       this.#commit({ id: reportCommandId(id), kind: "bot.settle", payload, at }, () => {
         settle(this.#db, id, result.ok ? "succeeded" : "failed", at, result.failure);
@@ -716,6 +776,11 @@ export class EngineRecord {
     if (this.#db.isOpen) this.#db.close();
   }
 
+  /** The rows of `db` to read, with what only a running engine knows. */
+  #state(db: DatabaseSync): StateView {
+    return stateView(db, this.#botsRoot, this.pendingMail, this.modelsThere);
+  }
+
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
     const { result, queued } = transaction(this.#db, () => {
       const written = this.#write(command);
@@ -764,7 +829,7 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const state = stateView(db, this.#botsRoot, this.pendingMail);
+    const state = this.#state(db);
     const decision = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);
@@ -804,10 +869,14 @@ export class EngineRecord {
     const unmarked = sentUnmarked(command, decision.events);
     const using = chatsStillUsing(state, decision.events, unmarked);
     const cards = cardsOverAccounts(state, decision.events);
-    const changed = settingsChanged(state, command, decision.events);
+    const changed = [
+      ...settingsChanged(state, command, decision.events),
+      ...botsDeleted(state, command, decision.events),
+    ];
     // Who sent a client's messages and routines is the server's word, never the payload's.
+    const team = state.team();
     const events = [...decision.events, ...changed].map((event) =>
-      this.#append(command, stamped(command.kind, command.from, event)),
+      this.#append(command, stamped(command.kind, command.from, event, team)),
     );
     // A line about words taken back goes as a waiting message does, so every app drops it.
     for (const { kind, taskId } of decision.events) {

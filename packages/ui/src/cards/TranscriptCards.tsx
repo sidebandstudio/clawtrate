@@ -9,6 +9,7 @@ import {
   selectStartedTasks,
   serviceWaitId,
   tasksShownHere,
+  waitsForWords,
   type LateQuestion,
   type Run,
   type StartedTaskCard,
@@ -28,7 +29,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { markJump } from "../folds.ts";
-import { scrollToMessage } from "../reading-line.ts";
+import { keepShown, scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import {
@@ -54,9 +55,10 @@ import { Announcer } from "./parts.tsx";
 import { cardDomId, placeCards, refKey, type CardRef } from "./placement.ts";
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
 import { QuestionCardView } from "./QuestionCard.tsx";
+import { RequestBoundary } from "./RequestBoundary.tsx";
 import { StartedTaskCardView } from "./StartedTaskCard.tsx";
 import { ServiceCardView } from "./ServiceCard.tsx";
-import { ServiceWaitsContext, type ServiceWaits } from "./service-waits.ts";
+import { ServiceWaitsContext, waitsHere, type ServiceWaits } from "./service-waits.ts";
 import { useCards } from "./useCards.ts";
 import "./cards.css";
 
@@ -171,21 +173,29 @@ export function CardScope({
       runId ? transcript.runs.find((run) => run.id === runId) : undefined,
     [transcript.runs],
   );
+  // In another person's chat an approval is still given by those who may; what is said there is theirs.
+  const othersChat = task?.cantWrite === true;
+  const connection = useMemo(
+    () =>
+      othersChat ? { ...state.connection, canOperate: false, canAnswer: false } : state.connection,
+    [othersChat, state.connection],
+  );
   const env: CardEnv = useMemo(
     () => ({
       taskKey,
       bot,
       bots: state.bots,
       transcript,
-      connection: state.connection,
-      connected: state.connection.status === "connected",
+      connection,
+      othersChat,
+      connected: connection.status === "connected",
       // The one place cards send commands: a decision or an answer this connection may not give never leaves.
       invoke: (command) =>
-        mayDispatch(command, state.connection)
+        mayDispatch(command, connection)
           ? bridge.invoke(command)
           : Promise.reject(new Error("This connection may not do that.")),
       send: (command) =>
-        mayDispatch(command, state.connection)
+        mayDispatch(command, connection)
           ? bridge.send(command)
           : Promise.reject(new Error("This connection may not do that.")),
       runOf,
@@ -197,7 +207,8 @@ export function CardScope({
       bot,
       state.bots,
       transcript,
-      state.connection,
+      connection,
+      othersChat,
       state.transcripts,
       bridge,
       runOf,
@@ -262,6 +273,7 @@ export function CardScope({
       const scroller = element.closest<HTMLElement>('[data-testid="transcript"]');
       if (scroller && back.scrollTop !== null) {
         scroller.scrollTop = back.scrollTop;
+        keepShown(element);
         scroller.dispatchEvent(new Event("scroll"));
       } else scrollToMessage(element, "center");
       const button = [...element.querySelectorAll<HTMLButtonElement>(".card-actions button")].find(
@@ -346,7 +358,36 @@ export const PlacedCardsContext = createContext<ReadonlySet<string>>(new Set());
 
 export { refKey };
 
+/** One card, in a boundary of its own: what fails in it stays there. */
 export function CardFor({ cardRef }: { cardRef: CardRef }) {
+  const { lateQuestions, services } = useScope();
+  const { transcript, bot } = useCardEnv();
+  const { kind, id } = cardRef;
+  const approval = kind === "approval" ? transcript.approvals.find((each) => each.id === id) : null;
+  const question = kind === "question" ? transcript.questions.find((each) => each.id === id) : null;
+  const late = kind === "late-question" ? lateQuestions.find((each) => each.id === id) : null;
+  const wait =
+    kind === "service" ? services.waits.find((each) => serviceWaitId(each.seq) === id) : null;
+  const asks =
+    approval?.status === "pending" || (wait && waitsHere(wait))
+      ? "approval"
+      : question?.status === "pending" || late?.state === "open"
+        ? "question"
+        : null;
+  return (
+    <RequestBoundary
+      shows={approval ?? question ?? late ?? wait ?? cardRef}
+      asks={asks}
+      bot={bot?.name ?? "The bot"}
+      waits={waitsForWords(approval ?? question ?? {})}
+      domId={cardDomId(cardRef)}
+    >
+      <CardDrawn cardRef={cardRef} />
+    </RequestBoundary>
+  );
+}
+
+function CardDrawn({ cardRef }: { cardRef: CardRef }) {
   const { cards, startedTasks, lateQuestions, sessionId, listed, services } = useScope();
   const env = useCardEnv();
   const domId = cardDomId(cardRef);

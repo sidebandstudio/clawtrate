@@ -207,6 +207,8 @@ it("#4657: a chat's own yes to the Mac is read while the engine says it, and gon
   let yes: unknown = true;
   const me = await peer(address, {
     reshape(frame) {
+      // Its lists stay whole (#5332): this changes a chat the engine itself sees no change in.
+      delete frame.shellChanges;
       for (const task of (frame.tasks ?? []) as Record<string, unknown>[]) task.mayUseMac = yes;
     },
   });

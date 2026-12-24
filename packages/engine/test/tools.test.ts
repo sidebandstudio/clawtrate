@@ -2694,6 +2694,7 @@ if (process.argv[2] === "serve") {
       "set_job",
       "set_instructions",
       "set_asking",
+      "remove_skill",
       "set_effort",
       "set_fast_mode",
       "set_run_limit",
@@ -2701,6 +2702,8 @@ if (process.argv[2] === "serve") {
       "set_messages_from",
       "set_reads_about_you",
       "ask_again",
+      "ask_before_each_use",
+      "check_bot",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
@@ -2713,6 +2716,10 @@ if (process.argv[2] === "serve") {
       "set_run_time_limit",
       "copy_bot",
       "delete_bot",
+      "list_devices",
+      "rename_device",
+      "remove_device",
+      "turn_sharing_off",
       "check_for_update",
       "update_clawtrate",
       "cancel_update",
@@ -2721,6 +2728,10 @@ if (process.argv[2] === "serve") {
       "rename_computer",
       "add_computer",
       "remove_computer",
+      "read_app_settings",
+      "change_app_setting",
+      "check_app_update",
+      "open_voice_settings",
     ]);
     // Its one other bot is the one kept out: it names none whose own messages change.
     expect(Object.keys(setMessagesFrom.input)).toEqual(["on", "bot"]);
@@ -2734,8 +2745,9 @@ if (process.argv[2] === "serve") {
     // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
     const offered = [...TOOLS, ...T3_CODE_TOOLS];
     const names = offered.map((tool) => tool.name);
-    // One of them is offered only where a bot can use the Mac (#4657).
-    for (const kept of OWN_TOOLS) expect([...names, "set_mac_level"]).toContain(kept);
+    // Two of them are offered only where a bot can use the Mac (#4657, #3873).
+    for (const kept of OWN_TOOLS)
+      expect([...names, "set_mac_access", "set_mac_level"]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
@@ -2747,6 +2759,7 @@ if (process.argv[2] === "serve") {
       "set_messages_from",
       "set_reads_about_you",
       "ask_again",
+      "ask_before_each_use",
       "set_bot_model",
       "add_subscription",
       "install_agent",
@@ -2757,6 +2770,9 @@ if (process.argv[2] === "serve") {
       "set_run_time_limit",
       "copy_bot",
       "delete_bot",
+      "rename_device",
+      "remove_device",
+      "turn_sharing_off",
       "update_clawtrate",
       "cancel_update",
       "connect_computer_again",
@@ -6133,6 +6149,42 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect(limit()).toBe(8000);
   });
 
+  it("#3617: a Manager's run with an Owner's words goes on when they are made a Member, and its settings tools are refused from then", async () => {
+    const e = await engine({ asks: true, canSteer: true });
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    addPerson(db, "sam", "manager");
+    const { token } = await workingFrom(e, {
+      allowed: "manage",
+      owner: false,
+      person: "sam",
+    });
+    const { call } = await e.client(token);
+    // With a team another person's words come into a run as their answer to its question.
+    const up = until(e.record, (event) => event.kind === "request.changed");
+    const asking = call("ask_question", { question: "Which day?" });
+    const { turnId, requestId } = (await up).payload;
+    e.record.commit({
+      id: randomUUID(),
+      kind: "request.answer",
+      payload: { turnId, requestId, answer: { text: "Friday" } },
+      at: 5000,
+      from: { allowed: "owner", owner: true },
+    });
+    expect((await asking).text).toContain("Friday");
+    expect((await call("set_week_limit", { tokens: 9000 })).error).toBe(false);
+    e.commit("person.role.set", { personId: "sam", role: "member" });
+    expect(e.record.view((state) => state.turn(String(turnId)))).toMatchObject({
+      status: "running",
+      stopRequested: false,
+    });
+    expect(await call("set_week_limit", { tokens: 8000 })).toEqual({
+      text: NOT_MANAGING,
+      error: true,
+    });
+    expect(e.record.view((state) => state.bot("ada")?.weekLimit?.tokens)).toBe(9000);
+  });
+
   it("#3617: a yes on the card changes nothing once words said without manage joined while it waited", async () => {
     const e = await engine({ asks: true, canSteer: true });
     listLevels(e.path);
@@ -6154,6 +6206,33 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect(joined.events[0]?.payload).toMatchObject({ turnId, status: "steered" });
     e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
     expect(await changing).toEqual({ text: NOT_MANAGING, error: true });
+    expect(effort()).toBe(before);
+  });
+
+  it("#3617: a yes on the card changes nothing once the Manager whose run asked was made a Member while it waited", async () => {
+    const e = await engine({ asks: true, canSteer: true });
+    listLevels(e.path);
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    addPerson(db, "sam", "manager");
+    const effort = () => e.record.view((state) => state.bot("ada")?.effort);
+    const before = effort();
+    const sams: From = { allowed: "manage", owner: false, person: "sam" };
+    const { token } = await workingFrom(e, sams);
+    const { call } = await e.client(token);
+    const up = until(e.record, (event) => event.kind === "request.changed");
+    const changing = call("set_effort", { effort: "high" });
+    const { turnId, requestId } = (await up).payload;
+    e.commit("person.role.set", { personId: "sam", role: "member" });
+    // Their run is theirs alone, so it is stopping; a yes in that moment allows nothing.
+    e.record.commit({
+      id: randomUUID(),
+      kind: "request.answer",
+      payload: { turnId, requestId, answer: { optionId: "allow_once" } },
+      at: 5000,
+      from: { allowed: "owner", owner: true },
+    });
+    expect((await changing).error).toBe(true);
     expect(effort()).toBe(before);
   });
 

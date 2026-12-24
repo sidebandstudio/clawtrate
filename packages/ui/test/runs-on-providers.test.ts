@@ -46,6 +46,7 @@ import {
   usedUpOf,
 } from "../src/bots/runs-on-words.ts";
 import { UsedUp } from "../src/bots/UsedUp.tsx";
+import { HelpProvider } from "../src/help-context.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
@@ -370,9 +371,8 @@ describe("a bot's Runs on row", () => {
 });
 
 describe("the sheet a bot moves from", () => {
-  it("F-679: the sheet marks the current subscription and says which model a change of agent uses", () => {
-    const state = folded();
-    const html = draw(
+  const sheet = (state: ClawtrateState) =>
+    draw(
       state,
       createElement(RunsOnSheet, {
         botId: "otto",
@@ -385,6 +385,10 @@ describe("the sheet a bot moves from", () => {
         onClose: () => {},
       }),
     );
+
+  it("F-679: the sheet marks the current subscription and says which model a change of agent uses", () => {
+    const state = folded();
+    const html = sheet(state);
     expect(html).toContain("Otto runs on");
     const groups = [...html.matchAll(/<h4 class="b-group"[^>]*>([^<]+)<\/h4>/g)].map((m) => m[1]);
     expect(groups).toEqual(["Claude Code", "Codex · Uses its default model"]);
@@ -406,6 +410,16 @@ describe("the sheet a bot moves from", () => {
     );
     // Adding one is Settings' alone: the sheet has no row for it.
     expect(html).not.toContain("Add a subscription");
+  });
+
+  it("#2531: the sheet of a bot whose move here hasn't ended doesn't say it moves from its next task", () => {
+    const state = folded();
+    const bots = state.bots.map((bot) =>
+      bot.id === "otto" ? { ...bot, arriving: true as const } : bot,
+    );
+    const html = sheet({ ...state, bots });
+    expect(html).toContain("Otto runs on");
+    expect(html).not.toContain("from its next task");
   });
 });
 
@@ -967,7 +981,7 @@ describe("a subscription whose folder moved or changed", () => {
       { message: line, kind: "other", subscription: "work" },
     ]) {
       const html = failedCard(changed(true), error);
-      expect(html).toContain("The reason is under Details.");
+      expect(html).toContain(`<p class="turn-error-reason">${line}</p>`);
       expect(html).not.toContain('data-testid="home-changed-line"');
       expect(html).toBe(failedCard(changed(false), error));
     }
@@ -1113,6 +1127,42 @@ describe("a bot whose subscription is used up", () => {
   const times = (html: string, text: string) => html.split(text).length - 1;
   const LIMIT = ">This turn hit a usage limit.<";
   const RESET = "The reported reset time is";
+
+  it("#1649: a signed-out, missing or used-up card has Get help after its own button, also for someone who can't repair it", () => {
+    const all = (bot: Bot, error: object, state: ClawtrateState, manage = true) => {
+      const run = {
+        ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
+        ...{ state: "failed", outcomeKnown: true, endedAt: NOW + 300, error, anchorItemId: "m1" },
+      } as Run;
+      const on = { ...connection, canManage: manage };
+      const html = draw(
+        { ...state, connection: on },
+        createElement(HelpProvider, {
+          open: () => {},
+          children: createElement(RunEnding, {
+            ...{ run, bot, taskKey: `agent:${bot.id}:task`, connection: on },
+            transcript: {
+              ...{ ...emptyActivity, sessionKey: `agent:${bot.id}:task`, status: "ready" },
+              ...{ items: [], runs: [run], outbox: [], error: null, hasMore: false },
+            },
+          } as never),
+        }),
+      );
+      return [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((each) => each[1]);
+    };
+    const [, juniper, marlow] = BOTS as [Bot, Bot, Bot];
+    const plain = folded();
+    const signedOutRun = { message: "", kind: "not-signed-in" };
+    const missingRun = { message: "", kind: "not-found" };
+    expect(all(marlow, signedOutRun, plain)).toEqual(["Sign in", "Get help"]);
+    expect(all(marlow, signedOutRun, plain, false)).toEqual(["Get help"]);
+    expect(all(marlow, missingRun, plain)).toEqual(["Set up", "Get help"]);
+    const limit = failed("usage-limit", UNTIL).error;
+    const spent = recordWith({ work: UNTIL });
+    const line = ["Move to Claude Code", "View in Providers", "Get help"];
+    expect(all(juniper, limit, spent)).toEqual(line);
+    expect(all(juniper, limit, spent, false)).toEqual(line.slice(1));
+  });
 
   it("a turn from before the update, naming no subscription: its words, no account named, no Move", () => {
     // Work and Max are both used up until the reset the turn reported.

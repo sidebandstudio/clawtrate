@@ -16,14 +16,17 @@ import {
   type EffectHandler,
   type StoredEvent,
 } from "../src/index.ts";
+import { botChanges, lookOutside } from "../src/bots/changes.ts";
 import { cardSetting, settingCommand } from "../src/setting-changes.ts";
 import { copyBot, deleteBot } from "../src/tools/asked-bots.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED } from "../src/tools/asking.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
+import type { From } from "../src/turns/speaker.ts";
 import { commandScope } from "../src/wire/scopes.ts";
-import { recordPath, testConnection, testRecord } from "./helpers.ts";
+import { addPerson, recordPath, testConnection, testRecord } from "./helpers.ts";
 
+const OWNERS: From = { allowed: "owner", owner: true };
 const ALLOW: RequestAnswer = { optionId: "allow_once" };
 const DECLINE: RequestAnswer = { optionId: "decline" };
 type Payload = Record<string, unknown>;
@@ -34,10 +37,10 @@ async function bots({ permissions = "full" }: { permissions?: "full" | "ask" } =
   const record = testRecord(path, { newId: randomUUID });
   const root = tempDir("bots-");
   let at = 1000;
-  const commit = (kind: string, payload: Payload) =>
-    record.commit({ id: randomUUID(), kind, payload, at: ++at });
-  const ok = (kind: string, payload: Payload) => {
-    const result = commit(kind, payload);
+  const commit = (kind: string, payload: Payload, from?: From) =>
+    record.commit({ id: randomUUID(), kind, payload, at: ++at, ...(from && { from }) });
+  const ok = (kind: string, payload: Payload, from?: From) => {
+    const result = commit(kind, payload, from);
     expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
     return result;
   };
@@ -74,9 +77,9 @@ async function bots({ permissions = "full" }: { permissions?: "full" | "ask" } =
   const mainOf = (botId: string) => record.view((state) => state.mainTask(botId)!.id);
   let taskId = mainOf("ana");
   /** The run a person's own message to the bot began; its id. */
-  const asked = (botId = "ana") => {
+  const asked = (botId = "ana", from?: From) => {
     const to = mainOf(botId);
-    ok("message.send", { taskId: to, text: "Copy Writer." });
+    ok("message.send", { taskId: to, text: "Copy Writer." }, from);
     const turnId = record.snapshot(to).turns.at(-1)!.id;
     ok("turn.begin", { turnId });
     return turnId;
@@ -434,6 +437,19 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     ]);
   });
 
+  it("#2531: the card of a bot whose move here hasn't ended says first that this may be its only full copy", async () => {
+    const e = await bots();
+    e.sql("UPDATE bots SET source = 'machine:studio:writer:1' WHERE id = 'writer'");
+    e.asked();
+    e.answers.push(DECLINE);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: DECLINED });
+    expect(e.cards[0]?.prompt).toBe(
+      "Delete Writer? This may be the only full copy of Writer. It leaves your sidebar with its " +
+        "tasks and routines. Its folder stays on this computer, and you can undo this from this " +
+        "chat on your computer.",
+    );
+  });
+
   it("#3873: the line's Undo brings the bot back with its tasks and folder, and says so only once it is back", async () => {
     const e = await deleted();
     const { receipt } = e.undo();
@@ -446,6 +462,35 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(e.record.shell().tasks.filter(({ botId }) => botId === "writer")).toHaveLength(2);
     expect(e.said()[0]!.change).toMatchObject({ undone: true, undoneText: "Writer is back." });
     expect(e.undo().receipt.error).toBe("There is nothing to undo.");
+  });
+
+  it("#3617: with a team, neither a copied bot nor a deleted one that came back is said to have changed outside its runs", async () => {
+    const e = await bots();
+    const db = new DatabaseSync(e.path);
+    addPerson(db);
+    db.close();
+    const outside = (botId: string) =>
+      e.record.view((state) => botChanges(state, botId)).filter((each) => each.outside);
+    const looks = (botId: string) => lookOutside(e.record, e.root, botId, e.clock.now());
+    writeFileSync(join(e.root, "writer", "AGENTS.md"), "Write short.\n");
+    looks("writer");
+    e.asked("ana", OWNERS);
+    expect(await e.call(copyBot, { bot: "writer" })).toContain("Made a copy of Writer");
+    looks("writer-copy");
+    looks("writer-copy");
+    e.answers.push(ALLOW);
+    expect(await e.call(deleteBot, { bot: "writer" })).not.toHaveProperty("refused");
+    await e.worker.drain();
+    const { changeId } = e.said().at(-1)!.change!;
+    e.ok("setting.undo", { changeId });
+    await e.worker.drain();
+    expect(e.bot("writer")?.status).toBe("ready");
+    looks("writer");
+    for (const botId of ["writer", "writer-copy"]) expect(outside(botId)).toEqual([]);
+    // Such a change is told all the same.
+    writeFileSync(join(e.root, "writer", "AGENTS.md"), "Write long.\n");
+    looks("writer");
+    expect(outside("writer")).toMatchObject([{ what: "instructions" }]);
   });
 
   it("#3873: Undo days later runs nothing that fell due meanwhile: a routine goes on at its next time, and a one-time one stays off", async () => {

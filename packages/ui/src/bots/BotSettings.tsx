@@ -7,6 +7,7 @@ import {
   accountWord,
   EFFORT_CHANGED_ELSEWHERE,
   listedBots,
+  withModelsOf,
   type AccountsState,
   type Bot,
   type ConnectionState,
@@ -62,6 +63,7 @@ import {
   firstModel,
   kindWord,
   levelWord,
+  noFastLine,
   providerName,
   stateWord,
 } from "./words.ts";
@@ -207,9 +209,15 @@ export function BotSettings({
   // Each pair counts as shown only while its page is on screen: Settings is the tab in view, and
   // Usage isn't standing in for the page.
   const onScreen = visible && usagePage === null;
-  const mainModels = useModelList(mainProvider ?? "", connection, onScreen && view === "main");
+  const mainModels = useModelList(
+    mainProvider ?? "",
+    binding?.account ?? null,
+    connection,
+    onScreen && view === "main",
+  );
   const changeModels = useModelList(
     changeProvider ?? "",
+    changeChosen,
     connection,
     onScreen && view === "change",
   );
@@ -327,6 +335,8 @@ export function BotSettings({
   const [requestShown, setRequestShown] = useState(0);
   // The file the Knowledge page opens once it is drawn, from under an answer that read it (#3867).
   const [knowledgeFile, setKnowledgeFile] = useState<{ name: string } | null>(null);
+  // The Memory page asked for from outside opens afresh, not on a note or preview open in it.
+  const [memoryAsked, setMemoryAsked] = useState(0);
   // Another bot: a request still open for the bot left is applied again when its page is back.
   const [requestBot, setRequestBot] = useState(bot.id);
   if (requestBot !== bot.id) {
@@ -351,6 +361,7 @@ export function BotSettings({
     );
     const file = request.file ?? null;
     if (request.part === "skill") setSkill(file);
+    if (request.part === "memory") setMemoryAsked(request.seq);
     setKnowledgeFile(request.part === "knowledge" && file !== null ? { name: file } : null);
     setError(null);
     setPick(null);
@@ -393,7 +404,7 @@ export function BotSettings({
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <Memory
-          key={`${bot.id}\n${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}\n${memoryGateway ?? ""}\n${connection.target}`}
+          key={`${bot.id}\n${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}\n${memoryGateway ?? ""}\n${connection.target}\n${memoryAsked}`}
           botId={bot.id}
           missingFolder={folderWords(bot)}
           visible={visible}
@@ -444,7 +455,7 @@ export function BotSettings({
           admin={admin}
           connection={connection}
           announce={announce}
-          onBack={() => go("main", `[data-bs='skill-${skill}']`)}
+          onBack={() => go("main", `[data-bs='skill-${CSS.escape(skill)}']`)}
           onRemoved={(removed) => {
             setRemovedSkill(removed);
             go("main", "[data-testid='bot-skills'] h3");
@@ -746,7 +757,9 @@ export function BotSettings({
 
   // --- The tab's first page --------------------------------------------------------------
   if (view === "main") {
-    const model = binding.model;
+    // One that doesn't count where the bot runs now isn't shown as chosen, so it can be chosen again.
+    const needed = binding.modelChoice === "needed";
+    const model = needed ? null : binding.model;
     // Where the page shown was read: a restored copy has the same bot ids.
     const shownOn = accounts.readOn ?? shownStamp(connection);
     const saveModel = async (nextModel: string, nextEffort: string | null) => {
@@ -789,7 +802,14 @@ export function BotSettings({
         );
       }
     };
-    const row = rowFor(accounts, provider, model);
+    // Its own subscription's models, where that lists its own.
+    const offered = withModelsOf(accounts, binding.account);
+    const row = rowFor(offered, provider, model);
+    // Fast mode left on for a model that can't run fast. Another computer's models aren't these.
+    const fastLost =
+      connection.engine && provider && model && binding.fast === true && bot.worksOn === undefined
+        ? noFastLine(offered, provider, model)
+        : null;
     // Changes with each run of the bot's that starts, waits or ends, and with each connection.
     const ranKey = [
       `${connection.gatewayId} ${connection.connectedAt}`,
@@ -920,15 +940,16 @@ export function BotSettings({
               chosen={bot.needsSubscription !== true}
             />
           )}
-          {provider && model && (
+          {provider && (model || needed) && (
             <>
               <div style={{ marginTop: 8 }}>
                 <ModelPair
-                  accounts={accounts}
+                  accounts={offered}
                   provider={provider}
                   announce={announce}
                   model={model}
                   list={mainModels}
+                  choiceOnly={binding.modelChoice !== undefined}
                   effort={effortFor(row, binding.effort)}
                   disabled={!admin}
                   modelLabelShown={false}
@@ -944,7 +965,7 @@ export function BotSettings({
                     }
                     void saveModel(next, effort);
                   }}
-                  onEffort={(effort) => void saveEffort({ provider, model }, effort)}
+                  onEffort={(effort) => model && void saveEffort({ provider, model }, effort)}
                 />
               </div>
               {(error ?? effortNote) && (
@@ -954,14 +975,16 @@ export function BotSettings({
               )}
             </>
           )}
-          {/* Only a model whose list says it can run fast shows the switch. */}
-          {row?.supportsFast === true && (
+          {/* Only a model whose list says it can run fast shows the switch, or one it was left on for,
+              which goes once it is off. */}
+          {(row?.supportsFast === true || fastLost !== null) && (
             <BotFastMode
               key={`fast-mode-${bot.id}`}
               binding={binding}
               gatewayDefault={null}
               admin={admin}
-              model={row.name || model || ""}
+              model={row?.name || model || ""}
+              lost={fastLost}
               save={async (on) => {
                 await bridge.invoke({
                   type: "setBotFastMode",
@@ -970,6 +993,13 @@ export function BotSettings({
                   stamp: await screenStamp(bridge, shownOn),
                 });
                 announce(on ? "Fast mode on" : "Fast mode off");
+                // The switch goes with this press: the model takes the focus it had, and no other.
+                if (fastLost === null) return;
+                requestAnimationFrame(() => {
+                  const at = document.activeElement;
+                  if (drawnBot.current === bot.id && (at === null || at === document.body))
+                    focusIn("[data-testid='model-select']");
+                });
               }}
             />
           )}
@@ -995,12 +1025,13 @@ export function BotSettings({
     // Another provider's never keeps or infers one: the person chooses one of its models.
     const sameProvider = targetProvider !== null && targetProvider === binding.provider;
     const needModel = changed && targetProvider !== null && !sameProvider;
+    const offered = withModelsOf(accounts, chosen);
     const model = needModel
       ? pickModel
-      : (binding.model ?? (targetProvider ? firstModel(accounts, targetProvider) : null));
+      : (binding.model ?? (targetProvider ? firstModel(offered, targetProvider) : null));
     const effort =
       targetProvider && model
-        ? effortFor(rowFor(accounts, targetProvider, model), pickEffort ?? binding.effort)
+        ? effortFor(rowFor(offered, targetProvider, model), pickEffort ?? binding.effort)
         : null;
     const running = tasks.some((task) =>
       transcripts[task.key]?.runs.some((run) => run.state === "running" || run.state === "waiting"),
@@ -1074,7 +1105,7 @@ export function BotSettings({
           <>
             <h4 className="b-group">Model</h4>
             <ModelPair
-              accounts={accounts}
+              accounts={offered}
               provider={targetProvider}
               announce={announce}
               model={pickModel}

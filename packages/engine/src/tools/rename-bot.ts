@@ -4,9 +4,9 @@ import { defineTool, refuse } from "./tool.ts";
 export const renameBot = defineTool({
   name: "rename_bot",
   description:
-    "Changes your own name, the one the person sees for you. The task shows a line saying you " +
-    "renamed yourself, and the person can undo it. Returns your new name once it is saved, or " +
-    "why it was refused.",
+    "Changes your own name, the one the person sees for you. Use it when the person asks. The task " +
+    "shows a line saying you renamed yourself, and the person can undo it. Returns your new name " +
+    "once it is saved, or why it was refused.",
   input: { name: z.string().describe("Your new name: one line of text, at most 80 characters.") },
   async run({ name }, context) {
     const { botId, taskId } = context;

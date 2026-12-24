@@ -14,8 +14,10 @@ import {
   MADE_THEN_REMOVED,
   MAX_MESSAGE_CHARS,
   randomId,
+  withModelsOf,
   type AccountsState,
   type Bot,
+  type BotHome,
   type ConnectionState,
   type CreatedBot,
   type DiscoveryState,
@@ -396,7 +398,7 @@ export function choicesUsable(
   const account = accounts.accounts.find((each) => each.id === choices.account);
   if (!account || account.provider !== choices.provider || engineState(account, computer) !== null)
     return false;
-  const models = modelsOf(accounts, choices.provider);
+  const models = modelsOf(withModelsOf(accounts, choices.account), choices.provider);
   return models.length === 0 || models.some((each) => each.id === choices.model);
 }
 
@@ -632,6 +634,7 @@ const placed = new WeakSet<UnsentDraft>();
 export function placeOnce(draft: UnsentDraft): string | null {
   if (placed.has(draft)) return null;
   placed.add(draft);
+  changed();
   return draft.text;
 }
 
@@ -799,3 +802,43 @@ export const askBecame = (held: readonly HeldAsk[], was: SetupAsk, now: SetupAsk
   now === null
     ? held.filter((each) => each.ask !== was)
     : held.map((each) => (each.ask === was ? { ...each, ask: now } : each));
+
+/**
+ * Whether words of a new bot's first request wait where only this window's memory has them, so a
+ * restart would lose them: an ask not sent, words not yet in the bot's message field, or a request
+ * whose Create waits to go again. Not one on its way, which the app counts itself, nor one nobody
+ * can send any more: its computer isn't listed, or its bot isn't there as it was made.
+ */
+export function requestWaits(
+  asks: readonly HeldAsk[],
+  drafts: readonly HeldDraft[],
+  now: Listing & { botHomes?: readonly BotHome[] },
+): boolean {
+  const homes = now.botHomes ?? [{ gatewayId: now.connection.gatewayId }];
+  const known = homes.every(({ gatewayId }) => typeof gatewayId === "string");
+  const listed = (on: string | null) => !known || homes.some(({ gatewayId }) => gatewayId === on);
+  const opens = (bot: MadeBot) => {
+    if (!listed(bot.on)) return false;
+    // Another computer's own list, read since it connected, says it as well as the one in use.
+    const there = now.botHomes?.find(
+      (home) => !home.current && home.gatewayId === bot.on && home.connected && home.tasksRead,
+    );
+    const at = there && {
+      connection: { gatewayId: bot.on },
+      bots: there.bots,
+      discovery: { botsRead: null },
+    };
+    return madeBotNow(bot, at ?? now) !== "other";
+  };
+  return (
+    asks.some(({ ask, bot }) => ask.request && ask.state !== "sending" && opens(bot)) ||
+    drafts.some(({ draft, bot }) => !placed.has(draft) && opens(bot)) ||
+    [...creates.values()].some(
+      (attempt) =>
+        attempt.unconfirmed &&
+        !createGoing(attempt) &&
+        [attempt.request, typedRequest(attempt.typed)].some(requestGiven) &&
+        listed(attempt.on),
+    )
+  );
+}

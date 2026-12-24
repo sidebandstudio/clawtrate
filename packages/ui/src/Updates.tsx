@@ -2,6 +2,7 @@ import {
   gatewayStamp,
   repairFor,
   sameStamp,
+  UPDATE_TRACK_NAMES,
   type DesktopUpdateSnapshot,
   type GatewayStamp,
   type UpdateInspectionFailure,
@@ -38,7 +39,7 @@ import "./styles/updates.css";
 const megabytes = (bytes: number, round: (tenths: number) => number) =>
   `${(round((bytes * 10) / 1_048_576) / 10).toFixed(1)} MB`;
 
-const names = { stable: "Stable", nightly: "Beta" };
+const names = UPDATE_TRACK_NAMES;
 const capabilities = {
   "development-build": "A development build. It doesn't update itself.",
   "not-configured": "This copy can't check for updates: no update source is set up for it.",
@@ -62,6 +63,7 @@ const MERELY_UNAVAILABLE: readonly string[] = [
   "build-not-signed",
   "windows-install-pending-trial",
   "no-installer-path",
+  "windows-folder-quote",
 ];
 export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.pendingTrack) {
   if (!s || pending || !sourceFor(s)) return false;
@@ -446,6 +448,7 @@ export function EngineUpdate({
               {card.line[1]}
             </small>
           )}
+          {card.still && <small>{card.still}</small>}
         </div>
         {card.actions.length > 0 && (
           <div className="settings-actions">
@@ -855,7 +858,7 @@ export function Updates({
           fallbackFocus={result}
           title="Restart to update?"
           action="Restart"
-          text={`Restart asks Clawtrate to install version ${versionLabel(state.version, s.selectedTrack)} and reopen.${capability.completesOnQuit ? " If macOS stages the update, it can install the next time Clawtrate quits." : ""}`}
+          text={`Clawtrate closes, installs version ${versionLabel(state.version, s.selectedTrack)} and opens again.${capability.completesOnQuit ? " If that doesn't finish, it may install the next time you quit." : ""}`}
           details={waitingMessages}
           onCancel={() => setConfirmId(null)}
           onAction={() => {

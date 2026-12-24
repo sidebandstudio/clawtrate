@@ -144,6 +144,7 @@ export interface ConnectionView {
    */
   grantSince(connectionId: string, botId: string, capability: ConnectionCapability): number | null;
   connection(id: string): ShellConnection | undefined;
+  connections(): ShellConnection[];
   /** Every bot's Send that is not Off, on every account. */
   sendGrants(): { connectionId: string; botId: string }[];
   connectionReport(id: string): number | undefined;
@@ -245,6 +246,7 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
     return row ? Number(row.since) : null;
   },
   connection: (id) => shellConnections(db, id)[0],
+  connections: () => shellConnections(db),
   sendGrants: () =>
     db
       .prepare(`SELECT connection_id, bot_id FROM connection_grants WHERE capability = 'send'

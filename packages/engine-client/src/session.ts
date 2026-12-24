@@ -39,6 +39,7 @@ import { MENU_COMMANDS } from "./commands/menus.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
 import { MOVE_COMMANDS } from "./commands/move-bots.ts";
 import { JOIN_COMMANDS } from "./commands/joining.ts";
+import { PEOPLE_COMMANDS } from "./commands/people.ts";
 import { ROUTINE_COMMANDS } from "./commands/routines.ts";
 import { SKILL_COMMANDS } from "./commands/skills.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
@@ -139,6 +140,7 @@ export const ANSWERED: Handlers = {
   ...WORK_MACHINE_COMMANDS,
   ...MOVE_COMMANDS,
   ...JOIN_COMMANDS,
+  ...PEOPLE_COMMANDS,
 };
 
 export function createEngineSession(
@@ -160,6 +162,8 @@ export function createEngineSession(
   let disposed = false;
   /** The window is put away: what it holds open is followed unseen (#4760). */
   let away = false;
+  /** It said somebody is at a chat (`present`), and hasn't said since that nobody is. */
+  let present = false;
   const gone = new AbortController();
 
   const checkRoom = () => {
@@ -243,7 +247,6 @@ export function createEngineSession(
         });
     },
     openTasks: () => new Set(opened),
-    computerViewer: () => null,
     away(on) {
       if (disposed || on === away) return;
       away = on;
@@ -254,9 +257,17 @@ export function createEngineSession(
         client.unfollow(key, !on);
       }
     },
+    present(key) {
+      if (disposed) return;
+      const at = key !== null && opened.has(key) && !previews.has(key) && !away ? key : null;
+      if (at === null && !present) return;
+      present = at !== null;
+      client.present(at);
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (present) client.present(null);
       viewer.call?.leave();
       viewer.mac?.leave();
       for (const key of opened) client.unfollow(key, previews.has(key) || away);

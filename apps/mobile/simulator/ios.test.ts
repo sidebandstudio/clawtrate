@@ -400,6 +400,11 @@ const scrollToChat = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000)
   still,
 ];
 /**
+ * A swipe down that takes a page near its top to the top, where it only bounces. Scrolling up stops
+ * once a row counts as in view, which it can do under the header.
+ */
+const pullDown: Step = { swipe: { start: "50%,35%", end: "50%,85%", duration: 400 } };
+/**
  * Where the element `id` stands, from Maestro's `raw` hierarchy, and from where to where its list is
  * shown: what is around it as wide as the screen ends where that list does. Null when it isn't there.
  */
@@ -2516,12 +2521,12 @@ describe("the iOS app", () => {
     },
   );
 
-  async function tapFastSwitch(id: string) {
+  async function switchPoint(id: string): Promise<Selector> {
     const boxes = (await layout()).get(id);
     expect(boxes).toHaveLength(1);
     const { x2, y1, y2 } = boxes![0]!;
     // The switch ends its box: a switch's own box, or a system toggle's whole row.
-    return tap({ point: `${Math.round(x2 - 25)},${Math.round((y1 + y2) / 2)}` });
+    return { point: `${Math.round(x2 - 25)},${Math.round((y1 + y2) / 2)}` };
   }
 
   it(
@@ -4285,7 +4290,16 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("notifications-words-off");
-      await steps("notifications-words-on", [await tapFastSwitch("notifications-words"), still]);
+      // The flow's first tap, which on a hosted runner has at times changed nothing. A press the
+      // switch took shows at once, so it is made again only when none showed.
+      await steps("notifications-words-on", [
+        ...tapUntilShown(
+          await switchPoint("notifications-words"),
+          { id: "notifications-words", checked: true },
+          "Turn on Show what bots say",
+        ),
+        still,
+      ]);
       await shoot("notifications-words-on");
     },
   );
@@ -5508,6 +5522,36 @@ describe("the iOS app", () => {
           await waitForDuoLabels(/^Hide list$/, listed);
           await shoot(`engine-chat-${posture}-list-shown`);
         }
+      } finally {
+        await reset(() => duoPosture("folded"), stopDuoTouch);
+      }
+    },
+  );
+
+  it(
+    "#3383: folding the Duo after open leaves the bar with only the folded screen's items, and opening brings Bots and Routines back",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { otto } = await engineGarden();
+      const bots = { tab: "Bots" };
+      const routines = { tab: "Routines" };
+      const foldedBar = [
+        see(chatMore),
+        notSee({ text: "Bots" }),
+        notSee({ text: "Routines" }),
+        notSee({ text: "Hide list" }),
+      ];
+      await openEngineDuoChat(otto);
+      await steps("engine-duo-bar-folded", foldedBar);
+      try {
+        await duoPosture("wide");
+        await waitForDuoLabels(bots, routines, /^Hide list$/);
+        await duoPosture("folded");
+        await steps("engine-duo-bar-folded-after-open", [waitFor(chatMore), ...foldedBar]);
+        await shoot("engine-duo-bar-folded-after-open");
+        await duoPosture("wide");
+        await waitForDuoLabels(bots, routines, /^Hide list$/);
       } finally {
         await reset(() => duoPosture("folded"), stopDuoTouch);
       }
@@ -8096,6 +8140,92 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #1837: on iPhone at the largest text size, New bot opens with the keyboard closed, Name takes typing, and the picker reaches Magenta and makes the bot in it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const name = "Madder";
+      const job = "Keeps my reading list.";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Woad", name]));
+      // One bot already, so New bot is the regular one, with its job and account.
+      await engineBots(url, credential, ["Woad"]);
+      // Maestro's view of the keyboard: its suggestions, or its keys without them.
+      const keyboard = (at: Awaited<ReturnType<typeof layout>>) =>
+        ["SystemInputAssistantView", "inputView"].flatMap((id) => at.get(id) ?? []);
+      const magenta = { id: "creature-magenta" };
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ fresh: true, engine: true });
+        await steps("1837-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: "new-bot-open" }, 60_000),
+          tap({ id: "new-bot-open" }),
+          waitFor({ id: "new-bot-name" }, 20_000),
+          still,
+        ]);
+        expect(keyboard(await layout()), "the keyboard as New bot opens").toEqual([]);
+        await steps("1837-name", [
+          tap({ id: "new-bot-name" }),
+          // A fresh device's first keyboard shows its tip about sliding to type.
+          still,
+          {
+            runFlow: {
+              when: { visible: { text: "Continue" } },
+              commands: [tap({ text: "Continue" })],
+            },
+          },
+          typeInto("new-bot-name", name),
+          { pressKey: "Enter" },
+          { inputText: job },
+          see({ id: "new-bot-job", text: lit(job) }),
+        ]);
+        // The same reading that found no keyboard finds it now.
+        await waitForLayout("the keyboard up for New bot", (at) => keyboard(at).length || null, {
+          ms: 60_000,
+        });
+        await steps("1837-magenta", [
+          // The job field's Done puts the keyboard away. With it up, the pinned Next sits at the
+          // screen's middle, where Maestro starts each scroll.
+          { pressKey: "Enter" },
+          still,
+          scrollTo({ id: "new-bot-picture" }, "UP", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "new-bot-picture" }),
+          {
+            scrollUntilVisible: {
+              element: magenta,
+              direction: "DOWN",
+              centerElement: true,
+              timeout: LARGEST_TEXT_SCROLL_MS,
+            },
+          },
+          still,
+          // A picker choice is a radio: iOS gives its state only in its words, never as `checked`.
+          ...tapUntilShown(magenta, { ...magenta, text: "radio button, checked" }, "Magenta"),
+        ]);
+        await shoot("1837-new-bot-magenta-ax5");
+        const codex = { id: "new-bot-account", text: ".*Codex.*" };
+        await steps("1837-create", [
+          tap({ id: "new-bot-next" }),
+          waitFor({ id: "new-bot-create" }, 60_000),
+          scrollTo(codex, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          tap(codex),
+          tap({ id: "new-bot-create" }),
+          waitGone({ id: "new-bot" }, 120_000),
+          waitFor({ id: "transcript" }, 60_000),
+          waitFor({ id: "turn-bot" }, 120_000),
+        ]);
+        const made = await engineBotNamed(url, credential, name);
+        const avatar = (await enginePicture(url, credential, made.id)) ?? "";
+        expect(choiceFromPicture(avatar)?.color).toBe("magenta");
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
+  it(
     "on the engine: F-476 F-477: on iPhone, Settings › Subscriptions lists each plan with its state and the bots on it, renames an added one, and a bot opens",
     { tags: ["engine"] },
     async () => {
@@ -8311,7 +8441,10 @@ describe("the iOS app", () => {
         see({ id: "bot-job-field", text: lit(draft) }),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(job);
-      await steps("engine-new-bot-job-typed", [typeInto("bot-job-field", changed), still]);
+      // Maestro aims a tap from the screen as it read it before waiting for it to stop moving. On a
+      // hosted Mac the profile moved after that read, and the tap meant for the field opened How it
+      // works below it, which closes the field. Waiting first aims from the profile at rest.
+      await steps("engine-new-bot-job-typed", [still, typeInto("bot-job-field", changed), still]);
       await aboveKeyboard("typing");
       // One press, with the keyboard up.
       await steps("engine-new-bot-job-save", [
@@ -8951,7 +9084,6 @@ describe("the iOS app", () => {
       const prune = { text: lit("prune, Cuts back what has overgrown.") };
       // The profile's very top. Scrolling up stops once the name counts as in view, which it can
       // do under the header; two more swipes down take it to the top, where they only bounce.
-      const pullDown: Step = { swipe: { start: "50%,35%", end: "50%,85%", duration: 400 } };
       const profileTop: Step[] = [
         scrollTo({ id: "profile-name" }, "UP", SETTINGS_SCROLL_MS),
         pullDown,
@@ -9206,7 +9338,15 @@ describe("the iOS app", () => {
           expect(shown!.at.top, words).toBeGreaterThanOrEqual(shown!.list.top);
           expect(shown!.at.bottom, words).toBeLessThanOrEqual(shown!.list.bottom);
           await picturedSteps(`engine-fast-refused-${tag}`, [
-            tap({ ...fast, enabled: true }),
+            // The flow's first tap, which on a hosted runner has at times changed nothing. A press
+            // the switch took turns it on and holds it at once, so it is made again only while it
+            // is still off and free. The refusal can come later than that, and it takes the switch
+            // away, so it isn't what the presses wait for.
+            ...tapUntilGone(
+              { ...fast, checked: false, enabled: true },
+              { ...fast, checked: false, enabled: true },
+              "Turn on fast mode",
+            ),
             waitFor(refused, 30_000),
             notSee(fast),
             still,
@@ -9312,10 +9452,16 @@ describe("the iOS app", () => {
           ...toFast,
           see({ ...fast, checked: false }),
           see(cost),
-          tap({ ...fast, checked: false, enabled: true }),
+          // The flow's first tap, which on a hosted runner has at times changed nothing. A press
+          // the switch took shows at once, so it is made again only when none showed.
+          ...tapUntilShown(
+            { ...fast, checked: false, enabled: true },
+            { ...fast, checked: true },
+            "Turn on fast mode",
+          ),
         ]);
-        // The engine first: a press that never registered fails here, and a switch that shows an
-        // older reading fails in the next steps.
+        // The engine first: a press the switch showed but never sent fails here, and a switch that
+        // shows an older reading fails in the next steps.
         await until("the engine keeps fast mode on", async () => (await kept()).fast);
         await steps("engine-fast-shown", [
           waitFor({ ...fast, checked: true, enabled: true }, 30_000),
@@ -9342,7 +9488,14 @@ describe("the iOS app", () => {
         // Read again from the engine after a relaunch while fast mode is on, which a new bot never shows.
         textSize("large");
         await reread("default", true);
-        await steps("engine-fast-off", [tap({ ...fast, checked: true, enabled: true })]);
+        await steps(
+          "engine-fast-off",
+          tapUntilShown(
+            { ...fast, checked: true, enabled: true },
+            { ...fast, checked: false },
+            "Turn off fast mode",
+          ),
+        );
         await until("the engine keeps fast mode off", async () => !(await kept()).fast);
         await steps("engine-fast-off-shown", [
           waitFor({ ...fast, checked: false, enabled: true }, 30_000),
@@ -9380,6 +9533,9 @@ describe("the iOS app", () => {
       // A run, so the engine records the tools Sorrel's agent says it has.
       await engineTask(url, credential, sorrel, "Send the reading list to the group.", "Mail");
       const mail = { id: "profile-rule-mcp__mail" };
+      // A system menu keeps its choices' words but not their ids, and iOS may read a choice's note
+      // with it. Not the "Can't use mail" row behind the menu.
+      const cantUse = { text: "Can't use(?:[\\s\\S]*It's turned off for this bot\\.)?" };
       launch({ fresh: true, engine: true });
       await picturedSteps("engine-rules-add", [
         waitFor({ id: "home" }, 120_000),
@@ -9410,13 +9566,18 @@ describe("the iOS app", () => {
         scrollTo({ id: "profile-rule-add-mcp__course" }, "DOWN", SETTINGS_SCROLL_MS),
         still,
         capture("engine-rules"),
-        scrollTo({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
-        tap({ id: "profile-rule-add-web" }),
+        ...scrollToChat({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
+        ...tapUntilShown({ id: "profile-rule-add-web" }, cantUse, "Open web's choices"),
+        tap(cantUse),
       ]);
       await until("the engine keeps No web", async () => (await kept()).includes("web"));
       await steps("engine-rules-remove", [
         scrollTo({ id: "profile-rule-web" }, "UP", SETTINGS_SCROLL_MS),
+        // A swipe starts at the row's middle, which can be under the header. Mail is the first rule,
+        // so at the top it is clear of the header, and too high to centre.
         scrollTo(mail, "UP", SETTINGS_SCROLL_MS),
+        pullDown,
+        still,
         { swipe: { from: mail, direction: "LEFT" } },
         tap("Remove"),
         waitGone(mail, 30_000),
@@ -9510,7 +9671,16 @@ describe("the iOS app", () => {
       ]);
       expect(await kept()).toBeUndefined();
       await steps("engine-bot-messages-left-out", [
-        await tapFastSwitch(chicorySwitch.id),
+        // The flow's first tap, which on a hosted runner has at times changed nothing. The switch
+        // shows off once the engine keeps the change, so the press is made again only when it
+        // hasn't; until then a press lands on a held switch. Each wait is 10 s, so the three wait
+        // as long for the engine as the single 30 s wait before them did.
+        ...tapUntilShown(
+          await switchPoint(chicorySwitch.id),
+          { ...chicorySwitch, checked: false },
+          "Leave out Chicory",
+          { ms: 10_000 },
+        ),
         waitFor({ ...chicorySwitch, checked: false, enabled: true }, 30_000),
         still,
       ]);
@@ -9733,10 +9903,16 @@ describe("the iOS app", () => {
           see({ ...toggle, checked: false }),
         ]);
         await shoot("engine-task-fast-off", "dark");
+        // Each press is its flow's first tap, which on a hosted runner has at times changed
+        // nothing. A press the switch took shows at once, so it is made again only when none
+        // showed.
         await steps("engine-task-fast-on", [
           waitFor({ ...toggle, enabled: true }),
-          await tapFastSwitch(toggle.id),
-          waitFor({ ...toggle, checked: true }, 30_000),
+          ...tapUntilShown(
+            await switchPoint(toggle.id),
+            { ...toggle, checked: true },
+            "Turn on fast mode",
+          ),
         ]);
         await until("the engine keeps the task's fast mode on", async () => (await kept()).fast);
         await steps("engine-task-fast-on-confirmed", [
@@ -9746,7 +9922,11 @@ describe("the iOS app", () => {
         await shoot("engine-task-fast-on", "dark");
         await steps("engine-task-fast-off", [
           waitFor({ ...toggle, enabled: true }),
-          await tapFastSwitch(toggle.id),
+          ...tapUntilShown(
+            await switchPoint(toggle.id),
+            { ...toggle, checked: false },
+            "Turn off fast mode",
+          ),
           waitFor({ ...toggle, checked: false, enabled: true }, 30_000),
         ]);
         // Off is the task's own choice now, not its bot's.
@@ -10975,7 +11155,7 @@ describe("the iOS app", () => {
       const bot = [
         ...row("engine", "Fine", "Clawtrate is connected to your bots' engine."),
         ...row("program", "Fine", "Codex is installed and signed in."),
-        ...row("subscription", "Fine", "Default isn't at a usage limit."),
+        ...row("subscription", "Fine", "Codex isn't at a usage limit."),
         ...row("folder", "Fine", "This bot's folder is in place."),
       ];
       const failed = "Codex wouldn't run this bot's model.";
@@ -12090,7 +12270,9 @@ describe("the iOS app", () => {
           start: await layout(),
           toward: "above",
           most: 16,
-          perFlow: 4,
+          // One drag a flow: more carry the chat past the title to its top, where the card is out
+          // of view and the Jump to latest pill sits on the down drags' start, so they move nothing.
+          perFlow: 1,
           shown,
           done: (at) => {
             const title = at.get("question-title")?.[0];
@@ -12543,8 +12725,18 @@ describe("the iOS app", () => {
       const changeProfile = async (on: boolean) => {
         const name = on ? "memory-profile-on" : "memory-profile-off";
         try {
-          await steps(name + "-tap", [await tapFastSwitch(usesProfile.id)]);
-          // Check the saved choice first so a missed tap and a stale switch fail separately.
+          // The flow's first tap, which on a hosted runner has at times changed nothing. A press
+          // the switch took shows at once, so it is made again only when none showed.
+          await steps(
+            name + "-tap",
+            tapUntilShown(
+              await switchPoint(usesProfile.id),
+              { ...usesProfile, checked: on },
+              on ? "Turn on Uses your profile" : "Turn off Uses your profile",
+            ),
+          );
+          // Check the saved choice first so a press the switch showed but never sent and a stale
+          // switch fail separately.
           await until(
             "the engine keeps Uses your profile " + (on ? "on" : "off"),
             async () => (await profile()) === on,
@@ -12935,6 +13127,11 @@ describe("the iOS app", () => {
       const other = await engineTask(url, credential, fennel!, "Is the shed locked?", "Shed check");
       const line = { id: "thought-line", text: "Thought.*" };
       const body = { id: "thought-text", text: lit(ENGINE_THOUGHT) };
+      // F-423: Raw is the reasoning step as the engine's record keeps it, its kind and title.
+      const raw = {
+        id: "action-raw-block-text",
+        text: lit(JSON.stringify({ kind: "thinking", title: "Thinking" }, null, 2)),
+      };
       const task = { id: `task-${key}` };
       launch({ fresh: true, engine: true });
       await steps("engine-thought-reply", [
@@ -12972,10 +13169,14 @@ describe("the iOS app", () => {
       await shoot("engine-thought-open");
       await picturedSteps("engine-thought-return", [
         tap({ id: "thought-raw-toggle" }),
-        ...scrollToChat({ id: "action-raw" }, "DOWN"),
+        ...scrollToChat(raw, "DOWN", TRANSCRIPT_SCROLL_MS),
         capture("engine-thought-raw"),
 
-        // Another task, then this one again: the thought is still open.
+        // Scrolled away and back, its Raw is still open.
+        scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat(raw, "DOWN", TRANSCRIPT_SCROLL_MS),
+
+        // Another task, then this one again: the thought is still open, on Raw.
         navBack(),
         waitFor({ id: `bot-tasks-${fennel}` }, 20_000),
         tap({ id: `task-${other}` }),
@@ -12985,7 +13186,95 @@ describe("the iOS app", () => {
         waitFor(task),
         tap(task),
         ...scrollToChat(body, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat(raw, "DOWN", TRANSCRIPT_SCROLL_MS),
       ]);
+    },
+  );
+
+  it(
+    "#1755: on the engine: on iPhone, a thought's Raw opens below its toggle and closes with the toggle where it was",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Chervil"]));
+      const [chervil] = await engineBots(url, credential, ["Chervil"], ENGINE_THINKER);
+      const key = await engineTask(url, credential, chervil!, "When do they go in?", "Raw check");
+      const line = { id: "thought-line", text: "Thought.*" };
+      const toggle = { id: "thought-raw-toggle" };
+      const task = { id: `task-${key}` };
+      /** The toggle, the Raw, and the part of the chat that shows between the header and the composer. */
+      const read = async () => {
+        const at = await layout();
+        const view = at.get("transcript")![0]!;
+        return {
+          top: view.y1,
+          bottom: Math.min(view.y2, at.get("composer")?.[0]?.y1 ?? view.y2),
+          // Maestro leaves out what is off the screen.
+          toggle: at.get("thought-raw-toggle")?.[0],
+          raw: at.get("action-raw")?.[0],
+        };
+      };
+      launch({ fresh: true, engine: true });
+      try {
+        // As a person sees it: the chat opens at its end, and the thought opens where it was tapped.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("raw-in-place-chat", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${chervil}` }),
+          ...openBotTasks(chervil!),
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ text: lit(ENGINE_THOUGHT_REPLY) }, 120_000),
+          scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
+          still,
+          tap(line),
+          waitFor(toggle),
+          still,
+          // The thought opens down over the composer: a slow drag brings its toggle up, at the end.
+          { swipe: { start: "50%,70%", end: "50%,40%", duration: 1_500 } },
+          still,
+        ]);
+        for (const size of ["ax5", "default"] as const) {
+          if (size === "default") {
+            textSize("large");
+            await steps("raw-in-place-default", [still, scrollTo(toggle, "DOWN"), still]);
+          }
+          const closed = await read();
+          expect(closed.toggle, "the Raw toggle on screen").toBeDefined();
+          const { y1, y2 } = closed.toggle!;
+          expect(y1, "toggle below the header").toBeGreaterThanOrEqual(closed.top);
+          expect(y2, "toggle above the composer").toBeLessThanOrEqual(closed.bottom);
+          await shoot(`raw-in-place-closed-${size}`);
+          await steps(`raw-in-place-open-${size}`, [tap(toggle)]);
+          // Read from the engine, after a loading line: the Raw itself is named for what was sent.
+          await waitForLayout(
+            `raw-in-place-raw-${size}`,
+            (at) => at.get("action-raw")?.find((each) => each.text.startsWith("What ")),
+            { ms: 30_000 },
+          );
+          await steps(`raw-in-place-raw-${size}`, [still]);
+          const open = await read();
+          await shoot(`raw-in-place-open-${size}`);
+          // The toggle stays under the finger, and the Raw starts below it, on screen.
+          expect(open.toggle?.y1, "the toggle where it was").toBe(y1);
+          expect(open.raw!.y1).toBeGreaterThanOrEqual(y2);
+          expect(open.raw!.y1 + 20, "the Raw's first line on screen").toBeLessThanOrEqual(
+            open.bottom,
+          );
+          await steps(`raw-in-place-shut-${size}`, [
+            tap(toggle),
+            waitGone({ id: "action-raw" }, 10_000),
+            still,
+          ]);
+          const shut = await read();
+          await shoot(`raw-in-place-shut-${size}`);
+          expect(shut.toggle?.y1, "the toggle where it was").toBe(y1);
+        }
+      } finally {
+        await reset(() => textSize("large"));
+      }
     },
   );
 

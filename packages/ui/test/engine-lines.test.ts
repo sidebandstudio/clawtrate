@@ -332,7 +332,7 @@ describe("the words of the engine's lines", () => {
     const source = readFileSync(new URL("../src/engine-lines.ts", import.meta.url), "utf8");
     const imports = source.match(/^import .*$/gm) ?? [];
     expect(imports).toEqual([
-      'import type { EngineLine, LimitLowered, RunsOnSide } from "@clawtrate/core";',
+      'import { nameInWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";',
       'import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";',
       'import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";',
       'import { botChangedWords } from "./bots/changed-words.ts";',

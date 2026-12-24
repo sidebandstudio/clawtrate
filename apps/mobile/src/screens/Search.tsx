@@ -102,6 +102,10 @@ export function Search({
   const systemField = useRef<SearchBarCommands>(null);
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
+  // The bar's Close ends the search first, and the bar grows back over the scopes before the pop
+  // slides the page out: hidden from Close on, they never show through its field (#3220).
+  const [closing, setClosing] = useState(false);
+  const closed = useRef(false);
   // "Show all" and the result being opened belong to one generation.
   const [shown, setShown] = useState<ReadonlySet<GroupId>>(() => new Set());
   const [opening, setOpening] = useState<Opening | null>(null);
@@ -193,6 +197,8 @@ export function Search({
         tintColor: c.accent,
         textColor: c.text,
         onChangeText: ({ nativeEvent: { text } }) => {
+          // Close empties the field as it ends the search; the page slides out with what it found.
+          if (closed.current) return;
           // The system field has no length limit of its own.
           if (text.length > MAX_SEARCH_QUERY_CHARS)
             systemField.current?.setText(text.slice(0, MAX_SEARCH_QUERY_CHARS));
@@ -200,7 +206,13 @@ export function Search({
         },
         // The search key hides the keyboard and opens nothing: the engine was asked on the pause.
         onSearchButtonPress: () => systemField.current?.blur(),
-        onCancelButtonPress: () => cancel.current(),
+        onCancelButtonPress: () => {
+          closed.current = true;
+          setClosing(true);
+          // A frame later, once the hidden row is drawn: going in the same commit takes the page
+          // out of React before it is, and iOS slides the page out as it last was.
+          requestAnimationFrame(() => cancel.current());
+        },
       },
     });
   }, [bar, search, c]);
@@ -481,7 +493,12 @@ export function Search({
       )}
       <ClockRow
         testID="search-scope-row"
-        style={{ paddingHorizontal: S["space-3"], paddingVertical: S["space-2"] }}
+        pointerEvents={closing ? "none" : "auto"}
+        accessibilityElementsHidden={closing}
+        style={[
+          { paddingHorizontal: S["space-3"], paddingVertical: S["space-2"] },
+          closing && { opacity: 0 },
+        ]}
       >
         <Host matchContents={{ vertical: true }} colorScheme={scheme}>
           <Picker

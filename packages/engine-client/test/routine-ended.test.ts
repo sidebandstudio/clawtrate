@@ -1,0 +1,98 @@
+// How a routine's last run ended, as a real engine's chats say it: by when the run ended, whatever
+// lines the chat got before or since.
+import type { ScriptStep } from "@clawtrate/agents";
+import { describe, expect, it } from "vitest";
+import { bot, engine, peer, stamp, until } from "./engine.ts";
+
+const T0 = 1_000_000;
+const HOUR = 3_600_000;
+const FAILS: ScriptStep = {
+  type: "end",
+  outcome: "failed",
+  failure: { kind: "other", message: "It broke." },
+};
+const SAYS: ScriptStep = { type: "say", pieces: ["Checked."] };
+
+/** An hourly routine that has begun its first run by Run now; each of its chats plays `turns`. */
+async function routine(turns: ScriptStep[][]) {
+  const paused = Promise.withResolvers<void>();
+  const { address, clock } = await engine(turns, {
+    agent: { clock: { sleep: () => paused.promise } },
+  });
+  const me = await peer(address);
+  const botId = await bot(me);
+  await until(me.client, (state) => state.routines.status === "loaded");
+  const schedule = { kind: "every" as const, everyMs: HOUR, anchorMs: T0 };
+  const made = await me.apply({
+    type: "createRoutine",
+    input: {
+      ...{ botId, name: "Backup check", text: "Look.", target: "isolated", delivery: "none" },
+      schedule: { ...schedule, expr: null, tz: null, at: null, name: null },
+    },
+    key: "draft-1",
+    stamp: stamp(me.client),
+  });
+  if (made.status !== "saved") throw new Error("not saved");
+  const { id } = made.routine;
+  const { listedOn } = me.client.state.routines;
+  await me.apply({ type: "runRoutineNow", id, listedOn, stamp: stamp(me.client) });
+  const chat = () => me.client.state.tasksByBot[botId]!.find((task) => task.routine)!;
+  const said = (preview: string) => until(me.client, () => chat()?.preview?.includes(preview));
+  const ended = (status: string) => until(me.client, () => chat()?.status === status);
+  return { me, botId, id, clock, paused, chat, said, ended };
+}
+
+describe("#5276: how a routine's last run ended", () => {
+  it("#5276: a skipped run's line in the last run's chat changes nothing of it", async () => {
+    const resetsAt = new Date(T0 + 99 * HOUR).toISOString();
+    const usedUp = { kind: "usage_limit" as const, message: "Used up.", resetsAt };
+    const { me, botId, id, clock, chat, said, ended } = await routine([
+      [SAYS],
+      [{ type: "end", outcome: "failed", failure: usedUp }],
+    ]);
+    await ended("done");
+    await until(me.client, () => chat().routineRun !== undefined);
+    expect(chat()).toMatchObject({ unread: true, routineRun: { id, endedAt: T0 } });
+    // Another chat uses the plan up; the routine's next run is then skipped.
+    const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    const own = () => me.client.state.tasksByBot[botId]!.find((task) => task.key === key)!;
+    for (const [text, status] of [
+      ["One", "done"],
+      ["Two", "failed"],
+    ] as const) {
+      await me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+      await until(me.client, () => own().status === status);
+    }
+    clock.advance(HOUR);
+    await said("didn't run");
+    expect(chat()).toMatchObject({ updatedAt: T0 + HOUR, unread: true, status: "done" });
+    expect(chat().routineRun).toEqual({ id, endedAt: T0 });
+    await me.apply({ type: "markTask", key: chat().key, unread: false, opened: true });
+    await until(me.client, () => chat().routineRun === undefined);
+  });
+
+  it("#5276: a run that fails minutes after its last words ended when it failed", async () => {
+    const { id, clock, paused, chat, said, ended } = await routine([
+      [SAYS, { type: "pause", ms: 1 }, FAILS],
+    ]);
+    await said("Checked.");
+    clock.advance(7 * 60_000);
+    paused.resolve();
+    await ended("failed");
+    expect(chat()).toMatchObject({
+      updatedAt: T0,
+      routineRun: { id, endedAt: T0 + 7 * 60_000, failed: true },
+    });
+  });
+
+  it("#5276: a program's own notice as the last line hides no failure", async () => {
+    const { id, chat, ended } = await routine([
+      [SAYS, { type: "notice", notice: { kind: "warning", text: "Slow today." } }, FAILS],
+    ]);
+    await ended("failed");
+    // What the program said stands last, and it is nobody's in the list.
+    expect(chat().preview).toContain("Slow today.");
+    expect(chat().routineRun).toEqual({ id, endedAt: T0, failed: true });
+  });
+});

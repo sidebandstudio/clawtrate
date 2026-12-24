@@ -117,6 +117,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, name("wifi-code"));
       });
 
+      test("#5255: a person without the app gets it from the sheet: TestFlight's code in the setup code's place, and back", async ({
+        page,
+      }) => {
+        const shown = await sheet(page, "off", theme);
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        const setup = shown.getByRole("img", { name: "QR code of the setup code" });
+        const download = shown.getByRole("img", { name: "QR code for Clawtrate on TestFlight" });
+        await expect(setup).toBeVisible();
+        const row = shown.getByTestId("phone-get-app");
+        await expect(row.getByRole("link", { name: "Get it on TestFlight" })).toBeVisible();
+        await row.getByRole("button", { name: "Show TestFlight code" }).click();
+        await expect(download).toBeInViewport({ ratio: 1 });
+        await expect(setup).toHaveCount(0);
+        const back = row.getByRole("button", { name: "Show setup code" });
+        await expect(back).toBeFocused();
+        await expect(row).toContainText("Have the app now?");
+        await expect(row.getByRole("link")).toHaveCount(0);
+        await picture(page, name("get-app"));
+        await back.click();
+        await expect(setup).toBeVisible();
+        await expect(download).toHaveCount(0);
+      });
+
       test("the code expired, with Make a new code", async ({ page }) => {
         const shown = await sheet(page, "expiring", theme);
         await shown.getByRole("button", { name: "Turn on" }).click();
@@ -132,9 +155,45 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(
           shown.getByText("It can do everything in Clawtrate on this Mac."),
         ).toBeVisible();
+        await expect(shown.getByRole("status")).toContainText(
+          "Away from this Wi-Fi it can't reach this Mac.",
+        );
         await expect(shown.getByText("If that wasn't your phone, remove it.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Done" })).toBeVisible();
+        // The list reads itself again once the phone has joined.
+        await expect(page.getByTestId("paired-device")).toContainText("Connected");
         await picture(page, name("joined"));
+      });
+
+      test("#3617: a phone that will wait: where to mark it, with the code", async ({ page }) => {
+        const shown = await sheet(page, "marks", theme);
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        await expect(shown.getByTestId("phone-marks")).toHaveText(
+          "Once it has joined, open Settings › Computers › homelab on the iPhone and tap Mark as yours.",
+        );
+        // The longest sheet: its last button is still whole on the screen.
+        await expect(shown.getByRole("button", { name: "Show TestFlight code" })).toBeInViewport({
+          ratio: 1,
+        });
+        await picture(page, name("marks"));
+      });
+
+      test("#3617: a phone that waits: where to mark it, once it has joined", async ({ page }) => {
+        const shown = await sheet(page, "marks-joined", theme);
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        await expect(shown.getByText("iPhone is connected")).toBeVisible();
+        await expect(
+          shown.getByText(
+            "It shows your bots once it's marked as yours. On the iPhone, open Settings › Computers › homelab and tap Mark as yours.",
+          ),
+        ).toBeVisible();
+        await expect(shown.getByText(/It can do everything/)).toHaveCount(0);
+        await expect(
+          shown.getByText("Away from this Wi-Fi it can't reach this Mac."),
+        ).toBeVisible();
+        // The list reads itself again once the phone has joined.
+        await expect(page.getByTestId("paired-device")).toContainText("Connected");
+        await picture(page, name("marks-joined"));
       });
 
       test("#4446: only Remove's question shows while it is open; Cancel brings the sheet back, on Remove", async ({
@@ -163,6 +222,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(
           ask.getByText("It stops working at once and needs a new setup code to connect again."),
         ).toBeVisible();
+        // The list reads itself again once the phone has joined.
+        await expect(page.getByTestId("paired-device")).toContainText("Connected");
         await picture(page, name("remove"));
         await ask.getByRole("button", { name: "Remove" }).click();
         await expect(shown).toHaveCount(0);
@@ -267,6 +328,8 @@ test.describe("A phone on the same Wi-Fi, when Remove or Turn off sharing fails"
           "Couldn't remove iPhone. It may still be connected. Press Try again.",
         );
         await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+        // The list reads itself again once the phone has joined.
+        await expect(page.getByTestId("paired-device")).toContainText("Connected");
         await picture(page, `this-mac-phone-remove-failed-dark-${size.name}.png`);
       });
     });

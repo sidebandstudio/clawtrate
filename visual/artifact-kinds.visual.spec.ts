@@ -90,6 +90,27 @@ for (const size of [WIDE, PHONE]) {
         .toBe(320);
       await rest(page);
       await expect(page).toHaveScreenshot(`artifact-svg-dark-${size.name}.png`);
+      // Its More comes with the pointer on it, as any picture's does; on a phone it is there.
+      const more = reader(page).locator(".reader-svg .picture-more");
+      await expect(more).toHaveCSS("opacity", size.phone ? "1" : "0");
+      await picture.hover();
+      await expect(more).toHaveCSS("opacity", "1");
+    });
+
+    test("#1459: a drawing this device can't draw shows its text under a line that says so", async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "loop-map.svg", "svg");
+      await reader(page)
+        .locator(".reader-svg img")
+        .evaluate((img) => img.dispatchEvent(new Event("error")));
+      await expect(reader(page).getByTestId("artifact-source-only")).toHaveText(
+        "This picture couldn't be drawn.",
+      );
+      await expect(reader(page).locator(".code-view[data-highlighted]")).toContainText("<svg");
+      await rest(page);
+      await expect(page).toHaveScreenshot(`artifact-svg-undrawn-dark-${size.name}.png`);
     });
 
     test("#1370 F-117: a recording, with its speed, matches its baseline", async ({ page }) => {
@@ -120,6 +141,21 @@ for (const size of [WIDE, PHONE]) {
 
 test.describe("artifact kinds states 1440", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("#1512: a drawing opened larger has no More, as its menu would be empty", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "loop-map.svg", "svg");
+    await reader(page).locator(".reader-svg img").click({ button: "right" });
+    await expect(page.getByRole("menuitem")).toHaveText(["Open"]);
+    await page.getByRole("menuitem", { name: "Open" }).click();
+    const view = page.getByTestId("picture-viewer");
+    await expect(view.getByRole("button", { name: "Close" })).toBeFocused();
+    await expect(view.getByRole("button", { name: "More" })).toHaveCount(0);
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
 
   test("#1370: a table past its bounds says how many of how many, and matches its baseline", async ({
     page,
@@ -182,6 +218,25 @@ test.describe("artifact kinds states 1440", () => {
 
 test.describe("artifact kinds behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("#1557: when copying a file open as a table fails, nothing says its text is selected", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "loop-stops.csv", "table");
+    // Neither of Copy's ways reaches the clipboard.
+    await page.evaluate(() => {
+      Clipboard.prototype.writeText = () =>
+        Promise.reject(new DOMException("Denied", "NotAllowedError"));
+      const exec = document.execCommand.bind(document);
+      document.execCommand = (command, showUI, value) =>
+        command !== "copy" && exec(command, showUI, value);
+    });
+    await reader(page).getByRole("button", { name: "Copy the text of loop-stops.csv" }).click();
+    await expect(page.getByTestId("work-announcer")).toHaveText("Couldn't copy.");
+    await expect(reader(page).getByText("Couldn't copy.", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("");
+  });
 
   test("#1370: an SVG with a script, an outside picture and an outside stylesheet runs nothing and fetches nothing; inline, the same file would", async ({
     page,

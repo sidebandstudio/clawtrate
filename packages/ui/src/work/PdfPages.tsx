@@ -259,11 +259,18 @@ export function PdfPageList({
   useFillHeight(viewerRef);
   // Dimensions determine the layout. The precise offsets live in keptScroll.
   const [view, setView] = useState({ height: 0, width: 0 });
+  /** Where the last jump to a page left the scroll: a scroll event there is the jump's own. */
+  const jumped = useRef<number | null>(null);
+  /** The page asked for by number, while that holds: known at once, before it is drawn. */
+  const askedNow = useRef<number | null>(null);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
     const measure = () => {
       const { clientHeight: height, clientWidth: width } = scroller;
+      // A taller viewer can move the scroll back from its end. Nobody scrolled: a page asked for
+      // by number still holds.
+      if (askedNow.current !== null) jumped.current = scroller.scrollTop;
       setView((now) => (now.height === height && now.width === width ? now : { height, width }));
     };
     measure();
@@ -300,10 +307,6 @@ export function PdfPageList({
     top: 0,
   });
   const pointer = useRef<{ x: number; y: number } | null>(null);
-  /** Where the last jump to a page left the scroll: a scroll event there is the jump's own. */
-  const jumped = useRef<number | null>(null);
-  /** The page asked for by number, while that holds. */
-  const askedNow = useRef<number | null>(null);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     const was = keptScroll.current;
@@ -327,9 +330,6 @@ export function PdfPageList({
   // A page asked for by number stays the one shown until the person scrolls on: two short pages
   // that both fit can't scroll the second one up to where it would count.
   const [asked, setAsked] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    askedNow.current = asked;
-  });
   const restored = useRef(false);
   const placeRef = useRef(place);
   useLayoutEffect(() => {
@@ -354,6 +354,7 @@ export function PdfPageList({
     // one shown, as when it was asked for by number.
     if (pageShare(layout, scroller.scrollTop).at !== kept.at) {
       jumped.current = scroller.scrollTop;
+      askedNow.current = kept.at;
       queueMicrotask(() => setAsked(kept.at));
     }
   }, [layout, view.width, sizes, shown, total]);
@@ -391,6 +392,7 @@ export function PdfPageList({
     if (at && restored.current) keepPage(at.where, at.version, pageShare(layout, top));
     if (jumped.current !== null) {
       jumped.current = null;
+      askedNow.current = null;
       setAsked(null);
     }
   });
@@ -552,6 +554,7 @@ export function PdfPageList({
       left: scroller.scrollLeft,
       top: scroller.scrollTop,
     };
+    askedNow.current = to;
     setAsked(to);
     // Kept now: a jump the scroll can't follow sends no scroll event to keep it by.
     const at = placeRef.current;

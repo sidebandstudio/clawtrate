@@ -191,7 +191,6 @@ function view(answer?: string) {
       connection: state.connection,
       online: true,
       current: true,
-      granted: false,
       machine: "engine-a",
     }),
   });

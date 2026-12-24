@@ -6,9 +6,11 @@
 // it proposed is a card to turn on (`BriefProposal`), and a bot team one to review (`TeamProposal`);
 // what others changed of the bot is a quiet line to press (`BotChangedLine`).
 import type { BotChangedPart, EngineLine as Line, MissedRun } from "@clawtrate/core";
+import { awayWords } from "./background-engine.ts";
 import { botChangedWords, thingsIn } from "./bots/changed-words.ts";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
+import { providerName, untilWords } from "./bots/runs-on-words.ts";
 import {
   AddedLine,
   AskingOffLine,
@@ -19,11 +21,14 @@ import {
 import { type BotSettingsPart, requestBotSettings } from "./bots/settings-request.ts";
 import { SkillLine } from "./bots/SkillLine.tsx";
 import { TeamProposal } from "./bots/TeamProposal.tsx";
+import { useNowUntil } from "./bots/UsedUp.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
+import { useClawtrateSelector } from "./bridge.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
-import { computerLabel, machineName } from "./format.ts";
+import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { RoutineLine } from "./routines/RoutineLine.tsx";
+import { RunMissed } from "./routines/RunMissed.tsx";
 import { missedRunWords } from "./routines/schedule.ts";
 import { accountsEndedWords, engineLineWords, freshStartWords } from "./engine-lines.ts";
 
@@ -77,15 +82,35 @@ const CHANGED_OPENS: Record<BotChangedPart["what"], BotSettingsPart> = {
   asking: "ask-first",
 };
 
-export function MissedRunLine({ line }: { line: MissedRun }) {
+export function MissedRunLine({
+  line,
+  announce,
+}: {
+  line: MissedRun;
+  announce: (text: string) => void;
+}) {
   const { connection } = useCardEnv();
   const now = useMinuteClock();
-  const words = missedRunWords(line, now, computerLabel(connection.computer));
+  const accounts = useClawtrateSelector((state) => state.accounts.accounts);
+  const { plan } = line;
+  const account = plan && accounts.find((each) => each.subscription === plan.id);
+  const ahead = useNowUntil([plan?.until]) < (plan?.until ?? 0);
+  const words = missedRunWords(
+    line,
+    now,
+    `${connection.computer ?? "this computer"} ${awayWords(connection)}`,
+    plan && {
+      plan: account ? providerName(account, accounts) : plan.name,
+      // The clock alone on the day it was due, however much later the line is read.
+      until: untilWords(plan.until, line.dueAt ?? now),
+      still: ahead && account?.out?.skips === true,
+    },
+  );
   if (words === null) return null;
   return (
-    <p className="event-line engine-line" data-side="center" data-testid="engine-line">
+    <RunMissed line={line} announce={announce}>
       {words}
-    </p>
+    </RunMissed>
   );
 }
 

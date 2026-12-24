@@ -1,11 +1,9 @@
 import {
   LabelChangedError,
   browserUse,
-  computerWorking,
   gatewayStamp,
   type AccountsState,
   type Bot,
-  type ComputerState,
   type ConnectionState,
   type Task,
   type Transcript,
@@ -32,14 +30,15 @@ import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { atStart, availableScreen, engineMachine, stampTime } from "./format.ts";
 import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
+import { unmarkedChangeWords } from "./others-chat-words.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
 import { ComputerPlace, MacComputer } from "./work/MacComputer.tsx";
-import { ComputerTab } from "./work/ComputerTab.tsx";
 import type { ArtifactRequest } from "./work/artifact-request.ts";
 import { FilesTab } from "./work/FilesTab.tsx";
 import { useHasUnsaved } from "./bots/Instructions.tsx";
 import type { FileRequest } from "./work/links.tsx";
 import { TabBar } from "./work/TabBar.tsx";
+import "./work/computer.css";
 import "./work/files.css";
 import "./work/instructions.css";
 
@@ -105,12 +104,8 @@ export const WorkPanel = memo(function WorkPanel({
   onFilePath,
   wide = false,
   onWide,
-  computer,
   connection,
   interactive,
-  onShowStep,
-  onShowQuestion,
-  onRequestAccess,
   onDeleteBot,
   onDuplicateBot,
   onExportBot,
@@ -158,12 +153,8 @@ export const WorkPanel = memo(function WorkPanel({
    */
   wide?: boolean;
   onWide?: (wide: boolean, asked?: boolean) => void;
-  computer: ComputerState | undefined;
   connection: ConnectionState;
   interactive: boolean;
-  onShowStep: ((stepId: string) => void) | null;
-  onShowQuestion: (questionId?: string) => void;
-  onRequestAccess: (() => void) | null;
   /** Delete bot…, from the bot's settings. */
   onDeleteBot?: ((bot: Bot) => void) | undefined;
   /** Duplicate…, from the bot's settings. */
@@ -450,6 +441,7 @@ export const WorkPanel = memo(function WorkPanel({
               bot={bot}
               canEdit={canEditHero}
               explain={online && botsShown !== null && !canEditHero}
+              why={connection.onlyReads ? unmarkedChangeWords(connection) : undefined}
               editing={heroEditing ? heroEdit.field : null}
               seen={heroEditing ? heroEdit.seen : null}
               onOpen={openHeroEdit}
@@ -489,7 +481,7 @@ export const WorkPanel = memo(function WorkPanel({
                     task={task}
                     transcript={transcript}
                     connection={connection}
-                    interactive={interactive}
+                    interactive={interactive && !task.cantChange}
                     visible={tab === "details"}
                     announce={announce}
                   />
@@ -587,25 +579,7 @@ export const WorkPanel = memo(function WorkPanel({
                   ? `Not connected. ${atStart(screen)} shows here once Clawtrate connects again.`
                   : `Reconnecting… ${atStart(screen)} shows here once Clawtrate is back.`}
               </p>
-            ) : task && bot && !engine ? (
-              <ComputerTab
-                key={task.key}
-                bridge={bridge}
-                bot={bot}
-                bots={bots}
-                taskKey={task.key}
-                transcript={transcript}
-                computer={computer}
-                connection={connection}
-                working={computerWorking(transcripts)}
-                interactive={interactive}
-                visible={tab === "computer"}
-                announce={announce}
-                onShowInChat={onShowStep}
-                onShowQuestion={onShowQuestion}
-                onRequestAccess={onRequestAccess}
-              />
-            ) : screen || !engine ? (
+            ) : screen ? (
               <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
             ) : null}
           </div>

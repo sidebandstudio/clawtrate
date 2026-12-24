@@ -40,14 +40,15 @@ import type {
 import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES, reachesComputer } from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
-import { macLevelOf } from "../bots/mac-level.ts";
+import { macAccessWritten, macLevelOf, macPermission } from "../bots/mac-access.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { copyFiles, newFiles, type NamedFile } from "./put.ts";
 import { chatNoteEvents } from "../turns/chat-note.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
-import { carried, chatOfTurn, speakerColumns } from "../turns/speaker.ts";
+import { chatPerson, NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
+import { carried, chatOfTurn, forRoutine, speakerColumns, turnPerson } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
 
 /**
@@ -208,7 +209,13 @@ export function toolView(
   db: DatabaseSync,
 ): Pick<
   StateView,
-  "taskFileBytes" | "handedFile" | "handedAtPath" | "filesHandedIn" | "canUseMac" | "ownTasks"
+  | "taskFileBytes"
+  | "handedFile"
+  | "handedAtPath"
+  | "filesHandedIn"
+  | "canUseMac"
+  | "macYes"
+  | "ownTasks"
 > {
   return {
     ownTasks(botId, before, limit, from) {
@@ -252,6 +259,16 @@ export function toolView(
           )
           .get(botId, taskId) !== undefined
       );
+    },
+    macYes(botId) {
+      const own = db.prepare("SELECT can_use_mac FROM bots WHERE id = ?").get(botId);
+      const chats = db
+        .prepare("SELECT id, can_use_mac FROM tasks WHERE bot_id = ? AND can_use_mac > 0")
+        .all(botId);
+      return {
+        bot: Number(own?.can_use_mac ?? 0),
+        chats: Object.fromEntries(chats.map((row) => [String(row.id), Number(row.can_use_mac)])),
+      };
     },
     taskFileBytes(taskId) {
       const row = db
@@ -370,6 +387,7 @@ const WRITE_REFUSED = {
   retrying:
     "That task is waiting to run again after a plan's limit, so nothing can be sent to it now.",
   stopped: "This turn was stopped, so it sends nothing.",
+  someoneElses: "That task is someone else's, so you can't send to it here. Say so in your reply.",
 };
 
 /** A command that changes nothing. */
@@ -426,7 +444,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   // A person can answer before an installation or a final Mac check fails.
   // Use the recorded choice to grant access and confirm that same card atomically.
   // Not verified, a card with no check of its own closes too: the bot's rules refused its call.
-  "computer.confirm"(state, { payload }) {
+  "computer.confirm"(state, { id, payload }) {
     const { turnId, requestId, verified } = payload;
     if (typeof turnId !== "string" || typeof requestId !== "string") return NONE;
     const request = state.request(turnId, requestId);
@@ -461,10 +479,13 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const events: NewEvent[] = [];
     // A yes to a card that offered no more is for its turn alone (`tools/computer.ts`).
     if (!reinstall && request.options.some((each) => each.id === "always_allow"))
-      events.push({
-        kind: "computer.changed",
-        payload: { botId: bot.id, on: true, ...(option === "allow_once" && { taskId }) },
-      });
+      events.push(
+        {
+          kind: "computer.changed",
+          payload: { botId: bot.id, on: true, ...(option === "allow_once" && { taskId }) },
+        },
+        ...macAccessWritten(state, bot.id, id),
+      );
     events.push({
       kind: "request.changed",
       taskId,
@@ -478,29 +499,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     return { events, effects: [] };
   },
 
-  "computer.permission"(state, { payload }) {
-    const { botId, taskId, on, level } = payload;
-    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
-    // A yes to a card covers what the card asked for (`level`), so none once that changed.
-    if (level !== undefined && bot && level !== macLevelOf(bot))
-      return { refused: "That bot's level changed." };
-    if (bot?.status !== "ready" || bot.worksOn !== null || typeof on !== "boolean")
-      return { refused: "This bot can't use this Mac." };
-    if (
-      taskId !== undefined &&
-      (typeof taskId !== "string" || state.task(taskId)?.botId !== bot.id)
-    )
-      return { refused: "That task is not this bot's." };
-    return {
-      events: [
-        {
-          kind: "computer.changed",
-          payload: { botId, on, ...(taskId !== undefined && { taskId }) },
-        },
-      ],
-      effects: [],
-    };
-  },
+  "computer.permission": macPermission,
   /**
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
    * task the call was made in when it comes, with no turn of its own. With `back`, its program gave
@@ -795,6 +794,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (target.botId !== botId) return { refused: WRITE_REFUSED.otherBot };
     if (target.id === source.taskId) return { refused: WRITE_REFUSED.here };
     if (!startedWithTool(state, target)) return { refused: WRITE_REFUSED.notStarted };
+    // With a team, only into a chat of the person whose words this turn has.
+    if (state.team() && turnPerson(state, source.id) !== chatPerson(state, target.id))
+      return { refused: WRITE_REFUSED.someoneElses };
     if (target.archivedAt !== null) return { refused: WRITE_REFUSED.archived };
     if (source.status !== "running" || source.stopRequested) {
       return { refused: WRITE_REFUSED.stopped };
@@ -898,9 +900,14 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       chainDepth: depth,
       askedFor: personBegan(state, state.runningTurn(task.id)),
     };
-    // Its runs carry the words of the turn that scheduled it.
-    const speaker = carried(state, turn?.id);
-    const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn, ...speaker } }];
+    // Its runs carry the words of the turn that scheduled it. With a team, it is made only where the
+    // turn's own words are the person's whose chat this is.
+    const speaker = forRoutine(state, turn?.id);
+    if (state.team() && turnPerson(state, turn?.id) !== chatPerson(state, task.id))
+      return { refused: speaker?.several === true ? RUN_READ_OTHERS : NOT_MANAGING };
+    const events: NewEvent[] = [
+      { kind: "checkin.created", payload: { checkIn, ...(speaker && { speaker }) } },
+    ];
     const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
     const line =
       `${bot.name} scheduled the routine "${checkIn.name}", ${howOften(schedule)}` +

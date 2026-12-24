@@ -213,6 +213,7 @@ export const signInAgent = defineTool({
     });
     if (outcome === "already") return SIGN_IN_WORDS.already(called);
     if (outcome !== "signed-in") return refuse(FAILED[outcome](signIn, program));
+    context.checks?.repaired(context, (bot) => bot.subscription === subscription);
     // Only a look of the engine's own that found it signed in gets here: the task says so, once.
     if (signIns.get(subscription) !== "said") {
       signIns.set(subscription, "said");

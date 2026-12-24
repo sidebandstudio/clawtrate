@@ -3,7 +3,7 @@
 // steps (docs/design/work-pane.md, sections 16 and 19).
 
 import { describe, expect, it } from "vitest";
-import { browserFailure, browserUse, computerWorking } from "../src/machine.ts";
+import { browserUse } from "../src/machine.ts";
 import { newRun, type Run, type Step } from "../src/runs.ts";
 import type { ApprovalCard } from "../src/approvals.ts";
 import type { Transcript } from "../src/types.ts";
@@ -70,93 +70,5 @@ describe("the computer button (F-139)", () => {
         ]),
       ),
     ).toEqual({ used: true, active: true });
-  });
-});
-
-describe("without the computer plugin: a failed browser call (#1243)", () => {
-  const failed = (id: string, at: number) =>
-    step(id, "browser", at, { status: "failed", details: { error: "no browser" } });
-
-  it("the task's newest finished browser call, when it failed, with the reason its card reads; none when it succeeded", () => {
-    const reason = (s: Step) => String(s.details?.error ?? "");
-    expect(
-      browserFailure(
-        transcript("k", [run("r", [step("ok", "browser", 1_000), failed("f1", 2_000)])]),
-        reason,
-      ),
-    ).toEqual({ stepId: "tool:f1", reason: "no browser" });
-    // A later call that worked: the browser can be used.
-    expect(
-      browserFailure(
-        transcript("k", [run("r", [failed("f1", 1_000), step("ok", "browser", 2_000)])]),
-        reason,
-      ),
-    ).toBeNull();
-    // A call still running is not finished: the failure before it is still the newest.
-    expect(
-      browserFailure(
-        transcript("k", [
-          run("r", [
-            failed("f1", 1_000),
-            step("b", "browser", 2_000, { status: "running", endedAt: null }),
-          ]),
-        ]),
-        reason,
-      ),
-    ).toEqual({ stepId: "tool:f1", reason: "no browser" });
-    expect(
-      browserFailure(
-        transcript("k", [
-          run(
-            "r",
-            [failed("x", 1_000)].map((s) => ({ ...s, toolName: "exec" })),
-          ),
-        ]),
-        reason,
-      ),
-    ).toBeNull();
-    expect(browserFailure(undefined, reason)).toBeNull();
-  });
-
-  it("only a browser call with a confirmed result counts: one a stopped run closed unanswered hides nothing", () => {
-    const reason = (s: Step) => String(s.details?.error ?? "");
-    // A stopped run closes a call that never returned as `unknown`, stamped with the run's end.
-    expect(
-      browserFailure(
-        transcript("k", [
-          run("r", [
-            failed("f1", 1_000),
-            step("b", "browser", 2_000, { status: "unknown", endedAt: 9_000 }),
-          ]),
-        ]),
-        reason,
-      ),
-    ).toEqual({ stepId: "tool:f1", reason: "no browser" });
-  });
-});
-
-describe("the gateway's computer at work", () => {
-  const running = (
-    args: Record<string, unknown>,
-    details: Record<string, unknown> | null = null,
-  ) => ({
-    t: transcript("agent:otto:main", [
-      run("r1", [
-        step("c1", "computer", 1000, {
-          status: "running",
-          endedAt: null,
-          args,
-          ...(details ? { details } : {}),
-        }),
-      ]),
-    ]),
-  });
-  it("is working for a running call on the gateway, and not for one that names another computer", () => {
-    expect(computerWorking(running({ action: "screenshot" }))).toBe(true);
-    expect(computerWorking(running({ action: "screenshot", target: "gateway" }))).toBe(true);
-    expect(computerWorking(running({ action: "screenshot", target: "node" }))).toBe(false);
-    expect(computerWorking(running({ action: "click", node: "studio-mac" }))).toBe(false);
-    expect(computerWorking(running({ action: "click", environmentId: "env-1" }))).toBe(false);
-    expect(computerWorking(running({ action: "click" }, { nodeId: "studio-mac" }))).toBe(false);
   });
 });

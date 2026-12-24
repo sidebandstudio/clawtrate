@@ -1,8 +1,8 @@
 - region "Otto wants to run a command. Needs approval.":
   - heading "Otto wants to run a command" [level=2]
+  - paragraph: Needs network access to fetch the receipts.
   - paragraph:
     - code: curl -O https://example.com/receipts.zip
-  - paragraph: Needs network access to fetch the receipts.
   - group: Details
   - button "Allow"
   - button "Don't allow"

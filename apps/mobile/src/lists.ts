@@ -43,6 +43,7 @@ import { railTaskTitle } from "../../../packages/ui/src/rail-task-title.ts";
 import { foldNeedsYou } from "../../../packages/ui/src/needs-you/fold.ts";
 import { awayMachine, WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
 import {
+  aboutItsMac,
   macAsk,
   needsYouWords,
   ROW_CHARS,
@@ -404,7 +405,7 @@ export function homeWork(
           .filter((card) => card.status === "pending")
           .map((card) => {
             const title = card.plugin?.title ?? "";
-            const prompt = card.action?.computer === "consent" ? macAsk(title, on) : title;
+            const prompt = aboutItsMac(card) ? macAsk(title, on) : title;
             const control = card.action?.macControl !== undefined;
             const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
             const web = webAsk(card.action, prompt);

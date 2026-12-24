@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
+import { broughtMarks, keptWriter } from "../moved-writer.ts";
+import { stmt } from "../statements.ts";
 import type {
   Payload,
   Projector,
@@ -17,9 +19,11 @@ import {
   ASKING_PROMPT_MAX_CHARS,
   OPEN_REQUESTS_MAX,
   type RequestAction,
+  SETTING_CARD,
   type ShellAsking,
   type ShellOpenRequest,
   type ShellRoutine,
+  type ShellRoutineRun,
 } from "../wire/frames.ts";
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
@@ -27,6 +31,7 @@ import { titlePerson } from "../turns/speaker.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
+import { markAs, markRead } from "./marks.ts";
 import { ANYONES, LAST_SHOWN } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
@@ -119,7 +124,7 @@ const WEB_PAGE_TOOL = "WebFetch";
 /** One line of an agent's words, cut at a word: what an `asking` carries of them. */
 const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
 
-/** The engine's own question to its owner: what is asked on one line, and on the next what a yes does. */
+/** The engine's own question: what is asked on one line, and on the next what a yes does. */
 function ownersQuestion(prompt: string): string {
   const [question, ...rest] = prompt.split("\n");
   const allows = cutLine(rest.join(" "), ASKING_PROMPT_MAX_CHARS / 2);
@@ -127,11 +132,14 @@ function ownersQuestion(prompt: string): string {
   return `${cutLine(question, ASKING_PROMPT_MAX_CHARS - allows.length - 1)}\n${allows}`;
 }
 
-/** Whether a card is the engine's own to its owner, with what a yes does under what is asked. */
+/** Whether a card is the engine's own, with what a yes does under what is asked. */
 const asksInLines = (
+  id: string,
   kept: { ownerOnly?: true; byOwner?: true } | undefined,
   prompt: string,
-): boolean => kept?.byOwner === true || (kept?.ownerOnly === true && prompt.includes("\n"));
+): boolean =>
+  kept?.byOwner === true ||
+  ((kept?.ownerOnly === true || id.startsWith(SETTING_CARD)) && prompt.includes("\n"));
 
 /**
  * A request's words, cut. The address in a request to open a web page keeps its site and its end:
@@ -153,8 +161,8 @@ function askedPrompt(prompt: string, action: RequestAction | undefined): string 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
 function askedAction(action: RequestAction | undefined): RequestAction | undefined {
   // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly`,
-  // `byOwner` and `stopAsking`.
-  if (action?.kind === undefined) return undefined;
+  // `byOwner` and `stopAsking`. A draft's words are for its card alone.
+  if (action?.kind === undefined || action.draft !== undefined) return undefined;
   const paths = action.paths ?? [];
   return {
     kind: action.kind,
@@ -210,38 +218,59 @@ function openRequests(db: DatabaseSync): {
     if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
   }
   const asks = new Map<string, ShellAsking>();
-  for (const [taskId, { row, running }] of picked) {
-    const kept =
-      row.action_json == null
-        ? undefined
-        : (JSON.parse(String(row.action_json)) as RequestAction & {
-            ownerOnly?: true;
-            byOwner?: true;
-            stopAsking?: string;
-          });
-    const action = askedAction(kept);
-    const approval = row.kind === "approval";
-    const prompt = String(row.prompt);
-    asks.set(taskId, {
-      requestId: String(row.id),
-      turnId: String(row.turn_id),
-      kind: approval ? "approval" : "question",
-      // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
-      prompt: asksInLines(kept, prompt)
-        ? ownersQuestion(prompt)
-        : approval
-          ? askedPrompt(prompt, action)
-          : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
-      ...(!approval && { inWords: true }),
-      createdAt: Number(row.created_at),
-      ...(action === undefined ? {} : { action }),
-      ...(kept?.ownerOnly === true && { ownerOnly: true }),
-      ...(kept?.byOwner === true && { byOwner: true }),
-      ...(running && { live: true }),
-      ...(kept?.stopAsking !== undefined && { stopAsking: true }),
-    });
-  }
+  for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
   return { asks, open };
+}
+
+/** An open request as the list carries it, from its row; `running` while its turn still is. */
+function askingOf(row: Row, running: boolean): ShellAsking {
+  const kept =
+    row.action_json == null
+      ? undefined
+      : (JSON.parse(String(row.action_json)) as RequestAction & {
+          ownerOnly?: true;
+          byOwner?: true;
+          stopAsking?: string;
+        });
+  const action = askedAction(kept);
+  const approval = row.kind === "approval";
+  const prompt = String(row.prompt);
+  return {
+    requestId: String(row.id),
+    turnId: String(row.turn_id),
+    kind: approval ? "approval" : "question",
+    // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
+    prompt: asksInLines(String(row.id), kept, prompt)
+      ? ownersQuestion(prompt)
+      : approval
+        ? askedPrompt(prompt, action)
+        : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
+    ...(!approval && { inWords: true }),
+    createdAt: Number(row.created_at),
+    ...(action === undefined ? {} : { action }),
+    ...(kept?.ownerOnly === true && { ownerOnly: true }),
+    ...(kept?.byOwner === true && { byOwner: true }),
+    ...(running && { live: true }),
+    ...(kept?.stopAsking !== undefined && { stopAsking: true }),
+  };
+}
+
+/** The first open request of the task that `takes` says yes to, its running turn's before others'. */
+export function askingFrom(
+  db: DatabaseSync,
+  taskId: string,
+  takes: (turnId: string, requestId: string) => boolean,
+): ShellAsking | undefined {
+  const rows = db
+    .prepare(
+      `SELECT requests.*, turns.status = 'running' AS running
+       FROM requests JOIN turns ON turns.id = requests.turn_id
+       WHERE requests.task_id = ? AND requests.status = 'open'
+       ORDER BY running DESC, requests.rowid`,
+    )
+    .all(taskId);
+  const row = rows.find((each) => takes(String(each.turn_id), String(each.id)));
+  return row && askingOf(row, row.running === 1);
 }
 
 /**
@@ -302,17 +331,59 @@ const ACTIVITY_AT = `COALESCE(
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
 
 /**
+ * How each routine's last run went, by the chat it ended in, for the chats someone hasn't read: a
+ * notification counts no other. Read from the routines, so the many chats their runs made cost
+ * nothing. Runs that were skipped or missed have no turn. After the run's own turn, only one that
+ * tries it again or one the person began counts: with theirs, they were there.
+ */
+function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
+  const rows = stmt(
+    db,
+    `SELECT runs.task_id, runs.check_in_id, routines.purpose, ended.ended_at, ended.status
+     FROM check_ins AS routines
+       JOIN check_in_runs AS runs ON runs.rowid = (SELECT each.rowid FROM check_in_runs AS each
+           JOIN turns ON turns.id = each.turn_id AND turns.ended_at IS NOT NULL
+         WHERE each.check_in_id = routines.id ORDER BY each.rowid DESC LIMIT 1)
+       JOIN tasks ON tasks.id = runs.task_id AND tasks.archived_at IS NULL
+         AND (tasks.unread = 1 OR tasks.id IN (SELECT task_id FROM unread_chats))
+       JOIN turns AS ran ON ran.id = runs.turn_id
+       JOIN turns AS ended ON ended.rowid = (SELECT turns.rowid FROM turns
+           JOIN messages AS asked ON asked.id = turns.message_id
+         WHERE turns.task_id = tasks.id AND turns.rowid >= ran.rowid AND turns.ended_at IS NOT NULL
+           AND (turns.message_id = ran.message_id OR (asked.role = 'person'
+             AND asked.check_in_id IS NULL AND asked.from_bot IS NULL))
+         ORDER BY turns.rowid DESC LIMIT 1)
+     WHERE ended.message_id = ran.message_id AND ended.status IN ('finished', 'failed')
+       AND ended.failure_kind IS NOT 'machine-away'
+     ORDER BY ended.ended_at`,
+  ).all();
+  return new Map(
+    rows.map((row) => [
+      String(row.task_id),
+      {
+        id: String(row.check_in_id),
+        endedAt: Number(row.ended_at),
+        ...(row.status === "failed" && { failed: true as const }),
+        ...(row.purpose === "brief" && { brief: true as const }),
+      },
+    ]),
+  );
+}
+
+/**
  * The tasks not archived, pinned first, then by their last message (or creation), newest first.
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const { asks, open } = openRequests(db);
   const routines = routineTasks(db);
-  return db
-    .prepare(
-      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
+  const runs = routineRuns(db);
+  return stmt(
+    db,
+    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
          CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
-         last.missed_run_json,
+         CASE WHEN json_extract(last.missed_run_json, '$.kind') = 'routine-missed'
+           THEN last.missed_run_json END AS missed_run_json,
          CASE WHEN tasks.status = 'failed' THEN (
            SELECT turns.failure_kind FROM turns
              JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
@@ -329,7 +400,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
        WHERE tasks.archived_at IS NULL
        ORDER BY tasks.pinned DESC, COALESCE(last.created_at, tasks.created_at) DESC,
          tasks.rowid DESC`,
-    )
+  )
     .all()
     .map((row) => ({
       ...toTask(row),
@@ -358,6 +429,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       activityAt: row.activity_at === null ? null : Number(row.activity_at),
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
+      ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
     }));
 }
 
@@ -389,19 +461,11 @@ export function withArchivedTasks<T extends { id: string }>(
   });
 }
 
-/** What a person's command does to the task it touches. */
-export function markRead(db: DatabaseSync, event: StoredEvent): void {
-  db.prepare("UPDATE tasks SET unread = 0 WHERE id = ?").run(event.taskId);
-}
-
 /** Sets the task's columns and notes the event on it. */
 function setTask(db: DatabaseSync, event: StoredEvent, columns: Record<string, unknown>): void {
-  const names = Object.keys(columns);
+  const names = [...Object.keys(columns), "updated_at", "last_sequence"];
   const changed = db
-    .prepare(
-      `UPDATE tasks SET ${names.map((name) => `${name} = ?`).join(", ")}, updated_at = ?,
-         last_sequence = ? WHERE id = ?`,
-    )
+    .prepare(`UPDATE tasks SET ${names.map((name) => `${name} = ?`).join(", ")} WHERE id = ?`)
     .run(
       ...(Object.values(columns) as (string | number | null)[]),
       event.occurredAt,
@@ -418,26 +482,27 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
       source: string;
       titledBy?: unknown;
     };
-    // A person's name is the person's doing: the task is read.
-    const read = source === "person" ? { unread: 0 } : {};
     const title_person = titlePerson(db, titledBy);
-    setTask(db, event, { title, title_source: source, title_person, ...read });
+    setTask(db, event, { title, title_source: source, title_person });
+    // A person's name is the person's doing: the task is read for them.
+    if (source === "person") markRead(db, String(event.taskId), titledBy);
   },
   "task.pinned"(db, event) {
-    setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0, unread: 0 });
+    setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0 });
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
   "task.marked"(db, event) {
     const marked = event.payload.unread === true && event.payload.byPerson === true;
-    setTask(db, event, {
-      unread: event.payload.unread === true ? 1 : 0,
-      marked_unread_at: marked ? event.occurredAt : null,
-    });
+    setTask(db, event, {});
+    markAs(db, String(event.taskId), event.payload, marked ? event.occurredAt : null);
   },
   "task.archived"(db, event) {
-    setTask(db, event, { archived_at: event.occurredAt, unread: 0 });
+    setTask(db, event, { archived_at: event.occurredAt });
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
   "task.restored"(db, event) {
-    setTask(db, event, { archived_at: null, unread: 0 });
+    setTask(db, event, { archived_at: null });
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
   /** What its turns run on, from its next one: each field given, null being the bot's. */
   "task.model.set"(db, event) {
@@ -478,6 +543,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
       "setting_changes",
       "conversation_usage",
       "t3_calls",
+      "unread_chats",
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
@@ -620,7 +686,8 @@ export const TASK_READERS: Record<string, Reader> = {
     const scanned = withFold(db)
       .prepare(
         `SELECT messages.id, messages.task_id, messages.role, messages.created_at,
-           messages.check_in_id, messages.from_bot, tasks.bot_id, tasks.title,
+           messages.check_in_id, messages.from_bot, messages.via, messages.source,
+           messages.line_json, tasks.bot_id, tasks.title,
            ${BRIEF} AS brief,
            CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit
          FROM messages JOIN tasks ON tasks.id = messages.task_id
@@ -667,6 +734,12 @@ export const TASK_READERS: Record<string, Reader> = {
       ...(row.check_in_id == null && row.from_bot != null && row.from_bot !== row.bot_id
         ? { fromBot: String(row.from_bot) }
         : {}),
+      // The service a person's message came through.
+      ...(row.via == null ? {} : { via: String(row.via) }),
+      // One brought over whose writer isn't known.
+      ...(row.role === "person" &&
+        row.source != null &&
+        broughtMarks(keptWriter(row)).writerUnknown && { writerUnknown: true as const }),
       createdAt: Number(row.created_at),
       ...excerptOf(row),
     }));

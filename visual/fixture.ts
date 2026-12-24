@@ -29,7 +29,8 @@ export const expect = baseExpect.extend({
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
     }
-    const breaks = await standardBreaks("goto" in target ? target : target.page());
+    const page = "goto" in target ? target : target.page();
+    const breaks = [...(await standardBreaks(page)), ...(await unevenShortcuts(page))];
     if (breaks.length > 0) failures.push(breaks.join("\n"));
     try {
       await matchText("goto" in target ? target.locator("body") : target, name);
@@ -84,6 +85,23 @@ async function standardBreaks(page: Page): Promise<string[]> {
     }
     return found;
   });
+}
+
+/** Menus whose shortcuts don't all end on one line at the right, checked by `toHaveScreenshot`. */
+export function unevenShortcuts(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll(".menu")].flatMap((menu) => {
+      const ends = [...menu.querySelectorAll(".menu-hint")]
+        .map((hint) => hint.getBoundingClientRect())
+        .filter((box) => box.width > 0)
+        .map((box) => box.right);
+      return Math.max(...ends) - Math.min(...ends) > 0.5
+        ? [
+            `the shortcuts in the menu "${menu.getAttribute("aria-label")}" end at ${ends.join(", ")}`,
+          ]
+        : [];
+    }),
+  );
 }
 
 /**

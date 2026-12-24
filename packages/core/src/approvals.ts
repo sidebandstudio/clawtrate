@@ -114,6 +114,15 @@ export type ApprovalMail = {
   signInEnded?: true;
 };
 
+/** A draft a bot asks to save in Gmail, exactly as it would be saved (`save_gmail_draft`). */
+export type ApprovalDraft = {
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+};
+
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
   computer?: "consent" | "accessibility" | "recording";
@@ -136,6 +145,8 @@ export type ApprovalAction = {
   reason?: string;
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
+  /** Answered with "Always allow" on another computer than the engine's own: that one's id. */
+  on?: string;
   /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
   closesAccounts?: true;
 };
@@ -177,11 +188,12 @@ const started = (words: string): string => `${words.charAt(0).toUpperCase()}${wo
 export function allowedActionOf(action: ApprovalAction | undefined): AllowedAction | null {
   if (action?.exact !== true || action.tool?.startsWith("mcp__")) return null;
   const [path] = action.paths ?? [];
+  const on = action.on !== undefined && { on: action.on };
   if (action.kind === "command" && action.command)
-    return { kind: "command", command: action.command };
+    return { kind: "command", command: action.command, ...on };
   if (action.kind === "file_change" && action.paths?.length === 1 && path)
-    return { kind: "file_change", path };
-  if (action.kind === "tool" && action.tool) return { kind: "tool", tool: action.tool };
+    return { kind: "file_change", path, ...on };
+  if (action.kind === "tool" && action.tool) return { kind: "tool", tool: action.tool, ...on };
   return null;
 }
 
@@ -237,6 +249,15 @@ export function shownExactly(text: string): string {
   return text.replace(SHOWN_OR_HIDDEN, (found, shown?: string) => shown ?? codeOf(found));
 }
 
+/**
+ * A file's or a skill's name as a sentence says it: what would not show as its code, and in quotes
+ * where it begins or ends with a space, so that no two names read the same.
+ */
+export function nameInWords(name: string): string {
+  const shown = shownExactly(name);
+  return /^\s|\s$/u.test(shown) ? `\u201c${shown}\u201d` : shown;
+}
+
 /** The code `shownExactly` writes for the first character in `text` that would not show; none. */
 export function firstUnseen(text: string): string | undefined {
   for (const [found, shown] of text.matchAll(SHOWN_OR_HIDDEN)) {
@@ -249,15 +270,15 @@ const codeOf = (char: string): string =>
   `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`;
 
 /**
- * The lines of the engine's own card to its owner: what is asked, then what a yes does. None for
- * any other request, and for one that says it in one line.
+ * The lines of the engine's own card, to its owner or for one of its settings: what is asked, then
+ * what a yes does. None for any other request, and for one that says it in one line.
  */
 export function ownersLines(
-  { ownerOnly, byOwner }: { ownerOnly?: true; byOwner?: true },
+  { ownerOnly, byOwner, setting }: { ownerOnly?: true; byOwner?: true; setting?: string },
   prompt: string,
 ): string[] {
   const lines = prompt.split("\n");
-  return byOwner || (ownerOnly && lines.length > 1) ? lines : [];
+  return byOwner || ((ownerOnly || setting !== undefined) && lines.length > 1) ? lines : [];
 }
 
 /** The last part of a path: "notes.md". */
@@ -428,6 +449,8 @@ export type ApprovalCard = {
   plugin: PluginApprovalDetail | null;
   /** On the engine, what the approval asks to do, when its agent's call showed it. */
   action?: ApprovalAction;
+  /** On the engine, the draft a yes saves, when that is what is asked. It has no `action`. */
+  draft?: ApprovalDraft;
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
   /** On the engine, the person's connected accounts were closed for its chat while it was open. */
@@ -437,9 +460,16 @@ export type ApprovalCard = {
    * `you` says whether this connection may.
    */
   byOwner?: true;
+  /**
+   * On the engine, for an email from an account that isn't this person's, once it no longer waits:
+   * what became of it. The email itself is sent only to its person (`action.mail`).
+   */
+  mailState?: "sending" | "sent" | "not-sent" | "unconfirmed";
   /** On the engine, it was asked because the bot asks about this tool before each use. */
   ruleAsked?: true;
-  /** On such a card, what its no is called: "Not now", "Don't allow". */
+  /** On the engine, the bot asks to change this setting of Clawtrate's own, in the engine's words. */
+  setting?: string;
+  /** On a card for the owner or for a setting, what its no is called: "Not now", "Don't allow". */
   declineLabel?: string;
   /** On the card of a message to T3 Code: whether a yes sends it or starts a thread with it. */
   t3Code?: "send" | "start";
@@ -451,9 +481,9 @@ export type ApprovalCard = {
   /**
    * On the engine, whether it takes a yes and a no from this connection, on an open email and an
    * open card for the owner alone always, and on another request with a team. None from an engine
-   * that doesn't say.
+   * that doesn't say. `team` where several people use the engine, so it may wait for someone else.
    */
-  you?: { answer: boolean; decline: boolean };
+  you?: { answer: boolean; decline: boolean; team?: true };
   /**
    * With `you.answer` false, who can say yes, the owner first (`you`, when this device is theirs).
    * None when the engine can't say whether that is the person here.

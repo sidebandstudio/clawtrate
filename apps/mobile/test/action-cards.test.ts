@@ -373,6 +373,10 @@ function opened(
   };
 }
 
+/** Frames asked for and not yet run, so a check waits for the chat's frames and not for a time. */
+let frames = new Set<unknown>();
+/** A frame asked for inside another joins in the same tick the outer one leaves, so this waits for both. */
+const framesRun = () => until(() => frames.size === 0);
 beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
@@ -380,11 +384,24 @@ beforeEach(() => {
   native.copied = [];
   scroll.scrollTo.mockClear();
   scroll.scrollToEnd.mockClear();
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  scroll.setVisibleContentAnchorOffset.mockClear();
+  const pending = (frames = new Set());
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
+    const id = setTimeout(() => {
+      pending.delete(id);
+      run();
+    }, 0);
+    pending.add(id);
+    return id;
+  });
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn() };
+const scroll = {
+  scrollTo: vi.fn(),
+  scrollToEnd: vi.fn(),
+  setVisibleContentAnchorOffset: vi.fn<(change: (offset: number) => number) => void>(),
+};
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
     ? scroll
@@ -605,7 +622,7 @@ async function scrolled(drawn: Drawn, y: number, content: number) {
 async function grows(drawn: Drawn, content: number) {
   await act(async () => {
     one(drawn, "transcript").props.onContentSizeChange(390, content);
-    await sleep(5);
+    await framesRun();
   });
 }
 
@@ -1046,6 +1063,69 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     } finally {
       client.stop();
     }
+  });
+
+  it("#1755: a thought's Raw names the machine its bot runs on, not the gateway", async () => {
+    const { client, task } = opened(thoughtOnly("Check the date first."));
+    const drawn = await draw(client, { task });
+    await press(one(drawn, "thought-line"));
+    await press(one(drawn, "thought-raw-toggle"));
+    await settle(() => all(drawn, "action-raw-block").length === 1);
+    const raw = textOf(one(drawn, "action-raw"));
+    expect(raw).toContain(`Reasoning as ${MACHINE}'s history returned it`);
+    expect(raw).not.toContain("gateway");
+  });
+
+  it("#1755: Raw opens and closes with its thought where it was on screen, also when the Raw arrives late", async () => {
+    const { client, task } = opened(thoughtOnly("Check the date first."));
+    const drawn = await draw(client, { task });
+    await press(one(drawn, "thought-line"));
+    // The thought's top is 100 points above the screen, and the reader is near the end.
+    await scrolled(drawn, 300, 1000);
+    const view = one(drawn, "transcript");
+    const thought = (view.children.slice(1) as ReactTestInstance[]).find(
+      (cell) => all(drawn, "thought-raw-toggle", cell).length > 0,
+    )!;
+    await act(async () =>
+      thought.props.onLayout({
+        nativeEvent: { layout: { x: 0, y: 200, width: 358, height: 400 } },
+      }),
+    );
+    /** The list moves the reader by `by` as the content becomes `content`, as it does to keep the reply in place. */
+    const moves = async (y: number, content: number) => {
+      await act(async () => {
+        view.props.onContentSizeChange(390, content);
+        view.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: content },
+            layoutMeasurement: { height: 700 },
+          },
+        });
+        await framesRun();
+      });
+    };
+    const backBy = () =>
+      scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(0));
+    await press(one(drawn, "thought-raw-toggle"));
+    // "Loading…" first: the list keeps the reply in place, so the thought moves up 40 points.
+    await moves(340, 1040);
+    expect(backBy()).toEqual([-40]);
+    // Left at the end by that move, the chat still holds: it doesn't follow the end.
+    expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(false);
+    await moves(300, 1040);
+    // The Raw arrives past the second a page's pin lasts, and grows the row again.
+    await act(() => sleep(1100));
+    await moves(900, 1600);
+    expect(backBy()).toEqual([-40, -600]);
+    await moves(300, 1600);
+    // Closed, it shrinks, and the list keeps the reply in place again.
+    scroll.setVisibleContentAnchorOffset.mockClear();
+    await press(one(drawn, "thought-raw-toggle"));
+    await moves(0, 1000);
+    expect(backBy()).toEqual([300]);
+    expect(scroll.scrollTo).not.toHaveBeenCalled();
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
   });
 
   it("F-429 F-423: a Thought stays open through scrolling, task navigation and a reconnect, on the engine it was opened on", async () => {

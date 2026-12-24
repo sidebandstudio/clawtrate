@@ -65,6 +65,39 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await expect(page).toHaveScreenshot(`task-model-line-dark-${size.name}.png`);
     });
 
+    test(`#5170: the bot's own model, chosen by the keyboard, leaves the keyboard in the choice once it is saved, ${size.name}`, async ({
+      page,
+    }) => {
+      await openFixture(page, `${DETAILS}&taskmodel=set`);
+      const model = page.getByTestId("task-model-select");
+      await expect(model).toHaveAccessibleName("Model: dev-1");
+      // The save waits for `answer`.
+      await page.evaluate(() => {
+        const shown = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          answer: () => void;
+        };
+        const fixture = shown.clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "setTaskModel")
+            await new Promise<void>((done) => (shown.answer = done));
+          return invoke(command);
+        };
+      });
+      await model.press("ArrowDown");
+      const own = page.getByRole("menuitem", { name: "Use Otto's own" });
+      await expect(own).toBeVisible();
+      await page.keyboard.press("End");
+      await expect(own).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(model).toBeDisabled();
+      await page.evaluate(() => (window as unknown as { answer: () => void }).answer());
+      await expect(model).toBeEnabled();
+      await expect(model).toBeFocused();
+    });
+
     test(`F-045: a change waits for the running turn, ${size.name}`, async ({ page }) => {
       await openFixture(page, `gateway=on&${RUNNING}&taskmodel=held`);
       await chooseEffort(page, "High");

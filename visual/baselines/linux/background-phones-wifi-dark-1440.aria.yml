@@ -30,7 +30,7 @@
 - region "This Mac Your bots":
   - button "Back to Computers"
   - heading "This Mac Your bots" [level=3]
-  - text: Bots work while this Mac is on. Running
+  - text: Bots work while this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
   - heading "Phones and other apps" [level=4]
   - text: "Connect a phone Phones can't reach this Mac yet. To let them in, run this in Terminal:"
@@ -40,7 +40,7 @@
   - text: "To remove every phone and app at once, including this one, run this in Terminal:"
   - code: ~/.local/bin/clawtrate-engine sharing off
   - button "Copy command"
-  - status
+  - paragraph: This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - paragraph: Remove any you don't know.
@@ -48,6 +48,6 @@
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
   - button "Details"
-  - button "Remove This Mac from this app…"
+  - button "Remove this Mac from this app…"
   - status
 - status

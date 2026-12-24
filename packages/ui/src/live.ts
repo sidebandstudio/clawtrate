@@ -19,6 +19,11 @@ import {
   type TranscriptItem,
   actionWords,
   callFromStep,
+  insideWords,
+  onlyOthers,
+  runWaits,
+  takesAnswer,
+  waitsForAnother,
   kindOf,
   kindPhrase,
   lineOf,
@@ -38,6 +43,7 @@ import {
   isTerminal,
   nothingNewWords,
   runningRunId,
+  folderWords,
   questionPending,
   saidErrorRows,
   ATTEMPT_FAILURE_WORDS,
@@ -47,7 +53,7 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
-import type { HandoffStop, RecoveryReason } from "@clawtrate/core";
+import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { machineName, sentence } from "./format.ts";
 
@@ -67,20 +73,8 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
   return transcript ? activeRun(transcript) : undefined;
 }
 
-export { questionPending };
-
-export type FolderWords = { title: string; reason: string };
-
-/** A missing folder's words, the same as the engine's refusals (`missingFolderWords` in its frames). */
-export function folderWords(
-  bot: Pick<Bot, "name" | "missingFolder"> | undefined,
-): FolderWords | undefined {
-  if (bot?.missingFolder === undefined) return undefined;
-  return {
-    title: `${bot.name}'s folder is missing.`,
-    reason: `Put it back at ${bot.missingFolder}, or remove ${bot.name}.`,
-  };
-}
+export { folderWords, questionPending };
+export type { FolderWords };
 
 /**
  * A refusal the bot's one missing-folder card already explains. In the desktop app it arrives after
@@ -107,14 +101,34 @@ export function retryPhrase(retry: NonNullable<Run["retry"]>): string {
 /**
  * The call whose running words the status line says: the latest to start
  * while it runs, then the earliest still running (7.8), by the engine's
- * reading of each call.
+ * reading of each call. While none runs and no reply is being written, the last one still says its
+ * words for a moment if it ended at once (`quick`, `useQuickSteps`).
  */
-export function phraseCallOf(run: Run, ctx: ReadingContext = {}): ActionCall | null {
+export function phraseCallOf(
+  run: Run,
+  ctx: ReadingContext = {},
+  quick?: ReadonlySet<string>,
+): ActionCall | null {
   const calls = run.steps
     .filter((step) => step.kind === "tool" && step.toolCallId)
     .map((step) => callFromStep(step, run));
-  return phraseCall(calls, ctx);
+  const last = calls.at(-1);
+  const still = last && quick?.has(last.id) && !writes(run) ? asRunning(last) : null;
+  return phraseCall(calls, ctx) ?? still;
 }
+
+/** `call` as it was while it ran, for its words and its state mark alone. */
+export const asRunning = (call: ActionCall): ActionCall => ({
+  ...call,
+  status: "running",
+  isError: false,
+  text: null,
+  details: null,
+  endedAt: null,
+});
+
+/** While reply text arrives and the reply waits behind its dots, the bot is writing (#3080). */
+const writes = (run: Run) => run.text.trim() !== "" && !run.textComplete;
 
 /**
  * Which of the engine's own tools a call is, as the engine's record says its handler took it
@@ -167,6 +181,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["start_brief", ["gather your brief", "Gathering your brief", "Gathered your brief"]],
   ["publish_brief", ["write your brief", "Writing your brief", "Wrote your brief"]],
   ["propose_brief", ["propose a brief", "Proposing a brief", "Proposed a brief"]],
+  ["check_bot", ["check a bot", "Checking a bot", "Checked a bot"]],
   [
     "list_subscriptions",
     ["list the subscriptions", "Listing the subscriptions", "Listed the subscriptions"],
@@ -194,6 +209,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["set Clawtrate to update", "Setting Clawtrate to update", "Set Clawtrate to update"],
   ],
   ["cancel_update", ["call off the update", "Calling off the update", "Called off the update"]],
+  ["remove_skill", ["change its skills", "Changing its skills", "Changed its skills"]],
   ["list_computers", ["list your computers", "Listing your computers", "Listed your computers"]],
   [
     "connect_computer_again",
@@ -202,6 +218,29 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["rename_computer", ["rename a computer", "Renaming a computer", "Renamed a computer"]],
   ["add_computer", ["add a computer", "Adding a computer", "Added a computer"]],
   ["remove_computer", ["remove a computer", "Removing a computer", "Removed a computer"]],
+  [
+    "read_app_settings",
+    ["read the app's settings", "Reading the app's settings", "Read the app's settings"],
+  ],
+  [
+    "change_app_setting",
+    ["change an app setting", "Changing an app setting", "Changed an app setting"],
+  ],
+  [
+    "check_app_update",
+    ["look for an app update", "Looking for an app update", "Looked for an app update"],
+  ],
+  [
+    "open_voice_settings",
+    ["wait for a speech key", "Waiting for a speech key", "Waited for a speech key"],
+  ],
+  [
+    "list_devices",
+    ["list your paired devices", "Listing your paired devices", "Listed your paired devices"],
+  ],
+  ["rename_device", ["rename a device", "Renaming a device", "Renamed a device"]],
+  ["remove_device", ["remove a device", "Removing a device", "Removed a device"]],
+  ["turn_sharing_off", ["turn off sharing", "Turning off sharing", "Turned off sharing"]],
   ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
   // A send and a start are their Messaged card once the engine has the record of it.
   [
@@ -322,6 +361,18 @@ export function clawtrateToolRow(
       failed: `Tried to ${action} to ${to}`,
       title: to,
     };
+  // A list of no project's threads only looks whether T3 Code is on; the engine names it then.
+  const t3 = code === "list_t3_threads" ? titleText(call.engineTitle) : null;
+  if (t3 !== null)
+    return {
+      action: `check whether ${t3} is on`,
+      running: `Checking whether ${t3} is on`,
+      done: `Checked whether ${t3} is on`,
+      title: t3,
+    };
+  // Someone else's draft, which may be there too: who it is to is not said here.
+  if (call.mayBeSaved === true)
+    return { action, running, done, failed: `Tried to ${action}`, title: null };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
   // A call that found what it makes already there says so: the row made nothing.
@@ -402,6 +453,7 @@ const TOOL_NOUNS: Record<string, string> = {
   start_brief: "Your brief",
   publish_brief: "Your brief",
   propose_brief: "Your brief",
+  check_bot: "A bot",
   install_agent: "An agent",
   check_for_update: "Clawtrate",
   update_clawtrate: "Clawtrate",
@@ -488,6 +540,8 @@ export type StatusLineView = {
    * text of the reasoning the run ends on, while nothing has come after it.
    */
   thought?: string | null;
+  /** It waits for someone else, whom the phrase says. */
+  waitsForAnother?: true;
   /** How long the run has sent nothing, once that is long enough to say (F-642); absent otherwise. */
   nothingNew?: string;
 };
@@ -548,15 +602,18 @@ export function statusLineFor(
     nothingNewFor?: number | null;
     /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
     personAtMac?: boolean | undefined;
+    /** The calls that have just ended and still say they run (`phraseCallOf`). */
+    quick?: ReadonlySet<string>;
   },
 ): StatusLineView {
   let view: StatusLineView;
   // Read as the cards read it: with what the gateway said of the task's tools and workspace.
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
-  const found = phraseCallOf(run, ctx);
+  const found = phraseCallOf(run, ctx, options.quick);
   const call = found && options.readCall ? options.readCall(found) : found;
   // Only for the iPhone, which has no switches: the Mac's note stands in the chat, right above.
   const note = options.quiet === undefined ? liveNote(run, transcript) : null;
+  const waits = runWaits(run, transcript);
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -566,12 +623,17 @@ export function statusLineFor(
       startedAt: null,
       callId: null,
     };
-  } else if (run.state === "waiting" && !options.interactive) {
-    // The gateway reports the wait, but this tier is not sent the card.
+  } else if (
+    waits === undefined
+      ? run.state === "waiting" && !options.interactive
+      : waits !== actionWords.PHRASES.waitingForYou
+  ) {
+    // Someone else's to answer; or the wait is reported, but this tier is not sent the card.
     view = {
       state: "thinking",
       badge: "blocked",
-      phrase: "Waiting for an answer",
+      phrase: waits ?? actionWords.PHRASES.waitingForAnswer,
+      ...(waits !== undefined && { waitsForAnother: true as const }),
       tone: "muted",
       startedAt: null,
       callId: null,
@@ -631,12 +693,10 @@ export function statusLineFor(
       callId: !options.quiet || hasCardInView(call, ctx) ? call.id : null,
     };
   } else {
-    // While reply text arrives and the reply waits behind its dots, the bot is writing (#3080).
-    const writing = run.text.trim() !== "" && !run.textComplete;
     view = {
       state: "thinking",
       badge: null,
-      phrase: writing
+      phrase: writes(run)
         ? actionWords.PHRASES.writing
         : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
@@ -648,7 +708,9 @@ export function statusLineFor(
   view.startedAt = run.reportedStartAt;
   // "Show thinking" decides the thinking under the line, with commands shown or hidden (7.11).
   view.thought =
-    options.thinking && view.state === "thinking" && view.tone === "live" ? liveThought(run) : null;
+    options.thinking && view.tone === "live" && (view.state === "thinking" || options.quick?.size)
+      ? liveThought(run)
+      : null;
   if (!options.connected || options.current === false) {
     const last = view.phrase.replace(/…$/, "");
     const seen = `Last seen ${last.charAt(0).toLowerCase()}${last.slice(1)}`;
@@ -722,9 +784,10 @@ export function sendingLineFor(transcript: Transcript, connected: boolean): Stat
  */
 export function statusLineName(
   bot: Pick<Bot, "name">,
-  view: Pick<StatusLineView, "state" | "phrase">,
+  view: Pick<StatusLineView, "state" | "phrase" | "waitsForAnother">,
   shows: boolean,
 ): string {
+  if (view.waitsForAnother) return `${bot.name}, ${insideWords(view.phrase)}.`;
   const words = view.state === "waiting" ? "waiting for you" : view.state;
   // On the iPhone the phrase can be a note's first line, often with its stop.
   const phrase = sentence(view.phrase);
@@ -738,11 +801,13 @@ export function lifecycleWords(
   run: Run | undefined,
   last: Run | undefined,
   waitingTitle?: string,
+  /** Whom the run waits for (`runWaits`). */
+  waits?: string,
 ): string | null {
   if (run) {
     if (run.state === "stopping") return "Stopping";
     if (run.state === "waiting" || run.pendingCards.length > 0)
-      return waitingTitle || `${bot.name} is waiting for you`;
+      return waitingTitle || (waitsForAnother(bot.name, waits) ?? `${bot.name} is waiting for you`);
     return `${bot.name} is working`;
   }
   // An ending nothing established is not announced as one.
@@ -794,15 +859,58 @@ export type ComposerView = {
   /** True while the run is stopping: the composer says "Stopping…". */
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
-  modeWord: "Now" | "After" | "Wait" | "Answer" | null;
+  modeWord: "Now" | "After" | "Wait" | "Answer" | "Message" | null;
   /** The open question eligible for Send answer, even while Queue is selected. */
   answers: QuestionCard | null;
   /** The question that offers Queue, even when a chip prevents a typed answer. */
   queueQuestion: string | null;
+  /** That question's run has ended: "Send as message" stands in Queue's place, and sends at once. */
+  asMessage?: true;
   /** The menu's items. */
   menu: "run" | "idle" | "hold";
   offline: boolean;
 };
+
+/** The last run that wasn't cancelled. */
+const lastRun = (transcript: Transcript | undefined) =>
+  transcript?.runs.findLast((run) => run.state !== "cancelled");
+
+/**
+ * The oldest open question the person's words can answer. On the engine only one of the current run
+ * or, with none, of the last: an older run's stays open, and is answered on its own card.
+ */
+export function openQuestion(
+  transcript: Transcript | undefined,
+  engine: boolean,
+): QuestionCard | null {
+  const asker = currentRun(transcript) ?? lastRun(transcript);
+  return (
+    transcript?.questions.find(
+      (card) =>
+        card.status === "pending" &&
+        card.ordinary &&
+        takesAnswer(card) &&
+        (!engine || card.runId === asker?.id),
+    ) ?? null
+  );
+}
+
+/**
+ * Whether nothing in the chat came after `card`, a question of the last run, which has ended: no
+ * message, none waiting to go, and not the run's failure, which has a card of its own.
+ */
+function lastInChat(card: QuestionCard, transcript: Transcript): boolean {
+  const { createdAt } = card;
+  const { items, outbox } = transcript;
+  const last = lastRun(transcript);
+  return (
+    createdAt !== null &&
+    last !== undefined &&
+    (last.state === "stopped" || last.state === "completed") &&
+    items.every((item) => item.timestamp === null || item.timestamp <= createdAt) &&
+    outbox.every(({ status }) => status === "cancelled" || status === "handled")
+  );
+}
 
 /**
  * The composer during a run, by the table in section 15. `chosen` is the mode
@@ -823,6 +931,8 @@ export function composerFor(
     canAnswer?: boolean;
     /** The box holds words alone: with a file, a quote or a chip, Send holds it as a message. */
     wordsOnly?: boolean;
+    /** The words begin with a command typed by hand: they never answer once the run has ended. */
+    command?: boolean;
     /** The engine can make a message wait beside a turn that would take it (`queueSends`). */
     queueSends?: boolean;
   },
@@ -838,18 +948,41 @@ export function composerFor(
     : undefined;
   const held = options.engine ? !!pending : !!transcript && questionPending(transcript, run);
   // Offline, a held message still waits for the reconnect, as before.
-  const open =
-    held && options.canAnswer && !offline
-      ? (transcript?.questions.find((card) => card.status === "pending" && card.ordinary) ?? null)
-      : null;
+  const first =
+    options.canAnswer && !offline ? openQuestion(transcript, options.engine === true) : null;
+  const open = held ? first : null;
   const typed = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
   const answers = options.wordsOnly === false ? null : typed;
+  // Nothing above is the person's here to answer. The iPhone reads "Answer above" word for word.
+  const forOthers = !!run && !!transcript && onlyOthers(run, transcript);
   const asking = open
     ? typed
       ? "Type your answer, or pick one above"
       : "Pick an answer above"
-    : `Answer above, or message ${options.bot}`;
+    : forOthers
+      ? `Message ${options.bot}`
+      : `Answer above, or message ${options.bot}`;
   const holdWord = answers ? "Answer" : "Wait";
+  const message = options.wordsOnly === false || options.command === true;
+  if (!run && transcript && options.engine && first && !message) {
+    // Its run has ended, which the person can't see: words typed under the card still answer it.
+    const takesWords = first.questions.length === 1 && first.questions[0]!.allowsOther;
+    if (takesWords && lastInChat(first, transcript)) {
+      const instead = options.queueFor === first.id;
+      return {
+        placeholder: instead ? `Message ${options.bot}` : "Type your answer, or pick one above",
+        mode: instead ? "send" : "hold",
+        stoppable: null,
+        stopping: false,
+        modeWord: instead ? "Message" : "Answer",
+        menu: "hold",
+        offline,
+        answers: first,
+        queueQuestion: first.id,
+        asMessage: true,
+      };
+    }
+  }
   if (!run || !transcript) {
     return {
       placeholder: away
@@ -1473,6 +1606,18 @@ export type TurnErrorEnding = Exclude<
 
 /** A failed turn's line when its reason is only in Details; left out where it is in view (#3339). */
 export const REASON_UNDER_DETAILS = "The reason is under Details.";
+const SHORT_REASON_MAX_CHARS = 160;
+
+/**
+ * What is under Details, for the card to say itself, as the routine's page says it; null for one
+ * that is long, or has a program's data or markup in it, which stays there.
+ */
+export function shortReason(details: string | null): string | null {
+  const text = details?.trim() ?? "";
+  return text === "" || text.length > SHORT_REASON_MAX_CHARS || /\{|<[a-z!/]/i.test(text)
+    ? null
+    : text;
+}
 
 /**
  * On the engine, a failure of no kind of its own whose message is the engine's line, saying what to

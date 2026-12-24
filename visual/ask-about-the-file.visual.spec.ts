@@ -5,7 +5,7 @@
 // light, at 1440 and phone width. Then its rules: the same cells quoted again add a passage again;
 // each sheet of a workbook keeps its own selection, whatever its name. An answer that names a row
 // of the table its question quoted offers to open it there (#3880), says so when the file has no
-// such row, and, with older messages not loaded, when more than one file of its name was sent. The
+// such row, and, when more than one file of its name was sent, asks which one is meant (#4223). The
 // scene is apps/desktop/src/fixture/bot-tables.ts.
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
@@ -110,6 +110,7 @@ const listOlder = (page: Page) =>
         mimeType: "text/csv",
         sizeBytes: 180,
         seq: 1,
+        at: Date.parse("2026-11-14T09:12:00-05:00"),
       };
       return { files: [...list.files, older], total: list.total + 1 };
     }) as ClawtrateBridge["invoke"];
@@ -227,7 +228,7 @@ for (const theme of ["dark", "light"] as const)
         await picture(page, `ask-file-cited-no-row-${theme}-${size.name}.png`);
       });
 
-      test("#3880: with older messages not loaded, two files of the name sent open none, and the line says so", async ({
+      test("#4223: with older messages not loaded, two files of the name sent are each offered under the line, newest first", async ({
         page,
       }) => {
         await openCited(page, theme, "artifact-cited-older");
@@ -240,6 +241,9 @@ for (const theme of ["dark", "light"] as const)
         );
         await expect(line).toBeFocused();
         await expect(reader(page)).toHaveCount(0);
+        await expect(
+          page.getByRole("list", { name: "trail-log.csv" }).getByRole("button"),
+        ).toHaveText([/ · 507 B$/, /^Sat, Nov 14 9:12 AM · 180 B$/]);
         await settle(page);
         await picture(page, `ask-file-cited-many-${theme}-${size.name}.png`);
       });

@@ -77,9 +77,10 @@ import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
 import { ProfileRules } from "../components/ProfileRules.tsx";
 import {
+  askOffer,
+  pageSummary,
   RULES_LABEL,
   rulesOffered,
-  rulesSummary,
 } from "../../../../packages/ui/src/bots/rule-words.ts";
 import {
   BOT_SETTINGS_SECTIONS,
@@ -110,6 +111,7 @@ import type { Push } from "../push.ts";
 import { useMachine } from "../machine.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { BotModel } from "./TaskModel.tsx";
 import { Usage } from "./Usage.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 
@@ -121,7 +123,8 @@ type Detail =
   | { kind: "memory"; path: string }
   | { kind: "memories" }
   | { kind: "skill"; key: string }
-  | { kind: "rules" };
+  | { kind: "rules" }
+  | { kind: "model" };
 
 const gap = S["space-3"];
 const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
@@ -652,6 +655,7 @@ export function BotProfile({
       connection.status === "connecting" ||
       (connection.status === "connected" && connection.canManage));
   const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? null;
+  const offer = askOffer(bot, agent, state.connection.askFirst);
   const identityStamp =
     visible && detail === null && scope !== null && connection.canManage ? roster : null;
   const configuredModel =
@@ -724,7 +728,9 @@ export function BotProfile({
             : clean(detail.path)
           : detail?.kind === "rules"
             ? RULES_LABEL
-            : detail && INSTRUCTION_NAMES[detail.name];
+            : detail?.kind === "model"
+              ? MODEL
+              : detail && INSTRUCTION_NAMES[detail.name];
   const usesProfile = bot.usesProfile !== false;
   const memoriesPage = detail?.kind === "memories" && at !== null && pageItems !== null;
   // A change on the memory page is held to the bot list it was made from, then read again.
@@ -1004,24 +1010,52 @@ export function BotProfile({
                         })
                       }
                     />
-                    {!offline && rulesOffered(bot, agent) && (
-                      <OpenRow
-                        id="profile-rules"
-                        name={RULES_LABEL}
-                        detail={rulesSummary(bot.rules)}
-                        onPress={() => setDetail({ kind: "rules" })}
-                      />
-                    )}
+                    {!offline &&
+                      (rulesOffered(bot, agent) ||
+                        bot.askFirst !== undefined ||
+                        (offer?.tools.length ?? 0) > 0) && (
+                        <OpenRow
+                          id="profile-rules"
+                          name={RULES_LABEL}
+                          detail={pageSummary(bot, offer?.held)}
+                          onPress={() => setDetail({ kind: "rules" })}
+                        />
+                      )}
                   </FormSection>
                 )}
                 {whereItWorks.section}
                 <FormSection {...titled(MODEL)}>
-                  <ValueRow
-                    name="Model"
-                    value={modelName}
-                    nameId="profile-model-label"
-                    valueId="profile-model-value"
-                  />
+                  {/* Whoever may change bots changes its model here, as in its settings on the Mac;
+                      for anyone else it is a fact. */}
+                  {engine && identityStamp ? (
+                    <UIButton
+                      testID="profile-model"
+                      onPress={() => setDetail({ kind: "model" })}
+                      modifiers={[accessibilityLabel(`Model, ${modelName}`)]}
+                    >
+                      <HStack spacing={12}>
+                        <ValueRow
+                          name="Model"
+                          value={modelName}
+                          nameId="profile-model-label"
+                          valueId="profile-model-value"
+                        />
+                        <UIImage
+                          systemName="chevron.right"
+                          size={13}
+                          color={c["text-faint"]}
+                          modifiers={[accessibilityHidden()]}
+                        />
+                      </HStack>
+                    </UIButton>
+                  ) : (
+                    <ValueRow
+                      name="Model"
+                      value={modelName}
+                      nameId="profile-model-label"
+                      valueId="profile-model-value"
+                    />
+                  )}
                   {!noEffort && (offline || settings.status !== "ready") && (
                     <ValueRow name={EFFORT_LABEL} />
                   )}
@@ -1232,7 +1266,7 @@ export function BotProfile({
                       )
                     }
                   />
-                ) : detail.kind === "rules" ? (
+                ) : detail.kind === "rules" || detail.kind === "model" ? (
                   <>
                     {!sideIndicators && !foldedBar && !navBar && (
                       <View style={{ paddingHorizontal: S["space-4"] }}>
@@ -1243,6 +1277,13 @@ export function BotProfile({
                       <Txt color="text-muted" style={{ padding: S["space-4"] }}>
                         {notConnected(machine)}
                       </Txt>
+                    ) : detail.kind === "model" ? (
+                      <BotModel
+                        bot={bot}
+                        state={state}
+                        shown={visible && scope !== null && connection.canManage ? roster : null}
+                        onSaved={close}
+                      />
                     ) : (
                       <ProfileRules
                         bot={bot}
@@ -1250,6 +1291,8 @@ export function BotProfile({
                         name={name}
                         // The profile's own rows take no edits while a page covers them; this is that page.
                         shown={visible && scope !== null && connection.canManage ? roster : null}
+                        offer={offer}
+                        t3Code={state.t3Code === true}
                       />
                     )}
                   </>

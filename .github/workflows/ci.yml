@@ -190,8 +190,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 195 || ran.numPassedTests !== 195) {
-              console.error("Expected 195 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+            if (ran.numTotalTests !== 197 || ran.numPassedTests !== 197) {
+              console.error("Expected 197 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -297,6 +297,16 @@ jobs:
       - run: pnpm package:mac
         env:
           CLAWTRATE_PACKAGE_HOST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
+      # The launch check builds its own app, signed ad hoc, and walks its window.
+      - run: pnpm check:packaged
+        timeout-minutes: 15
+      # What a failed check saw: Playwright's error context for each failed test.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-packaged-results
+          path: test-results/
+          retention-days: 3
 
   # A single spec or a website-only run needs one runner. Main uses five for the light
   # scenes left by a verified queue run. Full runs check the text records and rule checks,
@@ -458,6 +468,20 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      # Skipped elsewhere: the update helper's install guard, cut from the helper's own script and
+      # run in Windows PowerShell against registrations in hives of the test's own, loaded from
+      # files in its temporary folder, and folders made there, one also reached by a drive letter
+      # of its own. A stand-in program it compiles runs from some of them, and the pinned
+      # installer's own check for a running app is asked about it. The computer's registry is only
+      # read, at a key nobody has, and no installer is started. A run that skips a case passes, so
+      # the count is checked: each of the 43 must run and pass.
+      - name: Check the update helper's install guard on Windows
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/update/windows-install-guard.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\install-guard.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\install-guard.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 43 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 43 cases of the update helper's install guard on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
       # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
       # Windows PowerShell open the copies, and PowerShell holds some open while their task is
@@ -475,6 +499,16 @@ jobs:
           if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
             throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
+      # One case of a start that migrates: the record copied aside and the attempt noted, in a home
+      # the test makes in a temporary folder of its own. A run whose title matches nothing passes, so
+      # the count is checked: the one case must run and pass.
+      - name: Check a start that migrates an older record on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/held-start.test.ts -t "#4850" --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\migrating-start.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\migrating-start.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 1 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the case for a start that migrates an older record on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:
@@ -487,9 +521,48 @@ jobs:
         run: pnpm exec vitest run apps/desktop/test/windows-secure-storage.test.ts
         env:
           CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS: "1"
+      # Skipped elsewhere: Tailscale's command line found only at its installer's full path, in a
+      # Program Files folder of the test's own, and run there with no shell and within its time and
+      # output bounds; the engine's entry added and removed through it, a device let in by its host
+      # and revoked, and another program's entry left as it was. Tailscale is a stand-in, Node's own
+      # program under its name, and a decoy on the PATH must never run. A run that skips a case
+      # passes, so the count is checked: each of the 25 must run and pass.
+      - name: Check the engine's entry on Tailscale on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/tunnel-windows.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\tunnel.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\tunnel.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 25 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 25 cases for the engine's entry on Tailscale on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
+      # With Tailscale from the desktop app's host to a second app: the same stand-in reached
+      # through Tailscale's Windows starter, a code made by the host, a second app paired over TLS
+      # for the stand-in's name, the same history after the engine starts again, then Remove and
+      # Turn off Tailscale. The count is checked as above.
+      - name: Check With Tailscale from the desktop host to a second app on Windows
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/tailscale-pairing.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\tailscale-pairing.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\tailscale-pairing.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 1 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 1 case for With Tailscale from the desktop host to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
         timeout-minutes: 5
+      # Skipped elsewhere: the upgrade trial's first-window probe in Windows PowerShell 5.1, against
+      # Electron windows of the test's own, each on a data folder in a temporary folder. The variable
+      # makes another machine or a missing binary fail the check instead of skipping it. A run that
+      # skips a case passes, so the count is checked: each of the 8 must run and pass. A stuck window
+      # should cost ten minutes at most, not the job's whole limit.
+      - name: Check the upgrade trial's first-window probe against Electron windows on Windows
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/windows-trial-native.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\first-window.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\first-window.json" | ConvertFrom-Json
+          if ($ran.numTotalTests -ne 8 -or $ran.numPassedTests -ne 8) {
+            throw "Expected the 8 cases of the first window's probe to pass; $($ran.numPassedTests) of $($ran.numTotalTests) passed."
+          }
+        env:
+          CLAWTRATE_WINDOWS_TRIAL_NATIVE_TESTS: "1"
+        timeout-minutes: 10
 
   # Build the unsigned installer, install it, check the shortcut and launch, then uninstall.
   windows-package:

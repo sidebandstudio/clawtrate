@@ -128,9 +128,13 @@ export function askFirstText(askFirst: readonly string[]): string {
   let bytes = 0;
   for (const pattern of askFirst) {
     const name =
-      ruleKind(pattern) === "server"
-        ? `every tool of ${pattern}`
-        : pattern.replace(/^mcp__clawtrate__/, "");
+      pattern === "shell"
+        ? "a command"
+        : pattern === "web"
+          ? "a tool that goes online"
+          : ruleKind(pattern) === "server"
+            ? `every tool of ${pattern}`
+            : pattern.replace(/^mcp__clawtrate__/, "");
     bytes += Buffer.byteLength(name) + 2;
     if (bytes > ASKED_NAMES_MAX_BYTES) break;
     named.push(name);
@@ -449,6 +453,44 @@ export const ROUTINE_REPLY_NOTE = [
   NOTE_CLOSE,
 ].join("\n");
 
+/**
+ * What a bot is told ahead of every run of a routine, named as the bot knows it: a question would
+ * hold the run, and the routine's next ones, until someone answers. Its own marked note. The
+ * conversation keeps it, so it says that it holds for this run alone. The words are the product's.
+ */
+export const routineRunNote = (what: "routine" | "check-in" | "brief"): string =>
+  [
+    NOTE_OPEN,
+    `This is only about the message below, a ${what}'s run.`,
+    "Nobody may be there to answer, so don't stop to ask a question. Finish what you can, then say what's missing and what you need to know. A step that needs approval still asks.",
+    NOTE_CLOSE,
+  ].join("\n");
+
+/** The day and time of `at` as a sentence says them at `now`: "yesterday at 6:10 PM". */
+function dayAndTime(at: number, now: number, timeZone: string): string {
+  const said = (options: Intl.DateTimeFormatOptions, ms = at) =>
+    // Some systems put a narrow space before AM and PM.
+    new Intl.DateTimeFormat("en-US", { timeZone, ...options }).format(ms).replaceAll("\u202f", " ");
+  /** The calendar's day as a number: the clock changing makes a day longer or shorter. */
+  const day = (ms: number) => Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone }).format(ms));
+  const ago = (day(now) - day(at)) / 86_400_000;
+  const year = said({ year: "numeric" }) !== said({ year: "numeric" }, now);
+  const date = said({ month: "long", day: "numeric", ...(year && { year: "numeric" }) });
+  const on = ago === 0 ? "today" : ago === 1 ? "yesterday" : `on ${date}`;
+  return `${on} at ${said({ hour: "numeric", minute: "2-digit" })}`;
+}
+
+/**
+ * What a bot is told ahead of an answer to a question it asked in an earlier run, at `askedAt`: what
+ * it asked about may have changed since. Its own marked note, never in the chat.
+ */
+export const lateAnswerNote = (askedAt: number, now: number, timeZone: string): string =>
+  [
+    NOTE_OPEN,
+    `The message below answers a question you asked ${dayAndTime(askedAt, now, timeZone)}, in an earlier run.`,
+    NOTE_CLOSE,
+  ].join("\n");
+
 /** `zone` when this computer can tell the time in it, otherwise UTC. */
 export function usableTimeZone(zone: string | undefined): string {
   try {
@@ -505,7 +547,7 @@ export function createSituation(options: {
   clock: TurnClock;
   computer?: Computer;
   /** The engine's tools a bot's session here, or on another computer, hasn't got (`tools/server.ts`). */
-  notGiven?: (bot: BotSetup, elsewhere: boolean) => readonly string[];
+  notGiven?: (bot: BotSetup, machine: string | undefined) => readonly string[];
 }): Situation {
   const { record, botsRoot, clock, computer, notGiven } = options;
   // Checked once, so no turn can fail on it.
@@ -589,7 +631,7 @@ export function createSituation(options: {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
-      const without = notGiven?.(bot, elsewhere) ?? [];
+      const without = notGiven?.(bot, machine) ?? [];
       const askFirst = (bot.askFirst ?? []).filter((tool) => !without.includes(tool));
       const text = buildSituation({
         ...facts,

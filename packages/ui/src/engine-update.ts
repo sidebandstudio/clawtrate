@@ -1,8 +1,25 @@
 // The engine's own update from the app (`engineUpdate`, packages/engine-client/src/engine-update.ts)
 // in the words the title bar's panel and Settings › Updates show: one card for each phase.
 
-import type { ClawtrateState, EngineUpdateFailure, EngineUpdateState } from "@clawtrate/core";
-import { UPDATE_REASONS, updateBusy } from "@clawtrate/engine/update-words";
+import type {
+  ClawtrateState,
+  EngineUpdateDetail,
+  EngineUpdateFailure,
+  EngineUpdateState,
+} from "@clawtrate/core";
+import {
+  ENGINE_REASONS,
+  MAKE_ROOM,
+  UPDATE_REASONS,
+  updateBackSaid,
+  updateBusy,
+  updateDiskFull,
+  updateFileKept,
+  updateNoRoom,
+  updateUnexpected,
+  updateUnfinished,
+} from "@clawtrate/engine/update-words";
+import { runsComputer } from "./access.ts";
 import { machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
@@ -21,6 +38,8 @@ export type EngineLine = string | readonly [string, string];
 export type EngineCard = {
   title: string;
   line?: EngineLine;
+  /** What holds all the same, under it. */
+  still?: string;
   /** `update` waits for the bots at work, `now` stops them, `dismiss` puts the state away. */
   actions: Array<{ label: string; send: "update" | "now" | "dismiss"; filled?: true }>;
   busy?: true;
@@ -35,10 +54,10 @@ const FAILURES: Record<
   "bad-signature": { why: () => UPDATE_REASONS["bad-signature"], retry: true },
   "bad-feed": { why: () => UPDATE_REASONS["bad-feed"], retry: true },
   "no-file": {
-    why: () => "There's no engine release for this kind of computer yet.",
+    why: () => ENGINE_REASONS["no-file"],
     retry: false,
   },
-  "not-newer": { why: () => "The newest release is older than this engine.", retry: false },
+  "not-newer": { why: () => ENGINE_REASONS["not-newer"], retry: false },
   "bad-download": { why: () => UPDATE_REASONS["bad-download"], retry: true },
   "bad-package": { why: () => UPDATE_REASONS["bad-package"], retry: true },
   busy: { why: (on) => updateBusy(`on ${on}`), retry: true },
@@ -63,7 +82,15 @@ const FAILURES: Record<
       "This engine wasn't installed from a release, so update it the way it was installed.",
     retry: false,
   },
-  failed: { why: (on) => `A file of the engine's on ${on} couldn't be changed.`, retry: true },
+  failed: { why: (on) => updateFileKept(`on ${on}`), retry: true },
+};
+
+/** The same for what a detail says in place of its reason. */
+const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefined) => string> = {
+  "no-room": (on, missing) => updateNoRoom(`on ${on}`, missing),
+  "disk-full": (on) => `${updateDiskFull(`on ${on}`)} ${MAKE_ROOM}`,
+  unfinished: (on) => updateUnfinished(`on ${on}`),
+  unexpected: (on) => updateUnexpected(on),
 };
 
 const TRY_AGAIN = { label: "Try again", send: "update", filled: true } as const;
@@ -80,12 +107,12 @@ export const NO_ANSWER: readonly EngineUpdateFailure[] = [
 
 /**
  * Whether the card asks the engine first: it is behind and nothing is known of its update. Update
- * engine is offered only once the engine answered the check.
+ * engine is offered only once the engine answered the check. Never for a person who may not update it.
  */
 export const engineCheckDue = (
   behind: Behind | null | undefined,
-  state: Pick<ClawtrateState, "engineUpdate">,
-): boolean => !!behind && state.engineUpdate === undefined;
+  state: Pick<ClawtrateState, "engineUpdate" | "connection">,
+): boolean => !!behind && state.engineUpdate === undefined && runsComputer(state.connection);
 
 /**
  * The bots a restart now would stop, by the engine client's own rule: a task of theirs running,
@@ -114,11 +141,15 @@ export function workingBots(
   };
 }
 
-/** The card for where the update stands; null while the engine isn't behind and none is under way. */
+/**
+ * The card for where the update stands; null while the engine isn't behind and none is under way,
+ * and for a person who may not update it.
+ */
 export function engineCard(
   behind: Behind | null | undefined,
   state: Pick<ClawtrateState, "engineUpdate" | "connection" | "bots" | "tasksByBot">,
 ): EngineCard | null {
+  if (!runsComputer(state.connection)) return null;
   const update = state.engineUpdate;
   const on = machineName(state.connection);
   const On = machineName(state.connection, true);
@@ -155,14 +186,23 @@ export function engineCard(
         return { title: "Restarting the engine…", actions: [], busy: true };
       case "rolled-back":
         return {
-          title: `The new engine didn't start, so ${on} went back to ${update.version}.`,
+          title: updateBackSaid(on, update.version),
           actions: [TRY_AGAIN],
         };
       case "failed": {
         const { why, retry } = FAILURES[update.reason];
+        const { detail, missing } = update;
         return {
           title: "Couldn't update the engine.",
-          line: why(on, On),
+          line: update.cutOff
+            ? `The update on ${on} was cut off. Try again to finish it.`
+            : detail
+              ? DETAILS[detail](on, missing)
+              : why(on, On),
+          // Known for these two alone: nothing was switched yet.
+          ...((detail === "no-room" || detail === "disk-full") && {
+            still: `${On} still runs the version it had.`,
+          }),
           actions: retry ? [TRY_AGAIN] : [],
         };
       }

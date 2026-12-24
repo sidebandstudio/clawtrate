@@ -20,7 +20,7 @@ import {
   archivedSheet,
   asLabel,
   heldTaskActions,
-  leavesNoTask,
+  mainFollows,
   heldArchived,
   heldListed,
   pendingRenames,
@@ -339,9 +339,9 @@ describe("a rename's title", () => {
 
 describe("after a task leaves the list", () => {
   it("F-424: the bot left with none gets its Main; one with another task doesn't", () => {
-    expect(leavesNoTask([task()], "agent:otto:disk")).toBe(true);
-    expect(leavesNoTask([], "agent:otto:disk")).toBe(true);
-    expect(leavesNoTask([task(), task({ key: "agent:otto:b" })], "agent:otto:disk")).toBe(false);
+    expect(mainFollows({}, [task()], "agent:otto:disk")).toBe(true);
+    expect(mainFollows({}, [], "agent:otto:disk")).toBe(true);
+    expect(mainFollows({}, [task(), task({ key: "agent:otto:b" })], "agent:otto:disk")).toBe(false);
   });
 
   it("F-277: an archived task this phone restored or deleted goes from the group at once, until it is archived again", () => {

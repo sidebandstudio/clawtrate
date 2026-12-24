@@ -80,6 +80,7 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
     folder: "own",
     sharedWith: [],
     sharedOmitted: 0,
+    ...(listed && bot.arriving === true && { arriving: true }),
     // One that failed may have no folder to put back.
     ...(listed &&
       bot.status === "ready" && { restorable: true, ends: endsWithBot(client.state, botId) }),

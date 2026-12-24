@@ -18,8 +18,7 @@ import {
   codeOf,
   confirmFolders,
   entryAt,
-  isDeviceName,
-  PLAIN_NAME,
+  isOwnName,
   walk,
   type Folder,
 } from "./files.ts";
@@ -82,7 +81,8 @@ const SYSTEM_CALLS: SkillCalls = {
   list: listUpTo,
 };
 
-export const isSkillName = (name: string): boolean => PLAIN_NAME.test(name) && !isDeviceName(name);
+/** Whether a skill already there may have this name: any that `isOwnName` lets it have. */
+export const isSkillName = (name: string): boolean => isOwnName(name);
 
 /** A name as a file system that ignores case or normalises Unicode may take it. */
 export const folded = (name: string): string => name.normalize("NFKC").toLowerCase();
@@ -154,8 +154,8 @@ interface Found {
 }
 
 /**
- * The skills with plain names found as real folders in the folder at `parts`. An entry that cannot
- * be read is skipped, and said in `left` when given; a folder that cannot be read has none.
+ * The skills found as real folders in the folder at `parts`. An entry that cannot be read is
+ * skipped, and said in `left` when given; a folder that cannot be read has none.
  */
 function skillsIn(
   folder: string,

@@ -89,6 +89,17 @@ test.describe("Settings › Notifications", () => {
     await expect(iphone.getByRole("button")).toHaveCount(0);
   });
 
+  test("#5276: with an iPhone paired, quiet hours say that they leave it out", async ({ page }) => {
+    const shown = await notificationsPage(page, "quiet");
+    const line = shown.locator("#quiet-hours-line");
+    await expect(line).toHaveText(
+      "Pause notifications during these hours. Quiet hours here don't apply to your iPhone.",
+    );
+    // Off on this Mac, that is all the line says.
+    await shown.getByRole("switch", { name: "Notifications on this Mac" }).click();
+    await expect(line).toHaveText("Notifications are off on this Mac.");
+  });
+
   test("#4658: a bot's switch here is the one its settings keep, on and off by keyboard", async ({
     page,
   }) => {
@@ -132,6 +143,7 @@ test.describe("Settings › Notifications", () => {
       await expect.poll(() => askedPaired(page)).toBeGreaterThan(0);
       await expect(shown.locator(".sp-group-head h4")).toHaveText(["This Mac", "Bots"]);
       await expect(shown.getByTestId("notify-iphone")).toHaveCount(0);
+      await expect(shown.locator("#quiet-hours-line")).not.toContainText("iPhone");
     });
 
   test("#4658: the gateway's own bot isn't listed while Show the gateway's own bot is off", async ({

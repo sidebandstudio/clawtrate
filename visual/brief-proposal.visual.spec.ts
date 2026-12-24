@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, Routine, TranscriptItem } from "../packages/core/src/index.ts";
 import { expect, NOW, picture, settle, type Theme } from "./fixture.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 const OUT = process.env.PROPOSAL_PICTURES;
 if (OUT) mkdirSync(OUT, { recursive: true });
@@ -289,9 +290,9 @@ async function edit(page: Page) {
   const card = page.getByTestId("proposal").getByTestId("repeat-card");
   await card.getByLabel("Time", { exact: true }).fill("07:45");
   await card.getByRole("button", { name: "Saturday" }).click();
-  await card.getByLabel("Time zone").selectOption("Pacific/Port_Moresby");
+  await pickFrom(card.getByLabel("Time zone"), "Port Moresby");
   await expect(card.getByLabel("Time", { exact: true })).toHaveValue("07:45");
-  await expect(card.getByLabel("Time zone")).toHaveValue("Pacific/Port_Moresby");
+  await expect(card.getByLabel("Time zone")).toHaveAccessibleName("Time zone: Port Moresby");
   await run(page, 400);
 }
 

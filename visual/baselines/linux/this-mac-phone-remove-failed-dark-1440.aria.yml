@@ -29,7 +29,7 @@
 - region "This Mac Your bots":
   - button "Back to Computers"
   - heading "This Mac Your bots" [level=3]
-  - text: Bots work while this Mac is on. Running
+  - text: Bots work while Clawtrate is open and this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
   - heading "Phones and other apps" [level=4]
   - text: Connect a phone Makes a setup code to scan.
@@ -40,6 +40,7 @@
     - status:
       - paragraph: iPhone is connected
       - paragraph: It can do everything in Clawtrate on this Mac.
+      - paragraph: Away from this Wi-Fi it can't reach this Mac.
     - alert: Couldn't remove iPhone. It may still be connected. Press Try again.
     - button "Try again"
     - button "Done"

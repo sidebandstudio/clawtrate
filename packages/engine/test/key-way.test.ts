@@ -38,6 +38,7 @@ import { testRecord } from "./helpers.ts";
 import { carrierTo, keyConnect, proxyTo, sessionIn, WrongKey } from "./key-session.ts";
 import {
   connect,
+  freePort,
   manualClock,
   owner,
   rawRequest,
@@ -78,6 +79,8 @@ async function engineIn(home: string) {
     agents: new Map(),
     env: {},
     clock: manualClock(),
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(home) && { port: await freePort() }),
     log: (line) => lines.push(line),
   });
   onTestFinished(() => engine.close());
@@ -451,7 +454,9 @@ describe("a device that checks the engine's key", () => {
     const hello = await firstRecord(server.port);
     const cases: [string, (carrier: WebSocket) => void][] = [
       ["words", (carrier) => carrier.send("hello")],
-      ["noise", (carrier) => carrier.send(randomBytes(64))],
+      // Always the same: one time in some hundreds random bytes begin as an old hello does, and the
+      // engine then waits for the rest, as it does for half a first message.
+      ["noise", (carrier) => carrier.send(Buffer.alloc(64, "noise"))],
       ["an upgrade with no session", (carrier) => carrier.send(upgradeOf(server.port, "/ws"))],
       [
         "a length that lies",

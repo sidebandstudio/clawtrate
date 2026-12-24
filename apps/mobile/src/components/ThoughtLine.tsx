@@ -28,6 +28,7 @@ function ThoughtRaw({
   const [panels] = useState(() => new Map<string, RawPanel>());
   const raw = thoughtRaw(thought, {
     sessionKey: cards.sessionKey,
+    on,
     rawState: (id) => {
       const panel = panels.get(id) ?? { asked: null };
       panels.set(id, panel);

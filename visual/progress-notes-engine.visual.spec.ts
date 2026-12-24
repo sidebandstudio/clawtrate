@@ -379,6 +379,44 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(Math.abs((await top(line)) - held)).toBeLessThanOrEqual(1);
     });
 
+    test("#5390 on a long turn the opened working line stays where it is while quick steps say what they do, and once their second is over", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await openFixture(page, `${OPEN}&commands=show`, theme);
+      await onEngine(page);
+      await turnIs(page, long(false));
+      await page.clock.pauseAt(new Date(NOW.getTime() + 5_000));
+      const status = page.getByTestId("status-line");
+      await status.click();
+      await settle(page);
+      const place = async () => {
+        // Its new words slide in: read once they are in.
+        await status.evaluate(async (line) => {
+          const sliding = line
+            .getAnimations({ subtree: true })
+            .filter((each) => each.effect!.getComputedTiming().iterations === 1);
+          await Promise.all(sliding.map((each) => each.finished));
+        });
+        await settle(page);
+        return (await status.boundingBox())!.y;
+      };
+      const held = await place();
+      const words = await status.getByTestId("status-phrase").textContent();
+
+      await turnIs(page, long(false, 44));
+      await expect(status.getByTestId("status-actions")).toHaveText("· 44 actions");
+      await expect(status.getByTestId("status-phrase")).not.toHaveText(words!);
+      const running = page.getByTestId("status-panel").locator('[data-status="running"]');
+      const during = await running.count();
+      expect(during).toBeGreaterThan(1);
+      expect(Math.abs((await place()) - held)).toBeLessThanOrEqual(1);
+
+      await page.clock.runFor(1_100);
+      await expect(running).toHaveCount(1);
+      expect(Math.abs((await place()) - held)).toBeLessThanOrEqual(1);
+    });
+
     test("#4730 with commands shown Find opens the turn's actions at a match in one, while the turn works and after it", async ({
       page,
     }) => {

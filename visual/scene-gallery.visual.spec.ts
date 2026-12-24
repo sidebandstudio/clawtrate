@@ -1,5 +1,6 @@
 // Light and weather in the gallery and in Adjust, on the full picture and beside the chat.
 import { test, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import {
   contextFor,
   enableExtended,
@@ -258,7 +259,7 @@ test.describe("light and weather", () => {
     page,
   }) => {
     await adjustOn(page, "Ocean");
-    await expect(atmosphere(page)).toHaveValue("snow");
+    await expect(atmosphere(page)).toHaveAccessibleName("Atmosphere: Snow");
     await expect(light(page)).toHaveText("None");
     // Shown, not yet chosen: nothing frames the preview.
     await expect(sheet(page).locator(".ap-sample")).not.toHaveAttribute("data-stage");
@@ -282,12 +283,12 @@ test.describe("light and weather", () => {
   }) => {
     await adjustOn(page, "Clawtrate");
     await expect(light(page)).toHaveText("Glints");
-    await expect(atmosphere(page)).toHaveValue("none");
+    await expect(atmosphere(page)).toHaveAccessibleName("Atmosphere: None");
     await press(page, "Cancel");
     await escapeSettings(page);
     for (const name of ["Ocean", "Downtown"]) {
       await adjustOn(page, name, "light");
-      await expect(atmosphere(page)).toHaveValue("none");
+      await expect(atmosphere(page)).toHaveAccessibleName("Atmosphere: None");
       await expect(light(page)).toHaveText("None");
       await press(page, "Cancel");
       await escapeSettings(page);
@@ -298,7 +299,7 @@ test.describe("light and weather", () => {
     page,
   }) => {
     await adjustOn(page, "Ocean");
-    await expect(atmosphere(page)).toHaveValue("snow");
+    await expect(atmosphere(page)).toHaveAccessibleName("Atmosphere: Snow");
     // Looked at, nothing chosen: only the typeface changes.
     await press(page, "Interface");
     await choose(page, "Typeface", "Mono");
@@ -315,8 +316,8 @@ test.describe("light and weather", () => {
 
   test("#3494: None chosen in Adjust's Scene tab is kept in the copy", async ({ page }) => {
     await adjustOn(page, "Ocean");
-    await expect(atmosphere(page)).toHaveValue("snow");
-    await atmosphere(page).selectOption({ label: "None" });
+    await expect(atmosphere(page)).toHaveAccessibleName("Atmosphere: Snow");
+    await pickFrom(atmosphere(page), "None");
     await choose(page, "Framing", "Left");
     await press(page, "Save copy");
     await expect(sheet(page)).toHaveCount(0);
@@ -334,9 +335,7 @@ test.describe("light and weather", () => {
   ] as const) {
     /** Turns the row that holds the theme's own to `value`, as a person does. */
     const set = (page: Page, value: string) =>
-      row === "Atmosphere"
-        ? atmosphere(page).selectOption({ label: value })
-        : choose(page, "Light", value);
+      row === "Atmosphere" ? pickFrom(atmosphere(page), value) : choose(page, "Light", value);
     const word = own.toLowerCase();
 
     for (const rate of [6, 30]) {
@@ -472,12 +471,12 @@ test.describe("light and weather", () => {
       await expect(sheet(page)).toBeVisible();
       await opened(sheet(page));
       await press(page, "Scene");
-      await expect(atmosphere(page)).toHaveValue("snow");
+      await expect(atmosphere(page)).toHaveAccessibleName("Atmosphere: Snow");
       await expect(light(page)).toHaveText("None");
       const sample = sheet(page).locator(".ap-sample");
       await expect(sample).not.toHaveAttribute("data-stage", /.*/);
       await slowed(page, rate, async () => {
-        await atmosphere(page).selectOption({ label: "None" });
+        await pickFrom(atmosphere(page), "None");
         await expect(sheet(page).getByRole("button", { name: "Save", exact: true })).toBeVisible();
         await expect(sample).not.toHaveAttribute("data-stage", /.*/);
         await wholeAndStill(page, sample);

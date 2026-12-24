@@ -15,6 +15,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // Scheduling a retry and moving to try again are the engine's own until clients can show a
   // retry apart from a waiting message: no client may send either yet.
   "turn.retry.cancel": "operate",
+  // The person's own message sent again at the reset, as a new one, which every app can show.
+  "message.at-reset": "operate",
   "queued.cancel": "operate",
   "queued.send-now": "operate",
   "queued.take-back": "operate",
@@ -86,6 +88,11 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "settings.set": "manage",
   // Their name on the cards of a shared engine: never set by anyone else.
   "owner.name.set": "owner",
+  // The people of a shared engine: only an Owner changes a role or removes someone, and only the
+  // original owner takes a routine as theirs, whatever the scope (`devices/roles.ts`).
+  "person.role.set": "manage",
+  "person.remove": "manage",
+  "checkin.claim": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
 };
@@ -105,6 +112,10 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // Who last changed each part of what a bot goes by, and who else may, to the owner alone.
   "bot.changes": "read",
   "bots.changers": "read",
+  // The bots others deleted, to the owner alone.
+  "bots.deleted": "read",
+  // What the bot's program was told to always allow before the engine kept the list.
+  "bot.kept-always": "manage",
   "bot.reference": "read",
   // How the files an answer read stand now, for those named alone (#3867).
   "bot.references.check": "read",
@@ -130,6 +141,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.created": "manage",
+  // What became of a bot.create or a bot.duplicate, by its command's exact id.
+  "bot.created": "manage",
   "checkin.removed": "read",
   "checkin.runs": "read",
   "checkins.runs": "read",
@@ -152,6 +165,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "t3code.look": "read",
   "connection.log": "owner",
   "devices.list": "manage",
+  // The people here, their devices and the open invites; never a Member's to see.
+  "people.list": "manage",
   "machines.list": "manage",
   // The list of what a task's agent made, changed or removed: names and what happened to each.
   "task.files": "read",
@@ -205,6 +220,10 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "connection.understands": "read",
   // That a task this connection follows is only held, not read: a reply there is left unread.
   "task.unseen": "read",
+  // That somebody is at a chat this connection follows: their own phones aren't told of its answer.
+  "task.present": "read",
+  // The owner was told of deleted bots (`bots.deleted`); from anyone else it does nothing.
+  "bots.deleted.said": "read",
   "connection.connect": "owner",
   "connection.reconnect": "owner",
   "connection.scope.add": "owner",
@@ -236,6 +255,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // The menu bar's Stop computer use, from Settings: never a paired manager's.
   "computer.stop": "owner",
   "bot.file.write": "manage",
+  // One of the entries `bot.kept-always` lists, taken out of its file.
+  "bot.kept-always.remove": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
   // An item a bot forgot, put back from its archive as the bot saved it.
@@ -295,6 +316,11 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "agent.sign-in.code": "manage",
   "agent.sign-in.away.stop": "manage",
   "device.code.create": "manage",
+  // A code for someone new, taken back, or for another device of someone here. `manage` is not
+  // enough: a Manager invites Members only, a device nobody was given no one (`devices/invites.ts`).
+  "person.invite": "manage",
+  "person.invite.cancel": "manage",
+  "person.device.code": "manage",
   "device.revoke": "manage",
   "device.join.answer": "manage",
   // Where the calling device itself runs, said by that device's socket alone.
@@ -312,6 +338,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "machine.remove": "manage",
   // Lets a linked machine bring its own engine's bots here for a while: a person's consent here.
   "machine.move.allow": "manage",
+  // The models a linked machine's programs list, asked of them again when told to.
+  "machine.models": "manage",
   // Moves this engine's bots to the engine this computer joined, and drops them here.
   "bots.move": "manage",
   // A device's own push address, set or cleared by that device's socket alone.

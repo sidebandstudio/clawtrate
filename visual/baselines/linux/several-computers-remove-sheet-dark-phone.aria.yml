@@ -17,7 +17,7 @@
   - button "Remove Clawtrate from homelab…"
   - alertdialog "Remove Clawtrate from homelab?":
     - heading "Remove Clawtrate from homelab?" [level=2]
-    - paragraph: Clawtrate stops there and This Mac disconnects. Your bots and their files stay on homelab. Install again to bring them back.
+    - paragraph: Clawtrate stops there and this Mac disconnects. Your bots and their files stay on homelab. Install again to bring them back.
     - button "Cancel"
     - button "Remove"
   - status

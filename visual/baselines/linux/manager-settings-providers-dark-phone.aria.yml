@@ -1,0 +1,23 @@
+- status
+- region "Providers":
+  - button "Back to settings"
+  - heading "Providers" [level=3]
+  - group "Subscriptions":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - button "Codex, ChatGPT Plus · 5 bots · New bots start here, Signed in. Open.": Codex Default ChatGPT Plus Signed in
+      - listitem:
+        - button "Codex · Work, ChatGPT Team · 1 bot. Open.": Codex · Work ChatGPT Team
+    - paragraph: The default applies to new bots. Each bot uses its own selected account.
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "main Codex": main Answers on the gateway's own channels. Codex
+    - button "Juniper Codex": Juniper Helps me find things out and keeps the other bots on track. Codex
+    - button "Marlow Codex · Work": Marlow Edits what I write and keeps my drafts in one place. Codex · Work
+    - text: Otto Looks after the home server and tells me when something needs me. Works on MacBook Air
+    - button "Pip Codex": Pip Plans my week and reminds me of what's coming up. Codex
+    - button "Quartermaster of the Family Calendar and Errands Codex": Quartermaster of the Family Calendar and Errands Keeps the family calendar and the errands list. Codex
+  - button "View all usage"
+  - status
+- status

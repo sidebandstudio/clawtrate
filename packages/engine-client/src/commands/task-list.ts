@@ -7,8 +7,10 @@ import {
   REGENERATE_FAILED,
   taskLabel,
   type ArchivedTask,
+  type ChatServiceName,
   type MessageHit,
   type MessageSearch,
+  type PersonShown,
   type TaskNameOutcome,
 } from "@clawtrate/core";
 import type { Task } from "@clawtrate/engine/wire";
@@ -16,6 +18,7 @@ import type { EngineClient } from "../client.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { titleOf } from "../fold/shell.ts";
+import { personOf, viaOf } from "../fold/transcript.ts";
 import { heldTo, heldToHello } from "./bots.ts";
 
 /**
@@ -43,6 +46,9 @@ type Hit = {
   role: string;
   checkInId?: string;
   fromBot?: string;
+  from?: PersonShown;
+  via?: ChatServiceName;
+  writerUnknown?: true;
   createdAt: number;
   excerpt: string;
   excerptPlain?: true;
@@ -73,7 +79,8 @@ export const TASK_LIST_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("task.rename", { taskId: command.key, title: taskLabel(command.label) });
   },
-  // The engine sends the shell of its commit before this answer: a new name is listed by now.
+  // The engine sends the shell of its commit before this answer, unless an earlier one is still on
+  // its way: a new name is listed by now, or by the shell after that one.
   async regenerateTaskName(command, { client }): Promise<TaskNameOutcome> {
     heldTo(client, command.stamp);
     const answer = (await client.call("task.name.again", { taskId: command.key })) as NameAgain;
@@ -122,10 +129,11 @@ export const TASK_LIST_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("task.delete", { taskId: command.key });
   },
-  async listArchived(command, { client }) {
+  async listArchived({ botId, after }, { client }) {
     const { tasks, next } = (await client.read("tasks.archived", {
-      botId: command.botId,
+      botId,
       limit: MAX_ARCHIVED_LISTED,
+      ...(after && { after: { at: after.archivedAt, id: after.key } }),
     })) as { tasks: Task[]; next: unknown };
     return { tasks: tasks.map(archived), more: next !== null };
   },
@@ -184,6 +192,9 @@ export const TASK_LIST_COMMANDS = {
           role,
           ...(hit.checkInId === undefined ? {} : { routine: true as const }),
           ...(typeof hit.fromBot === "string" ? { fromBot: hit.fromBot } : {}),
+          ...(hit.from && { from: personOf(hit.from) }),
+          ...viaOf(hit),
+          ...(hit.writerUnknown === true && { writerUnknown: true as const }),
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
           ...(hit.excerptPlain ? { plain: true as const } : {}),

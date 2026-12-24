@@ -125,7 +125,7 @@ async function onTurn(
 ) {
   await openFixture(page, `${OPEN}${commands === "show" ? "&commands=show" : ""}${extra}`, theme);
   await onEngine(page);
-  const raw = await rawRead(held);
+  const raw = held.items.length > 0 ? await rawRead(held) : null;
   await page.evaluate((raw) => {
     const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
     const fixture = clawtrateFixture as Fixture & { invoke: (c: unknown) => Promise<unknown> };
@@ -308,6 +308,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(card, `approval-engine-details-${theme}-${size.name}.png`);
       });
     }
+
+    test("#3617: a command someone else has to allow offers no Allow and says who can", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+      held.requests = [
+        {
+          ...exactApproval("open", null),
+          you: { answer: false, decline: true, team: true },
+          canAnswer: [{ owner: true, name: "Robin" }],
+        },
+      ];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "operate"], canManage: false },
+        }));
+      });
+      await turnIs(page, held);
+      const card = transcript(page).getByTestId("approval-card");
+      await expect(card).toContainText("Only Robin can allow this.");
+      await expect(card.locator('.request-actions[data-row="main"] button')).toHaveText([
+        "Don't allow",
+      ]);
+      await picture(card, `approval-engine-someone-elses-dark-${size.name}.png`);
+    });
 
     test("#4187: a command that would close the person's accounts in the chat says so before Allow", async ({
       page,
@@ -638,6 +669,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           ),
         )
         .toMatchObject({ approvalId: "turn-1:reinstall", decision: "deny" });
+      // #3617: a Manager, whose no the engine takes and whose yes it doesn't.
+      await pairedMac(page);
+      await show({
+        you: { answer: false, decline: true, team: true },
+        canAnswer: [{ owner: true, name: "Robin" }],
+      });
+      await expect(card.locator(".request-ended")).toHaveText("Only Robin can allow this.");
+      await expect(card.locator(".request-actions button")).toHaveText(["Stop"]);
+      await picture(card, `mac-paired-reinstall-stop-dark-${size.name}.png`);
     });
 
     test("F-721 the Mac asks once in the chat and offers the missing permission", async ({
@@ -1361,7 +1401,7 @@ for (const [size, theme] of [
       await expect(card).not.toContainText("The reason is under Details.");
     });
 
-    test("#3339: the failed call with nothing said under it: the card still points to Details", async ({
+    test("#3339: the failed call with nothing said under it: the card says the reason", async ({
       page,
     }) => {
       await onTurn(page, titledTools("failed-unsaid"), "show", theme);
@@ -1372,8 +1412,8 @@ for (const [size, theme] of [
       );
       await expect(failed.locator(":scope > summary")).not.toContainText(FAILED_RENDER);
       const card = transcript(page).getByTestId("turn-error");
-      await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
-      await expect(card).toContainText("The reason is under Details.");
+      await expect(card).toContainText(FAILED_RENDER);
+      await expect(card.getByRole("button", { name: "Details" })).toHaveCount(0);
     });
 
     test("#3888: a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold under a line with no failed count", async ({
@@ -1401,6 +1441,88 @@ for (const [size, theme] of [
     });
   });
 }
+
+/**
+ * A turn whose one step ends at once: `none`, before the step; `listing`, the step done and the turn
+ * going on; `failed`, the step failed and the turn with it.
+ */
+function quickStep(after: "none" | "listing" | "failed"): TaskRecord {
+  const held = titledTools(after === "failed" ? "failed" : "rendering");
+  const render = { ...held.items.at(-1)!, ordinal: 1 };
+  const { engineTitle: _untitled, ...untitled } = render;
+  return {
+    ...held,
+    items:
+      after === "none"
+        ? []
+        : after === "failed"
+          ? [render]
+          : [{ ...untitled, engineTool: "list_t3_threads", status: "completed" }],
+  };
+}
+
+for (const [size, motion] of [
+  [SIZES.find(({ name }) => name === "1440")!, ""],
+  [SIZES.find(({ name }) => name === "phone")!, "&motion=reduce"],
+] as const)
+  test.describe(`A step that ends at once, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5390: its card and the live line say what it does for a second, then its result, and nothing jumps", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await onTurn(page, quickStep("none"), "hide", "dark", motion);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      await expect(statusLine(page)).toContainText("Thinking");
+      // It fails, and its turn with it, in one update.
+      const failed = quickStep("failed");
+      await turnIs(page, failed);
+      const card = cardsInView(page);
+      await expect(card).toHaveAttribute("data-status", "running");
+      await expect(card.locator(".action-object")).toHaveText("Rendering “Harbour notes”");
+      await expect(card).not.toContainText(FAILED_RENDER);
+      // The turn's own end isn't held back.
+      await expect(transcript(page).getByTestId("turn-error")).toBeVisible();
+      await page.clock.runFor(900);
+      await expect(card).toHaveAttribute("data-status", "running");
+      // Where it stands once it has come in.
+      const place = async () => {
+        await card.evaluate(async (node) => {
+          for (let at: Element | null = node; at; at = at.parentElement)
+            await Promise.all(at.getAnimations().map((each) => each.finished));
+        });
+        const { x, y, width, height } = (await card.boundingBox())!;
+        // On a narrow screen a long error takes a second line, as it does after a slow step.
+        return size.name === "phone" ? { x, y, width } : { x, y, width, height };
+      };
+      const before = await place();
+      await page.clock.runFor(200);
+      await expect(card).toHaveAttribute("data-status", "failed");
+      await expect(card.locator(".action-object")).toHaveText("Couldn't render an HTML page");
+      await expect(card).toContainText(FAILED_RENDER);
+      expect(await place()).toEqual(before);
+    });
+
+    test("#5390: in a turn that goes on, the live line says it for a second, then what the bot does next", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await onTurn(page, quickStep("none"), "hide", "dark", motion);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      const listing = quickStep("listing");
+      await turnIs(page, listing);
+      const phrase = statusLine(page).getByTestId("status-phrase");
+      await expect(phrase).toHaveText("Listing the T3 Code threads");
+      const place = await statusLine(page).boundingBox();
+      await page.clock.runFor(900);
+      await expect(phrase).toHaveText("Listing the T3 Code threads");
+      await page.clock.runFor(200);
+      await expect(phrase).toHaveText("Thinking");
+      const { y, height } = (await statusLine(page).boundingBox())!;
+      expect({ y, height }).toEqual({ y: place!.y, height: place!.height });
+    });
+  });
 
 /** Each animation running inside the status line: its name and the properties it moves. */
 const motionIn = (page: Page) =>

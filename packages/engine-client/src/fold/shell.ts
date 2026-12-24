@@ -1,8 +1,9 @@
 // The engine's shell (its bots and its task list) as the state's bots, tasks and discovery. A bot
 // or task that did not change keeps its object, and so does a list none of whose rows changed.
-import { MAX_WORK_MACHINES } from "@clawtrate/core";
+import { DEFAULT_MODEL, MAX_MACHINE_MODELS, MAX_WORK_MACHINES } from "@clawtrate/core";
 import type {
   Bot,
+  CatalogModel,
   ClawtrateState,
   DiscoveryState,
   EngineAgent,
@@ -13,6 +14,8 @@ import type {
   TaskAskingAction,
   TaskFast,
   TaskStatus,
+  TunnelLookReason,
+  TunnelState,
   WorkMachine,
 } from "@clawtrate/core";
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
@@ -21,16 +24,18 @@ import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
 import {
   offeredBy,
+  type DeviceTunnel,
   type Shell,
   type ShellAgent,
   type ShellBot,
   type ShellMachine,
   type ShellTask,
+  type ShellTunnel,
 } from "@clawtrate/engine/wire";
-import { cardId } from "./cards.ts";
+import { PEOPLE } from "@clawtrate/engine/people";
+import { cardId, settingAsked } from "./cards.ts";
 
-/** The model an account offers first: no model named, so the agent runs its own default. */
-export const DEFAULT_MODEL = "default";
+export { DEFAULT_MODEL };
 
 const TASK_STATUS: Record<string, TaskStatus> = {
   idle: "idle",
@@ -79,9 +84,15 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
       canAsk: {
         ...(bot.canAsk.without && { without: [...bot.canAsk.without] }),
         connected: bot.canAsk.connected,
+        ...(bot.canAsk.shellAndWeb && { shellAndWeb: bot.canAsk.shellAndWeb }),
       },
     }),
-    ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
+    ...(bot.allowed !== undefined && {
+      allowed: bot.allowed.map((each, at) => {
+        const on = bot.allowedOn?.[at];
+        return { ...each, ...(typeof on === "string" && { on }) };
+      }),
+    }),
     ...(bot.allowedAt !== undefined && { allowedAt: [...bot.allowedAt] }),
     ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),
@@ -91,6 +102,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
+    ...(bot.arriving === true && { arriving: true as const }),
     ...(bot.cantChat === true && { cantChat: true as const }),
     ...(bot.cantStartMain === true && { cantStartMain: true as const }),
     // Undo of a rename is offered only for the one it can still undo.
@@ -190,6 +202,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
     ...(asking.byOwner === true && { byOwner: true }),
+    ...settingAsked(asking.requestId),
     ...(asking.live === true && { live: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
@@ -233,6 +246,19 @@ function routineOf({ routine, title, titleSource }: ShellTask): Pick<Task, "rout
   };
 }
 
+/** How the last run of a routine there ended, only in the shape this app knows. */
+function routineRunOf({ routineRun: run }: ShellTask): Pick<Task, "routineRun"> {
+  if (run === undefined || !words(run.id) || !Number.isFinite(run.endedAt)) return {};
+  return {
+    routineRun: {
+      id: run.id,
+      endedAt: run.endedAt,
+      ...(run.failed === true && { failed: true as const }),
+      ...(run.brief === true && { brief: true as const }),
+    },
+  };
+}
+
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
   const asking = askingOf(task);
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
@@ -265,11 +291,15 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
+    ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const }),
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
+    ...(task.cantWrite === true && { cantWrite: true as const }),
+    ...(task.waitsForOthers === true && { waitsForOthers: true as const }),
+    ...(task.cantWrite === true && task.whose && { whose: task.whose }),
   };
 }
 
@@ -322,7 +352,11 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
 });
 
 /** A machine bots work on, with only the agents this app knows that the engine offers. */
-const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): WorkMachine => ({
+const machineOf = (
+  machine: ShellMachine,
+  offers: (agent: string) => boolean,
+  models: CatalogModel[] | undefined,
+): WorkMachine => ({
   id: machine.id,
   name: machine.name,
   connected: machine.connected,
@@ -333,6 +367,9 @@ const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): W
       .map(({ agent, state }) => ({ agent, state })),
   }),
   ...(machine.bringing === true && { bringing: true }),
+  ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
+  ...(machine.twoConnected === true && { twoConnected: true }),
+  ...(models && { models }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */
@@ -359,6 +396,10 @@ export function foldShell(
   pictureOf: (bot: ShellBot) => string | null = () => null,
   /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
   showsServiceWaits = false,
+  /** The app has the people of a shared engine (`EngineClientOptions.people`). */
+  showsPeople: boolean = PEOPLE,
+  /** A machine's models, as last read (`createModelsThere`). */
+  modelsOn: (machineId: string) => CatalogModel[] | undefined = () => undefined,
 ): ClawtrateState {
   const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
   const bots = keep(state.bots, shown, (bot) => bot.id);
@@ -407,9 +448,14 @@ export function foldShell(
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
   // To a connection that manages the engine alone; none otherwise.
-  const workMachines = shell.machines
-    ?.slice(0, MAX_WORK_MACHINES)
-    .map((machine) => machineOf(machine, offers));
+  let modelsLeft = MAX_MACHINE_MODELS;
+  const workMachines = shell.machines?.slice(0, MAX_WORK_MACHINES).map((machine) => {
+    // A machine's list is kept whole or not at all: cut, it would offer what its programs don't.
+    const listed = modelsOn(machine.id);
+    const models = listed && listed.length <= modelsLeft ? listed : undefined;
+    modelsLeft -= models?.length ?? 0;
+    return machineOf(machine, offers, models);
+  });
   const sameMachines = JSON.stringify(workMachines) === JSON.stringify(state.workMachines);
   // Whether its bots can work on one: an engine that says nothing runs none there.
   const elsewhere = shell.botsElsewhere === true;
@@ -442,13 +488,31 @@ export function foldShell(
   const lan = shell.lan && { on: shell.lan.on, listening: shell.lan.listening, ...why, ...port };
   const held$ = state.connection.lan;
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
-  // Tailscale, once the engine could look: before, and when a look failed, it isn't known.
-  const { on = false, available = false, reason } = shell.tunnel ?? {};
-  const looked = available || (reason !== undefined && reason !== "failed");
-  const tunnel = looked ? { on, available } : undefined;
+  // Tailscale: to the engine's owner, all the shell says of it but its name and its command; to
+  // anyone else, and from an engine that sent only a device's part, whether it serves the engine
+  // and could, once the engine could look.
+  const full = shell.tunnel !== undefined && "looking" in shell.tunnel ? shell.tunnel : undefined;
+  const tunnel = owner && full ? tunnelOf(full) : lookedTunnel(shell.tunnel);
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
-  const sameOwner = ownersDevice === (state.connection.ownersDevice === true);
+  const makesNone = shell.cantMakeBots === true;
+  const cantSetTurnLimit = shell.cantSetTurnLimit === true;
+  const cantRunComputer = shell.cantRunComputer === true;
+  const ownersAlone = shell.ownersAlone === true;
+  // A device that is nobody's changes nothing that `manage` lets one change.
+  const onlyReads = shell.onlyReads === true;
+  const didOnlyRead = state.connection.onlyReads === true;
+  const canManage =
+    !onlyReads &&
+    (didOnlyRead ? state.connection.scopes.includes("manage") : state.connection.canManage);
+  const sameOwner =
+    ownersDevice === (state.connection.ownersDevice === true) &&
+    cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
+    cantRunComputer === (state.connection.cantRunComputer === true) &&
+    ownersAlone === (state.connection.ownersAlone === true) &&
+    onlyReads === didOnlyRead &&
+    canManage === state.connection.canManage;
+  const people = showsPeople ? shell.people : undefined;
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
   const serviceLinks = serviceLinksOf(state, shell);
@@ -457,6 +521,7 @@ export function foldShell(
   if (
     serviceLinks === state.serviceLinks &&
     connections === state.connections &&
+    people === state.people &&
     sameTeams &&
     bots === state.bots &&
     sameTasks &&
@@ -469,6 +534,7 @@ export function foldShell(
     sameOwner &&
     sameMachines &&
     elsewhere === (state.botsElsewhere === true) &&
+    makesNone === (state.cantMakeBots === true) &&
     sameWork &&
     sameJoining
   )
@@ -476,8 +542,18 @@ export function foldShell(
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
-  const { botTeams: _teams, botsElsewhere: _elsewhere, ...rest } = others;
-  const { lan: _gone, tunnel: _tunnel, ownersDevice: _was, ...connection } = state.connection;
+  const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...known } = others;
+  const { people: _people, ...rest } = known;
+  const {
+    lan: _gone,
+    tunnel: _tunnel,
+    ownersDevice: _was,
+    cantSetTurnLimit: _limit,
+    cantRunComputer: _runs,
+    ownersAlone: _alone,
+    onlyReads: _reads,
+    ...connection
+  } = state.connection;
   return {
     ...rest,
     ...(connections && { connections }),
@@ -485,6 +561,7 @@ export function foldShell(
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
+    ...(makesNone && { cantMakeBots: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,
@@ -493,16 +570,52 @@ export function foldShell(
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
+    ...(people !== undefined && { people }),
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
     ...(sameLan && sameTunnel && sameOwner
       ? {}
       : {
           connection: {
             ...connection,
+            canManage,
             ...(lan && { lan }),
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
+            ...(cantSetTurnLimit && { cantSetTurnLimit }),
+            ...(cantRunComputer && { cantRunComputer }),
+            ...(ownersAlone && { ownersAlone }),
+            ...(onlyReads && { onlyReads }),
           },
         }),
   };
+}
+
+const LOOK_REASONS: readonly TunnelLookReason[] = [
+  "not-found",
+  "not-signed-in",
+  "not-running",
+  "no-https",
+  "version",
+  "not-supported",
+  "failed",
+];
+
+/**
+ * The shell's tunnel as anyone but the owner keeps it: whether it serves the engine and could, once
+ * the engine could look. Before, and when a look failed, it isn't known.
+ */
+function lookedTunnel(tunnel: ShellTunnel | DeviceTunnel | undefined): TunnelState | undefined {
+  const { on = false, available = false, reason } = tunnel ?? {};
+  const looked = available || (reason !== undefined && reason !== "failed");
+  return looked ? { on, available } : undefined;
+}
+
+/** The shell's tunnel as the owner's state keeps it; a reason this app doesn't know is `failed`. */
+function tunnelOf(tunnel: ShellTunnel | undefined): TunnelState | undefined {
+  if (tunnel === undefined) return undefined;
+  const { looking, working, available, on } = tunnel;
+  const known = LOOK_REASONS.find((each) => each === tunnel.reason);
+  const reason = tunnel.reason === undefined ? {} : { reason: known ?? "failed" };
+  const ours = on && tunnel.ours !== undefined ? { ours: tunnel.ours } : {};
+  return { looking, working, available, ...reason, on, ...ours };
 }

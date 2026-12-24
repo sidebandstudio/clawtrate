@@ -8,44 +8,9 @@ import type { ApprovalCard as Approval, ApprovalDecision, ApprovalMail } from "@
 import { useState, type FocusEvent, type RefObject } from "react";
 import { useCardEnv } from "./context.tsx";
 import { mailRows, mailShown, mailWords, mayDecline, maySend, pressFailed } from "./mail-words.ts";
+import { MailLetter } from "./MailLetter.tsx";
 import { MessageFiles } from "./MessageFiles.tsx";
 import { engineMachine } from "../format.ts";
-
-/** Whether an element's text runs onto a second line where it stands. */
-function wraps(element: Element): boolean {
-  const range = document.createRange();
-  range.selectNodeContents(element);
-  return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size > 1;
-}
-
-/**
- * A value too long for one line beside its name goes under it, left-aligned (rule 6); a short one
- * stays beside. Each is measured beside its name, first before the card is drawn and then a frame
- * after each change of the list's width.
- */
-function placeValues(list: HTMLDListElement | null) {
-  if (!list) return;
-  const place = () => {
-    for (const row of list.querySelectorAll<HTMLElement>(".fields-row")) {
-      delete row.dataset.under;
-      if (wraps(row.querySelector("dd > span")!)) row.dataset.under = "";
-    }
-    return list.clientWidth;
-  };
-  let width = place();
-  let frame = 0;
-  const observer = new ResizeObserver(() => {
-    if (list.clientWidth === width) return;
-    cancelAnimationFrame(frame);
-    // Not in this callback: moving a value changes the list's height, which it observes.
-    frame = requestAnimationFrame(() => (width = place()));
-  });
-  observer.observe(list);
-  return () => {
-    observer.disconnect();
-    cancelAnimationFrame(frame);
-  };
-}
 
 /**
  * The card whose Send or Don't send was last pressed here, until the press fails. Only its result
@@ -102,7 +67,6 @@ export function MailCardView({
   // A press leaves the buttons focusable: turning one off drops the focus it has, and the result
   // then has none to take.
   const off = { disabled: !env.connected, "aria-disabled": busy || undefined };
-  const rows = mailRows(mail);
   return (
     <section
       className="card request mail-card"
@@ -128,19 +92,7 @@ export function MailCardView({
       >
         {words.line}
       </p>
-      <article className="mail-letter" aria-label="The email">
-        <dl className="fields" ref={placeValues}>
-          {rows.map(([label, value]) => (
-            <div className="fields-row" key={label}>
-              <dt>{label}</dt>
-              <dd>
-                <span>{value}</span>
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <h3 className="mail-subject">{mail.subject || "No subject"}</h3>
-        <p className="mail-body">{mail.body}</p>
+      <MailLetter label="The email" rows={mailRows(mail)} subject={mail.subject} body={mail.body}>
         {/* Part of the email. Each opens beside the chat while the engine keeps its copy; after,
             it is its name and size. */}
         {mail.files !== undefined && mail.files.length > 0 && (
@@ -148,7 +100,7 @@ export function MailCardView({
             <MessageFiles taskKey={env.taskKey} files={mail.files} />
           </div>
         )}
-      </article>
+      </MailLetter>
       {declinable && (
         <div className="request-actions">
           {mine && (

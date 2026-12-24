@@ -50,7 +50,7 @@ import {
 import { createPortal } from "react-dom";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
-import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
+import { waitingMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import {
   botListStamp,
   editStamp,
@@ -66,10 +66,12 @@ import {
   computerLabel,
   engineMachine,
   gatewayLabel,
+  homeLabel,
   machineName,
   rowTime,
   stampTime,
 } from "./format.ts";
+import { homeInside, homeName, namesHomes } from "./computer-title.ts";
 import { haptic } from "./haptics.ts";
 import { inPlace, useAtList, useHeldRows } from "./held-order.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
@@ -136,6 +138,7 @@ import {
   useTaskMoves,
   useTaskHighlight,
 } from "./rail-motion.ts";
+import { lastFailed } from "./routines/schedule.ts";
 import {
   botRowLabel,
   listKey,
@@ -172,6 +175,7 @@ import {
   UNDO_SETTLE,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
+import { makesBots, startsChats } from "./whose.ts";
 import {
   footWords,
   loadingWord,
@@ -194,13 +198,16 @@ import { NeedsYou } from "./needs-you/NeedsYou.tsx";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { railTaskTitle } from "./rail-task-title.ts";
 
-/** Where a chat link's notice floats in one pane: under the header, on a solid card. */
+/** Where a chat link's notice floats in one pane: under the header. */
 const LINK_FLOAT: CSSProperties = {
   position: "fixed",
   zIndex: 9,
   top: "calc(var(--titlebar-height, 0px) + var(--header-height, 56px) + 8px)",
   left: 12,
   right: 12,
+};
+/** The solid card it floats on, drawn only with a line in it: a held link can be between lines. */
+const LINK_CARD: CSSProperties = {
   overflow: "hidden",
   borderRadius: "var(--radius-md)",
   background: "var(--bg-raised)",
@@ -267,13 +274,15 @@ function RunTime({ start }: { start: number }) {
 function faceFor(state: RunState | null): FaceState {
   if (state === "done-with-failures") return "done";
   if (state === null || state === "queued") return "idle";
+  if (state === "disconnected") return "stopped";
   return state;
 }
 
-/** The 12 px mark for a state. Done with failures shows the failed mark. */
+/** The 12 px mark for a state. Done with failures shows the failed mark, disconnected the stopped. */
 function StateMark({ state }: { state: RunState | null }) {
   if (!state) return null;
-  const shape = state === "done-with-failures" ? "failed" : state;
+  const shape =
+    state === "done-with-failures" ? "failed" : state === "disconnected" ? "stopped" : state;
   return <span className="glyph" data-state={shape} aria-hidden="true" />;
 }
 
@@ -327,7 +336,8 @@ type Tip = { text: string; top: number; left: number };
 
 /** A routine run counts as working; anything more urgent the bot's tasks show wins (automation.md section 8). */
 function withRoutine(summary: BotSummary, running: Routine | null): BotSummary {
-  return running && (!summary.state || summary.state === "stopped")
+  return running &&
+    (!summary.state || summary.state === "stopped" || summary.state === "disconnected")
     ? { ...summary, state: "working" }
     : summary;
 }
@@ -355,7 +365,7 @@ function RoutineRow({
   now: number;
   onOpen: (id: string, runAt: number | null) => void;
 }) {
-  const failed = routine.runningAt === null && routine.lastStatus === "error";
+  const failed = routine.runningAt === null && lastFailed(routine);
   const at = routine.runningAt ?? routine.lastRunAt!;
   return (
     <button
@@ -489,6 +499,7 @@ const SPOKEN: Record<RunState, string> = {
   failed: ", last run failed",
   "done-with-failures": ", done with failures",
   stopped: ", stopped",
+  disconnected: ", disconnected",
   queued: ", queued",
 };
 
@@ -596,6 +607,7 @@ const onlyRoutine = (task: Task): boolean =>
 function TaskRows({
   bot,
   home,
+  on,
   tasks,
   routines,
   routineRuns,
@@ -615,6 +627,8 @@ function TaskRows({
 }: {
   bot: Bot;
   home: BotHome | undefined;
+  /** The name of the computer it is on, where the rows say it. */
+  on: string | undefined;
   /** Every task of the bot's, its main conversation included. */
   tasks: Task[];
   routines: Routine[];
@@ -769,7 +783,9 @@ function TaskRows({
     /** It waits, works or failed with no good run since. Unread alone keeps no run in view. */
     const speaks = (run: Task) => {
       const state = past.has(run.key) ? null : taskState(run, seenHere, onScreenHere);
-      return state !== null && state !== "queued" && state !== "stopped";
+      return (
+        state !== null && state !== "queued" && state !== "stopped" && state !== "disconnected"
+      );
     };
     const shortRuns = short(under.runs, speaks);
     // Closed, only the run on screen stays under it, as under a folded bot.
@@ -877,6 +893,8 @@ function TaskRows({
     const settling = local?.settling.has(task.key) === true;
     // Something runs, is queued or waits: the circle settles nothing, and says why.
     const busy = isActive(task);
+    const offered = taskMenuItems(task, actions !== null);
+    const renames = !task.isMain && offered.includes("rename");
     // Under its routine's name, a run is told by when it ran, unless it has a name of its own:
     // runs from before the engine told whose name it is all have the routine's old one.
     const own =
@@ -913,26 +931,19 @@ function TaskRows({
           aria-busy={local?.naming.has(task.key) || settling || undefined}
           aria-current={current ? "true" : undefined}
           aria-disabled={offline || undefined}
-          aria-label={home ? `${spoken}, ${home.name}${offline ? ", offline" : ""}` : spoken}
+          aria-label={on ? `${spoken}, ${on}${offline ? ", offline" : ""}` : spoken}
           aria-description={
             task.updatedAt === null
               ? undefined
               : `Last activity ${task.status === "running" ? "now" : rowTime(task.updatedAt, now)}`
           }
           onClick={() => !offline && onOpenTask(task)}
-          onDoubleClick={actions && !task.isMain ? () => actions.onRename(task) : undefined}
+          onDoubleClick={renames ? () => actions?.onRename(task) : undefined}
           onKeyDown={(event) => {
-            if (
-              event.key !== "F2" ||
-              event.altKey ||
-              event.metaKey ||
-              event.ctrlKey ||
-              !actions ||
-              task.isMain
-            )
+            if (event.key !== "F2" || event.altKey || event.metaKey || event.ctrlKey || !renames)
               return;
             event.preventDefault();
-            actions.onRename(task);
+            actions?.onRename(task);
           }}
           // Dragged onto a composer, the row links its thread there.
           draggable={linkOf(task) !== null}
@@ -966,8 +977,8 @@ function TaskRows({
             <RunTime start={task.runStartedAt} />
           )}
           <span className="task-mark" aria-hidden="true">
-            {/* A run waiting for a machine that isn't connected says so where its time was. */}
-            {state === "queued" && awayMachine(workMachines, task.waitsFor) ? (
+            {/* A run waiting for its machine says so where its time was. */}
+            {state === "queued" && waitingMachine(workMachines, task.waitsFor) ? (
               <span className="task-time">{WORKS_ON_WORDS.waiting}</span>
             ) : state ? (
               <StateMark state={state} />
@@ -978,7 +989,7 @@ function TaskRows({
             ) : null}
           </span>
         </button>
-        {actions && !task.isMain && (
+        {actions && offered.includes("archive") && (
           <button
             type="button"
             className="task-settle"
@@ -987,7 +998,7 @@ function TaskRows({
             data-pending={settling || undefined}
             data-busy={busy || undefined}
             data-tip={busy ? undefined : SETTLED_WORDS.tip}
-            aria-label={SETTLED_WORDS.control(name) + (home ? ", " + home.name : "")}
+            aria-label={SETTLED_WORDS.control(name) + (on ? ", " + on : "")}
             aria-description={busy ? ACTIVE_RUN_MESSAGE : undefined}
             aria-disabled={settling || busy || undefined}
             onClick={(event) => {
@@ -1002,7 +1013,7 @@ function TaskRows({
         )}
         {!offline && (
           <MoreButton
-            label={`More for ${name}${home ? ", " + home.name : ""}`}
+            label={`More for ${name}${on ? ", " + on : ""}`}
             onOpen={(trigger) => {
               const rect = trigger.getBoundingClientRect();
               onTip(null);
@@ -1017,7 +1028,7 @@ function TaskRows({
     <ul
       ref={list}
       className="task-list"
-      aria-label={`${bot.name}'s tasks${home ? `, ${home.name}` : ""}`}
+      aria-label={`${bot.name}'s tasks${on ? `, ${on}` : ""}`}
       data-testid="task-list"
     >
       {drawn.map(({ key, row, under }) => (
@@ -1229,6 +1240,7 @@ export const Rail = memo(function Rail({
 }) {
   const send = useCommand();
   const bridge = useBridge();
+  const cantMakeBots = useClawtrateSelector((state) => state.cantMakeBots);
   const now = useSyncExternalStore(railClock.minutes, railClock.minute, railClock.minute);
   /**
    * A bot's routine runs listed under it: every recent one with "Show sessions from other tools"
@@ -1237,7 +1249,7 @@ export const Rail = memo(function Rail({
    */
   const runsUnder = (bot: Bot) =>
     recentRoutineRuns(bot, routines, now).filter(
-      (each) => showRoutineRuns || (each.runningAt === null && each.lastStatus === "error"),
+      (each) => showRoutineRuns || (each.runningAt === null && lastFailed(each)),
     );
   // The arrangement belongs to the gateway. Its identity arrives with its bots,
   // so the scope is settled only once there are bots.
@@ -1453,6 +1465,12 @@ export const Rail = memo(function Rail({
     const home = homes.get(bot);
     return home && (!home.current || !home.connected) ? home : undefined;
   };
+  const named = namesHomes(botHomes);
+  /** The computer its row says it is on: with one to tell from another, or not connected. */
+  const saysHome = (bot: Bot) => {
+    const home = homes.get(bot);
+    return home && (named || !home.connected) ? homeLabel(home) : undefined;
+  };
   const toggle = (bot: Bot) =>
     selection.foldAll([bot], selection.isOpen(bot.id, homes.get(bot)), homes);
   const matches = useMemo(
@@ -1613,6 +1631,7 @@ export const Rail = memo(function Rail({
 
   /** New task (F-054): an empty task under the bot, selected, with focus in its composer. */
   const newTask = (bot: Bot) => {
+    if (!startsChats(connection, bot)) return;
     if (allBots.open) allBots.close();
     setMenu(null);
     // One create per activation: a second press while one is on its way does nothing.
@@ -1637,7 +1656,7 @@ export const Rail = memo(function Rail({
   /** After a task left the list: F-424's Main when it was the last, then focus where it was. */
   const afterRemoval = async (bot: Bot, task: Task, remaining: Task[], next: string | null) => {
     if (bridge.getState().botHomeId !== botHomeId) return;
-    if (remaining.length === 0) {
+    if (remaining.length === 0 && !bot.cantStartMain) {
       const { key } = await bridge.invoke({ type: "newMainTask", botId: bot.id });
       if (bridge.getState().botHomeId !== botHomeId) return;
       selection.selectTask(bot.id, key);
@@ -1971,7 +1990,7 @@ export const Rail = memo(function Rail({
     if (!visit) return;
     const timeout = setTimeout(() => {
       setVisit(null);
-      setAnnouncement(`Couldn't open ${visit.home.name}.`);
+      setAnnouncement(`Couldn't open ${homeInside(visit.home)}.`);
     }, IDENTITY_WAIT_MS);
     return () => clearTimeout(timeout);
   }, [visit]);
@@ -2147,7 +2166,8 @@ export const Rail = memo(function Rail({
         !event.shiftKey &&
         ((command && !event.altKey) || (event.altKey && !command)) &&
         interactive &&
-        selection.bot
+        selection.bot &&
+        startsChats(connection, selection.bot)
       ) {
         event.preventDefault();
         newTask(selection.bot);
@@ -2426,7 +2446,10 @@ export const Rail = memo(function Rail({
                   await bridge.invoke({ type: "nameGateway", gatewayUrl: forgetUrl, name });
                   setAnnouncement(name.trim() ? `Named ${name.trim()}.` : "Showing the address.");
                   // Back to the card, which now carries the name.
-                  requestAnimationFrame(() => trigger?.focus());
+                  requestAnimationFrame(() => {
+                    const now = document.activeElement;
+                    if (now === null || now === document.body) trigger?.focus();
+                  });
                 },
                 returnTo: trigger,
               });
@@ -2508,8 +2531,9 @@ export const Rail = memo(function Rail({
     };
     const unreadTasks = tasks.filter((each) => isUnread(each, selection.unreadSeen));
     const only = tasks.length === 1 ? tasks[0]! : null;
+    const onlyItems = only ? taskMenuItems(only, interactive) : [];
     return tidy([
-      ...(interactive
+      ...(interactive && startsChats(connection, bot)
         ? [
             {
               kind: "item" as const,
@@ -2568,7 +2592,7 @@ export const Rail = memo(function Rail({
           ]
         : []),
       { kind: "rule" },
-      ...(interactive && tasks.length > 0
+      ...(interactive && tasks.length > 0 && !connection.onlyReads
         ? [
             unreadTasks.length > 0
               ? {
@@ -2590,7 +2614,7 @@ export const Rail = memo(function Rail({
                 },
           ]
         : []),
-      ...(interactive && only
+      ...(only && onlyItems.includes("rename")
         ? [
             {
               kind: "item" as const,
@@ -2691,7 +2715,7 @@ export const Rail = memo(function Rail({
             },
           ]
         : []),
-      ...(interactive && only && !only.isMain
+      ...(only && onlyItems.includes("archive")
         ? [
             { kind: "rule" as const },
             {
@@ -2705,6 +2729,10 @@ export const Rail = memo(function Rail({
                 archive(bot, only, trigger);
               },
             },
+          ]
+        : []),
+      ...(only && onlyItems.includes("delete")
+        ? [
             {
               kind: "item" as const,
               label: "Delete task…",
@@ -2916,30 +2944,39 @@ export const Rail = memo(function Rail({
   const archivedEntries = (task: ArchivedTask, shown: ShownStamp): MenuEntry[] => {
     const bot = bots.find((each) => each.id === task.botId);
     const trigger = menu?.trigger ?? null;
-    if (archivedMenuItems(interactive).length === 0 || !bot)
+    const items = archivedMenuItems(interactive, task);
+    if (items.length === 0 || !bot)
       return [{ kind: "head", title: task.title, lines: [SETTLED_WORDS.group] }];
-    return [
-      {
-        kind: "item",
-        label: TASK_MENU_WORDS.restore,
-        icon: <RestoreIcon />,
-        onSelect: () => {
-          setMenu(null);
-          restore(task);
-        },
-      },
+    return tidy([
+      ...(items.includes("restore")
+        ? [
+            {
+              kind: "item" as const,
+              label: TASK_MENU_WORDS.restore,
+              icon: <RestoreIcon />,
+              onSelect: () => {
+                setMenu(null);
+                restore(task);
+              },
+            },
+          ]
+        : []),
       { kind: "rule" },
-      {
-        kind: "item",
-        label: TASK_MENU_WORDS.delete,
-        icon: <TrashIcon />,
-        tone: "danger",
-        onSelect: () => {
-          setMenu(null);
-          remove(bot, task, trigger, false, shown);
-        },
-      },
-    ];
+      ...(items.includes("delete")
+        ? [
+            {
+              kind: "item" as const,
+              label: TASK_MENU_WORDS.delete,
+              icon: <TrashIcon />,
+              tone: "danger" as const,
+              onSelect: () => {
+                setMenu(null);
+                remove(bot, task, trigger, false, shown);
+              },
+            },
+          ]
+        : []),
+    ]);
   };
 
   const gatewayName = engineAt
@@ -2973,14 +3010,17 @@ export const Rail = memo(function Rail({
   const finishVisit = useEffectEvent((visit: Visit, home: BotHome) => {
     const bot = bots.find((each) => each.id === visit.bot.id);
     if (!bot)
-      return runner.tell({ text: `${visit.bot.name} is no longer on ${home.name}.`, tone: "info" });
+      return runner.tell({
+        text: `${visit.bot.name} is no longer on ${homeInside(home)}.`,
+        tone: "info",
+      });
     const task =
       visit.task &&
       withMain(bot).find(
         (each) => each.key === visit.task?.key && each.sessionId === visit.task.sessionId,
       );
     if (visit.task && !task)
-      return runner.tell({ text: `That task is no longer on ${home.name}.`, tone: "info" });
+      return runner.tell({ text: `That task is no longer on ${homeInside(home)}.`, tone: "info" });
     if (visit.menu) {
       const { trigger, x, y } = visit.menu;
       if (trigger.isConnected) {
@@ -2988,7 +3028,8 @@ export const Rail = memo(function Rail({
         else openBotMenu(bot.id, trigger, x, y);
       }
     } else if (visit.action) {
-      if (!taskActions) runner.tell({ text: `Can't make changes on ${home.name}.`, tone: "info" });
+      if (!taskActions)
+        runner.tell({ text: `Can't make changes on ${homeInside(home)}.`, tone: "info" });
       else if (visit.action === "create") newTask(bot);
       else if (task && visit.action === "rename") taskActions.onRename(task);
       else if (task) archive(bot, task, null, true);
@@ -3081,23 +3122,24 @@ export const Rail = memo(function Rail({
       : linkWait === "waiting"
         ? { text: LINK_WORDS.waiting(linkFor ?? null), tone: "info" }
         : linkNotices.notice;
-  // A wait and an offer are each said once, where they can be heard: an inert sidebar says the one
-  // that came under it as it comes back. Beside, the announcer says them and the line keeps quiet,
-  // as a line that comes with its words may not be read. In one pane the line floats over whatever
-  // shows, outside a sidebar that may be hidden, and is its own announcement.
-  const linkSaid = useRef<typeof linkWait>(null);
+  // A wait and an offer are each said once by the announcer, where they can be heard: an inert
+  // sidebar says the one that came under it as it comes back. A link for another computer is a wait
+  // of its own. The line keeps quiet, as a line that comes with its words may not be read.
+  const linkSaid = useRef<string | null>(null);
+  const linkSays =
+    linkWait && chatLink?.status === "valid" && `${linkWait} ${chatLink.link.gateway}`;
   const sayLink = useEffectEvent(() => linkNotice && setAnnouncement(linkNotice.text));
   useEffect(() => {
-    if (!linkWait) linkSaid.current = null;
-    else if (!inert && linkSaid.current !== linkWait) {
-      linkSaid.current = linkWait;
-      if (!onePane) sayLink();
+    if (!linkSays) linkSaid.current = null;
+    else if (!inert && linkSaid.current !== linkSays) {
+      linkSaid.current = linkSays;
+      sayLink();
     }
-  }, [linkWait, inert, onePane]);
+  }, [linkSays, inert]);
   const linkLine = linkNotice && (
     <RailNoticeLine
       notice={linkNotice}
-      quiet={!onePane && !!linkWait}
+      quiet={!!linkWait}
       dismiss={() => {
         linkNotices.dismiss();
         if (chatLink) heldLink.done(chatLink.id);
@@ -3105,6 +3147,15 @@ export const Rail = memo(function Rail({
       onHold={linkNotices.hold}
     />
   );
+  const announcer = (
+    <p className="visually-hidden" role="status">
+      {announcement}
+    </p>
+  );
+  // In one pane the sidebar isn't drawn beside a chat: the line floats over whichever shows, with
+  // the announcer that says it. It stays while the link is held, or the announcer would move out and
+  // back, words and all, as a wait turns into an offer.
+  const linkFloats = onePane && !!(linkLine || chatLink);
   // The one thing that waits opens as a press on its row does. Of several, the list shows, and also
   // where a device waits to be let in or a change to the computers waits: a link never goes past
   // that question, nor opens it. With another machine's row pressed just before, that one opens and
@@ -3151,7 +3202,7 @@ export const Rail = memo(function Rail({
       (visit.home.gatewayId && home.gatewayId !== visit.home.gatewayId)
     ) {
       setVisit(null);
-      runner.tell({ text: `Couldn't open ${visit.home.name}.`, tone: "danger" });
+      runner.tell({ text: `Couldn't open ${homeInside(visit.home)}.`, tone: "danger" });
       return;
     }
     if (
@@ -3203,6 +3254,7 @@ export const Rail = memo(function Rail({
           <TaskRows
             bot={bot}
             home={home}
+            on={saysHome(bot)}
             tasks={tasks}
             routines={away ? [] : routines}
             routineRuns={away ? [] : runsUnder(bot)}
@@ -3252,7 +3304,9 @@ export const Rail = memo(function Rail({
     const unfolded = selection.isOpen(bot.id, home);
     const group =
       !away && draggable && (place === "list" || place === "pinned") ? place : undefined;
-    const machine = home ? `, ${home.name}${offline ? ", offline" : ""}` : "";
+    const on = saysHome(bot);
+    const where = on === undefined ? null : homeName(on);
+    const machine = on ? `, ${on}${offline ? ", offline" : ""}` : "";
     const chats = `${bot.name}'s chats${machine}`;
     return (
       <li
@@ -3324,7 +3378,7 @@ export const Rail = memo(function Rail({
                   loading: !away && discovery.status === "loading",
                 }) + machine
               }
-              title={home ? bot.name + machine : pictures ? bot.name : undefined}
+              title={on || pictures ? bot.name + machine : undefined}
               onClick={() => resume(bot, Boolean(home))}
               onContextMenu={onContextMenu(bot)}
             >
@@ -3337,12 +3391,13 @@ export const Rail = memo(function Rail({
                 {bot.theme && <span className="bot-label">{bot.theme}</span>}
                 {summary.unread && <span className="unread-dot" />}
               </span>
-              {home && !pictures && (
+              {where && !pictures && (
                 <span className="bot-machine">
-                  <bdi>{home.name}</bdi>
+                  <bdi>{where.name}</bdi>
                   {offline && " · Offline"}
                 </span>
               )}
+              {where?.until && !pictures && <span className="bot-until">{where.until}</span>}
             </button>
           )}
           {!offline && (
@@ -3354,15 +3409,27 @@ export const Rail = memo(function Rail({
               }}
             />
           )}
-          {inline && !offline && (!!away || interactive) && (
-            <NewTaskButton
-              bot={bot}
-              machine={home?.name}
-              onNew={() => {
-                if (!request(bot, { action: "create" })) newTask(bot);
-              }}
-            />
-          )}
+          {inline &&
+            !offline &&
+            (!!away || interactive) &&
+            (startsChats(connection, bot) ? (
+              <NewTaskButton
+                bot={bot}
+                machine={on}
+                onNew={() => {
+                  if (!request(bot, { action: "create" })) newTask(bot);
+                }}
+              />
+            ) : (
+              // Its space stays, so the rows line up.
+              <span
+                className="icon-button rail-new-task"
+                data-variant="quiet"
+                data-testid="new-task-space"
+                style={{ visibility: "hidden" }}
+                aria-hidden="true"
+              />
+            ))}
         </div>
         {inline && renderChats(bot, unfolded)}
       </li>
@@ -3440,7 +3507,9 @@ export const Rail = memo(function Rail({
     </button>
   );
   // The "+" adds a bot. While the kept view of a machine syncs it stays in its place, dimmed.
-  const canAdd = Boolean(onNewBot || saved);
+  const canAdd = Boolean(
+    onNewBot || (saved && makesBots({ bots, ...(cantMakeBots && { cantMakeBots }) })),
+  );
   const pinnedFirst = inline && combined.pinned.length > 0;
   const visibleBots = showHidden ? [...ordered, ...combined.hidden] : ordered;
   const anyOpen = visibleBots.some((bot) => selection.isOpen(bot.id, homes.get(bot)));
@@ -3518,7 +3587,7 @@ export const Rail = memo(function Rail({
           {pictures && fold}
           {find}
           {!pictures && fold}
-          {pictures && interactive && openBot && !settings && (
+          {pictures && interactive && openBot && startsChats(connection, openBot) && !settings && (
             <button
               type="button"
               className="icon-button rail-new-task-picture"
@@ -3597,17 +3666,17 @@ export const Rail = memo(function Rail({
                     <li key={`offline:${home.id}`} className="rail-offline">
                       {!pictures && (
                         <span role="status">
-                          <bdi>{home.name}</bdi> offline
+                          <bdi>{homeLabel(home)}</bdi> offline
                         </span>
                       )}
                       <button
                         type="button"
                         className={pictures ? "icon-button" : "button"}
                         data-size="sm"
-                        aria-label={`Retry ${home.name}`}
-                        title={`${home.name} offline. Retry`}
+                        aria-label={`Retry ${homeInside(home)}`}
+                        title={`${homeLabel(home)} offline. Retry`}
                         onClick={() =>
-                          void runner.run(`reconnect to ${home.name}`, () =>
+                          void runner.run(`reconnect to ${homeInside(home)}`, () =>
                             send({ type: "retryBotHome", homeId: home.id }),
                           )
                         }
@@ -3696,17 +3765,19 @@ export const Rail = memo(function Rail({
         </ul>
       </OnscreenContext.Provider>
       {settingsSlot && <div className="rail-settings" ref={settingsSlot} />}
-      <p className="visually-hidden" role="status">
-        {announcement}
-      </p>
+      {!linkFloats && announcer}
       {runner.notice && (
         <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} onHold={runner.hold} />
       )}
-      {/* In one pane the sidebar isn't drawn beside a chat: it floats over whichever shows. */}
-      {onePane && linkLine
+      {linkFloats
         ? createPortal(
             <div style={LINK_FLOAT} inert={inert}>
-              <div style={{ margin: "0 -12px -8px" }}>{linkLine}</div>
+              {announcer}
+              {linkLine && (
+                <div style={LINK_CARD}>
+                  <div style={{ margin: "0 -12px -8px" }}>{linkLine}</div>
+                </div>
+              )}
             </div>,
             document.body,
           )

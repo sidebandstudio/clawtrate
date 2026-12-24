@@ -64,8 +64,7 @@ export function withoutAsks(
   // What stood before one may be the start of another.
   hold();
   // It ended in the middle of one.
-  const begun = streaming ? undefined : begunIn(text);
-  if (begun && begun.part.length >= SURELY) cut(begun.at);
+  for (let one = begunIn(text); one && one.part.length >= SURELY; one = begunIn(text)) cut(one.at);
   if ((streaming || text !== said) && BARE.test(text)) text = "";
   return { text, asks };
 }
@@ -127,17 +126,19 @@ const MESSAGES = mark("channel-messages");
 const whose = (by: ChatReadMessage["by"]): string =>
   by === "you" ? "The person" : by === "app" ? "Clawtrate" : `Person ${by}`;
 
-/** The words stand after ">", so none of them can look like a line of ours that says who wrote. */
+/**
+ * The words stand after ">", so none of them can look like a line of ours that says who wrote. A
+ * ">" of ours could part a mark someone wrote or end one they began, so it is guarded on both sides.
+ */
 function lineOf({ at, by, cut, files, text }: ChatReadMessage, timeZone: string): string {
   const names = (files ?? []).map(quotedName).join(", ");
-  return [
+  const lines = [
     `${whose(by)}, ${when(Number(at) * 1000, timeZone)}:`,
-    guardMarks(quotedLines(text)),
+    quotedLines(guardMarks(text)),
     cut && "(It goes on.)",
     names && quotedLines(`(With files you can't open: ${names}.)`),
-  ]
-    .filter(Boolean)
-    .join("\n");
+  ];
+  return guardMarks(lines.filter(Boolean).join("\n"));
 }
 
 /** What the second session is told beside the message: a rule, and the messages as text. */

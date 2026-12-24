@@ -4,10 +4,11 @@
 // are checked against a real engine in e2e-engine/routines-edit.spec.ts. The fixture's routines
 // are made up (apps/desktop/src/fixture/routines.ts).
 import type { ClawtrateState, ConnectionState } from "../packages/core/src/index.ts";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contextFor, moveTarget, NOW, openFixture, sentStamp, SIZES } from "./fixture.ts";
 import { framesAtOnce, timesSaid, watchLiveRegions } from "./live-regions.ts";
 import { onEngine } from "./routines-helpers.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 const ADMIN = "scene=main&routines=on&access=admin";
 const READ = "scene=main&routines=on&access=read";
@@ -39,8 +40,7 @@ async function openPage(page: Page, name: string, query = ADMIN) {
 const save = (page: Page) =>
   editor(page).getByRole("button", { name: /^(Save changes|Create routine)$/ });
 /** The kind of schedule, from the Repeats picker. */
-const repeats = (page: Page, label: string) =>
-  editor(page).getByLabel("Repeats").selectOption({ label });
+const repeats = (page: Page, label: string) => pickFrom(editor(page).getByLabel("Repeats"), label);
 
 /** Every routine write the app can ask of the host. */
 const ROUTINE_WRITES = [
@@ -66,7 +66,7 @@ const sentTypes = (page: Page, types: string[]) =>
 async function fillNew(page: Page, name = "Weekly reading list") {
   await view(page).getByTestId("new-routine").click();
   await expect(editor(page).getByRole("heading", { name: "New routine" })).toBeVisible();
-  await editor(page).getByLabel("Bot").selectOption({ label: "Pip" });
+  await pickFrom(editor(page).getByLabel("Bot"), "Pip");
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("List the three articles worth reading first.");
 }
@@ -164,7 +164,7 @@ test.describe("1440", () => {
       "false",
     );
     await expect(view(page).getByTestId("new-routine")).toHaveText("New routine");
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Pip" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Pip");
     await expect(view(page).getByRole("button", { name: "New routine for Pip" })).toBeVisible();
     await open(page, "scene=main&routines=empty&access=admin");
     await expect(view(page).locator('button[data-variant="primary"]')).toHaveCount(1);
@@ -175,8 +175,6 @@ test.describe("1440", () => {
 
   test("F-191: the bot filter's arrow sits inside it", async ({ page }) => {
     await open(page);
-    const bots = view(page).getByLabel("Bots", { exact: true });
-    await expect(bots).toHaveCSS("appearance", "none");
     const filter = (await view(page).locator(".r-filter").boundingBox())!;
     const arrow = (await view(page).locator(".r-filter .icon").boundingBox())!;
     expect(arrow.x).toBeGreaterThanOrEqual(filter.x);
@@ -213,7 +211,7 @@ test.describe("1440", () => {
     expect(await sentTypes(page, ROUTINE_WRITES)).toEqual([]);
     await editor(page).getByRole("button", { name: "Use schedule picker" }).click();
     await expect(editor(page).getByLabel("Repeats")).toBeFocused();
-    await expect(editor(page).getByLabel("Repeats")).toHaveValue("once");
+    await expect(editor(page).getByLabel("Repeats")).toHaveAccessibleName("Repeats: Once");
     await expect(editor(page).getByTestId("preview")).toHaveText(
       "Next run · Tue Nov 17 at 8:00 AM",
     );
@@ -232,7 +230,7 @@ test.describe("1440", () => {
       await page.getByRole("button", { name: "Routines", exact: true }).click();
       await expect(view(page)).toBeVisible();
       await view(page).getByTestId("new-routine").click();
-      await expect(editor(page).getByLabel("Bot").locator("option:checked")).toHaveText(name);
+      await expect(editor(page).getByLabel("Bot")).toHaveAccessibleName(`Bot: ${name}`);
       await editor(page).getByRole("button", { name: "Cancel" }).click();
       await expect(editor(page)).toHaveCount(0);
       await page.getByRole("button", { name: "Back to conversation" }).click();
@@ -246,9 +244,8 @@ test.describe("1440", () => {
     await fillNew(page);
     await expect(editor(page)).toContainText("This routine stays on New York time if you travel.");
     const zone = editor(page).getByLabel("Time zone");
-    await zone.selectOption("Europe/Paris");
-    await expect(zone.locator("option:checked")).toHaveText("Paris");
-    await expect(zone).toHaveCSS("appearance", "none");
+    await pickFrom(zone, "Paris");
+    await expect(zone).toHaveAccessibleName("Time zone: Paris");
   });
 
   test("F-353: Once uses the device's time in the preview, list and saved routine", async ({
@@ -315,12 +312,12 @@ test.describe("1440", () => {
     await open(page);
     await fillNew(page);
     await repeats(page, "Every few hours or minutes");
-    await editor(page).getByLabel("Every").fill("4");
+    await editor(page).getByLabel("Every", { exact: true }).fill("4");
     await save(page).click();
     await expect(editor(page)).toContainText("Routines run at least 5 minutes apart.");
     // Save makes no request while the form says no.
     await expect(editor(page)).toBeVisible();
-    await editor(page).getByLabel("Every").fill("5");
+    await editor(page).getByLabel("Every", { exact: true }).fill("5");
     await expect(editor(page)).not.toContainText("Routines run at least 5 minutes apart.");
     await editor(page).getByText("More").click();
     await editor(page).getByLabel("Cron expression").fill("*/7 * * * *");
@@ -611,18 +608,18 @@ test.describe("1440", () => {
     await londonPip(page);
     await fillNew(page);
     const zone = editor(page).getByLabel("Time zone");
-    await expect(zone).toHaveValue("Europe/London");
+    await expect(zone).toHaveAccessibleName("Time zone: London");
     await expect(editor(page).getByTestId("preview")).toHaveText(
       "Next run · Tue Nov 17 at 8:00 AM (3:00 AM your time)",
     );
     // While the zone is untouched it follows the bot: Marlow's New York, Juniper's none.
     const bot = editor(page).getByLabel("Bot");
-    await bot.selectOption({ label: "Marlow" });
-    await expect(zone).toHaveValue("America/New_York");
-    await bot.selectOption({ label: "Juniper" });
-    await expect(zone).toHaveValue("auto");
-    await bot.selectOption({ label: "Pip" });
-    await expect(zone).toHaveValue("Europe/London");
+    await pickFrom(bot, "Marlow");
+    await expect(zone).toHaveAccessibleName("Time zone: New York");
+    await pickFrom(bot, "Juniper");
+    await expect(zone).toHaveAccessibleName(/^Time zone: Auto-detect /);
+    await pickFrom(bot, "Pip");
+    await expect(zone).toHaveAccessibleName("Time zone: London");
     // Once is read in this device's zone, and Every has none: neither shows one.
     await repeats(page, "Once");
     await expect(zone).toHaveCount(0);
@@ -632,7 +629,7 @@ test.describe("1440", () => {
     await repeats(page, "Every few hours or minutes");
     await expect(zone).toHaveCount(0);
     await repeats(page, "Weekdays");
-    await expect(zone).toHaveValue("Europe/London");
+    await expect(zone).toHaveAccessibleName("Time zone: London");
     await save(page).click();
     await expect(editor(page)).toHaveCount(0);
     await expect(view(page).getByRole("heading", { name: "Weekly reading list" })).toBeVisible();
@@ -641,7 +638,114 @@ test.describe("1440", () => {
       view(page).getByTestId("routine-facts").getByText("London", { exact: true }),
     ).toBeVisible();
     await view(page).getByRole("button", { name: "Edit", exact: true }).click();
-    await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/London");
+    await expect(editor(page).getByLabel("Time zone")).toHaveAccessibleName("Time zone: London");
+  });
+
+  test("#5148: a routine's choices open the app's own menu, which letters, Escape and the window's size leave in its place", async ({
+    page,
+  }) => {
+    await open(page);
+    await londonPip(page);
+    await fillNew(page);
+    const menu = page.getByRole("menu");
+    const zone = editor(page).getByLabel("Time zone");
+    // A press on its label puts the keyboard in it, and opens nothing.
+    await editor(page).getByText("Time zone", { exact: true }).click();
+    await expect(zone).toBeFocused();
+    await expect(menu).toHaveCount(0);
+    await page.keyboard.type("berl");
+    const berlin = menu.getByRole("menuitemradio", { name: "Berlin", exact: true });
+    await expect(berlin).toBeFocused();
+    // The bot's own zones first, then every zone.
+    await expect(menu.locator(".menu-label")).toHaveText(["Pip's routines", "Every zone"]);
+    await page.keyboard.press("Enter");
+    await expect(zone).toHaveAccessibleName("Time zone: Berlin");
+    await expect(zone).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(berlin).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(editor(page)).toBeVisible();
+    await expect(zone).toBeFocused();
+    // The menu stays by its field when the window's size changes.
+    const kind = editor(page).getByRole("button", { name: /^Repeats: / });
+    await kind.click();
+    const apart = async () =>
+      Math.round((await menu.boundingBox())!.x - (await kind.boundingBox())!.x);
+    const before = (await kind.boundingBox())!.x;
+    expect(await apart()).toBe(0);
+    await page.setViewportSize({ width: 1240, height: page.viewportSize()!.height });
+    await expect.poll(async () => (await kind.boundingBox())!.x).not.toBe(before);
+    await expect.poll(apart).toBe(0);
+    await page.keyboard.press("Escape");
+    // Save goes to the choice that is wrong, which says why.
+    await repeats(page, "Every few hours or minutes");
+    await editor(page).getByLabel("Every", { exact: true }).fill("2");
+    await pickFrom(editor(page).getByLabel("Unit"), "minutes");
+    await save(page).click();
+    await expect(kind).toBeFocused();
+    await expect(kind).toHaveAttribute("aria-invalid", "true");
+    await expect(kind).toHaveAccessibleDescription(/Routines run at least 5 minutes apart/);
+    // Its rows are in the text's own colour in every field.
+    const colour = async (field: Locator) => {
+      await field.click();
+      return menu
+        .getByRole("menuitemradio")
+        .first()
+        .evaluate((row) => getComputedStyle(row).color);
+    };
+    const usual = await colour(kind);
+    await page.keyboard.press("Escape");
+    expect(await colour(editor(page).getByRole("button", { name: /^Unit: / }))).toBe(usual);
+  });
+
+  test("#5148: an open list closes when its form becomes one only to read", async ({ page }) => {
+    await open(page);
+    await row(page, "Plan the week").locator(".r-row-main").click();
+    const kind = editor(page).getByRole("button", { name: /^Repeats: / });
+    await kind.click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    // It turns out to be another person's, on a device that is nobody's yet.
+    await page.evaluate(() => {
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+        }
+      ).clawtrateFixture;
+      fixture.setState((state) => ({
+        ...state,
+        routines: {
+          ...state.routines,
+          routines: state.routines.routines.map((each) =>
+            each.id === "routine-week" ? { ...each, cantReword: true } : each,
+          ),
+        },
+      }));
+    });
+    await expect(kind).toBeDisabled();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
+
+  test("#5148: the time zone chosen again changes nothing: the routine still follows its bot's, and closes without asking", async ({
+    page,
+  }) => {
+    await open(page);
+    await londonPip(page);
+    const zone = editor(page).getByRole("button", { name: /^Time zone: / });
+    const again = async () => {
+      await view(page).getByTestId("new-routine").click();
+      await expect(zone).not.toHaveAccessibleName("Time zone: London");
+      await zone.press("ArrowDown");
+      await expect(page.getByRole("menuitemradio", { checked: true })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+    };
+    await again();
+    await editor(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(editor(page)).toHaveCount(0);
+    await again();
+    await pickFrom(editor(page).getByRole("button", { name: /^Bot: / }), "Pip");
+    await expect(zone).toHaveAccessibleName("Time zone: London");
   });
 
   test("F-196: a zone the person chose stays through a bot switch, and is saved", async ({
@@ -651,11 +755,11 @@ test.describe("1440", () => {
     await londonPip(page);
     await fillNew(page);
     const zone = editor(page).getByLabel("Time zone");
-    await zone.selectOption("Europe/Paris");
-    await editor(page).getByLabel("Bot").selectOption({ label: "Marlow" });
-    await expect(zone).toHaveValue("Europe/Paris");
-    await editor(page).getByLabel("Bot").selectOption({ label: "Pip" });
-    await expect(zone).toHaveValue("Europe/Paris");
+    await pickFrom(zone, "Paris");
+    await pickFrom(editor(page).getByLabel("Bot"), "Marlow");
+    await expect(zone).toHaveAccessibleName("Time zone: Paris");
+    await pickFrom(editor(page).getByLabel("Bot"), "Pip");
+    await expect(zone).toHaveAccessibleName("Time zone: Paris");
     await save(page).click();
     await expect(editor(page)).toHaveCount(0);
     expect(await created(page)).toMatchObject({ tz: "Europe/Paris" });
@@ -680,20 +784,18 @@ test.describe("1440", () => {
         await cron.fill(text);
       };
       await type("0 8 15 * *");
-      await expect(zone).toHaveValue("Europe/London");
+      await expect(zone).toHaveAccessibleName("Time zone: London");
       await expect(preview).toHaveText("Next run · Tue Dec 15 at 8:00 AM (3:00 AM your time)");
       // Cleared, or left as spaces: the kind it was, with no zone of its own.
       for (const blank of ["", "   "]) {
         await type(blank);
         await expect(zone).toHaveCount(0);
-        await expect(editor(page).getByLabel("Repeats")).toHaveValue(
-          kind === "Once" ? "once" : "every",
-        );
+        await expect(editor(page).getByLabel("Repeats")).toHaveAccessibleName(`Repeats: ${kind}`);
       }
       await expect(preview).toContainText("Next run · ");
       await expect(preview).not.toContainText("your time");
       await type("0 8 15 * *");
-      await zone.selectOption("Europe/Paris");
+      await pickFrom(zone, "Paris");
       await expect(preview).toHaveText("Next run · Tue Dec 15 at 8:00 AM (2:00 AM your time)");
       await save(page).click();
       await expect(editor(page)).toHaveCount(0);
@@ -725,19 +827,19 @@ test.describe("1440", () => {
     await open(page);
     await londonPip(page);
     await fillNew(page);
-    await expect(zone).toHaveValue("Europe/London");
+    await expect(zone).toHaveAccessibleName("Time zone: London");
     await dropPip();
     // The draft moves to the bot the rail lists first, whose routines have no zone.
-    await expect(bot).not.toHaveValue("pip");
-    await expect(zone).toHaveValue("auto");
+    await expect(bot).not.toHaveAccessibleName("Bot: Pip");
+    await expect(zone).toHaveAccessibleName(/^Time zone: Auto-detect /);
 
     await open(page);
     await londonPip(page);
     await fillNew(page);
-    await zone.selectOption("Europe/Paris");
+    await pickFrom(zone, "Paris");
     await dropPip();
-    await expect(bot).not.toHaveValue("pip");
-    await expect(zone).toHaveValue("Europe/Paris");
+    await expect(bot).not.toHaveAccessibleName("Bot: Pip");
+    await expect(zone).toHaveAccessibleName("Time zone: Paris");
   });
 
   test("F-189: renaming a routine in another zone sends only its name, and its zone and next run stay", async ({
@@ -1138,11 +1240,11 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
     const gatewayId = await connectionValue(page, "gatewayId");
     await view(page).getByTestId("routines-zone").getByRole("button", { name: "Change…" }).click();
     const dialog = page.getByTestId("routines-zone-dialog");
-    await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await pickFrom(dialog.getByLabel("Time zone"), "Berlin (Europe/Berlin)");
     await setConnection(page, { gatewayId: null });
     await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
     await setConnection(page, { gatewayId });
@@ -1153,14 +1255,14 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
     const line = view(page).getByTestId("routines-zone");
     await expect(line).toContainText("Routines' time zone: New York");
     await line.getByRole("button", { name: "Change…" }).click();
     const dialog = page.getByTestId("routines-zone-dialog");
     await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
     await expect(dialog).toContainText("Leaves Disk space watch, Certificate renewal as they are");
-    await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await pickFrom(dialog.getByLabel("Time zone"), "Berlin (Europe/Berlin)");
     await expect(dialog).toContainText("Changes Nightly backup check.");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toHaveCount(0);
@@ -1224,10 +1326,10 @@ test.describe("1440", () => {
       gatewayId: await connectionValue(page, "gatewayId"),
       target: await connectionTarget(page),
     };
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
     await view(page).getByTestId("routines-zone").getByRole("button", { name: "Change…" }).click();
     const dialog = page.getByTestId("routines-zone-dialog");
-    await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await pickFrom(dialog.getByLabel("Time zone"), "Berlin (Europe/Berlin)");
     await dialog.getByRole("button", { name: "Save" }).click();
     // The one write, sent to this identity with its stamp; another confirms before it is read back.
     await expect.poll(() => sentTypes(page, ROUTINE_WRITES)).toEqual(["updateRoutine"]);
@@ -1239,7 +1341,9 @@ test.describe("1440", () => {
     // Its own Routines home: the dialog and the Otto filter gone.
     await expect(dialog).toHaveCount(0);
     await expect(view(page).getByTestId("new-routine")).toBeVisible();
-    await expect(view(page).getByRole("combobox", { name: "Bots" })).toHaveValue("");
+    await expect(view(page).getByRole("button", { name: /^Bots: / })).toHaveAccessibleName(
+      "Bots: All bots",
+    );
     // The first identity's held reads answer now: nothing of them shows or is written here.
     await page.evaluate(() =>
       (window as unknown as { releaseRoutineReads(): void }).releaseRoutineReads(),
@@ -1306,13 +1410,13 @@ test.describe("1440", () => {
     }) => {
       await open(page);
       const gatewayId = await connectionValue(page, "gatewayId");
-      await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+      await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
       await view(page)
         .getByTestId("routines-zone")
         .getByRole("button", { name: "Change…" })
         .click();
       const dialog = page.getByTestId("routines-zone-dialog");
-      await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+      await pickFrom(dialog.getByLabel("Time zone"), "Berlin (Europe/Berlin)");
       await holdFirstReply(page, "readBotRoutines");
       await dialog.getByRole("button", { name: "Save" }).click();
       await expect.poll(async () => (await invoked(page, "readBotRoutines")).length).toBe(1);
@@ -1337,10 +1441,10 @@ test.describe("1440", () => {
       target: await connectionTarget(page),
     };
     // Pip has two routines a zone change rewrites.
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Pip" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Pip");
     await view(page).getByTestId("routines-zone").getByRole("button", { name: "Change…" }).click();
     const dialog = page.getByTestId("routines-zone-dialog");
-    await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await pickFrom(dialog.getByLabel("Time zone"), "Berlin (Europe/Berlin)");
     await holdFirstReply(page, "updateRoutine");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect.poll(async () => (await invoked(page, "updateRoutine")).length).toBe(1);
@@ -1357,11 +1461,11 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
     const gatewayId = await connectionValue(page, "gatewayId");
     await view(page).getByTestId("routines-zone").getByRole("button", { name: "Change…" }).click();
     const dialog = page.getByTestId("routines-zone-dialog");
-    await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await pickFrom(dialog.getByLabel("Time zone"), "Berlin (Europe/Berlin)");
     await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
     await setConnection(page, { gatewayId: "another-gateway" });
     await expect(dialog).toHaveCount(0);
@@ -1375,10 +1479,10 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page);
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
     await view(page).getByTestId("routines-zone").getByRole("button", { name: "Change…" }).click();
     const dialog = page.getByTestId("routines-zone-dialog");
-    await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await pickFrom(dialog.getByLabel("Time zone"), "Berlin (Europe/Berlin)");
     await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
     type Fixture = {
       clawtrateFixture: {
@@ -1408,10 +1512,10 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page, `${ADMIN}&save=noanswer&routinehold=routine-backup`);
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
     await view(page).getByTestId("routines-zone").getByRole("button", { name: "Change…" }).click();
     const dialog = page.getByTestId("routines-zone-dialog");
-    await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await pickFrom(dialog.getByLabel("Time zone"), "Berlin (Europe/Berlin)");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect
       .poll(() =>
@@ -1450,10 +1554,10 @@ test.describe("1440", () => {
     page,
   }) => {
     await open(page, `${ADMIN}&botomitted=3`);
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
     await view(page).getByTestId("routines-zone").getByRole("button", { name: "Change…" }).click();
     const dialog = page.getByTestId("routines-zone-dialog");
-    await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await pickFrom(dialog.getByLabel("Time zone"), "Berlin (Europe/Berlin)");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog.getByTestId("zone-failed")).toHaveText(
       "This Mac has 3 more of Otto's routines than Clawtrate can list, so nothing was changed.",
@@ -1476,8 +1580,6 @@ test.describe("1440", () => {
     await open(page, READ);
     await expect(view(page).getByRole("switch")).toHaveCount(0);
     await expect(view(page).getByTestId("new-routine")).toHaveCount(0);
-    // The engine gives a device its access when it is let in: there is nothing to ask for.
-    await expect(view(page).getByTestId("admin-bar")).toHaveCount(0);
     await row(page, "Morning digest").locator(".r-row-main").click({ button: "right" });
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(view(page).getByRole("button", { name: /^More for / })).toHaveCount(0);
@@ -1486,7 +1588,7 @@ test.describe("1440", () => {
     await expect(view(page).getByTestId("routine-actions")).toHaveCount(0);
     await expect(page.getByTestId("routine-editor")).toHaveCount(0);
     await view(page).getByRole("button", { name: "Back to routines" }).click();
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
     await expect(view(page).getByTestId("routines-zone")).not.toContainText("Change");
   });
 
@@ -1522,7 +1624,7 @@ test.describe("phone", () => {
   }) => {
     await open(page);
     await expect(view(page).getByRole("button", { name: "New routine" })).toBeVisible();
-    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+    await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Otto");
     await expect(
       view(page).getByRole("button", { name: "New routine for Otto" }).first(),
     ).toBeVisible();

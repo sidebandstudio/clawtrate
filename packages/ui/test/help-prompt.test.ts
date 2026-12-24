@@ -2,14 +2,11 @@
 // checks as the panel says them, the gateway's words as labelled, quoted evidence, and public
 // links; and nothing that names a person, a machine, a gateway, a device or a bot.
 import {
-  helpChecks,
-  initialSetupState,
   initialState,
   type ConnectionState,
-  type HelpRead,
+  type HelpCheck,
   type HelpState,
   type HostInfo,
-  type SetupState,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { helpPrompt, systemName, type HelpPromptFacts } from "../src/help-prompt.ts";
@@ -23,19 +20,23 @@ const down: ConnectionState = {
   serverVersion: "2026.10.6",
   error: { code: "UNAVAILABLE", message: "connect ECONNREFUSED 127.0.0.1:18789", hint: null },
 };
-const helpFor = (
-  connection: ConnectionState,
-  setup?: SetupState,
-  read: HelpRead = { kind: "not-sent" },
-): HelpState => ({
-  status: "ready",
-  origin: { gatewayId: connection.gatewayId, target: 1 },
-  checks: helpChecks({
-    connection,
-    origin: { gatewayId: connection.gatewayId, target: 1 },
-    read,
-    setup,
+const said = (
+  id: HelpCheck["id"],
+  outcome: HelpCheck["outcome"],
+  line: string,
+  more: Partial<HelpCheck> = {},
+): HelpCheck => ({ id, outcome, line, reason: "", source: "", words: null, ...more });
+/** A gateway's checks while its address doesn't answer. */
+const DOWN = [
+  said("connection", "problem", "This device can't reach your gateway.", {
+    words: "connect ECONNREFUSED 127.0.0.1:18789",
   }),
+  said("gateway", "unknown", "Clawtrate can't tell which gateway answered."),
+];
+const helpFor = (checks: HelpCheck[]): HelpState => ({
+  status: "ready",
+  origin: { gatewayId: null, target: 1 },
+  checks,
   repair: "not-restored",
   checkedAt: Date.UTC(2026, 11, 5, 12, 0),
   subject: null,
@@ -46,8 +47,7 @@ const facts = (over: Partial<HelpPromptFacts> = {}): HelpPromptFacts => ({
   build: { releaseDate: "2026-12-01T10:20:00.000Z", commit: "a08bea1df" },
   os: "macOS",
   connection: down,
-  setup: initialSetupState,
-  help: helpFor(down, initialSetupState),
+  help: helpFor(DOWN),
   ...over,
 });
 
@@ -76,8 +76,6 @@ const MARKERS = {
   deviceName: "Fake Marker Laptop",
   botId: ["fake", "marker", "bot"].join("-"),
   routine: ["fake", "marker", "routine"].join("-"),
-  codeHost: ["fake-code-marker", "example", "net"].join("."),
-  otherService: ["fake", "marker", "service"].join("-"),
   runId: ["run", "fake", "marker"].join("-"),
 };
 
@@ -97,31 +95,12 @@ function planted(marker: string): HelpPromptFacts {
     serverVersion: text,
     error: { code: text, message: text, hint: text },
   };
-  const setup: SetupState = {
-    ...initialSetupState,
-    phase: "failed",
-    failure: { kind: text as never, exitCode: 1, port: null, reason: text as never },
-    look: {
-      outcome: "running",
-      reason: null,
-      version: text,
-      profile: text,
-      listens: "lan",
-      service: null,
-      port: 18789,
-      authMode: null,
-      access: "paired",
-      others: [MARKERS.otherService],
-    },
-    code: { phase: "failed", host: MARKERS.codeHost, failure: text as never },
-  };
-  const help = helpFor(connection, setup);
+  const help = helpFor(DOWN);
   return {
     info: { ...info, version: text, deviceName: MARKERS.deviceName },
     build: { releaseDate: text, commit: text },
     os: systemName({ platform: text }),
     connection,
-    setup,
     help: {
       ...help,
       origin: { gatewayId: MARKERS.gatewayId, target: 1 },
@@ -145,7 +124,7 @@ describe("F-688: the recent failed attempts in the AI prompt", () => {
   it("F-688: drops a code-shaped secret from an attempt in the prompt", () => {
     const code = ["CERT", "FAKE", "PASSWORD", "5521"].join("_");
     const help: HelpState = {
-      ...helpFor(down, initialSetupState),
+      ...helpFor(DOWN),
       attempts: [{ at: 1, stage: "socket", kind: "unknown", code, close: 1006 }],
     };
     const prompt = helpPrompt(facts({ help }));
@@ -155,7 +134,7 @@ describe("F-688: the recent failed attempts in the AI prompt", () => {
 
   it("F-688: lists each attempt, newest first, with its time, kind, stage and codes, and nothing when none is kept", () => {
     const help: HelpState = {
-      ...helpFor(down, initialSetupState),
+      ...helpFor(DOWN),
       attempts: [
         {
           at: Date.UTC(2026, 11, 5, 11, 59),
@@ -223,7 +202,8 @@ describe("F-677: the AI troubleshooting prompt", () => {
       ...down,
       error: { code: "AUTH_DEVICE_TOKEN_MISMATCH", message: "unauthorized", hint: null },
     };
-    const prompt = helpPrompt(facts({ connection: refused, help: helpFor(refused) }));
+    const help = helpFor([said("restart", "problem", "This device needs approval again.")]);
+    const prompt = helpPrompt(facts({ connection: refused, help }));
     expect(prompt).toContain(
       "- Failing stage: The greeting: the gateway answered this device's greeting with a refusal.",
     );
@@ -237,9 +217,11 @@ describe("F-677: the AI troubleshooting prompt", () => {
       error: null,
       connectedAt: Date.UTC(2026, 11, 5, 11, 59),
     };
-    const answered: HelpRead = { kind: "answered", gatewayId: null };
-    const prompt = (read: HelpRead, over: Partial<HelpState> = {}) =>
-      helpPrompt(facts({ connection: up, help: { ...helpFor(up, undefined, read), ...over } }));
+    const read = (outcome: HelpCheck["outcome"], line: string, reason = "") =>
+      said("connection", outcome, line, { reason });
+    const answered = read("ok", "Your gateway answered.");
+    const prompt = (check: HelpCheck, over: Partial<HelpState> = {}) =>
+      helpPrompt(facts({ connection: up, help: { ...helpFor([check]), ...over } }));
     const lines = (text: string) =>
       text.split("\n").filter((line) => /^- (Failing stage|Fine|Problem|Not known):/.test(line));
 
@@ -248,7 +230,13 @@ describe("F-677: the AI troubleshooting prompt", () => {
     );
     expect(lines(prompt(answered))).toContain("- Fine: Your gateway answered.");
 
-    const refused = prompt({ kind: "refused", words: null });
+    const refused = prompt(
+      read(
+        "problem",
+        "The connection is open, but the gateway refused the check.",
+        "The gateway greeted this device, then refused one read of who it is.",
+      ),
+    );
     expect(lines(refused)).toContain(
       "- Failing stage: After the greeting. The gateway greeted this device, then refused one read of who it is.",
     );
@@ -258,7 +246,13 @@ describe("F-677: the AI troubleshooting prompt", () => {
     // A refusal is a reply: nothing in the prompt says the gateway was silent.
     expect(refused).not.toMatch(/didn't answer|within 10 seconds/);
 
-    const silent = prompt({ kind: "no-answer" });
+    const silent = prompt(
+      read(
+        "problem",
+        "The connection is open, but the gateway didn't answer the check.",
+        "The gateway greeted this device, then didn't answer one read within 10 seconds.",
+      ),
+    );
     expect(lines(silent)).toContain(
       "- Failing stage: After the greeting. The gateway greeted this device, then didn't answer one read within 10 seconds.",
     );
@@ -270,7 +264,9 @@ describe("F-677: the AI troubleshooting prompt", () => {
     // No read sent, still checking, or a read from before this connection: the outcome is unknown.
     const unknown =
       "- Failing stage: Not known: the gateway greeted this device, and Help has no read of it on this connection.";
-    const unsent = prompt({ kind: "not-sent" });
+    const unsent = prompt(
+      read("unknown", "The connection is open, but no read was made, so its outcome is unknown."),
+    );
     expect(lines(unsent)).toContain(unknown);
     expect(lines(unsent)).toContain(
       "- Not known: The connection is open, but no read was made, so its outcome is unknown.",
@@ -284,7 +280,10 @@ describe("F-677: the AI troubleshooting prompt", () => {
 
   it("F-677: works with no gateway chosen, no bot and no account", () => {
     const none: ConnectionState = { ...initialState.connection };
-    const prompt = helpPrompt(facts({ connection: none, setup: undefined, help: helpFor(none) }));
+    const help = helpFor([
+      said("connection", "unknown", "This device hasn't been given a gateway to reach yet."),
+    ]);
+    const prompt = helpPrompt(facts({ connection: none, help }));
     expect(prompt).toContain("- No gateway is chosen on this device yet.");
     expect(prompt).toContain("- Failing stage: None yet: no gateway is chosen on this device.");
     expect(prompt).toContain("- OpenClaw on the gateway: not known");
@@ -299,7 +298,6 @@ describe("F-677: the AI troubleshooting prompt", () => {
         expect(prompt, `${kind}: ${other}`).not.toContain(other.toLowerCase());
       // The evidence is still there, quoted, with the marker taken out.
       expect(prompt, kind).toContain("> failed near password=[removed]");
-      expect(prompt, kind).toContain("- this device is connecting with a pasted setup code.");
     }
   });
 
@@ -320,7 +318,7 @@ describe("F-677: the AI troubleshooting prompt", () => {
     for (const desktop of [true, "node"] as const) {
       const prompt = helpPrompt(
         facts({
-          help: { ...helpFor(down, initialSetupState), subject: { botId: "otto", desktop } },
+          help: { ...helpFor(DOWN), subject: { botId: "otto", desktop } },
         }),
       );
       expect(prompt).toContain(

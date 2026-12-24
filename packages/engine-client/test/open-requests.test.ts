@@ -1,6 +1,6 @@
 // A task's open requests as the engine lists them, folded into the row the notifier reads.
 import { enforceState, initialState, MAX_OPEN_REQUEST_IDS, type Task } from "@clawtrate/core";
-import type { ShellTask } from "@clawtrate/engine/wire";
+import { SETTING_CARD, type ShellTask } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { taskOf } from "../src/fold/shell.ts";
 
@@ -92,6 +92,22 @@ describe("open requests", () => {
     expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("stopAsking");
   });
 
+  it("#3873: a setting's card is marked by its id, so its two lines are the question and what a yes allows", () => {
+    const asking = {
+      turnId: "turn-1",
+      kind: "approval" as const,
+      prompt: "Let Ada use this Mac without asking?\nIn all its chats and routines.",
+      createdAt: 1,
+    };
+    const as = (requestId: string) =>
+      taskOf(row({ asking: { ...asking, requestId } }), undefined).asking;
+    expect(as(`${SETTING_CARD}uses-mac:1`)).toMatchObject({
+      setting: "uses-mac",
+      prompt: asking.prompt,
+    });
+    expect(as("a0")).not.toHaveProperty("setting");
+  });
+
   it("#4731: a question sent as its words keeps the engine's mark, and one without it has none", () => {
     const asking = {
       requestId: "q0",
@@ -139,5 +155,15 @@ describe("open requests", () => {
     const kept = state.tasksByBot.ada![0] as Task;
     expect(kept.asking!.requestId.length).toBeLessThan(long.length);
     expect(kept.openRequests).toEqual([kept.asking!.requestId, "turn-1:q0"]);
+  });
+
+  it("#3617: a chat that waits for someone else says so, and nothing it waits on this person for", () => {
+    const theirs = taskOf(
+      row({ status: "running", waitingFor: null, waitsForOthers: true }),
+      undefined,
+    );
+    expect(theirs).toMatchObject({ status: "running", waitsForOthers: true });
+    for (const field of ["waitingFor", "asking"]) expect(theirs).not.toHaveProperty(field);
+    expect(taskOf(row({}), undefined)).not.toHaveProperty("waitsForOthers");
   });
 });

@@ -5,6 +5,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { graphemes } from "@clawtrate/agents";
 import { missingFolderLine } from "../bots/record.ts";
+import { stmt } from "../statements.ts";
 import { ARCHIVED } from "../turns/commands.ts";
 import { sentBy } from "../turns/speaker.ts";
 import type { Decider, Message, Projector, StateView, StoredEvent } from "../types.ts";
@@ -178,13 +179,13 @@ export function pageCalls(
   taskId: string,
   range: { said: readonly string[]; from: number; to: number; live: boolean },
 ): Call[] {
-  return db
-    .prepare(
-      `SELECT * FROM calls WHERE task_id = ?
+  return stmt(
+    db,
+    `SELECT * FROM calls WHERE task_id = ?
          AND (id IN (SELECT value FROM json_each(?)) OR (started_at >= ? AND started_at < ?)
            OR (? AND ended IS NULL))
        ORDER BY started_at DESC, rowid DESC LIMIT ?`,
-    )
+  )
     .all(
       taskId,
       JSON.stringify(range.said),

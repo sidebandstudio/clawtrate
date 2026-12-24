@@ -158,10 +158,33 @@ export function useZoom({
         : start
       : null;
 
-  const show = (next: View, ease: boolean) => {
+  const pointers = useRef(new Map<number, Point>());
+  const gesture = useRef<Gesture | null>(null);
+  const begin = (view: View | null) => {
+    const [a, b] = [...pointers.current.values()];
+    if (!view || !a) gesture.current = null;
+    else if (b)
+      gesture.current = {
+        kind: "pinch",
+        distance: distance(a, b),
+        middle: middleOf(a, b),
+        start: view,
+      };
+    else gesture.current = { kind: "drag", from: a, start: view, moved: false };
+  };
+  // Zoomed by the wheel, a key or a button while it is held (#1512): the hand goes on from there.
+  const rebase = (view: View) => {
+    const held = gesture.current;
+    if (!held) return;
+    begin(view);
+    if (gesture.current?.kind === "drag")
+      gesture.current.moved = held.kind === "drag" && held.moved;
+  };
+  const show = (next: View, ease: boolean, byHand = false) => {
     setEased(ease);
     setMoved(true);
     setChosen(limits && atFit(next, limits) ? null : next);
+    if (!byHand) rebase(next);
   };
   // The wheel's listener and the gestures read the view as it is drawn now.
   const latest = useRef({ picture, frame, limits, view, show });
@@ -212,31 +235,20 @@ export function useZoom({
     return () => element.removeEventListener("wheel", onWheel);
   }, [acrossWidth]);
 
-  const pointers = useRef(new Map<number, Point>());
-  const gesture = useRef<Gesture | null>(null);
-  const begin = () => {
-    const { view } = latest.current;
-    const [a, b] = [...pointers.current.values()];
-    if (!view || !a) gesture.current = null;
-    else if (b)
-      gesture.current = {
-        kind: "pinch",
-        distance: distance(a, b),
-        middle: middleOf(a, b),
-        start: view,
-      };
-    else gesture.current = { kind: "drag", from: a, start: view, moved: false };
-  };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
     // An element's text is text: a mouse drag that starts on it selects it, and never pans.
     if (content && event.pointerType === "mouse" && (event.target as Element).closest?.(TEXT))
       return;
     pointers.current.set(event.pointerId, pointIn(event.clientX, event.clientY));
-    begin();
+    // A pinch ends in no click: this press is a new one.
+    dragged.current = false;
+    begin(latest.current.view);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!pointers.current.has(event.pointerId)) return;
+    // Let go outside the frame before it was held: nothing told this frame (#1512).
+    if (event.pointerType === "mouse" && (event.buttons & 1) === 0) return onPointerEnd(event);
     pointers.current.set(event.pointerId, pointIn(event.clientX, event.clientY));
     const { picture, frame, limits } = latest.current;
     const now = gesture.current;
@@ -257,7 +269,7 @@ export function useZoom({
         x: now.start.x + middle.x - now.middle.x,
         y: now.start.y + middle.y - now.middle.y,
       };
-      show(zoomAt(moved, scale, middle, picture, frame, limits), false);
+      show(zoomAt(moved, scale, middle, picture, frame, limits), false, true);
     } else if (now.kind === "drag" && a) {
       if (!now.moved && distance(a, now.from) < 4) return;
       now.moved = true;
@@ -267,6 +279,7 @@ export function useZoom({
       show(
         { ...now.start, x: now.start.x + a.x - now.from.x, y: now.start.y + a.y - now.from.y },
         false,
+        true,
       );
     }
   };
@@ -278,7 +291,7 @@ export function useZoom({
     dragged.current = now?.kind === "pinch" || (now?.kind === "drag" && now.moved);
     setDragging(false);
     // A pinch that loses one finger goes on as a drag from where that finger is.
-    begin();
+    begin(latest.current.view);
     if (gesture.current?.kind === "drag") gesture.current.moved = true;
   };
 

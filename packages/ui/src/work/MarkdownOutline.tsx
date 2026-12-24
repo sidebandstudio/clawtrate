@@ -2,8 +2,8 @@
 // rendered Markdown as the reader drew them and jumps to one. It shows only while a preview with
 // two or more headings is drawn, in either reader (`ReaderFind.tsx` places it). The list is a
 // menu: arrows move, Enter or Space chooses, Escape or a press outside closes it with focus back
-// on the button. Choosing a heading scrolls it to the top of the reader and gives it focus. What
-// is listed is in `outline.ts`.
+// on the button, and Tab closes it and goes on from the button. Choosing a heading scrolls it to
+// the top of the reader and gives it focus. What is listed is in `outline.ts`.
 
 import {
   useCallback,
@@ -37,7 +37,10 @@ const INTERACTIVE = 'button, a[href], input, textarea, select, [contenteditable=
 /** Room between the top of the reader's view and a heading the outline jumped to, in pixels. */
 const GAP = 8;
 
-/** The list's height: at most `MAX_LIST`, kept `EDGE` inside the reader's view, at least `MIN_LIST`. */
+/**
+ * The list's height: at most `MAX_LIST` and half the view, or `MIN_LIST` where half is less, and
+ * always kept `EDGE` inside the reader's view, however short that is (#1500).
+ */
 const MAX_LIST = 420;
 const MIN_LIST = 120;
 const EDGE = 8;
@@ -53,8 +56,8 @@ function findBelow(inside: Element): number {
 
 /**
  * Cap `list` at `cap` pixels on a whole row: as tall as its rows that fit whole, with its padding,
- * so no row is cut at its edge. When rows remain past that, it says so (`data-more`), and its
- * scrollbar shows.
+ * so no row is cut at its edge, and never less than its first row. When rows remain past that, it
+ * says so (`data-more`), and its scrollbar shows.
  */
 function fitWholeRows(list: HTMLElement, cap: number): void {
   list.style.maxHeight = "none";
@@ -67,7 +70,7 @@ function fitWholeRows(list: HTMLElement, cap: number): void {
     fit = parseFloat(style.paddingTop || "0") + parseFloat(style.borderTopWidth || "0") + after;
     for (const row of list.children) {
       const bottom = row.getBoundingClientRect().bottom - box.top + after;
-      if (bottom > cap) break;
+      if (bottom > cap && row !== list.firstElementChild) break;
       fit = bottom;
     }
   }
@@ -266,7 +269,7 @@ function OutlineControl({
       // Half the view at most, so the text it moves down still shows under it.
       const half = scrollerOf(body).clientHeight / 2;
       const room = Math.min(reader, view) - top - EDGE;
-      fitWholeRows(list, Math.max(MIN_LIST, Math.min(MAX_LIST, half, room)));
+      fitWholeRows(list, Math.min(MAX_LIST, room, Math.max(MIN_LIST, half)));
     }
     (
       list?.querySelector<HTMLElement>('[aria-current="location"]') ??
@@ -349,7 +352,8 @@ function OutlineControl({
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     if (event.key === "Escape" || event.key === "Tab") {
-      event.preventDefault();
+      // Tab goes on as usual, from the button focus is back on (#1500).
+      if (event.key === "Escape") event.preventDefault();
       event.stopPropagation();
       close();
       return;

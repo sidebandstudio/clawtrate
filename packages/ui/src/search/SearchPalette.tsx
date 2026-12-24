@@ -36,6 +36,7 @@ import { appearanceStore, useAppearance } from "../appearance/store.ts";
 import { THEMES } from "../appearance/themes.ts";
 import { THEME_DOTS } from "../appearance/theme-choice.ts";
 import { Avatar } from "../Avatar.tsx";
+import { letsPhonesIn } from "../access.ts";
 import { useBridge } from "../bridge.tsx";
 import { useSpokenReplies } from "../call-offered.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
@@ -53,12 +54,13 @@ import {
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
-import { useT3Code } from "../connections/T3Code.tsx";
+import { t3CodeListed, useT3Code } from "../connections/T3Code.tsx";
 import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
+import { runsBots } from "../whose.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   announcement,
@@ -232,6 +234,9 @@ const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
   "updates",
 ]);
 
+/** Computers' row that connects a phone. */
+const YOUR_PHONE = "settings-your-phone";
+
 /** Settings' pages and rows that went by other words, found by them still, each at its row. */
 const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["subscriptions", "accounts", null],
@@ -242,8 +247,8 @@ const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["dictate", "voice", "dictate-switch"],
   ["dictation", "voice", "dictate-switch"],
   ["microphone", "voice", "dictate-switch"],
-  ["your phone", "gateway", "settings-your-phone"],
-  ["your iPhone", "gateway", "settings-your-phone"],
+  ["your phone", "gateway", YOUR_PHONE],
+  ["your iPhone", "gateway", YOUR_PHONE],
 ];
 
 /**
@@ -267,6 +272,7 @@ const PAGE_AT: typeof FOUND_AT = [
   ["show microphone", "voice", "dictate-switch"],
   ["plan limits", "usage", null],
   ["by bot", "usage", null],
+  ["invite someone", "people", "invite-someone"],
   ["connected apps", "access", null],
   ["let bots use this Mac", "computer-use", null],
   ["bots on this Mac", "computer-use", null],
@@ -323,6 +329,7 @@ export function settingRow(
 }
 
 const NONE_SHOWN: SettingsShown = {
+  people: false,
   access: false,
   computerUse: false,
   teams: false,
@@ -350,6 +357,7 @@ export function settingEntries(
       ...(shown.services ? SERVICES_AT : []),
     ]
       .filter(([, at]) => at === section && (engine || at !== "gateway"))
+      .filter(([, , row]) => shown.phones !== false || row !== YOUR_PHONE)
       .map(([word]) => word);
   if (!engine)
     return sectionsOn(false, shown).map(([section, name, line]) =>
@@ -1082,8 +1090,10 @@ export function SearchPalette({
   const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
 
   const computerUse = computerUseShown(state, bridge);
-  const t3CodeShown = useT3Code(state).row !== null;
+  const t3CodeShown = t3CodeListed(useT3Code(state), state.connection);
+  const phones = letsPhonesIn(state.connection);
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
+  const runs = runsBots(state);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1270,6 +1280,7 @@ export function SearchPalette({
     const settingRows: Row[] = settingEntries(
       engineHere,
       {
+        people: state.people !== undefined,
         access:
           t3CodeShown ||
           connectionsListed(
@@ -1286,6 +1297,8 @@ export function SearchPalette({
         replies,
         languages,
         services: speechServices,
+        runsBots: runs,
+        phones,
       },
       aboutYou,
     )
@@ -1585,13 +1598,16 @@ export function SearchPalette({
     listedBotsNow,
     state.discovery,
     state.connection.engine,
+    state.people,
     state.connection.google,
     state.connection.botTeams,
     state.connection.library,
     state.connections?.accounts,
     state.serviceLinks?.offered,
     computerUse,
+    runs,
     t3CodeShown,
+    phones,
     aboutYou,
     bridge.notifications,
     bridge.speech?.choice,

@@ -7,17 +7,19 @@ import {
   gatewayStamp,
   type ConnectionState,
   type MemoryEntry,
+  type MemoryFile,
   type MemoryItems,
   type MemoryScope,
   type MemoryUnread,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
+import { BotNotes, NotePage } from "./BotNotes.tsx";
 import { ContextPreview } from "./ContextPreview.tsx";
 import {
   forgotLine,
@@ -28,8 +30,11 @@ import {
   memoryGroups,
   memorySourceLine,
   profileOffLine,
+  readingStops,
+  readsToHere,
   remembersGroup,
   THIS_CONVERSATION,
+  tooLongLine,
   type MemoryNames,
 } from "./memory-groups.ts";
 
@@ -261,7 +266,7 @@ export function useMemoryItems({
       <li className="b-note memory-item" key={item.id}>
         <MemoryText text={item.text} />
         <small>{memorySourceLine(item, names)}</small>
-        {canEdit && (
+        {canEdit && !item.cantChange && (
           <div className="b-actions">
             <button
               type="button"
@@ -318,6 +323,7 @@ export function useMemoryItems({
     line: string,
     list: MemoryEntry[],
     scope?: { scope: "personal" | "bot"; label: string },
+    rowOf = row,
   ): ReactNode => {
     const adding = scope && draft && "scope" in draft && draft.scope === scope.scope;
     const failed = unread.filter((file) => file.scope === key);
@@ -343,7 +349,7 @@ export function useMemoryItems({
         {couldnt(failed)}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
-          <MemoryList rows={list.map(row)} />
+          <MemoryList rows={list.map(rowOf)} />
         ) : (
           !adding &&
           failed.length === 0 && (
@@ -412,6 +418,9 @@ export function EngineMemory({
   const [botDraft, changeBotDraft] = usePageDraft(MEMORY_DRAFT, connection, botId);
   const [yourDraft, changeYourDraft] = usePageDraft(ABOUT_YOU_DRAFT, connection, botId);
   const [previewing, setPreviewing] = useState(false);
+  const [note, setNote] = useState<MemoryFile | null>(null);
+  // The row a note was opened from, which has the focus again after it.
+  const noteRow = useRef<HTMLElement | null>(null);
   const usesProfile = state.bots.find((bot) => bot.id === botId)?.usesProfile !== false;
   // About you isn't shown while the bot doesn't use it, so a draft kept for it isn't open then. It
   // is again once the bot does, after any memory begun meanwhile is saved or cancelled.
@@ -429,6 +438,12 @@ export function EngineMemory({
 
   // Back from Preview context too.
   useEffect(() => title.current?.focus(), [previewing]);
+  useEffect(() => {
+    if (note !== null || noteRow.current === null) return;
+    noteRow.current.focus();
+    // Gone, or not to be pressed while offline.
+    if (document.activeElement !== noteRow.current) title.current?.focus();
+  }, [note]);
 
   if (previewing)
     return (
@@ -441,6 +456,18 @@ export function EngineMemory({
     );
 
   const groups = items && memoryGroups(items, usesProfile);
+  const stops = groups && readingStops(groups);
+  const tooLong = !!stops && stops.size > 0;
+  /** An item's row, under the line where the bot's reading stops when it stops before it. */
+  const rowOf = (item: MemoryEntry) =>
+    stops?.has(item) ? (
+      <Fragment key={item.id}>
+        <li className="memory-stop">{readsToHere(name)}</li>
+        {row(item)}
+      </Fragment>
+    ) : (
+      row(item)
+    );
   // A conversation whose last note was changed elsewhere while being edited keeps its edit.
   const editedTask = draft && "item" in draft ? draft.item.taskId : undefined;
   // So does one whose notes couldn't be read, which says so under its name.
@@ -448,8 +475,9 @@ export function EngineMemory({
   for (const taskId of [editedTask, ...unreadTasks])
     if (groups && taskId && !groups.tasks.some((each) => each.taskId === taskId))
       groups.tasks.push({ taskId, items: [] });
-  return (
-    <div data-testid="memory-page">
+  const page = (
+    // Kept while a note is open, so the list is as it was after it.
+    <div data-testid="memory-page" hidden={note !== null}>
       {missingFolder && (
         <p role="alert">
           {missingFolder.title} {missingFolder.reason}
@@ -458,6 +486,7 @@ export function EngineMemory({
       <MemoryHead name={name} title={title} busy={busy} onBack={onBack} />
       {!missingFolder && (
         <p>
+          {tooLong && `${tooLongLine(name)} `}
           <button
             type="button"
             className="link-button"
@@ -472,19 +501,27 @@ export function EngineMemory({
       {groups && (
         <>
           {groups.personal ? (
-            group("personal", ABOUT_YOU, ABOUT_YOU_LINE, groups.personal, {
-              scope: "personal",
-              label: "Add something about you",
-            })
+            group(
+              "personal",
+              ABOUT_YOU,
+              ABOUT_YOU_LINE,
+              groups.personal,
+              { scope: "personal", label: "Add something about you" },
+              rowOf,
+            )
           ) : (
             <p className="b-hint" data-group="personal">
               {profileOffLine(name)}
             </p>
           )}
-          {group("bot", remembersGroup(name), botGroupLine(name), groups.bot, {
-            scope: "bot",
-            label: `Add something ${name} remembers`,
-          })}
+          {group(
+            "bot",
+            remembersGroup(name),
+            botGroupLine(name),
+            groups.bot,
+            { scope: "bot", label: `Add something ${name} remembers` },
+            rowOf,
+          )}
           {groups.tasks.length > 0 && (
             <section data-group="task">
               <h4 className="b-group">{THIS_CONVERSATION}</h4>
@@ -494,14 +531,39 @@ export function EngineMemory({
                   <h5 className="b-group">{names.task(taskId) ?? "A conversation"}</h5>
                   {couldnt(unread.filter((file) => file.taskId === taskId))}
                   {kept(notes, (item) => item.taskId === taskId)}
-                  <MemoryList rows={notes.map(row)} />
+                  <MemoryList rows={notes.map(rowOf)} />
                 </section>
               ))}
             </section>
+          )}
+          {!missingFolder && (
+            <BotNotes
+              {...{ botId, name, connection }}
+              // Read again after a note: it may have been renamed or deleted meanwhile.
+              visible={visible && note === null}
+              onRead={() => {
+                // The row that had the focus went with the list before.
+                if (
+                  noteRow.current?.isConnected === false &&
+                  document.activeElement === document.body
+                )
+                  title.current?.focus();
+              }}
+              onOpen={(open, row) => {
+                noteRow.current = row;
+                setNote(open);
+              }}
+            />
           )}
         </>
       )}
       {foot}
     </div>
+  );
+  return (
+    <>
+      {note && <NotePage {...{ botId, name, note, announce }} onBack={() => setNote(null)} />}
+      {page}
+    </>
   );
 }

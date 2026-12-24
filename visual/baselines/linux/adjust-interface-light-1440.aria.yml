@@ -46,14 +46,7 @@
     - button "Rounded"
     - button "Monospace"
   - text: Motif
-  - combobox "Motif":
-    - option "None" [selected]
-    - option "Flower"
-    - option "Sun"
-    - option "Crescent"
-    - option "Leaf"
-    - option "Compass"
-    - option "Spark"
+  - 'button "Motif: None"': None
   - text: Edges
   - group "Edges":
     - button "Quiet"

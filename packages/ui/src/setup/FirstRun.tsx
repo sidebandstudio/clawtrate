@@ -827,6 +827,7 @@ export function FirstRun({
   for (const each of lookedAt) hereNow[each.agent] = each.state !== "not-found";
   if (lookedAt.length > 0) setHere(hereNow);
   const folded = foldedAgents(given, hereNow);
+  const none = given.length > 0 && given.every((each) => hereNow[each.agent] === false);
   const [more, setMore] = useState(false);
   /** While the folded rows go, after More agents closed. */
   const [closing, setClosing] = useState(false);
@@ -1365,7 +1366,7 @@ export function FirstRun({
             )}
           </>
         ) : (
-          <Welcome title={W.welcome} lead={W.lead} gateway={gateway} />
+          <Welcome title={W.welcome} lead={none ? W.leadNone : W.lead} gateway={gateway} />
         )}
         <div className="fr-part">
           <h3>{W.part}</h3>

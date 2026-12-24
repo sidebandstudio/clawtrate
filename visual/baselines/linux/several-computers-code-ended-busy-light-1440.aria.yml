@@ -31,7 +31,7 @@
   - heading "studio" [level=3]
   - text: Setup code It was removed there, or went unused for 30 days. To use it again, paste a new setup code. Not connected
   - button "Paste a setup code"
-  - button "Remove studio from This Mac…"
+  - button "Remove studio from this Mac…"
   - alert: A computer is being added or removed. Try again when that's done.
   - status
 - status

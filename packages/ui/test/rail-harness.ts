@@ -80,11 +80,16 @@ export function setUpRailWorld() {
           dataset: {},
           toggleAttribute: () => {},
           removeAttribute: () => {},
+          hasAttribute: () => false,
         },
         addEventListener: () => {},
         removeEventListener: () => {},
         getElementById: () => ({}),
         querySelector: () => null,
+      };
+      (globalThis as { MutationObserver?: unknown }).MutationObserver = class {
+        observe() {}
+        disconnect() {}
       };
     }
   });
@@ -93,7 +98,10 @@ export function setUpRailWorld() {
     await act(() => {
       for (const tree of trees.splice(0)) tree.unmount();
     });
-    if (!hadDocument) delete (globalThis as { document?: unknown }).document;
+    if (!hadDocument) {
+      delete (globalThis as { document?: unknown }).document;
+      delete (globalThis as { MutationObserver?: unknown }).MutationObserver;
+    }
     if (!hadWindow) delete (globalThis as { window?: unknown }).window;
     if (!hadFrame) delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
     if (prevLocalStorage) Object.defineProperty(globalThis, "localStorage", prevLocalStorage);

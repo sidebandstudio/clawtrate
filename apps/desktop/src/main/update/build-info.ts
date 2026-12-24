@@ -53,8 +53,8 @@ export function startDesktopUpdates(
     "feeds" | "releaseDate" | "commit" | "loopbackHttpForTests" | "installer"
   >,
 ) {
-  const { version, packaged, platform, arch, downloadDir, store, changed, quitAfterLaunch } =
-    options;
+  const { version, packaged, platform, arch, downloadDir, store, changed } = options;
+  const { quitAfterLaunch, asksPassword } = options;
   return DesktopUpdateService.start({
     version,
     packaged,
@@ -64,6 +64,7 @@ export function startDesktopUpdates(
     store,
     changed,
     ...(quitAfterLaunch && { quitAfterLaunch }),
+    ...(asksPassword && { asksPassword }),
     installer: buildInstaller(platform, arch, packaged),
     // Every Windows build takes only a feed signed with the release keys (windows-feed.ts).
     ...(platform === "win32" && { signedFeedKeys: UPDATE_KEYS }),

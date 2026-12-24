@@ -559,7 +559,8 @@ describe("the page's side of a recording", () => {
 
 describe("a key, through a whole dictation", () => {
   /** Made up. No service gave it out. */
-  const KEY = "made-up-KEY-0123456789-abcdef";
+  // No six characters of it in a row are ones an id or a time can have.
+  const KEY = "made-up-KEY-qrstuvwxyz-klmnop";
   const answers: [string, Carry][] = [
     [
       "a refused key",
@@ -604,8 +605,9 @@ describe("a key, through a whole dictation", () => {
         tempDir("dictation-"),
         () => box as never,
         () => {},
+        async () => Response.json({ text: "" }),
       );
-      expect(await store.use("openai", KEY)).toBeNull();
+      expect(await store.use("openai", KEY)).toEqual({ used: true, says: null, result: "works" });
       const carry = vi.fn<Carry>(answer);
       const { say, helpers, modes, told, last } = windowCheck(
         "openai",

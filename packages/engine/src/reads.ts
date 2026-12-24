@@ -1,5 +1,6 @@
 import { BOT_TEAM_CHAT_READERS } from "./bots/team-chat-reads.ts";
 import { BOT_COMMANDS_READERS } from "./bots/agent-commands.ts";
+import { BOT_CREATED_READERS } from "./bots/created.ts";
 import { LEARNED_READERS } from "./bots/learned.ts";
 import { OWN_SETTING_READERS } from "./bots/own-settings.ts";
 import { BOT_TEAM_READERS } from "./bots/teams.ts";
@@ -29,6 +30,7 @@ export const READERS: Record<string, Reader> = {
   ...BRIEF_READERS,
   ...TASK_CHANGE_READERS,
   ...BOT_COMMANDS_READERS,
+  ...BOT_CREATED_READERS,
   ...SUBSCRIPTION_READERS,
   ...IMPORT_STARTED_READERS,
   ...LEARNED_READERS,

@@ -19,6 +19,9 @@
 // A write held to a hash is checked just before its rename; the agent can still write the file
 // between that check and the rename, which only a lock the agent also honours would close.
 //
+// `openInside`, for a file sent to another computer. Linux holds each folder open while it looks;
+// macOS and Windows check it again when the file is read.
+//
 // Windows. There is no O_NOFOLLOW, so a link put in place of the last part between its check and
 // its open is opened, then refused by the check after the open. A junction counts as a link.
 // Folders are not flushed after a rename. Device names (CON, NUL, COM1 and the rest) are refused
@@ -36,6 +39,7 @@ import {
   readSync,
   renameSync,
   rmdirSync,
+  statSync,
   type Stats,
   unlinkSync,
   writeFileSync,
@@ -81,6 +85,18 @@ export const PLAIN_NAME_MAX_BYTES = 200;
 /** A plain name short enough to be given, written or made (`PLAIN_NAME_MAX_BYTES`). */
 export const isNewPlainName = (name: string): boolean =>
   PLAIN_NAME.test(name) && Buffer.byteLength(name) <= PLAIN_NAME_MAX_BYTES;
+
+/**
+ * Whether a file or a folder below a bot's own folders may have this name: one part of a path, in
+ * any language, that isn't hidden and has no separator and no control character, and that Windows
+ * doesn't take for a device. On Windows it is also one that names that file alone, as it is written.
+ */
+export const isOwnName = (name: string, platform: NodeJS.Platform = process.platform): boolean =>
+  name !== "" &&
+  !/^\.|[/\\\p{Cc}\p{Cs}\p{Zl}\p{Zp}\uFFFD]/u.test(name) &&
+  !isDeviceName(name) &&
+  (platform !== "win32" ||
+    !(/[<>:"|?*]|[. ]$|~\d/.test(name) || isDeviceName(name.replace(/ +(?=\.|$)/, ""))));
 
 /** The entry at `path` itself, never what a link points at; undefined when there is none. */
 export function entryAt(path: string): Stats | undefined {
@@ -222,13 +238,15 @@ export interface ReadResult {
 /**
  * Opens the plain file `name` in the last of `folders` and runs `use` on it, or answers undefined
  * when it is not there. A link, a device, a pipe or a file with another name elsewhere is refused.
+ * `at`: another way to the last folder than its path (`heldFolder`).
  */
 function withPlainFile<T>(
   folders: readonly Folder[],
   name: string,
   use: (fd: number, opened: Stats) => T,
+  at = lastOf(folders).path,
 ): T | undefined {
-  const path = join(lastOf(folders).path, name);
+  const path = join(at, name);
   const entry = entryAt(path);
   if (entry === undefined) return undefined;
   if (!entry.isFile() || entry.nlink !== 1) throw new BotError("invalid", "not a plain file");
@@ -261,6 +279,87 @@ function readAt(fd: number, offset: number, length: number): Uint8Array {
     done += read;
   }
   return bytes.subarray(0, done);
+}
+
+/**
+ * A way to the last of `folders` other than its path, and what lets go of it. Linux looks each up in
+ * the one before it, which it holds open. macOS finds each by its number, under `/.vol`. Undefined
+ * on a system or a disk with neither, such as Windows.
+ */
+function heldFolder(
+  folders: readonly Folder[],
+  names: readonly string[],
+): { at: string; letGo(): void } | undefined {
+  const open: number[] = [];
+  const letGo = () => open.splice(0).forEach((fd) => closeSync(fd));
+  const hold = (path: string, folder: Folder): string => {
+    if (process.platform !== "linux") return `/.vol/${folder.dev}/${folder.ino}`;
+    const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    open.push(fd);
+    if (!same(folder, fstatSync(fd))) {
+      throw new BotError("invalid", "a folder changed while it was in use");
+    }
+    return `/proc/self/fd/${fd}`;
+  };
+  if (process.platform !== "linux" && process.platform !== "darwin") return undefined;
+  try {
+    let at = hold(folders[0]!.path, folders[0]!);
+    // Followed: on Linux it is a link to the open folder.
+    if (!same(folders[0]!, statSync(at, { throwIfNoEntry: false }))) return (letGo(), undefined);
+    for (const [index, name] of names.entries()) {
+      const folder = folders[index + 1]!;
+      const path = join(at, name);
+      const entry = entryAt(path);
+      if (!entry?.isDirectory() || !same(folder, entry)) {
+        throw new BotError("invalid", "a folder changed while it was in use");
+      }
+      at = hold(path, folder);
+    }
+    return { at, letGo };
+  } catch (error) {
+    letGo();
+    throw error;
+  }
+}
+
+/** An open file, as `openInside` gives it. */
+export interface OpenedInside {
+  readonly size: number;
+  /** Which write the file is from: the same file, not written since, has the same one. */
+  readonly write: string;
+  /** Up to `length` bytes from `offset`. */
+  read(offset: number, length: number): Uint8Array;
+}
+
+/**
+ * Runs `use` on the open plain file at `names` below `base`, checked as `readBytes` checks it; or
+ * answers undefined when it is not there. Its folder is reached as `heldFolder` says, or else by its
+ * path. A file written while it was read is refused as changed.
+ */
+export function openInside<T>(
+  base: string,
+  names: readonly string[],
+  use: (opened: OpenedInside) => T,
+): T | undefined {
+  const above = names.slice(0, -1);
+  const folders = walk(base, above, false);
+  if (folders === undefined) return undefined;
+  const held = heldFolder(folders, above);
+  const name = names.at(-1)!;
+  const writeNow = (fd: number) => writeOf(fstatSync(fd, { bigint: true }));
+  const run = (fd: number, { size }: Stats): T => {
+    const write = writeNow(fd);
+    const used = use({ size, write, read: (offset, length) => readAt(fd, offset, length) });
+    if (writeNow(fd) !== write || fstatSync(fd).size !== size) {
+      throw new BotError("changed", "the file changed while it was read", name);
+    }
+    return used;
+  };
+  try {
+    return withPlainFile(folders, name, run, held?.at);
+  } finally {
+    held?.letGo();
+  }
 }
 
 /**
@@ -409,6 +508,34 @@ export function writeFile(
     flushFolder(parent);
   } catch {
     // Nothing to undo.
+  }
+}
+
+/**
+ * Opens a new file `name` in the last of `folders`, for its owner alone, to be written a part at a
+ * time: `confirmNewFile` before each. Refused when anything has the name.
+ */
+export function openNewFile(folders: readonly Folder[], name: string): number {
+  const fd = openSync(
+    join(lastOf(folders).path, name),
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    confirmNewFile(folders, name, fd);
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+  return fd;
+}
+
+/** Throws unless the open file is still the plain file `name` there, with no other name. */
+export function confirmNewFile(folders: readonly Folder[], name: string, fd: number): void {
+  confirm(folders);
+  const opened = fstatSync(fd);
+  if (opened.nlink !== 1 || !same(opened, entryAt(join(lastOf(folders).path, name)))) {
+    throw new BotError("invalid", "the file changed");
   }
 }
 

@@ -384,6 +384,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ["Try again"],
       ],
       [
+        "cut-off",
+        "Couldn't update the engine.",
+        "The update on Devbox was cut off. Try again to finish it.",
+        ["Try again"],
+      ],
+      [
+        "no-room",
+        "Couldn't update the engine.",
+        [
+          "There isn't enough free space on Devbox to back up your data before the update. Free up about 2 GB, then try again.",
+          "Devbox still runs the version it had.",
+        ],
+        ["Try again"],
+      ],
+      [
+        "disk-full",
+        "Couldn't update the engine.",
+        [
+          "There isn't enough free space on Devbox for the update. Make some room, then try again.",
+          "Devbox still runs the version it had.",
+        ],
+        ["Try again"],
+      ],
+      [
+        "unfinished",
+        "Couldn't update the engine.",
+        "An earlier update on Devbox isn't finished. Try again in a minute.",
+        ["Try again"],
+      ],
+      [
+        "unexpected",
+        "Couldn't update the engine.",
+        "Something went wrong while updating Devbox. Try again in a minute.",
+        ["Try again"],
+      ],
+      [
         "not-available",
         "Couldn't update the engine.",
         "This engine is too old to update from the app, so run clawtrate-engine update on Devbox once.",
@@ -408,8 +444,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const surface = await openPanel(page);
         const row = surface.locator(".engine-update");
         await expect(row.locator(".settings-card-title")).toHaveText(title);
-        // One grey sentence at most, the command inside it where running it helps.
-        await expect(row.locator("small")).toHaveText(line ? [line] : []);
+        // One grey sentence at most, the command inside it where running it helps; what holds all
+        // the same is a line of its own under it.
+        await expect(row.locator("small")).toHaveText(line === null ? [] : [line].flat());
         await expect(row.getByRole("button")).toHaveText([...buttons]);
         await expect(filled(surface)).toHaveText([...buttons]);
         await picture(surface, shot(scene));

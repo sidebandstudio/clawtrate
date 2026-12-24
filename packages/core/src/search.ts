@@ -4,6 +4,8 @@
 //
 // What each method matches, returns and leaves out is in
 // docs/research/search.md.
+import type { ChatServiceName } from "./chat-service.ts";
+import type { PersonShown } from "./types.ts";
 
 /** The gateway's limit on a query (`sessions.search`); the palette's field stops there. */
 export const MAX_SEARCH_QUERY_CHARS = 4_096;
@@ -31,6 +33,12 @@ export type MessageHit = {
    * bot's message, or a reply that came back from one.
    */
   fromBot?: string;
+  /** With a team, who sent a person's message (`TranscriptItem.from`). */
+  from?: PersonShown;
+  /** On the engine, the service a person's message came through (`TranscriptItem.via`). */
+  via?: ChatServiceName;
+  /** On the engine, it isn't known who wrote it (`TranscriptItem.writerUnknown`). */
+  writerUnknown?: true;
   timestamp: number | null;
   /**
    * As the gateway sent it, with no marks: the reply gives no matching ranges. A person's

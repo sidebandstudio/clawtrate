@@ -38,6 +38,6 @@
   - status: Waiting for your yes on another device.
   - button "Cancel"
   - button "Enter link"
-  - button "Remove studio from This Mac…"
+  - button "Remove studio from this Mac…"
   - status: Connecting…
 - status

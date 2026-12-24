@@ -84,6 +84,21 @@ describe("phoneCode", () => {
     });
   });
 
+  it("#3617: passes on that the phone will wait to be marked, and says where none can be", async () => {
+    const waits = await phoneCode(box(made(PHONE_HOST, { waitsForMark: true })), "studio");
+    expect(waits).toMatchObject({ state: "made", waitsForMark: true });
+    // An older engine says nothing, and nothing else is taken for a yes.
+    for (const more of [{}, { waitsForMark: false }, { waitsForMark: "yes" }])
+      expect(await phoneCode(box(made(PHONE_HOST, more)), "studio")).not.toHaveProperty(
+        "waitsForMark",
+      );
+    for (const why of ["unconfirmable", "not-administrator"] as const)
+      expect(await phoneCode(box(refused(`mark-${why}`)), "studio")).toEqual({
+        state: "no-mark",
+        why,
+      });
+  });
+
   it("asks for the Tailscale entry's host, never one kept from an earlier pair --host", async () => {
     // The made-up engine keeps a host from an earlier `pair --host`: plain `pair --json` would
     // answer it; `pair --tailscale --json` answers the tunnel's.

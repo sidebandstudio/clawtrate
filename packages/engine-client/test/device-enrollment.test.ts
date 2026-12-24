@@ -275,7 +275,7 @@ it("#638: an ordinary setup code and a signed-in one never work in each other's 
   const mine = phone("mine");
   const link = mac.show(mine.ask());
   const signedIn = parseEnrollLink(link)!;
-  const plain = devices.makeCode(null).code;
+  const { code: plain } = devices.makeCode(null) as { code: string };
 
   // Today's reader takes neither the link nor its code.
   expect(isEngineLink(link)).toBe(false);

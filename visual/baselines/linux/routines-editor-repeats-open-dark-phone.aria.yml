@@ -1,0 +1,130 @@
+- status
+- main "Routines":
+  - button "Back to bots"
+  - heading "Routines" [level=1]
+  - button "New routine"
+  - group "Routine views":
+    - button "Schedule" [pressed]
+    - button "Calendar"
+    - button "History"
+  - 'button "Bots: All bots"': All bots
+  - region "Today":
+    - heading "Today" [level=2]
+    - text: Nov 16
+    - list:
+      - listitem:
+        - button "Disk space watch, Otto, Every 30 minutes, next run today 5:52 PM, last today, skipped":
+          - time: 5:52 PM
+          - text: Disk space watch Otto · Every 30 minutes
+        - switch "Disk space watch runs on schedule" [checked]
+        - button "More for Disk space watch"
+      - listitem:
+        - button "Stretch break, Juniper, Every 2 hours, next run today 6:20 PM, last today, done":
+          - time: 6:20 PM
+          - text: Stretch break Juniper · Every 2 hours
+        - switch "Stretch break runs on schedule" [checked]
+        - button "More for Stretch break"
+  - region "Tomorrow":
+    - heading "Tomorrow" [level=2]
+    - text: Nov 17
+    - list:
+      - listitem:
+        - button "Nightly backup check, Otto, Every day, next run tomorrow 3:30 AM, last today, failed":
+          - time: 3:30 AM
+          - text: Nightly backup check Otto · Every day · Last run failed
+        - switch "Nightly backup check runs on schedule" [checked]
+        - button "More for Nightly backup check"
+      - listitem:
+        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, last today, done":
+          - time: 8:00 AM
+          - text: Morning digest Marlow · Weekdays
+        - switch "Morning digest runs on schedule" [checked]
+        - button "More for Morning digest"
+  - region "Wed, Nov 18":
+    - heading "Wed, Nov 18" [level=2]
+    - list:
+      - listitem:
+        - button "Send the draft to Sam, Marlow, Once, Nov 18, 2026, next run Wed 9:00 AM, no runs yet":
+          - time: 9:00 AM
+          - text: Send the draft to Sam Marlow · Once, Nov 18, 2026
+        - switch "Send the draft to Sam runs on schedule" [checked]
+        - button "More for Send the draft to Sam"
+  - region "Sun, Nov 22":
+    - heading "Sun, Nov 22" [level=2]
+    - list:
+      - listitem:
+        - button "Plan the week, Pip, Sundays, next run Sun 12:00 PM, last nov 13, done":
+          - time: 12:00 PM
+          - text: Plan the week Pip · Sundays
+        - switch "Plan the week runs on schedule" [checked]
+        - button "More for Plan the week"
+  - region "Tue, Dec 1":
+    - heading "Tue, Dec 1" [level=2]
+    - list:
+      - listitem:
+        - button "Certificate renewal, Otto, Custom schedule, next run Dec 1 3:00 AM, last oct 29, done":
+          - time: 3:00 AM
+          - text: Certificate renewal Otto · Custom schedule
+        - switch "Certificate renewal runs on schedule" [checked]
+        - button "More for Certificate renewal"
+  - region "Paused":
+    - heading "Paused" [level=2]
+    - list:
+      - listitem:
+        - button "Inbox tidy-up, Pip, paused, Fridays":
+          - time: 4:00 PM
+          - text: Inbox tidy-up Pip · Fridays
+        - switch "Inbox tidy-up runs on schedule"
+        - button "More for Inbox tidy-up"
+  - region "Start from a template":
+    - heading "Start from a template" [level=2]
+    - button "Use the Reading roundup template":
+      - strong: Reading roundup
+      - text: This week's best writing on your work.
+    - button "Use the Weekly tidy-up template":
+      - strong: Weekly tidy-up
+      - text: Your bot cleans up its memory and skills.
+  - paragraph: Routines on this Mac run only while Clawtrate is open and this Mac is awake.
+  - status
+  - dialog "New routine":
+    - heading "New routine" [level=2]
+    - button "Close"
+    - group:
+      - text: Routine name
+      - textbox "Routine name":
+        - /placeholder: Morning briefing
+        - text: Weekly reading list
+      - text: Bot
+      - 'button "Bot: Otto"': Otto
+      - text: Instructions
+      - textbox "Instructions":
+        - /placeholder: What should Otto do each time?
+        - text: Collect the articles I saved this week and list the three worth reading first.
+      - text: Repeats
+      - 'button "Repeats: Weekly" [expanded]': Weekly
+      - menu "Repeats":
+        - menuitemradio "Every day"
+        - menuitemradio "Weekdays"
+        - menuitemradio "Weekly" [checked]
+        - menuitemradio "Choose days"
+        - menuitemradio "Every few hours or minutes"
+        - menuitemradio "Once"
+      - text: Time New York
+      - textbox "Time": 08:00
+      - slider "Time of day": "480"
+      - group "Day of the week":
+        - button "Monday": Mo
+        - button "Tuesday": Tu
+        - button "Wednesday": We
+        - button "Thursday": Th
+        - button "Friday" [pressed]: Fr
+        - button "Saturday": Sa
+        - button "Sunday": Su
+      - paragraph: Next run · Fri Nov 20 at 8:00 AM
+      - text: Time zone
+      - 'button "Time zone: New York"': New York
+      - group: More
+    - text: Creating it doesn't run it.
+    - button "Cancel"
+    - button "Create routine"
+- status

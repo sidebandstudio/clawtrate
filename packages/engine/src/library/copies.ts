@@ -187,6 +187,10 @@ export interface LibraryCopies {
   restore(botId: string, archived: string, at: number, from?: From): string | undefined;
   /** The bot's `skills/<name>` went to its archive as `archived` by Undo: off for it, if shared. */
   undone(botId: string, name: string, archived: string, at: number, from?: From): void;
+  /** Whether the bot's `skills/<name>` is a shared skill's copy, or on its way there. */
+  isShared(botId: string, name: string): boolean;
+  /** Whether that folder of the bot's archive is what `remove` took out of a shared skill's copy. */
+  tookOut(botId: string, archived: string): boolean;
   close(): void;
 }
 
@@ -992,6 +996,8 @@ export function createCopies(options: {
         rows.takenOut(skillId, botId, archived, from, at);
       }
     },
+    isShared: (botId, name) => rows.copyNames(botId).includes(name),
+    tookOut: (botId, archived) => rows.takenOutAs(botId, archived) !== undefined,
     close: () => (closed = true),
   };
 }

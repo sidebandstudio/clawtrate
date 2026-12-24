@@ -13,6 +13,11 @@ export const T3_READ_MESSAGES = 10;
 export const T3_ID_CHARS = 512;
 /** One error line of T3 Code's, as the bot is told it, at most. */
 const ERROR_CHARS = 500;
+/**
+ * A project id no project has: T3 Code answers only once it is running and has looked. It refuses
+ * it, or, taken for a path, gives the threads of a project that holds the folder it runs in.
+ */
+export const T3_NO_PROJECT = "00000000-0000-0000-0000-000000000000";
 
 export const t3Args = {
   list: (project: string) => ["thread", "list", "--json", `--project=${project}`],
@@ -258,6 +263,10 @@ const NOTHING_SENT: readonly RegExp[] = [
 /** Whether T3 Code's error line says for sure that nothing was sent or started. */
 export const saysNothingSent = (line: string): boolean =>
   NOTHING_SENT.some((each) => each.test(line));
+
+/** Whether T3 Code's error line says that it is on and knows no `T3_NO_PROJECT`; any other doesn't. */
+export const saysOn = (line: string): boolean =>
+  line.startsWith(`No T3 Code project matches '${T3_NO_PROJECT}'.`);
 
 /** Whether T3 Code's error line says that it has no such thread. */
 export const saysNoThread = (line: string): boolean => /^Thread .+ was not found\.$/u.test(line);

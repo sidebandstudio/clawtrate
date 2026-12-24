@@ -50,11 +50,11 @@ export type IdleHold =
   | "asks-password";
 
 /**
- * The work an install would end now, one list for every look and for the quit: a run at work, an
- * approval or question a run still going waits on, a move of bots from this Mac or to it, an
- * import, a sign-in, and an agent program's install.
+ * The work an install or a restart would end now, one list for every look and for the quit: a run
+ * at work, an approval or question a run still going waits on, a move of bots from this Mac or to
+ * it, an import, a sign-in, and an agent program's install.
  */
-function workHold(
+export function workHold(
   engine: IdleFacts["engine"],
 ): "bot-working" | "run-waiting" | "engine-busy" | null {
   if (!engine) return null;
@@ -77,6 +77,28 @@ function workHold(
     ? "run-waiting"
     : null;
 }
+
+/**
+ * Whether a restart the person's Connect asks for has to wait, so that it ends and loses nothing:
+ * for that work, for what can't come back after it, whenever it was typed, and for what goes on
+ * with other computers, which `engine` says nothing of. `sending`: for a message on its way alone,
+ * so waiting is all there is to do. Null when it may restart.
+ */
+export const restartHeld = (now: {
+  engine: IdleFacts["engine"];
+  unsent: IdleFacts["unsent"];
+  /** A change to the computers that runs (`Setup.by`), such as an add that waits for a yes. */
+  setupBy: string | null;
+  /** A message is on its way to a bot, on any computer (`createSendsGoing`). */
+  sending: boolean;
+  /** A call with a bot, on any computer. */
+  inCall: boolean;
+}): "working" | "sending" | null =>
+  workHold(now.engine) !== null || now.unsent !== false || now.setupBy !== null || now.inCall
+    ? "working"
+    : now.sending
+      ? "sending"
+      : null;
 
 /**
  * The quit's question for an install by itself, answered without a dialog: the app stays open for

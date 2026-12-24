@@ -1,12 +1,16 @@
 // Settings › Computers on the engine: the computers that run its bots, as a real engine in this
 // process sends them with the shell, a code for another to join, and Remove.
+import { ScriptedAgent, type AgentModel } from "@clawtrate/agents";
 import { ENGINE_PROTOCOL } from "@clawtrate/engine";
 import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
+import { initialState, MAX_MACHINE_MODELS, NO_FAST_MODE } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { WORK_MACHINE_COMMANDS } from "../src/commands/work-machines.ts";
 import { EngineRefusal } from "../src/index.ts";
-import { connected, engine, peer } from "./engine.ts";
+import { foldShell } from "../src/fold/shell.ts";
+import { createModelsThere } from "../src/machine-models.ts";
+import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 /** A computer that joins the engine at `address` with `code`, its socket open until the test ends. */
 async function join(address: string, code: string) {
@@ -90,6 +94,201 @@ describe("the computers that run the engine's bots", () => {
   });
 });
 
+describe("#4240: the models of a computer that runs bots", () => {
+  const model = (id: string, efforts: string[], fast: boolean): AgentModel => ({
+    ...{ id, name: id.toUpperCase(), isDefault: id !== "gpt-y", efforts, fast },
+  });
+
+  /** A computer that joined and linked to `address`, which says `there` as its models, asked or told. */
+  async function linked(me: Peer, address: string, there: { models?: AgentModel[] }) {
+    const made = await me.apply({ type: "workCode" });
+    const joined = await join(address, made.kind === "made" ? made.code : "");
+    // Joined, it links with the credential it was given.
+    const { token: credential } = joined.welcome.machine as { token: string };
+    joined.socket.terminate();
+    const socket = new WebSocket(address);
+    onTestFinished(() => socket.terminate());
+    await new Promise((resolve) => socket.once("open", resolve));
+    const welcomed = new Promise((resolve) => socket.once("message", resolve));
+    socket.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential }));
+    await welcomed;
+    const agents = { codex: new ScriptedAgent({ turns: [] }).capabilities() };
+    const say = () => {
+      const models = there.models && { codex: there.models };
+      const body = {
+        kind: "agents",
+        agents,
+        signIns: { codex: "ready" },
+        ...(models && { models }),
+      };
+      socket.send(JSON.stringify({ t: "work", body }));
+    };
+    socket.on("message", (data) => {
+      const frame = JSON.parse(String(data));
+      if (frame.t === "work" && frame.body.kind === "look") say();
+    });
+    say();
+    return socket;
+  }
+
+  it("#4240: a bot on another computer goes by that computer's models, and Refresh asks it", async () => {
+    const { address } = await engine([], {
+      remoteTurns: true,
+      look: async () => ({ found: true, signedIn: true, models: [model("gpt-a", ["max"], false)] }),
+    });
+    const me = await peer(address);
+    await connected(me.client);
+    const botId = await bot(me);
+    const there = { models: [model("gpt-x", ["low"], true)] };
+    const socket = await linked(me, address, there);
+    const machine = () => me.client.state.workMachines?.[0];
+    const names = () => machine()?.models?.map((each) => each.id);
+    const { id: machineId } = await until(me.client, () => names()?.includes("gpt-x") && machine());
+    expect(names()).toEqual(["default", "gpt-x"]);
+
+    const listed = async () => {
+      const task = { key: "task", botId, sessionId: null };
+      const answer = await me.apply({ type: "listTaskModels", task, stamp: stamp(me.client) });
+      return answer.status === "ready" ? answer.models.map((each) => each.id) : null;
+    };
+    const levels = () => me.client.state.accounts.bindings[0]?.levels;
+    expect(await listed()).toEqual(["default", "gpt-a"]);
+    expect(levels()).toEqual(["max"]);
+    const to = { botId, worksOn: machineId, subscription: "codex" };
+    await me.client.command("bot.relocate", to);
+    await until(me.client, () => levels()?.includes("low"));
+    expect(levels()).toEqual(["low"]);
+    expect(await listed()).toEqual(["default", "gpt-x"]);
+    // Its own model there can run fast, though this computer's can't.
+    await me.apply({ type: "setBotFastMode", botId, on: true, stamp: stamp(me.client) });
+
+    there.models = [...there.models, model("gpt-y", [], false)];
+    const refresh = () =>
+      me.apply({
+        ...{ type: "refreshModels", provider: "codex", account: "codex:codex" },
+        ...{ machine: machineId, stamp: stamp(me.client) },
+      });
+    expect(await refresh()).toMatchObject({ added: ["GPT-Y"], removed: [] });
+    await until(me.client, () => names()?.includes("gpt-y"));
+    expect(names()).toEqual(["default", "gpt-x", "gpt-y"]);
+    // Read once for each list it said, whatever else sent the shell again.
+    const reads = me.sockets[0]!.sent.filter(
+      ({ kind, payload }) => kind === "machine.models" && !(payload as { look?: true }).look,
+    );
+    expect(reads).toHaveLength(2);
+
+    // Away, what it last said stays, and it can't be asked.
+    socket.terminate();
+    await until(me.client, () => machine()?.connected === false);
+    expect(names()).toEqual(["default", "gpt-x", "gpt-y"]);
+    await expect(refresh()).rejects.toThrow("MacBook Air isn't connected.");
+  });
+
+  it("#4240: while a computer's models aren't known, nothing is said of them by this one's", async () => {
+    const { address } = await engine([], {
+      remoteTurns: true,
+      look: async () => ({ found: true, signedIn: true, models: [model("gpt-a", [], false)] }),
+    });
+    const me = await peer(address);
+    await connected(me.client);
+    const botId = await bot(me);
+    const there: { models?: AgentModel[] } = {};
+    await linked(me, address, there);
+    const { id: machine } = await until(me.client, (state) =>
+      state.workMachines?.find((each) => each.agents?.some(({ state }) => state === "ready")),
+    );
+    const fast = () =>
+      me.apply({ type: "setBotFastMode", botId, on: true, stamp: stamp(me.client) });
+    await expect(fast()).rejects.toThrow(NO_FAST_MODE);
+    await me.client.command("bot.relocate", { botId, worksOn: machine, subscription: "codex" });
+    await until(me.client, (state) => state.bots[0]?.worksOn === machine);
+    // This computer's list says that its model can't run fast: not whether the one there can.
+    await fast();
+    // Nor were this computer's models ever there, for a first Refresh to miss them.
+    there.models = [model("gpt-x", [], false)];
+    const ask = {
+      type: "refreshModels",
+      provider: "codex",
+      machine,
+      stamp: stamp(me.client),
+    } as const;
+    expect(await me.apply(ask)).toMatchObject({ added: ["GPT-X"], removed: [], removedIds: [] });
+    await until(me.client, (state) => state.workMachines?.[0]?.models);
+    await expect(fast()).rejects.toThrow(NO_FAST_MODE);
+    // Listed no more, they go with the shell that says so.
+    delete there.models;
+    await me.apply(ask);
+    await until(me.client, (state) => !state.workMachines?.[0]?.models);
+  });
+
+  it("#4240: a computer's models are read once for each mark, again after a read that failed, and go with the mark", async () => {
+    const reads: { give(id: string, mark: string): void; fail(): void }[] = [];
+    const shown = vi.fn();
+    const models = createModelsThere(
+      () =>
+        new Promise((resolve, reject) => {
+          const give = (id: string, mark: string) =>
+            resolve({
+              mark,
+              agents: [{ agent: "codex", models: [model(id, [], false)] }],
+            } as never);
+          reads.push({ give, fail: () => reject(new Error("Gone")) });
+        }),
+      shown,
+    );
+    const shell = (modelsMark?: string) =>
+      models.follow([{ id: "m", ...(modelsMark && { modelsMark }) } as never]);
+    const held = () => models.of("m")?.map((each) => each.id);
+    shell("one");
+    shell("one");
+    expect(reads).toHaveLength(1);
+    reads[0]!.fail();
+    await vi.waitFor(() => {
+      shell("one");
+      expect(reads).toHaveLength(2);
+    });
+    // The first list comes after another mark did: only the newer one is shown.
+    shell("two");
+    reads[1]!.give("old", "one");
+    reads[2]!.give("new", "two");
+    await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+    expect(held()).toEqual(["default", "new"]);
+    expect(shown).toHaveBeenCalledOnce();
+    // The state keeps a list whole, or none of it once all of them together would be too many.
+    const many = (count: number) => Array.from({ length: count }, () => models.of("m")![0]!);
+    const machines = ["a", "b", "c"].map((id) => ({ id, name: id }));
+    const kept = foldShell(
+      initialState,
+      { bots: [], tasks: [], subscriptions: [], machines } as never,
+      { gatewayId: null, target: 1, connectedAt: 1 },
+      ...[undefined, undefined, undefined],
+      (id) => many(id === "b" ? MAX_MACHINE_MODELS : 2),
+    ).workMachines;
+    expect(kept?.map((each) => each.models?.length)).toEqual([2, undefined, 2]);
+    shell();
+    expect(held()).toBeUndefined();
+    // An answer newer than the shell that asked for it is the one its next shell marks.
+    shell("two");
+    reads[3]!.give("newer", "three");
+    await vi.waitFor(() => expect(held()).toEqual(["default", "newer"]));
+    shell("three");
+    expect(reads).toHaveLength(4);
+    // So is one to an older ask, once it has the mark asked for since.
+    shell("four");
+    shell("five");
+    expect(reads).toHaveLength(6);
+    reads[4]!.give("newest", "five");
+    await vi.waitFor(() => expect(held()).toEqual(["default", "newest"]));
+    shell();
+    shell("two");
+    expect(reads).toHaveLength(7);
+    models.forget();
+    reads[6]!.give("new", "two");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(held()).toBeUndefined();
+  });
+});
+
 describe("#4551: a work code while the engine's own key is missing", () => {
   it.each([
     [KEY_GONE, { kind: "no-key", why: "gone" }],
@@ -103,6 +302,27 @@ describe("#4551: a work code while the engine's own key is missing", () => {
     const ask = WORK_MACHINE_COMMANDS.workCode as unknown as (
       command: { type: "workCode" },
       session: { client: typeof client },
+    ) => Promise<unknown>;
+    expect(await ask({ type: "workCode" }, { client })).toEqual(answer);
+  });
+});
+
+describe("#4551: the engine's key in a work code", () => {
+  const KEY = `${"A".repeat(42)}E`;
+  const made = { code: "MADEUPCODEABCDEFGHIJ", expiresAt: 1, host: null, engineId: "engine-1" };
+  it.each([
+    [{}, { kind: "made", ...made }],
+    [{ key: KEY }, { kind: "made", ...made, key: KEY }],
+    [{ key: "short" }, { kind: "failed" }],
+    [{ key: null }, { kind: "failed" }],
+  ])("#4551: goes on to the page as the engine writes one: %j", async (key, answer) => {
+    const client = {
+      state: { connection: { canManage: true } },
+      call: () => Promise.resolve({ ...made, ...key }),
+    };
+    const ask = WORK_MACHINE_COMMANDS.workCode as unknown as (
+      command: { type: "workCode" },
+      session: { client: unknown },
     ) => Promise<unknown>;
     expect(await ask({ type: "workCode" }, { client })).toEqual(answer);
   });

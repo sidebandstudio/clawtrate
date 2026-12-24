@@ -148,3 +148,46 @@ test("F-097 F-071: Stop now typed behind a chosen skill is that skill's message,
   // The engine never asked the agent to stop a turn.
   expect(own.interrupts()).toBe(0);
 });
+
+test("#5062: a skill chosen for a message not sent yet is there again after another bot's chat and a restart, and goes to the agent with the words", async ({
+  page,
+}) => {
+  await ownTask(page, "Say hello again");
+  await expect(
+    transcript(page).getByText("Hello from the scripted bot.", { exact: true }),
+  ).toHaveCount(1);
+  const chip = page.getByTestId("token-chip");
+  await chooseSkill(page, "tide", "tide-table");
+  await page.keyboard.type("for Friday");
+
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Marlow(,|$)/ })
+    .click();
+  await expect(composer(page)).toHaveValue("");
+  await expect(chip).toHaveCount(0);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Otto(,|$)/ })
+    .click();
+  await expect(composer(page)).toHaveValue("for Friday");
+  await expect(chip).toContainText("/tide-table");
+
+  const received: string[] = [];
+  page.on("websocket", (socket) =>
+    socket.on("framereceived", (frame) => received.push(String(frame.payload))),
+  );
+  await page.reload();
+  // The bot's list has answered, and still has it.
+  await expect
+    .poll(() => received.some((each) => each.includes('"insert":"/tide-table"')))
+    .toBe(true);
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  await expect(composer(page)).toHaveValue("for Friday");
+  await expect(chip).toContainText("/tide-table");
+  await composer(page).press("Enter");
+  await expect(chip).toHaveCount(0);
+  await expect.poll(() => own.turns.at(-1)).toBe("/tide-table for Friday");
+});

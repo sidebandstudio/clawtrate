@@ -3,8 +3,8 @@
 // high, high to low, then the file's own order; "Filter rows" keeps the rows that hold the text
 // typed. The table is a grid with one tab stop: arrow keys move between cells, a press and a drag
 // (or Shift with a press or an arrow) select a range, which copies as tab-separated text; "Copy
-// table" copies the file as CSV, or the rows shown as a Markdown table. Sort, filter and selection
-// act on the rows the reader drew, in memory; sort and filter last while the file is open, through
+// table" copies the file as it is, CSV or TSV, or the rows shown as a Markdown table. Sort, filter and
+// selection act on the rows the reader drew, in memory; sort and filter last while the file is open, through
 // Source and back (#1504), and are gone when it closes. Every cell is drawn as text, and the
 // clipboard is written only on a press or a key of the person's.
 
@@ -164,6 +164,7 @@ export function TableView({
   table,
   name,
   text = null,
+  textKind = "CSV",
   partial = false,
   sheet = null,
 }: {
@@ -173,6 +174,8 @@ export function TableView({
   sheet?: string | null;
   /** The file's whole text, for "Copy as CSV": the file as it is. */
   text?: string | null;
+  /** What that text is, as the copy names it (#1514). */
+  textKind?: "CSV" | "TSV";
   /** The reader draws only the first rows of the file: the count says "shown". */
   partial?: boolean;
 }) {
@@ -477,8 +480,8 @@ export function TableView({
       htmlTable(head, shownRows),
     );
   };
-  const copyCsv = () => {
-    if (text !== null) void write(tableCopy, text, "Copied as CSV");
+  const copyFile = () => {
+    if (text !== null) void write(tableCopy, text, `Copied as ${textKind}`);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
@@ -597,9 +600,9 @@ export function TableView({
       ? [
           {
             kind: "item" as const,
-            label: "Copy as CSV",
+            label: `Copy as ${textKind}`,
             ...(reordered ? { note: "The file as it is" } : {}),
-            onSelect: chosen(copyCsv),
+            onSelect: chosen(copyFile),
           },
         ]
       : []),

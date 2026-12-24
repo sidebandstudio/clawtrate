@@ -1,16 +1,32 @@
 // Opening a file at the row or page an answer names, on the engine (#3880). An answer that names a
 // row of the table its question quoted offers "Open at row N", which opens the table with that row
 // selected and in view; a page of a PDF, "Open at page N". The link belongs to the file the
-// question quoted: a file of the same name handed over later never takes it over, and two of one
-// name before the question offer none, and an answer that names another file offers nothing. While
+// question quoted: a file of the same name handed over later never takes it over, of several of one
+// name before the question the press asks which one is meant (#4223), and an answer that names
+// another file offers nothing. While
 // the conversation's older part isn't loaded, the press reads the task's list of files first. The
 // place is used once, for that file only, and a place the file doesn't have is said plainly, the
 // person's own place kept. The bot is the web host's scripted agent, which says "See row 4." when
-// asked to "point at row 4".
+// asked to "point at row 4". A message sent while the bot works doesn't take the link away, nor
+// does a reader drawn again before its file was read, and the last file chosen is the one that
+// stays open. An empty table says it has no such row. A name so long that its quote cut it is still a
+// table's, by the rows quoted, and a file found to be gone is said to be, though its message isn't
+// loaded (#4223).
 
+import { createHash } from "node:crypto";
+import { rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import type { BridgeClientMessage, TranscriptItem } from "../packages/core/src/index.ts";
+import {
+  quoteTitle,
+  type BridgeClientMessage,
+  type TranscriptItem,
+} from "../packages/core/src/index.ts";
+import { botsRoot } from "./bot-folder.ts";
 import { handOver, HANDED_OVER, madeByBot, openTask, twoPagePdf } from "./handed.ts";
+import { STEER_ME } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { startScriptEngine } from "./script-engine.ts";
+import { SIZES } from "./searching.ts";
 import { settingsPage } from "./settings-page.ts";
 import { seedBot, seedTask } from "./seed.ts";
 import { openViewer, sendFrom, type Viewer } from "./viewer.ts";
@@ -38,6 +54,19 @@ const opener = (page: Page, name: string) =>
   transcript(page).getByRole("button", {
     name: new RegExp(`^${name.replace(".", "\\.")}, .*Open in the Work pane\\.$`),
   });
+
+/** Resolves once the page has drawn what it was given before this. */
+const drawn = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+/** The Work pane closed and opened again, its reader drawn anew. */
+async function drawnAgain(page: Page) {
+  await page.getByRole("button", { name: "Hide work panel" }).click();
+  await expect(reader(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Show work panel" }).click();
+}
 
 /** A question quoting `names` as "Ask about this" sends it, asking the bot to point at `place`. */
 async function ask(page: Page, names: readonly string[], place: string) {
@@ -106,7 +135,11 @@ test("#3880: the offer appears with the whole answer, never while it is still be
   expect(new Set(offered)).toEqual(new Set(["See row 4."]));
 });
 
-test("#3880: a later file with the same name never takes over an older answer's citation, and two of one name offer none", async ({
+/** The files under the line that asks which one of `name` is meant, newest first. */
+const choices = (page: Page, name: string) =>
+  transcript(page).getByRole("list", { name, exact: true }).getByRole("button");
+
+test("#3880: a later file with the same name never takes over an older answer's citation", async ({
   page,
 }) => {
   const botId = await arrange(page, "Cited Medlar", {
@@ -125,13 +158,147 @@ test("#3880: a later file with the same name never takes over an older answer's 
   // The older answer still opens the file its question quoted.
   await offer(page, "report.csv", "row 3").click();
   await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
+});
 
-  // A question quoting report.csv now can't say which of the two: its answer stays plain text.
+test("#4223: of five files with one name, a press offers the newest three and the rest behind 2 more, and the oldest opens at the row", async ({
+  page,
+}, testInfo) => {
+  // Each a byte longer than the one after it, so each button reads apart.
+  const fruit = ["Medlars", "Quince", "Pears", "Figs", "Haw"];
+  const sizes = fruit.map((each) => `item,qty\n${each},2\n`.length);
+  const paths = fruit.map((_, at) => `copy-${at}/report.csv`);
+  await arrange(
+    page,
+    "Cited Damson",
+    Object.fromEntries(paths.map((path, at) => [path, `item,qty\n${fruit[at]},2\n`])),
+  );
   await ask(page, ["report.csv"], "row 2");
-  await expect(transcript(page).getByText("See row 2.")).toBeVisible();
-  await expect(offer(page, "report.csv", "row 2")).toHaveCount(0);
-  await expect(transcript(page).getByTestId("cited-gone")).toHaveCount(0);
-  await expect(offer(page, "report.csv", "row 3")).toHaveCount(1);
+  // The answer is as short as with one file, until it is pressed.
+  const open = offer(page, "report.csv", "row 2");
+  await expect(open).toHaveText("Open at row 2");
+  await expect(choices(page, "report.csv")).toHaveCount(0);
+  await open.press("Enter");
+  await expect(transcript(page).getByTestId("cited-many")).toBeFocused();
+  await expect(reader(page)).toHaveCount(0);
+  const newest = sizes.toReversed().map((size) => new RegExp(`^\\w+day .+ · ${size} B$`));
+  await expect(choices(page, "report.csv")).toHaveText([...newest.slice(0, 3), "2 more"]);
+  // A picture of it at phone width, then at desktop width, where the rest is done.
+  for (const { name, width, height } of SIZES.toReversed()) {
+    await page.setViewportSize({ width, height });
+    await choices(page, "report.csv").last().scrollIntoViewIfNeeded();
+    await expect(choices(page, "report.csv").last()).toBeInViewport({ ratio: 1 });
+    await testInfo.attach(`2 more ${name}`, {
+      body: await page.screenshot({ animations: "disabled" }),
+      contentType: "image/png",
+    });
+  }
+  await choices(page, "report.csv").last().press("Enter");
+  await expect(choices(page, "report.csv")).toHaveText(newest);
+  await expect(choices(page, "report.csv").nth(3)).toBeFocused();
+  await choices(page, "report.csv").last().click();
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Medlars", "2"]);
+  // Still there, for another of them.
+  await choices(page, "report.csv").first().click();
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Haw", "2"]);
+});
+
+test("#4223: of two files with one name, the one that is gone is no longer offered, and the line says so once both are", async ({
+  page,
+}) => {
+  const copies = { "a/report.csv": "item,qty\nSloes,8\n", "b/report.csv": "item,qty\nHips,16\n" };
+  await arrange(page, "Cited Bullace", copies);
+  for (const bytes of Object.values(copies))
+    rmSync(join(dirname(botsRoot()), "files", createHash("sha256").update(bytes).digest("hex")));
+  await ask(page, ["report.csv"], "row 2");
+  await offer(page, "report.csv", "row 2").click();
+  await expect(choices(page, "report.csv")).toHaveCount(2);
+  await choices(page, "report.csv").first().click();
+  await expect(choices(page, "report.csv")).toHaveCount(1, { timeout: 30_000 });
+  await expect(transcript(page).getByTestId("cited-many")).toBeVisible();
+  await choices(page, "report.csv").click();
+  await expect(transcript(page).getByTestId("cited-gone")).toHaveText("report.csv is gone.", {
+    timeout: 30_000,
+  });
+  await expect(choices(page, "report.csv")).toHaveCount(0);
+});
+
+test("#4223: a message sent while the bot works doesn't take the link from the file asked about", async ({
+  page,
+}) => {
+  const steering = await startScriptEngine({ canSteer: true });
+  try {
+    const botId = await seedBot(steering.url, "Cited Rowanberry");
+    await seedTask(steering.url, botId, "Stall");
+    steering.write(botId, { "stall.csv": STALL });
+    await openTask(page, steering.url, "Cited Rowanberry", "Stall");
+    await handOver(page, ["stall.csv"]);
+    await field(page).fill('> Quoting "stall.csv", row 2:\n> Blanket\n\nPlease steer me');
+    await field(page).press("Enter");
+    await expect(transcript(page).getByText(STEER_ME)).toBeVisible({ timeout: 30_000 });
+    // The second message quotes nothing: the answer is still about the file asked about first.
+    const second = "Is row 4 the dearest?";
+    await field(page).fill(second);
+    await field(page).press("Enter");
+    await expect.poll(() => steering.steers.at(-1), { timeout: 30_000 }).toBe(second);
+    await offer(page, "stall.csv", "row 4").click({ timeout: 30_000 });
+    await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Cheese", "Mo", "7"]);
+  } finally {
+    await steering.stop();
+  }
+});
+
+test("#4223: a reader drawn again before its file was read still opens at the row, once", async ({
+  page,
+}) => {
+  let held = 0;
+  let armed = false;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const { command } = JSON.parse(String(message)) as BridgeClientMessage;
+      // The first read of the file never ends.
+      if (armed && held === 0 && command.type === "readChatFile") held += 1;
+      else server.send(message);
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  await arrange(page, "Cited Whitebeam", { "stall.csv": STALL });
+  await ask(page, ["stall.csv"], "row 4");
+  armed = true;
+  await offer(page, "stall.csv", "row 4").click();
+  await expect.poll(() => held).toBe(1);
+  await drawnAgain(page);
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Cheese", "Mo", "7"]);
+  // Used once: drawn again after that, the table is where the person left it.
+  await cell(page, 0, 0).click();
+  await expect.poll(() => selectedText(page)).toEqual(["Blanket"]);
+  await drawnAgain(page);
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Blanket"]);
+});
+
+test("#4223: a PDF drawn again after it was read, before its pages were there, still opens at the page", async ({
+  page,
+}) => {
+  // While `holding`, no worker that would read the pages starts.
+  let holding = false;
+  let held = 0;
+  await page.route(/pdf\.worker/, async (route) => {
+    if (holding) held += 1;
+    else await route.continue();
+  });
+  await arrange(page, "Cited Mulberry", { "notes.pdf": twoPagePdf() });
+  await field(page).fill('> Quoting "notes.pdf", page 1:\n> Notes\n\nPlease point at page 2');
+  await field(page).press("Enter");
+  const open = offer(page, "notes.pdf", "page 2");
+  await expect(open).toBeVisible({ timeout: 30_000 });
+  holding = true;
+  await open.click();
+  await expect(reader(page)).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
+  await expect.poll(() => held, { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect(reader(page).getByTestId("pdf-page-input")).toHaveCount(0);
+  holding = false;
+  await drawnAgain(page);
+  await expect(reader(page).getByTestId("pdf-page-input")).toHaveValue("2", { timeout: 30_000 });
 });
 
 test("#3880: Next file doesn't carry the cited row over to the next file", async ({ page }) => {
@@ -204,6 +371,15 @@ test("#3880: row 1, a row past the end and a page past the end are handled plain
     timeout: 30_000,
   });
   await expect(reader(page).getByTestId("pdf-page-input")).toHaveValue("2");
+});
+
+test("#4223: an empty table says it has no such row", async ({ page }) => {
+  await arrange(page, "Cited Medick", { "stall.csv": "" });
+  await ask(page, ["stall.csv"], "row 4");
+  await offer(page, "stall.csv", "row 4").click();
+  await expect(reader(page).getByTestId("cited-no-place")).toHaveText("stall.csv has no row 4.", {
+    timeout: 30_000,
+  });
 });
 
 test("#3880: with two quoted tables, an explicit citation of one of them is kept", async ({
@@ -310,6 +486,7 @@ async function longTask(
   files: Record<string, string>,
   first: readonly string[],
   last: readonly string[],
+  question = QUESTION,
 ) {
   const botId = await seedBot(HOST, bot);
   const key = await seedTask(HOST, botId, "Stall");
@@ -324,7 +501,7 @@ async function longTask(
     for (let n = 1; n <= 50; n += 1) await sendFrom(viewer, key, `Entry ${n}`);
     await exchange(viewer, key, "Entry 51", "Hello from the scripted bot.");
     if (last.length) await exchange(viewer, key, `Please hand over ${last.join(" ")}`, HANDED_OVER);
-    await exchange(viewer, key, QUESTION, "See row 3.");
+    await exchange(viewer, key, question, "See row 3.");
   } finally {
     viewer.close();
   }
@@ -338,7 +515,15 @@ async function openLong(page: Page, bot: string) {
   await expect(transcript(page).getByText("Entry 1", { exact: true })).toHaveCount(0);
 }
 
+/** Scrolled to the top until the older messages are loaded, with `count` cards of files named `name`. */
+const loadOlder = (page: Page, name: string, count: number) =>
+  expect(async () => {
+    await transcript(page).evaluate((element) => (element.scrollTop = 0));
+    await expect(opener(page, name)).toHaveCount(count, { timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+
 const PEARS = "item,qty\nPears,2\nPlums,3\n";
+const FIGS = PEARS.replace("Plums", "Figs");
 const focused = (locator: Locator) =>
   locator.evaluate((element) => element === document.activeElement);
 
@@ -364,25 +549,112 @@ test("#3880: with older messages not loaded, the one file of that name sent befo
   await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
 });
 
-test("#3880: with older messages not loaded, two files of that name sent before open none, and the line says so", async ({
+test("#4223: with older messages not loaded and two files of that name sent before, the line asks which, and the older one opens at the row, at desktop and phone width", async ({
   page,
 }) => {
   test.slow();
   await longTask(
     "Cited Juniper",
-    { "a/report.csv": PEARS, "b/report.csv": PEARS.replace("Plums", "Figs") },
+    { "a/report.csv": PEARS, "b/report.csv": FIGS },
     ["a/report.csv", "b/report.csv"],
     [],
   );
-  await openLong(page, "Cited Juniper");
-  await offer(page, "report.csv", "row 3").click();
-  const line = transcript(page).getByTestId("cited-many");
-  await expect(line).toHaveText("More than one report.csv was sent here. Open the one you mean.", {
+  const sent = (bytes: string) => `\\w+day .+ · ${bytes.length} B$`;
+  for (const { width, height } of SIZES.toReversed()) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openLong(page, "Cited Juniper");
+    await page.setViewportSize({ width, height });
+    await offer(page, "report.csv", "row 3").click();
+    const line = transcript(page).getByTestId("cited-many");
+    await expect(line).toHaveText(
+      "More than one report.csv was sent here. Open the one you mean.",
+      { timeout: 30_000 },
+    );
+    await expect(line).toBeFocused();
+    await expect(transcript(page).getByTestId("cited-open")).toHaveCount(0);
+    await expect(reader(page)).toHaveCount(0);
+    // Newest first, each with when it was sent and its size: the second is the older one.
+    const both = choices(page, "report.csv");
+    await expect(both).toHaveText([FIGS, PEARS].map((each) => new RegExp(`^${sent(each)}`)));
+    await expect(both.last()).toHaveAccessibleName(
+      new RegExp(`^Open report\\.csv at row 3, ${sent(PEARS)}`),
+    );
+    await both.last().click();
+    await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
+    if (width < 1440) {
+      // On a phone the file is over the conversation: closed again, the pane is closed next time.
+      await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+      await page.getByRole("button", { name: "Close work panel" }).last().click();
+      await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+      continue;
+    }
+    // Scrolled up to compare them, until both are loaded: the buttons stay.
+    await loadOlder(page, "report.csv", 2);
+    await expect(line).toBeVisible();
+    await expect(both).toHaveCount(2);
+    await both.first().click();
+    await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Figs", "3"]);
+  }
+});
+
+test("#4223: with older messages not loaded, a file that is gone doesn't hide an older one of that name", async ({
+  page,
+}) => {
+  test.slow();
+  const gone = PEARS.replace("Plums", "Cherries");
+  await longTask(
+    "Cited Wilding",
+    { "a/report.csv": PEARS, "b/report.csv": gone },
+    ["a/report.csv"],
+    ["b/report.csv"],
+  );
+  const hash = createHash("sha256").update(gone).digest("hex");
+  rmSync(join(dirname(botsRoot()), "files", hash));
+  await openLong(page, "Cited Wilding");
+  // The loaded one, opened from its card, is found to be gone.
+  await opener(page, "report.csv").click();
+  await expect(reader(page).getByTestId("artifact-failed")).toContainText("This file is gone.", {
     timeout: 30_000,
   });
-  await expect(line).toBeFocused();
-  await expect(offer(page, "report.csv", "row 3")).toHaveCount(0);
-  await expect(reader(page)).toHaveCount(0);
+  await offer(page, "report.csv", "row 3").click();
+  await expect(transcript(page).getByTestId("cited-many")).toBeVisible({ timeout: 30_000 });
+  await expect(choices(page, "report.csv")).toHaveCount(1);
+  await choices(page, "report.csv").click();
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
+});
+
+test("#4223: with older messages not loaded, a file whose long name was cut opens, and once it is gone the line says so", async ({
+  page,
+}) => {
+  test.slow();
+  const name = `${"quarterly-stall-takings-".repeat(6)}final.csv`;
+  // Its own bytes, so the stored copy removed is this file's alone.
+  const own = `${PEARS}Medlars,9\n`;
+  // The ending is past the cut: only the rows quoted say that it is a table.
+  const title = quoteTitle(name);
+  expect(title).not.toContain(".csv");
+  const question = QUESTION.replace("report.csv", title);
+  await longTask("Cited Teasel", { [name]: own }, [name], [], question);
+  await openLong(page, "Cited Teasel");
+  const open = offer(page, title, "row 3");
+  await open.click();
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
+
+  // The engine no longer keeps its content: the page, opened again, finds that out at the press.
+  const hash = createHash("sha256").update(own).digest("hex");
+  rmSync(join(dirname(botsRoot()), "files", hash));
+  await openLong(page, "Cited Teasel");
+  await open.click();
+  await expect(reader(page).getByTestId("artifact-failed")).toContainText("This file is gone.", {
+    timeout: 30_000,
+  });
+  await expect(transcript(page).getByTestId("cited-gone")).toHaveText(`${title} is gone.`);
+  await expect(open).toHaveCount(0);
+
+  // Still said once the message that brought the file is loaded.
+  await loadOlder(page, name, 1);
+  await expect(transcript(page).getByTestId("cited-gone")).toHaveText(`${title} is gone.`);
+  await expect(open).toHaveCount(0);
 });
 
 test("#3880: with older messages not loaded and the task's list unreadable, nothing opens and the line says so, and a press with the list back opens the file", async ({
@@ -411,6 +683,50 @@ test("#3880: with older messages not loaded and the task's list unreadable, noth
   await open.click();
   await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
   await expect(transcript(page).getByText("Couldn't load this task's files.")).toHaveCount(0);
+});
+
+test("#4223: another file opened while the task's list is read stays open", async ({ page }) => {
+  test.slow();
+  await longTask(
+    "Cited Spindle",
+    { "report.csv": PEARS, "other.csv": PEARS.replace("Plums", "Figs") },
+    ["report.csv"],
+    ["other.csv"],
+  );
+  let answer: (() => void) | null = null;
+  let answered = false;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    let read: string | null = null;
+    ws.onMessage((message) => {
+      const { id, command } = JSON.parse(String(message)) as BridgeClientMessage;
+      if (read === null && command.type === "listHandedFiles" && command.named) {
+        read = id;
+        answer = () => server.send(message);
+      } else server.send(message);
+    });
+    server.onMessage((message) => {
+      ws.send(message);
+      const result = JSON.parse(String(message)) as { type: string; id?: string };
+      if (result.type === "result" && result.id === read) answered = true;
+    });
+  });
+  await openLong(page, "Cited Spindle");
+  const open = offer(page, "report.csv", "row 3");
+  await open.click();
+  await expect.poll(() => answer !== null).toBe(true);
+  // A newer choice, while the list is on its way.
+  await opener(page, "other.csv").click();
+  await expect(reader(page).getByRole("heading", { name: "other.csv" })).toBeVisible();
+  answer!();
+  await expect.poll(() => answered, { timeout: 30_000 }).toBe(true);
+  // What the list's answer would have opened is on the page by now.
+  await drawn(page);
+  await expect(cell(page, 1, 0)).toHaveText("Figs", { timeout: 30_000 });
+  await expect(reader(page).getByRole("heading", { name: "other.csv" })).toBeVisible();
+  // Pressed again, it is the newest choice.
+  await open.click();
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
 });
 
 test("#3880: a chat left while the task's list is read opens nothing, and a list that can't be read says so", async ({

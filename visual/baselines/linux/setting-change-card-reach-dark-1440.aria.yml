@@ -1,0 +1,5 @@
+- region "Let Otto use this Mac without asking? Needs your answer.":
+  - heading "Let Otto use this Mac without asking?" [level=2]
+  - paragraph: In all its chats and routines, until you turn it off.
+  - button "Allow"
+  - button "Don't allow"

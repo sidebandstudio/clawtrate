@@ -27,6 +27,11 @@ export type UpdateInstallRefusal =
   | "build-not-signed"
   | "windows-install-pending-trial"
   | "no-installer-path"
+  /**
+   * Windows: the installer's own check for a running app can't read the path of this copy's
+   * folder, which holds a single quote, so the copy updates only by running the installer.
+   */
+  | "windows-folder-quote"
   | "artifact-changed"
   | "mac-designated-requirement"
   | "inspection-failed"
@@ -200,6 +205,11 @@ export interface DesktopUpdateSnapshot {
    * turned it off. Absent where the host can't (every system but the Mac).
    */
   idleInstall?: boolean;
+  /**
+   * Set while the update in `state` installs with no press once the Mac is idle, by all the host
+   * goes by: the switches above, that nothing asks for a password, and that it wasn't tried before.
+   */
+  installsByItself?: true;
   whatsNew?: {
     /** Builds newer than the running one, up to the one offered, newest first. */
     readonly coming: ReadonlyArray<{ readonly version: string; readonly items: readonly string[] }>;

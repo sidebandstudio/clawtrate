@@ -4,15 +4,19 @@
 // `too-old`, `too-new`, `gone`), the app on its bots while they load (`loading`) or with them read
 // (`ready`), or an open one
 // with an offer (`device-removed`, `computer-removed`, `opened-without`, `unfinished`,
-// `session-unreadable`, `sharing-off`, `no-secure-storage`), with sharing off too (`…-sharing-off`),
+// `session-unreadable`, `sharing-off`, `no-secure-storage`, `let-in`), with sharing off too (`…-sharing-off`),
 // or with none (`bare`), waiting for a yes there (`waiting`), or that wait ended (`declined`,
 // `expired`, `closed`), or none could start (`nobody`). The app is on its bots, or beside an engine of its own with `-beside`.
+// Two are only beside: `both-beside`, a bot on each side, and `own-empty-beside`, the app's own engine
+// with none; the background engine is listed there as the host lists it.
 // `answer` (`?backgroundanswer=`) is what every press ends in: `done` unless named.
 
 import {
   BACKGROUND_ENGINE_SAYS,
+  WHILE_OPEN,
   type BackgroundEngine,
   type BackgroundEngineAnswer,
+  type BotHome,
   type BridgeCommand,
   type ClawtrateState,
 } from "@clawtrate/core";
@@ -27,8 +31,18 @@ const OFFERS = [
   "session-unreadable",
   "sharing-off",
   "no-secure-storage",
+  "let-in",
 ] as const;
-const ANSWERS = ["done", "changed", "sharing-off", "working", "busy", "failed", "refused"] as const;
+const ANSWERS = [
+  "done",
+  "changed",
+  "sharing-off",
+  "working",
+  "sending",
+  "busy",
+  "failed",
+  "refused",
+] as const;
 
 /** What the host tells the window for `background`, or null for a name it doesn't know. */
 export function backgroundEngineOf(background: string): BackgroundEngine | null {
@@ -50,6 +64,7 @@ export function backgroundEngineOf(background: string): BackgroundEngine | null 
   if (state) return { state, app };
   const open = { state: "open", version: "1.5.0", sharing: true, app } as const;
   if (name === "loading" || name === "ready" || name === "bare") return open;
+  if (beside && (name === "both" || name === "own-empty")) return open;
   if (name === "waiting") return { ...open, join: PICTURE_WAIT_HERE };
   const ended = (["declined", "expired", "closed", "nobody"] as const).find(
     (each) => each === name,
@@ -77,9 +92,14 @@ export function onBackgroundEngine(
     engine: true as const,
     computer: "this Mac",
     scopes: [...new Set([...state.connection.scopes, "owner", "manage"])],
-    backgroundEngine: engine,
+    backgroundEngine: {
+      ...engine,
+      ...(engine.offer === "let-in" && state.bots.length > 0 && { lists: true as const }),
+    },
   };
   if (engine.app === "beside") return { ...state, connection };
+  // Its name on the network, said only once that engine has let the app in.
+  if (ready) connection.gatewayName = "studio.local";
   if (ready) {
     const { gatewayId, target, connectedAt } = connection;
     const read = { gatewayId, target, connectedAt };
@@ -96,6 +116,39 @@ export function onBackgroundEngine(
     discovery: { ...state.discovery, tasksRead: null, botsRead: null },
     connection: { ...connection, status: engine.state === "open" ? "connecting" : "reconnecting" },
   };
+}
+
+/**
+ * The two sides of this Mac as the host lists them, by its names. `both-beside`: the app on its own
+ * engine with Otto, and the background engine with Pip. `own-empty-beside`: the app's own engine with
+ * no bots, and the app on the background engine with both. Any other state lists none.
+ */
+export function withBothSides(state: ClawtrateState, background: string): ClawtrateState {
+  if (background !== "both-beside" && background !== "own-empty-beside") return state;
+  const empty = background === "own-empty-beside";
+  const side = (current: boolean, ids: readonly string[]) => ({
+    current,
+    connected: true,
+    gatewayId: current ? state.connection.gatewayId : "other-side",
+    bots: state.bots.filter((bot) => ids.includes(bot.id)),
+    tasksByBot: Object.fromEntries(ids.map((id) => [id, state.tasksByBot[id] ?? []])),
+  });
+  const own: BotHome = {
+    ...side(!empty, empty ? [] : ["otto"]),
+    id: "here",
+    name: `This Mac, ${WHILE_OPEN}`,
+    kind: "here",
+  };
+  const other: BotHome = {
+    ...side(empty, empty ? ["otto", "pip"] : ["pip"]),
+    id: "background",
+    name: "This Mac",
+    ownName: "This Mac",
+    kind: "code",
+    thisMac: true,
+  };
+  const { id: botHomeId, bots, tasksByBot } = empty ? other : own;
+  return { ...state, bots, tasksByBot, botHomeId, botHomes: [own, other] };
 }
 
 /** The answer to a background engine command, or undefined for any other command. */

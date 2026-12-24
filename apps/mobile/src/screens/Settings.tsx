@@ -9,6 +9,7 @@ import {
 } from "@clawtrate/core";
 import {
   Button as UIButton,
+  DatePicker,
   Form,
   HStack,
   Host,
@@ -109,7 +110,7 @@ import { Access } from "../components/Access.tsx";
 import { settingsColumn } from "../components/SettingsRows.tsx";
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { Cleartext, ForgetComputer } from "./Connect.tsx";
-import { dotColor, SHEET_TURNS, Txt, type DotTone } from "../components/ui.tsx";
+import { dotColor, mainButton, SHEET_TURNS, Txt, type DotTone } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import type { Permission } from "../host/push.ts";
 import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
@@ -136,15 +137,13 @@ import {
   workingBots,
   type UpdatePress,
 } from "../presentation/engine-update.ts";
-import { Usage, USAGE_TITLE } from "./Usage.tsx";
+import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
+import { OWNER_UPDATES, runsComputer } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
-import {
-  noPlanLimits,
-  planCard,
-  plansOf,
-  PLAN_SECTION,
-} from "../../../../packages/ui/src/usage/words.ts";
+import { NOTIFICATIONS_PAGE_WORDS as N } from "../../../../packages/ui/src/settings/notifications-words.ts";
+import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
+import { toldPlans } from "../presentation/usage.ts";
 import { useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
 import type { ModifierConfig } from "@expo/ui/swift-ui/modifiers";
@@ -523,7 +522,7 @@ function NotificationSwitches({
 }: {
   push: Push;
   pushKinds: boolean;
-  results?: { kinds: typeof NOTIFICATION_KINDS; showWords: boolean };
+  results?: { kinds: typeof NOTIFICATION_KINDS; showWords: boolean; quiet: boolean };
 }) {
   const { offKinds } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
   const kinds = results?.kinds ?? NOTIFICATION_KINDS;
@@ -556,7 +555,42 @@ function NotificationSwitches({
           ))}
         </Group>
       )}
+      {(!results || results.quiet) && <QuietHoursGroup push={push} pushKinds={pushKinds} />}
     </>
+  );
+}
+
+/** This phone's own quiet hours, sent to the engine with its time zone (`push.ts`). */
+function QuietHoursGroup({ push, pushKinds }: { push: Push; pushKinds: boolean }) {
+  const { quiet } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
+  const time = (which: "from" | "to", title: string) => (
+    <DatePicker
+      testID={`quiet-hours-${which}`}
+      title={title}
+      displayedComponents={["hourAndMinute"]}
+      selection={new Date(2000, 0, 1, quiet[which].hour, quiet[which].minute)}
+      onDateChange={(picked) =>
+        push.setQuiet({
+          ...quiet,
+          [which]: { hour: picked.getHours(), minute: picked.getMinutes() },
+        })
+      }
+      modifiers={pushKinds ? [] : [disabled(true)]}
+    />
+  );
+  return (
+    <Group>
+      <SwitchRow
+        id="quiet-hours"
+        label={N.quiet}
+        line={N.phoneQuietLine}
+        on={quiet.on}
+        off={!pushKinds}
+        onSwitch={(on) => push.setQuiet({ ...quiet, on })}
+      />
+      {quiet.on && time("from", N.from)}
+      {quiet.on && time("to", N.until)}
+    </Group>
   );
 }
 
@@ -744,9 +778,11 @@ function GatewayDetails({
           engine &&
           !updateRow && (
             <Words style="footnote" color="text-muted" testID="engine-update-access">
-              {connection.status === "connected"
-                ? "This iPhone doesn't have permission to install updates."
-                : "Reconnect to check for updates."}
+              {connection.cantRunComputer === true
+                ? OWNER_UPDATES
+                : connection.status === "connected"
+                  ? "This iPhone doesn't have permission to install updates."
+                  : "Reconnect to check for updates."}
             </Words>
           )
         }
@@ -836,13 +872,7 @@ function GatewayDetails({
       {marking?.row && <OwnMarkRow row={marking.row} onPress={press} />}
       <Hosted>
         <View style={{ gap: S["space-5"] }}>
-          <Access
-            connection={connection}
-            testID="settings-access"
-            cleartextShown
-            stamp={stamp}
-            briefReadOnly
-          />
+          <Access connection={connection} testID="settings-access" briefReadOnly />
           {engineSession && <ForgetComputer computer={machine!} destructive />}
           {marking?.sheet && (
             <OwnMarkSheet sheet={marking.sheet} onPress={press} onClose={() => press("close")} />
@@ -920,6 +950,7 @@ export function Settings({
   layout,
   fullScreen = false,
   onStack = false,
+  atOwnMark = false,
   stackComputer,
 }: {
   appearance: Appearance;
@@ -941,6 +972,8 @@ export function Settings({
   fullScreen?: boolean;
   /** A sheet screen on the app's stack, not a modal of its own. */
   onStack?: boolean;
+  /** Opened at this device's own row: the page of the computer its chats are on (`OthersChat`). */
+  atOwnMark?: boolean;
   stackComputer?: RefObject<Runtime | null>;
   visible: boolean;
   onClose: () => void;
@@ -953,6 +986,13 @@ export function Settings({
   const [choice, setChoice] = useState<Runtime | null>(null);
   const { c, scheme } = useTheme();
   const [route, setRoute] = useState<string[]>([]);
+  const atMark = visible && atOwnMark;
+  const [shownAtMark, setShownAtMark] = useState(false);
+  if (atMark !== shownAtMark) {
+    setShownAtMark(atMark);
+    // The path the Computers row and this computer's row would take, so Back goes through them.
+    if (atMark) setRoute(["gateways", multiple ? `machine-${home.generation}` : "gateway"]);
+  }
   const pathEnd = route.at(-1) ?? null;
   const detail = machines.find((each) => pathEnd === `machine-${each.generation}`);
   const machinePage = pathEnd?.startsWith("machine-");
@@ -991,7 +1031,8 @@ export function Settings({
   if (!visible && laidOut) setLaidOut(0);
   const update = state.engineUpdate;
   const phase = update?.phase;
-  const manage = engine === true && !sample && connection.canManage;
+  // Updates are an Owner's: no Check for updates, and no check as Settings opens, for the rest.
+  const manage = engine === true && !sample && connection.canManage && runsComputer(connection);
   const asked = updateAsked(update);
   const result = updateEnded(update);
   const machine = engine
@@ -1134,7 +1175,7 @@ export function Settings({
   const matches = (words: string) => terms.every((term) => words.toLowerCase().includes(term));
   // On the engine, Usage is the plans: its title, and a row a plan on top of Settings.
   const usageTitle = engine ? PLAN_SECTION : USAGE_TITLE;
-  const plans = engine && !sample ? plansOf(state.accounts.accounts, state.usage?.limits) : [];
+  const plans = engine && !sample ? toldPlans(state.accounts.accounts, state.usage?.limits) : [];
   const planRows = plans.filter(({ name }) => matches(`${redact(name)} plan usage limits reset`));
   const showUsage = plans.length === 0 && matches(`${usageTitle} usage limits`);
   const subscriptions =
@@ -1178,6 +1219,7 @@ export function Settings({
     matches(`${alertTerms} ${label} ${kind === "approval" ? "approvals" : ""}`),
   );
   const showWords = !!push?.showWords && matches(`${alertTerms} show what bots say previews`);
+  const quiet = matches(`${alertTerms} ${N.quiet} ${N.from} ${N.until}`);
   const chats =
     !sample && !engine
       ? DEVICE_SWITCHES.filter(({ label, note }) => matches(`${W.conversation} ${label} ${note}`))
@@ -1274,7 +1316,7 @@ export function Settings({
             label="Connect to your computer"
             testID="settings-leave-sample-bots"
             onPress={sample.leave}
-            modifiers={[buttonStyle("borderedProminent")]}
+            modifiers={mainButton(c)}
           />
         )}
       </Group>
@@ -1331,13 +1373,13 @@ export function Settings({
     ),
     push &&
       permission &&
-      (kinds.length > 0 || showWords) &&
+      (kinds.length > 0 || showWords || quiet) &&
       (searching && permission === "granted" ? (
         <NotificationSwitches
           key="alerts"
           push={push}
           pushKinds={connection.pushKinds === true}
-          results={{ kinds, showWords }}
+          results={{ kinds, showWords, quiet }}
         />
       ) : (
         <NotificationsGroup key="alerts" push={push} permission={permission} />
@@ -1708,6 +1750,18 @@ export function Settings({
         accessibilityViewIsModal={inline}
         onAccessibilityEscape={inline ? close : undefined}
       >
+        {/* iOS makes the app's first hosted page and first Gauge slowly, over several frames, and a
+          plan page pushed meanwhile slides in blank. Once Settings is on screen, so its opening
+          doesn't wait for them, it makes both out of sight (#3220). */}
+        {laidOut > 0 && (
+          <View
+            accessibilityElementsHidden
+            pointerEvents="none"
+            style={{ position: "absolute", width: 1, height: 1, opacity: 0 }}
+          >
+            <Host style={{ flex: 1 }}>{hosted(<Bar width={0} limit />)}</Host>
+          </View>
+        )}
         {/* The bar keeps the last items it was given, so Settings fills it whenever it shows, and
           again each time a SwiftUI stack appears or resizes, which clears them. A page's Back is
           its stack's own. */}

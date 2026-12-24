@@ -19,14 +19,7 @@
     - button "Close-up"
     - button "Wide" [pressed]
   - text: Atmosphere
-  - combobox "Atmosphere":
-    - option "None"
-    - option "Pollen"
-    - option "Embers"
-    - option "Stars"
-    - option "Snow" [selected]
-    - option "Petals"
-    - option "Rain"
+  - 'button "Atmosphere: Snow"': Snow
   - text: Motion
   - group "Motion":
     - button "Off"

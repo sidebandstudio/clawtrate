@@ -3,7 +3,7 @@
 import type { EngineSocket } from "@clawtrate/engine-client";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { keyedSocket, showsKey } from "../src/host/key-way.ts";
 import { engineWithKey } from "./key-engine.ts";
@@ -35,6 +35,21 @@ it("#4124: an engine that shows another key is told nothing, and its connection 
   await ended;
   expect(engine.heard).toEqual([]);
   expect(await showsKey(keyedSocket(engine.dial(), other.key))).toBe(false);
+});
+
+it("#4551: it says once what was there in place of the key, and that nothing was as it opens", async () => {
+  const engine = await engineWithKey();
+  const other = await engineWithKey();
+  for (const [key, what] of [
+    [engine.key, null],
+    [other.key, "other"],
+  ] as const) {
+    const found = vi.fn();
+    const socket = keyedSocket(engine.dial(), key, found);
+    expect(await opened(socket)).toBe(what === null);
+    expect(found.mock.calls).toEqual([[what]]);
+    socket.close();
+  }
 });
 
 it("#4124: what shows no key at all is told nothing", async () => {

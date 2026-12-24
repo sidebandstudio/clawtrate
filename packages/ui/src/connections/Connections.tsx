@@ -23,6 +23,7 @@ import { Avatar } from "../Avatar.tsx";
 import { BackIcon, HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { changersLine } from "../bots/changed-words.ts";
+import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { chatBotId } from "../selection.ts";
 import { SettingsPage } from "../settings/parts.tsx";
 import {
@@ -153,6 +154,7 @@ export function useConnectionsSection({
   const bridge = useBridge();
   const land = useLanding();
   const state = useClawtrateState();
+  const { people } = state;
   const accounts = state.connections?.accounts ?? NO_ACCOUNTS;
   const reviewed = state.connections?.reviewed ?? 0;
   const { gatewayId, target, hello } = state.connection;
@@ -206,9 +208,9 @@ export function useConnectionsSection({
   // A refusal, the answer of an account's last write when it went wrong (a write that worked is
   // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
   // on that account's page, while that bot is shown. It goes only when a new write for that
-  // account is sent, or the account leaves the list; moving between pages never clears it. One from
-  // setting up a task has what was `asked`: a dropped connection leaves it, so it is said once the
-  // account is back, and it goes once all of that is on.
+  // account is sent, or the account leaves the list; moving between pages never clears it, and a
+  // dropped connection leaves it, so it is said once the account is back. One from setting up a
+  // task has what was `asked`, and goes once all of that is on.
   const [answers, setAnswers] = useState<
     Readonly<
       Record<
@@ -228,6 +230,8 @@ export function useConnectionsSection({
   const leaves = useRef(new Map<string, number>());
   const listed = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
+    // No list, as on a dropped connection, doesn't mean an account left.
+    if (accounts === NO_ACCOUNTS) return;
     const now = new Set(accounts.map((each) => each.id));
     for (const was of listed.current)
       if (!now.has(was)) leaves.current.set(was, (leaves.current.get(was) ?? 0) + 1);
@@ -236,7 +240,7 @@ export function useConnectionsSection({
       const kept = Object.entries(held).filter(([of, { botId: to, asked }]) => {
         if (!asked || to === undefined) return now.has(of);
         const on = accounts.find((each) => each.id === of);
-        if (!on) return accounts.length === 0;
+        if (!on) return false;
         const allowed = allowedFor(on, to);
         return asked.some((ability) => !allowed.includes(ability));
       });
@@ -989,6 +993,8 @@ export function useConnectionsSection({
             )}
           </div>
         )}
+        {/* With Settings › People they stand at its foot (`deletedPlace`). */}
+        {people === undefined && <DeletedBots />}
         {over === "task" && (
           <SetUpTaskDialog
             accounts={accounts}

@@ -8,14 +8,17 @@
 import {
   gatewayStamp,
   refusedUndoUnfinished,
+  refusedUndoUnknown,
   type EngineLine,
   type LimitLowered,
   type TranscriptItem,
 } from "@clawtrate/core";
 import { useState } from "react";
+import { runsComputer } from "../access.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { askingTurnedOffWords } from "../cards/stop-asking-words.ts";
-import { availableMac } from "../format.ts";
+import { allowedOn, availableMac } from "../format.ts";
+import { aboutItsMac, macAsk } from "../needs-you/words.ts";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import {
   addedLineWords,
@@ -128,8 +131,11 @@ export function AddedLine({
     accounts.status === "ready",
     account === undefined ? 0 : botsOn(account, accounts.bindings).length,
     canChangeBots(state.connection),
-    state.engineAgents?.find((each) => each.agent === line.agent)?.canSignIn === true,
+    runsComputer(state.connection) &&
+      state.engineAgents?.find((each) => each.agent === line.agent)?.canSignIn === true,
   );
+  // With several people on the engine, its Undo is the original owner's alone.
+  const undoes = shows.undo && state.connection.ownersAlone !== true;
   const undo = () => {
     const { addId } = line;
     setPressed({ addId, refused: null });
@@ -154,7 +160,7 @@ export function AddedLine({
         {words}
         {shows.refused !== null && <span>{` ${UNDO_REFUSED} ${shows.refused}`}</span>}
       </p>
-      {(shows.undo || shows.signIn) && (
+      {(undoes || shows.signIn) && (
         <div className="name-line-actions">
           {shows.signIn && (
             <button
@@ -167,7 +173,7 @@ export function AddedLine({
               {FIRST_RUN_WORDS.signIn}
             </button>
           )}
-          {shows.undo && (
+          {undoes && (
             <button
               type="button"
               className="button"
@@ -244,7 +250,10 @@ export function SettingLine({
     stands ? pressed : null,
     canChangeBots(state.connection) &&
       // Its access to the Mac: only who may change that may put it back.
-      !(line.kind === "mac-view-only" && availableMac(state.connection) === undefined) &&
+      !(
+        line.kind === "mac-view-only" &&
+        (availableMac(state.connection) === undefined || !runsComputer(state.connection))
+      ) &&
       !(line.kind === "run-setting-changed" && levelGone(line, state.accounts.bindings)),
   );
   const undo = () => {
@@ -318,25 +327,31 @@ export function SettingLine({
 
 /**
  * A bot's change to one of the person's settings (#3873): one line and one Undo for every such
- * setting, in the engine's own words, `text`. Undo, while this connection may change settings, puts
+ * setting, in the engine's own words, `text`, with the bot's Mac named as this device knows it. Undo, while this connection may change settings, puts
  * back what was there; once the record says so, the engine's words say it, on every device. A newer
  * change of the setting takes Undo away. A refusal is said after the line, and Undo goes, unless
  * pressing it again may work, as with a computer's name while its app isn't open.
  */
 export function SettingChangeLine({
   change,
-  text,
+  text: said,
 }: {
   change: NonNullable<TranscriptItem["settingChange"]>;
   text: string;
 }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
+  const whole = aboutItsMac(change) ? macAsk(said, allowedOn(connection)) : said;
+  // What a change still lacks to hold is on a line of its own (#5129).
+  const [text = "", more] = whole.split("\n");
   const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
   const shows = skillLineShows(
     { kind: "setting", undone: change.undone },
     pressed?.changeId === change.changeId ? pressed : null,
-    canChangeBots(connection) && !change.replaced,
+    // A setting of one device's app is undone by that device's person, whatever else they may change.
+    (change.yours === undefined
+      ? canChangeBots(connection) && connection.ownersAlone !== true
+      : change.yours && connection.status === "connected") && !change.replaced,
   );
   const undo = () => {
     const { changeId } = change;
@@ -348,6 +363,7 @@ export function SettingChangeLine({
           changeId,
           refused: error instanceof Error ? error.message : String(error),
           again: refusedUndoUnfinished(error),
+          whole: refusedUndoUnknown(error),
         }),
     );
   };
@@ -360,7 +376,9 @@ export function SettingChangeLine({
     >
       <p className="name-line-words" role="status">
         {text}
-        {shows.refused !== null && ` ${UNDO_REFUSED} ${shows.refused}`}
+        {more !== undefined && <span className="name-line-more">{more}</span>}
+        {shows.refused !== null &&
+          (pressed?.whole ? ` ${shows.refused}` : ` ${UNDO_REFUSED} ${shows.refused}`)}
       </p>
       {shows.undo && (
         <div className="name-line-actions">

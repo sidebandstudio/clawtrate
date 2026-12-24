@@ -177,6 +177,7 @@ describe("the plan", () => {
     const updates = "e2e-updates/updates.spec.ts";
     const launch = "e2e-packaged/console-close.spec.ts";
     const tests = { macos: true, windows: true, "macos-package": false, "windows-package": false };
+    const installers = { "macos-package": true, "windows-package": true };
     for (const event of ["pull_request", "merge_group", "push"]) {
       const on = (...files: string[]) => plan({ event, files }).plan;
       for (const file of [
@@ -202,30 +203,28 @@ describe("the plan", () => {
         ...tests,
         macos: false,
         windows: false,
-        "windows-package": true,
+        ...installers,
       });
-      expect(on(updates, launch)).toMatchObject({ ...tests, "windows-package": true });
-      expect(on("e2e-packaged/desktop-driver.ts")).toMatchObject({
-        ...tests,
-        "windows-package": true,
-      });
+      expect(on(updates, launch)).toMatchObject({ ...tests, ...installers });
+      expect(on("e2e-packaged/desktop-driver.ts")).toMatchObject({ ...tests, ...installers });
       for (const file of [
         "apps/desktop/src/main/index.ts",
         "packages/engine/src/index.ts",
         "pnpm-lock.yaml",
         "unknown/file.ts",
       ])
-        expect(on(updates, file), file).toMatchObject({
-          ...tests,
-          "macos-package": true,
-          "windows-package": true,
-        });
+        expect(on(updates, file), file).toMatchObject({ ...tests, ...installers });
     }
   });
 
-  it("#2761: the installed app checks run on Windows and shared update inputs keep both platforms", () => {
+  it("#2761: the installed app checks run on both platforms, and shared update inputs keep both", () => {
     for (const file of ["e2e-packaged/console-close.spec.ts", "e2e-packaged/launch.spec.ts"]) {
-      expect(pr([file])).toEqual({ ...UNIT_ONLY, code: true, "windows-package": true });
+      expect(pr([file])).toEqual({
+        ...UNIT_ONLY,
+        code: true,
+        "macos-package": true,
+        "windows-package": true,
+      });
       expect(pr([file, "apps/desktop/src/main/index.ts"]).macos).toBe(true);
     }
     for (const file of [
@@ -234,6 +233,17 @@ describe("the plan", () => {
       "e2e-updates/updates.spec.ts",
     ])
       expect(pr([file]), file).toMatchObject({ macos: true, windows: true });
+  });
+
+  it("#309: a change to the update helper or its guard's test runs the guard on Windows", () => {
+    for (const file of [
+      "apps/desktop/src/main/windows-install.ts",
+      "apps/desktop/src/main/inspect-update-file.ts",
+      "apps/desktop/src/main/private-update-directory.ts",
+      "apps/desktop/test/update/windows-install-guard.test.ts",
+    ])
+      for (const event of ["pull_request", "merge_group", "push"])
+        expect(plan({ event, files: [file] }).plan.windows, `${file} on ${event}`).toBe(true);
   });
 
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
@@ -257,6 +267,30 @@ describe("the plan", () => {
     });
     // A desktop unit test the Windows job doesn't run runs only lint, typecheck and unit tests.
     expect(pr(["apps/desktop/test/engine-runtime.test.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+  });
+
+  it("#4005: runs the Windows and macOS jobs for the first window's probe and the trial files it loads, and not for the rest of the trial", () => {
+    const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
+    expect(pr(["apps/desktop/test/windows-trial-native.test.ts"])).toEqual(unitAndWindows);
+    // The update tests, which both desktop jobs run, walk the first window with the probe.
+    for (const file of [
+      "e2e-packaged/windows-beta/first-window.ts",
+      "e2e-packaged/windows-beta/app.ts",
+      "e2e-packaged/real-update/verdict.ts",
+    ])
+      expect(pr([file]), file).toEqual({ ...unitAndWindows, "windows-package": true, macos: true });
+    // The probe imports neither the trial nor its unit test, which the unit job runs.
+    for (const file of [
+      "e2e-packaged/windows-beta/trial.ts",
+      "e2e-packaged/windows-beta/installed.ts",
+    ])
+      expect(pr([file]), file).toEqual({ ...UNIT_ONLY, code: true, "windows-package": true });
+    expect(pr(["apps/desktop/test/windows-trial.test.ts"])).toEqual({ ...UNIT_ONLY, code: true });
+    // A draft still runs only the quick jobs.
+    expect(pr(["e2e-packaged/windows-beta/first-window.ts"], { quick: true })).toEqual({
       ...UNIT_ONLY,
       code: true,
     });
@@ -476,7 +510,8 @@ describe("the plan", () => {
     expect(client.shards).toHaveLength(5);
     for (const event of ["pull_request", "merge_group"]) {
       const run = { event, files: [helper, test] };
-      expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true });
+      // And the windows job, whose check of With Tailscale to a second app loads the helper.
+      expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true, windows: true });
       expect(unitJobs(run)).toEqual(client);
       expect(unitJobs({ event, files: [source] })).toEqual(client);
       expect(

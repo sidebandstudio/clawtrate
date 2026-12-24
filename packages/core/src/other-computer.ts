@@ -3,8 +3,14 @@
 // holds the paired session and answers these; a window only says what was pressed.
 
 import type { JoinWait } from "./joining.ts";
-import type { KeyMissing } from "./phone-wifi.ts";
-import type { ConnectionState } from "./types.ts";
+import type { KeyMissing, MarkMissing } from "./phone-wifi.ts";
+import type { ConnectionState, KeyFound } from "./types.ts";
+
+/**
+ * The end of the name of the app's own engine while this Mac's background engine is listed beside it
+ * ("This Mac, while Clawtrate is open"): until when its bots work.
+ */
+export const WHILE_OPEN = "while Clawtrate is open";
 
 /** The other computer the host remembers, on the connection the window draws. */
 export type OtherComputer = {
@@ -51,7 +57,15 @@ export type BackgroundEngine = {
     | "unfinished"
     | "sharing-off"
     /** The person chose to open Clawtrate without it, and hasn't connected again since. */
-    | "opened-without";
+    | "opened-without"
+    /**
+     * It let the app in, by a yes the app waited for or while something went on here: Clawtrate
+     * restarts on it, or lists it beside bots of the app's own, at the person's Connect alone, with
+     * no other yes.
+     */
+    | "let-in";
+  /** With `let-in`: the app's own engine holds something, so Connect lists it there and doesn't restart. */
+  lists?: true;
   /** The app is open on its bots (`on`), or on an engine of its own beside it (`beside`). */
   app: "on" | "beside";
   /**
@@ -77,6 +91,17 @@ export const connectionEnded = ({
     // The error is another computer's while that one is in use.
     (error?.code === "DEVICE_SESSION_ENDED" && !otherComputer?.current));
 
+/**
+ * The engine let this device in and lets it do nothing, as its last welcome said: its owner hasn't
+ * marked it as theirs yet. One whose session ended is refused instead.
+ */
+export const waitsForMark = ({
+  engine,
+  hello,
+  scopes,
+}: Pick<ConnectionState, "engine" | "hello" | "scopes">): boolean =>
+  engine === true && hello > 0 && scopes.length === 0;
+
 /** What a screen drew of the background engine when the person pressed one of its buttons. */
 export type BackgroundEngineDrawn = Pick<BackgroundEngine, "state" | "offer" | "app">;
 
@@ -84,12 +109,14 @@ export type BackgroundEngineDrawn = Pick<BackgroundEngine, "state" | "offer" | "
 export type BackgroundEngineAnswer =
   /** Done: Clawtrate restarts, or This Mac is listed, or what the look found is on the state. */
   | { kind: "done" }
-  /** What the screen drew isn't so any more: nothing was done, and the state says what is. */
+  /** What the screen drew isn't so any more, and the state says what is; Clawtrate goes on. */
   | { kind: "changed" }
   /** Its sharing is off, and the press didn't agree to turn it on: nothing was asked of it. */
   | { kind: "sharing-off" }
-  /** One of the app's own bots is working, so Clawtrate doesn't restart. */
+  /** Something goes on here that a restart would end or lose, so Clawtrate doesn't restart. */
   | { kind: "working" }
+  /** The same, for a message on its way to a bot and nothing else: it ends by itself. */
+  | { kind: "sending" }
   /** Nothing was done for now: `message` says why, and when to press again. */
   | { kind: "busy"; message: string }
   /** It didn't connect, and nothing is left there: "Couldn't connect. Press Try again." */
@@ -139,6 +166,8 @@ export type OtherComputerAnswer =
   | { kind: "cancelled" }
   /** Nothing answered at its address. */
   | { kind: "unreachable"; name: string }
+  /** What answered there didn't show the key the code came with (`found`): the code wasn't sent. */
+  | { kind: "key"; name: string; found: KeyFound }
   /**
    * A link a computer made for itself, and no engine the app reaches showed its key, or not at its
    * address: the code went nowhere.
@@ -148,9 +177,10 @@ export type OtherComputerAnswer =
   | { kind: "failed"; name: string; reason?: string }
   /**
    * Kept, but it couldn't be switched to as Switch does, its bots not here yet: by the name it is
-   * listed by, and its bot home, which says how that goes on.
+   * listed by, and its bot home, which says how that goes on. `waited`: let in by a yes it waited
+   * for, so it was only listed, and the app stays where the person is.
    */
-  | { kind: "added"; name: string; homeId: string }
+  | { kind: "added"; name: string; homeId: string; waited?: true }
   /**
    * For a code pasted on a listed computer's page: the code worked and its new session is kept, but
    * its connection isn't up yet. It goes on trying by itself.
@@ -158,12 +188,20 @@ export type OtherComputerAnswer =
   | { kind: "connecting"; name: string }
   /**
    * For a code pasted on a listed computer's page: it was for another one, connected now by the
-   * name it is listed by, or still `connecting`, and the page's is as it was (`was`: that other one
-   * before: not listed, connected already, or listed and not connected); another change to the
-   * computers runs, and nothing was done; or the page's computer isn't listed any more, and nothing
-   * was done.
+   * name it is listed by, or still `connecting`, and
+   * the page's is as it was (`was`: that other one before: not listed, connected already, or listed
+   * and not connected); another change to the computers runs, and nothing was done; or the page's
+   * computer isn't listed any more, and nothing was done.
    */
-  | { kind: "another"; name: string; was: "new" | "connected" | "away"; connecting?: true }
+  | {
+      kind: "another";
+      /** As inside a sentence. */
+      name: string;
+      /** As the list has it, where that differs: "This Mac". */
+      listed?: string;
+      was: "new" | "connected" | "away";
+      connecting?: true;
+    }
   | { kind: "busy" }
   | { kind: "gone" };
 
@@ -171,11 +209,22 @@ export type OtherComputerAnswer =
  * "Connect a phone" there: a link to that computer, made by its engine. On a machine reached over
  * SSH, `made` also carries the Tailscale name the link leads to and the code's id (never the code)
  * once its engine gives one, and a code its engine didn't make is `refused`, with the machines
- * package's `state` (and `at`).
+ * package's `state` (and `at`). For an app on that engine's own computer, `port-taken` names the
+ * port another program holds, which keeps the engine off the local network.
  */
 export type OtherComputerPhoneCode =
-  | { kind: "made"; link: string; expiresAtMs: number; host?: string; codeId?: string }
+  | {
+      kind: "made";
+      link: string;
+      expiresAtMs: number;
+      host?: string;
+      codeId?: string;
+      /** As `PhoneWifiCode` has it. */
+      waitsForMark?: true;
+    }
   | KeyMissing
+  | { kind: "port-taken"; port: number }
+  | MarkMissing
   | { kind: "failed" }
   | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }
   | { kind: "refused"; state: "phone-code-failed"; at: "status" | "pair" };

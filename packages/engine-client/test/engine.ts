@@ -25,6 +25,7 @@ import {
 } from "@clawtrate/engine";
 import { onTestFinished } from "vitest";
 import { WebSocket } from "ws";
+import { saysWhere } from "../../../test/says-where.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   createEngineClient,
@@ -100,6 +101,8 @@ export async function engine(
     t3Code?: StartEngineOptions["t3Code"];
     remoteTurns?: boolean;
     workHome?: string;
+    /** The people of a shared engine are managed, whatever `PEOPLE` says. */
+    people?: boolean;
   } = {},
 ) {
   // A control socket's path has to be short: macOS's own temporary folder is long.
@@ -127,6 +130,7 @@ export async function engine(
     ...(options.t3Code && { t3Code: options.t3Code }),
     ...(options.remoteTurns && { remoteTurns: true }),
     ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
+    ...(options.people === undefined ? {} : { people: options.people }),
   });
   onTestFinished(() => started.close());
   return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };
@@ -236,6 +240,8 @@ export async function peer(
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
     readsProgress?: boolean;
     showsServiceWaits?: boolean;
+    /** Its app has the people of a shared engine, whatever `PEOPLE` says. */
+    people?: boolean;
     holdsQueued?: boolean;
     liveness?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */
@@ -264,6 +270,7 @@ export async function peer(
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
+    ...(options.people === undefined ? {} : { people: options.people }),
     ...(options.holdsQueued && { holdsQueued: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
@@ -308,11 +315,13 @@ export function until<T>(
   client: EngineClient,
   pick: (state: ClawtrateState) => T | undefined | null | false,
 ): Promise<T> {
+  const here = saysWhere();
   return new Promise((resolve) => {
     const check = () => {
       const found = pick(client.state);
       if (found === undefined || found === null || found === false) return;
       stop();
+      here();
       resolve(found);
     };
     const stop = client.store.subscribe(check);

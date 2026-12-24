@@ -100,8 +100,17 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("list"));
         await connect(page);
         await expect(card(page)).toContainText(
-          "No Clawtrate server can read your Google data or gets your Google sign-in.",
+          "What a bot uses from your mail or calendar goes to its AI provider, such as Anthropic or OpenAI. No Clawtrate server gets your Google sign-in.",
         );
+        await expect(card(page)).not.toContainText("Clawtrate's server");
+        for (const [setting, address] of [
+          ["Claude settings", "https://claude.ai/settings/data-privacy-controls"],
+          ["ChatGPT settings", "https://chatgpt.com/#settings/DataControls"],
+        ] as const)
+          await expect(card(page).getByRole("link", { name: setting })).toHaveAttribute(
+            "href",
+            address,
+          );
         await expect(google(page)).toHaveAttribute("aria-disabled", "true");
         await picture(page, name("choose"));
         await card(page).getByRole("checkbox", { name: "Gmail" }).check();
@@ -112,6 +121,26 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(card(page)).toContainText("Finish signing in with Google in your browser.");
         await expect(card(page).getByRole("button", { name: "Cancel" })).toBeFocused();
         await picture(page, name("waiting"));
+      });
+
+      test("#5314: with only Calendar on offer, Connect Google speaks of the calendar alone", async ({
+        page,
+      }) => {
+        await connections(page, "none", theme, "", "calendar");
+        await connect(page);
+        await expect(card(page)).toContainText("What a bot uses from your calendar goes to");
+        await picture(page, name("calendar-only"));
+      });
+
+      test("#5314: where Slack or Discord is offered, Connect Google says an answer passes through Clawtrate's server", async ({
+        page,
+      }) => {
+        await connections(page, "on", theme, "&services=offered");
+        await connect(page);
+        await expect(card(page)).toContainText(
+          "If you ask in Slack or Discord, the bot's answer passes through Clawtrate's server. It isn't kept there.",
+        );
+        await picture(page, name("services"));
       });
 
       test("#4249: a connected account opens on its page, with every bot off", async ({ page }) => {
@@ -542,6 +571,19 @@ test("#4249: with no account and Google not offered, Settings has no Connections
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=none`);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await expect(settings.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Connections", exact: true })).toHaveCount(0);
+});
+
+test("#3683: with no account in a build without Google sign-in, Settings has no Connections", async ({
+  page,
+}) => {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=none&google=off`,
+  );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await expect(settings.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();

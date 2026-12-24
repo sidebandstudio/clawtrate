@@ -5,6 +5,7 @@ import {
   initialAccountsState,
   initialState,
   type AccountsState,
+  type BotHome,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -114,7 +115,13 @@ function draw(
     chosen = null,
   }: { engine: boolean; first?: boolean; chosen?: string | null },
   list: GatewayAccount[] = [CODEX, CLAUDE, WORK],
-  more: { accounts?: Partial<AccountsState>; connection?: Partial<ConnectionState> } = {},
+  more: {
+    accounts?: Partial<AccountsState>;
+    connection?: Partial<ConnectionState>;
+    homes?: BotHome[];
+    botHomes?: BotHome[];
+    botHomeId?: string;
+  } = {},
 ) {
   // First setup keeps the person's choice for the gateway it was made on.
   if (first && chosen)
@@ -139,7 +146,15 @@ function draw(
     });
   const accounts = accountsOf(list, more.accounts);
   const connection = connectionOf(engine, more.connection);
-  const state = { ...initialState, accounts, connection };
+  const { botHomes, botHomeId } = more;
+  const state = {
+    ...initialState,
+    accounts,
+    connection,
+    ...(more.homes && { botHomeId: more.homes[0]!.id, botHomes: more.homes }),
+    ...(botHomes && { botHomes }),
+    ...(botHomeId && { botHomeId }),
+  };
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge: bridgeOf(state),
@@ -421,6 +436,85 @@ describe("New bot on the engine", () => {
     expect(html).toContain('aria-label="How hard it thinks: High" data-testid="effort-select"');
     expect(html).not.toContain('data-testid="model-plain"');
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
+
+    // #4240: an added subscription that lists its own offers those.
+    const own = [listed("default", "Codex picks", ["low"]), listed("gpt-c", "GPT C", ["low"])];
+    const onWork = draw(
+      { engine: true, chosen: "codex:w1" },
+      [CODEX, { ...WORK, status: "ok", models: own }],
+      { accounts: { models: [model("codex", "Codex picks")] } },
+    );
+    expect(onWork).toContain('data-testid="model-select"');
+    expect(onWork).toMatch(/aria-label="[^"]*: Low" data-testid="effort-select"/);
+  });
+});
+
+describe("New bot's list of computers", () => {
+  it("#5163: this computer has a capital there, and a name a person gave stays as it is", () => {
+    const machine = (name: string, kind: "here" | "code", connected = true) => {
+      const homes = [
+        { id: kind, name, kind, connected, current: true, bots: [], tasksByBot: {} },
+      ] as BotHome[];
+      const html = draw({ engine: true }, undefined, { homes });
+      return /aria-label="(Machine: [^"]*)"/.exec(html)?.[1];
+    };
+    expect(machine("this Mac", "here")).toBe("Machine: This Mac");
+    expect(machine("this Mac", "here", false)).toBe("Machine: This Mac · Offline");
+    expect(machine("this old Mac", "code")).toBe("Machine: this old Mac");
+    expect(machine("this old Mac", "here")).toBe("Machine: this old Mac");
+  });
+});
+
+describe("#3617: Add a bot on a device its owner hasn't marked yet", () => {
+  const home = (id: string, name: string, more: Partial<BotHome> = {}): BotHome => ({
+    id,
+    name,
+    kind: "code",
+    current: false,
+    connected: true,
+    gatewayId: id,
+    bots: [],
+    tasksByBot: {},
+    ...more,
+  });
+  const HERE = home("here", "this Mac", { kind: "here" });
+  const STUDIO = home("studio", "studio", {
+    current: true,
+    gatewayId: "engine",
+    cantMakeBots: true,
+  });
+  const WAITS = "This Mac can add bots on studio once it&#x27;s marked as yours.";
+  const waiting: Partial<ConnectionState> = {
+    hello: 1,
+    scopes: [],
+    canOperate: false,
+    canManage: false,
+    computer: "studio",
+    otherComputer: { name: "studio", host: "studio", current: true, here: "this Mac" },
+  };
+  const drawn = (botHomes: BotHome[]) =>
+    draw({ engine: true }, undefined, { connection: waiting, botHomes, botHomeId: "studio" });
+  const machine = (html: string) => /<div class="b-field b-machine">.*?<\/button>/.exec(html)?.[0];
+
+  it("#3617: the computer that waits is no place for the bot, and another one is asked for", () => {
+    const html = drawn([HERE, STUDIO]);
+    expect(machine(html)).toContain("Choose a machine");
+    expect(html).not.toContain("studio");
+    expect(html).toContain("You can’t create bots on this machine. Choose another.");
+    expect(create(html)).toBeUndefined();
+  });
+
+  it("#3617: once it is marked it is a place again", () => {
+    const { cantMakeBots: _none, ...marked } = STUDIO;
+    expect(machine(drawn([HERE, marked]))).toContain("studio");
+  });
+
+  it("#3617: with no other computer it says why at once, with nothing to fill in", () => {
+    for (const homes of [[STUDIO], [{ ...HERE, ended: true as const }, STUDIO]]) {
+      const html = drawn(homes);
+      expect(html).toContain(WAITS);
+      expect(html).not.toMatch(/<input|<textarea|data-testid="create"/);
+    }
   });
 });
 
