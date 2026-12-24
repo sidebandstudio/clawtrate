@@ -3900,6 +3900,22 @@ export interface MachineModels {
 }
 
 /**
+ * How a shell's `tasks`, only those made or changed since the shell before it on the same
+ * connection, go into the list the client holds: without `gone` and what `tasks` has anew, the held
+ * ones keep their order, and each of `tasks` stands at its place of `at`, the first being 0.
+ */
+export interface ShellChanges {
+  /** How many shells came since the whole one, this one with it: a client that missed one sees it. */
+  nth: number;
+  /** The place of each of `tasks` in the new list, rising. */
+  at: number[];
+  /** The tasks no longer listed. */
+  gone: string[];
+  /** How many tasks the new list has. A client that comes to another number, or missed one, follows again. */
+  of: number;
+}
+
+/**
  * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
  * message first, without their messages; and the bots. A run's step that changed no file sends none,
  * so a task's `updatedAt` and `lastSequence` can be behind it.
@@ -4371,8 +4387,12 @@ export type ClientFrame =
    * task's snapshot has its newest `limit` messages, `FOLLOW_PAGE` at most and when none is asked,
    * and always its turns at work and its open requests.
    */
-  /** With `botTeams`, after a welcome that has it, each shell carries the bot teams too. */
-  | { t: "follow"; stream: "shell"; botTeams?: true }
+  /**
+   * With `botTeams`, after a welcome that has it, each shell carries the bot teams too. With
+   * `changes`, after a welcome that has `shellChanges`, the first shell is whole and each later one
+   * has only the tasks that changed (`ShellChanges`). A follow sent again starts with a whole one.
+   */
+  | { t: "follow"; stream: "shell"; botTeams?: true; changes?: true }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
@@ -4509,6 +4529,8 @@ export type ServerFrame =
        * whole; `open`, that a team can talk in the open (`BotTeamRoute`).
        */
       botTeams?: { proposals?: true; open?: true };
+      /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
+      shellChanges?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
@@ -4627,7 +4649,8 @@ export type ServerFrame =
       connectionId?: string;
       botIds?: string[];
     }
-  | ({ t: "shell" } & Shell)
+  /** With `changed`, `tasks` holds only the tasks that changed since the shell before it. */
+  | ({ t: "shell"; changed?: ShellChanges } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {
       t: "task.snapshot";
@@ -4733,9 +4756,12 @@ export function decodeClientFrame(text: string): ClientFrame {
       return { t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload };
     case "follow": {
       if (frame.stream === "shell") {
-        const teams = frame.botTeams === true;
-        exactKeys(frame, ["t", "stream", ...(teams ? ["botTeams"] : [])]);
-        return { t: "follow", stream: "shell", ...(teams && { botTeams: true as const }) };
+        const asks = {
+          ...(frame.botTeams === true && { botTeams: true as const }),
+          ...(frame.changes === true && { changes: true as const }),
+        };
+        exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);
+        return { t: "follow", stream: "shell", ...asks };
       }
       const optional = ["after", "limit"].filter((key) => key in frame);
       exactKeys(frame, ["t", "stream", "taskId", ...optional]);

@@ -519,6 +519,12 @@ interface Connection {
   shell: boolean;
   /** Its shells carry the bot teams: it asked for them (`follow`). */
   botTeams: boolean;
+  /** After a whole shell it is sent only the tasks that changed: it asked for that (`follow`). */
+  changes: boolean;
+  /** Each task it holds as text, while it is sent only what changed; none before the first shell. */
+  rows: ReadonlyMap<string, string> | undefined;
+  /** How many shells it was sent since the whole one (`ShellChanges`). */
+  nth: number;
   /** Each followed task, with the last sequence this connection has of it. */
   tasks: Map<string, number>;
   /** Each followed task's unfollow of `live`. */
@@ -675,6 +681,15 @@ function raisePayloadLimit(socket: WebSocket): void {
  */
 const inShell = ({ kind, payload }: StoredEvent): boolean =>
   kind !== "item.changed" || payload.changes !== undefined;
+
+/** A shell as the connections shown the same are sent it, with its texts once they are needed. */
+interface ShellView {
+  frame: ShellFrame;
+  whole?: string;
+  /** Each task's row, by its id. */
+  rows?: ReadonlyMap<string, string>;
+}
+type ShellFrame = Extract<ServerFrame, { t: "shell" }>;
 
 /** Throws unless `secret` is long and varied enough to be the owner's. */
 export function checkOwnerSecret(secret: unknown): void {
@@ -992,7 +1007,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const shellFrame = (
     connection: Connection,
     shell = record.shell(clock.now(), tools?.computer !== undefined),
-  ): ServerFrame => {
+  ): ShellFrame => {
     if (isUnclaimed(connection))
       return {
         ...{ t: "shell", sequence: shell.sequence, tasks: [], bots: [], subscriptions: [] },
@@ -1891,9 +1906,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
 
   /**
-   * Whether a shell goes to `connection` now. Each is whole and grows with every chat, so on a slow
-   * link they would pile up until the socket is cut (`MAX_BUFFERED_BYTES`): while one is on its way
-   * no other is sent, and what changed meanwhile goes in the one after it, as it stands then. On its
+   * Whether a shell goes to `connection` now. A whole one grows with every chat, so on a slow link
+   * they would pile up until the socket is cut (`MAX_BUFFERED_BYTES`): while one is on its way no
+   * other is sent, and what changed meanwhile goes in the one after it, as it stands then. On its
    * way until `ws` calls back: the system has taken all of it, not that the app has received it, so
    * what the system's own buffer holds can still be ahead of the next.
    */
@@ -1902,25 +1917,37 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (connection.shellOut !== "no") connection.shellOut = "out, changed since";
     return connection.shellOut === "no";
   };
-  /** Each view's shell as it is sent, until something in it changes: slow connections share it. */
-  const shellTexts = new Map<string, string>();
-  const shellText = (connection: Connection, shell?: Shell): string => {
+  /** Each view's shell, until something in it changes: slow connections share it. */
+  const shellViews = new Map<string, ShellView>();
+  /** The shell `connection` is sent next: whole, or what changed since the one before (`changes`). */
+  const nextShell = (connection: Connection, shell?: Shell): string => {
     const key = shellKey(connection);
-    const text = shellTexts.get(key) ?? JSON.stringify(shellFrame(connection, shell));
-    shellTexts.set(key, text);
-    return text;
+    const view = shellViews.get(key) ?? { frame: shellFrame(connection, shell) };
+    shellViews.set(key, view);
+    const { frame } = view;
+    const held = connection.rows;
+    if (connection.changes)
+      connection.rows = view.rows ??= new Map(
+        frame.tasks.map((task) => [task.id, JSON.stringify(task)]),
+      );
+    const { rows } = connection;
+    if (held === undefined || rows === undefined) return (view.whole ??= JSON.stringify(frame));
+    const nth = (connection.nth += 1);
+    const at = [...frame.tasks.keys()].filter(
+      (place) => rows.get(frame.tasks[place]!.id) !== held.get(frame.tasks[place]!.id),
+    );
+    const gone = [...held.keys()].filter((id) => !rows.has(id));
+    const tasks = at.map((place) => frame.tasks[place]!);
+    return JSON.stringify({ ...frame, tasks, changed: { nth, at, gone, of: rows.size } });
   };
-  const sendShell = (
-    connection: Connection,
-    text = JSON.stringify(shellFrame(connection)),
-  ): void => {
+  const sendShell = (connection: Connection, text = nextShell(connection)): void => {
     connection.shellOut = "out";
     sendText(connection, text, () => {
       const changed = connection.shellOut === "out, changed since";
       connection.shellOut = "no";
       if (!changed || !connection.shell || connection.refused || closing !== undefined) return;
       try {
-        sendShell(connection, shellText(connection));
+        sendShell(connection);
       } catch (error) {
         lastError = error;
       }
@@ -1929,20 +1956,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
   const queueShell = (): void => {
-    shellTexts.clear();
+    shellViews.clear();
     if (shellQueued) return;
     shellQueued = true;
     queueMicrotask(() => {
       shellQueued = false;
       const followers = [...connections].filter(takesShell);
       if (followers.length === 0 || closing !== undefined) return;
+      const texts: string[] = [];
       try {
         const shell = record.shell(clock.now(), tools?.computer !== undefined);
-        for (const connection of followers) shellText(connection, shell);
+        for (const connection of followers) texts.push(nextShell(connection, shell));
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
       }
-      for (const connection of followers) sendShell(connection, shellText(connection));
+      followers.forEach((connection, n) => sendShell(connection, texts[n]!));
     });
   };
   let endedQueued = false;
@@ -2838,6 +2866,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (frame.stream === "shell") {
       connection.shell = true;
       connection.botTeams = frame.botTeams === true;
+      connection.changes = frame.changes === true;
+      connection.rows = undefined;
+      connection.nth = 0;
+      shellViews.clear();
       if (takesShell(connection)) sendShell(connection);
       tunnel?.followed();
       return programs?.followed();
@@ -3287,6 +3319,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       queueSends: true,
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
+      shellChanges: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
       ...(scopes.includes("work") && {
@@ -3577,8 +3610,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           return refuse(connection, "credential");
         return follow(connection, frame);
       case "unfollow":
-        if (frame.stream === "shell") connection.shell = false;
-        else unfollowTask(connection, frame.taskId);
+        if (frame.stream === "shell") {
+          connection.shell = false;
+          connection.rows = undefined;
+        } else unfollowTask(connection, frame.taskId);
         return;
       case "ping":
         return send(connection, { t: "pong" });
@@ -3624,6 +3659,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       lan: lanDoor,
       shell: false,
       botTeams: false,
+      changes: false,
+      rows: undefined,
+      nth: 0,
       tasks: new Map(),
       live: new Map(),
       unseen: new Set(),
