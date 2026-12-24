@@ -341,6 +341,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Task list, connection and the rest: 500 listed tasks across 32 bots, the connection, field names
   - Bot names: 32 lines: a bot's id, its name before and the one it wrote, the record's tag, its read's gateway stamp, whose it was, why not and what Undo read back
   - Bot name changes: the record of changes as last read: 8 changes of a bot's name with the tags of its run and file, its read's gateway stamp
+  - Computers that run bots: 64 computers, with at most 1,024 models of their programs in all
   - Reads of tasks' last rows: 500 listed tasks' rows, each with what its last rows ended with
   - Waiting devices: 16 requests a connection with admin lists, each with what it reports, its scopes and its 4 codes
   - One viewer's snapshot: the state with only its 4 open tasks

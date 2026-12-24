@@ -1173,7 +1173,7 @@ export function TaskInfo({
             pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
           >
-            {!vertical && (
+            {!vertical && !navBar && (
               <ClockRow style={styles.header}>
                 <BackButton label="Back to task info" onPress={goBack} />
               </ClockRow>

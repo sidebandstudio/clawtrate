@@ -2217,6 +2217,11 @@ export type WorkMachine = {
    * so its bots' runs wait until it is removed.
    */
   twoConnected?: true;
+  /**
+   * The models its programs last said they list, each agent's own default first: what a bot there
+   * chooses from (`modelsThere`), also while it is away. Absent until they are read.
+   */
+  models?: CatalogModel[];
 };
 
 /** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */

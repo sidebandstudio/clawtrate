@@ -10,6 +10,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { seenWords } from "../../../packages/ui/src/bots/works-on-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
+import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import type { Attachment } from "../src/task-files.ts";
@@ -101,6 +102,8 @@ async function draw(
   transcript?: unknown,
   attachment?: Attachment,
   bot: Bot = BOT,
+  /** `bar`: pushed on the stack under the system's bar; none, drawn beside the list on the open Duo. */
+  { model, bar }: { model?: "task" | "bot"; bar?: NavBarScreenValue } = {},
 ) {
   const send = vi.fn(async (command: BridgeCommand) => {
     if (command.type === "listTaskFiles") return listTaskFiles();
@@ -125,18 +128,23 @@ async function draw(
       createElement(
         ThemeContext.Provider,
         { value: themeFor("dark") },
-        createElement(TaskInfo, {
-          attachment,
-          besideChat: !!attachment,
-          state: shown,
-          opened: stamp,
-          task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
-          bot,
-          transcript,
-          onClose: () => {},
-          left: 0,
-          onPreviewChat: undefined,
-        } as Parameters<typeof TaskInfo>[0]),
+        createElement(
+          NavBarScreen.Provider,
+          { value: bar ?? null },
+          createElement(TaskInfo, {
+            attachment,
+            besideChat: !!attachment,
+            state: shown,
+            opened: stamp,
+            task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
+            bot,
+            transcript,
+            onClose: () => {},
+            left: 0,
+            onPreviewChat: undefined,
+            model,
+          } as Parameters<typeof TaskInfo>[0]),
+        ),
       ),
     );
   let renderer!: ReactTestRenderer;
@@ -552,6 +560,28 @@ describe("Task details", () => {
       expect(texts(main).filter((text) => text === "Ada")).toHaveLength(1);
       const other = await draw(TASK, files, engine);
       expect(texts(other)).toEqual(expect.arrayContaining(["Water the beds", "Ada"]));
+    },
+  );
+
+  it.each(["task", "bot"] as const)(
+    "#1649: a pushed %s Model page has only the bar's Back; beside the list on the open Duo it keeps its own",
+    async (model) => {
+      const setOptions = vi.fn();
+      const bar = { setOptions, holdBack: vi.fn() };
+      const pushed = await draw(TASK, listed([]), true, state, undefined, undefined, BOT, {
+        model,
+        bar,
+      });
+      expect(byId(pushed, `${model}-model-page`)).toHaveLength(1);
+      expect(setOptions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ headerBackTitle: "Water the beds" }),
+      );
+      expect(byId(pushed, "back")).toEqual([]);
+      const beside = await draw(TASK, listed([]), true, state, undefined, undefined, BOT, {
+        model,
+      });
+      expect(byId(beside, `${model}-model-page`)).toHaveLength(1);
+      expect(buttons(beside)).toContain("Back to task info");
     },
   );
 });
