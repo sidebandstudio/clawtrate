@@ -140,8 +140,8 @@ describe("When a chat link waits for a machine", () => {
     expect(why(STUDIO, [here(), studio({ bots: [] })])).toBe(LINK_WORDS.unread("Studio"));
     expect(why(HERE, [here(), studio()], false)).toBe(LINK_WORDS.unread("This PC"));
     // One machine, with no list of them.
-    expect(why(HERE, undefined, false, offline)).toBe(LINK_WORDS.offline("This machine"));
-    expect(why(HERE, undefined, false)).toBe(LINK_WORDS.unread("This machine"));
+    expect(why(HERE, undefined, false, offline)).toBe(LINK_WORDS.offline("This computer"));
+    expect(why(HERE, undefined, false)).toBe(LINK_WORDS.unread("This computer"));
     expect(why(HERE, undefined, false, { status: "reconnecting", gatewayId: null })).toBe(
       LINK_WORDS.unknown,
     );

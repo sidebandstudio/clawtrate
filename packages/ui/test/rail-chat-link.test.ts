@@ -668,7 +668,7 @@ describe("A chat link taken while another computer connects", () => {
     const only = await launch(alone);
     await only.link(1, link(HERE, "text=Hi"));
     await only.wait(IDENTITY_WAIT_MS);
-    expect(only.notices()).toEqual([LINK_WORDS.offline("This machine")]);
+    expect(only.notices()).toEqual([LINK_WORDS.offline("This computer")]);
   });
 
   it("#103: a link to what waits replaces a chat link that waits or is offered: only what waits opens, and no notice stays", async () => {
