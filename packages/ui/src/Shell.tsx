@@ -18,8 +18,7 @@ import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
 import { keepShown, landOn, scrollToMessage } from "./reading-line.ts";
 import { canOperate } from "./access.ts";
-import { focusPending, OpenTaskContext } from "./cards/index.ts";
-import { cardDomId } from "./cards/placement.ts";
+import { OpenTaskContext } from "./cards/index.ts";
 import {
   useCallback,
   useEffect,
@@ -2141,27 +2140,6 @@ export function Shell({
     },
     [drawerOpen, setPanel, taskKey, stillOnMachine, sayInChat],
   );
-  // From the Computer tab: a step shown in the chat, and the question card (work-pane.md, section 18).
-  const showStep = useCallback(
-    (stepId: string) => {
-      const callId = stepId.startsWith("tool:") ? stepId.slice(5) : stepId;
-      const fromDrawer = drawerOpen;
-      const still = stillOnMachine;
-      const reveal = () => {
-        if (!still()) return;
-        const found = taskKey !== null && revealStep(taskKey, callId);
-        // Nothing in the chat to focus: back to what opened the drawer, or the Work toggle.
-        if (!found && fromDrawer) focusOpener();
-        sayInChat(found ? SHOWING_STEP : NOT_IN_CHAT, still);
-      };
-      if (drawerOpen) {
-        keepFocus.current = true;
-        setPanel(false);
-        requestAnimationFrame(() => requestAnimationFrame(reveal));
-      } else reveal();
-    },
-    [drawerOpen, setPanel, taskKey, stillOnMachine, sayInChat],
-  );
   // "Message <Bot>" on the plan's card in the pane (#1657): the message field takes focus; as a
   // drawer the pane closes first, since it covers the chat.
   const messageFromPane = useCallback(() => {
@@ -2216,37 +2194,6 @@ export function Shell({
       }
     },
     [drawerBack, setPanel, stillOnMachine, sayInChat],
-  );
-  /** Bring a question's card into view and focus it: that question's own, when it is named. */
-  const showQuestion = useCallback(
-    (questionId?: string) => {
-      const fromDrawer = drawerOpen;
-      const reveal = () => {
-        // The conversation's own cards, never one a brief draws to answer from.
-        const cards = document.querySelectorAll<HTMLElement>(
-          '.transcript [data-testid="question-card"]:not(.rbrief *)',
-        );
-        const card = questionId
-          ? document.querySelector<HTMLElement>(
-              `.transcript #${cardDomId({ kind: "question", id: questionId })}`,
-            )
-          : cards[cards.length - 1];
-        if (!card) {
-          if (fromDrawer) focusOpener();
-          return;
-        }
-        focusPending({
-          kind: "question",
-          id: questionId ?? card.id.slice("card-question-".length),
-        });
-      };
-      if (drawerOpen) {
-        keepFocus.current = true;
-        setPanel(false);
-        requestAnimationFrame(() => requestAnimationFrame(reveal));
-      } else requestAnimationFrame(reveal);
-    },
-    [drawerOpen, setPanel],
   );
   const showComputer = useCallback(() => {
     setPanel(true);
@@ -2804,7 +2751,6 @@ export function Shell({
                         current={current}
                         toggleRef={toggleRef}
                         inert={drawerOpen || inert || wideShown || opening}
-                        {...(state.connection.engine ? {} : { onShowComputer: showComputer })}
                         updatingWords={updating ? updatingStripWords(updating).text : null}
                         onFirstBot={
                           !firstRunOn
@@ -2905,11 +2851,8 @@ export function Shell({
                   wide={wideShown}
                   onWide={onWorkWide}
                   onFilePath={setOpenFilePath}
-                  computer={state.computer}
                   connection={state.connection}
                   interactive={interactive}
-                  onShowStep={commandsShown ? showStep : null}
-                  onShowQuestion={showQuestion}
                   onDeleteBot={askDelete}
                   onDuplicateBot={
                     makesHere

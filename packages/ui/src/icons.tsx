@@ -418,21 +418,6 @@ export const PointerIcon = (props: IconProps) => (
   </Icon>
 );
 
-export const HandIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M5.5 8.5V4.25a1 1 0 0 1 2 0v3.5M7.5 7.5V3.25a1 1 0 0 1 2 0V7.5M9.5 7.5V4.25a1 1 0 0 1 2 0v5c0 2.5-1.6 4.25-4 4.25-1.6 0-2.6-.75-3.5-2L2.75 9.25a1 1 0 0 1 1.5-1.25L5.5 9.25" />
-  </Icon>
-);
-
-/** The eye with a bar: Stop watching. */
-export const EyeOffIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M1.75 8S4 3.75 8 3.75 14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8Z" />
-    <circle cx="8" cy="8" r="1.9" />
-    <path d="M2.5 13.5 13.5 2.5" />
-  </Icon>
-);
-
 export const MachineIcon = (props: IconProps) => (
   <Icon {...props}>
     <rect x="2.5" y="2.75" width="11" height="4.25" rx="1.5" />
