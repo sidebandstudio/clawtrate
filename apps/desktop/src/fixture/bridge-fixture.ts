@@ -27,7 +27,6 @@ import {
   endReadback,
   defaultApprovalInstructions,
   deliverChatLink,
-  FULL_SCOPES,
   SETUP_TOKEN_METHOD,
   initialState,
   MAX_RAW_ENTRY_CHARS,
@@ -1883,23 +1882,6 @@ export function createFixtureBridge(
         return new Promise<void>((resolve) => deferred(resolve, 0));
       }
       case "requestAccess":
-        return;
-      // The offer's one request waits for the owner; `clawtrateFixture.setState` decides it.
-      case "requestFullControl":
-        // It replaces any access request under way: that one's held answer no longer lands.
-        latestAccessRequest += 1;
-        set(
-          withConnection(state, {
-            fullOffer: "settings",
-            upgrade: {
-              ...initialState.connection.upgrade,
-              status: "pending",
-              scopes: [...FULL_SCOPES],
-              requestId: "up-full-0001",
-              approveCommand: "openclaw devices approve up-full-0001",
-            },
-          }),
-        );
         return;
       case "resolveApproval": {
         const { key, approvalId, decision } = command;

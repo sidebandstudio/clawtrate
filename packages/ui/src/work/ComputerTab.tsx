@@ -320,12 +320,7 @@ export function ComputerTab(props: ComputerTabProps) {
   return (
     <div className="computer" data-testid="computer">
       {thisMac ? (
-        <ThisMacRow
-          bridge={bridge}
-          name={computerTitle(connection)}
-          pane={computer!.thisMac}
-          connection={connection}
-        />
+        <ThisMacRow bridge={bridge} name={computerTitle(connection)} pane={computer!.thisMac} />
       ) : (
         desktop && (
           <DesktopRow

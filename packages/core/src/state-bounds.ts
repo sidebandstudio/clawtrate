@@ -1662,7 +1662,6 @@ const connection = object<ConnectionState>()({
   canApprove: FLAG,
   canManage: FLAG,
   fullPairing: FLAG,
-  fullOffer: ENUM,
   upgrade,
   deviceId: ID,
   pairing,

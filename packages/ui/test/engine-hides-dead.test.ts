@@ -1,5 +1,5 @@
 // The main window and a task on the engine: what only a gateway answers is not drawn (the Computer
-// tab, Request access, the full-control offer, the rail button's "Open the gateway menu."), and on a
+// tab, Request access, the rail button's "Open the gateway menu."), and on a
 // gateway everything is as it was.
 import {
   emptyActivity,
@@ -61,8 +61,6 @@ function stateOn(engine: boolean, may: { write: boolean }): ClawtrateState {
       canAnswer: may.write,
       canApprove: may.write,
       canManage: may.write,
-      // A gateway's one-time offer; the engine never makes one, and its screen doesn't draw it.
-      fullOffer: "offer",
       ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
     },
     discovery: { ...initialState.discovery, status: "ready", partial: false },
@@ -253,10 +251,6 @@ describe("the main window and a task on the engine", () => {
   it("offers Change picture on the engine, as on a gateway", () => {
     expect(text(draw(true))).toContain('aria-label="Change Ada\'s picture"');
     expect(text(draw(false))).toContain('aria-label="Change Ada\'s picture"');
-  });
-
-  it("draws no full-control offer", () => {
-    expect(draw(true)).not.toContain("full control");
   });
 
   it("offers no Request access on a connection that only reads", () => {

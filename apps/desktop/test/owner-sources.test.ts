@@ -194,7 +194,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/scopes.ts:READ_SCOPES": "static, one scope",
   "packages/core/src/scopes.ts:INTERACTIVE_SCOPES": "static, four scopes",
   "packages/core/src/scopes.ts:ADMIN_SCOPES": "static, five scopes",
-  "packages/core/src/scopes.ts:FULL_SCOPES": "static, six scopes",
   "packages/core/src/accounts.ts:SIGN_IN_BILLING":
     "static, the gateway's sign-ins known to be a plan or per token",
   "packages/core/src/machines.ts:KNOWN_HOSTS": "static, the four exec hosts",

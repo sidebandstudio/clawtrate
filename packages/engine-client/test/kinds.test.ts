@@ -24,7 +24,7 @@ const EVERY: Record<Kind, 0> = {
   workCode: 0, workMachineRemove: 0,
   moveBots: 0, moveAllow: 0, answerJoin: 0, answerComputerAsk: 0,
   suspend: 0, retry: 0, helpCheck: 0, helpRepair: 0, helpClose: 0, openSession: 0, closeSession: 0,
-  reloadSession: 0, loadEarlier: 0, keepPlace: 0, requestAccess: 0, requestFullControl: 0,
+  reloadSession: 0, loadEarlier: 0, keepPlace: 0, requestAccess: 0,
   sendMessage: 0, answerLateQuestion: 0, setReaction: 0, setTurnLimit: 0, lookT3Code: 0, setT3Code: 0,
   undoSkillChange: 0,
   setShowChannelChats: 0,

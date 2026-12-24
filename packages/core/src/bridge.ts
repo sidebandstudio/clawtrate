@@ -476,16 +476,6 @@ export type BridgeCommand =
   /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
   | { type: "requestAccess"; tier?: "admin" | "pairing"; stamp?: GatewayStamp }
   /**
-   * The one-time offer of full control (setup-effortless.md §6), for the gateway and device
-   * it was shown for: accept it (one request for the six).
-   */
-  | {
-      type: "requestFullControl";
-      gatewayUrl: string;
-      deviceId: string;
-      stamp: GatewayStamp;
-    }
-  /**
    * Send to a task this viewer has open. Files are not carried in the command:
    * they are added first (web upload path or Electron IPC) and named by id.
    */
@@ -2032,7 +2022,6 @@ export type BridgeResultByType = {
   loadEarlier: void;
   keepPlace: void;
   requestAccess: void;
-  requestFullControl: void;
   sendMessage: { messageId: string };
   answerLateQuestion: { messageId: string };
   setReaction: void;
@@ -5064,18 +5053,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.name !== "string" || command.name.length > 1000)
         throw new Error("invalid name");
       return { type: "nameGateway", gatewayUrl: command.gatewayUrl, name: command.name };
-    case "requestFullControl":
-      if (
-        typeof command.gatewayUrl !== "string" ||
-        command.gatewayUrl.length > MAX_GATEWAY_URL_CHARS
-      )
-        throw new Error("invalid url");
-      return {
-        type: command.type,
-        gatewayUrl: command.gatewayUrl,
-        deviceId: id(command.deviceId, "device id"),
-        stamp: gatewayStampOf(command.stamp),
-      };
     case "helpReadAgain":
       return { type: "helpReadAgain" };
     case "helpCheck":

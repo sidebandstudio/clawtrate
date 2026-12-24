@@ -1011,7 +1011,6 @@ export function Shell({
     !settingsShown &&
     !drawerOpen &&
     !routinesOpen &&
-    state.connection.fullOffer !== "offer" &&
     state.accounts.status === "ready" &&
     state.accounts.modelsStatus === "ready" &&
     accountRead?.gatewayId === firstGateway &&
