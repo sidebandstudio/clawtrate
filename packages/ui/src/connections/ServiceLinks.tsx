@@ -737,7 +737,13 @@ export function useServiceLinks({
   const readRow = (link: ServiceLink) => {
     if (link.read === null || !offers(link, "read")) return null;
     const place = placeName(link);
-    if (link.read === "asking")
+    const { read, readEnded } = link;
+    // A reason this app doesn't know, as a newer engine may send, is left out.
+    const ended =
+      read === "off" && readEnded !== undefined && Object.hasOwn(SERVICE_WORDS.readEnded, readEnded)
+        ? SERVICE_WORDS.readEnded[readEnded]
+        : null;
+    if (read === "asking")
       return (
         <SettingsRow
           icon={<EyeIcon />}
@@ -757,20 +763,28 @@ export function useServiceLinks({
         </SettingsRow>
       );
     const means = `${meansId}-read-${link.id}`;
+    const bot = botName(link.botId);
     return (
       <div className="cx-use">
         <SettingsSwitchRow
           info={<InfoTip id={means} about={SERVICE_WORDS.readName} describes={false} />}
           icon={<EyeIcon />}
           title={SERVICE_WORDS.readName}
-          line={SERVICE_WORDS.readLine(place)}
-          on={link.read === "on"}
+          line={
+            <>
+              {SERVICE_WORDS.readLine(place)}
+              {ended && <span className="cx-second">{ended}</span>}
+            </>
+          }
+          on={read === "on"}
           busy={busy}
           testId={`read-${link.id}`}
-          onToggle={() => flip("read", link, link.read !== "on")}
+          onToggle={() => flip("read", link, read !== "on")}
         />
         <InfoCard id={means} block>
-          <Means lines={SERVICE_WORDS.readMeans(place)} />
+          <Means
+            lines={[...SERVICE_WORDS.readMeans(bot, place), SERVICE_WORDS.readMore(bot, place)]}
+          />
         </InfoCard>
       </div>
     );
@@ -1155,7 +1169,7 @@ export function useServiceLinks({
               lines={
                 turnOn.turnOn === "use"
                   ? askUseMeans(botName(turning.botId), service)
-                  : SERVICE_WORDS.readMeans(placeName(turning))
+                  : SERVICE_WORDS.readMeans(botName(turning.botId), placeName(turning))
               }
               busy={busy}
               onTurnOn={() => turnItOn(turnOn.turnOn, turning)}

@@ -298,7 +298,7 @@ function SheetBody({
 
 /** The code, and where it is typed. */
 function CodePanel({
-  code: { code, expiresAt, by, name, command, opens },
+  code: { code, expiresAt, by, app, name, command, opens },
   here,
   there,
   homeId,
@@ -367,6 +367,7 @@ function CodePanel({
             <CommandLine command={command.line} label={W.copy} />
           </>
         ))}
+      {app && <p className="phone-sheet-line own-mark-or">{W.orInApp(here, there, name)}</p>}
     </>
   );
 }

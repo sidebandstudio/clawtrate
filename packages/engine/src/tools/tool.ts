@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
+import type { AskedUpdates } from "../asked-update.ts";
 import { readBotBytes } from "../bots/index.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
+import type { PairedDevices } from "../device-changes.ts";
 import type { EngineRecord } from "../record.ts";
 import type {
   CommitResult,
@@ -42,6 +44,10 @@ export interface ToolContext {
    * one, and that app decides. Absent where the engine has none.
    */
   readonly computers?: ComputerRequests;
+  /** The devices paired with the engine and its sharing (#3873), as `places` is found. */
+  readonly devices?: PairedDevices | undefined;
+  /** The engine's own update (#3873); absent where it has none to make. */
+  readonly updates?: AskedUpdates;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
   /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */
@@ -161,6 +167,11 @@ export interface ToolContext {
   readonly unasked?: true;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
   stillAsks?(turnId: string | undefined): boolean;
+  /**
+   * Ends the bot's use of this Mac on a yes for one run alone, in whichever chat, and answers whether
+   * there was one; absent where no bot can use it.
+   */
+  endMacUse?(): boolean;
   /** Holds each turn to reading others' chats or using the owner's accounts (`turn-reads.ts`). */
   readonly turnReads?: TurnReads;
 }
@@ -168,7 +179,13 @@ export interface ToolContext {
 /** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */
 export type ToolPrograms = Pick<
   AgentWork,
-  "list" | "signInOf" | "subscribe" | "callers" | "signInUntilEnded"
+  | "list"
+  | "signInOf"
+  | "isInstalling"
+  | "installUnlessStopped"
+  | "subscribe"
+  | "callers"
+  | "signInUntilEnded"
 >;
 
 /** Why a call's signal aborts when its session's token ends, or the engine stops. */

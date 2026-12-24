@@ -355,8 +355,8 @@ describe("a bot's profile on the engine", () => {
     const view = await profile(chosen);
     await waitFor(() => ids(view).includes("profile-rules"));
     await pressButton(view, "profile-rules");
-    await waitFor(() => ids(view).includes("profile-rule-add-web"));
-    const addWeb = view.root.findByProps({ testID: "profile-rule-add-web" }).props.onPress;
+    await waitFor(() => ids(view).includes("profile-rule-add-web-deny"));
+    const addWeb = view.root.findByProps({ testID: "profile-rule-add-web-deny" }).props.onPress;
     await act(async () => {
       const rules = { deny: ["shell"], writeOnly: ["habits.md"] };
       await other.client.command("bot.update", { botId, rules });
@@ -368,6 +368,23 @@ describe("a bot's profile on the engine", () => {
       deny: ["shell", "web"],
       writeOnly: ["habits.md"],
     });
+  });
+
+  it("#5004: on the engine, a tool put on Ask first on iPhone is listed under Rules, and Remove takes it off", async () => {
+    const chosen = await pip();
+    const { botId, engine } = chosen;
+    const view = await profile(chosen);
+    const tool = "mcp__clawtrate__message_bot";
+    await waitFor(() => ids(view).includes("profile-rules"));
+    await pressButton(view, "profile-rules");
+    await waitFor(() => ids(view).includes(`profile-rule-add-${tool}-ask`));
+    await pressButton(view, `profile-rule-add-${tool}-ask`);
+    await act(() => until(engine, () => engine.bot(botId)?.askFirst?.includes(tool)));
+    await waitFor(() => ids(view).includes(`profile-ask-first-${tool}`));
+    const row = view.root.findByProps({ testID: `profile-ask-first-${tool}` }).parent!;
+    await act(async () => row.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }));
+    await act(() => until(engine, () => engine.bot(botId)?.askFirst?.includes(tool) !== true));
+    await waitFor(() => !ids(view).includes(`profile-ask-first-${tool}`));
   });
 
   it("#3550: Messages from other bots: every bot, every bot except those switched off, or no bot, each written to the bot's record", async () => {

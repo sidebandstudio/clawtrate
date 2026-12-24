@@ -4,6 +4,13 @@ import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
 import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "../src/types.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#3873: takes a yes or a no to the question a bot elsewhere brought up, for one question", () => {
+    const command = { type: "answerComputerAsk", askId: "ask-1", yes: true };
+    expect(parseBridgeCommand({ ...command, name: "pi" })).toEqual(command);
+    expect(() => parseBridgeCommand({ ...command, yes: "yes" })).toThrow("invalid answer");
+    expect(() => parseBridgeCommand({ ...command, askId: "" })).toThrow("invalid question id");
+  });
+
   it("#3889: the bridge rejects retired gateway setup commands", () => {
     for (const command of [
       { type: "connectDevGateway" },
@@ -362,6 +369,17 @@ describe("parseBridgeCommand for a bot's lists", () => {
         expect(parseBridgeCommand({ ...change, seen })).toStrictEqual({ ...change, seen });
       for (const seen of [1, "web", { deny: "web" }, [1]])
         expect(() => parseBridgeCommand({ ...change, seen })).toThrow("invalid");
+    }
+  });
+
+  it("#4320: takes what goes on and off a bot's Ask first list, alone or with its rules, and refuses a wrong one", () => {
+    const list = { type: "setBotAskFirst", botId: "otto", add: ["mcp__mail"], remove: [], stamp };
+    expect(parseBridgeCommand({ ...list, more: 1 })).toStrictEqual(list);
+    const both = { type: "setBotRules", botId: "otto", rules, unask: ["mcp__mail"], stamp };
+    expect(parseBridgeCommand(both)).toStrictEqual(both);
+    for (const wrong of ["mcp__mail", [1], Array(65).fill("mcp__mail"), null]) {
+      expect(() => parseBridgeCommand({ ...list, remove: wrong })).toThrow("invalid");
+      expect(() => parseBridgeCommand({ ...both, unask: wrong })).toThrow("invalid");
     }
   });
 });

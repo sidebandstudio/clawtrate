@@ -85,6 +85,7 @@ import {
   type NeedsYouRow,
 } from "../../../../packages/ui/src/needs-you/words.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
+import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { sharedMachineLabel } from "../machine.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -166,6 +167,7 @@ function Row({
         accessibilityLabel={redact(machine ? `${row.spoken}, ${machine}` : row.spoken)}
         accessibilityState={{ selected }}
         {...held}
+        onPressIn={() => prepareChat(runtime, { botId: row.bot.id })}
         onPress={() => onOpen()}
         style={({ pressed }) => ({
           minHeight: TOUCH.row,
@@ -267,7 +269,8 @@ function Tile({
   pinned = true,
 }: BotItem & { featured?: boolean; pinned?: boolean }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
   // As in the rows: the name stays whole at the sizes where rows stack.
   const stack = stacked(useWindowDimensions().fontScale);
   return (
@@ -277,6 +280,7 @@ function Tile({
         accessibilityRole="button"
         accessibilityLabel={redact(row.spoken)}
         {...held}
+        onPressIn={() => prepareChat(runtime, { botId: row.bot.id })}
         onPress={() => onOpen()}
         style={({ pressed }) => ({
           alignItems: "center",
@@ -427,6 +431,7 @@ function InlineChat({
         [spoken, chat.bot.name, sharedMachineLabel(runtime)].filter(Boolean).join(", "),
       )}
       accessibilityState={{ selected: chat.selected }}
+      onPressIn={() => prepareChat(runtime, { botId: chat.bot.id, key: chat.key })}
       onPress={() => onOpen()}
       style={({ pressed }) => ({
         flex: 1,
@@ -613,6 +618,7 @@ function WorkItem({
           .filter(Boolean)
           .join(", ")}
         {...press}
+        onPressIn={() => row.task && prepareChat(runtime, { botId: row.bot.id, key: row.task.key })}
         onPress={() => onOpen()}
         style={({ pressed }) => ({
           minHeight: TOUCH.taskRow,
@@ -879,6 +885,10 @@ export function Home({
   if (swiped !== null && !listedRows.some((row) => row.bot.id === swiped)) setSwiped(null);
   // The task row swiped open, apart from the bots': its entry's id.
   const [swipedTask, setSwipedTask] = useState<string | null>(null);
+  const closeSwipes = () => {
+    setSwiped(null);
+    setSwipedTask(null);
+  };
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const settledNeeds = useSettledNeeds(state);
   const [needsOpen, setNeedsOpen] = useState(false);
@@ -1006,6 +1016,7 @@ export function Home({
   const newBot =
     !!onNewBot &&
     canOperate(state.connection) &&
+    state.connection.canManage &&
     (!multiple || state.connection.status === "connected");
   const entries: Entry[] = [];
   const all = work?.allTasks;
@@ -1440,10 +1451,9 @@ export function Home({
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           list.current?.scrollToOffset({ offset: index * averageItemLength })
         }
-        onScrollBeginDrag={() => {
-          setSwiped(null);
-          setSwipedTask(null);
-        }}
+        onScrollBeginDrag={closeSwipes}
+        // A tap on the status bar scrolls with no drag.
+        onScrollToTop={closeSwipes}
         contentContainerStyle={{
           paddingHorizontal: embedded ? 0 : S["space-2"],
           paddingBottom: multiple ? S["space-4"] : S["space-8"],

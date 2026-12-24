@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { ClawtrateBridge } from "../packages/core/src/bridge.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
-import { contextFor, NOW, openFixture, SIZES } from "./fixture.ts";
+import { contextFor, NOW, openFixture, settle, SIZES } from "./fixture.ts";
 import {
   COMPUTER,
   computerPanel,
@@ -909,6 +909,43 @@ test.describe("the full view on the phone (section 18, On the phone)", () => {
       )
       .toEqual(["你"]);
     await expect(field).toHaveValue("你");
+  });
+
+  test("#103: Cmd/Ctrl+Enter or Escape an input method takes in Type into the page presses nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, `${COMPUTER}&computer=control`, "light");
+    await control(page);
+    await fullView(page).getByRole("button", { name: "Type into the page" }).click();
+    const field = fullView(page).getByRole("textbox", { name: "Type into the page" });
+    await field.focus();
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+    for (const windowsVirtualKeyCode of [229, 13])
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode,
+        modifiers: mac ? 4 : 2,
+      });
+    for (const windowsVirtualKeyCode of [229, 27])
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode,
+      });
+    await settle(page);
+    expect(await sentOf(page, "computerRelease")).toEqual([]);
+    expect((await pane(page))?.control.status).toBe("granted");
+    await expect(field).toBeFocused();
+    // Pressed anew once the text is committed, Cmd/Ctrl+Enter presses the bar's first button, as before.
+    await cdp.send("Input.insertText", { text: "你" });
+    await expect(field).toHaveValue("你");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect.poll(async () => (await sentOf(page, "computerRelease")).length).toBe(1);
   });
 
   test("F-142: a character refused while an input method composes goes once, ahead of the committed text", async ({

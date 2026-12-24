@@ -16,14 +16,16 @@ import {
   randomId,
   type AccountsState,
   type Bot,
+  type BotHome,
   type ConnectionState,
   type CreatedBot,
   type DiscoveryState,
   type GatewayStamp,
   type StarterBotId,
 } from "@clawtrate/core";
+import { keepWords, keptWords } from "../kept-drafts.ts";
 import { recall, remember } from "./memory.ts";
-import { engineState, modelsOf } from "./words.ts";
+import { engineState, FIRST_BOT_NAME, modelsOf } from "./words.ts";
 import type { SetupAsk } from "./setup-ask.ts";
 
 export const FIRST_REQUEST = "First request";
@@ -201,10 +203,91 @@ function takeUp(typed: unknown): void {
   remember(DRAFT, typed);
 }
 
-/** New bot's draft as it opens. */
-export function openedDraft<T>(): T | null {
-  if (recall(DRAFT) === null) remember(DRAFT, putBy.pop() ?? null);
+/** New bot's draft as it opens on the engine `on`, the computer `homeId`, with those `bots`. */
+export function openedDraft<T>(
+  bots: readonly { name: string }[] = [],
+  on: string | null = null,
+  homeId?: string,
+): T | null {
+  if (recall(DRAFT) === null) {
+    const typed = putBy.pop() ?? null;
+    const before = typed === null ? takeTyped(on, bots) : null;
+    // Its computer's from here on, wherever New bot opens next.
+    remember(DRAFT, before === null ? typed : { draft: { ...before, homeId }, step: "look" });
+  }
   return recall<T>(DRAFT);
+}
+
+/**
+ * What was typed for a new bot on one engine, New bot's or first setup's, whichever was typed
+ * last: its words alone, kept across a restart or a quit (`keepWords`) until the bot is made, they
+ * are emptied, or that computer is removed. They come back on that engine alone. `sent`: the name a
+ * Create went out with, so one whose answer a quit cut off doesn't come back as a bot still to be
+ * made.
+ */
+type TypedBot = { name: string; job: string; request: string };
+const typedAt = (on: string) => `engine:${on}|new-bot`;
+const typedIn = (draft: unknown): TypedBot => {
+  const { name = "", job = "", request = "" } = (draft ?? {}) as Partial<TypedBot>;
+  return { name: name === FIRST_BOT_NAME ? "" : name, job, request };
+};
+const sameTyped = (a: TypedBot, b: TypedBot) =>
+  a.name === b.name && a.job === b.job && a.request === b.request;
+function readTyped(on: string): (TypedBot & { sent?: unknown }) | null {
+  try {
+    const typed = JSON.parse(keptWords(typedAt(on)) || "null") as TypedBot | null;
+    return [typed?.name, typed?.job, typed?.request].every((each) => typeof each === "string")
+      ? typed
+      : null;
+  } catch {
+    return null;
+  }
+}
+/** The engines whose words from an earlier start this one has read, or written over. */
+const taken = new Set<string>();
+/** Keeps what was typed for the engine `on`; null ends it. */
+export function keepTyped(draft: unknown, on: string | null, sent?: string): void {
+  if (on === null) return;
+  taken.add(on);
+  const typed = typedIn(draft);
+  const any = Object.values(typed).some((words) => words.trim() !== "");
+  const kept = any ? JSON.stringify(sent === undefined ? typed : { ...typed, sent }) : "";
+  keepWords(typedAt(on), kept);
+}
+/**
+ * Keeps what was typed for the engine `on` instead of `was`, and answers where it is kept: still
+ * for `was` while it isn't known which engine the computer has.
+ */
+export function moveTyped(
+  draft: unknown,
+  was: string | null,
+  on: string | null,
+  sent?: string,
+): string | null {
+  const at = on ?? was;
+  if (at !== was) keepTyped(null, was);
+  keepTyped(draft, at, sent);
+  return at;
+}
+/** The bot of `draft` was made on the engine `on`: its words go, unless others were typed since. */
+export function typedMade(draft: unknown, on: string): void {
+  const typed = readTyped(on);
+  if (typed && sameTyped(typed, typedIn(draft))) keepTyped(null, on);
+}
+/**
+ * What an earlier start left for the engine `on`, once: for the first form that opens there.
+ * `bots`: those it has now.
+ */
+export function takeTyped(
+  on: string | null,
+  bots: readonly { name: string }[] = [],
+): TypedBot | null {
+  if (on === null || taken.has(on)) return null;
+  taken.add(on);
+  const typed = readTyped(on);
+  if (typed && !bots.some((bot) => bot.name === typed.sent)) return typedIn(typed);
+  if (typed) keepTyped(null, on);
+  return null;
 }
 
 const creates = new Map<string, CreateAttempt>();
@@ -467,6 +550,8 @@ export function answeredAway(
     if (!given) return void attemptHeld(kept, first, made);
     attemptDone(kept, first);
     if (first) remember(firstDraft(kept.on), null);
+    const { typed } = kept as { typed?: { draft?: unknown } };
+    typedMade(typed?.draft ?? typed, kept.on);
     return;
   }
   const { error } = answer;
@@ -490,6 +575,7 @@ function failAway(attempt: CreateAttempt, first: boolean, why: string): boolean 
   if (!createFailed.give({ why, on, first, typed })) return false;
   attemptDone(attempt, first);
   if (typed === undefined) return true;
+  keepTyped((typed as { draft?: unknown }).draft ?? typed, on);
   if (first) remember(firstDraft(on), typed);
   else putBy.push(typed);
   return true;
@@ -547,6 +633,7 @@ const placed = new WeakSet<UnsentDraft>();
 export function placeOnce(draft: UnsentDraft): string | null {
   if (placed.has(draft)) return null;
   placed.add(draft);
+  changed();
   return draft.text;
 }
 
@@ -714,3 +801,43 @@ export const askBecame = (held: readonly HeldAsk[], was: SetupAsk, now: SetupAsk
   now === null
     ? held.filter((each) => each.ask !== was)
     : held.map((each) => (each.ask === was ? { ...each, ask: now } : each));
+
+/**
+ * Whether words of a new bot's first request wait where only this window's memory has them, so a
+ * restart would lose them: an ask not sent, words not yet in the bot's message field, or a request
+ * whose Create waits to go again. Not one on its way, which the app counts itself, nor one nobody
+ * can send any more: its computer isn't listed, or its bot isn't there as it was made.
+ */
+export function requestWaits(
+  asks: readonly HeldAsk[],
+  drafts: readonly HeldDraft[],
+  now: Listing & { botHomes?: readonly BotHome[] },
+): boolean {
+  const homes = now.botHomes ?? [{ gatewayId: now.connection.gatewayId }];
+  const known = homes.every(({ gatewayId }) => typeof gatewayId === "string");
+  const listed = (on: string | null) => !known || homes.some(({ gatewayId }) => gatewayId === on);
+  const opens = (bot: MadeBot) => {
+    if (!listed(bot.on)) return false;
+    // Another computer's own list, read since it connected, says it as well as the one in use.
+    const there = now.botHomes?.find(
+      (home) => !home.current && home.gatewayId === bot.on && home.connected && home.tasksRead,
+    );
+    const at = there && {
+      connection: { gatewayId: bot.on },
+      bots: there.bots,
+      discovery: { botsRead: null },
+    };
+    return madeBotNow(bot, at ?? now) !== "other";
+  };
+  return (
+    asks.some(({ ask, bot }) => ask.request && ask.state !== "sending" && opens(bot)) ||
+    drafts.some(({ draft, bot }) => !placed.has(draft) && opens(bot)) ||
+    [...creates.values()].some(
+      (attempt) =>
+        attempt.unconfirmed &&
+        !createGoing(attempt) &&
+        [attempt.request, typedRequest(attempt.typed)].some(requestGiven) &&
+        listed(attempt.on),
+    )
+  );
+}

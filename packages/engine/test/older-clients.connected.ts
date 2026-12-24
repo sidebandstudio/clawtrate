@@ -2932,11 +2932,32 @@ describe.each(PINNED)(
       });
       const changed = e.record().snapshot(taskId).messages.at(-1);
       expect(changed?.change).toMatchObject({ to: work });
-      await older.look((seen) => seen.history.includes(changed!.id));
+      // The line of a computer's rename is of the same kind, with what the app called it beside it.
+      e.ok("computer.renamed.bot", {
+        ...{ botId: "ada", taskId, app: "local", computer: "home-1" },
+        ...{ from: { name: "mini-2", called: null }, to: { name: "Office", called: "Office" } },
+      });
+      const renamed = e.record().snapshot(taskId).messages.at(-1);
+      // An add's lines are plain ones of the engine's. The one that says it goes on is seen, then goes
+      // as the one that says how it ended takes its place.
+      e.ok("computer.add.goes-on.bot", { botId: "ada", taskId, name: "mini-2" });
+      const goesOn = e.record().snapshot(taskId).messages.at(-1)!;
+      expect(goesOn.text).toBe("mini-2 is still being added. How it ends will show here.");
+      await older.look((seen) => seen.history.includes(goesOn.id));
+      const text = "Ada added mini-2. It's connected and has 3 bots.";
+      e.ok("computer.add.ended.bot", { botId: "ada", taskId, text, goesOn: goesOn.id });
+      const added = e.record().snapshot(taskId).messages.at(-1);
+      await older.look((seen) => !seen.history.includes(goesOn.id));
+      expect(renamed?.text).toBe("Ada renamed mini-2 to Office.");
+      await older.look((seen) =>
+        [changed, renamed, added].every((each) => seen.history.includes(each!.id)),
+      );
       const seen = (await older.ask("words")) as { words: { role: string }[]; thrown: string[] };
       expect(seen.thrown).toEqual([]);
       expect(seen.words.filter(({ role }) => role === "system")).toEqual([
         { role: "system", text: changed!.text },
+        { role: "system", text: renamed!.text },
+        { role: "system", text },
       ]);
     });
   },

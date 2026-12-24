@@ -61,7 +61,6 @@ import {
   limitWords,
   noLimitsLine,
   PERIODS,
-  plansOf,
   quietAgents,
   ROUTINES_SHARE,
   silentLimit,
@@ -81,7 +80,7 @@ import { Button, Txt } from "../components/ui.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { NOT_YET } from "../not-available.ts";
-import { noLimitsFor } from "../presentation/usage.ts";
+import { noLimitsFor, toldPlans } from "../presentation/usage.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -108,6 +107,25 @@ function Note({ children, testID }: { children: string; testID?: string }) {
     <Txt color="text-muted" size={S["text-sm"]} testID={testID}>
       {children}
     </Txt>
+  );
+}
+
+/** The gateway's own words for a failure, one step down from the app's sentence. */
+function LimitsDetails({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
+      <Button
+        testID="usage-limits-details"
+        label={open ? "Hide details" : "Details"}
+        variant="quiet"
+        small
+        onPress={() => setOpen(!open)}
+        // Its words line up with the sentence above.
+        style={{ paddingHorizontal: 0 }}
+      />
+      {open && <Note testID="usage-limits-message">{text}</Note>}
+    </View>
   );
 }
 
@@ -161,7 +179,7 @@ function PlanList({
   now: number;
 }) {
   const { redact } = useRuntime();
-  const plans = plansOf(accounts, limits);
+  const plans = toldPlans(accounts, limits);
   const never = quietAgents(limits.providers, agents);
   // A window without its own time is as of the limits' time, when they have one.
   const read = limits.updatedAt;
@@ -213,9 +231,11 @@ function PlanList({
           </View>
         );
       })}
-      {plans.length === 0 && never.length === 0 && (
-        <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
-      )}
+      {plans.length === 0 &&
+        never.length === 0 &&
+        !limits.providers.some((each) => each.notTold) && (
+          <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
+        )}
       {never.length > 0 && <Note testID="usage-limits-never">{noLimitsLine(never)}</Note>}
       {plans.length > 0 && <Note testID="usage-routines-share">{ROUTINES_SHARE}</Note>}
     </>
@@ -791,9 +811,9 @@ export function Usage({
             <Note testID="usage-limits-not-yet">{NOT_YET.limits}</Note>
           ) : fresh?.limits?.status === "error" ? (
             <>
-              <Note>{`${on === undefined ? LIMITS_ERROR : limitsErrorOn(on)} ${fresh.limits.message}`}</Note>
+              <Note>{on === undefined ? LIMITS_ERROR : limitsErrorOn(on)}</Note>
+              <LimitsDetails text={fresh.limits.message} />
               <Button
-                variant="quiet"
                 label={TRY_AGAIN}
                 onPress={() => retry(false, true)}
                 testID="usage-limits-retry"

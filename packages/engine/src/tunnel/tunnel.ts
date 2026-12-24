@@ -16,7 +16,7 @@ import {
 import { join, win32 } from "node:path";
 import type { DirectCall } from "../server.ts";
 import type { TurnClock } from "../turns/runner.ts";
-import type { ShellTunnel, TunnelReason } from "../wire/frames.ts";
+import type { DeviceTunnel, ShellTunnel, TunnelReason } from "../wire/frames.ts";
 import {
   addArgs,
   addCommand,
@@ -202,7 +202,10 @@ export interface TunnelOptions {
 export interface Tunnel {
   /** The engine listens on `port`: the entry serves it. */
   listening(port: number): void;
+  /** What the owner is shown. */
   shell(): ShellTunnel;
+  /** What a device is shown. */
+  deviceShell(): DeviceTunnel;
   /** `listener` is called when what `shell` shows has changed. */
   subscribe(listener: () => void): () => void;
   /** A client follows the shell: a look, unless one ended in the last `TUNNEL_FOLLOW_LOOK_MS`. */
@@ -364,6 +367,11 @@ export function createTunnel(options: TunnelOptions): Tunnel {
           command,
           ...left,
         };
+  };
+  const deviceShell = (): DeviceTunnel => {
+    const { on, available, reason } = shell();
+    const known = reason !== undefined && reason !== "failed";
+    return { on, available, ...(known && { reason: "unavailable" as const }) };
   };
   let lastShown = JSON.stringify(shell());
   const changed = (): void => {
@@ -610,6 +618,7 @@ export function createTunnel(options: TunnelOptions): Tunnel {
       changed();
     },
     shell,
+    deviceShell,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -628,13 +637,15 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     callers: {
       "tunnel.on": call(turnOn),
       "tunnel.off": call(turnOff),
-      async "tunnel.look"() {
+      async "tunnel.look"(_payload, _signal, caller) {
         if (closed() || port === undefined) return CLOSING;
         // A look a moment ago is answered as it is, with nothing started.
         if (last === undefined || clock.now() - last.at >= TUNNEL_LOOK_AGAIN_MS) {
           await askedLook();
         }
-        return closed() ? CLOSING : { value: { tunnel: shell() } };
+        if (closed()) return CLOSING;
+        const tunnel = caller?.deviceId === undefined ? shell() : deviceShell();
+        return { value: { tunnel } };
       },
     },
     close() {

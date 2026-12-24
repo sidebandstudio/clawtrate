@@ -53,6 +53,11 @@ export class Translator {
     this.#blocked = blocked;
   }
 
+  /** Whether the call `id` shows as under way. */
+  underWay(id: string): boolean {
+    return this.#tools.has(id);
+  }
+
   events(message: SDKMessage, turnId: string): AgentEvent[] {
     if (message.type === "stream_event") {
       if (message.parent_tool_use_id !== null) return [];
@@ -109,6 +114,7 @@ export class Translator {
             id: block.id,
             status: "running",
             ...describeTool(block.name, block.input),
+            ...(message.parent_tool_use_id !== null && { within: message.parent_tool_use_id }),
             input: block.input,
           };
           this.#tools.set(block.id, item);

@@ -7,9 +7,9 @@ import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./sch
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
-import { macLevelOf } from "./bots/mac-level.ts";
+import { macLevelOf } from "./bots/mac-access.ts";
 import { markClientUse } from "./bots/make.ts";
-import { listBotRows, toShellBot } from "./bots/record.ts";
+import { forgetLastLook, lastLookOf, listBotRows, toShellBot } from "./bots/record.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
@@ -18,6 +18,7 @@ import type { ConnectionCapability } from "./wire/frames.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
+import { accountsClosedOn, cardsOverAccounts } from "./chat/work.ts";
 import { shellImport } from "./import/record.ts";
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
@@ -29,7 +30,13 @@ import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
-import { accountsEnded, chatsStillUsing, stamped, untrueEnding } from "./turns/speaker.ts";
+import {
+  accountsEnded,
+  chatsStillUsing,
+  sentUnmarked,
+  stamped,
+  untrueEnding,
+} from "./turns/speaker.ts";
 import { withLastUse } from "./turns/week-limit.ts";
 import type {
   Command,
@@ -93,6 +100,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedKind:
     row.refused_kind === "active-run" ||
     row.refused_kind === "undo-blocked" ||
+    row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
     row.refused_kind === "week-limit"
       ? row.refused_kind
@@ -110,7 +118,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
 export type MarkTurn = (
   turnId: string,
   what: "read_service" | "read_unproven" | "used_account",
-  on?: boolean,
+  on?: boolean | number,
 ) => void;
 
 export class EngineRecord {
@@ -173,7 +181,10 @@ export class EngineRecord {
   viewMarking<T>(read: (state: StateView, mark: MarkTurn) => T): T {
     return this.view((state) =>
       read(state, (turnId, what, on = true) => {
-        this.#db.prepare(`UPDATE turns SET ${what} = ? WHERE id = ?`).run(Number(on), turnId);
+        const value = what === "read_unproven" ? "MAX(read_unproven, ?)" : "?";
+        this.#db
+          .prepare(`UPDATE turns SET ${what} = ${value} WHERE id = ?`)
+          .run(Number(on), turnId);
       }),
     );
   }
@@ -384,13 +395,14 @@ export class EngineRecord {
   /**
    * Whether a turn is running or queued that an engine's restart would stop. Not one that only asks
    * a question, which a restart keeps open, nor one queued for a linked computer, which goes there
-   * after it. One with an approval or an email card open counts: a restart closes those.
+   * after it. One with an approval or an email card open counts: a restart closes those. `but`: a
+   * turn left out, for whether another one is.
    */
-  turnsRunning(): boolean {
+  turnsRunning(but = ""): boolean {
     return (
       this.#db
         .prepare(
-          `SELECT 1 FROM turns WHERE status IN ('queued', 'running')
+          `SELECT 1 FROM turns WHERE status IN ('queued', 'running') AND id <> ?
              AND NOT (status = 'queued' AND works_on IS NOT NULL)
              AND NOT (
                EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
@@ -399,7 +411,7 @@ export class EngineRecord {
                  AND kind <> 'question'))
            LIMIT 1`,
         )
-        .get() !== undefined
+        .get(but) !== undefined
     );
   }
 
@@ -417,6 +429,30 @@ export class EngineRecord {
       .prepare("SELECT id, files_before FROM turns WHERE files_before IS NOT NULL ORDER BY rowid")
       .all()
       .map((row) => ({ turnId: String(row.id), look: String(row.files_before) }));
+  }
+
+  /**
+   * The last look at a bot's files outside its runs, or as one ended, to tell what changed outside
+   * them since; null drops it.
+   */
+  lastLook(botId: string): string | undefined {
+    return readMeta(this.#db, lastLookOf(botId));
+  }
+  keepLastLook(botId: string, look: string | null): void {
+    if (look === null) forgetLastLook(this.#db, botId);
+    else writeMeta(this.#db, lastLookOf(botId), look);
+  }
+
+  /** Whether a turn of the bot is running that keeps the look it began with. */
+  runsWithLook(botId: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM turns JOIN tasks ON tasks.id = turns.task_id
+           WHERE tasks.bot_id = ? AND turns.status = 'running' AND files_before IS NOT NULL LIMIT 1`,
+        )
+        .get(botId) !== undefined
+    );
   }
 
   /** Whether a turn of one of the bot's tasks is running. */
@@ -625,7 +661,11 @@ export class EngineRecord {
     return () => this.#listeners.delete(listener);
   }
 
-  /** Prunes expired account access and returns the number of events deleted. Receipts stay. */
+  /**
+   * Prunes expired account access and returns the number of events deleted. Receipts stay. Nothing
+   * calls this today: a chat's `accounts-ended` line learns the device of a message that waits from
+   * its event (`unknownFrom`), so whatever prunes has to keep the device elsewhere first.
+   */
   prune(now: number): number {
     return transaction(this.#db, () => {
       access.pruneAccess(this.#db, now);
@@ -642,18 +682,16 @@ export class EngineRecord {
       )
       .all();
     for (const effect of running) {
-      const {
-        botId,
-        at: when,
-        removedBy,
-        makeId,
-      } = JSON.parse(String(effect.payload_json)) as Payload;
+      const { botId, at: when, ...asked } = JSON.parse(String(effect.payload_json)) as Payload;
       const bot = this.view((state) => state.bot(String(botId)));
       if (!bot) continue;
       const result = movedBefore(root, bot.id, Number(when), bot.createdAt);
       if (!result) continue;
       const id = String(effect.effect_id);
-      const payload = { botId, work: "remove", ...result, removedBy, makeId };
+      // As the work's own report carries them (`report` in `bots/work.ts`).
+      const { removedBy, makeId, requestId, deletedBy } = asked;
+      const said = { removedBy, makeId, requestId, deletedBy };
+      const payload = { botId, work: "remove", ...result, ...said };
       this.#commit({ id: reportCommandId(id), kind: "bot.settle", payload, at }, () => {
         settle(this.#db, id, result.ok ? "succeeded" : "failed", at, result.failure);
       });
@@ -790,7 +828,9 @@ export class EngineRecord {
         call ? CALL_SETTLED : SETTLED_LINE,
       );
     }
-    const using = chatsStillUsing(state, decision.events);
+    const unmarked = sentUnmarked(command, decision.events);
+    const using = chatsStillUsing(state, decision.events, unmarked);
+    const cards = cardsOverAccounts(state, decision.events);
     const changed = settingsChanged(state, command, decision.events);
     // Who sent a client's messages and routines is the server's word, never the payload's.
     const events = [...decision.events, ...changed].map((event) =>
@@ -812,6 +852,7 @@ export class EngineRecord {
       const said = { messageId: this.#newId(), role: "system", status: "whole", ordinal, ...ended };
       events.push(this.#append(command, { kind: "message.sent", taskId, payload: said }));
     }
+    events.push(...accountsClosedOn(state, cards).map((event) => this.#append(command, event)));
     // An email's card that ended without its email going keeps no files, in the same commit.
     events.push(...endedCardFiles(db, events).map((event) => this.#append(command, event)));
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);

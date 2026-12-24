@@ -1032,6 +1032,8 @@ describe("phones on this Mac's background bots", () => {
   const LETS_IN = "Phones can't reach this Mac yet. To let them in, run this in Terminal:";
   const TURNS_OFF =
     "To remove every phone and app at once, including this one, run this in Terminal:";
+  const AND_BACK =
+    "This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.";
   const program = "~/.local/bin/clawtrate-engine";
   const ELSEWHERE = "Turning sharing off is done on studio itself.";
   const commands = (html: string) =>
@@ -1051,6 +1053,9 @@ describe("phones on this Mac's background bots", () => {
     expect(commands(html)).toEqual([`${program} tunnel on`, `${program} sharing off`]);
     expect(html).not.toContain("Make a code");
     expect(html).toContain(TURNS_OFF);
+    // Under the command, once: only sharing off takes this app's own connection.
+    expect(html.split(AND_BACK)).toHaveLength(2);
+    expect(html.indexOf(AND_BACK)).toBeGreaterThan(html.indexOf("sharing off"));
     const open = page({ ...base, ...shut, tunnel: { on: true, available: true } });
     expect(open).not.toContain(LETS_IN);
     expect(open).toContain("Make a code");

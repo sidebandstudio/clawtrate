@@ -1,6 +1,6 @@
 // A task's open requests as the engine lists them, folded into the row the notifier reads.
 import { enforceState, initialState, MAX_OPEN_REQUEST_IDS, type Task } from "@clawtrate/core";
-import type { ShellTask } from "@clawtrate/engine/wire";
+import { SETTING_CARD, type ShellTask } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { taskOf } from "../src/fold/shell.ts";
 
@@ -90,6 +90,22 @@ describe("open requests", () => {
     const marked = row({ asking: { ...asking, stopAsking: true } });
     expect(taskOf(marked, undefined).asking).toMatchObject({ stopAsking: true });
     expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("stopAsking");
+  });
+
+  it("#3873: a setting's card is marked by its id, so its two lines are the question and what a yes allows", () => {
+    const asking = {
+      turnId: "turn-1",
+      kind: "approval" as const,
+      prompt: "Let Ada use this Mac without asking?\nIn all its chats and routines.",
+      createdAt: 1,
+    };
+    const as = (requestId: string) =>
+      taskOf(row({ asking: { ...asking, requestId } }), undefined).asking;
+    expect(as(`${SETTING_CARD}uses-mac:1`)).toMatchObject({
+      setting: "uses-mac",
+      prompt: asking.prompt,
+    });
+    expect(as("a0")).not.toHaveProperty("setting");
   });
 
   it("#4731: a question sent as its words keeps the engine's mark, and one without it has none", () => {

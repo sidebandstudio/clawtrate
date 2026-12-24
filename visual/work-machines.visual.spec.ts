@@ -1,6 +1,8 @@
 // Settings › Computers on this Mac's engine with two computers that run its bots: the list, each
 // with its bots and its state; Add a computer with a work code made; a computer's page, connected
 // and away; and Remove, whose bots need a subscription chosen here, then the line once it is gone.
+// And the same on an engine that runs no bots on another computer: it offers none, and a computer
+// that joined stays listed and can be removed.
 // The engine's shell and answers are the test's; every name, address and code is made up.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, WorkMachine } from "../packages/core/src/index.ts";
@@ -216,6 +218,67 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+/** The engine's next shell: it says nothing of bots on another computer, and Pip and Marlow are back. */
+const runsNoneElsewhere = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Host).clawtrateFixture.setState(({ botsElsewhere: _was, ...state }) => ({
+      ...state,
+      bots: state.bots.map(({ worksOn, ...bot }) =>
+        worksOn === "machine-air" ? { ...bot, worksOn } : bot,
+      ),
+    })),
+  );
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`#2535: an engine that runs no bots on another computer, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    const name = (scene: string) => `work-machines-off-${scene}-dark-${size.name}.png`;
+
+    test("#2535: Add computer opens SSH and a setup code at once, with no code to run bots elsewhere", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark");
+      await runsNoneElsewhere(page);
+      await settings.getByRole("button", { name: /^Add computer/ }).click();
+      const add = page.getByTestId("add-machine");
+      await expect(add.getByRole("button", { name: /^Have a setup code/ })).toBeVisible();
+      await expect(page.getByText("Run your bots on another computer")).toHaveCount(0);
+      await picture(page, name("add"));
+      await add.getByRole("button", { name: "Close" }).click();
+      await expect(settings.getByRole("button", { name: /^Add computer/ })).toBeFocused();
+      // Nor does this Mac's page offer to bring bots over from one that joined.
+      await settings.locator('[data-machine="here"] .mh-open').click();
+      await expect(settings.getByTestId("machine-page")).toBeVisible();
+      await expect(
+        settings.getByRole("button", { name: /^Let a computer bring its bots/ }),
+      ).toHaveCount(0);
+    });
+
+    test("#2535: a computer that joined stays listed with its own state, and can be removed", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark");
+      await runsNoneElsewhere(page);
+      const pro = workRow(settings, "MacBook Pro");
+      await expect(pro).toContainText("Connected");
+      await expect(pro).not.toContainText("here");
+      await expect(workRow(settings, "MacBook Air")).toContainText("Juniper and Otto work here");
+      await picture(page, name("list"));
+      await pro.locator(".mh-open").click();
+      const shown = settings.getByTestId("work-machine-page");
+      await expect(shown).toHaveText("ConnectedRemove MacBook Pro from This Mac…");
+      await picture(page, name("page"));
+      await shown.getByRole("button", { name: /^Remove MacBook Pro/ }).click();
+      const sheet = page.getByTestId("work-machine-remove");
+      await expect(sheet.getByRole("paragraph")).toHaveCount(0);
+      await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(settings.getByTestId("machine-removed")).toContainText(
+        "Removed MacBook Pro from This Mac.",
+      );
+      await expect(pro).toHaveCount(0);
+    });
+  });
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
   test.describe(`#4551: Add a computer while the engine's key is gone, at ${size.name}`, () => {

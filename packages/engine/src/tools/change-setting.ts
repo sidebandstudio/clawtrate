@@ -1,9 +1,11 @@
 // A bot's tools for Clawtrate's own settings (#3873), each a setting of `setting-changes.ts`: the
 // change goes at once, said in a line with Undo, when a person's own message began the run and
 // every word in it may make it; else the bot asks with one card, which says what changes and what it
-// is now. Allow does exactly what the card showed, once: a change made meanwhile refuses it. A card
-// nobody answers never becomes a yes, and a call whose run was stopped changes nothing. Then the
-// tool reads the setting back and says what it found.
+// is now. A change that gives the bot more access always asks, and one that gives it less doesn't ask
+// only because the bot asks before changes. Allow does exactly what the card showed, once: a change
+// made meanwhile refuses it. A card nobody answers never becomes a yes, and a call whose run was
+// stopped changes nothing. Then the tool reads the setting back and says what it found.
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   SETTINGS,
@@ -16,6 +18,7 @@ import { DECLINE } from "../turns/commands.ts";
 import { personBegan } from "../turns/run-limit.ts";
 import { turnAsks, wordsMayManage } from "../turns/speaker.ts";
 import { TURN_LIMIT_MAX_MINUTES, TURN_LIMIT_MIN_MINUTES } from "../wire/frames.ts";
+import type { Scope } from "../wire/protocol.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "./asking.ts";
@@ -23,10 +26,10 @@ import { SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
 import { defineTool, goesOn, refuse, runningTurn, type ToolContext } from "./tool.ts";
 
 const ALLOW = "allow_once";
-/** Allow and Decline, never Always allow: a yes is for this one change. */
+/** Allow and Don't allow, never Always allow: a yes is for this one change. */
 const OPTIONS = [
   { id: ALLOW, label: "Allow" },
-  { id: DECLINE, label: "Decline" },
+  { id: DECLINE, label: "Don't allow" },
 ] as const;
 
 const NOT_SAVED = "That setting could not be saved. Nothing was changed.";
@@ -34,19 +37,32 @@ const NOT_SAVED = "That setting could not be saved. Nothing was changed.";
 /**
  * Whether the change asks first: the bot asks before changes, or did when this run began, or the
  * run wasn't begun by a person's own message whose words may all change settings. A setting whose
- * own command needs another right than that always asks.
+ * own command needs another right than that always asks. So do one that can't be undone
+ * (`SettingEntry.final`) and more access (`SettingEntry.access`); less access asks only for the sake
+ * of the run's words, whatever right its command needs.
  */
-function cardFirst(context: ToolContext, entry: SettingEntry) {
-  if (context.stillAsks?.(context.turnId) === true) return true;
+function cardFirst(context: ToolContext, entry: SettingEntry, from: unknown, to: unknown) {
+  const access = entry.access?.(from, to);
+  if (entry.final || access === "more") return true;
+  if (access === "less") return runAsks(context, "manage", false);
+  return runAsks(context, commandScope(entry.command));
+}
+
+/**
+ * Whether what the call does, which needs the right `needs`, asks first in this run; `asks` false
+ * where that the bot asks before changes doesn't count.
+ */
+export function runAsks(context: ToolContext, needs: Scope | undefined, asks = true): boolean {
+  if (asks && context.stillAsks?.(context.turnId) === true) return true;
   return context.record.view((state) => {
     const turnId = context.turnId;
     const turn = turnId === undefined ? undefined : state.turn(turnId);
     const theirs =
       turn !== undefined &&
       personBegan(state, turn) &&
-      commandScope(entry.command) === "manage" &&
+      needs === "manage" &&
       wordsMayManage(state, turn.id);
-    return turnAsks(state, context.botId, turnId) || !theirs;
+    return (asks && turnAsks(state, context.botId, turnId)) || !theirs;
   });
 }
 
@@ -61,12 +77,20 @@ function now(context: ToolContext, setting: string, of: string, to: unknown) {
 }
 
 /** Refuses a call whose own run was stopped or ended: it came late, or its card waited too long. */
-function heldToRun(context: ToolContext): void {
+export function heldToRun(context: ToolContext): void {
   if (context.signal.aborted || !goesOn(context)) refuse(STOPPED);
 }
 
-/** Puts the card up and returns once the person allowed it; else refuses, with nothing done. */
-async function ask(context: ToolContext, key: string, words: SettingWords): Promise<void> {
+/**
+ * Puts the card up and returns once the person allowed it; else refuses, with nothing done. `who`:
+ * whose Allow it takes, when that isn't only with a team the owner's alone.
+ */
+export async function ask(
+  context: ToolContext,
+  key: string,
+  words: Pick<SettingWords, "card" | "whole">,
+  who?: { ownerOnly: true } | { byOwner: true },
+): Promise<void> {
   const { record } = context;
   const turnId = runningTurn(context);
   const request = {
@@ -74,10 +98,11 @@ async function ask(context: ToolContext, key: string, words: SettingWords): Prom
     requestId: settingCardId(key),
     kind: "approval",
     prompt: words.card,
+    ...(words.whole !== undefined && { text: words.whole }),
     options: [...OPTIONS],
     status: "open",
     // With a team, only the original owner allows it, as a subscription's.
-    ...(record.view((state) => state.team()) && { ownerOnly: true }),
+    ...(who ?? (record.view((state) => state.team()) && { ownerOnly: true })),
     // As every tool's card: tied to its call's item when the call is known by one.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
   };
@@ -88,7 +113,7 @@ async function ask(context: ToolContext, key: string, words: SettingWords): Prom
   );
   if (answer === undefined) {
     if (record.view((state) => state.request(turnId, request.requestId))?.status === "open")
-      context.commit("turn.request", { ...request, status: "dismissed" });
+      context.commit("turn.request", { ...request, status: "dismissed", unanswered: true });
     return refuse(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return refuse(DECLINED);
@@ -109,26 +134,34 @@ export async function changeSetting(
   heldToRun(context);
   const before = now(context, setting, of, to);
   if (before.from === undefined) return refuse(NOT_SAVED);
-  if (before.from === to) return already;
+  if (isDeepStrictEqual(before.from, to)) return already;
   if (before.words === undefined) return refuse(NOT_SAVED);
   const { botId, taskId, turnId } = context;
   const payload = { botId, taskId, turnId, setting, of, to };
   const refused = context.refusal("setting.change.bot", payload);
   if (refused !== undefined) return refuse(refused);
-  if (cardFirst(context, before.entry)) {
+  if (cardFirst(context, before.entry, before.from, to)) {
     await ask(context, settingKey(setting, of), before.words);
     // Allow does what the card showed: a change made meanwhile, or other names, isn't covered.
     const after = now(context, setting, of, to);
-    if (after.from !== before.from || after.words?.card !== before.words.card) refuse(CHANGED);
+    const same =
+      isDeepStrictEqual(after.from, before.from) &&
+      after.words?.card === before.words.card &&
+      isDeepStrictEqual(after.words.standsFor, before.words.standsFor) &&
+      after.words.whole === before.words.whole;
+    if (!same) refuse(CHANGED);
   }
   const result = context.commit("setting.change.bot", payload);
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? NOT_SAVED);
   // Read back from the record.
   const read = now(context, setting, of, to);
-  if (read.from !== to) return refuse(NOT_SAVED);
+  if (!isDeepStrictEqual(read.from, to)) return refuse(NOT_SAVED);
   // The line's own sentence, as the person reads it.
   const line = result.events.find((event) => event.kind === "message.sent")!;
-  return `${String(line.payload.text)} The task shows a line saying so, and the person can undo it.`;
+  return (
+    `${String(line.payload.text)} The task shows a line saying so` +
+    (before.entry.final ? "." : ", and the person can undo it.")
+  );
 }
 
 export const setNewBotsStart = defineTool({
@@ -195,6 +228,35 @@ export const renameSubscription = defineTool({
   },
 });
 
+export const removeSubscription = defineTool({
+  name: "remove_subscription",
+  description:
+    "Removes a named subscription: takes it off Clawtrate's list, as Remove on its page in " +
+    "Settings › Providers (called Subscriptions in the iPhone app and older apps) does. The bots on " +
+    "it, you included, move to where that agent's new bots start, from their next run. Use it only " +
+    "when the person asks to remove one or to sign out of one. It doesn't sign out in the agent's " +
+    "program: when they said sign out, tell them in your own words that this takes the subscription " +
+    "off Clawtrate and that the sign-in itself may stay on the bot's computer. An agent's own " +
+    "subscription can't be removed. It can't be undone, so it always asks the person on a card, " +
+    "which says which bots move and where. Returns what was done, read back after it, or why " +
+    "nothing was changed.",
+  input: {
+    subscription: z.string().describe("The subscription's id, from list_subscriptions."),
+  },
+  ownCard: true,
+  async run({ subscription }, context) {
+    if (context.record.view((state) => state.subscription(subscription)) === undefined)
+      return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
+    return changeSetting(
+      context,
+      "subscription-removed",
+      subscription,
+      "gone",
+      SUBSCRIPTION_REFUSALS.noSubscription,
+    );
+  },
+});
+
 export const setRunTimeLimit = defineTool({
   name: "set_run_time_limit",
   description:
@@ -224,4 +286,9 @@ export const setRunTimeLimit = defineTool({
 });
 
 /** The tools that change a setting with the one line and the one card above. */
-export const SETTING_CHANGE_TOOLS = [setNewBotsStart, renameSubscription, setRunTimeLimit];
+export const SETTING_CHANGE_TOOLS = [
+  setNewBotsStart,
+  renameSubscription,
+  removeSubscription,
+  setRunTimeLimit,
+];

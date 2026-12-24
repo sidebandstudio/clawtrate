@@ -381,6 +381,44 @@ test("F-076: Cmd/Ctrl+F finds text in the open conversation", async ({ page }) =
   await expect(page.locator("details.action[open]")).toHaveCount(1);
 });
 
+test("#103: Enter or Escape an input method takes in Find leaves the match and Find as they were", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+  await settle(page);
+  await page.locator(".transcript").focus();
+  await page.keyboard.press("ControlOrMeta+F");
+  const field = page.getByRole("textbox", { name: "Find in conversation" });
+  await field.fill("transcode cach");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "e", selectionStart: 1, selectionEnd: 1 });
+  await expect(field).toHaveValue("transcode cache");
+  const count = page.getByTestId("find-bar").getByRole("status");
+  await expect(count).toHaveText(/^1 of \d+$/);
+  const total = (await count.textContent())!.replace("1 of ", "");
+  for (const [key, own] of [
+    ["Enter", 13],
+    ["Escape", 27],
+  ] as const)
+    for (const windowsVirtualKeyCode of [229, own])
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key,
+        code: key,
+        windowsVirtualKeyCode,
+      });
+  await settle(page);
+  await expect(count).toHaveText(`1 of ${total}`);
+  await expect(field).toBeFocused();
+  // Pressed anew once the words are in, Enter steps and Escape closes, as before.
+  await cdp.send("Input.insertText", { text: "e" });
+  await expect(field).toHaveValue("transcode cache");
+  await page.keyboard.press("Enter");
+  await expect(count).toHaveText(`2 of ${total}`);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("find-bar")).toHaveCount(0);
+});
+
 test("F-076: find reads text as it is rendered, across bold, emphasis, links and inline code, but not from one block into the next", async ({
   page,
 }) => {

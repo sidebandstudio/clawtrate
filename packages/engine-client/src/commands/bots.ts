@@ -2,7 +2,9 @@
 // its folder (`bot.files`, `bot.file`, `bot.file.write`).
 import {
   cleanJob,
+  CHANGE_NOT_SAVED,
   CHANGED_WHILE_CHOOSING,
+  EFFORT_CHANGED_ELSEWHERE,
   JOB_CHANGED,
   isJobDocument,
   MAX_INSTRUCTION_EDIT_BYTES,
@@ -33,6 +35,7 @@ import {
   type TurnContext,
 } from "@clawtrate/core";
 import {
+  BOT_EFFORT_CHANGED,
   BOT_NAME_CHANGED,
   isKnown,
   KNOWN_AGENTS,
@@ -257,7 +260,15 @@ export const BOT_COMMANDS = {
   },
   async setBotEffort(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("bot.update", { botId: command.botId, effort: command.effort });
+    const { botId, effort, shownEffort } = command;
+    // Held to the effort the menu showed, as the engine has it: one chosen since stays.
+    await client
+      .command("bot.update", { botId, effort, effortWas: shownEffort })
+      .catch((error: unknown) => {
+        if (error instanceof EngineRefusal && error.reason === BOT_EFFORT_CHANGED)
+          throw new Error(EFFORT_CHANGED_ELSEWHERE);
+        throw error;
+      });
   },
   async setBotComputer(command, { client }) {
     heldTo(client, command.stamp);
@@ -276,19 +287,33 @@ export const BOT_COMMANDS = {
   },
   async setBotRules(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, rules, seen } = command;
+    const { botId, rules, seen, unask = [] } = command;
     // From what the person saw: another device's change may have come since.
     const was = seen === undefined ? client.bot(botId)?.rules : seen;
     const { writeOnly } = rules ?? {};
     const deny = listEdit(was?.deny ?? [], rules?.deny ?? []);
     const filesChanged = JSON.stringify(writeOnly) !== JSON.stringify(was?.writeOnly);
-    if (seen !== undefined && unchanged(deny) && !filesChanged) return;
+    if (seen !== undefined && unchanged(deny) && !filesChanged && unask.length === 0) return;
     if (client.state.connection.botEdits !== true)
       return void (await client.command("bot.update", { botId, rules }));
     const edit: BotEdit = {
       rules: { ...deny, ...(filesChanged && { writeOnly: writeOnly ?? null }) },
+      ...(unask.length > 0 && { askFirst: { remove: unask } }),
     };
     await client.command("bot.update", { botId, edit });
+  },
+  async setBotAskFirst(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, add, remove } = command;
+    // An engine that keeps the list takes it as an edit, so what another device changed stays.
+    const edit: BotEdit = { askFirst: { add, remove } };
+    await client.command("bot.update", { botId, edit }).catch((error: unknown) => {
+      if (!(error instanceof EngineRefusal)) throw error;
+      // The engine names a tool as an agent calls it; the page never does.
+      const names = [...add, ...remove].map((each) => each.split("__").at(-1)!);
+      const named = names.some((each) => error.reason.includes(each));
+      throw named ? new Error(CHANGE_NOT_SAVED) : error;
+    });
   },
   async removeAllowedAction(command, { client }) {
     heldTo(client, command.stamp);
@@ -525,12 +550,15 @@ export const BOT_COMMANDS = {
     return { own: found, agent, ...(left.length > 0 && { left }) };
   },
   async readBotSkill(command, { client }) {
-    const { name, text, hash, file } = (await client.read("bot.skill", {
+    const { name, text, hash, file, made } = (await client.read("bot.skill", {
       botId: command.botId,
       name: command.name,
-    })) as { name: string; text: string; hash: string; file: string };
+    })) as { name: string; text: string; hash: string; file: string; made?: string };
     const { description, body } = splitSkill(text);
-    return { name, description, text: body, hash, editable: file.startsWith("skills/") };
+    return {
+      ...{ name, description, text: body, hash, editable: file.startsWith("skills/") },
+      ...(made !== undefined && { made }),
+    };
   },
   async addBotSkill(command, { client }) {
     heldTo(client, command.stamp);

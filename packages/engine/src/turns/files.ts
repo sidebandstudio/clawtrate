@@ -3,18 +3,21 @@
 // kept while the task is, so a later turn can still read what an earlier one named. The copy's
 // name is the engine's own making, so every disk takes it; the person's name goes beside the path
 // in what the agent is told. What the agent writes there never reaches the store. A task's folder
-// goes when the task is deleted or its bot purged, and at start when it belongs to no task. Files
-// another bot sent are the bot's own instead: its copies are in `received/` in its folder, put
-// there as the turn starts, and only each copy's name is kept here, so a turn started again finds
-// it. No error of this module says a path or the system's own words.
+// goes when the task is deleted or its bot purged, and at start when it belongs to no task. When a
+// message's files can't all be made ready its agent is given none, and the copies just made for it
+// go again. Files another bot sent are the bot's own instead: its copies are in `received/` in its
+// folder, put there as the turn starts, and only each copy's name is kept here, so a turn started
+// again finds it. No error of this module says a path or the system's own words.
 import {
   constants,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -55,7 +58,8 @@ export function safeName(name: string): string {
 export interface TaskFiles {
   /**
    * The task's files as its agent is handed them, each copied the first time: their paths, names
-   * and types, in order. Throws `FILES_NOT_READY` when one cannot be copied.
+   * and types, in order. Throws `FILES_NOT_READY` when one cannot be copied, and takes back the
+   * copies it made; those that were there before stay.
    */
   give(taskId: string, fileIds: readonly string[]): TurnFile[];
   /**
@@ -66,12 +70,57 @@ export interface TaskFiles {
   receive(taskId: string, botId: string, fileIds: readonly string[], given: boolean): TurnFile[];
   /** The task's own folder the copies go in, whether any is there yet or not. */
   folder(taskId: string): string;
-  /** Stops removing folders as tasks go. */
+  /** Stops removing folders as tasks go, and copies no agent was given. */
   close(): void;
 }
 
 /** In a file's folder here, for one another bot sent: the name its copy has in `received/`. */
 const PLACED = "placed";
+
+/** A copy `give` was making, for a message whose agent has been given none of its files. */
+interface Ungiven {
+  /** The task's folder and the file's own in it, each with the folder that was there then. */
+  readonly folders: readonly { path: string; was: string | undefined }[];
+  /** Whether `give` made the file's own folder. */
+  readonly madeFolder: boolean;
+  /** Its name while it is made, and its name once whole. */
+  readonly part: string;
+  readonly path: string;
+  /** The file as the copy left it; undefined when no copy was made. */
+  copy?: string | undefined;
+}
+
+/** Removes the folder at `path` when nothing is in it. */
+function removeEmpty(path: string): void {
+  try {
+    rmdirSync(path);
+  } catch {
+    // Something is in it, or it can't go: an empty folder goes with its task's.
+  }
+}
+
+/** Which folder is at `path`, never through a link; undefined when none is. */
+function folderAt(path: string): string | undefined {
+  const found = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return found?.isDirectory() ? `${found.dev}:${found.ino}` : undefined;
+}
+
+/**
+ * Which file is at `path`, as it was last written and last changed, never through a link;
+ * undefined when none is.
+ */
+function fileAt(path: string): string | undefined {
+  const found = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return found?.isFile()
+    ? `${found.dev}:${found.ino}:${found.size}:${found.mtimeNs}:${found.ctimeNs}`
+    : undefined;
+}
+
+/** Whether `fileAt` saw one file, as written, in both, whenever it was last changed. */
+function sameWritten(one: string | undefined, other: string | undefined): boolean {
+  const written = (seen: string) => seen.slice(0, seen.lastIndexOf(":"));
+  return one !== undefined && other !== undefined && written(one) === written(other);
+}
 
 export function createTaskFiles(
   home: string,
@@ -102,8 +151,31 @@ export function createTaskFiles(
     }
   };
   sweep();
+  /** By the name each is made under. Only this process knows them: none is looked for on the disk. */
+  const ungiven = new Map<string, Ungiven>();
+  /**
+   * Takes back each copy no agent was given, while it is the very file `give` made, unchanged and
+   * where it was made: anything else there is the agent's. One the system won't remove yet is kept
+   * for the next time.
+   */
+  const takeBack = (): void => {
+    for (const [key, { folders, madeFolder, part, path, copy }] of ungiven) {
+      try {
+        if (folders.every((folder) => folderAt(folder.path) === folder.was)) {
+          for (const name of [part, path]) {
+            if (copy !== undefined && fileAt(name) === copy) rmSync(name, { force: true });
+          }
+          if (madeFolder) removeEmpty(folders.at(-1)!.path);
+        }
+        ungiven.delete(key);
+      } catch {
+        // Held open by another program: tried again at the record's next event, or at the close.
+      }
+    }
+  };
   const unsubscribe = record.subscribe((event) => {
     if (event.kind === "task.deleted" || event.kind === "bot.purged") sweep();
+    takeBack();
   });
   const storedRow = (taskId: string, fileId: string): Record<string, unknown> | null => {
     const found = record.readers()["file.stored"]?.({ taskId, fileId });
@@ -156,6 +228,7 @@ export function createTaskFiles(
     },
     give(taskId, fileIds) {
       const files: TurnFile[] = [];
+      const parts: string[] = [];
       for (const fileId of fileIds) {
         const row = storedRow(taskId, fileId);
         // A file gone since the message was sent (its task deleted) is not handed over.
@@ -163,23 +236,45 @@ export function createTaskFiles(
         const name = String(row.name);
         try {
           if (!ID.test(fileId)) throw new Error("Not a file's id.");
-          const own = join(taskFolder(taskId), fileId);
+          const task = taskFolder(taskId);
+          const own = join(task, fileId);
           const path = join(own, safeName(name));
+          // Whole or not at all: a copy cut short is never handed over later.
+          const part = `${path}.part`;
+          parts.push(part);
           if (!existsSync(path)) {
-            mkdirSync(own, { recursive: true, mode: 0o700 });
-            // Whole or not at all: a copy cut short is never handed over later.
-            const part = `${path}.part`;
+            const before = ungiven.get(part);
+            const made = mkdirSync(own, { recursive: true, mode: 0o700 }) !== undefined;
+            const making: Ungiven = {
+              folders: [task, own].map((folder) => ({ path: folder, was: folderAt(folder) })),
+              madeFolder: made || before?.madeFolder === true,
+              part,
+              path,
+              copy: before?.copy,
+            };
+            ungiven.set(part, making);
             copyFileSync(store.path(String(row.hash)), part, constants.COPYFILE_FICLONE);
+            making.copy = fileAt(part);
             renameSync(part, path);
+            // A rename may count as a change: the copy is known by its change time after it, while
+            // it is still the file as it was written.
+            const named = fileAt(path);
+            making.copy = sameWritten(named, making.copy) ? named : undefined;
           }
           files.push({ path, name, mimeType: String(row.type) });
         } catch {
+          takeBack();
           throw new Error(FILES_NOT_READY);
         }
       }
+      // The agent is given them all now: they are its task's, a copy an earlier failure left too.
+      for (const part of parts) ungiven.delete(part);
       return files;
     },
     folder: taskFolder,
-    close: unsubscribe,
+    close() {
+      unsubscribe();
+      takeBack();
+    },
   };
 }

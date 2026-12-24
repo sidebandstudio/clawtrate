@@ -153,6 +153,8 @@ interface Session {
   lastUse: number;
   /** The last frame this process saw from it other than the keep-alive `ping`; never written. */
   activeAt?: number;
+  /** Its app last said it can show the code to be marked as the owner's; never written. */
+  markCode?: boolean;
   claimed: boolean;
   ownerDevice: boolean;
   /** Where it said it runs: on the engine's own computer, or on another; undefined: not said. */
@@ -189,6 +191,8 @@ export interface DevicesOptions {
   waitForYes?: WaitForYes;
   /** The owner said a device is theirs, or no longer is. */
   marked?(id: string, ownerDevice: boolean): void;
+  /** A device goes by another name. */
+  renamed?(): void;
 }
 
 /** The host a socket came in by, and whether only a device session may use it. */
@@ -220,7 +224,7 @@ export interface Devices {
    */
   redeem(code: Code, name: string, asker?: Asker): Redemption;
   /** Whether a device that gives `code` now would wait for a yes. */
-  waits(code: Code): boolean;
+  waits(code: Pick<Code, "door">): boolean;
   /** Whether a device ever connected with its session, and whether one runs on this computer. */
   joined(): Joined | undefined;
   /** The device waiting with `id` has gone: its request ends, and nothing is called. */
@@ -239,6 +243,8 @@ export interface Devices {
   mayLetIn(id: string): boolean;
   /** Whether it may, or may once it says where it runs: one that hasn't said yet counts. */
   mightLetIn(id: string): boolean;
+  /** Whether it said it runs on the engine's own computer. */
+  isHere(id: string): boolean;
   /** Keeps where the device says it runs. Once on the engine's own computer, it stays there. */
   setHere(id: string, here: boolean): void;
   /**
@@ -276,6 +282,15 @@ export interface Devices {
    * nobody's yet, not marked, able to act. Undefined for any other, and while sharing is off.
    */
   markable(id: string): { name: string; createdAt: number } | undefined;
+  /** The mark of a live device pairing; undefined for one of a person of the team, and for none. */
+  markOf(id: string): DeviceMark | undefined;
+  /** Whether there is a device whose words count as the owner's by its mark. */
+  hasOwners(): boolean;
+  /**
+   * Keeps, until the engine stops, whether the device's app says it can show a code to be marked.
+   * True when that changes whether the owner can mark it now (`markOf`).
+   */
+  setMarkCode(id: string, markCode: boolean): boolean;
   /** Holds only while the same pairing and the same ownership mark remain in force. */
   ownerApproval(id: string): () => boolean;
   /**
@@ -315,6 +330,14 @@ export interface Devices {
 
 /** `setTimeout` takes no longer wait; a later expiry is waited for in turns. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** How the owner's mark stands on a device that is nobody else's (`Devices.markOf`). */
+export interface DeviceMark {
+  /** The device's name now. */
+  name: string;
+  /** It is on the device, or the owner can put it there now. Neither for one that has no way yet. */
+  mark?: "done" | "can";
+}
 
 /**
  * An iPhone: the only app that gives an address for notifications, and by its first name, the one
@@ -373,6 +396,13 @@ export function createDevices(options: DevicesOptions): Devices {
       ? Math.max(session.lastSeenAt, session.lastUse) + DEVICE_SESSION_TTL_MS
       : session.createdAt + UNCLAIMED_SESSION_MS;
   const expired = (session: Session): boolean => now() > endsAt(session);
+  /** Whether the owner's mark holds on it now. */
+  const holdsMark = (session: Session): boolean =>
+    session.ownerDevice &&
+    session.personId === null &&
+    !expired(session) &&
+    !isMachine(session) &&
+    session.scopes.includes("operate");
 
   /** The one way a session ends: its row goes, its sockets are closed, the shell is told. */
   const end = (ids: readonly string[]): void => {
@@ -475,7 +505,7 @@ export function createDevices(options: DevicesOptions): Devices {
       ? joined !== undefined
       : waitForYes === "after-here" && joined === "here";
   };
-  const waits = (code: Code): boolean => code.door && doorWaits();
+  const waits = (code: Pick<Code, "door">): boolean => code.door && doorWaits();
   const mightLetIn = (id: string): boolean => {
     const session = sessions.get(id);
     return (
@@ -594,6 +624,7 @@ export function createDevices(options: DevicesOptions): Devices {
         ? { requests: [...waiting.values()].map(request), ...(answered && { answered }) }
         : undefined,
     mayLetIn,
+    isHere: (id) => sessions.get(id)?.here === true,
     mightLetIn,
     setHere(id, here) {
       const session = sessions.get(id);
@@ -645,6 +676,7 @@ export function createDevices(options: DevicesOptions): Devices {
       if (session === undefined) return false;
       session.name = name;
       rows.rename(id, name);
+      options.renamed?.();
       return true;
     },
     setOwnerDevice(id, ownerDevice) {
@@ -670,6 +702,25 @@ export function createDevices(options: DevicesOptions): Devices {
         return undefined;
       return { name: session.name, createdAt: session.createdAt };
     },
+    markOf(id) {
+      // Read while the record is, so it ends no session past its time.
+      const session = sessions.get(id);
+      if (session === undefined || expired(session) || isMachine(session)) return undefined;
+      if (session.personId !== null) return undefined;
+      const { name, ownerDevice } = session;
+      if (ownerDevice) return { name, mark: "done" };
+      // An iPhone's app has to show the code: one that hasn't said it can may be from before.
+      const can = !isIPhone(session) || session.markCode === true;
+      return { name, ...(can && { mark: "can" as const }) };
+    },
+    hasOwners: () => [...sessions.values()].some(holdsMark),
+    setMarkCode(id, markCode) {
+      const session = sessions.get(id);
+      if (session === undefined) return false;
+      const was = session.markCode === true;
+      session.markCode = markCode;
+      return was !== markCode && isIPhone(session);
+    },
     ownerApproval(id) {
       const session = sessions.get(id);
       const version = session?.markVersion;
@@ -677,12 +728,8 @@ export function createDevices(options: DevicesOptions): Devices {
         sharing &&
         session !== undefined &&
         sessions.get(id) === session &&
-        session.ownerDevice &&
-        session.personId === null &&
         session.markVersion === version &&
-        !expired(session) &&
-        !isMachine(session) &&
-        session.scopes.includes("operate");
+        holdsMark(session);
     },
     setPush(id, address, given, givenKey = null) {
       const session = live().find((each) => each.id === id);
@@ -729,7 +776,10 @@ export function createDevices(options: DevicesOptions): Devices {
               ? { ownerDevice: true as const }
               : session.personId === null && {
                   mayMark: team ? ("team" as const) : ("alone" as const),
-                  ...(isIPhone(session) && { iphone: true as const }),
+                  ...(isIPhone(session) && {
+                    iphone: true as const,
+                    markCode: session.markCode === true,
+                  }),
                 })),
         })),
     offs: () => offs,

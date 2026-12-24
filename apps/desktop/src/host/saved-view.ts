@@ -14,6 +14,7 @@ import {
   textBlockCut,
   type Bot,
   type ClawtrateState,
+  type PersonShown,
   type ReadingPlace,
   type Task,
   type Transcript,
@@ -112,6 +113,8 @@ type SavedItem = {
   blocks: SavedBlock[];
   /** The texts the state had cut to its bound (`blocks[i].text`), marked as the live chat marks them. */
   cut?: string[];
+  /** With a team, who sent a person's message, as the live chat names them. */
+  from?: PersonShown;
 };
 
 /**
@@ -149,6 +152,7 @@ export function visibleItems(transcript: Transcript): SavedItem[] {
         timestamp: item.timestamp,
         blocks,
         ...(cut.length > 0 ? { cut } : {}),
+        ...(item.from ? { from: item.from } : {}),
       });
   }
   return kept;
@@ -244,6 +248,8 @@ export const savedBot = (bot: Bot): Bot => ({
   theme: bot.theme,
   model: null,
   isDefault: bot.isDefault,
+  ...(bot.cantStartMain === true ? { cantStartMain: true } : {}),
+  ...(bot.cantChat === true ? { cantChat: true } : {}),
 });
 
 /** A task as the sidebar keeps it: its place and title; no status, unread mark or preview. */
@@ -312,6 +318,13 @@ function readTask(value: unknown, botId: string): Task | null {
   });
 }
 
+const readPerson = ({ name, owner, you, unknown }: Json): PersonShown => ({
+  ...(isText(name) ? { name } : {}),
+  ...(owner === true ? { owner } : {}),
+  ...(you === true ? { you } : {}),
+  ...(unknown === true ? { unknown } : {}),
+});
+
 function readItem(value: unknown): SavedItem | null {
   if (!isObject(value) || !isText(value.id) || !isTime(value.timestamp)) return null;
   if (value.role !== "user" && value.role !== "assistant") return null;
@@ -340,6 +353,7 @@ function readItem(value: unknown): SavedItem | null {
     timestamp: value.timestamp,
     blocks,
     ...(cut === undefined ? {} : { cut: [...(cut as string[])] }),
+    ...(isObject(value.from) ? { from: readPerson(value.from) } : {}),
   };
 }
 

@@ -590,6 +590,8 @@
             <div class="rail-fold">
               <ol class="rail-tasks">
                 <li><a href="#where-settings-live">Where settings live</a></li>
+                <li><a href="#ask-a-bot-to-change">Ask a bot to change settings</a></li>
+                <li><a href="#ask-first">Choose what a bot asks about first</a></li>
                 <li><a href="#weekly-limit">Set a bot’s weekly limit</a></li>
                 <li><a href="#share-a-skill">Share a skill</a></li>
                 <li><a href="#dictate-language">Dictate in another language</a></li>
@@ -1345,10 +1347,10 @@
             <p>
               Ask a bot to hand coding work to T3 Code on the computer where it lives. For example,
               say “Start a T3 Code thread in my bakery project and fix the empty cart.” A bot can
-              also list a project’s threads, read one and write in one. Bots on Claude Code and
-              Codex can do all of this. Bots on other agent programs can only list and read threads.
-              Tell it the project’s folder, or give it the thread’s link. If Clawtrate can’t find T3
-              Code there, turn on the
+              also list a project’s threads, read one and write in one, even while that thread is
+              working in the background. Bots on Claude Code and Codex can do all of this. Bots on
+              other agent programs can only list and read threads. Tell it the project’s folder, or
+              give it the thread’s link. If Clawtrate can’t find T3 Code there, turn on the
               <b>t3</b> command in T3 Code’s Settings, under <b>About</b>.
             </p>
             <p>
@@ -1357,9 +1359,21 @@
             </p>
             <p>
               Each message a bot sends shows as a <b>Messaged T3 Code</b> card in the chat. Open the
-              card to see what was sent, where it went and what became of it. T3 Code’s answer
-              doesn’t come back by itself: to check how the work went, ask the bot to read the
-              thread.
+              card to see what was sent, where it went and what became of it. While T3 Code works,
+              the card says <b>Working</b>. Then it says <b>Finished</b>, <b>Failed</b>,
+              <b>Stopped</b> or, when T3 Code needs an answer from you, <b>Waiting for you</b>.
+              Answer it in T3 Code.
+            </p>
+            <p>
+              When the thread finishes, fails, is stopped or waits for you, Clawtrate tells the bot
+              in the same chat and passes on the thread’s last message. The bot replies from there,
+              but it can’t write back to T3 Code in that reply. If you want it to, say so in your
+              next message.
+            </p>
+            <p>
+              Clawtrate stops checking on a thread after a day, and the card says so. After that,
+              look in T3 Code or ask the bot to read the thread. You can also ask the bot to read a
+              thread while T3 Code is still working, or to read one the bot didn’t write to.
             </p>
             <p>
               A bot that asks before changes also asks before each message it sends and each thread
@@ -1473,6 +1487,14 @@
               set the instruction and schedule. The computer running it needs to be available. Open
               a past run to read its result.
             </p>
+            <p>
+              To delete a bot, choose <b>Delete bot…</b> under <b>Manage</b> on the bot’s page. The
+              dialog says what goes, what stays and whether you can undo it. If you can, leave
+              <b>Also remove this bot's folder</b> off. Type the bot’s name to confirm. The Mac app
+              then shows <b>Undo</b> for a few seconds. <b>Undo</b> brings back the bot, its tasks
+              and its routines. It doesn’t restore the bot’s access to your accounts or restart work
+              that was running or waiting.
+            </p>
           </section>
           <section class="sec" id="other-machines" aria-labelledby="other-machines-title">
             <h3 id="other-machines-title">
@@ -1484,8 +1506,8 @@
               >
             </h3>
             <p>
-              Open <b>Settings</b> → <b>Computers</b> → <b>Add a computer</b>. Enter the name you
-              use with ssh, or choose <b>Have a setup code?</b> if that computer made one. Check the
+              Open <b>Settings</b> → <b>Computers</b> → <b>Add computer</b>. Enter the name you use
+              with ssh, or choose <b>Have a setup code?</b> if that computer made one. Check the
               computer and account in the setup screen, then follow the steps to start the engine
               there. Set up the agent program on that machine. A bot there uses that machine’s
               programs, files and sign-in.
@@ -1495,6 +1517,11 @@
               and each bot’s row names its computer. A computer that is offline stays in the list
               with <b>Retry</b>. When you make a bot with more than one computer, choose where it
               lives under <b>Machine</b> on the <b>Runs on</b> step.
+            </p>
+            <p>
+              When you remove a computer added over SSH, its bots stop, and the bots and their files
+              stay on that computer. A computer added with a code only leaves your list, and its
+              bots keep working.
             </p>
           </section>
           <section class="sec" id="mark-as-yours" aria-labelledby="mark-as-yours-title">
@@ -1579,6 +1606,11 @@
             <p>
               In <b>Settings</b>, open <b>Updates</b> to check for a new beta. You can also find the
               current build and release notes on the <a href="../download/mac/">download page</a>.
+            </p>
+            <p>
+              <b>Updates</b> also lists each computer with its engine’s version under
+              <b>Your computers</b>. Clawtrate shows the version while it’s connected to that
+              computer. Click a computer to open its page in <b>Settings</b> → <b>Computers</b>.
             </p>
           </section>
         </article>
@@ -1833,7 +1865,10 @@
                 Log in on that Mac with the account its engine runs under, and keep the screen
                 unlocked.
               </li>
-              <li>Keep Clawtrate and its engine up to date.</li>
+              <li>
+                Keep Clawtrate and its engine up to date. On your own Mac, <b>Settings</b> →
+                <b>Updates</b> shows that Mac’s engine version.
+              </li>
             </ol>
             <p>
               The first time, Clawtrate needs two macOS permissions: <b>Accessibility</b> and
@@ -1876,7 +1911,9 @@
             <p>
               The bot uses the same keyboard and mouse as you, so it makes way for you. It stops
               when you type, click or move the mouse, and goes on once you’ve stopped. What you type
-              just as it stops can land in the app the bot is using.
+              just as it stops can land in the app the bot is using. When the bot notices a macOS
+              Screen Sharing session start or end, it pauses for about 10 seconds, longer if it
+              keeps happening.
             </p>
             <p>
               If you keep using the Mac, the bot ends its run and asks you to tell it when it can go
@@ -2174,10 +2211,9 @@
                     <td><b>System</b></td>
                     <td>
                       <b>Computers</b> (where your bots live, with <b>Your iPhone</b> first),
-                      <b>Updates</b> (with the app's version beside it) and <b>Advanced</b> (<b
-                        >Show thinking</b
-                      >
-                      and <b>Show commands</b>)
+                      <b>Updates</b> (with the app's version beside it, and each computer's engine
+                      version inside) and <b>Advanced</b> (<b>Show thinking</b> and
+                      <b>Show commands</b>)
                     </td>
                   </tr>
                 </tbody>
@@ -2195,6 +2231,184 @@
                 default, alongside <b>Neutral</b>.
               </li>
             </ul>
+          </section>
+          <section class="sec" id="ask-a-bot-to-change" aria-labelledby="ask-a-bot-to-change-title">
+            <h3 id="ask-a-bot-to-change-title">
+              Ask a bot to change settings<a
+                class="mark"
+                href="#ask-a-bot-to-change"
+                aria-label="Link to Ask a bot to change settings"
+                >#</a
+              >
+            </h3>
+            <p>
+              Ask in your own words, such as “Rename my work Mac to Office” or “Make a copy of my
+              Writer bot.” A line in the chat says what changed. On a computer, that line has
+              <b>Undo</b> when the table below allows it. Where the table says <b>Sometimes</b>, a
+              card asks first if the bot asks before changes or if your own message didn’t start the
+              run, as in a routine.
+            </p>
+            <div class="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">What you can ask for</th>
+                    <th scope="col">A card asks first</th>
+                    <th scope="col">Undo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      Choose which subscription new Claude Code or Codex bots start on, rename a
+                      subscription you added, or set how long a reply may run
+                    </td>
+                    <td>Sometimes</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>Rename one of your other computers</td>
+                    <td>If the bot asks before changes</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>Copy a bot</td>
+                    <td>Sometimes</td>
+                    <td>Yes, until someone uses the copy</td>
+                  </tr>
+                  <tr>
+                    <td>Install Claude Code or Codex on the bot’s computer</td>
+                    <td>Sometimes</td>
+                    <td>No</td>
+                  </tr>
+                  <tr>
+                    <td>Add a computer that your Mac has found</td>
+                    <td>If the bot asks before changes, or if your message didn’t name it</td>
+                    <td>No</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Update Clawtrate’s engine on the bot’s computer when no bot there is working
+                    </td>
+                    <td>Sometimes</td>
+                    <td>No, but you can ask the bot to cancel it before it starts</td>
+                  </tr>
+                  <tr>
+                    <td>Set the bot to <b>View only</b> on its Mac, so it can’t click or type</td>
+                    <td>No</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Have the bot stop taking messages from your other bots, stop reading
+                      <b>About you</b>, or ask again before something you always allowed
+                    </td>
+                    <td>Only in a routine</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>Let the bot take messages or read <b>About you</b> again</td>
+                    <td>Always</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>Delete another bot, keeping its folder</td>
+                    <td>Always</td>
+                    <td>Yes, but Undo doesn’t restore its access to your accounts</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Switch the bot back to <b>View and control</b>, so it can click and type on
+                      its Mac again
+                    </td>
+                    <td>Always</td>
+                    <td>No</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Remove a subscription you added or one of your other computers from Clawtrate
+                    </td>
+                    <td>Always</td>
+                    <td>No</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Update Clawtrate’s engine on the bot’s computer right away, which stops any
+                      bot that’s working there
+                    </td>
+                    <td>Always</td>
+                    <td>No</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              A bot can ask with a card to switch back to <b>View and control</b> only if your own
+              message started the run. In a routine, it shows no card and tells you to choose
+              <b>View and control</b> in <b>Settings</b> → <b>Computer use</b> instead.
+            </p>
+            <p>
+              A bot changes your list of computers only when you ask in your own message, from the
+              computer the bot lives on or <a href="#mark-as-yours">a device marked as yours</a>.
+              Keep Clawtrate open on your Mac to carry out the change.
+            </p>
+            <p>
+              If the bot lives on another computer, Clawtrate on your Mac always asks you before
+              adding a computer to your list or removing one, in place of the card. If nothing opens
+              by itself, look under <b>Needs you</b> in the sidebar.
+            </p>
+            <p>
+              Updating the engine doesn’t update the Clawtrate app. For bots listed under
+              <b>This Mac</b>, the engine is part of the app. Update the app in <b>Settings</b> →
+              <b>Updates</b> instead.
+            </p>
+          </section>
+          <section class="sec" id="ask-first" aria-labelledby="ask-first-title">
+            <h3 id="ask-first-title">
+              Choose what a bot asks about first<a
+                class="mark"
+                href="#ask-first"
+                aria-label="Link to Choose what a bot asks about first"
+                >#</a
+              >
+            </h3>
+            <p>
+              You can have a bot ask you before each use of a tool, even if it does everything else
+              without asking. Open the bot, choose <b>Bot settings</b> in the Work pane, then
+              <b>Rules</b>. Under <b>Add a rule</b>, pick a tool and one of these:
+            </p>
+            <ul>
+              <li><b>Can’t use</b>: the tool is turned off for this bot.</li>
+              <li><b>Ask first</b>: the bot asks you before each use.</li>
+            </ul>
+            <p>
+              A tool without a rule works as usual. To take a rule away, choose <b>Remove</b> beside
+              it.
+            </p>
+            <p>
+              You can pick things a bot does in Clawtrate, such as messaging another bot, changing
+              routines or sending you a file. You can also pick a connected tool, or everything from
+              one service at once.
+            </p>
+            <p>
+              When the bot wants to use such a tool, a card says “Otto asks before each use of
+              this.” <b>Allow</b> covers that one use, so there’s no <b>Always allow</b>. A routine
+              waits until you answer.
+            </p>
+            <p>
+              To ask before a connected tool, the bot needs Claude Code 2.1.337 or later. On Codex
+              you can only turn a connected tool off. <b>Rules</b> offers what works for that bot.
+              If you move the bot to an agent that can’t ask first, Clawtrate says so before you do.
+            </p>
+            <p>
+              <b>Ask first</b> is about the tool. A bot that can run programs on that computer may
+              do the same thing another way. To prevent that too, set
+              <b>Run programs on this computer</b> to <b>Can’t use</b>.
+            </p>
+            <p>
+              On an iPhone you can answer these cards. To see or change what a bot asks about first,
+              use Clawtrate on a computer.
+            </p>
           </section>
           <section class="sec" id="weekly-limit" aria-labelledby="weekly-limit-title">
             <h3 id="weekly-limit-title">
@@ -2251,7 +2465,8 @@
               Open <b>Settings</b> → <b>Skills</b> to see which skills your bots share and which
               each bot keeps as its own. Choose <b>New skill</b>, fill in its <b>Name</b>,
               <b>When to use it</b> and <b>Instructions</b>, and choose <b>Add skill</b>. Under
-              <b>On these bots</b>, turn it on for a bot. The bot follows it from its next run.
+              <b>On these bots</b>, turn it on for a bot. The bot follows it from its next run. If
+              the skill can’t be copied to the bot, the line under the bot’s name says why.
             </p>
             <p>
               When bots keep the same skill as their own, choose <b>Join them</b> and they follow

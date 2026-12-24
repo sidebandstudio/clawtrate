@@ -489,7 +489,7 @@ export const WorkPanel = memo(function WorkPanel({
                     task={task}
                     transcript={transcript}
                     connection={connection}
-                    interactive={interactive}
+                    interactive={interactive && !task.cantChange}
                     visible={tab === "details"}
                     announce={announce}
                   />

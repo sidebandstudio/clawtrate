@@ -9,6 +9,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type MessageHit,
+  type PersonShown,
   type Task,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
@@ -254,7 +255,7 @@ it("#4355: a message another bot sent names that bot by the name it has now, a g
       timestamp: null,
     };
     expect(senderOf(card, renamed.bots).name).toBe(chat);
-    expect(hitSender(hit, name)).toEqual({ bot: chat });
+    expect(hitSender(hit, name)).toEqual({ name: chat, inside: chat });
     expect(openedSaid(TITLE, hitSender(hit, name), "Ada", null)).toBe(
       `Opened ${TITLE}, at ${chat}'s message`,
     );
@@ -268,6 +269,28 @@ it("#4355: a message a bot sent in its own task names that bot alone, and one fr
   };
   expect(said("ada")).toEqual(["Ada", `Message in ${TITLE}, from Ada: ${SENT}`]);
   expect(said("ada-2")).toEqual(["Ada to Ada", `Message in ${TITLE}, from Ada to Ada: ${SENT}`]);
+});
+
+it("#3617: with a team, a message found names who sent it, and says You only of the person's own", () => {
+  const said = (from?: PersonShown) => {
+    const sender = hitSender({ role: "user", botId: "ada", ...(from && { from }) });
+    return [
+      messageSender(sender, "Ada"),
+      messageRowName(TITLE, sender, "Ada", null, SENT),
+      openedSaid(TITLE, sender, "Ada", null),
+    ];
+  };
+  const row = (by: string) => `Message in ${TITLE}, from ${by} to Ada: ${SENT}`;
+  const at = (whose: string) => `Opened ${TITLE}, at ${whose} message`;
+  expect(said({ name: "Sam" })).toEqual(["Sam to Ada", row("Sam"), at("Sam's")]);
+  expect(said({ owner: true })).toEqual(["The owner to Ada", row("the owner"), at("the owner's")]);
+  expect(said({ unknown: true })).toEqual([
+    "Someone else to Ada",
+    row("someone else"),
+    at("someone else's"),
+  ]);
+  for (const own of [undefined, { owner: true, you: true }, { name: "Robin", you: true }] as const)
+    expect(said(own)).toEqual(["You to Ada", row("you"), at("the user")]);
 });
 
 it("task results age in place and keep the full activity time in their name", async () => {

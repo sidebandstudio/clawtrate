@@ -737,6 +737,8 @@ describe("#4146: at the yes in the Terminal", () => {
           tunnel: () => undefined,
           tunnelHost: async () => undefined,
           lan: () => undefined,
+          codeWaits: () => false,
+          codeInstead: async () => undefined,
           noKey: () => undefined,
           async markFromTerminal(talk) {
             await talk.hear(60_000);
@@ -955,7 +957,10 @@ describe("#4146: pair --mine in the administrator's Terminal", () => {
         () => undefined,
         (error: Error) => error.message,
       );
-    expect(await run(["--mine"], 501)).toBe(MARK_WORDS.needsSudo);
+    expect(await run(["--mine"], 501)).toBe(MARK_WORDS.needsSudo("clawtrate-engine"));
+    expect(MARK_WORDS.needsSudo("~/.local/bin/clawtrate-engine")).toContain(
+      "sudo ~/.local/bin/clawtrate-engine pair --mine",
+    );
     expect(await run(["--mine"], 0, "linux")).toBe(MARK_WORDS.unavailable);
     for (const more of [["--here"], ["--lan"], ["--json"], ["--host", "a.example"]])
       expect(await run(["--mine", ...more], 0)).toBe(MARK_WORDS.mineAlone);

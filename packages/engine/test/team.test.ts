@@ -21,6 +21,7 @@ import { computerTool } from "../src/tools/computer.ts";
 import { createFileStore, taskFileReader } from "../src/tools/files.ts";
 import { googleTools } from "../src/tools/google.ts";
 import { listTasks } from "../src/tools/list-tasks.ts";
+import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setMacLevel } from "../src/tools/mac-level.ts";
 import {
   forgetTool,
@@ -1049,7 +1050,9 @@ describe("#3617: what each role may ask for", () => {
       for (const { kind, payload } of events as { kind: string; payload: Frame }[])
         if (kind === "message.sent") live.set(payload.messageId, payload.from);
     }
-    const sams = [{ owner: true }, { name: "kit" }, { name: "sam", you: true }, undefined];
+    // One from a device nobody marked is nobody known to each of them.
+    const unknown = { unknown: true };
+    const sams = [{ owner: true }, { name: "kit" }, { name: "sam", you: true }, unknown];
     expect(ids.map((id) => live.get(id))).toEqual(sams);
     const read = async (peer: Peer) => {
       const { messages } = await snapshotOf(peer, taskId);
@@ -1061,9 +1064,10 @@ describe("#3617: what each role may ask for", () => {
       sams[0],
       { name: "kit", you: true },
       { name: "sam" },
-      undefined,
+      unknown,
     ]);
-    expect((await read(me))[0]).toEqual({ owner: true, you: true });
+    const mine = await read(me);
+    expect([mine[0], mine[3]]).toEqual([{ owner: true, you: true }, unknown]);
     const { value } = await request(sam, "read", "task.history", { taskId, before: ids[2] });
     expect((value as { messages: Frame[] }).messages.map(({ from }) => from)).toEqual(
       sams.slice(0, 2),
@@ -1071,6 +1075,35 @@ describe("#3617: what each role may ask for", () => {
     // One with no person from before the team began is the owner's.
     e.db.exec("UPDATE people SET added_at = 1000000");
     expect((await read(kit))[3]).toEqual({ owner: true });
+    // With nobody else there any more it can only be this person's.
+    e.db.exec("UPDATE people SET added_at = 0, removed_at = 5");
+    expect((await read(me))[3]).toBeUndefined();
+  });
+
+  it("#3617: a search tells each app who sent each message it finds", async () => {
+    const e = engine();
+    const { sam, me } = await apps(e);
+    const taskId = e.chat(e.ada, OWNERS);
+    const ids = [OWNERS, MEMBERS, PHONES].map((from) => e.send(taskId, from).messageId);
+    const found = async (peer: Peer) => {
+      const { value } = await request(peer, "read", "messages.search", { text: "Hello" });
+      const { hits } = value as { hits: Frame[] };
+      return ids.map((id) => hits.find((each) => each.messageId === id)!.from);
+    };
+    const unknown = { unknown: true };
+    expect(await found(sam)).toEqual([{ owner: true }, { name: "sam", you: true }, unknown]);
+    expect(await found(me)).toEqual([{ owner: true, you: true }, { name: "sam" }, unknown]);
+  });
+
+  it("#3617: a Member is told that they can't make a bot, and nobody else is", async () => {
+    const e = engine();
+    const { sam, kit, me } = await apps(e);
+    const told = async (peer: Peer) => (await shellOf(peer)).cantMakeBots;
+    expect([await told(sam), await told(kit), await told(me)]).toEqual([
+      true,
+      undefined,
+      undefined,
+    ]);
   });
 
   it("#3617: anyone stops any run, and the chat says who did, once", async () => {
@@ -1091,9 +1124,85 @@ describe("#3617: what each role may ask for", () => {
     expect(await stopped(sam, OWNERS)).toEqual([["sam stopped this.", { ...line, name: "sam" }]]);
     expect(await stopped(kit, MEMBERS)).toEqual([["kit stopped this.", { ...line, name: "kit" }]]);
     expect(await stopped(me, MEMBERS)).toEqual([
-      ["The owner stopped this.", { ...line, owner: true }],
+      ["The owner stopped this.", { ...line, owner: true, you: true }],
     ]);
     expect(await stopped(nobody, OWNERS)).toEqual([]);
+    // One person again: only they can have stopped it.
+    e.db.exec("UPDATE people SET removed_at = 5");
+    expect(await stopped(me, OWNERS)).toEqual([]);
+  });
+
+  it("#3617: a stopped run says to its stopper's own devices alone that it was them, live, read again and on an older page, in a bot team's chat too", async () => {
+    const e = engine();
+    const { sam, kit, me, nobody } = await apps(e);
+    const all = { sam, kit, me, nobody };
+    const members = [e.ada, e.bo].map((botId) => ({ botId, role: "Plans" }));
+    const team = { name: "Trips", leadBotId: e.ada, route: "lead", members };
+    const teamId = e.commit("botTeam.create", team).receipt.made[0]!;
+    const inTeam = () => {
+      const taskId = String(e.commit("botTeam.chat", { teamId }, OWNERS).events[0]?.taskId);
+      return e.send(taskId, OWNERS);
+    };
+    const yours = async (read: (peer: Peer) => Promise<Frame[]>) => {
+      const told: Record<string, unknown> = {};
+      for (const [who, peer] of Object.entries(all)) {
+        const lines = (await read(peer)).flatMap(({ line }) => (line ? [line as Frame] : []));
+        expect(lines, who).toHaveLength(1);
+        told[who] = lines[0]!.you;
+      }
+      return told;
+    };
+    const none = { sam: undefined, kit: undefined, me: undefined, nobody: undefined };
+    for (const [stopper, peer, said] of [
+      ["sam", sam, "sam stopped this."],
+      ["me", me, "The owner stopped this."],
+    ] as const)
+      for (const [kind, { taskId, turnId }] of [
+        ["turn.stop", e.working(e.ada, OWNERS)],
+        ["botTeam.stop", inTeam()],
+      ] as const) {
+        const own = { ...none, [stopper]: true };
+        for (const each of Object.values(all)) {
+          each.send({ t: "follow", stream: "task", taskId });
+          await until(each, (frame) => frame.t === "task.snapshot");
+        }
+        // Not waited for: the line comes to the stopper's own device before the answer does.
+        peer.send({ t: "command", id: `stop-${taskId}`, kind, payload: { taskId, turnId } });
+        const live = await yours(async (each) => {
+          for (;;) {
+            const { events } = await until(each, (frame) => frame.t === "task.events");
+            const lines = (events as { kind: string; payload: Frame }[]).filter(
+              ({ payload }) => (payload.line as Frame | undefined)?.kind === "run-stopped",
+            );
+            if (lines.length > 0) {
+              // Whose it is goes by the engine's own record, which no app is sent.
+              expect(lines[0]!.payload).not.toHaveProperty("speaker");
+              return lines.map(({ payload }) => payload);
+            }
+          }
+        });
+        expect(live, kind).toEqual(own);
+        for (const each of Object.values(all)) each.send({ t: "unfollow", stream: "task", taskId });
+        expect(await yours(async (each) => (await snapshotOf(each, taskId)).messages)).toEqual(own);
+        // What the chat and its bot have is one text for everyone.
+        const { messages } = await snapshotOf(sam, taskId);
+        expect(messages.filter(({ role }) => role === "system").map(({ text }) => text)).toEqual([
+          said,
+        ]);
+        const { messageId: before } = e.send(taskId, OWNERS);
+        const older = await yours(async (each) => {
+          const { value } = await request(each, "read", "task.history", { taskId, before });
+          return (value as { messages: Frame[] }).messages;
+        });
+        expect(older).toEqual(own);
+        // A name can change, and another person can have it later.
+        if (stopper !== "sam") continue;
+        e.db.exec("UPDATE people SET name = 'robin' WHERE name = 'sam'");
+        e.db.exec("UPDATE people SET name = 'sam' WHERE name = 'kit'");
+        expect(await yours(async (each) => (await snapshotOf(each, taskId)).messages)).toEqual(own);
+        e.db.exec("UPDATE people SET name = 'kit' WHERE name = 'sam'");
+        e.db.exec("UPDATE people SET name = 'sam' WHERE name = 'robin'");
+      }
   });
 
   it("#3617: a Stop of a run its time limit was stopping already says who stopped it, once, in a bot team's chat too", async () => {
@@ -1339,8 +1448,12 @@ describe("#3617: what each role may ask for", () => {
       ok: true,
     });
     for (const peer of [sam, me]) {
-      const said = JSON.stringify([await shellOf(peer), await snapshotOf(peer, taskId)]);
-      expect(said).not.toMatch(/"(from|cantChange|cantDelete|cantStartMain)"|stopped this/);
+      const found = await request(peer, "read", "messages.search", { text: "Hello" });
+      expect((found.value as { hits: unknown[] }).hits).not.toEqual([]);
+      const said = JSON.stringify([await shellOf(peer), await snapshotOf(peer, taskId), found]);
+      expect(said).not.toMatch(
+        /"(from|cantChange|cantDelete|cantStartMain|cantMakeBots)"|stopped this/,
+      );
     }
   });
 
@@ -2010,11 +2123,29 @@ describe("#3617: what each role may ask for", () => {
       // The original owner's alone.
       owner: [
         "add_subscription",
+        "install_agent",
         "set_new_bots_start",
         "rename_subscription",
+        "remove_subscription",
         "set_run_time_limit",
+        "copy_bot",
+        "delete_bot",
+        "list_devices",
+        "rename_device",
+        "remove_device",
+        "turn_sharing_off",
+        "check_for_update",
+        "update_clawtrate",
+        "cancel_update",
+        "set_messages_from",
+        "set_reads_about_you",
+        "ask_again",
+        "set_mac_access",
         "set_mac_level",
         "connect_computer_again",
+        "rename_computer",
+        "add_computer",
+        "remove_computer",
         "list_computers",
         "sign_in_agent",
         "list_t3_threads",
@@ -2068,12 +2199,20 @@ describe("#3617: what each role may ask for", () => {
       ],
     };
     const google = googleTools({ groups: ["calendar", "mail"] } as unknown as GoogleUse);
-    const others = [...T3_CODE_TOOLS, ...google, computerTool(null).tool, setMacLevel];
+    const others = [
+      ...T3_CODE_TOOLS,
+      ...google,
+      computerTool(null).tool,
+      setMacAccess,
+      setMacLevel,
+    ];
     const every = [...TOOLS, ...others].map((tool) => tool.name);
     expect(Object.values(whose).flat().sort()).toEqual(every.sort());
     const managing = new Set([...MANAGING].map((tool) => tool.name));
     // The use of this Mac is held to the owner's words besides.
-    expect([...whose.managers, setMacLevel.name].sort()).toEqual([...managing].sort());
+    expect([...whose.managers, setMacAccess.name, setMacLevel.name].sort()).toEqual(
+      [...managing].sort(),
+    );
   });
 
   it("#3617: a Member sees a bot's picture and can't change it, and a Manager can", async () => {
@@ -3168,14 +3307,13 @@ describe("#3617: who answered a card, and who can", () => {
   ] as const)(
     "#3617: what a card says a person may do is what the engine takes from them, this Mac %s",
     async (_, macComputer) => {
-      const { e, ask, turnId, taskId, peers } = await cards(macComputer);
+      const { e, ask, peers } = await cards(macComputer);
       addPerson(e.db);
       addPerson(e.db, "kit", "manager");
       addPerson(e.db, "lee");
       addPerson(e.db, "noor", "owner");
       for (const peer of Object.values(peers))
         await request(peer, "call", "connection.understands", { mail: true, t3Code: true });
-      const sams = e.working(e.ada, MEMBERS);
       // The accounts the emails go from, connected by the owner here: one from before the engine
       // kept whose each is.
       for (const [id, key] of [
@@ -3227,8 +3365,10 @@ describe("#3617: who answered a card, and who can", () => {
         ["a question", "question", {}, says({ text: "Friday" }), skip],
       ];
       const seen = new Set<string>();
-      for (const at of [{ taskId, turnId }, sams])
-        for (const [what, kind, given, yes, declines] of cardsOf)
+      for (const from of [OWNERS, MEMBERS])
+        for (const [what, kind, given, yes, declines] of cardsOf) {
+          // A chat for each kind of card: one refused stays open, and each open one slows the rest.
+          const at = e.working(e.ada, from);
           for (const [who, peer] of Object.entries(peers)) {
             const said: Record<string, boolean> = {};
             const taken: Record<string, boolean> = {};
@@ -3249,10 +3389,11 @@ describe("#3617: who answered a card, and who can", () => {
               });
               taken[way] = result.ok === true;
             }
-            const own = at === sams ? "Sam's turn" : "the owner's turn";
+            const own = from === MEMBERS ? "Sam's turn" : "the owner's turn";
             expect(said, `${who}, ${what} in ${own}`).toEqual(taken);
             seen.add(JSON.stringify(said));
           }
+        }
       // Each of the three there is came up.
       expect(seen.size).toBe(3);
     },

@@ -35,7 +35,7 @@ export type MachineRun = {
   status: "running" | "done" | "stopped";
   /** Each finished call's result, as the package gave it. A connection's own never carries its code. */
   results: { [call in MachineCall]?: MachineResult };
-  /** An add that kept the machine, but couldn't switch to it as Switch does. */
+  /** An add that kept the machine but didn't switch to it: it couldn't, or it waited for a yes. */
   opened?: false;
   /** Connect again, of a machine kept here; else an Add. */
   again?: true;
@@ -88,6 +88,25 @@ export function wayBack(
   if (entry?.unfinished || entry?.removal?.state === "save-failed") return null;
   if (!computer.ended) return "retry";
   return computer.kind === "ssh" ? "connect-again" : "setup-code";
+}
+
+/** The package's removal steps that come once the service there is off and nothing runs. */
+const AFTER_SERVICE: readonly unknown[] = ["root", "home", "link", "program"];
+
+/**
+ * Where a removal that didn't finish stopped, by the package's `at`. `list`: only the write of the
+ * list here failed. `unknown`: the answer was lost, or a press's own answer never came
+ * (`unconfirmed`), so it may have been done. `reach`: that computer wasn't reached, which says
+ * nothing of what is still there. `half`: the service there is off, and what was left failed.
+ * `there`: nothing was taken off.
+ */
+export type RemovalStop = "list" | "unknown" | "reach" | "half" | "there";
+export function removalStop(result: MachineResult): RemovalStop {
+  if (result.state === "save-failed") return "list";
+  const { at } = result as { at?: unknown };
+  if (result.state === "unconfirmed" || at === "no-answer") return "unknown";
+  if (at === "reach") return "reach";
+  return AFTER_SERVICE.includes(at) ? "half" : "there";
 }
 
 /** The machines on the connection the window draws. */

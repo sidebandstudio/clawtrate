@@ -199,6 +199,25 @@ describe("run", () => {
     await expect(transport.run("box", "true", { ...call, signal: stop.signal })).rejects.toThrow();
   });
 
+  it.each(["run", "forward"] as const)(
+    "#3873: a stop made as a check's page is heard ends the %s, once the process has ended",
+    async (kind) => {
+      const { fake, transport } = setUp({ ssh: { stderr: banner(CHECK_PAGE), hang: true } });
+      const stop = new AbortController();
+      const options = {
+        timeoutMs: 10_000,
+        signal: stop.signal,
+        onCheck: () => stop.abort(new Error("stopped")),
+      };
+      const running =
+        kind === "run"
+          ? transport.run("box", "true", options)
+          : transport.forward("box", 18789, options);
+      await expect(running).rejects.toThrow("stopped");
+      expect(fake.ended()).toEqual(["ssh"]);
+    },
+  );
+
   it("keeps 64 KiB of an output, ends the process and answers cut", async () => {
     const { fake, transport } = setUp({ ssh: { flood: ANSWER_LIMIT_BYTES + 4096, hang: true } });
     const answer = await transport.run("box", "true", call);

@@ -46,10 +46,11 @@ export type DesktopHostApi = {
   /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
   /**
-   * Whether a composer holds words or a file not yet sent: no update installs by itself then. A
-   * Mac's only: absent on other systems.
+   * What a restart would lose, so no update installs by itself (`followUnsent`): true for files,
+   * passages and recordings not yet sent, or since when words stand in a field that keeps them
+   * nowhere. A Mac's only: absent on other systems.
    */
-  setUnsent?(holds: boolean): void;
+  setUnsent?(unsent: boolean | number): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -368,7 +369,7 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
-        setUnsent: (holds: boolean) => ipcRenderer.send("clawtrate:unsent", holds === true),
+        setUnsent: (unsent: boolean | number) => ipcRenderer.send("clawtrate:unsent", unsent),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>

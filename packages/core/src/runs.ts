@@ -938,6 +938,10 @@ export type OutgoingMessage = {
    * runs there or nowhere, and waits while that machine isn't connected.
    */
   waitsFor?: string;
+  /** On the engine, with a team, a waiting message's: who sent it (`TranscriptItem.from`). */
+  from?: TranscriptItem["from"];
+  /** On the engine, with a team, to a Member: a waiting message that isn't theirs to change. */
+  cantChange?: true;
   /**
    * The gateway's id of the session its task's history came from when it was written
    * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the
@@ -1014,6 +1018,8 @@ export type QuestionItem = {
   multiSelect: boolean;
   /** Free text is allowed; `ask_user` sets this on every question. */
   allowsOther: boolean;
+  /** Its answer is a secret, such as a key: what is typed for it is never kept past this window. */
+  secret?: true;
 };
 
 export type QuestionStatus =

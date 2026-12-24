@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
@@ -279,7 +280,7 @@ export const toRequest = (row: Row): AgentRequest => ({
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
  * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly`,
- * `stopAsking` and the files a yes would send.
+ * `accountsClosed`, `stopAsking` and the files a yes would send.
  */
 function keptDetails(
   json: unknown,
@@ -289,21 +290,30 @@ function keptDetails(
   | "text"
   | "textCut"
   | "ownerOnly"
+  | "accountsClosed"
+  | "address"
   | "ruleAsked"
+  | "secret"
+  | "unanswered"
   | "byOwner"
   | "t3Code"
   | "stopAsking"
   | "files"
 > {
   if (json == null) return {};
-  const { text, textCut, ownerOnly, ruleAsked, byOwner, t3Code, stopAsking, files, ...action } =
-    JSON.parse(String(json)) as Record<string, unknown>;
+  const kept = JSON.parse(String(json)) as Record<string, unknown>;
+  const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
+  const { unanswered, byOwner, t3Code, stopAsking, files, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
+    ...(accountsClosed === true ? { accountsClosed: true as const } : {}),
+    ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
+    ...(secret === true ? { secret: true as const } : {}),
+    ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
@@ -315,14 +325,19 @@ function keptDetails(
 function detailsJson(payload: Record<string, unknown>): string | null {
   const { action, text, textCut, ownerOnly, ruleAsked, byOwner, t3Code, stopAsking, files } =
     payload;
+  const { address } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut } : {}),
     ...(ownerOnly === true ? { ownerOnly } : {}),
     ...(byOwner === true ? { byOwner } : {}),
-    // The engine's own marks: never from an action, which an agent's program words.
+    // The engine's own: never from an action, which an agent's program words.
+    address,
     ruleAsked: ruleAsked === true ? true : undefined,
+    secret: payload.secret === true ? true : undefined,
+    unanswered: undefined,
+    accountsClosed: undefined,
     t3Code,
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),
@@ -385,7 +400,7 @@ type TurnView = Pick<
 
 export function turnView(db: DatabaseSync): TurnView {
   const turn = (sql: string, ...values: string[]): Turn | undefined => {
-    const row = db.prepare(sql).get(...values);
+    const row = stmt(db, sql).get(...values);
     return row === undefined ? undefined : toTurn(row);
   };
   return {
@@ -967,7 +982,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     ).run(value(event, "turnId"));
     // Its bot is told the task's name here, which stays in what it was given when it changes later.
     db.prepare(
-      `UPDATE turns SET read_unproven = 1 WHERE id = ? AND EXISTS (SELECT 1 FROM tasks
+      `UPDATE turns SET read_unproven = MAX(read_unproven, 1) WHERE id = ? AND EXISTS (SELECT 1 FROM tasks
          WHERE tasks.id = turns.task_id AND title_person IS NOT NULL AND title_person IS NOT ?)`,
     ).run(value(event, "turnId"), localPerson(db));
     // Given again, in a new conversation that holds them too: what was given late with the turn's
@@ -1298,6 +1313,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
     const status = value(event, "status");
     if (status === "answered" || status === "dismissed") {
+      if (event.payload.unanswered === true)
+        db.prepare(
+          `UPDATE requests SET action_json =
+             json_set(COALESCE(action_json, '{}'), '$.unanswered', json('true'))
+           WHERE turn_id = ? AND id = ? AND status = 'open' AND kind = 'approval'`,
+        ).run(...key);
       db.prepare(
         `UPDATE requests SET status = ? WHERE turn_id = ? AND id = ? AND status = 'open'
            AND (? = 'answered' OR kind = 'approval')`,
@@ -1324,6 +1345,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       ...keptDetails(answered.action_json),
       optionId: (event.payload.answer as { optionId?: unknown } | null)?.optionId,
     });
+  },
+  "request.accounts-closed"(db, event) {
+    db.prepare(
+      `UPDATE requests SET action_json = json_set(
+         json_remove(COALESCE(action_json, '{}'), '$.closesAccounts'), '$.accountsClosed', json('true'))
+       WHERE turn_id = ? AND id = ?`,
+    ).run(value(event, "turnId"), value(event, "requestId"));
   },
   "request.closed"(db, event) {
     db.prepare(

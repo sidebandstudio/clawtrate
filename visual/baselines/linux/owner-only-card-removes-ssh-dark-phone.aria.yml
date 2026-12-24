@@ -1,0 +1,8 @@
+- region "Remove Clawtrate from Office. Needs approval.":
+  - heading "Remove Clawtrate from Office" [level=2]
+  - paragraph: Its own name is mini-2.
+  - paragraph: Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on Office.
+  - paragraph: Clawtrate on Studio is showing Office now, and leaves it.
+  - paragraph: This can't be undone, but adding Office again brings its bots back.
+  - button "Allow"
+  - button "Don't allow"

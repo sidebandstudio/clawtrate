@@ -45,8 +45,8 @@ import {
   undoLine,
 } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
-import { forgetInstructions } from "./Instructions.tsx";
-import { forgetPageDrafts } from "./page-drafts.ts";
+import { forgetBot, forgetBotLater } from "./forget-typed.ts";
+import { taskDeleted } from "../unsent-here.ts";
 import { Note, Wait } from "./parts.tsx";
 
 type Phase =
@@ -244,6 +244,7 @@ export function DeleteBot({
   const send = (facts: BotDeleteRead, deleteFiles: boolean) => {
     if (!confirmMatches(typed, facts.confirm)) return;
     const name = nameOf(facts);
+    const tasks = bridge.getState().tasksByBot[bot.id] ?? [];
     setPhase({ at: "deleting", read: facts });
     bridge
       .invoke({
@@ -256,6 +257,17 @@ export function DeleteBot({
       })
       .then(
         (outcome) => {
+          const undo = undoable(facts, deleteFiles, on);
+          // Gone from the gateway's settings: what was typed for it and not sent or saved goes with
+          // it, also where the dialog went first. Kept until the next start for a bot Undo can
+          // bring back, whose id no later bot can have.
+          if (outcome.kind === "answered" || outcome.kind === "unfinished") {
+            const { gatewayId } = facts.stamp;
+            const keys = tasks.map((task) => task.key);
+            for (const key of keys) taskDeleted(gatewayId, key, bot.id);
+            const back = undo && outcome.kind === "answered" && live.current;
+            (back ? forgetBotLater : forgetBot)(gatewayId, bot.id, keys);
+          }
           if (!live.current) return;
           if (outcome.kind === "not-sent") {
             // The host's word that nothing went out: back to the confirmation, with why.
@@ -280,13 +292,6 @@ export function DeleteBot({
             ask(outcome.read, line, "warn");
             if (line) setSaid(line);
             return;
-          }
-          const undo = undoable(facts, deleteFiles, on);
-          // Gone from the gateway's settings: what was typed for it and not saved goes with it. Kept
-          // for a bot Undo can bring back, whose id no later bot can have.
-          if ((outcome.kind === "answered" && !undo) || outcome.kind === "unfinished") {
-            forgetInstructions(facts.stamp.gatewayId, bot.id);
-            forgetPageDrafts(facts.stamp.gatewayId, bot.id);
           }
           // The sidebar says it is gone, with Undo: no result to close first.
           if (

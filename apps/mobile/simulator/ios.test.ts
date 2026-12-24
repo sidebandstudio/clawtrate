@@ -5515,6 +5515,36 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#3383: folding the Duo after open leaves the bar with only the folded screen's items, and opening brings Bots and Routines back",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { otto } = await engineGarden();
+      const bots = { tab: "Bots" };
+      const routines = { tab: "Routines" };
+      const foldedBar = [
+        see(chatMore),
+        notSee({ text: "Bots" }),
+        notSee({ text: "Routines" }),
+        notSee({ text: "Hide list" }),
+      ];
+      await openEngineDuoChat(otto);
+      await steps("engine-duo-bar-folded", foldedBar);
+      try {
+        await duoPosture("wide");
+        await waitForDuoLabels(bots, routines, /^Hide list$/);
+        await duoPosture("folded");
+        await steps("engine-duo-bar-folded-after-open", [waitFor(chatMore), ...foldedBar]);
+        await shoot("engine-duo-bar-folded-after-open");
+        await duoPosture("wide");
+        await waitForDuoLabels(bots, routines, /^Hide list$/);
+      } finally {
+        await reset(() => duoPosture("folded"), stopDuoTouch);
+      }
+    },
+  );
+
+  it(
     "on the engine: F-667: a task under another bot opens directly from the conversation list",
     { tags: ["engine"] },
     async ({ skip }) => {
@@ -8096,6 +8126,92 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #1837: on iPhone at the largest text size, New bot opens with the keyboard closed, Name takes typing, and the picker reaches Magenta and makes the bot in it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const name = "Madder";
+      const job = "Keeps my reading list.";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Woad", name]));
+      // One bot already, so New bot is the regular one, with its job and account.
+      await engineBots(url, credential, ["Woad"]);
+      // Maestro's view of the keyboard: its suggestions, or its keys without them.
+      const keyboard = (at: Awaited<ReturnType<typeof layout>>) =>
+        ["SystemInputAssistantView", "inputView"].flatMap((id) => at.get(id) ?? []);
+      const magenta = { id: "creature-magenta" };
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ fresh: true, engine: true });
+        await steps("1837-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: "new-bot-open" }, 60_000),
+          tap({ id: "new-bot-open" }),
+          waitFor({ id: "new-bot-name" }, 20_000),
+          still,
+        ]);
+        expect(keyboard(await layout()), "the keyboard as New bot opens").toEqual([]);
+        await steps("1837-name", [
+          tap({ id: "new-bot-name" }),
+          // A fresh device's first keyboard shows its tip about sliding to type.
+          still,
+          {
+            runFlow: {
+              when: { visible: { text: "Continue" } },
+              commands: [tap({ text: "Continue" })],
+            },
+          },
+          typeInto("new-bot-name", name),
+          { pressKey: "Enter" },
+          { inputText: job },
+          see({ id: "new-bot-job", text: lit(job) }),
+        ]);
+        // The same reading that found no keyboard finds it now.
+        await waitForLayout("the keyboard up for New bot", (at) => keyboard(at).length || null, {
+          ms: 60_000,
+        });
+        await steps("1837-magenta", [
+          // The job field's Done puts the keyboard away. With it up, the pinned Next sits at the
+          // screen's middle, where Maestro starts each scroll.
+          { pressKey: "Enter" },
+          still,
+          scrollTo({ id: "new-bot-picture" }, "UP", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "new-bot-picture" }),
+          {
+            scrollUntilVisible: {
+              element: magenta,
+              direction: "DOWN",
+              centerElement: true,
+              timeout: LARGEST_TEXT_SCROLL_MS,
+            },
+          },
+          still,
+          // A picker choice is a radio: iOS gives its state only in its words, never as `checked`.
+          ...tapUntilShown(magenta, { ...magenta, text: "radio button, checked" }, "Magenta"),
+        ]);
+        await shoot("1837-new-bot-magenta-ax5");
+        const codex = { id: "new-bot-account", text: ".*Codex.*" };
+        await steps("1837-create", [
+          tap({ id: "new-bot-next" }),
+          waitFor({ id: "new-bot-create" }, 60_000),
+          scrollTo(codex, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          tap(codex),
+          tap({ id: "new-bot-create" }),
+          waitGone({ id: "new-bot" }, 120_000),
+          waitFor({ id: "transcript" }, 60_000),
+          waitFor({ id: "turn-bot" }, 120_000),
+        ]);
+        const made = await engineBotNamed(url, credential, name);
+        const avatar = (await enginePicture(url, credential, made.id)) ?? "";
+        expect(choiceFromPicture(avatar)?.color).toBe("magenta");
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
+  it(
     "on the engine: F-476 F-477: on iPhone, Settings › Subscriptions lists each plan with its state and the bots on it, renames an added one, and a bot opens",
     { tags: ["engine"] },
     async () => {
@@ -8239,7 +8355,8 @@ describe("the iOS app", () => {
       const keyboardParts = ["SystemInputAssistantView", "inputView"];
       const aboveKeyboard = (when: string) => {
         // A read while the keyboard still rises can find the field above it: measure only once
-        // the keyboard's top is where the last read left it.
+        // the keyboard's top is where the last read left it. One read can take longer than the
+        // usual minute on a busy Mac, so the wait has room for two.
         let lastTop: number | undefined;
         return waitForLayout(
           `${when}: the job field and Save above the keyboard`,
@@ -8259,6 +8376,7 @@ describe("the iOS app", () => {
               : null;
           },
           {
+            ms: 180_000,
             describe: (at) =>
               ["bot-job-field", "bot-job-save", ...keyboardParts]
                 .map((id) => `${id} ${JSON.stringify(at.get(id)?.[0] ?? null)}`)
@@ -9378,6 +9496,9 @@ describe("the iOS app", () => {
       // A run, so the engine records the tools Sorrel's agent says it has.
       await engineTask(url, credential, sorrel, "Send the reading list to the group.", "Mail");
       const mail = { id: "profile-rule-mcp__mail" };
+      // A system menu keeps its choices' words but not their ids, and iOS may read a choice's note
+      // with it. Not the "Can't use mail" row behind the menu.
+      const cantUse = { text: "Can't use(?:[\\s\\S]*It's turned off for this bot\\.)?" };
       launch({ fresh: true, engine: true });
       await picturedSteps("engine-rules-add", [
         waitFor({ id: "home" }, 120_000),
@@ -9409,7 +9530,9 @@ describe("the iOS app", () => {
         still,
         capture("engine-rules"),
         scrollTo({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
-        tap({ id: "profile-rule-add-web" }),
+        still,
+        ...tapUntilShown({ id: "profile-rule-add-web" }, cantUse, "Open web's choices"),
+        tap(cantUse),
       ]);
       await until("the engine keeps No web", async () => (await kept()).includes("web"));
       await steps("engine-rules-remove", [
@@ -12107,11 +12230,11 @@ describe("the iOS app", () => {
           most: 12 * sent.length,
           perFlow,
           shown,
+          // Own answer in parts too: folded, at the largest size, it takes more than half of what
+          // shows, and by where the drags leave it no one layout has it whole.
           done: (at) => {
-            const area = shown(at);
-            rows.add(at, area);
-            const own = at.get("question-own")?.[0];
-            return !!own && own.y1 >= area.top - 1 && own.y2 <= area.bottom + 1;
+            rows.add(at, shown(at));
+            return rows.ownAnswer;
           },
         });
         if (!end) throw new Error(`${name}: Own answer out of reach after ${rows.letters}`);
@@ -12933,6 +13056,11 @@ describe("the iOS app", () => {
       const other = await engineTask(url, credential, fennel!, "Is the shed locked?", "Shed check");
       const line = { id: "thought-line", text: "Thought.*" };
       const body = { id: "thought-text", text: lit(ENGINE_THOUGHT) };
+      // F-423: Raw is the reasoning step as the engine's record keeps it, its kind and title.
+      const raw = {
+        id: "action-raw-block-text",
+        text: lit(JSON.stringify({ kind: "thinking", title: "Thinking" }, null, 2)),
+      };
       const task = { id: `task-${key}` };
       launch({ fresh: true, engine: true });
       await steps("engine-thought-reply", [
@@ -12970,10 +13098,14 @@ describe("the iOS app", () => {
       await shoot("engine-thought-open");
       await picturedSteps("engine-thought-return", [
         tap({ id: "thought-raw-toggle" }),
-        ...scrollToChat({ id: "action-raw" }, "DOWN"),
+        ...scrollToChat(raw, "DOWN", TRANSCRIPT_SCROLL_MS),
         capture("engine-thought-raw"),
 
-        // Another task, then this one again: the thought is still open.
+        // Scrolled away and back, its Raw is still open.
+        scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat(raw, "DOWN", TRANSCRIPT_SCROLL_MS),
+
+        // Another task, then this one again: the thought is still open, on Raw.
         navBack(),
         waitFor({ id: `bot-tasks-${fennel}` }, 20_000),
         tap({ id: `task-${other}` }),
@@ -12983,6 +13115,7 @@ describe("the iOS app", () => {
         waitFor(task),
         tap(task),
         ...scrollToChat(body, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat(raw, "DOWN", TRANSCRIPT_SCROLL_MS),
       ]);
     },
   );

@@ -20,12 +20,27 @@ export function avatarBody(scene: AvatarScene): AvatarShape {
   return scene.root.children.find((child) => child.part === "creature") ?? scene.root;
 }
 
-/** Body motion and eyelid from the shared scene. Small faces can move as a single layer. */
+/** The shape with only its eyes, each under the groups that place it. */
+function onlyEyes(shape: AvatarShape): AvatarShape | undefined {
+  if (shape.part === "eye") return shape;
+  if (shape.kind !== "group") return;
+  const children = shape.children.flatMap((child) => onlyEyes(child) ?? []);
+  return children.length > 0 ? { ...shape, children } : undefined;
+}
+
+/**
+ * Body motion, eyelid and the eyes the blink layer draws over the creature, from the shared scene.
+ * Small faces can move as a single layer.
+ */
 export function avatarLayers(scene: AvatarScene, animate: boolean, reduce: boolean) {
   if (!animate || reduce) return {};
+  const lid = partMotion(scene.root, "blink", "blink-large");
   return {
     body: avatarBody(scene).motion ?? partMotion(scene.root, "tilt", "lure-sway")?.motion,
-    lid: partMotion(scene.root, "blink", "blink-large"),
+    lid,
+    // Only the eyes: anything else drawn a second time shows through itself as the layer fades,
+    // as a Shellfolk's spots do.
+    eyes: lid && onlyEyes(scene.root),
   };
 }
 

@@ -40,7 +40,7 @@ import type {
 import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES, reachesComputer } from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
-import { macLevelOf } from "../bots/mac-level.ts";
+import { macAccessWritten, macLevelOf, macPermission } from "../bots/mac-access.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
@@ -208,7 +208,13 @@ export function toolView(
   db: DatabaseSync,
 ): Pick<
   StateView,
-  "taskFileBytes" | "handedFile" | "handedAtPath" | "filesHandedIn" | "canUseMac" | "ownTasks"
+  | "taskFileBytes"
+  | "handedFile"
+  | "handedAtPath"
+  | "filesHandedIn"
+  | "canUseMac"
+  | "macYes"
+  | "ownTasks"
 > {
   return {
     ownTasks(botId, before, limit, from) {
@@ -252,6 +258,16 @@ export function toolView(
           )
           .get(botId, taskId) !== undefined
       );
+    },
+    macYes(botId) {
+      const own = db.prepare("SELECT can_use_mac FROM bots WHERE id = ?").get(botId);
+      const chats = db
+        .prepare("SELECT id, can_use_mac FROM tasks WHERE bot_id = ? AND can_use_mac > 0")
+        .all(botId);
+      return {
+        bot: Number(own?.can_use_mac ?? 0),
+        chats: Object.fromEntries(chats.map((row) => [String(row.id), Number(row.can_use_mac)])),
+      };
     },
     taskFileBytes(taskId) {
       const row = db
@@ -426,7 +442,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   // A person can answer before an installation or a final Mac check fails.
   // Use the recorded choice to grant access and confirm that same card atomically.
   // Not verified, a card with no check of its own closes too: the bot's rules refused its call.
-  "computer.confirm"(state, { payload }) {
+  "computer.confirm"(state, { id, payload }) {
     const { turnId, requestId, verified } = payload;
     if (typeof turnId !== "string" || typeof requestId !== "string") return NONE;
     const request = state.request(turnId, requestId);
@@ -461,10 +477,13 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const events: NewEvent[] = [];
     // A yes to a card that offered no more is for its turn alone (`tools/computer.ts`).
     if (!reinstall && request.options.some((each) => each.id === "always_allow"))
-      events.push({
-        kind: "computer.changed",
-        payload: { botId: bot.id, on: true, ...(option === "allow_once" && { taskId }) },
-      });
+      events.push(
+        {
+          kind: "computer.changed",
+          payload: { botId: bot.id, on: true, ...(option === "allow_once" && { taskId }) },
+        },
+        ...macAccessWritten(state, bot.id, id),
+      );
     events.push({
       kind: "request.changed",
       taskId,
@@ -478,29 +497,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     return { events, effects: [] };
   },
 
-  "computer.permission"(state, { payload }) {
-    const { botId, taskId, on, level } = payload;
-    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
-    // A yes to a card covers what the card asked for (`level`), so none once that changed.
-    if (level !== undefined && bot && level !== macLevelOf(bot))
-      return { refused: "That bot's level changed." };
-    if (bot?.status !== "ready" || bot.worksOn !== null || typeof on !== "boolean")
-      return { refused: "This bot can't use this Mac." };
-    if (
-      taskId !== undefined &&
-      (typeof taskId !== "string" || state.task(taskId)?.botId !== bot.id)
-    )
-      return { refused: "That task is not this bot's." };
-    return {
-      events: [
-        {
-          kind: "computer.changed",
-          payload: { botId, on, ...(taskId !== undefined && { taskId }) },
-        },
-      ],
-      effects: [],
-    };
-  },
+  "computer.permission": macPermission,
   /**
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
    * task the call was made in when it comes, with no turn of its own. With `back`, its program gave

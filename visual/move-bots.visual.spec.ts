@@ -223,6 +223,29 @@ for (const theme of ["dark", "light"] as const) {
         await expect(sheet.getByRole("button", { name: "Move again" })).toHaveCount(0);
       });
 
+      test("#4320: a bot that was closed to some bots says, once moved, that it takes messages from no other bot there", async ({
+        page,
+      }) => {
+        const bots = [
+          { id: "otto", name: "Otto" },
+          { id: "pip", name: "Pip" },
+        ];
+        const move = { id: "move-0", bots, moved: 0, state: "stopped", reason: STOPPED } as const;
+        const work = { joined: true, computer: "office.local", move };
+        const settings = await open(page, theme, work);
+        await settings.getByRole("button", { name: /^Move bots/ }).click();
+        const sheet = page.getByTestId("move-bots");
+        await sheet.getByRole("button", { name: "Move again" }).click();
+        const closed = [{ ...bots[0]!, closedToAll: true as const }, bots[1]!];
+        await said(page, { id: "move-1", bots: closed, moved: 2, state: "moved" });
+        const rows = sheet.getByTestId("move-bot");
+        await expect(rows.nth(0)).toHaveText(
+          "OttoOtto takes messages from no other bot on office. You can change that in its settings.Moved",
+        );
+        await expect(rows.nth(1)).toHaveText("PipMoved");
+        await picture(page, name("closed"));
+      });
+
       test("F-713 #2535: the engine the bots go to lets a computer that joined it bring some", async ({
         page,
       }) => {

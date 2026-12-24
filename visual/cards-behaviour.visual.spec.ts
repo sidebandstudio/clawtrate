@@ -304,6 +304,35 @@ test.describe("approval cards", () => {
     });
   });
 
+  test("#103: Cmd/Ctrl+Enter an input method takes in the days field allows nothing", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=approval-routine", "light");
+    await recordCommands(page);
+    const card = approvalCard(page);
+    await card.getByRole("button", { name: "Always allow…" }).click();
+    const days = card.getByRole("group", { name: "Always allow" }).getByLabel("Number of days");
+    await days.fill("");
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "3", selectionStart: 1, selectionEnd: 1 });
+    for (const windowsVirtualKeyCode of [229, 13])
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode,
+        modifiers: mac ? 4 : 2,
+      });
+    await settle(page);
+    expect(await sent(page)).toEqual([]);
+    await expect(days).toBeFocused();
+    await cdp.send("Input.insertText", { text: "3" });
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(card.locator(".tag")).toHaveText("Always allowed");
+    expect((await sent(page)).at(-1)).toMatchObject({ decision: "allow-always", expiresInDays: 3 });
+  });
+
   test("F-167: a routine's grant takes whole days from 1 to 3650", async ({ page }) => {
     await openFixture(page, "commands=show&scene=approval-routine", "light");
     await recordCommands(page);

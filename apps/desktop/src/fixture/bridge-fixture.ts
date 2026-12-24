@@ -287,6 +287,9 @@ function loaded(now: number, gateway: boolean): ClawtrateState {
       },
     },
     bots,
+    // The fixture's engine runs bots on another computer, so the pages that offer one are drawn. A
+    // scene for an engine that doesn't takes this away.
+    botsElsewhere: true,
     tasksByBot: fixtureTasks(now, bots),
     transcripts: fixtureTranscripts(now, bots),
     unroutedApprovals: [],

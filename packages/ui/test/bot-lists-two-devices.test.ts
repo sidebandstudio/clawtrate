@@ -28,8 +28,6 @@ const button = (label: string) =>
   tree!.root.findAll((node) => node.type === "button" && node.props["aria-label"] === label)[0];
 const saying = (words: string) =>
   tree!.root.findAll((node) => node.type === "button" && node.props.children === words)[0];
-const change = (node: Instance | undefined, target: object) =>
-  act(async () => (node!.props.onChange as (event: object) => void)({ target }));
 
 /** Ada's Settings as the Mac drew them, denied `mail` with Otto left out, never drawn again. */
 async function drawn() {
@@ -80,7 +78,8 @@ const openRules = () => press(tree!.root.findAllByProps({ "data-bs": "rules" })[
 it("#4608: a rule added on the Mac's page keeps the rule and files another device set since it was drawn", async () => {
   const { other, ada, theirs, now } = await drawn();
   await openRules();
-  await change(tree!.root.findAllByProps({ "aria-label": "Rule to add" })[0], { value: "web" });
+  const [pick] = tree!.root.findAllByProps({ testId: "bot-rule-pick" });
+  await act(async () => (pick!.props.onChoose as (value: string) => void)("web"));
   const rules = { deny: ["mcp__mail", "shell"], writeOnly: ["habits.md"] };
   await theirs({ type: "setBotRules", rules }, () => now()?.rules?.writeOnly);
   await press(saying("Add"));

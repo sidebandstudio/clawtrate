@@ -235,6 +235,8 @@ export function ScreenView(props: ScreenViewProps) {
     // drawer) and its focus trap never see them, so a reflex never leaves the tab or hands back.
     if (event.key === "Escape" || event.key === "Tab" || event.metaKey || event.ctrlKey)
       event.stopImmediatePropagation();
+    // A key an input method takes, in Type into the page, is its own: it presses nothing here.
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
       // In control, Escape never hands back and is never sent to the page.

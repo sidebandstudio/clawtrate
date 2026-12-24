@@ -7,7 +7,7 @@ import type { ClawtrateBridge } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   pairedDevicesHost,
   type DevicesOn,
@@ -75,11 +75,16 @@ function engine(marks: Record<string, object> = {}, self: string | null = null) 
   let refuse: string | null = null;
   let release: () => void = () => {};
   let holdRead = false;
+  let failRead = false;
   let releaseRead: () => void = () => {};
   const client = {
     state: { connection },
     read: async () => {
       log.push(`list@${connection.hello}`);
+      if (failRead) {
+        failRead = false;
+        throw new Error("no answer");
+      }
       if (holdRead) {
         holdRead = false;
         await new Promise<void>((resolve) => (releaseRead = resolve));
@@ -145,6 +150,7 @@ function engine(marks: Record<string, object> = {}, self: string | null = null) 
     refuseWrites: (why: string | null) => (refuse = why),
     release: () => release(),
     holdNextRead: () => (holdRead = true),
+    failNextRead: () => (failRead = true),
     releaseRead: () => releaseRead(),
     writes: () => log.filter((each) => typeof each !== "string"),
     reads: () => log.filter((each) => typeof each === "string"),
@@ -512,12 +518,70 @@ describe("#4146: the owner's own devices", () => {
     expect(within(row("phone-1"), "device-mark")).toEqual([]);
   });
 
-  it("#4146: an unmarked iPhone is offered no This is mine, and its row says what it needs", async () => {
-    await mount(engine({ "phone-1": { mayMark: "team", iphone: true } }));
-    expect(within(row("phone-1"), "device-mark")).toEqual([]);
-    expect(row("phone-1").findAllByType("small").map(textOf)).toContain(
-      "This iPhone can't be marked as yours yet. It needs a newer version of the app.",
-    );
+  const NEWER = "This iPhone can't be marked as yours yet. It needs a newer version of the app.";
+  const OPEN_IT = "To mark this iPhone as yours, open Clawtrate on it first.";
+  const smalls = (id = "phone-1") => row(id).findAllByType("small").map(textOf);
+
+  // "phone-1" is connected, "tablet-1" isn't.
+  for (const [what, id, markCode, says] of [
+    ["connected, its app can't show a code", "phone-1", false, NEWER],
+    ["not connected, and its app hasn't said", "tablet-1", false, OPEN_IT],
+    ["on an engine from before, connected", "phone-1", undefined, NEWER],
+    ["on an engine from before, not connected", "tablet-1", undefined, NEWER],
+  ] as const)
+    it(`#4146: an unmarked iPhone is offered no This is mine, and its row says what it needs: ${what}`, async () => {
+      await mount(engine({ [id]: { mayMark: "team", iphone: true, markCode } }));
+      expect(within(row(id), "device-mark")).toEqual([]);
+      expect(smalls(id).filter((said) => [NEWER, OPEN_IT].includes(said))).toEqual([says]);
+    });
+
+  for (const [what, id] of [
+    ["connected", "phone-1"],
+    ["not connected now", "tablet-1"],
+  ] as const)
+    it(`#4146: an iPhone whose app can show a code is marked with it, as any other device: ${what}`, async () => {
+      const at = engine({ [id]: { mayMark: "alone", iphone: true, markCode: true } });
+      await mount(at);
+      expect(smalls(id).join()).not.toMatch(/newer version|open Clawtrate/);
+      const mark = within(row(id), "device-mark")[0]!;
+      expect(textOf(mark)).toBe("This is mine");
+      await press(mark);
+      expect(line()).toBe(`${ASKS} ${OFF}`);
+      await type("abcd 2345");
+      await press(yes());
+      expect(at.writes()).toEqual([
+        ["device.owner.set@1", { deviceId: id, ownerDevice: true, code: "ABCD2345" }],
+      ]);
+    });
+
+  it("#4146: once its app is opened, an iPhone's row offers This is mine by itself, with no read under a press", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const wait = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+    const marks: Record<string, object> = {
+      "phone-1": { mayMark: "alone", iphone: true, markCode: false, connected: false },
+    };
+    const at = engine(marks);
+    await mount(at);
+    expect(smalls()).toContain(OPEN_IT);
+    await openRemove();
+    await wait();
+    expect(at.reads()).toHaveLength(1);
+    await press(one("device-remove-confirm").findAllByType("button")[0]!);
+    // One that can't be read leaves the list as it is.
+    at.failNextRead();
+    await wait();
+    expect(at.reads()).toHaveLength(2);
+    expect(smalls()).toContain(OPEN_IT);
+    marks["phone-1"] = { mayMark: "alone", iphone: true, markCode: true };
+    await wait();
+    expect(textOf(within(row("phone-1"), "device-mark")[0]!)).toBe("This is mine");
+    // Nothing waits any more: it isn't read again.
+    await wait();
+    expect(at.reads()).toHaveLength(3);
   });
 });
 

@@ -58,6 +58,23 @@ describe("the computers that run the engine's bots", () => {
     expect(await me.apply({ type: "workMachineRemove", machineId })).toEqual({ kind: "failed" });
   });
 
+  it("#2535: an engine that runs no bots elsewhere never says it does, while a computer that joined stays listed and can be removed", async () => {
+    const on = await engine([], { remoteTurns: true });
+    const there = await peer(on.address);
+    await vi.waitFor(() => expect(there.client.state.botsElsewhere).toBe(true));
+
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await connected(me.client);
+    const made = await me.apply({ type: "workCode" });
+    await join(address, made.kind === "made" ? made.code : "");
+    await vi.waitFor(() => expect(me.client.state.workMachines).toHaveLength(1));
+    expect(me.client.state).not.toHaveProperty("botsElsewhere");
+    const machineId = me.client.state.workMachines![0]!.id;
+    expect(await me.apply({ type: "workMachineRemove", machineId })).toEqual({ kind: "removed" });
+    await vi.waitFor(() => expect(me.client.state.workMachines).toEqual([]));
+  });
+
   it("F-710 a computer that left is listed as not connected, with when the engine last heard from it", async () => {
     const { address } = await engine([]);
     const me = await peer(address);

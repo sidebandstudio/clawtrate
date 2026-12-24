@@ -939,7 +939,7 @@ function Quota({
 }
 
 /** Each plan's limits on the engine: what is left in each window, and when it resets. */
-function PlanLimits({
+export function PlanLimits({
   tone,
   onOpenAccount,
 }: {
@@ -994,7 +994,11 @@ function PlanLimits({
         </p>
       </SettingsGroup>
     );
-  const plans = plansOf(accounts, limits).map(({ account, windows: read, none, endedAt }) => {
+  // With a team, only the plans whose limits this person is told; with none, no group at all.
+  const hidden = limits.providers.flatMap((each) => (each.notTold ? [each.account] : []));
+  const told = plansOf(accounts, limits).filter(({ account }) => !hidden.includes(account.id));
+  if (told.length === 0 && hidden.length > 0) return null;
+  const plans = told.map(({ account, windows: read, none, endedAt }) => {
     const name = providerName(account, accounts);
     const windows = read.map((each) =>
       each.readAt === undefined && limits.updatedAt !== null

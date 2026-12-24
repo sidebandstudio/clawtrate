@@ -1,16 +1,19 @@
 // A downloaded update installs by itself while the Mac is idle (#4317): only when every condition
 // holds, by Restart to Update's own path with no dialog, and never twice for a version that failed.
 import type { Task } from "@clawtrate/core";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cameBackClosed, closedForUpdate, opensWindow } from "../../src/main/login-item.ts";
 import { asksForPassword } from "../../src/main/mac-install.ts";
+import { createSendsGoing } from "../../src/main/sends-going.ts";
 import {
   IDLE_INSTALL_AFTER_MS,
   idleInstallHold,
   idleInstallQuit,
+  restartHeld,
   type IdleFacts,
+  LEFT_WORDS_MS,
 } from "../../src/main/update/idle-install.ts";
 import type { UpdateInstaller } from "../../src/main/update/install.ts";
 import { createUpdatePreferenceStore } from "../../src/main/update/preferences.ts";
@@ -64,6 +67,97 @@ describe("#4317: the decision", () => {
   it("#4317: installs when every condition holds", () => {
     expect(idleInstallHold(idle())).toBeNull();
     expect(idleInstallHold({ ...idle(), engine: null, devices: [] })).toBeNull();
+  });
+
+  /** Nothing goes on, but for what `now` says. */
+  const held = (now: Partial<Parameters<typeof restartHeld>[0]> = {}) =>
+    restartHeld({
+      engine: idle().engine,
+      unsent: false,
+      setupBy: null,
+      sending: false,
+      inCall: false,
+      ...now,
+    });
+
+  it("#4124: Connect restarts only while no work goes on, nothing waits to be sent or is on its way, no call is on and no computer is being added", () => {
+    expect(held()).toBeNull();
+    expect(held({ engine: null })).toBeNull();
+    expect(held({ engine: engine([task("running")]) })).toBe("working");
+    const signingIn = { engineAgents: [{ agent: "claude", installing: false, signingIn: true }] };
+    expect(held({ engine: engine([], signingIn as object) })).toBe("working");
+    expect(held({ unsent: true })).toBe("working");
+    // A key being typed, also since the day before yesterday: the press is the person's own.
+    expect(held({ unsent: NOW - 2 * LEFT_WORDS_MS })).toBe("working");
+    expect(held({ setupBy: "window" })).toBe("working");
+    // A change no window named, as one a bot asked for.
+    expect(held({ engine: null, setupBy: "" })).toBe("working");
+    // To a bot on another computer, with no engine of the app's own.
+    expect(held({ engine: null, inCall: true })).toBe("working");
+  });
+
+  it("#4124: only a message on its way, with nothing else to wait for, is said to be on its way", () => {
+    expect(held({ engine: null, sending: true })).toBe("sending");
+    expect(held({ sending: true })).toBe("sending");
+    for (const other of [
+      { engine: engine([task("running")]) },
+      { unsent: NOW },
+      { unsent: true },
+      { setupBy: "window" },
+      { inCall: true },
+    ])
+      expect(held({ sending: true, ...other })).toBe("working");
+  });
+
+  it("#4124: the app asks that with what goes on in it, and restarts at once only for a press that says anyway", () => {
+    const main = readFileSync(new URL("../../src/main/index.ts", import.meta.url), "utf8");
+    const from = main.indexOf("function restartForThisMac(");
+    expect(from).toBeGreaterThan(-1);
+    const body = main.slice(from, main.indexOf("\n}\n", from)).replace(/\s+/g, " ");
+    for (const fact of [
+      "engine: thisMac?.state ?? null,",
+      "unsent: unsentHere(),",
+      "setupBy: engine?.setup.by ?? null,",
+      "sending: sendsGoing.any(),",
+      "inCall: calling?.going() === true,",
+    ])
+      expect(body).toContain(fact);
+    expect(body).toContain("const held = anyway ? null : restartHeld({");
+    expect(body).toContain("if (held !== null) return held; quitting = true;");
+    // Every command of a window goes through the one place that counts its sends.
+    expect(main.match(/session\.apply\(/g)).toHaveLength(1);
+    expect(main).toContain("sendsGoing.follow(command, session.apply(command))");
+  });
+
+  it("#4124: a message counts as on its way from the press until it is answered, refused or lost, and nothing else counts", async () => {
+    const sends = createSendsGoing();
+    const first = Promise.withResolvers<string>();
+    const second = Promise.withResolvers<string>();
+    const followed = [
+      sends.follow({ type: "sendMessage" }, first.promise),
+      sends.follow({ type: "createTask" }, second.promise),
+    ];
+    void sends.follow({ type: "openSession" }, new Promise(() => {}));
+    first.resolve("m1");
+    expect(await followed[0]).toBe("m1");
+    expect(sends.any()).toBe(true);
+    second.reject(new Error("Not connected to the engine."));
+    await expect(followed[1]).rejects.toThrow("Not connected to the engine.");
+    expect(sends.any()).toBe(false);
+    // Every other way words leave their field: said on a call, an answer, a new bot, with its first
+    // message after it, and one sent again.
+    for (const type of [
+      "sendSpoken",
+      "answerQuestion",
+      "createBot",
+      "sendSetupMessage",
+      "retryMessage",
+    ] as const) {
+      const sent = sends.follow({ type }, Promise.resolve());
+      expect(sends.any(), type).toBe(true);
+      await sent;
+      expect(sends.any(), type).toBe(false);
+    }
   });
 
   it("#4510: the quit for it keeps the app open for a run at work or waiting, and not for one that has ended", () => {
@@ -164,7 +258,8 @@ describe("#4317: the decision", () => {
       { engine: engine([task("waiting", { waitingFor: "approval", asking: live })]) },
       "run-waiting",
     ],
-    ["a composer holds something unsent", { unsent: true }, "unsent"],
+    ["a file, a passage or a recording isn't sent", { unsent: true }, "unsent"],
+    ["words were typed in a field today", { unsent: NOW - LEFT_WORDS_MS + 1 }, "unsent"],
     [
       "a paired device sent something in the last 10 minutes",
       { devices: [{ id: "phone", activeAt: NOW - IDLE_INSTALL_AFTER_MS + 1 }] },
@@ -195,6 +290,10 @@ describe("#4317: the decision", () => {
   ])("#4317: holds it when %s, alone", (_name, change, hold) => {
     expect(idleInstallHold({ ...idle(), ...change })).toBe(hold);
   });
+});
+
+it("#4124: words left in a field for a day keep no old version here", () => {
+  expect(idleInstallHold({ ...idle(), unsent: NOW - LEFT_WORDS_MS })).toBeNull();
 });
 
 describe("#4317: what the install needs", () => {

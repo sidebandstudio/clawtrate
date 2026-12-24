@@ -262,6 +262,30 @@ describe("the plan", () => {
     });
   });
 
+  it("#4005: runs the Windows and macOS jobs for the first window's probe and the trial files it loads, and not for the rest of the trial", () => {
+    const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
+    expect(pr(["apps/desktop/test/windows-trial-native.test.ts"])).toEqual(unitAndWindows);
+    // The update tests, which both desktop jobs run, walk the first window with the probe.
+    for (const file of [
+      "e2e-packaged/windows-beta/first-window.ts",
+      "e2e-packaged/windows-beta/app.ts",
+      "e2e-packaged/real-update/verdict.ts",
+    ])
+      expect(pr([file]), file).toEqual({ ...unitAndWindows, "windows-package": true, macos: true });
+    // The probe imports neither the trial nor its unit test, which the unit job runs.
+    for (const file of [
+      "e2e-packaged/windows-beta/trial.ts",
+      "e2e-packaged/windows-beta/installed.ts",
+    ])
+      expect(pr([file]), file).toEqual({ ...UNIT_ONLY, code: true, "windows-package": true });
+    expect(pr(["apps/desktop/test/windows-trial.test.ts"])).toEqual({ ...UNIT_ONLY, code: true });
+    // A draft still runs only the quick jobs.
+    expect(pr(["e2e-packaged/windows-beta/first-window.ts"], { quick: true })).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+  });
+
   it("#2761: only a single existing browser spec can narrow its suite on a pull request", () => {
     const file = "visual/credits.visual.spec.ts";
     const engine = "e2e-engine/tasks.spec.ts";
@@ -1292,37 +1316,13 @@ describe("ci.yml", () => {
     });
   });
 
-  it("#2761: main reuses compiler work on the first push attempt and still checks every project", () => {
+  it("#2761: every run checks the types of every project from nothing", () => {
     const steps = workflow.jobs.typecheck!.steps;
-    const check = steps.findIndex((step) => step.run === "pnpm typecheck");
-    expect(steps[check]).toEqual({ run: "pnpm typecheck" });
-    const path = "node_modules/.cache/tsgo";
-    const prefix = "tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-";
-    expect(steps[check - 1]).toMatchObject({
-      uses: expect.stringMatching(/^actions\/cache\/restore@/),
-      if:
-        "github.event_name == 'pull_request' || github.event_name == 'merge_group' || " +
-        "(github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1')",
-      with: {
-        path,
-        key:
-          prefix +
-          "${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || " +
-          "(github.event_name == 'push' && github.event.before) || github.sha }}",
-        "restore-keys": prefix,
-      },
-    });
-    expect(steps[check + 1]).toMatchObject({
-      uses: expect.stringMatching(/^actions\/cache\/save@/),
-      if: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
-      with: { path, key: prefix + "${{ github.sha }}" },
-    });
+    expect(steps.at(-1)).toEqual({ run: "pnpm typecheck" });
+    expect(JSON.stringify(steps)).not.toContain("actions/cache/");
   });
 
   it("#2761: plans from the event commits with only the scripts and package manifest checked out", () => {
-    expect(workflow.jobs.changes).toMatchObject({
-      outputs: { "pr-base": "${{ steps.plan.outputs.pr-base }}" },
-    });
     expect(workflow.jobs.changes!.steps[0]).toMatchObject({
       with: {
         "fetch-depth": 2,

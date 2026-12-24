@@ -4,8 +4,6 @@ import {
   ALLOW_ON,
   ALLOW_ONCE,
   DECLINES,
-  ALLOWED_LIST_CHARS,
-  ALLOWED_MAX,
   allowedOf,
   CARD_TEXT_MAX_CHARS,
   cleanText,
@@ -16,11 +14,12 @@ import {
 } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { ownerTold } from "../bots/changes.ts";
+import { putOnAllowed } from "../bots/allowed.ts";
 import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
-import { letInByYes } from "../chat/tables.ts";
-import { ONLY_THEIRS } from "../chat/work.ts";
+import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
+import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
@@ -28,7 +27,6 @@ import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
 import { firstMessageOf } from "./first-message.ts";
 import {
-  accountsClosedBy,
   asksForWords,
   carried,
   type From,
@@ -467,11 +465,26 @@ function afterTurnEnded(
   return { events: [{ kind: "request.closed", taskId: request.taskId, payload }], effects: [] };
 }
 
+/**
+ * How an open card of one of the engine's own tools closes with its run: as `unanswered`, as the
+ * tool does nothing before a yes. Undefined for any other: its agent's program settles its own.
+ */
+export function closedUnanswered(request: AgentRequest): NewEvent | undefined {
+  const { id: requestId, turnId, taskId, kind, prompt, options, action, t3Code } = request;
+  const own = t3Code !== undefined || (action === undefined && requestId.startsWith(ENGINE_CARD));
+  if (!own || kind !== "approval" || request.status !== "open") return undefined;
+  const closed = { turnId, requestId, kind, prompt, options, status: "dismissed" };
+  return { kind: "request.changed", taskId, payload: { ...closed, unanswered: true } };
+}
+
+const leftUnanswered = (state: StateView, turn: Turn): NewEvent[] =>
+  state.requestsOf(turn.id).flatMap((request) => closedUnanswered(request) ?? []);
+
 /** A line of the engine's in the task. */
 export const lineIn = (
   state: StateView,
   taskId: string,
-  { text, line }: { text: string; line: TaskLine },
+  { text, line, speaker }: { text: string; line: TaskLine; speaker?: Payload },
   messageId: string,
 ): NewEvent => ({
   kind: "message.sent",
@@ -483,6 +496,7 @@ export const lineIn = (
     status: "whole",
     ordinal: nextOrdinal(state, taskId),
     line,
+    ...(speaker && { speaker }),
   },
 });
 
@@ -613,9 +627,6 @@ function refusedForWork(
   if (person !== work.person) return ONLY_THEIRS;
   return always === undefined ? undefined : NOT_FOR_GOOD;
 }
-const allowedFull = (name: string) =>
-  `${name}'s list of what it does without asking is full. Remove one in Rules first.`;
-
 /**
  * "Always allow": the request's action added to its bot's list, when the answer is the option
  * that allows it once and the action is one exact thing (`allowedOf`). The agent itself is only
@@ -625,6 +636,7 @@ function allowingForGood(
   state: StateView,
   request: AgentRequest,
   answer: Answer,
+  commandId: string,
 ): { events: NewEvent[] } | { refused: string } {
   const allowed = allowedOf(request.action);
   const bot = state.bot(state.task(request.taskId)?.botId ?? "");
@@ -637,14 +649,7 @@ function allowingForGood(
   ) {
     return { refused: NOT_FOR_GOOD };
   }
-  if (bot.allowed.some((each) => sameAllowed(each, allowed))) return { events: [] };
-  const payload = { botId: bot.id, allowed: [...bot.allowed, allowed] };
-  if (
-    payload.allowed.length > ALLOWED_MAX ||
-    JSON.stringify(payload.allowed).length > ALLOWED_LIST_CHARS
-  )
-    return { refused: allowedFull(bot.name) };
-  return { events: [{ kind: "bot.allowed", payload }] };
+  return putOnAllowed(state, bot, allowed, commandId);
 }
 
 /**
@@ -1717,7 +1722,7 @@ const PERSON: Record<string, Decider> = {
         given.optionId === ALLOW_ALWAYS &&
         command.from !== undefined &&
         command.from.allowed !== "operate");
-    const listed = asked ? allowingForGood(state, request, answer) : { events: [] };
+    const listed = asked ? allowingForGood(state, request, answer, command.id) : { events: [] };
     if ("refused" in listed && !older) return listed;
     const always = asked && !("refused" in listed);
     const forGood = "refused" in listed ? { events: [] } : listed;
@@ -2031,6 +2036,7 @@ const RUNNER: Record<string, Decider> = {
       events: [
         ...(status === "failed" ? cutOffRequests(state, turn) : []),
         ...t3LeftCalls(state, turn),
+        ...leftUnanswered(state, turn),
         {
           kind: "turn.ended",
           taskId: turn.taskId,
@@ -2207,6 +2213,7 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
     const { text: given, textCut, ownerOnly, byOwner, t3Code, stopAsking, files } = command.payload;
+    const { address } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
       if (why !== undefined) return { refused: why };
@@ -2215,8 +2222,7 @@ const RUNNER: Record<string, Decider> = {
       const why = macControlRefusal(state, turn);
       if (why !== undefined) return { refused: why };
     }
-    const person = workIn(state, turn.id)?.person;
-    const work = person !== undefined;
+    const work = workIn(state, turn.id) !== undefined;
     const standing = standingAnswer(state, turn, command.payload);
     const asked = action as RequestAction | undefined;
     // With a Member's words in the turn, and in real work, no yes is offered that its program would go
@@ -2243,14 +2249,11 @@ const RUNNER: Record<string, Decider> = {
     }
     // Said on the card while there is an account of theirs to close.
     if (
-      work &&
       asked !== undefined &&
       kind === "approval" &&
       status === "open" &&
       letInByYes({ id: String(requestId), kind, action: asked }) !== undefined &&
-      accountsClosedBy(state, turn.id) === undefined &&
-      person === state.ownerPerson() &&
-      state.usesOwnersAccounts(state.task(turn.taskId)?.botId ?? "")
+      hasAccountsToClose(state, turn.id)
     )
       shown = { ...asked, closesAccounts: true };
     const offered = once ? options.filter((each) => !ALLOW_ON.has(each?.id)) : options;
@@ -2270,7 +2273,10 @@ const RUNNER: Record<string, Decider> = {
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
+      ...(ownerOnly === true && typeof address === "string" && { address }),
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
+      ...(kind === "question" && command.payload.secret === true && { secret: true }),
+      ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
       ...(stopAsking === "asked" && { stopAsking }),
@@ -2588,7 +2594,7 @@ function finishedDelegation(
   const started = state.delegation(turn.id);
   if (!started) return undefined;
   const { taskId, id: turnId } = turn;
-  const events: NewEvent[] = t3LeftCalls(state, turn);
+  const events: NewEvent[] = [...t3LeftCalls(state, turn), ...leftUnanswered(state, turn)];
   if (started.missingItemId !== null) {
     events.push({
       kind: "item.changed",
@@ -2657,6 +2663,7 @@ function endedByRestart(
   const back = repliedBack(state, turn, "stopped", newId);
   const events: NewEvent[] = [
     ...t3LeftCalls(state, turn),
+    ...(said ? [] : leftUnanswered(state, turn)),
     {
       kind: "turn.ended",
       taskId,

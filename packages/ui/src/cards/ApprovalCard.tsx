@@ -18,7 +18,7 @@ import {
   approvalView,
   decisionPhase,
   expiryLine,
-  ownerAllows,
+  whoAllows,
   resolvedView,
   sendableDecisions,
   type ApprovalView,
@@ -38,7 +38,7 @@ import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { macAsk } from "../needs-you/words.ts";
+import { aboutItsMac, macAsk } from "../needs-you/words.ts";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 
@@ -240,12 +240,18 @@ function macResult(card: Approval, machine: string, checking: boolean): string |
   return card.decision === "allow-always" ? allowed : `${allowed} for this task`;
 }
 
+/** The card with the bot's Mac named as this device knows it (`macAsk`). */
+const named = (card: Approval, on: string | undefined): Approval =>
+  card.plugin?.title && aboutItsMac(card)
+    ? { ...card, plugin: { ...card.plugin, title: macAsk(card.plugin.title, on) } }
+    : card;
+
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
   const env = useCardEnv();
   const run = env.runOf(card.runId);
   const on =
     (card.action?.macControl && availableMac(env.connection)) || engineMachine(env.connection);
-  const view = approvalView(card, env.bots, env.bot, on);
+  const view = approvalView(named(card, allowedOn(env.connection)), env.bots, env.bot, on);
   const section = useRef<HTMLElement>(null);
   const resolvedLine = useRef<HTMLElement>(null);
   const focusInside = useRef(false);
@@ -436,7 +442,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           {outcome.saved && <p>{outcome.saved}</p>}
           <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
           <SentWhole view={view} />
-          {!card.byOwner && !view.ownSetting && (
+          {!view.saysAll && !view.ownSetting && (
             <FullRequest view={view} card={card} whole={null} open />
           )}
           <CardFoot disclosure={raw} raw={approvalRaw(card, on)} />
@@ -637,6 +643,8 @@ function PendingApproval({
 
   // ⌘↵ inside the card is Allow once, or Allow and save with the form open. Deny has no shortcut.
   const onKeyDown = (event: KeyboardEvent) => {
+    // A key pressed while an input method composes the days is its own: nothing is decided on it.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.stopPropagation();
@@ -816,7 +824,13 @@ function PendingApproval({
         </p>
       )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
-      {view.reason && <p className="request-reason">{view.reason}</p>}
+      {view.reason &&
+        (view.saysAll ? view.reason.split("\n") : [view.reason]).map((line) => (
+          <p className="request-reason" key={line}>
+            {line}
+          </p>
+        ))}
+      {view.ruleLine && <p className="request-reason">{view.ruleLine}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (
         <ul className="request-warnings">
@@ -834,7 +848,7 @@ function PendingApproval({
         </p>
       )}
       <SentWhole view={view} />
-      {!card.byOwner && !view.ownSetting && (
+      {!view.saysAll && !view.ownSetting && (
         <FullRequest view={view} card={card} whole={whole} open={fullOpen} onToggle={setFullOpen} />
       )}
       {readOnly ? (
@@ -884,7 +898,7 @@ function PendingApproval({
           {notHere && <p className="request-ended">{notHere}</p>}
           {notOwners && (
             <p className="request-ended">
-              {ownerAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
+              {whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
             </p>
           )}
           {view.ends && <p className="request-foot">{view.ends}</p>}

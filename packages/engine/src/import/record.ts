@@ -493,14 +493,14 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     }
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const { name, label, agent, picture } = command.payload;
-    // A bot brought over works as it did, without asking first.
+    // A bot brought over works as it did, without asking first; a moved one comes with its own.
     const payload = {
       name,
       label: label ?? null,
       job: "",
       agent,
       picture: picture ?? null,
-      permissions: "full",
+      permissions: command.payload.permissions ?? "full",
     };
     // A bot comes in with its name, even one another bot has.
     const decided = createBot(state, { ...command, payload }, newId, true);

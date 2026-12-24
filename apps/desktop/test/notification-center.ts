@@ -1,7 +1,9 @@
-// A stand-in for macOS's Notification Center, so no test shows a real notification or reads a
-// person's own.
+// Stand-ins for macOS's Notification Center and for Windows toasts, so no test shows a real
+// notification or reads a person's own.
 
 import { EventEmitter } from "node:events";
+import v8 from "node:v8";
+import vm from "node:vm";
 import type { Notification as ElectronNotification } from "electron";
 
 type Text = { id?: string; title: string; body: string };
@@ -109,5 +111,135 @@ export function notificationCenter() {
       live.find((each) => each.id === id)?.emit("click");
       return id;
     },
+  };
+}
+
+/** One toast Windows was asked for, as `windowsToastCenter` keeps it. */
+export type WindowsToast = {
+  body: string;
+  /** Asked for and not made yet, a banner on screen, in Action Center, or gone. */
+  state: "coming" | "banner" | "center" | "gone";
+  /** Electron has heard the banner go (its `is_dismissed`). */
+  dismissed: boolean;
+  /**
+   * The JS notification Electron still tells of it, held only weakly, as Electron holds it
+   * (`NotificationDelegateProxy`'s `cppgc::WeakPersistent`): none once it was closed, clicked or
+   * failed, and none once nothing in the app holds it and it was collected (`collectGarbage`).
+   */
+  heard: WeakRef<EventEmitter> | null;
+};
+
+/**
+ * A full collection once the running job ends: whatever only a stand-in's weak hold keeps is gone
+ * after it, as in Electron. It throws unless something nothing held was collected too, so a check
+ * built on it never passes because no collection ran.
+ */
+export async function collectGarbage() {
+  v8.setFlagsFromString("--expose-gc");
+  const collect = vm.runInNewContext("gc") as () => void;
+  const nothingHolds = new WeakRef(new EventEmitter());
+  // A weak reference made in a job keeps its object until that job ends.
+  await new Promise((done) => setTimeout(done, 0));
+  collect();
+  if (nothingHolds.deref() !== undefined) throw new Error("No collection ran.");
+}
+
+/**
+ * Windows toasts with Electron 45.7's `Notification` over them, as Electron's source has it
+ * (`windows_toast_notification.cc`, `electron_api_notification.cc`, `notification.cc` at v45.7.0),
+ * not as Windows was seen to show them. `show` returns before the toast exists; `make` brings each
+ * up in order and says `show`. A close before then is `Hide` of nothing: the toast still comes up,
+ * and nobody hears of it. A banner that goes, timed out or dismissed, goes to Action Center;
+ * Electron hears of it a moment later (`hear`) and says `close`. A close is `Remove` from Action
+ * Center once Electron has heard, `Hide` before, and `Hide` takes only a banner on screen. Each
+ * close lets go of the JS notification's listeners. Electron holds that notification only weakly:
+ * one the app lets go of is collected, and its toast then comes up and goes unheard. Each toast
+ * has a tag of its own, so a `Remove` takes no other. `getHistory` and `remove` are macOS-only and
+ * throw here. `windowsToasts` in notifications.test.ts models the same toasts one level up, at
+ * the host's `SystemNotifier`; a change to either belongs in both.
+ */
+export function windowsToastCenter() {
+  const toasts: WindowsToast[] = [];
+  const own = new WeakMap<EventEmitter, WindowsToast>();
+  class Note extends EventEmitter {
+    static isSupported = () => true;
+    static getHistory = () => {
+      throw new Error("Notification.getHistory is macOS-only in Electron 45");
+    };
+    static remove = () => {
+      throw new Error("Notification.remove is macOS-only in Electron 45");
+    };
+    readonly text: Text;
+    constructor(text: Text) {
+      super();
+      this.text = text;
+    }
+    show() {
+      this.close();
+      const toast: WindowsToast = {
+        body: this.text.body,
+        state: "coming",
+        dismissed: false,
+        heard: new WeakRef(this),
+      };
+      toasts.push(toast);
+      own.set(this, toast);
+    }
+    close() {
+      const toast = own.get(this);
+      own.delete(this);
+      if (toast === undefined || toast.heard?.deref() !== this) return;
+      if (toast.dismissed) {
+        if (toast.state === "center") toast.state = "gone";
+      } else if (toast.state === "banner") toast.state = "gone";
+      toast.heard = null;
+    }
+  }
+  /** Windows takes the banner to Action Center; Electron hasn't heard yet. */
+  const away = (toast: WindowsToast) => {
+    if (toast.state === "banner") toast.state = "center";
+  };
+  /** Electron hears that the banner went. */
+  const hear = (toast: WindowsToast, reason: "timedOut" | "userCanceled") => {
+    if (toast.state !== "center" || toast.dismissed) return;
+    toast.dismissed = true;
+    toast.heard?.deref()?.emit("close", { reason });
+  };
+  return {
+    Notification: Note as unknown as typeof ElectronNotification,
+    toasts,
+    /** Brings up each toast asked for, in order, those asked for meanwhile too; or only `one`. */
+    make(one?: WindowsToast) {
+      for (const toast of one ? [one] : toasts) {
+        if (toast.state !== "coming") continue;
+        toast.state = "banner";
+        toast.heard?.deref()?.emit("show");
+      }
+    },
+    fail(toast: WindowsToast) {
+      if (toast.state !== "coming") return;
+      toast.state = "gone";
+      const heard = toast.heard?.deref();
+      toast.heard = null;
+      heard?.emit("failed", "Settings prevent the notification from being delivered.");
+    },
+    away,
+    hear: (toast: WindowsToast) => hear(toast, "timedOut"),
+    timeOut(toast: WindowsToast) {
+      away(toast);
+      hear(toast, "timedOut");
+    },
+    dismiss(toast: WindowsToast) {
+      away(toast);
+      hear(toast, "userCanceled");
+    },
+    click(toast: WindowsToast) {
+      if (toast.state !== "banner" && toast.state !== "center") return;
+      toast.state = "gone";
+      const heard = toast.heard?.deref();
+      toast.heard = null;
+      heard?.emit("click");
+    },
+    states: () => toasts.map((each) => each.state),
   };
 }

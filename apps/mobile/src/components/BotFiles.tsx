@@ -332,8 +332,9 @@ function BotFile({
             disabled={previewReading}
             onPress={save}
             testID={view.action === "save" ? "bot-file-save" : "bot-file-retry"}
+            fill="bg"
             // 44 points, the least a touch target takes, rather than the pill's 40.
-            style={{ backgroundColor: c.bg, marginLeft: "auto", minHeight: TOUCH.taskRow }}
+            style={{ marginLeft: "auto", minHeight: TOUCH.taskRow }}
           />
         )}
       </View>

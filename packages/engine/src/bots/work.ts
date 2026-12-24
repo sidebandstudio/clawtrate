@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import { ownSettingsOnly } from "@clawtrate/agents";
+import { leftToAsk, ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
@@ -46,6 +46,7 @@ import {
   listBots,
   moveBot,
   ownSkillFiles,
+  skillMade,
   ownSkills,
   purgeRemovedBot,
   readBot,
@@ -67,7 +68,7 @@ import {
 import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError, inTurns } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
-import { keepChanges, lookAt } from "./changes.ts";
+import { keepChanges, lookOutside } from "./changes.ts";
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
@@ -128,13 +129,16 @@ function report(
 ): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
-    const { requestId, makeId, copyOf } = effect.payload;
+    const { requestId, makeId, copyOf, deletedBy } = effect.payload;
     const before = settingsBefore(effect.payload);
     const asked = {
       ...(work === "remove" && { removedBy: effect.payload.removedBy }),
+      ...(work === "purge" && { by: effect.payload.by }),
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
       ...(typeof makeId === "string" ? { makeId } : {}),
+      // A bot's own delete: its report says so in that bot's chat.
+      ...(deletedBy === undefined ? {} : { deletedBy }),
       ...(before === undefined ? {} : { set: before }),
     };
     try {
@@ -208,6 +212,7 @@ export function botEffectHandlers(
         fast: payload.fast === true,
         permissions: payload.permissions as Bot["permissions"],
         at: payload.createdAt as number,
+        closedTo: (payload.closedTo ?? null) as NonNullable<Bot["closedTo"]> | null,
       };
       if (copyOf === undefined) return { bot: before ?? createBot(botsRoot, input) };
       // A copy gets the files the person gave the source, as the record has them, that the source
@@ -365,13 +370,15 @@ export type BotSettings = Pick<
 /**
  * How a ready bot runs, from the record alone; undefined when it is not ready. It runs on its
  * subscription, or on its agent's default when that subscription is not of its agent. The one
- * source of these settings: a resolved setup is built from it and checked against it.
+ * source of these settings: a resolved setup is built from it and checked against it. A tool its
+ * rules turn off is refused, so it isn't among those the bot asks about.
  */
 export function botSettingsOf(state: StateView, botId: string): BotSettings | undefined {
   const bot = state.bot(botId);
   if (bot?.status !== "ready") return undefined;
   const named = state.subscription(bot.subscription);
   const subscription = named?.agent === bot.agent ? named : undefined;
+  const askFirst = leftToAsk(bot.askFirst, bot.rules?.deny ?? []);
   return {
     agent: bot.agent,
     subscription: subscription?.id ?? bot.agent,
@@ -381,7 +388,7 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
     fast: bot.fast,
     permissions: bot.permissions === "full" ? "full-access" : "ask",
     ...(bot.rules === null ? {} : { botRules: bot.rules }),
-    ...(bot.askFirst.length > 0 && { askFirst: bot.askFirst }),
+    ...(askFirst.length > 0 && { askFirst }),
   };
 }
 
@@ -866,7 +873,11 @@ export function botReaders(options: {
       const read = file === undefined ? undefined : readBotFile(botsRoot, botId, file);
       if (read?.hash == null) throw new BotError("invalid", AGENTS_OWN_SKILL);
       const description = splitSkill(read.text).description || (entry?.description ?? "");
-      return { name, description, text: read.text, hash: read.hash, file };
+      const made = skillMade(botsRoot, botId, file!);
+      return {
+        ...{ name, description, text: read.text, hash: read.hash, file },
+        ...(made !== undefined && { made }),
+      };
     }),
     // One folder of the bot's folder a level at a time, and a piece of a file in it.
     // One read of a folder at a time a connection: a second is refused while the first reads.
@@ -1244,7 +1255,7 @@ export function botCallers(options: {
       (payload: Payload, ...rest: [signal?: AbortSignal, caller?: Caller]) => {
         const { botId } = payload;
         const ready = typeof botId === "string" && isReady(record, botId);
-        const before = lookAt(record, botsRoot, ready ? botId : undefined);
+        const before = lookOutside(record, botsRoot, ready ? botId : undefined);
         const about = before && skillOf(kind, payload);
         const answered = (answer as (...given: unknown[]) => ReturnType<DirectRequest>)(
           payload,

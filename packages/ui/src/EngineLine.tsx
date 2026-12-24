@@ -21,11 +21,11 @@ import { SkillLine } from "./bots/SkillLine.tsx";
 import { TeamProposal } from "./bots/TeamProposal.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
-import { computerLabel } from "./format.ts";
+import { computerLabel, machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { RoutineLine } from "./routines/RoutineLine.tsx";
 import { missedRunWords } from "./routines/schedule.ts";
-import { engineLineWords, freshStartWords } from "./engine-lines.ts";
+import { accountsEndedWords, engineLineWords, freshStartWords } from "./engine-lines.ts";
 
 /**
  * What others changed of the bot since its owner was last told: pressing it opens what was changed,
@@ -89,6 +89,23 @@ export function MissedRunLine({ line }: { line: MissedRun }) {
   );
 }
 
+/** Words that ended a bot's use of the owner's accounts here, naming where a device is marked. */
+function AccountsEndedLine({
+  line,
+  bot,
+}: {
+  line: Extract<Line, { kind: "accounts-ended" }>;
+  bot: string;
+}) {
+  const { connection } = useCardEnv();
+  const machine = machineName(connection);
+  return (
+    <p className="event-line engine-line" data-side="center" data-testid="engine-line">
+      {accountsEndedWords(line, bot, machine, connection.otherComputer?.here ?? machine)}
+    </p>
+  );
+}
+
 /**
  * `bot` is the task's bot's name, and `botId` its id, which a bot's move needs to say whom it
  * moved: without it, that line draws nothing. `messageId`: the message the line is in, which a
@@ -125,6 +142,7 @@ export function EngineLine({
     return <SettingLine line={line} bot={bot} />;
   if (line.kind === "asking-turned-off") return <AskingOffLine line={line} bot={bot} />;
   if (line.kind === "routine-changed") return <RoutineLine line={line} bot={bot} />;
+  if (line.kind === "accounts-ended") return <AccountsEndedLine line={line} bot={bot} />;
   // Where a conversation brought over ends: not a message, so it has no actions of its own.
   if (line.kind === "fresh-start") {
     const words = freshStartWords(line.product, line.at, bot);

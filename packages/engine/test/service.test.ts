@@ -322,6 +322,13 @@ describe("service install", () => {
     );
   });
 
+  it("#4124: says the launcher's whole path where it is there", async () => {
+    const program = "~/.local/bin/clawtrate-engine";
+    const s = stand("darwin");
+    await runService(s.options(["install", "--home", s.home], { program }));
+    expect(s.printed()).toContain(`run: ${program} pair --home '${s.home}'\n`);
+  });
+
   it("writes a systemd user unit on Linux, starts it, and says when lingering is off", async () => {
     vi.stubEnv("CLAWTRATE_SERVICE_MARKER", "copied");
     const s = stand("linux");

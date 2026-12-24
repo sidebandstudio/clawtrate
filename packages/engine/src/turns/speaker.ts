@@ -26,8 +26,9 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Outside } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
+import { senderOf } from "./sender.ts";
 import type { HandedSource } from "../briefs/state.ts";
-import type { NewEvent, StateView } from "../types.ts";
+import type { Command, NewEvent, StateView } from "../types.ts";
 import type { ChatService, Message, Payload, Scope, TaskLine, Turn } from "../wire/frames.ts";
 
 export type Allowed = "owner" | "manage" | "operate";
@@ -37,6 +38,13 @@ export type Allowed = "owner" | "manage" | "operate";
  * Slack or Discord counts as this. No person's reference is ever this.
  */
 export const SEVERAL = "several";
+
+/**
+ * What a turn's `read_unproven` keeps of what it was given of other chats, over the 1 for anything
+ * not known to be the owner's: with a team, someone else's words, or a Member's among them.
+ */
+export const READ_OTHERS = 2;
+export const READ_MEMBERS = 3;
 
 /** What each service a message can come through is called. */
 export const SERVICE_NAMES: Readonly<Record<ChatService, string>> = {
@@ -193,8 +201,8 @@ const NAMES_WHO: ReadonlySet<string> = new Set([
  */
 export function stamped(kind: string, from: From | undefined, event: NewEvent): NewEvent {
   if (from === undefined) return event;
-  const { allowed, owner, person } = from;
-  const who = owner ? { owner: true } : person === undefined ? {} : { person };
+  const { allowed, person } = from;
+  const who = senderOf({ from });
   if (event.kind === "task.titled")
     return { ...event, payload: { ...event.payload, titledBy: who } };
   if (event.kind === "task.created" && !kind.startsWith("checkin.")) {
@@ -366,6 +374,18 @@ export const routinesOf = (sources: readonly HandedSource[]): string[] =>
  */
 export const readService = (state: StateView, turn: Turn): boolean =>
   [...retriedTurns(state, turn), turn.id].some((id) => state.readService(id));
+
+/** `StateView.readOthers`, of the turn and those it runs again. */
+export function readOthers(state: StateView, turn: Turn): "manage" | "operate" | undefined {
+  const read = [...retriedTurns(state, turn), turn.id].map((id) => state.readOthers(id));
+  return read.includes("operate") ? "operate" : read.find((each) => each !== undefined);
+}
+
+/** With a team, what a turn given these chats keeps of whose words they hold; undefined for the owner's. */
+export function othersRead(state: StateView, taskIds: readonly string[]): number | undefined {
+  if (!state.team() || othersIn(state, taskIds) === undefined) return undefined;
+  return memberIn(state, taskIds) === undefined ? READ_OTHERS : READ_MEMBERS;
+}
 
 /** Whether the turn, or one it runs again, used one of the owner's connected accounts. */
 export function usedAccount(state: StateView, turnId: string): boolean {
@@ -624,7 +644,8 @@ export function wordsMayJoin(
  * every word (`peopleBehind`), and its lowest right, at most `manage`, a word with nothing recorded
  * counting as `manage`. Undefined when nothing of the turn was recorded, or there is no such turn.
  * What a turn hands on after it was given words from Slack or Discord (`readService`) can hold them,
- * so it is from `SEVERAL` too, with what such a message is allowed. Where the turn's chat holds
+ * so it is from `SEVERAL` too, with what such a message is allowed; so it is after it read a chat
+ * someone else wrote in (`readOthers`), with no more than those words were allowed. Where the turn's chat holds
  * anything not known to be that person's (`allFrom`), a press on a question's option among it, what
  * it hands on says so (`unproven`).
  */
@@ -634,13 +655,14 @@ export function carriedFrom(state: StateView, turnId: string | undefined): Paylo
   const owner = state.ownerPerson();
   if (readService(state, turn)) return speakerMark({ person: SEVERAL, allowed: "operate" }, owner);
   const words = wordsOf(state, turn);
-  const person = peopleBehind(state, turn, written(words));
+  const read = readOthers(state, turn);
+  const person = read === undefined ? peopleBehind(state, turn, written(words)) : SEVERAL;
   const unproven = person !== null && !state.allFrom(turn.taskId, person);
-  if (words.every((each) => each.allowed === null))
+  if (read === undefined && words.every((each) => each.allowed === null))
     return speakerMark({ person, allowed: null, unproven }, owner);
   const allowed = words.reduce<Allowed>(
     (low, each) => lower(low, each.allowed ?? "manage"),
-    "manage",
+    read ?? "manage",
   );
   return speakerMark({ person, allowed, unproven }, owner);
 }
@@ -714,21 +736,56 @@ export function chatSpeaker(
 /** The events that can bring someone's words into a chat. */
 const BRINGS_WORDS: ReadonlySet<string> = new Set(["message.sent", "file.sent", "handoff.target"]);
 
+/** Whether these events' words were written on a device nobody marked, and not only carried by it. */
+export const sentUnmarked = (
+  { from, deviceId }: Pick<Command, "from" | "deviceId">,
+  events: readonly NewEvent[],
+): boolean =>
+  deviceId !== undefined &&
+  from !== undefined &&
+  !from.owner &&
+  from.person === undefined &&
+  events.some(({ kind, payload }) => kind === "message.sent" && payload.byClient === true);
+
+/**
+ * The one device nobody marked that all the words in a chat that aren't the owner's came from, and
+ * its name now; undefined when anyone else's are there too, or it isn't paired any more.
+ */
+function onlyDevice(state: StateView, taskId: string): { id: string; name: string } | undefined {
+  const owner = state.ownerPerson();
+  if (state.peopleIn(taskId).some((each) => each !== null && each !== owner)) return undefined;
+  const [id, ...more] = state.unknownFrom(taskId);
+  const name = id == null || more.length > 0 ? undefined : state.deviceName(id);
+  return name === undefined ? undefined : { id: id!, name };
+}
+
 /**
  * The chats these events may bring words into, while each still uses the owner's accounts: for
  * `accountsEnded` once they are written. One someone else started and nobody wrote in isn't among
- * them, as its first words take nothing from the owner.
+ * them, as its first words take nothing from the owner. One the command makes is among them only
+ * when it came from a device nobody marked (`unmarked`), which may well be the owner's.
  */
-export function chatsStillUsing(state: StateView, events: readonly NewEvent[]): string[] {
+export function chatsStillUsing(
+  state: StateView,
+  events: readonly NewEvent[],
+  unmarked: boolean,
+): string[] {
   const brought = events.flatMap(({ kind, taskId }) =>
     BRINGS_WORDS.has(kind) && taskId != null ? [taskId] : [],
   );
   if (brought.length === 0 || !state.team()) return [];
-  return [...new Set(brought)].filter(
-    (taskId) =>
-      chatUsesOwners(state, taskId) &&
-      (state.chatFrom(taskId) === null || state.peopleIn(taskId).length > 0),
-  );
+  const uses = (taskId: string) =>
+    chatUsesOwners(state, taskId) &&
+    (state.chatFrom(taskId) === null || state.peopleIn(taskId).length > 0);
+  const made = (taskId: string) =>
+    unmarked &&
+    events.some(
+      (each) =>
+        each.kind === "task.created" &&
+        each.taskId === taskId &&
+        state.usesOwnersAccounts(String(each.payload.botId)),
+    );
+  return [...new Set(brought)].filter((taskId) => uses(taskId) || made(taskId));
 }
 
 /**
@@ -746,29 +803,39 @@ export function accountsEnded(
   if (others.length === 0) return undefined;
   const [only] = others;
   const name = others.length === 1 && only != null ? state.person(only)?.name : undefined;
+  const from = onlyDevice(state, taskId);
   return {
     text: `${name ?? "Someone else"} ${answered ? "answered" : "wrote"} here, so this chat can't use the owner's connected accounts any more. A new chat can.`,
     line: {
       kind: "accounts-ended",
       ...(name !== undefined && { name }),
+      ...(from !== undefined && { device: from.name }),
       ...(answered && { answered: true as const }),
     },
-    // Whose words it is about, for `untrueEnding`. No app is sent it.
+    // Whose words it is about, for `untrueEnding`, or for `lineFor` the device they came from. No
+    // app is sent it.
     ...(name !== undefined && { speaker: { person: only } }),
+    ...(from !== undefined && { speaker: { person: from.id } }),
   };
 }
 
 /**
  * That line's id once the words it speaks of were taken back while they waited: nobody else's are
- * in the chat now, or not those of the person it is about, whatever their name is now.
+ * in the chat now, or not those of the person it is about, whatever their name is now. One that
+ * names a device goes too once anyone else wrote there.
  */
 export function untrueEnding(state: StateView, taskId: string): string | undefined {
   const said = state.messages(taskId).find(({ line }) => line?.kind === "accounts-ended");
-  if (said === undefined) return undefined;
+  if (said?.line?.kind !== "accounts-ended") return undefined;
   const { person } = state.speakerOf(said.id);
   const owner = state.ownerPerson();
   const others = state.peopleIn(taskId).filter((each) => each !== owner);
-  const holds = person === null ? others.length > 0 : others.includes(person);
+  const holds =
+    said.line.device !== undefined
+      ? onlyDevice(state, taskId)?.id === person
+      : person === null
+        ? others.length > 0
+        : others.includes(person);
   return holds ? undefined : said.id;
 }
 
@@ -818,19 +885,27 @@ export function accountsClosedIn(
   return state.outside(taskId) ?? (others ? "words" : undefined);
 }
 
-/** With a team, the line a chat gets when a person stops its run; undefined for nobody's device. */
+/**
+ * While several people use the engine, the line a chat gets when one of them stops its run; undefined
+ * for nobody's device.
+ */
 export function stoppedBy(
   state: StateView,
   turnId: string,
   from: From | undefined,
-): { text: string; line: TaskLine } | undefined {
-  if (from === undefined || !state.team()) return undefined;
+): { text: string; line: TaskLine; speaker?: Payload } | undefined {
+  if (from === undefined || !state.severalPeople()) return undefined;
   const line = { kind: "run-stopped" as const, turnId };
   if (from.owner) return { text: "The owner stopped this.", line: { ...line, owner: true } };
   const name = from.person === undefined ? undefined : state.person(from.person)?.name;
   return name === undefined
     ? undefined
-    : { text: `${name} stopped this.`, line: { ...line, name } };
+    : // Whose it is, for `lineFor`: their own devices are told so by it. No app is sent it.
+      {
+        text: `${name} stopped this.`,
+        line: { ...line, name },
+        speaker: { person: from.person },
+      };
 }
 
 /** Who else wrote in the first of the chats that isn't the owner's alone; undefined for none. */

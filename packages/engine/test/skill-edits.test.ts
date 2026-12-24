@@ -69,8 +69,26 @@ describe("a bot's own skills, changed from its settings", () => {
         text: file,
         hash: expect.any(String),
         file: "skills/tide-table/SKILL.md",
+        made: expect.any(String),
       },
     });
+  });
+
+  it("#4124: a skill read again is the same one after an edit, and after Remove and Undo, and one made later under its name is another", () => {
+    const { call, read } = setUp();
+    const seen = () =>
+      (read("bot.skill", { name: "tide-table" }) as { value: Record<string, string> }).value;
+    const remove = () =>
+      (call("bot.skill.remove", { name: "tide-table" }) as { value: { archived: string } }).value;
+    call("bot.skill.add", TIDE);
+    const { made, file, hash } = seen();
+    call("bot.file.write", { name: file, text: "Another way.", hash });
+    expect(seen()).toMatchObject({ made, text: "Another way." });
+    call("bot.skill.undo", remove());
+    expect(seen().made).toBe(made);
+    remove();
+    call("bot.skill.add", TIDE);
+    expect(seen().made).not.toBe(made);
   });
 
   it("#3651: Add refuses a name not plain, a name taken in any case or by the agent, and a description of more than one line", () => {

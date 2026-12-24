@@ -29,6 +29,14 @@ import { feedFor, feedServer, json, payload } from "../apps/desktop/test/update/
 import { fileKeyFor, FILE_EXTENSION } from "../apps/desktop/src/main/update/feed.ts";
 import { PRIVATE_DIRECTORIES_TIMEOUT_MS } from "../apps/desktop/src/main/private-update-directory.ts";
 import { appEnv, debuggingPort } from "../e2e-packaged/desktop-driver.ts";
+import { powershellAsync } from "../e2e-packaged/windows-beta/app.ts";
+import {
+  lookScript,
+  parseLook,
+  restartStates,
+  runState,
+  walkWindow,
+} from "../e2e-packaged/windows-beta/first-window.ts";
 import { starts, within } from "./starts.ts";
 
 type TestApp = {
@@ -820,8 +828,8 @@ async function openShell(page: Page) {
 }
 
 /** A bot made on the app's engine, as New bot sends it, then opened from the rail. */
-async function openNewBot(page: Page) {
-  await page.evaluate(async () => {
+async function openNewBot(page: Page, name = "Juniper") {
+  await page.evaluate(async (name) => {
     const host = (
       window as unknown as {
         clawtrateHost: {
@@ -833,7 +841,7 @@ async function openNewBot(page: Page) {
     const { gatewayId, target } = (await host.hello()).state.connection;
     await host.send({
       type: "createBot",
-      name: "Juniper",
+      name,
       avatar: null,
       account: null,
       provider: "codex",
@@ -841,10 +849,10 @@ async function openNewBot(page: Page) {
       effort: null,
       stamp: { gatewayId, target },
     });
-  });
+  }, name);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Juniper(,|$)/ })
+    .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
     .click();
 }
 
@@ -1003,10 +1011,38 @@ if (hostedMac)
     });
   });
 
+/**
+ * Settings › Updates, by the keyboard. When Settings doesn't open, the error says what the window
+ * shows in its place, and whether a second press opens it (#4971).
+ */
 async function openUpdates(page: Page) {
-  await page.keyboard.press("ControlOrMeta+,");
-  if (!(await page.locator(".updates-section").isVisible()))
-    await page.getByRole("button", { name: "Updates", exact: true }).click();
+  const section = page.locator(".updates-section");
+  const entry = page.getByRole("button", { name: "Updates", exact: true });
+  const opens = async () => {
+    await page.keyboard.press("ControlOrMeta+,");
+    return section
+      .or(entry)
+      .first()
+      .waitFor({ timeout: 15_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+  };
+  if (!(await opens())) {
+    const held = await page.evaluate(() => ({
+      focus: document.activeElement?.outerHTML.slice(0, 200),
+      focused: document.hasFocus(),
+      visibility: document.visibilityState,
+      sinceStart: Math.round(performance.now()),
+    }));
+    const shown = (await page.locator("body").ariaSnapshot()).slice(0, 4_000);
+    const again = await opens();
+    throw new Error(
+      `Settings didn't open. A second press ${again ? "opens" : "doesn't open"} it.\n${JSON.stringify(held)}\n${shown}`,
+    );
+  }
+  if (!(await section.isVisible())) await entry.click();
 }
 async function requestFile(page: Page) {
   await page.getByRole("button", { name: "Check for updates", exact: true }).click();
@@ -1102,6 +1138,140 @@ for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
     });
   });
 }
+
+// The upgrade trial's saved work (e2e-packaged/windows-beta/trial.ts): a bot, its main task and a
+// second task, each with a message answered, and a run going in the second when the update restarts.
+const BOT = "Fern";
+const TASK = "Trial";
+const HELLO = "Hello from the scripted bot.";
+const ASKED = "Please wait";
+
+/** Opens `task` of `bot` from the rail, as a person does. */
+async function openTask(page: Page, bot: string, task: "main" | string) {
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
+    .click();
+  const tasks = page.getByRole("list", { name: `${bot}'s tasks` });
+  if (task === "main") await tasks.getByTestId("main-task").click();
+  else await tasks.getByTestId("task").filter({ hasText: task }).click();
+}
+
+async function say(page: Page, text: string) {
+  await page.getByTestId("composer-input").fill(text);
+  await page.keyboard.press("Enter");
+}
+
+test.describe("saved work across an update's restart", () => {
+  test.use({ installer: "mac" });
+  test("#4005: the first window after an update's restart shows the bot, its tasks, their messages and how the restart ended the run that was going", async ({
+    desktopApp,
+  }) => {
+    // On Windows, the upgrade trial's own walk of the window through UI Automation comes first.
+    test.setTimeout(240_000);
+    const { page, profile, relaunch } = desktopApp;
+    desktopApp.resume();
+    const transcript = (shown: Page) => shown.getByTestId("transcript");
+    // The scripted agent's replies, as the trial waits for them.
+    const reply = { timeout: 60_000 };
+    await openNewBot(page, BOT);
+    await say(page, "Say hello");
+    await expect(transcript(page).getByText(HELLO, { exact: true })).toHaveCount(1, reply);
+    await page.evaluate(
+      async ({ bot, task }) => {
+        const host = (
+          window as unknown as {
+            clawtrateHost: {
+              hello(): Promise<{ state: { bots: { id: string; name: string }[] } }>;
+              send(command: object): Promise<unknown>;
+            };
+          }
+        ).clawtrateHost;
+        const { bots } = (await host.hello()).state;
+        await host.send({
+          type: "newTask",
+          botId: bots.find((each) => each.name === bot)!.id,
+          label: task,
+        });
+      },
+      { bot: BOT, task: TASK },
+    );
+    await openTask(page, BOT, TASK);
+    await say(page, "Say hello");
+    await expect(transcript(page).getByText(HELLO, { exact: true })).toHaveCount(1, reply);
+    await say(page, ASKED);
+    await expect(transcript(page).getByText("Working on it.")).toBeVisible(reply);
+    await expect(page.getByRole("button", { name: `Stop ${BOT}` })).toBeVisible();
+
+    // The update, asked for in Settings as a person asks, handed over with the run still going.
+    await openUpdates(page);
+    await requestFile(page);
+    await page.getByRole("button", { name: "Restart to Update", exact: true }).click();
+    await page
+      .getByRole("alertdialog", { name: "Restart to update?" })
+      .getByRole("button", { name: "Restart", exact: true })
+      .click();
+    await expect(page.getByRole("group", { name: "Update status" })).toContainText(
+      "Clawtrate handed the update to the macOS updater.",
+      longWait(checkWait),
+    );
+
+    // The stub installer only records the hand-off: nothing is installed, and the app doesn't quit
+    // by itself. relaunch() ends it as the fixture ends every app (stopElectron): a close request on
+    // Windows and SIGTERM on macOS, each forced after 15 seconds. On macOS the run still going can
+    // raise the quit question, so the app may end only by that forced stop. relaunch() then starts
+    // the same build on the same data folder, reporting 1.1.0. This checks the first window after
+    // an app ended with a run going, not a signed install or a graceful upgrade. Nothing is pressed
+    // in its first window before the checks below.
+    const first = await relaunch("1.1.0");
+    if (process.platform === "win32") {
+      const pid = desktopApp.pid();
+      const seen = await walkWindow({
+        which: "the first window",
+        look: async (press) => parseLook(await powershellAsync(lookScript(pid, profile, press))),
+        bot: BOT,
+        task: TASK,
+        reply: HELLO,
+        busy: { asked: ASKED, states: restartStates(BOT) },
+        limits: { show: 60_000, press: 30_000 },
+      });
+      expect(
+        seen.map((each) => [each.what, each.ok]),
+        JSON.stringify(seen, null, 1),
+      ).toEqual([
+        ["the first window is the app's one window, answering", true],
+        ["the first window is on the data folder the upgrade began with", true],
+        [`the first window shows ${BOT}, made before the update`, true],
+        [`the first window answers a press on ${BOT} with its task ${TASK}`, true],
+        [`the first window answers a press on ${TASK} with its messages`, true],
+        ["the first window shows the run that was going, with a state the engine gives it", true],
+      ]);
+    }
+    // The same window through the page: both tasks with their messages, and the run ended by the
+    // restart after the message it ran for, never taken up again.
+    await expect(
+      first.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${BOT}(,|$)`) }),
+    ).toBeVisible(reply);
+    await openTask(first, BOT, TASK);
+    const said = transcript(first);
+    await expect(said.getByText(HELLO, { exact: true })).toHaveCount(1, reply);
+    await expect(said.getByText(ASKED, { exact: true })).toHaveCount(1);
+    await expect
+      .poll(async () => {
+        const text = await said.innerText();
+        const at = text.indexOf(ASKED);
+        return at < 0 ? "none" : runState(text.slice(at), BOT);
+      }, reply)
+      .toMatch(/^(unable-to-continue|stopped)$/);
+    await expect(first.getByRole("button", { name: `Stop ${BOT}` })).toHaveCount(0);
+    await openTask(first, BOT, "main");
+    await expect(first.getByTestId("main-task")).toHaveAttribute("aria-current", "true");
+    await expect(said.getByText(ASKED, { exact: true })).toHaveCount(0);
+    await expect(said.getByText(HELLO, { exact: true })).toHaveCount(1, reply);
+    await openUpdates(first);
+    await expect(first.locator(".update-result")).toContainText("Clawtrate 1.1.0 is running.");
+  });
+});
 
 test.describe("unsigned build", () => {
   test.use({ installer: "unsigned" });

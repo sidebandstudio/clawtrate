@@ -15,6 +15,7 @@ import type { ConnectionView } from "./connections/record.ts";
 import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingChangeView } from "./setting-changes.ts";
+import type { AskedUpdateView } from "./asked-update.ts";
 import type { SettingsView } from "./settings.ts";
 import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
@@ -152,6 +153,13 @@ export type ChainLink = { taskId: string; botId: string };
  */
 export type TaskChain = { links: ChainLink[]; unknown: boolean };
 
+/** A yes to the engine's Mac: 1 for control, 2 for looking alone; the bot's own, 0 for none. */
+export interface MacYes {
+  bot: number;
+  /** Those of its tasks ("Allow for this task"), each by its id. */
+  chats: Record<string, number>;
+}
+
 export interface StateView
   extends
     BotView,
@@ -169,7 +177,8 @@ export interface StateView
     SubscriptionView,
     SettingsView,
     T3View,
-    SettingChangeView {
+    SettingChangeView,
+    AskedUpdateView {
   readonly engineId: string;
   task(id: string): Task | undefined;
   /**
@@ -186,6 +195,8 @@ export interface StateView
    */
   messageBotReply(sourceTaskId: string, taskId: string): Message[];
   message(id: string): Message | undefined;
+  /** The lines that say an add or a removal of a computer goes on (`computer-adds.ts`), in no order. */
+  computersGoingOn(): { id: string; taskId: string; text: string }[];
   /** The receipt kept for the command `commandId`, if one came. */
   receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt"> | undefined;
   /**
@@ -239,6 +250,15 @@ export interface StateView
   person(id: string): { name: string; role: Role; removed: boolean } | undefined;
   /** The people in the team now besides the original owner, in the order they were added. */
   people(): { id: string; name: string; role: Role }[];
+  /**
+   * Where the words in a chat that aren't known to be anyone's came from, each once: a device by its
+   * id, null for any others.
+   */
+  unknownFrom(taskId: string): (string | null)[];
+  /** The device a chat's `accounts-ended` line names, by its id; undefined with none. */
+  endedByDevice(taskId: string): string | undefined;
+  /** The name of a paired device; undefined for one that isn't paired now. */
+  deviceName(id: string): string | undefined;
   /** The name the original owner gave themselves; undefined until they do. */
   ownerName(): string | undefined;
   /**
@@ -267,6 +287,11 @@ export interface StateView
   chatService(taskId: string): ChatService | undefined;
   /** Whether the turn was given words from Slack or Discord of another chat, by a tool or a brief's list. */
   readService(turnId: string): boolean;
+  /**
+   * With a team, the lowest right someone else's words were said with that the turn was given from
+   * another chat, by a tool or a brief's list; undefined when it was given none.
+   */
+  readOthers(turnId: string): "manage" | "operate" | undefined;
   /** Whether the turn used one of the owner's connected accounts, one under way among them. */
   usedAccount(turnId: string): boolean;
   /**
@@ -478,6 +503,8 @@ export interface StateView
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;
+  /** Every yes of the bot's to its engine's Mac that stands. */
+  macYes(botId: string): MacYes;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
   /** The first file the task's bot handed over in it with these bytes, by their hash. */

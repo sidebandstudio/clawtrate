@@ -17,16 +17,23 @@ import {
 import * as Haptics from "expo-haptics";
 import { useRef, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
-import { alwaysAllowedLine } from "../../../../packages/ui/src/bots/rule-words.ts";
+import { alwaysAllowedLine, askedByRule } from "../../../../packages/ui/src/bots/rule-words.ts";
 import {
+  accountsLine,
   allowLabel,
   resolvedView,
   sendableDecisions,
+  whoAllows,
 } from "../../../../packages/ui/src/cards/model.ts";
 import { macControlWords } from "../../../../packages/ui/src/cards/mac-control-words.ts";
 import { stopAskingWords } from "../../../../packages/ui/src/cards/stop-asking-words.ts";
-import { allowedOn, availableMac, engineMachine } from "../../../../packages/ui/src/format.ts";
-import { macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
+import {
+  allowedOn,
+  availableMac,
+  engineMachine,
+  machineName,
+} from "../../../../packages/ui/src/format.ts";
+import { aboutItsMac, macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH } from "../theme/index.ts";
@@ -98,10 +105,11 @@ export function ApprovalCard({
         taskKey={taskKey}
         opened={opened}
         enabled={enabled}
+        canApprove={connection.canApprove}
       />
     );
   const asked = card.plugin?.title ?? "";
-  const prompt = card.action?.computer === "consent" ? macAsk(asked, allowedOn(connection)) : asked;
+  const prompt = aboutItsMac(card) ? macAsk(asked, allowedOn(connection)) : asked;
   // What a bot asks to change is one of its settings: only who may change that may allow it.
   const control = card.action?.macControl !== undefined;
   const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
@@ -171,6 +179,12 @@ export function ApprovalCard({
   }
 
   const decisions = sendableDecisions(card, false, connection);
+  // With a team, and on a card for the owner alone, the engine says what it takes from this device.
+  const { answer: mayAllow = true, decline: mayDecline = true } = card.you ?? {};
+  const cant =
+    asks && !mayChange(connection)
+      ? asks.notHere
+      : !mayAllow && whoAllows(card, allowedOn(connection) ?? machineName(connection));
   const decide = async (decision: ApprovalDecision) => {
     const state = client.store.get();
     if (
@@ -206,7 +220,8 @@ export function ApprovalCard({
       setBusy(null);
     }
   };
-  const always = decisions.has("allow-always");
+  const always = mayAllow && decisions.has("allow-always");
+  const ends = accountsLine(card, bot.name);
   const answer = (decision: ApprovalDecision, label: string, testID: string, primary = false) => (
     <Button
       testID={testID}
@@ -234,6 +249,11 @@ export function ApprovalCard({
           {redact(reason)}
         </Txt>
       )}
+      {card.ruleAsked && (
+        <Txt testID="approval-rule" size={S["text-sm"]} color="text-muted">
+          {redact(askedByRule(bot.name))}
+        </Txt>
+      )}
       {/* What runs, as the agent asked for it, one step down. */}
       {call && (
         <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
@@ -249,14 +269,23 @@ export function ApprovalCard({
           {details && mono("approval-call", call)}
         </View>
       )}
-      {asks && !mayChange(connection) && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
+      {cant && (
+        <Txt testID="approval-who" color="text-muted">
+          {redact(cant)}
+        </Txt>
+      )}
+      {ends && (
+        <Txt testID="approval-ends" size={S["text-sm"]} color="text-muted">
+          {redact(ends)}
+        </Txt>
+      )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
-        {(!asks || mayChange(connection)) &&
+        {!cant &&
           decisions.has("allow-once") &&
           answer("allow-once", allowLabel({ always }), "approval-approve", true)}
         {always &&
           answer("allow-always", web?.site ? ALWAYS_ANY_SITE : "Always allow", "approval-always")}
-        {answer("deny", "Don't allow", "approval-deny")}
+        {mayDecline && answer("deny", "Don't allow", "approval-deny")}
       </View>
       {error && (
         <Txt accessibilityRole="alert" size={S["text-sm"]} color="danger">

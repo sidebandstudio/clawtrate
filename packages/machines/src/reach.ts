@@ -1,6 +1,6 @@
 // Reaching the machine a person picked: their own SSH settings, their own known hosts, and one
 // do-nothing command. Each step stops at its first failure, with a fixed state.
-import { boxNamed } from "./box.ts";
+import { type Box, boxNamed } from "./box.ts";
 import {
   answered,
   callOptions,
@@ -68,6 +68,22 @@ export function runOnceLine(name: string): string {
   return `ssh ${name}`;
 }
 
+/** What the person's SSH settings resolve the box's name to; null when `ssh` can't say. */
+async function settingsOf(box: Box, signal: StopSignal | undefined): Promise<Resolved | null> {
+  const resolved = await box.resolve(callOptions(RESOLVE_TIMEOUT_MS, signal));
+  return isWhole(resolved) && resolved.code === 0 ? readResolved(resolved.stdout) : null;
+}
+
+/** Where `ssh` goes for a name, as the person's settings have it. */
+export type SshPlace = Pick<Resolved, "user" | "hostName" | "port">;
+
+/** Where `ssh <name>` would go, without going there: null when `ssh` can't say. */
+export async function placeOf(transport: Transport, name: string): Promise<SshPlace | null> {
+  const box = boxNamed(transport, name);
+  const settings = box && (await settingsOf(box, undefined));
+  return settings && { user: settings.user, hostName: settings.hostName, port: settings.port };
+}
+
 export async function reach(
   transport: Transport,
   name: string,
@@ -77,9 +93,7 @@ export async function reach(
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
 
-  const resolved = await box.resolve(callOptions(RESOLVE_TIMEOUT_MS, signal));
-  if (!isWhole(resolved) || resolved.code !== 0) return { state: "ssh-failed" };
-  const settings = readResolved(resolved.stdout);
+  const settings = await settingsOf(box, signal);
   if (settings === null) return { state: "ssh-failed" };
   const { user, hostName, port, hostKeyAlias, knownHostsFiles } = settings;
   if (user === "root") return { state: "root" };

@@ -5,13 +5,218 @@
 // (apps/desktop/src/engine/mode.ts): no agent program runs. Run only on a disposable runner.
 
 import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join, win32 } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { withinLimit } from "../real-update/verdict.ts";
+import { list } from "./first-window.ts";
 
 const run = promisify(execFile);
+const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`;
+
+/** A drive path such as `D:\a\_temp`: not relative, not a share or a device path, and normal. */
+export const drivePath = (path: string): boolean =>
+  /^[A-Za-z]:\\/.test(path) && win32.normalize(path) === path;
+
+const inside = (child: string, parent: string) => {
+  const path = win32.relative(parent, child);
+  return path !== "" && !path.startsWith("..") && !win32.isAbsolute(path);
+};
+
+/**
+ * Why this computer is not a disposable GitHub-hosted Windows runner a trial may change, in fixed
+ * words, or null when it is. `paths`, the folders the trial reads and writes, must be drive paths
+ * inside the runner's temporary folder.
+ */
+export function runnerRefusal(
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  paths: readonly string[],
+): string | null {
+  if (platform !== "win32") return "not Windows";
+  if (env.GITHUB_ACTIONS !== "true") return "not GitHub Actions";
+  if (env.RUNNER_ENVIRONMENT !== "github-hosted") return "not a GitHub-hosted runner";
+  if (env.RUNNER_OS !== "Windows") return "not a Windows runner";
+  const temp = env.RUNNER_TEMP ?? "";
+  if (!drivePath(temp)) return "the runner's temporary folder is not a drive path";
+  if (!paths.every((path) => drivePath(path) && inside(path, temp)))
+    return "its folders are not drive paths inside the runner's temporary folder";
+  return null;
+}
+
+/** Whether anything is at `path`: a file, a folder, or a link or junction, even one to nothing. */
+export function present(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    // Unreadable, or under a file: something is in the way.
+    return true;
+  }
+}
+
+/** The names of `places` that something already holds, or that are not drive paths. */
+export function leftovers(places: Record<string, string>, isPresent = present): string[] {
+  return Object.entries(places)
+    .filter(([, path]) => !drivePath(path) || isPresent(path))
+    .map(([name]) => name);
+}
+
+/**
+ * The start of the name of the private data folder an automated start that names none makes in its
+ * temporary folder, and on Windows leaves there (apps/desktop/src/setup/startup.ts).
+ */
+export const PRIVATE_FOLDER = "clawtrate-refused-";
+
+/**
+ * How many private data folders are in `temps`, each temporary folder a start of the app could
+ * use: its own start's and the account's. A folder that can't be read fails the count.
+ */
+export function privateFolders(temps: readonly string[]): number {
+  return [...new Set(temps)].reduce(
+    (count, temp) =>
+      count + readdirSync(temp).filter((each) => each.startsWith(PRIVATE_FOLDER)).length,
+    0,
+  );
+}
+
+/** Clawtrate's uninstall entries for this user and the machine, and its running processes. */
+export function priorInstall(): { registered: number; running: number } {
+  const said = powershell(`
+$ErrorActionPreference = 'Stop'
+$keys = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
+$entries = @($keys | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ } |
+  ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } | Where-Object { $_.DisplayName -like 'Clawtrate*' })
+$running = @(Get-Process -Name Clawtrate -ErrorAction SilentlyContinue)
+"$($entries.Count) $($running.Count)"`);
+  const [registered, running] = said.split(" ").map(Number);
+  if (!Number.isInteger(registered) || !Number.isInteger(running))
+    throw new Error("the uninstall entries and processes could not be counted");
+  return { registered: registered!, running: running! };
+}
+
+/** A main process of the installed app. */
+export interface Main {
+  pid: number;
+  /** When it started, in ticks, as Windows gives it: with `pid`, it names this process alone. */
+  started: string;
+  commandLine: string;
+}
+
+/** Whether `main` can be named for certain: a process ID and a start time. */
+export const identified = (main: Main): boolean => main.pid > 0 && /^\d+$/.test(main.started);
+
+/** Whether `a` and `b` are one process: the same ID and start time. */
+export const same = (a: Main, b: Main): boolean =>
+  identified(a) && a.pid === b.pid && a.started === b.started;
+
+/** The PowerShell that lists the main processes of `exe`: not Electron's helpers, which carry `--type=`. */
+export function mainsScript(exe: string): string {
+  return `
+$ErrorActionPreference = 'Stop'
+ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | Where-Object {
+  $_.ExecutablePath -eq ${quoted(exe)} -and $_.CommandLine -notmatch '--type='
+} | ForEach-Object {
+  # A process can end between the list and this read: its start time is then unknown.
+  $started = ''
+  try { $started = [string](Get-Process -Id $_.ProcessId).StartTime.ToUniversalTime().Ticks } catch {}
+  [pscustomobject]@{ pid = [int]$_.ProcessId; started = $started; commandLine = [string]$_.CommandLine }
+})`;
+}
+
+/** `mainsScript`'s output. */
+export function parseMains(text: string): Main[] {
+  if (!text) return [];
+  return list(JSON.parse(text)).flatMap((each) => {
+    const { pid, started, commandLine } = (each ?? {}) as Record<string, unknown>;
+    if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return [];
+    return [
+      {
+        pid,
+        started: typeof started === "string" ? started : "",
+        commandLine: typeof commandLine === "string" ? commandLine : "",
+      },
+    ];
+  });
+}
+
+/** How a start the trial made ended. */
+export interface Ended {
+  /** Its process ID, when Windows gave one. */
+  pid: number | undefined;
+  code: number | null;
+  signal: string | null;
+  /** Whether it could not start at all. */
+  failed: boolean;
+}
+
+/** Waits up to `ms` for `child` to end: how it ended, or null while it still runs. */
+export function ending(child: ChildProcess, ms: number): Promise<Ended | null> {
+  return new Promise((resolve) => {
+    const done = (ended: Ended | null) => {
+      clearTimeout(timer);
+      child.off("exit", exit);
+      child.off("error", error);
+      resolve(ended);
+    };
+    const exit = (code: number | null, signal: NodeJS.Signals | null) =>
+      done({ pid: child.pid, code, signal, failed: false });
+    const error = () => done({ pid: child.pid, code: null, signal: null, failed: true });
+    const timer = setTimeout(() => done(null), ms);
+    child.once("exit", exit);
+    child.once("error", error);
+    if (child.exitCode !== null || child.signalCode !== null)
+      exit(child.exitCode, child.signalCode);
+  });
+}
+
+/**
+ * Whether a second open handed over to window `first`: it started with a process ID of its own,
+ * ended by itself with exit code 0, and left `first` the app's one main process.
+ */
+export function handedOver(ended: Ended | null, mains: readonly Main[], first: Main): boolean {
+  return (
+    ended !== null &&
+    !ended.failed &&
+    Number.isInteger(ended.pid) &&
+    ended.pid! > 0 &&
+    ended.pid !== first.pid &&
+    ended.code === 0 &&
+    ended.signal === null &&
+    mains.length === 1 &&
+    same(mains[0]!, first)
+  );
+}
+
+/**
+ * The PowerShell that stops `main`, a process of `exe`, with every process under it, only while it
+ * is still that process. It opens the process first, which keeps its ID from naming another, then
+ * checks its start time and executable through that handle. It prints `stopped`, `gone`, `other`
+ * or `failed`. With `ask`, it asks the process's windows to close as a person closes them, and
+ * prints `asked` instead of `stopped`.
+ */
+export function stopScript(main: Main, exe: string, ask = false): string {
+  const id = Number(main.pid);
+  const started = /^\d+$/.test(main.started) ? main.started : "-1";
+  return `
+$ErrorActionPreference = 'Stop'
+$p = Get-Process -Id ${id} -ErrorAction SilentlyContinue
+if ($null -eq $p) { 'gone'; exit 0 }
+try { $null = $p.Handle } catch { 'other'; exit 0 }
+if ($p.HasExited) { 'gone'; exit 0 }
+if ($p.StartTime.ToUniversalTime().Ticks -ne ${started} -or $p.Path -ne ${quoted(exe)}) { 'other'; exit 0 }
+& taskkill.exe /PID ${id}${ask ? "" : " /T /F"} | Out-Null
+if ($LASTEXITCODE -eq 0) { '${ask ? "asked" : "stopped"}' } else { 'failed' }`;
+}
+
+/**
+ * Whether `child`, a start of this run's own, may still be stopped by its ID: until Node has seen
+ * it end, it holds the process open, so its ID names it alone. After that, the ID can name another.
+ */
+export const stoppable = (child: ChildProcess): boolean =>
+  child.pid !== undefined && child.exitCode === null && child.signalCode === null;
 
 /** Polls `probe` until it gives something other than null, for at most `ms`. */
 export async function until<T>(
@@ -170,16 +375,20 @@ export interface Running {
 }
 
 /**
- * Starts the app in `location` with `userData` as its data folder and a debugging port, and opens
- * its window's page once its bridge is there.
+ * Starts the app in `location` with `userData` as its data folder, a debugging port and `env`, and
+ * opens its window's page once its bridge is there.
  */
-export async function launch(location: string, userData: string): Promise<Running> {
+export async function launch(
+  location: string,
+  userData: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Running> {
   // A port file left from an earlier start would name that start's port.
   rmSync(join(userData, "DevToolsActivePort"), { force: true });
   const child = spawn(
     join(location, "Clawtrate.exe"),
     [`--user-data-dir=${userData}`, "--remote-debugging-port=0"],
-    { stdio: "ignore" },
+    { stdio: "ignore", env },
   );
   const pid = child.pid;
   if (pid === undefined) throw new Error("the app did not start");
@@ -211,10 +420,11 @@ export async function launch(location: string, userData: string): Promise<Runnin
   return { child, pid, page };
 }
 
-/** Stops the app this run started, by its PID, with every process under it. */
+/** Stops the app this run started, by its PID, with every process under it, while that ID is its. */
 export function stop(running: Running): void {
   running.page.close();
-  spawnSync("taskkill.exe", ["/PID", String(running.pid), "/T", "/F"], { stdio: "ignore" });
+  if (stoppable(running.child))
+    spawnSync("taskkill.exe", ["/PID", String(running.pid), "/T", "/F"], { stdio: "ignore" });
 }
 
 export interface UpdateSnapshot {

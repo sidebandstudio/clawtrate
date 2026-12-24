@@ -86,7 +86,8 @@ import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
-import { idleInstallHold, idleInstallQuit } from "./update/idle-install.ts";
+import { createSendsGoing } from "./sends-going.ts";
+import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
 import {
@@ -125,15 +126,9 @@ import {
   loginItemKeeper,
   opensWindow,
 } from "./login-item.ts";
-import {
-  backgroundBots,
-  caughtUp,
-  menuBarOf,
-  quitAsker,
-  quitQuestion,
-  worksWithoutWindow,
-} from "./menu-bar.ts";
+import { backgroundBots, caughtUp, menuBarOf, quitAsker, worksWithoutWindow } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
+import { followAsks } from "./computer-ask-notice.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
 import { heldKeyboard } from "./computer-keyboard.ts";
 import { computerMode } from "./computer-mode.ts";
@@ -181,6 +176,7 @@ import {
 import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
 import { dialSameComputer, runsBeside } from "../host/same-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
+import { computerAsking } from "../host/computer-asks.ts";
 import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
@@ -263,6 +259,8 @@ let thisMac: HostClient | null = null;
  * client, once it listens.
  */
 let engine: MachinesRuntime | null = null;
+/** The one question at a time that a bot on another computer may bring up here. */
+const asking = computerAsking();
 /** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
 let thisMacPhone: PhoneWifiHost | null = null;
 /** Google sign-in and removal, on this computer's own engine, while its window shows it. */
@@ -324,6 +322,8 @@ let serviceSettings: ReturnType<typeof bindSpeechServices> | undefined;
 /** Calls, where this launch has the Mac's speech helper: offered once its one check has passed. */
 let calls: CallCheck | undefined;
 let calling: ReturnType<typeof bindCall> | undefined;
+/** The messages the windows sent that no engine has answered yet. */
+const sendsGoing = createSendsGoing();
 const callChecks = new AbortController();
 let endingSession = false;
 let refreshMenuBar: (() => void) | undefined;
@@ -362,8 +362,8 @@ let committedPage: {
   frame: WebFrameMain;
   /** The focused picture takes function keys while the person controls another computer. */
   computerKeys: boolean;
-  /** Its composers hold words or a file not yet sent: no update installs by itself. */
-  unsent: boolean;
+  /** What a restart would lose of it: no update installs by itself (`IdleFacts.unsent`). */
+  unsent: boolean | number;
 } | null = null;
 /** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
 let pageCommits = 0;
@@ -1125,7 +1125,8 @@ async function startOnEngine(): Promise<boolean> {
   // A window that turns to another computer ends a Google sign-in on this one.
   engine.client.store.subscribe(google.check);
   // A change to the person's computers a bot asked an engine for, carried out by this app itself.
-  carryComputers(engine);
+  asking.follow((asks) => engine!.showComputerAsks(asks));
+  carryComputers(engine, asking);
   if (here) {
     here.attach({
       restart: restartForThisMac,
@@ -1144,19 +1145,37 @@ async function startOnEngine(): Promise<boolean> {
                 waits,
               ),
             ) ?? Promise.resolve({ kind: "busy" })),
+      addKept: (session) => engine!.addKept(session),
     });
     backgroundEngine = here;
   }
   return true;
 }
 
+/** What a restart would lose of the window, as its page last said (`IdleFacts.unsent`). */
+const unsentHere = () =>
+  !!window &&
+  !window.isDestroyed() &&
+  committedPage?.contents === window.webContents &&
+  committedPage.unsent;
+
 /**
  * Restarts Clawtrate for this Mac's background engine, as an update's restart does: no quit
- * question, and its engine stopped as at any quit. Not while one of the app's own bots works.
+ * question, and its engine stopped as at any quit. Unless `anyway`, not while something goes on that
+ * it would end or lose (`restartHeld`).
  */
-function restartForThisMac(): "restarting" | "working" | "quitting" {
+function restartForThisMac(anyway: boolean): "restarting" | "working" | "sending" | "quitting" {
   if (quitting) return "quitting";
-  if (thisMac && quitQuestion(thisMac.state) !== null) return "working";
+  const held = anyway
+    ? null
+    : restartHeld({
+        engine: thisMac?.state ?? null,
+        unsent: unsentHere(),
+        setupBy: engine?.setup.by ?? null,
+        sending: sendsGoing.any(),
+        inCall: calling?.going() === true,
+      });
+  if (held !== null) return held;
   quitting = true;
   computer?.close();
   menuItem.quit();
@@ -1383,11 +1402,7 @@ async function startInterface(): Promise<void> {
           away: locked || saver,
           idleMs: powerMonitor.getSystemIdleTime() * 1000,
           engine: thisMac?.state ?? null,
-          unsent:
-            !!window &&
-            !window.isDestroyed() &&
-            committedPage?.contents === window.webContents &&
-            committedPage.unsent,
+          unsent: unsentHere(),
           // A client that can't read the list leaves it unread, so the update waits.
           devices: thisMac
             ? await (thisMac as HostClient & Partial<Pick<EngineClient, "read">>)
@@ -1461,6 +1476,11 @@ async function startInterface(): Promise<void> {
       return answerMachineCommand(command, engine, stillAppPage(event), (link) =>
         shell.openExternal(link),
       );
+    // A change to the computers a bot elsewhere asks for: only the app's own page answers.
+    if (command.type === "answerComputerAsk")
+      return stillAppPage(event)() && !quitting
+        ? asking.answer(command.askId, command.yes)
+        : { kind: "failed" };
     // This computer on the same Wi-Fi, and Turn off sharing: the same guard, on its own engine.
     if (isPhoneWifiCommand(command))
       return answerPhoneWifiCommand(command, thisMacPhone, stillAppPage(event));
@@ -1474,7 +1494,7 @@ async function startInterface(): Promise<void> {
       return answerOwnMarkCommand(command, ownMark, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
     // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
-    return session.apply(command).catch(crossedRefusal);
+    return sendsGoing.follow(command, session.apply(command)).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (_event, raw: unknown, origin: unknown) => {
@@ -1730,9 +1750,9 @@ async function startInterface(): Promise<void> {
       count,
     );
   });
-  ipcMain.on("clawtrate:unsent", (event, holds: unknown) => {
+  ipcMain.on("clawtrate:unsent", (event, unsent: unknown) => {
     if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
-    committedPage.unsent = holds === true;
+    committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
   });
   // This only leaves a real key with the focused page. It cannot send input by itself.
   ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
@@ -1774,6 +1794,8 @@ async function startInterface(): Promise<void> {
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
     },
   });
+  // A question a bot on another computer brings up, while no window is in use to open it in.
+  void followAsks(asking, notifications, openWindow);
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
   // Only a state a gateway event made notifies; what a read brought is taken in silently.
   followEngine(notifications, client);

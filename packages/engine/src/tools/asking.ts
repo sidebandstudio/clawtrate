@@ -79,6 +79,10 @@ function cardWords(
     const name = computers?.nameOf(String(input.computer));
     if (name !== undefined) return COMPUTERS_WORDS.card(name);
   }
+  if (tool === "rename_computer") {
+    const name = computers?.nameOf(String(input.computer));
+    if (name !== undefined) return COMPUTERS_WORDS.renameCard(name, String(input.name).trim());
+  }
   if (tool === "sign_in_agent" && isOffered(input.agent)) {
     // One the record doesn't have was refused before this.
     const target = signInFor(state, input.agent, input.subscription);
@@ -202,7 +206,7 @@ export async function askPerson(
   if (answer === undefined) {
     // Nobody waits for it now: the card closes, so no yes is taken with nothing left to run.
     if (record.view((state) => state.request(turnId, requestId))?.status === "open")
-      context.commit("turn.request", { ...request, status: "dismissed" });
+      context.commit("turn.request", { ...request, status: "dismissed", unanswered: true });
     // A Stop can come right after the yes: then the run was stopped, not left without an answer.
     return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }

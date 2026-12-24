@@ -25,6 +25,14 @@ export interface Posted {
   answer?: Record<string, unknown>;
   address?: string;
 }
+/** A message in a channel, as Slack gives it to a read. */
+export interface Written {
+  ts: string;
+  thread_ts?: string;
+  user?: string | undefined;
+  text: string;
+  [more: string]: unknown;
+}
 /** What Slack does with the next call of a method: its answer, or something worse than one. */
 export type Turn =
   | { answer: Record<string, unknown> }
@@ -137,8 +145,19 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
   const turns = new Map<string, Turn[]>();
   const codes = new Map<
     string,
-    { team: string; name: string; user: string; token: string; organization?: boolean }
+    {
+      team: string;
+      name: string;
+      user: string;
+      token: string;
+      organization?: boolean;
+      /** What was allowed, when that isn't everything. */
+      scope?: string;
+    }
   >();
+  /** Every channel Slack lists for the app, and what was written there. */
+  const channels = new Map<string, { name: string; is_private?: true; is_archived?: true }>();
+  const written = new Map<string, Written[]>();
   const unknown: string[] = [];
   /** The calls it turned away with nothing done. */
   const refused: string[] = [];
@@ -165,6 +184,7 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
         app_id: "A0CLAWTRATE",
         team: { id: found.team, name: found.name },
         authed_user: { id: found.user },
+        scope: found.scope ?? "app_mentions:read,chat:write,channels:history,channels:read",
         is_enterprise_install: found.organization === true,
       };
     },
@@ -196,7 +216,38 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     },
     "files.completeUploadExternal": ({ body }) => ({ ok: true, files: body.files }),
     respond: () => ({ ok: true }),
+    // One on each page, so that a second page is asked for.
+    "users.conversations": ({ body }) => {
+      const listed = [...channels].filter(([, { is_private }]) => !is_private);
+      const at = Number(body.cursor ?? 0);
+      return {
+        ok: true,
+        channels: listed.slice(at, at + 1).map(([id, one]) => ({ id, ...one })),
+        response_metadata: { next_cursor: at + 1 < listed.length ? String(at + 1) : "" },
+      };
+    },
+    "conversations.history": ({ body }) => {
+      const all = asked(body).filter(({ thread_ts, ts }) => (thread_ts ?? ts) === ts);
+      return part(all.toReversed(), body);
+    },
+    "conversations.replies": ({ body }) => {
+      const [first, ...replies] = (written.get(String(body.channel)) ?? []).filter(
+        ({ thread_ts, ts }) => (thread_ts ?? ts) === body.ts,
+      );
+      if (!first) return { ok: false, error: "thread_not_found" };
+      return part([first, ...replies.filter((one) => asked(body).includes(one))], body);
+    },
   };
+  /** Slack leaves out the message `latest` itself names. */
+  const asked = ({ channel, latest, oldest = "0" }: Record<string, unknown>) =>
+    (written.get(String(channel)) ?? []).filter(
+      ({ ts }) => ts < String(latest) && ts > String(oldest),
+    );
+  const part = (all: Written[], { limit }: Record<string, unknown>) => ({
+    ok: true,
+    messages: all.slice(0, Number(limit)),
+    has_more: all.length > Number(limit),
+  });
 
   const take = async (method: string, init: RequestInit, address?: string): Promise<Response> => {
     const known = answers[method];
@@ -228,7 +279,9 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     }
     calls.push(call);
     if (turn && "drop" in turn) throw new TypeError("fetch failed");
-    const holding = method === "chat.postMessage" && held.get(String(body.thread_ts));
+    const holding =
+      held.get(method) ??
+      (method === "chat.postMessage" ? held.get(String(body.thread_ts)) : undefined);
     if (holding) {
       const given = Promise.withResolvers<never>();
       init.signal?.addEventListener("abort", () => given.reject(new Error("Given up.")));
@@ -239,6 +292,8 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
   };
 
   return {
+    channels,
+    written,
     calls,
     unknown,
     refused,
@@ -250,7 +305,7 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     reading,
     /**
      * Takes posts in this thread, or with "undefined" those in none, and answers none of them until
-     * the function it returns is called.
+     * the function it returns is called. The name of a method does the same for every call of it.
      */
     hold(thread: string): () => void {
       let release = () => {};

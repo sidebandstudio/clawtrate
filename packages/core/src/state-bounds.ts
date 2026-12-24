@@ -6,6 +6,7 @@
 // characters (`bounds.ts`).
 
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
+import type { ComputerAsk, ComputerAsks } from "./computer-asks.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
@@ -25,6 +26,7 @@ import {
 import {
   MAX_KEPT_MACHINES,
   MAX_MACHINE_RESULTS_CHARS,
+  MAX_SSH_NAME_CHARS,
   type KeptMachineEntry,
   type KeptMachineState,
   type MachineCheck,
@@ -286,6 +288,7 @@ import type {
   MissedRun,
   MessageReaction,
   PairingRequest,
+  PersonShown,
   ReplyReference,
   AnsweredQuestion,
   ScopeUpgradeState,
@@ -849,6 +852,7 @@ const replyQuote = object<ReplyQuote>()({
   cut: FLAG,
   from: NAME,
 });
+const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG, unknown: FLAG });
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
   retryGatewayId: ID,
@@ -875,6 +879,8 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   onItsWay: FLAG,
   unmarked: FLAG,
   gatewayId: ID,
+  from: person,
+  cantChange: FLAG,
 });
 const questionOption = object<QuestionOption>()({
   index: NUMBER,
@@ -890,6 +896,7 @@ const questionItem = object<QuestionItem>()({
   optionsOmitted: NUMBER,
   multiSelect: FLAG,
   allowsOther: FLAG,
+  secret: FLAG,
 });
 /** A record the gateway sent that settled a request, and where it came from. */
 const settlingRecord = object<SettlingRecord>()({ via: NAME, record: json(MAX_RECORD_CHARS) });
@@ -975,7 +982,10 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
+  accountsClosed: FLAG,
   byOwner: FLAG,
+  ruleAsked: FLAG,
+  setting: ENUM,
   declineLabel: NAME,
   t3Code: ENUM,
   stopAsking: ENUM,
@@ -1149,6 +1159,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     makeId: ID,
     job: text(MAX_REPLY_PREVIEW_CHARS),
     jobCut: FLAG,
+    copyOf: NAME,
     undone: FLAG,
   }),
   "bot-renamed": object<Extract<EngineLine, { kind: "bot-renamed" }>>()({
@@ -1177,6 +1188,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     botId: ID,
     ...changesSaid,
     runs: object<BotChangesSaid>()(changesSaid),
+    outside: FLAG,
   }),
   "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
     kind: ENUM,
@@ -1289,6 +1301,21 @@ const engineLine = union<EngineLine, "kind">("kind")({
     to: LINE_EFFORT,
     back: LINE_EFFORT,
     undone: FLAG,
+  }),
+  "accounts-ended": object<Extract<EngineLine, { kind: "accounts-ended" }>>()({
+    kind: ENUM,
+    name: LINE_NAME,
+    device: LINE_NAME,
+    mark: ENUM,
+    works: ENUM,
+    answered: FLAG,
+  }),
+  "run-stopped": object<Extract<EngineLine, { kind: "run-stopped" }>>()({
+    kind: ENUM,
+    turnId: ID,
+    name: LINE_NAME,
+    owner: FLAG,
+    you: FLAG,
   }),
 });
 const briefSource = union<BriefSource, "kind">("kind")({
@@ -1428,6 +1455,8 @@ const item = flagged<TranscriptItem>()({
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
   via: ENUM,
+  from: person,
+  cantChange: FLAG,
   engineLine,
   missedRun,
   runsUsed: NUMBER,
@@ -1436,6 +1465,7 @@ const item = flagged<TranscriptItem>()({
   unfinishedIn: BRIEF_ID,
   settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
     changeId: ID,
+    setting: ENUM,
     undone: FLAG,
     replaced: FLAG,
   }),
@@ -1618,6 +1648,7 @@ const connection = object<ConnectionState>()({
   unknownAccounts: FLAG,
   pageRevisions: FLAG,
   botEdits: FLAG,
+  askFirst: json(2_048),
   queueSends: FLAG,
   handTo: FLAG,
   library: FLAG,
@@ -1721,6 +1752,7 @@ const connection = object<ConnectionState>()({
     service: FLAG,
     launcher: FLAG,
     offer: ENUM,
+    lists: FLAG,
     app: ENUM,
     join: joinWait,
   }),
@@ -1753,6 +1785,9 @@ const bot = flagged<Bot>()({
   commandsRev: NUMBER,
   instructionsRev: NUMBER,
   rules: json(MAX_BOT_RULES_CHARS),
+  // At most 64 names, as its rules.
+  askFirst: json(MAX_BOT_RULES_CHARS),
+  canAsk: json(2_048),
   allowed: json(MAX_BOT_ALLOWED_CHARS),
   // A time or null for each of the 64 actions the engine keeps at most (`ALLOWED_MAX`).
   allowedAt: json(1_024),
@@ -1764,6 +1799,8 @@ const bot = flagged<Bot>()({
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
+  cantChat: FLAG,
+  cantStartMain: FLAG,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -1907,6 +1944,7 @@ const task = flagged<Task>()({
     }),
     ownerOnly: FLAG,
     byOwner: FLAG,
+    setting: ENUM,
     live: FLAG,
     stopAsking: FLAG,
     inWords: FLAG,
@@ -1956,6 +1994,8 @@ const task = flagged<Task>()({
   personAtMac: FLAG,
   usesMac: FLAG,
   mayUseMac: FLAG,
+  cantChange: FLAG,
+  cantDelete: FLAG,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -2020,6 +2060,7 @@ const providerLimit = object<ProviderLimit>()({
   account: ID,
   none: FLAG,
   endedAt: NUMBER,
+  notTold: FLAG,
 });
 /** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
 const settingText = text(MAX_SETTING_PATH_CHARS + 2);
@@ -2638,6 +2679,11 @@ export const HELP: Bound = object<HelpState>()({
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */
+/** The fields of each kind of a type that has several. */
+type AnyOf<T> = { [K in T extends unknown ? keyof T : never]: unknown };
+/** A computer's name as this app shows it: at its longest, an SSH name. */
+const COMPUTER_NAME = text(MAX_SSH_NAME_CHARS + 2);
+
 /** Where a Slack or Discord link answers (`ServiceLinkPlace`). */
 const SERVICE_LINK_PLACE = {
   service: ENUM,
@@ -2724,6 +2770,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       bringing: FLAG,
     }),
   ),
+  botsElsewhere: FLAG,
+  cantMakeBots: FLAG,
   connections: object<ConnectionsState>()({
     reviewed: NUMBER,
     accounts: list(
@@ -2776,6 +2824,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         use: ENUM,
         needsUpdate: FLAG,
         read: ENUM,
+        readEnded: ENUM,
         trouble: ENUM,
       }),
     ),
@@ -2862,6 +2911,31 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     ),
     answered: object<NonNullable<Joining["answered"]>>()({ id: ID, yes: FLAG }),
   }),
+  computerAsks: object<ComputerAsks>()({
+    ask: object<AnyOf<ComputerAsk>>()({
+      id: ID,
+      from: COMPUTER_NAME,
+      askedAt: NUMBER,
+      expiresAt: NUMBER,
+      quiet: FLAG,
+      chosen: FLAG,
+      name: COMPUTER_NAME,
+      what: ENUM,
+      address: text(302),
+      kind: ENUM,
+      ownName: COMPUTER_NAME,
+      shown: FLAG,
+      asker: FLAG,
+    }),
+    notDone: object<AnyOf<NonNullable<ComputerAsks["notDone"]>>>()({
+      id: ID,
+      name: COMPUTER_NAME,
+      what: ENUM,
+      why: ENUM,
+      installed: FLAG,
+      kind: ENUM,
+    }),
+  }),
   engineWork: object<EngineWork>()({
     joined: FLAG,
     computer: NAME,
@@ -2874,6 +2948,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           name: NAME,
           removedThere: FLAG,
           otherJoin: text(MAX_MOVE_REASON_CHARS),
+          closedToAll: FLAG,
         }),
       ),
       moved: NUMBER,

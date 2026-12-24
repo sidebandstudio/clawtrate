@@ -30,12 +30,14 @@ import {
   firstUnseen,
   MAX_PLUGIN_DETAIL_CHARS,
   MAX_TITLE_CHARS,
+  ownersLines,
   shownExactly,
   startedTaskOf,
   WEB_ASK_CHARS,
   webAsk,
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
+import { askedByRule } from "../bots/rule-words.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import { firstWords } from "./first-words.ts";
 import { macControlOutcome, macControlWords } from "./mac-control-words.ts";
@@ -142,9 +144,14 @@ export type ApprovalView = {
   asked: { text: string; address: boolean; command?: true } | null;
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
-  /** Why the agent says it asks, when it gave a reason; or what a yes to one of the engine's own cards does. */
+  /**
+   * Why the agent says it asks, when it gave a reason; or what a yes to one of the engine's own
+   * cards does, a line for each thing it says.
+   */
   reason: string | null;
-  /** What allowing it ends, where the engine says so. */
+  /** That the person put this tool on the bot's Ask first list, when that is why it asks. */
+  ruleLine: string | null;
+  /** What allowing it ends, or that it ended meanwhile, where the engine says so. */
   ends: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
@@ -169,6 +176,8 @@ export type ApprovalView = {
    * call behind Details, and "Always allow" the engine's own, with no form.
    */
   engine: boolean;
+  /** One of the engine's own cards to its owner, whose words say all of it: it has no Details. */
+  saysAll: boolean;
   /**
    * The bot asks for a setting of its own, its Ask before changes off or control of its Mac:
    * `notHere` where only another person may.
@@ -192,8 +201,8 @@ export function approvalView(
       : card.action?.macControl !== undefined
         ? macControlWords(asker, on)
         : null;
-  // The engine's own question to its owner: the question on its first line, then what a yes allows.
-  const [question, ...allows] = card.byOwner ? (card.plugin?.title ?? "").split("\n") : [];
+  // The engine's own question: the question on its first line, then what a yes allows.
+  const [question, ...allows] = ownersLines(card, card.plugin?.title ?? "");
   // A plugin's request names its action in the plugin's own words, shown as sent in the summary;
   // an engine request whose call the engine recorded, in the shared plain words.
   const headline =
@@ -340,11 +349,10 @@ export function approvalView(
     reason: asks
       ? asks.line
       : question
-        ? allows.join(" ") || null
+        ? allows.join("\n") || null
         : (headline && card.action?.reason) || null,
-    ends: card.action?.closesAccounts
-      ? `If you allow this, ${own} can't use your accounts in this chat any more.`
-      : null,
+    ruleLine: card.ruleAsked ? askedByRule(asker) : null,
+    ends: accountsLine(card, own),
     warnings: approvalWarnings(card),
     exact,
     message,
@@ -361,6 +369,7 @@ export function approvalView(
     },
     noun: card.kind === "exec" ? "command" : "action",
     engine: headline !== null || asks !== null || !!question,
+    saysAll: !!question,
     ...(asks && { ownSetting: { notHere: asks.notHere } }),
   };
 }
@@ -392,6 +401,20 @@ function possessive(name: string): string {
   return name === "the gateway's machine" ? "the gateway's" : `${name}'s`;
 }
 
+/** On a card the person's connected accounts were closed under. */
+const ACCOUNTS_CLOSED = "This chat can't use your accounts any more.";
+
+/** What a yes to the card does to the person's connected accounts, or that they closed meanwhile. */
+export function accountsLine(
+  { accountsClosed, action }: Pick<ApprovalCard, "accountsClosed" | "action">,
+  bot: string,
+): string | null {
+  if (accountsClosed) return ACCOUNTS_CLOSED;
+  return action?.closesAccounts
+    ? `If you allow this, ${bot} can't use your accounts in this chat any more.`
+    : null;
+}
+
 /** Characters of a command the summary shows; the full request holds the rest. */
 export const SUMMARY_COMMAND_CHARS = 72;
 
@@ -408,10 +431,21 @@ export function allowLabel(view: Pick<ApprovalView, "always">): string {
   return view.always ? "Allow once" : "Allow";
 }
 
-/** Who may allow a card only the engine's owner may (`byOwner`), said where this device can't. */
-export function ownerAllows({ canAnswer }: ApprovalCard, machine: string): string {
-  const who = canAnswer?.[0];
+/**
+ * Who can allow a card the engine takes no yes for from this device (`you.answer`): the owner of a
+ * card for the owner alone (`byOwner`, `ownerOnly`), the one person who can now, or else anyone whose
+ * role may. `machine` is where the owner's own app is.
+ */
+export function whoAllows(
+  { canAnswer = [], byOwner, ownerOnly }: ApprovalCard,
+  machine: string,
+): string {
+  const owners = byOwner === true || ownerOnly === true;
+  const [who] = owners || canAnswer.length === 1 ? canAnswer : [];
   if (who && !who.you) return `Only ${who.name ?? "the owner"} can allow this.`;
+  if (!owners) return "Only a Manager or the owner can allow this.";
+  // A device the owner marked still can't allow this one: only their own app can.
+  if (!byOwner) return `This can only be allowed in Clawtrate on ${machine}.`;
   return `Only the owner can allow this. If that's you, use Clawtrate on ${machine}, or mark this device as yours there.`;
 }
 
@@ -453,7 +487,7 @@ export function resolvedView(
   on?: string,
 ): ResolvedView {
   const name = nameOf(bots, card.agentId, taskBot?.name ?? "The bot");
-  const noun = card.kind === "exec" ? "command" : "action";
+  const not = card.kind === "exec" ? "command was not run" : "action was not done";
   const can = card.kind === "exec" ? "The command can run now." : "It can go ahead now.";
   const notRun = card.kind === "exec" ? "The command was not run." : "Nothing was done.";
   const winner =
@@ -488,8 +522,9 @@ export function resolvedView(
           winner,
         };
       }
-      // A yes the engine asked its owner for itself isn't asked again: it settled the question.
-      if (card.decision === "allow-once" && !card.byOwner) {
+      // A yes the engine asked its owner for itself, or to a setting's change, isn't asked again: it
+      // settled the question.
+      if (card.decision === "allow-once" && !card.byOwner && card.setting === undefined) {
         return {
           tag: "Allowed once",
           tone: "accent",
@@ -506,7 +541,8 @@ export function resolvedView(
         return { tag: "Not allowed", tone: null, sentence, saved: null, winner };
       }
       // "Not now" was the answer to a card that offered it, and not a no for good.
-      const denied = card.declineLabel ?? "Denied";
+      const label = card.declineLabel ?? "Denied";
+      const denied = label === "Don't allow" ? "Not allowed" : label;
       return { tag: denied, tone: null, sentence: `${denied}. ${notRun}`, saved: null, winner };
     }
     case "expired": {
@@ -548,12 +584,14 @@ export function resolvedView(
       // (`inferred`, which says nothing about how it ended).
       const ended = run && isEnded(run.state);
       const failed = run?.state === "failed";
-      if (card.outcomeUnknown && !card.inferred) {
+      // On the engine, one nobody answered before its run ended: what it asked for never ran.
+      const never = ended && card.reason === "run-ended";
+      if (never || (card.outcomeUnknown && !card.inferred)) {
         return {
           tag: ended ? (failed ? "Closed: the run failed" : "Closed: the run ended") : "Closed",
           tone: null,
           sentence: ended
-            ? `The run ${failed ? "failed" : "ended"} before this was answered. The ${noun} was not ${card.kind === "exec" ? "run" : "done"}.`
+            ? `The run ${failed ? "failed" : "ended"} before this was answered. The ${never ? "request was not done" : not}.`
             : `The gateway closed this request without allowing it. ${notRun}`,
           saved: null,
           winner,
@@ -642,6 +680,11 @@ export function answeredRows(item: QuestionItem, answers: string[] | undefined):
   });
 }
 
+/** Whether a card that asked for one of the person's accounts, drawn as a question, closed with them. */
+export const closedWithAccounts = (card: Pick<QuestionCard, "raw" | "status">): boolean =>
+  card.status === "closed" &&
+  (card.raw as { accountsClosed?: unknown } | null | undefined)?.accountsClosed === true;
+
 /** What a settled question says under each title. */
 export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undefined): string {
   switch (card.status) {
@@ -652,6 +695,7 @@ export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undef
     case "cancelled":
       return "Cancelled: you stopped the run";
     case "closed":
+      if (closedWithAccounts(card)) return ACCOUNTS_CLOSED;
       return run?.state === "failed" ? "Closed: the run failed" : "Closed: the run ended";
     default:
       return "";

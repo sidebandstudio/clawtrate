@@ -64,6 +64,7 @@
     "test/engine-lines.test.ts",
     "test/engine-not-run-card.test.ts",
     "test/mail-card.test.ts",
+    "test/team-cards.test.ts",
     "test/approval-files.test.ts",
     "test/mac-control-card.test.ts",
     "test/web-approval-card.test.ts",
@@ -85,8 +86,10 @@
     "test/bot-lines.test.ts",
     "test/sample-runtime.test.ts",
     "test/works-on.test.ts",
+    "test/ask-first.test.ts",
     "test/own-mark.test.ts",
     "test/help-repairs.test.ts",
+    "test/strip-countdown.test.ts",
     "src/env.d.ts",
     "render-env.d.ts"
   ]

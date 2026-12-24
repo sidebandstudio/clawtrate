@@ -1,0 +1,303 @@
+// Another computer for the bots is offered only by an engine that says its bots can work on one
+// (#2535): Add computer's code, Move bots, Let a computer bring its bots, and Works on. The pages are
+// mounted on the state the engine's client folds from a shell; every name is made up.
+import {
+  initialAccountsState,
+  initialState,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type ConnectionState,
+  type HostInfo,
+} from "@clawtrate/core";
+import { createRequire } from "node:module";
+import type * as React from "react";
+import { createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import { foldShell } from "../../engine-client/src/fold/shell.ts";
+
+type Instance = {
+  type: unknown;
+  props: Record<string, unknown>;
+  children: (Instance | string)[];
+  findAll(test: (node: Instance) => boolean): Instance[];
+};
+type Renderer = { root: Instance; unmount(): void };
+// The renderer the phone app's tests use, taken from where it is installed.
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): Renderer;
+  act(work: () => Promise<void> | void): Promise<void>;
+};
+vi.mock("../src/bots/Dialog.tsx", async () => {
+  const react = await import("react");
+  return {
+    Dialog: ({ testId, children }: { testId: string; children: React.ReactNode }) =>
+      react.createElement("dialog", { "data-testid": testId }, children),
+  };
+});
+vi.stubGlobal("document", { activeElement: null, getElementById: () => null });
+vi.stubGlobal("requestAnimationFrame", () => 0);
+vi.stubGlobal("cancelAnimationFrame", () => {});
+vi.stubGlobal("innerHeight", 900);
+
+const { BridgeProvider } = await import("../src/bridge.tsx");
+const { BotSettings } = await import("../src/bots/BotSettings.tsx");
+const { useEngineMachines } = await import("../src/setup/MachinesSection.tsx");
+
+const connection: ConnectionState = {
+  ...initialState.connection,
+  status: "connected",
+  gatewayUrl: "ws://127.0.0.1:1/ws",
+  gatewayId: "gw",
+  target: 1,
+  connectedAt: 9,
+  canOperate: true,
+  canManage: true,
+  engine: true,
+  computer: "this Mac",
+  scopes: ["read", "operate", "manage", "owner"],
+};
+const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
+
+const bot = (id: string, name: string, worksOn?: string) => ({
+  id,
+  name,
+  label: null,
+  createdAt: 1,
+  checkIns: 0,
+  nextCheckInAt: null,
+  picture: null,
+  agent: "codex",
+  model: null,
+  effort: null,
+  fast: false,
+  permissions: "full",
+  subscription: "codex",
+  status: "ready",
+  failure: null,
+  nameBy: null,
+  previousName: null,
+  renameId: null,
+  commandsRev: 0,
+  pictureRev: 0,
+  ...(worksOn && { worksOn }),
+});
+const machine = (id: string, name: string) => ({
+  id,
+  name,
+  createdAt: 1,
+  lastSeenAt: 1,
+  connected: true,
+});
+/** This Mac's engine: Pip works on it, Otto on the MacBook Air, and none on the Studio. */
+const SHELL = {
+  t: "shell",
+  sequence: 1,
+  tasks: [],
+  bots: [bot("pip", "Pip"), bot("otto", "Otto", "air")],
+  machines: [machine("air", "MacBook Air"), machine("studio", "Studio")],
+  work: { joined: true, computer: "office.local" },
+  subscriptions: [
+    { id: "codex", agent: "codex", name: "Codex", isDefault: true, limits: null, out: null },
+  ],
+  agents: [{ agent: "codex", state: "ready", modelsListed: true, models: [] }],
+};
+
+function stateOf(more: object): ClawtrateState {
+  const shell = { ...SHELL, ...more } as unknown as Parameters<typeof foldShell>[1];
+  const state = foldShell({ ...initialState, connection }, shell, read);
+  const { accounts } = foldAccounts(state, shell, read, 9);
+  return { ...state, accounts: { ...initialAccountsState, ...accounts, status: "ready" } };
+}
+
+let shown: Renderer;
+let sent: BridgeCommand[] = [];
+/** Gives what is mounted another state, as the host does when the engine says something new. */
+let become: (next: ClawtrateState) => Promise<void>;
+async function mount(first: ClawtrateState, child: React.ReactElement) {
+  let state = first;
+  const listeners = new Set<() => void>();
+  become = (next) =>
+    act(() => {
+      state = next;
+      for (const listener of listeners) listener();
+    });
+  const bridge = {
+    info: { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo,
+    getState: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    send: () => new Promise(() => {}),
+    invoke: (command: BridgeCommand) => {
+      sent.push(command);
+      if (command.type === "machinesFound") return Promise.resolve([]);
+      if (command.type === "workMachineRemove") return Promise.resolve({ kind: "removed" });
+      return new Promise(() => {});
+    },
+  } as unknown as ClawtrateBridge;
+  await act(async () => {
+    shown = create(createElement(BridgeProvider, { bridge, children: child }));
+  });
+}
+afterEach(async () => {
+  await act(() => shown.unmount());
+  sent = [];
+});
+
+const textOf = (node: Instance | string): string =>
+  typeof node === "string" ? node : node.children.map(textOf).join("");
+const text = () => textOf(shown.root);
+const parts = (testId: string) =>
+  shown.root.findAll(
+    (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
+  );
+const buttons = (label: string) =>
+  shown.root.findAll((node) => node.type === "button" && textOf(node).startsWith(label));
+const press = (label: string) =>
+  act(async () => (buttons(label).at(-1)!.props.onClick as () => void)());
+
+/** Settings › Computers, as Settings mounts it. */
+function Computers() {
+  const view = useEngineMachines({
+    active: true,
+    connection,
+    hereState: null,
+    toNav: null,
+    onClose: () => {},
+    phoneAsk: 0,
+    onPhone: () => {},
+  });
+  return createElement("main", null, view.body);
+}
+const computers = (state: ClawtrateState) => mount(state, createElement(Computers));
+const settingsOf = (state: ClawtrateState, id: string) =>
+  mount(
+    state,
+    createElement(BotSettings, {
+      bot: state.bots.find((each) => each.id === id)!,
+      accounts: state.accounts,
+      bots: state.bots,
+      tasks: [],
+      transcripts: {},
+      connection,
+      visible: true,
+      announce: () => {},
+    }),
+  );
+/** The computers Works on lists; none where a bot's settings have no Works on. */
+const worksOn = () =>
+  shown.root
+    .findAll((node) => node.props.testId === "works-on" && Array.isArray(node.props.choices))
+    .flatMap((node) => (node.props.choices as { label: string }[]).map((each) => each.label));
+
+const YES = { botsElsewhere: true };
+/** One that says no, and one that says nothing, as every engine from before it. */
+const NOT = [
+  ["says no", { botsElsewhere: false }],
+  ["says nothing", {}],
+] as const;
+
+describe("an engine that says its bots can work on another computer", () => {
+  it("#2535: Add computer offers a code for one to join with, beside SSH", async () => {
+    await computers(stateOf(YES));
+    await press("Add computer");
+    expect(text()).toContain("Run your bots on another computer");
+    expect(buttons("Make a code")).toHaveLength(1);
+    expect(buttons("Set up over SSH")).toHaveLength(1);
+    expect(parts("add-machine")).toHaveLength(0);
+  });
+
+  it("#2535: this Mac's page has Move bots and Let a computer bring its bots", async () => {
+    await computers(stateOf(YES));
+    await press("This Mac");
+    expect(buttons("Move bots")).toHaveLength(1);
+    expect(buttons("Let a computer bring its bots")).toHaveLength(1);
+  });
+
+  it("#2535: every bot's settings have Works on, with each computer that joined", async () => {
+    await settingsOf(stateOf(YES), "pip");
+    expect(worksOn()).toEqual(["This Mac", "MacBook Air", "Studio"]);
+  });
+
+  it("#2535: a computer no bot works on yet says so", async () => {
+    await computers(stateOf(YES));
+    expect(textOf(buttons("Studio")[0]!)).toContain("No bots work here yet");
+    await press("Studio");
+    expect(text()).toContain("Bots that work here");
+  });
+});
+
+describe.each(NOT)("an engine that %s of bots on another computer", (_, says) => {
+  it("#2535: Add computer goes straight to SSH and a setup code, with no code to run bots elsewhere", async () => {
+    await computers(stateOf(says));
+    await press("Add computer");
+    expect(parts("add-machine")).toHaveLength(1);
+    expect(parts("add-computer")).toHaveLength(0);
+    expect(text()).not.toContain("Run your bots on another computer");
+  });
+
+  it("#2535: this Mac's page has neither Move bots nor Let a computer bring its bots", async () => {
+    await computers(stateOf(says));
+    await press("This Mac");
+    expect(parts("machine-page")).toHaveLength(1);
+    expect(buttons("Move bots")).toHaveLength(0);
+    expect(buttons("Let a computer bring its bots")).toHaveLength(0);
+  });
+
+  it("#2535: a move that stopped part way still shows, to finish it", async () => {
+    const move = {
+      id: "move-1",
+      bots: [{ id: "wren", name: "Wren" }],
+      moved: 0,
+      state: "stopped",
+      reason: "office hasn't confirmed the move finished. Move the bots again to finish.",
+    };
+    await computers(stateOf({ ...says, work: { ...SHELL.work, move } }));
+    await press("This Mac");
+    expect(buttons("Move bots")).toHaveLength(1);
+  });
+
+  it("#2535: the open sheet of a stopped move stays once the move ends, until it is closed", async () => {
+    const move = { id: "move-1", bots: [{ id: "wren", name: "Wren" }], moved: 0 };
+    const as = (more: object) =>
+      stateOf({ ...says, work: { ...SHELL.work, move: { ...move, ...more } } });
+    await computers(as({ state: "stopped", reason: "office closed." }));
+    await press("This Mac");
+    await press("Move bots");
+    await become(as({ state: "moved", moved: 1 }));
+    expect(textOf(parts("move-bots")[0]!)).toContain("Moved");
+    await press("Done");
+    expect(parts("move-bots")).toHaveLength(0);
+    expect(buttons("Move bots")).toHaveLength(0);
+  });
+
+  it("#2535: a bot on this Mac has no Works on, and keeps its Runs on", async () => {
+    await settingsOf(stateOf(says), "pip");
+    expect(worksOn()).toEqual([]);
+    expect(text()).not.toContain("Where it works");
+    expect(buttons("Runs on")).toHaveLength(1);
+  });
+
+  it("#2535: a bot set to work on another computer keeps the way back, and is offered no other", async () => {
+    await settingsOf(stateOf(says), "otto");
+    expect(worksOn()).toEqual(["This Mac", "MacBook Air"]);
+  });
+
+  it("#2535: a computer that joined stays listed with its state, promises nothing, and can be removed", async () => {
+    await computers(stateOf(says));
+    expect(textOf(buttons("MacBook Air")[0]!)).toContain("Otto works here");
+    expect(textOf(buttons("Studio")[0]!)).toContain("Connected");
+    await press("Studio");
+    expect(textOf(parts("work-machine-page")[0]!)).toBe("ConnectedRemove Studio from This Mac…");
+    await press("Remove Studio");
+    const sheet = parts("work-machine-remove")[0]!;
+    expect(textOf(sheet)).toBe("Remove Studio from This Mac?CancelRemove");
+    await press("Remove");
+    expect(sent).toContainEqual({ type: "workMachineRemove", machineId: "studio" });
+  });
+});

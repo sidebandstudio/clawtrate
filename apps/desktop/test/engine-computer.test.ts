@@ -35,6 +35,7 @@ it("#3348: the native Mac computer code never accesses the keychain", () => {
     "permission-probe.h",
     "paired-frame.h",
     "own-window.h",
+    "sharing-sessions.h",
     "own-window-rule.h",
   ]) {
     expect(native(name)).not.toMatch(/keychain|SecItem|SecAccessControl|dlsym|dlopen/i);
@@ -154,7 +155,21 @@ it("#4626: what the person does is only counted, never which key, where or in wh
     ]),
   );
   expect(counts).not.toMatch(/\[NS|\[\w+ \w|@"|kAX/);
-  expect(counts.match(/printf\("[^"]*"/g)).toEqual(['printf("%u "', 'printf("%u %.3f\\n"']);
+  expect(counts.match(/printf\("[^"]*"/g)).toEqual(['printf("%u "', 'printf("%u %.3f "']);
+});
+
+it("#4830: of screen sharing the helper says only how many sessions are open, never whose", () => {
+  const sessions = native("sharing-sessions.h");
+  expect(sessions.match(/(?:printf|puts)\([^)]*\)/g)).toEqual([
+    'puts("-")',
+    'printf("%u\\n", sessions)',
+  ]);
+  expect(sessions.match(/@"[^"]*"/g)).toEqual([
+    '@"Process Name"',
+    '@"screensharingd"',
+    '@"AssertType"',
+    '@"PreventSystemSleep"',
+  ]);
 });
 
 it("#3348: a separate setup command captures a single small frame and returns only status", () => {

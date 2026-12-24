@@ -89,6 +89,8 @@ export interface Viewer {
   /** The original owner's: their app, or a device they marked. */
   owner: boolean;
   person: string | null;
+  /** Its device, while nobody marked it and it is nobody's: it is told no other's name. */
+  nobodys?: string;
   /** Its app said it shows emails (`connection.understands`), so it is sent them whole. */
   mail: boolean;
   /** Its app said it shows an email's files too (`mailFiles`), so it is sent such an email whole. */

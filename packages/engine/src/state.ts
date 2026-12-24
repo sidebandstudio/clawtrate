@@ -1,12 +1,17 @@
-import type { DatabaseSync, StatementSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { ENGINE_ID, readMeta, writeMeta } from "./schema.ts";
+import { stmt } from "./statements.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
+import { GOES_ON } from "./computer-adds.ts";
+import { REMOVE_GOES_ON } from "./computer-removals.ts";
 import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { CHANGE_PROJECTORS, changesView } from "./bots/changes.ts";
+import { MAC_ACCESS_PROJECTORS } from "./bots/mac-access.ts";
 import { MAC_LEVEL_PROJECTORS } from "./bots/mac-level.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
 import { SETTING_CHANGE_PROJECTORS, settingChangeView } from "./setting-changes.ts";
+import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
@@ -42,6 +47,8 @@ import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { ROUTINE_SKIPPED_LINE, runLimitView } from "./turns/run-limit.ts";
 import { keepWeekTold, weekLimitView } from "./turns/week-limit.ts";
 import {
+  READ_MEMBERS,
+  READ_OTHERS,
   SEVERAL,
   speakerColumns,
   speakerFrom,
@@ -89,23 +96,6 @@ type KeptLink = Omit<TaskLink, "state"> & { toldAt?: number };
 
 const keptLinks = (row: Row): KeptLink[] =>
   row.links_json == null ? [] : (JSON.parse(String(row.links_json)) as KeptLink[]);
-
-type PreparedCache = Map<string, StatementSync>;
-const preparedByDb = new WeakMap<DatabaseSync, PreparedCache>();
-
-function stmt(db: DatabaseSync, sql: string): StatementSync {
-  let cache = preparedByDb.get(db);
-  if (cache === undefined) {
-    cache = new Map();
-    preparedByDb.set(db, cache);
-  }
-  let prepared = cache.get(sql);
-  if (prepared === undefined) {
-    prepared = db.prepare(sql);
-    cache.set(sql, prepared);
-  }
-  return prepared;
-}
 
 const LINK_STATES_SQL = `SELECT tasks.id, tasks.archived_at FROM tasks
          JOIN bots ON bots.id = tasks.bot_id AND bots.status <> 'removed'
@@ -453,6 +443,21 @@ const SQL_PEOPLE_IN = `SELECT CASE WHEN messages.via IS NULL OR ?2 = 1 THEN mess
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND (person_id IS NOT NULL OR ${UNKNOWN_REPLY})
            UNION SELECT '${SEVERAL}' FROM tasks WHERE id = ?1 AND outside IS NOT NULL`;
+// The device of a person's message is in its event alone; one handed to another bot came with the
+// message it was, by the same command. A chat's words told to another bot are several devices'.
+const SQL_UNKNOWN_FROM = `SELECT CASE WHEN messages.line_json IS NULL THEN (
+             SELECT json_extract(events.payload_json, '$.speaker.device') FROM events
+             WHERE events.command_id = messages.command_id AND events.kind = 'message.sent'
+               AND json_extract(events.payload_json, '$.byClient') = 1 LIMIT 1) END AS device
+           FROM messages
+           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL) AND NOT ${PRESSED}
+             AND ${WHOSE} IS NULL AND ${UNKNOWN_WORDS}
+           UNION SELECT NULL FROM handoffs
+           WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
+             AND person_id IS NULL AND ${UNKNOWN_REPLY}`;
+const SQL_ENDED_BY_DEVICE = `SELECT person_id FROM messages WHERE task_id = ?
+             AND json_extract(line_json, '$.kind') = 'accounts-ended'
+             AND json_extract(line_json, '$.device') IS NOT NULL`;
 // Any words not known to be the person's: another's, nobody's, from a service, or carried for them
 // with such words behind (`unproven`; not kept for what is from before it was). One read of another
 // chat by any run of the task counts too, and a name someone else gave the task, which its bot is
@@ -464,7 +469,7 @@ const SQL_NOT_FROM = `SELECT 1 FROM messages
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND (person_id IS NOT ?2 OR unproven IS NOT 0)
            UNION ALL SELECT 1 FROM turns
-           WHERE task_id = ?1 AND (read_unproven = 1 OR read_service = 1)
+           WHERE task_id = ?1 AND (read_unproven > 0 OR read_service = 1)
            UNION ALL SELECT 1 FROM tasks
            WHERE id = ?1 AND title_person IS NOT NULL AND title_person IS NOT ?2
            LIMIT 1`;
@@ -493,6 +498,7 @@ const SQL_USES_OWNERS = `SELECT 1 FROM connection_grants AS g
              AND g.since >= MAX(b.bot_sequence, b.grant_since) LIMIT 1`;
 // The copy a task keeps of a person's message handed to another bot shows its links, and reaches
 // nothing: they were that bot's to read.
+const SQL_LINES_GOING_ON = "SELECT id, task_id, text FROM messages WHERE id >= ? AND id < ?";
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
              JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
                AND messages.handed_to_json IS NULL
@@ -544,6 +550,15 @@ export function stateView(
     message(id) {
       const row = stmt(db, SQL_MESSAGE_BY_ID).get(id);
       return row === undefined ? undefined : toMessages(db, [row])[0];
+    },
+    computersGoingOn() {
+      return [GOES_ON, REMOVE_GOES_ON]
+        .flatMap((prefix) => stmt(db, SQL_LINES_GOING_ON).all(prefix, `${prefix}\uffff`))
+        .map((row) => ({
+          id: String(row.id),
+          taskId: String(row.task_id),
+          text: String(row.text),
+        }));
     },
     receipt(commandId) {
       const row = stmt(db, SQL_RECEIPT).get(commandId);
@@ -617,6 +632,18 @@ export function stateView(
           name: String(row.name),
           role: row.role as Role,
         })),
+    unknownFrom: (taskId) =>
+      stmt(db, SQL_UNKNOWN_FROM)
+        .all(taskId)
+        .map(({ device }) => (device === null ? null : String(device))),
+    endedByDevice(taskId) {
+      const id = stmt(db, SQL_ENDED_BY_DEVICE).get(taskId)?.person_id;
+      return id == null ? undefined : String(id);
+    },
+    deviceName(id) {
+      const row = stmt(db, "SELECT name FROM devices WHERE id = ?").get(id);
+      return row === undefined ? undefined : String(row.name);
+    },
     ownerName: () => ownerName(db),
     peopleIn: (taskId, forWork = false) =>
       stmt(db, SQL_PEOPLE_IN)
@@ -636,6 +663,11 @@ export function stateView(
     },
     readService: (turnId) =>
       stmt(db, "SELECT 1 FROM turns WHERE id = ? AND read_service = 1").get(turnId) !== undefined,
+    readOthers: (turnId) => {
+      const read = stmt(db, "SELECT read_unproven FROM turns WHERE id = ?").get(turnId);
+      const kept = Number(read?.read_unproven ?? 0);
+      return kept >= READ_MEMBERS ? "operate" : kept >= READ_OTHERS ? "manage" : undefined;
+    },
     usedAccount: (turnId) =>
       stmt(db, "SELECT 1 FROM turns WHERE id = ? AND used_account = 1").get(turnId) !== undefined,
     workOf(messageId) {
@@ -741,6 +773,7 @@ export function stateView(
     ...settingsView(db),
     ...t3View(db),
     ...settingChangeView(db),
+    ...askedUpdateView(db),
     ...changesView(db),
   };
 }
@@ -982,6 +1015,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...LEARNED_PROJECTORS,
   ...PROPOSE_PROJECTORS,
   ...OWN_SETTING_PROJECTORS,
+  ...MAC_ACCESS_PROJECTORS,
   ...MAC_LEVEL_PROJECTORS,
   ...RUN_SETTING_PROJECTORS,
   ...SETTING_CHANGE_PROJECTORS,

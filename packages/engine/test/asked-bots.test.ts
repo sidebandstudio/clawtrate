@@ -1,0 +1,671 @@
+// What a bot does to the person's bots when they ask it to in its chat (#3873): `copy_bot` and
+// `delete_bot`, against the engine's record and real bot folders. Each command is committed as the tool endpoint and the
+// runner commit it, and the bots' file work runs as the engine's worker runs it.
+import type { RequestAnswer } from "@clawtrate/agents";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  botEffectHandlers,
+  createCheckInScheduler,
+  type CheckIn,
+  type CheckInRun,
+  type EffectHandler,
+  type StoredEvent,
+} from "../src/index.ts";
+import { cardSetting, settingCommand } from "../src/setting-changes.ts";
+import { copyBot, deleteBot } from "../src/tools/asked-bots.ts";
+import { CHANGED, DECLINED, NOT_ANSWERED } from "../src/tools/asking.ts";
+import { messageBot } from "../src/tools/message-bot.ts";
+import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
+import { commandScope } from "../src/wire/scopes.ts";
+import { recordPath, testConnection, testRecord } from "./helpers.ts";
+
+const ALLOW: RequestAnswer = { optionId: "allow_once" };
+const DECLINE: RequestAnswer = { optionId: "decline" };
+type Payload = Record<string, unknown>;
+
+/** A record with the bots Ana, Kit and Writer in their folders, and calls of a tool as Ana. */
+async function bots({ permissions = "full" }: { permissions?: "full" | "ask" } = {}) {
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
+  const root = tempDir("bots-");
+  let at = 1000;
+  const commit = (kind: string, payload: Payload) =>
+    record.commit({ id: randomUUID(), kind, payload, at: ++at });
+  const ok = (kind: string, payload: Payload) => {
+    const result = commit(kind, payload);
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const handlers = botEffectHandlers(record, root);
+  /** What the next file work of a kind does instead of its own. */
+  const instead = new Map<string, EffectHandler>();
+  const worker = record.startWorker({
+    handlers: Object.fromEntries(
+      Object.entries(handlers).map(([kind, handler]): [string, EffectHandler] => [
+        kind,
+        (effect, ...rest) => {
+          const other = instead.get(kind);
+          instead.delete(kind);
+          return (other ?? handler)(effect, ...rest);
+        },
+      ]),
+    ),
+    now: () => ++at,
+  });
+  onTestFinished(() => worker.drain());
+  for (const name of ["Ana", "Kit", "Writer"])
+    ok("bot.create", {
+      ...{ name, job: `${name}'s job.`, agent: "codex" },
+      permissions: name === "Ana" ? permissions : "full",
+    });
+  await worker.drain();
+  const sql = (text: string, ...values: (string | number)[]) => {
+    const db = new DatabaseSync(path);
+    db.prepare(text).run(...values);
+    db.close();
+  };
+  /** The engine's clock, which a test sets on by days. */
+  const clock = { now: () => at, after: () => () => {}, set: (to: number) => void (at = to) };
+  const mainOf = (botId: string) => record.view((state) => state.mainTask(botId)!.id);
+  let taskId = mainOf("ana");
+  /** The run a person's own message to the bot began; its id. */
+  const asked = (botId = "ana") => {
+    const to = mainOf(botId);
+    ok("message.send", { taskId: to, text: "Copy Writer." });
+    const turnId = record.snapshot(to).turns.at(-1)!.id;
+    ok("turn.begin", { turnId });
+    return turnId;
+  };
+  /** The run a routine of Ana's began, in a task of its own. */
+  const routine = () => {
+    const checkIn = ok("checkin.create", {
+      ...{ botId: "ana", name: "Tidy", text: "Copy Writer." },
+      schedule: { kind: "every", ms: 3_600_000, anchor: at },
+    }).events[0]?.payload.checkIn as CheckIn;
+    const { events } = ok("checkin.run", { checkInId: checkIn.id });
+    const run = events.find((event) => event.kind === "checkin.ran")?.payload.run as CheckInRun;
+    taskId = run.taskId!;
+    ok("turn.begin", { turnId: run.turnId! });
+  };
+  /** The run a message from Kit began in Ana's own task for it. */
+  const messaged = async () => {
+    const from = asked("kit");
+    const started = { count: 0 };
+    await messageBot.run({ bot: "Ana", message: "Copy Writer." }, {
+      ...{ ...context(), botId: "kit", taskId: mainOf("kit"), turnId: from },
+      startedThisTurn: () => started,
+    } as unknown as ToolContext);
+    const main = mainOf("ana");
+    taskId = record.shell().tasks.find((each) => each.botId === "ana" && each.id !== main)!.id;
+    ok("turn.begin", { turnId: record.snapshot(taskId).turns.at(-1)!.id });
+  };
+  const cards: { requestId: string; prompt: string; text?: string | undefined }[] = [];
+  const answers: RequestAnswer[] = [];
+  /** What happens while the next card is up, before its answer comes. */
+  const meanwhile: (() => unknown)[] = [];
+  const context = (): ToolContext =>
+    ({
+      ...{ botId: "ana", taskId, record, botsRoot: root },
+      turnId: record.view((state) => state.runningTurn(taskId)?.id),
+      signal: new AbortController().signal,
+      commit: (kind: string, payload: Payload) =>
+        record.commit({ id: `effect:tool:${randomUUID()}`, kind, payload, at: ++at }),
+      refusal: (kind: string, payload: Payload) =>
+        record.refusal({ id: `report:tool:${randomUUID()}`, kind, payload, at }),
+      nextEvent: (match: (event: StoredEvent) => boolean) =>
+        new Promise<StoredEvent>((resolve) => {
+          const stop = record.subscribe((event) => {
+            if (!match(event)) return;
+            stop();
+            resolve(event);
+          });
+        }),
+      async awaitAnswer(turnId: string, requestId: string, open: () => boolean) {
+        if (!open()) return undefined;
+        const request = record.view((state) => state.request(turnId, requestId))!;
+        cards.push({ requestId, prompt: String(request.prompt), text: request.text });
+        await meanwhile.shift()?.();
+        const answer = answers.shift();
+        if (answer !== undefined) ok("request.answer", { turnId, requestId, answer });
+        return answer;
+      },
+    }) as unknown as ToolContext;
+  /** The tool's answer as the agent reads it: its text, or its refusal as `refused`. */
+  const call = async (tool: Tool, input: Payload) => {
+    try {
+      const result = await tool.run(input as never, context());
+      return typeof result === "string" ? result : result.text;
+    } catch (error) {
+      if (error instanceof ToolRefusal) return { refused: error.message };
+      throw error;
+    }
+  };
+  const bot = (id: string) => record.view((state) => state.bot(id));
+  const said = () =>
+    record.snapshot(taskId).messages.filter((message) => message.role === "system");
+  /** The bots made above and since: `testRecord` has one of its own. */
+  const ids = () =>
+    record.view((state) =>
+      state
+        .bots()
+        .map(({ id }) => id)
+        .filter((id) => id !== "bot-1"),
+    );
+  return {
+    ...{
+      record,
+      path,
+      root,
+      handlers,
+      ok,
+      commit,
+      sql,
+      worker,
+      instead,
+      asked,
+      routine,
+      messaged,
+      mainOf,
+    },
+    ...{ clock, cards, answers, meanwhile, call, bot, said, ids },
+  };
+}
+
+describe("#3873: a bot copies a bot when the person asks", () => {
+  it("#3873: copy_bot makes at once what Duplicate makes, and its line says of which bot, with Open and Undo", async () => {
+    const e = await bots();
+    writeFileSync(join(e.root, "writer", "AGENTS.md"), "Write short.\n");
+    e.ok("bot.update", { botId: "writer", effort: "high", label: "Work" });
+    await e.worker.drain();
+    e.asked();
+    expect(await e.call(copyBot, { bot: "writer" })).toBe(
+      "Made a copy of Writer, called Writer copy. The task shows a line saying so, and the person " +
+        "can undo it until someone uses Writer copy.",
+    );
+    // The person's own message began the run: no card.
+    expect(e.cards).toEqual([]);
+    expect(e.bot("writer-copy")).toMatchObject({
+      ...{ name: "Writer copy", status: "ready", effort: "high", label: "Work" },
+    });
+    expect(readFileSync(join(e.root, "writer-copy", "AGENTS.md"), "utf8")).toBe("Write short.\n");
+    const [line] = e.said();
+    expect(line).toMatchObject({
+      text: "Ana made a copy of Writer, called Writer copy.",
+      line: {
+        ...{ kind: "bot-made", botId: "writer-copy", name: "Writer copy", copyOf: "Writer" },
+        // What an app from before copies shows under "Ana made Writer copy."
+        ...{ job: "A copy of Writer", jobCut: false, undone: false },
+      },
+    });
+    // It isn't the turn's one new bot.
+    const turnId = e.record.snapshot(e.mainOf("ana")).turns.at(-1)!.id;
+    expect(e.record.view((state) => state.madeInTurn(turnId))).toBe(false);
+
+    const { makeId } = line!.line as { makeId: string };
+    e.ok("bot.make.undo", { makeId });
+    await e.worker.drain();
+    expect(e.bot("writer-copy")?.status).toBe("removed");
+    expect(e.bot("writer")?.status).toBe("ready");
+    expect(e.said()[0]!.line).toMatchObject({ undone: true });
+  });
+
+  it("#3873: a copy a person has used stays: its Undo is refused", async () => {
+    const e = await bots();
+    e.asked();
+    await e.call(copyBot, { bot: "Writer", name: "Poet" });
+    e.ok("message.send", { taskId: e.mainOf("poet"), text: "Hello" });
+    const { makeId } = e.said()[0]!.line as { makeId: string };
+    expect(e.commit("bot.make.undo", { makeId }).receipt.error).toBe(
+      "Poet has been used since it was made, so this can't be undone. Remove it instead.",
+    );
+  });
+
+  it("#3873: a bot copies itself in its own run, and no bot with other work queued or running", async () => {
+    const e = await bots();
+    e.asked();
+    expect(await e.call(copyBot, { bot: "Ana", name: "Ana two" })).toContain(
+      "Made a copy of Ana, called Ana two.",
+    );
+    e.asked("writer");
+    const busy = "That bot is working on a task. Try again when it is done.";
+    expect(await e.call(copyBot, { bot: "Writer" })).toEqual({ refused: busy });
+    const other = String(e.ok("task.create", { botId: "ana" }).events[0]?.taskId);
+    e.ok("message.send", { taskId: other, text: "Something else" });
+    expect(await e.call(copyBot, { bot: "Ana", name: "Ana three" })).toEqual({ refused: busy });
+    expect(e.cards).toEqual([]);
+  });
+
+  it.each(["a routine's run", "a bot that asks before changes"])(
+    "#3873: in %s a copy waits for the person's yes, from who may duplicate a bot",
+    async (where) => {
+      const e = await bots({ permissions: where === "a routine's run" ? "full" : "ask" });
+      if (where === "a routine's run") e.routine();
+      else e.asked();
+      e.answers.push(DECLINE);
+      expect(await e.call(copyBot, { bot: "Writer" })).toEqual({ refused: DECLINED });
+      expect(e.ids()).not.toContain("writer-copy");
+      expect(e.cards[0]).toMatchObject({ prompt: "Make a copy of Writer, called Writer copy?" });
+      const command = settingCommand(cardSetting(e.cards[0]!.requestId)!)!;
+      expect(command).toBe("bot.duplicate");
+      expect(commandScope(command)).toBe("manage");
+      // Another bot by the time of the yes: renamed, it isn't what the card said.
+      e.meanwhile.push(() => e.sql("UPDATE bots SET name = 'Poet' WHERE id = 'writer'"));
+      e.answers.push(ALLOW);
+      expect(await e.call(copyBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
+      e.answers.push(ALLOW);
+      expect(await e.call(copyBot, { bot: "Poet" })).toContain("called Poet copy.");
+    },
+  );
+
+  it("#3873: a name several bots have is asked about, and a run another bot began copies nothing, with no card", async () => {
+    const e = await bots();
+    e.asked();
+    e.sql("UPDATE bots SET name = 'writer' WHERE id = 'kit'");
+    expect(await e.call(copyBot, { bot: "Writer" })).toEqual({
+      refused: expect.stringMatching(/^More than one of the person's bots is called .*Ask them/),
+    });
+    e.sql("UPDATE bots SET name = 'Kit' WHERE id = 'kit'");
+    // An id is no name the person gave.
+    e.sql("UPDATE bots SET name = 'Poet' WHERE id = 'writer'");
+    expect(await e.call(copyBot, { bot: "writer" })).toEqual({
+      refused: "No bot has that name. Nothing was changed.",
+    });
+    expect(await e.call(copyBot, { bot: "Poet", name: "Kit" })).toEqual({
+      refused: "Another bot is already called Kit.",
+    });
+    expect(await e.call(copyBot, { bot: "Poet", name: "Two\nlines" })).toEqual({
+      refused: "A bot's name is one line of text.",
+    });
+    e.sql("UPDATE bots SET works_on = 'elsewhere' WHERE id = 'writer'");
+    expect(await e.call(copyBot, { bot: "Poet" })).toEqual({
+      refused: "Poet works on another computer, so it can't be copied from here.",
+    });
+    e.sql("UPDATE bots SET works_on = NULL WHERE id = 'writer'");
+
+    const f = await bots();
+    await f.messaged();
+    expect(await f.call(copyBot, { bot: "Writer" })).toEqual({
+      refused:
+        "You can change this only when the person asks you to in the chat. Nothing was changed.",
+    });
+    expect([...e.cards, ...f.cards]).toEqual([]);
+    expect(f.ids()).toHaveLength(3);
+  });
+
+  it("#3873: a copy has no access to accounts, no Slack or Discord link and nothing always allowed, stays closed to the bots its source is closed to, and is otherwise what Duplicate gives", async () => {
+    const e = await bots();
+    testConnection(e.record, "writer");
+    e.sql(
+      `INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id, sender_id,
+         person_id, bot_id, audience, name, linked_at)
+       VALUES ('l1', 'slack', 'i1', 'w1', 'c1', 's1', 'p1', 'writer', 'shared', 'Plans', 1)`,
+    );
+    const rules = { deny: ["Bash"] };
+    const set = { permissions: "ask", rules, runsADay: 5, closedTo: ["kit"] };
+    e.ok("bot.update", { botId: "writer", ...set });
+    await e.worker.drain();
+    e.sql(
+      "UPDATE bots SET can_use_mac = 1, allowed_json = ?, allowed_at_json = '[1]' WHERE id = 'writer'",
+      JSON.stringify([{ kind: "tool", tool: "WebSearch" }]),
+    );
+    e.asked();
+    await e.call(copyBot, { bot: "Writer", name: "Asked" });
+    e.ok("bot.duplicate", { botId: "writer", name: "Pressed" });
+    await e.worker.drain();
+    const { id: _id, name: _name, ...asked } = e.bot("asked")!;
+    const { id: _other, name: _called, ...pressed } = e.bot("pressed")!;
+    // Of the two only when each was made differs, and that a bot opens no copy to more bots.
+    const made = { botSequence: 0, createdAt: 0, closedTo: null };
+    expect({ ...asked, ...made }).toEqual({ ...pressed, ...made });
+    expect([asked.closedTo, pressed.closedTo]).toEqual([["kit"], null]);
+    expect(JSON.parse(readFileSync(join(e.root, "asked", "bot.json"), "utf8"))).toMatchObject({
+      closedTo: ["kit"],
+    });
+    expect(asked).toMatchObject({ permissions: "ask", rules, runsADay: 5 });
+    expect(asked).toMatchObject({ allowed: [], keptAlways: [], canUseMac: false });
+    // Its source has both, and keeps them.
+    const db = new DatabaseSync(e.path);
+    for (const table of ["connection_grants", "chat_links"])
+      expect(db.prepare(`SELECT DISTINCT bot_id FROM ${table}`).all(), table).toEqual([
+        { bot_id: "writer" },
+      ]);
+    db.close();
+  });
+
+  it("#3873: a copy of a bot that doesn't read About you doesn't either", async () => {
+    const e = await bots();
+    e.ok("bot.update", { botId: "writer", usesProfile: false });
+    e.asked();
+    await e.call(copyBot, { bot: "Writer" });
+    expect(e.bot("writer-copy")).toMatchObject({ usesProfile: false });
+  });
+
+  it("#3873: a copy that fails leaves no bot, and the chat says it couldn't be made", async () => {
+    const e = await bots();
+    e.asked();
+    e.instead.set("bot.create", async ({ payload }) => ({
+      kind: "bot.settle",
+      payload: {
+        ...{ botId: payload.botId, work: "create", ok: false, failure: "unavailable" },
+        copy: { failure: "unavailable" },
+      },
+    }));
+    expect(await e.call(copyBot, { bot: "Writer" })).toEqual({
+      refused: "The copy could not be made. Nothing was changed.",
+    });
+    expect(e.ids()).toHaveLength(3);
+    expect(e.said()).toMatchObject([{ text: "Ana couldn't make a copy of Writer.", line: null }]);
+  });
+});
+
+const DELETED =
+  "Deleted Writer. Its folder stays on this computer. The task shows a line saying so, and the " +
+  "person can undo this from this chat on their computer. To delete its folder too, the person undoes " +
+  "this first and then deletes it in its settings.";
+
+describe("#3873: a bot deletes a bot when the person asks, once they allow it", () => {
+  /** The change its line keeps, in Ana's chat. */
+  const changeOf = (e: Awaited<ReturnType<typeof bots>>) =>
+    e.said()[0]!.change as { changeId: string };
+  /** Writer deleted by Ana, at the person's word and yes. */
+  async function deleted() {
+    const e = await bots();
+    e.ok("task.create", { botId: "writer", title: "Plan" });
+    e.asked();
+    e.answers.push(ALLOW);
+    expect(await e.call(deleteBot, { bot: "writer" })).toBe(DELETED);
+    return { ...e, undo: () => e.commit("setting.undo", changeOf(e)) };
+  }
+
+  it("#3873: delete_bot always asks, also in the person's own run, and its card says what goes, what stays and that it can be undone", async () => {
+    const e = await bots();
+    const member = (botId: string) => ({ botId, role: botId === "writer" ? "" : "Reads" });
+    e.ok("botTeam.create", {
+      ...{ name: "Homes", goal: "Find a flat.", leadBotId: "writer", route: "lead" },
+      members: ["writer", "kit"].map(member),
+    });
+    e.asked();
+    e.answers.push(DECLINE, undefined as never, ALLOW);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: DECLINED });
+    expect(e.cards[0]).toMatchObject({
+      prompt:
+        "Delete Writer? It leaves your sidebar with its tasks and routines. Its folder stays on " +
+        "this computer, and you can undo this from this chat on your computer.",
+      text: [
+        "Writer leads the team Homes. The team stays and needs a new lead.",
+        "",
+        "What goes",
+        "- Writer, with its settings and its place in your sidebar",
+        "- Any access to your accounts and any Slack or Discord link; Undo doesn't bring these back",
+        "",
+        "What stays",
+        "- Its tasks and routines stay on this computer's disk",
+        "- Its folder, with its job, instructions, memory, skills and files",
+        "- What Writer said in other bots' tasks",
+        "",
+        "To delete the folder too, use Delete in Writer's settings instead.",
+      ].join("\n"),
+    });
+    // Only who may delete a bot in Settings may allow it.
+    expect(settingCommand(cardSetting(e.cards[0]!.requestId)!)).toBe("bot.remove");
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: NOT_ANSWERED });
+    expect(e.bot("writer")?.status).toBe("ready");
+    expect(e.said()).toEqual([]);
+
+    expect(await e.call(deleteBot, { bot: "Writer" })).toBe(DELETED);
+    expect(e.cards).toHaveLength(3);
+    expect(e.bot("writer")?.status).toBe("removed");
+    expect(existsSync(join(e.root, "writer"))).toBe(false);
+    expect(readdirSync(join(e.root, ".removed"))).toHaveLength(1);
+    expect(e.said()).toMatchObject([
+      {
+        text: "Ana deleted Writer.",
+        line: null,
+        change: {
+          ...{ setting: "bot-deleted:writer", botId: "ana", from: "here", to: "removed" },
+          undone: false,
+        },
+      },
+    ]);
+  });
+
+  it("#3873: the line's Undo brings the bot back with its tasks and folder, and says so only once it is back", async () => {
+    const e = await deleted();
+    const { receipt } = e.undo();
+    expect(receipt).toMatchObject({ status: "accepted", made: ["writer"] });
+    // Its folder is on its way back.
+    expect(e.said()[0]!.change).toMatchObject({ undone: false });
+    await e.worker.drain();
+    expect(e.bot("writer")?.status).toBe("ready");
+    expect(existsSync(join(e.root, "writer", "bot.json"))).toBe(true);
+    expect(e.record.shell().tasks.filter(({ botId }) => botId === "writer")).toHaveLength(2);
+    expect(e.said()[0]!.change).toMatchObject({ undone: true, undoneText: "Writer is back." });
+    expect(e.undo().receipt.error).toBe("There is nothing to undo.");
+  });
+
+  it("#3873: Undo days later runs nothing that fell due meanwhile: a routine goes on at its next time, and a one-time one stays off", async () => {
+    const HOUR = 3_600_000;
+    const DAY = 24 * HOUR;
+    const e = await bots();
+    const routine = (name: string, schedule: Payload) => {
+      const payload = { botId: "writer", name, text: "Plan the day.", schedule };
+      const { events } = e.ok("checkin.create", payload);
+      return (events[0]?.payload.checkIn as CheckIn).id;
+    };
+    const hourly = routine("Hourly", { kind: "every", ms: HOUR, anchor: 0 });
+    const past = routine("Tomorrow", { kind: "once", at: DAY });
+    const ahead = routine("Next week", { kind: "once", at: 7 * DAY });
+    const read = (id: string) => {
+      const answer = e.record.readers()["checkin.get"]!({ checkInId: id });
+      return (answer as { value: CheckIn }).value;
+    };
+    const scheduler = createCheckInScheduler({ record: e.record, clock: e.clock });
+    // Its rules hold in the very step that makes it ready again.
+    e.ok("bot.update", { botId: "writer", permissions: "ask", rules: { deny: ["Bash"] } });
+    await e.worker.drain();
+    e.asked();
+    e.answers.push(ALLOW);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toBe(DELETED);
+    const held: unknown[] = [];
+    e.record.subscribe(() => {
+      const { status, permissions, rules } = e.bot("writer")!;
+      if (status === "ready") held.push({ permissions, rules });
+    });
+
+    e.clock.set(3 * DAY);
+    expect(scheduler.tick()).toBe(0);
+    e.ok("setting.undo", changeOf(e));
+    await e.worker.drain();
+    expect(held[0]).toEqual({ permissions: "ask", rules: { deny: ["Bash"] } });
+    expect(new Set(held.map((each) => JSON.stringify(each))).size).toBe(1);
+    expect(e.said()[0]!.change).toMatchObject({ undone: true });
+    expect(read(hourly)).toMatchObject({ enabled: true, nextRunAt: 3 * DAY + HOUR });
+    expect(read(past)).toMatchObject({ enabled: false, nextRunAt: null });
+    expect(read(ahead)).toMatchObject({ enabled: true, nextRunAt: 7 * DAY });
+    expect(scheduler.tick()).toBe(0);
+    expect(e.record.shell().tasks.filter(({ botId }) => botId === "writer")).toHaveLength(1);
+    // Its next time runs once, for none of the hours that went by.
+    e.clock.set(3 * DAY + HOUR);
+    expect(scheduler.tick()).toBe(1);
+  });
+
+  it("#3873: Undo changes nothing while another bot has the name, or is getting it, and works once that one is renamed", async () => {
+    const e = await deleted();
+    const refused = (name: string) => ({
+      status: "refused",
+      error: `Another bot is called ${name} now. Rename it first, then press Undo.`,
+      refusedKind: "undo-unfinished",
+    });
+    // A rename still being written counts too.
+    e.ok("bot.rename", { botId: "kit", name: "writer" });
+    expect(e.undo().receipt).toMatchObject(refused("writer"));
+    await e.worker.drain();
+    expect(e.undo().receipt).toMatchObject(refused("writer"));
+    await e.worker.drain();
+    expect(e.bot("writer")).toMatchObject({ name: "Writer", status: "removed" });
+    expect(e.said()[0]!.change).toMatchObject({ undone: false });
+    expect(e.said()[0]!.change).not.toHaveProperty("replacedBy");
+
+    e.ok("bot.rename", { botId: "kit", name: "Kit" });
+    await e.worker.drain();
+    expect(e.undo().receipt.status).toBe("accepted");
+    // On its way back it has its name already: nobody takes it meanwhile.
+    const taken = "Another bot is already called Writer.";
+    const asWriter = { name: "Writer", job: "Another.", agent: "codex", permissions: "full" };
+    expect(e.commit("bot.create", asWriter).receipt.error).toBe(taken);
+    expect(e.commit("bot.rename", { botId: "kit", name: "Writer" }).receipt.error).toBe(taken);
+    await e.worker.drain();
+    expect(e.bot("writer")).toMatchObject({ name: "Writer", status: "ready" });
+    expect(e.said()[0]!.change).toMatchObject({ undone: true, undoneText: "Writer is back." });
+  });
+
+  it("#3873: a bot whose place is taken stays deleted and its line keeps Undo, which works once the place is free", async () => {
+    const e = await deleted();
+    mkdirSync(join(e.root, "writer"));
+    e.undo();
+    await e.worker.drain();
+    expect(e.bot("writer")).toMatchObject({ status: "removed", failure: "exists" });
+    expect(e.said()[0]!.change).toMatchObject({ undone: false });
+    rmSync(join(e.root, "writer"), { recursive: true });
+    // Brought back another way, the line says so too.
+    e.ok("bot.restore", { botId: "writer" });
+    await e.worker.drain();
+    expect(e.said()[0]!.change).toMatchObject({ undone: true, undoneText: "Writer is back." });
+  });
+
+  it("#3873: once the bot is deleted for good the line has no Undo, and never brings back a later bot of its id", async () => {
+    const e = await deleted();
+    e.ok("bot.purge", { botId: "writer" });
+    await e.worker.drain();
+    expect(e.said()[0]!.change).toMatchObject({ undone: false, replacedBy: expect.any(String) });
+    e.ok("bot.create", { name: "Writer", job: "Another.", agent: "codex", permissions: "full" });
+    await e.worker.drain();
+    e.ok("bot.remove", { botId: "writer" });
+    await e.worker.drain();
+    expect(e.undo().receipt.error).toBe("That was changed again since, so it was left as it is.");
+    expect(e.bot("writer")?.status).toBe("removed");
+  });
+
+  it("#3873: a bot never deletes itself, one at work, one whose folder is missing or one of another computer, and asks nothing", async () => {
+    const e = await bots();
+    e.asked();
+    expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({
+      refused:
+        "You can't delete yourself: this chat would go with you. The person can do it in your settings.",
+    });
+    e.asked("writer");
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({
+      refused: "That bot is working on a task. Stop it first.",
+    });
+    e.sql("UPDATE bots SET status = 'failed', failure = 'missing' WHERE id = 'kit'");
+    expect(await e.call(deleteBot, { bot: "Kit" })).toEqual({
+      refused: "Kit's folder is missing. The person can delete it in its settings.",
+    });
+    e.sql("UPDATE bots SET status = 'ready', works_on = 'elsewhere' WHERE id = 'kit'");
+    expect(await e.call(deleteBot, { bot: "Kit" })).toEqual({
+      refused: "Kit works on another computer, so it can't be deleted from here.",
+    });
+    e.sql("UPDATE bots SET name = 'writer', works_on = NULL WHERE id = 'kit'");
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({
+      refused: expect.stringMatching(/^More than one of the person's bots is called .*Ask them/),
+    });
+    expect(e.cards).toEqual([]);
+    expect(e.ids().map((id) => e.bot(id)?.status)).toEqual(["ready", "ready", "ready"]);
+  });
+
+  it("#3873: a run another bot began deletes nothing, with no card, and a bot renamed or at work by the yes stays", async () => {
+    const f = await bots();
+    await f.messaged();
+    expect(await f.call(deleteBot, { bot: "Writer" })).toEqual({
+      refused:
+        "You can change this only when the person asks you to in the chat. Nothing was changed.",
+    });
+    expect(f.cards).toEqual([]);
+
+    const e = await bots();
+    e.asked();
+    e.meanwhile.push(() => e.sql("UPDATE bots SET name = 'Poet' WHERE id = 'writer'"));
+    e.answers.push(ALLOW);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
+    e.meanwhile.push(() => e.asked("writer"));
+    e.answers.push(ALLOW);
+    expect(await e.call(deleteBot, { bot: "Poet" })).toEqual({
+      refused: "That bot is working on a task. Stop it first.",
+    });
+    expect(e.bot("writer")?.status).toBe("ready");
+    expect(e.said()).toEqual([]);
+  });
+
+  it("#3873: a yes to an old card deletes no new bot of the same name and id", async () => {
+    const e = await bots();
+    e.asked();
+    e.meanwhile.push(async () => {
+      e.ok("bot.remove", { botId: "writer" });
+      await e.worker.drain();
+      e.ok("bot.purge", { botId: "writer" });
+      await e.worker.drain();
+      e.ok("bot.create", { name: "Writer", job: "Another.", agent: "codex", permissions: "full" });
+      await e.worker.drain();
+    });
+    e.answers.push(ALLOW);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
+    expect(e.bot("writer")).toMatchObject({ name: "Writer", status: "ready" });
+    expect(e.said()).toEqual([]);
+  });
+
+  it("#3873: two yeses at once delete the bot once, with one line", async () => {
+    const e = await bots();
+    const turnId = e.asked();
+    const asked = { botId: "ana", taskId: e.mainOf("ana"), turnId, targetId: "writer" };
+    e.ok("bot.delete", asked);
+    expect(e.commit("bot.delete", asked).receipt.error).toBe(
+      "That bot is being changed or removed. Try again in a moment.",
+    );
+    await e.worker.drain();
+    expect(e.bot("writer")).toMatchObject({ status: "removed", failure: null });
+    expect(e.said().map(({ text }) => text)).toEqual(["Ana deleted Writer."]);
+  });
+
+  it("#3873: a delete whose folder can't be moved leaves the bot, and the chat says it couldn't be deleted", async () => {
+    const e = await bots();
+    e.asked();
+    e.instead.set("bot.remove", async ({ payload }) => ({
+      kind: "bot.settle",
+      payload: { ...payload, work: "remove", ok: false, failure: "unavailable" },
+    }));
+    e.answers.push(ALLOW);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({
+      refused: "That bot could not be deleted. It is still there.",
+    });
+    expect(e.bot("writer")?.status).toBe("ready");
+    expect(e.said()).toMatchObject([{ text: "Ana couldn't delete Writer.", line: null }]);
+    expect(e.said()[0]).not.toHaveProperty("change");
+  });
+
+  it("#3873: a delete the engine stopped in is said once it starts again, with its Undo", async () => {
+    const e = await bots();
+    const turnId = e.asked();
+    await e.worker.drain();
+    await e.worker.stop();
+    const asked = { botId: "ana", taskId: e.mainOf("ana"), turnId, targetId: "writer" };
+    const { receipt } = e.ok("bot.delete", asked);
+    // Its folder moved, and nothing was written of that.
+    const db = new DatabaseSync(e.path);
+    const row = db.prepare("SELECT payload_json FROM effects WHERE kind = 'bot.remove'").get()!;
+    db.close();
+    const payload = JSON.parse(String(row.payload_json)) as Payload;
+    await e.handlers["bot.remove"]!({ payload } as never, () => {});
+    e.sql("UPDATE effects SET status = 'running' WHERE kind = 'bot.remove'");
+    const again = testRecord(e.path, { newId: randomUUID });
+    again.recoverRemovals(e.root, 9000);
+    expect(e.bot("writer")?.status).toBe("removed");
+    expect(e.said()).toMatchObject([
+      { text: "Ana deleted Writer.", change: { changeId: receipt.commandId, undone: false } },
+    ]);
+  });
+});

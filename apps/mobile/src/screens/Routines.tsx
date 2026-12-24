@@ -1,4 +1,5 @@
 import {
+  botMainConversationKey,
   MAX_SHOWN_RUNS,
   withOlderRuns,
   type Bot,
@@ -231,6 +232,8 @@ export function Routines({
     if (admin) setDeleting(item);
   };
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
+  const openChat = (botId: string) =>
+    onTask?.({ botId, key: botMainConversationKey(botId, state.tasksByBot[botId]) });
   const backToList =
     listBackLabel ?? (bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
   const barShown = foldedBar || (pane === "detail" && verticalBar);
@@ -388,18 +391,29 @@ export function Routines({
       )}
       {list.rows.length > 0 && (
         <Section>
-          {list.rows.map((row) => (
-            <RoutineRow
-              key={row.id}
-              routine={row}
-              words={routineRow(row, now, redact, redactExcerpt, engineMachine(connection))}
-              owner={bot ? null : redact(ownerOf(state.bots, row.botId).name)}
-              target={!bot && confirmed ? routineActionTarget(state, row) : null}
-              covered={covered}
-              onOpen={() => onRoutine(row.id)}
-              onDelete={admin && confirmed ? () => openDelete(row) : undefined}
-            />
-          ))}
+          {list.rows.map((row) => {
+            const owner = ownerOf(state.bots, row.botId);
+            return (
+              <RoutineRow
+                key={row.id}
+                routine={row}
+                words={routineRow(
+                  row,
+                  owner,
+                  now,
+                  redact,
+                  redactExcerpt,
+                  engineMachine(connection),
+                )}
+                owner={bot ? null : redact(owner.name)}
+                target={!bot && confirmed ? routineActionTarget(state, row) : null}
+                covered={covered}
+                onOpen={() => onRoutine(row.id)}
+                onOpenChat={onTask ? () => openChat(row.botId) : undefined}
+                onDelete={admin && confirmed ? () => openDelete(row) : undefined}
+              />
+            );
+          })}
         </Section>
       )}
     </>
@@ -415,6 +429,7 @@ export function Routines({
         deleted={deleted}
         now={now}
         onTask={onTask}
+        onOpenChat={() => openChat(detail.botId)}
         onEdit={() => openEdit(detail)}
         onDelete={() => openDelete(detail)}
         rereadBot={scoped ? retryBot : undefined}
@@ -567,6 +582,7 @@ function RoutineRow({
   target,
   covered,
   onOpen,
+  onOpenChat,
   onDelete,
 }: {
   routine: Routine;
@@ -575,6 +591,8 @@ function RoutineRow({
   target: RoutineActionTarget | null;
   covered: boolean;
   onOpen: () => void;
+  /** The bot's main chat, for a routine that waits for its bot's folder. */
+  onOpenChat: (() => void) | undefined;
   onDelete: (() => void) | undefined;
 }) {
   const { c } = useTheme();
@@ -625,9 +643,9 @@ function RoutineRow({
         </Words>
         <Words
           style={hasNextTime ? "footnote" : "subheadline"}
-          color={words.status || hasNextTime ? "text-faint" : "text-muted"}
+          color={words.waits ? "warn" : words.status || hasNextTime ? "text-faint" : "text-muted"}
         >
-          {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
+          {words.waits ?? words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
         </Words>
       </VStack>
     </UIButton>
@@ -670,6 +688,17 @@ function RoutineRow({
           </SwipeActions.Actions>
         )}
       </SwipeActions>
+      {words.waits && onOpenChat && (
+        <UIButton
+          label="Open chat"
+          onPress={onOpenChat}
+          modifiers={[
+            ...(owner ? [accessibilityLabel(`Open chat, ${owner}`)] : []),
+            listRowBackground(c["bg-bubble"]),
+            tint(c.accent),
+          ]}
+        />
+      )}
       {note && <Words color="text-muted">{note}</Words>}
     </>
   );
@@ -683,6 +712,7 @@ function RoutineDetail({
   deleted,
   now,
   onTask,
+  onOpenChat,
   onEdit,
   onDelete,
   rereadBot,
@@ -696,6 +726,7 @@ function RoutineDetail({
   deleted: boolean;
   now: number;
   onTask: (target: { botId: string; key: string }) => void;
+  onOpenChat: () => void;
   onEdit: () => void;
   onDelete: () => void;
   rereadBot: (() => void) | undefined;
@@ -706,7 +737,8 @@ function RoutineDetail({
   const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { id } = routine;
   const { connection } = state;
-  const words = routineRow(routine, now, redact, redactExcerpt, engineMachine(connection));
+  const owner = ownerOf(state.bots, routine.botId);
+  const words = routineRow(routine, owner, now, redact, redactExcerpt, engineMachine(connection));
   const target = listed && confirmed ? routineActionTarget(state, routine) : null;
   const drawn = shownStamp(connection);
   const historyConnection = JSON.stringify(drawn);
@@ -725,6 +757,7 @@ function RoutineDetail({
   if (ranOnce !== (finished?.removal ?? null))
     setFinished(ranOnce ? { connection: historyConnection, removal: ranOnce } : null);
   const gone = deleted || ranOnce !== null;
+  const waits = gone ? null : words.waits;
   const readKey = runReadKey(connection, routine);
   const [first, retry] = useRoutineRead(
     connection.status === "connected" && listed && confirmed && !gone ? readKey : null,
@@ -874,7 +907,7 @@ function RoutineDetail({
   const instruction = (routine.textCut ? redactExcerpt : redact)(routine.text);
   const drawnPage = framePage(
     <>
-      {(ranOnce || gone || run.line || run.message) && (
+      {(ranOnce || gone || waits || run.line || run.message) && (
         <Section>
           {ranOnce ? (
             <Words>
@@ -886,6 +919,12 @@ function RoutineDetail({
             </Words>
           ) : (
             gone && <Words>This routine was deleted. It won't run again.</Words>
+          )}
+          {waits && (
+            <>
+              <Words color="warn">{waits}</Words>
+              <UIButton label="Open chat" onPress={onOpenChat} modifiers={[tint(c.accent)]} />
+            </>
           )}
           {run.line && <Words color="text-muted">{run.line}</Words>}
           {run.message && <Words color={run.failed ? "danger" : "text-muted"}>{run.message}</Words>}
@@ -911,24 +950,26 @@ function RoutineDetail({
         >
           <Words color="text-muted">{words.schedule}</Words>
         </LabeledContent>
-        <LabeledContent
-          label="Next run"
-          modifiers={[
-            accessibilityElement("ignore"),
-            accessibilityLabel(
-              `Next run, ${words.next}${words.nextZone ? `, ${words.nextZone}` : ""}`,
-            ),
-          ]}
-        >
-          <VStack alignment="trailing">
-            <Words color="text-muted">{words.next}</Words>
-            {words.nextZone ? (
-              <Words style="footnote" color="text-muted">
-                {words.nextZone}
-              </Words>
-            ) : null}
-          </VStack>
-        </LabeledContent>
+        {!waits && (
+          <LabeledContent
+            label="Next run"
+            modifiers={[
+              accessibilityElement("ignore"),
+              accessibilityLabel(
+                `Next run, ${words.next}${words.nextZone ? `, ${words.nextZone}` : ""}`,
+              ),
+            ]}
+          >
+            <VStack alignment="trailing">
+              <Words color="text-muted">{words.next}</Words>
+              {words.nextZone ? (
+                <Words style="footnote" color="text-muted">
+                  {words.nextZone}
+                </Words>
+              ) : null}
+            </VStack>
+          </LabeledContent>
+        )}
       </Section>
       <Section title="Instruction" modifiers={[listRowBackground(c["bg-bubble"])]}>
         <Words color="text-muted">{instruction}</Words>
@@ -1137,7 +1178,7 @@ function useRunNow(
   return { start, starting, line: runLine, message, failed: note?.status === "failed" };
 }
 
-type Tone = "text" | "text-muted" | "text-faint" | "danger";
+type Tone = "text" | "text-muted" | "text-faint" | "danger" | "warn";
 type TextStyle = "body" | "subheadline" | "footnote";
 
 function Words({

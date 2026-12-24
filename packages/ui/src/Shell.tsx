@@ -36,6 +36,7 @@ import { ThemeEditor, chooseTheme, type ThemeEditorHandle } from "./appearance/t
 import { appearanceStore, SESSION_LINE } from "./appearance/store.ts";
 import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
 import { couldnt } from "./task-menu.ts";
+import { makesBots, makesBotsSomewhere } from "./whose.ts";
 import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -80,6 +81,8 @@ import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
+import { choseElsewhere } from "./chat-link-ready.ts";
+import { canFocus, focusChat } from "./chat-focus.ts";
 import {
   liveFlags,
   refreshNoteShown,
@@ -133,6 +136,7 @@ import {
   madeBotOf,
   notMadeStill,
   openFrom,
+  requestWaits,
   type HeldAsk,
   type HeldDraft,
   type NotMade,
@@ -192,10 +196,15 @@ import { onReadingSent } from "./work/reading-ask.ts";
 import { CoveredBot, openedOver, type Behind } from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
+import { ComputerNotice } from "./joining/ComputerQuestion.tsx";
 import { JoinNotice } from "./joining/JoinQuestion.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
+import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
+import { followGoneChats } from "./gone-chats.ts";
+import { endGone } from "./bots/forget-typed.ts";
+import { wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
@@ -222,17 +231,6 @@ const NOT_IN_CHAT = "This step isn't in the chat: it is not loaded here, or not 
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
-
-/** A control that can take focus now: in the page, shown, and not behind the drawer. */
-function canFocus(element: HTMLElement | null): element is HTMLElement {
-  return (
-    element !== null &&
-    element !== document.body &&
-    element.isConnected &&
-    !element.closest("[inert]") &&
-    element.getClientRects().length > 0
-  );
-}
 
 /** How long "Access granted" stays on the strip. */
 export const GRANTED_FOR_MS = 4000;
@@ -299,6 +297,19 @@ export function Shell({
   const bridge = useBridge();
   const send = useCommand();
   const { botHomeId, botHomes } = state;
+  // What waits for a chat of a computer that isn't listed any more holds nothing back.
+  const { gatewayId } = read.connection;
+  useEffect(
+    () => listEngines(read.botHomes?.map((home) => home.gatewayId) ?? [gatewayId]),
+    [read.botHomes, gatewayId],
+  );
+  // Nor does what waits for a chat deleted on another device.
+  const { discovery, bots: readBots, tasksByBot: readTasks, botHomes: readHomes } = read;
+  useEffect(
+    () => followGoneChats(read, (botId) => bridge.invoke({ type: "listArchived", botId })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [read.connection.connectedAt, discovery.tasksRead, readBots, readTasks, readHomes, bridge],
+  );
   // The view kept of a machine is there to read: its rows and chat act on nothing until it is live.
   const interactive = canOperate(state.connection) && state.connection.saved === undefined;
   // Each task seen writable and in sync on the engine: kept here, past Settings and Routines, so a
@@ -442,10 +453,18 @@ export function Shell({
   // Whether Work is a drawer is decided here, from the width of .main-pane, and
   // in the stylesheet by the same width (DOCK_FROM); nowhere else.
   const overlay = layout !== null && layout !== "docked";
+  // Whether Work will be a drawer beside a sidebar `rail` wide, once Settings and the whole window
+  // are gone. Both change the main pane's width, so this comes from the sidebar's width, else from
+  // the last measurement. In one pane it always is.
+  const drawerBeside = (rail: number | null) =>
+    onePane || (shellWidth === null || rail === null ? overlay : shellWidth - rail < DOCK_FROM);
+  const drawerAfter = drawerBeside(railWidth);
   // The Routines view takes the main pane, Work included: no drawer, scrim or inert rail behind it.
   // Settings takes the main pane too, Work included.
   const settingsShown = settings !== null;
   const drawerOpen = panelOpen && overlay && !routines && !settingsShown;
+  // The same once a file gives the whole window back: over all of it, the pane measures as docked.
+  const drawerBack = drawerOpen || (panelOpen && workWide && drawerAfter);
   // Settings takes the keyboard from the chat it covers as it opens: a key pressed before its own
   // control takes focus (a frame later) never reaches the hidden composer.
   useLayoutEffect(() => {
@@ -581,6 +600,8 @@ export function Shell({
     // Closed within the press, and focus given back in it, once the dialog is gone: never later.
     flushSync(() => setPalette(null));
     if (canFocus(opener)) opener.focus();
+    // What opened it went while it was open, as Work's controls do when Work closes.
+    else if (opener) focusChat();
   }, []);
   /** A message opened from search: scrolled into view and ringed once its conversation shows. */
   const [reveal, setReveal] = useState<{
@@ -621,7 +642,8 @@ export function Shell({
   });
   // Another machine can still make a bot while this one is offline or read-only.
   const multipleHomes = !!state.botHomes;
-  const canOpenNewBot = interactive || multipleHomes;
+  const makesHere = makesBots(state);
+  const canOpenNewBot = (interactive || multipleHomes) && makesBotsSomewhere(state);
   const [newBot, setNewBot] = useState<"first" | "regular" | null>(null);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
@@ -640,6 +662,13 @@ export function Shell({
   // Words typed in New bot's request that no press sent: put in that conversation's message field
   // once, never sent (#3734). Each bot's own, kept for it as its engine made it, as the asks are.
   const [heldDrafts, setHeldDrafts] = useState<readonly HeldDraft[]>([]);
+  // Both are only here, so a restart waits for them while their bot can still be opened. A Create
+  // that waits is drawn again too (`useHeldCreates`).
+  const requestHolds = requestWaits(setupAsks, heldDrafts, read);
+  useEffect(() => {
+    holdWords("first-request", requestHolds);
+    return () => holdWords("first-request", false);
+  }, [requestHolds]);
   /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
   const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
@@ -789,6 +818,14 @@ export function Shell({
     const scope = offerScope(botsRead);
     if (scope && state.bots.length < MAX_BOTS) keepSetupOffers(scope, state.bots);
   }, [botsRead, state.bots]);
+  // What nothing ended goes once its time is over, wherever it was typed.
+  useEffect(() => void wordKeys(), []);
+  // What was typed for a bot deleted since goes at the first read of its engine's bots.
+  const allRead = read.discovery.botsRead?.gatewayId;
+  useEffect(() => {
+    if (allRead && allRead === gatewayId && read.bots.length < MAX_BOTS)
+      endGone(allRead, read.bots);
+  }, [allRead, gatewayId, read.bots]);
   const offersOn = offerScope(state.connection);
   useEffect(() => {
     if (offersOn) dropTakenOffers(offersOn, state.transcripts);
@@ -919,6 +956,7 @@ export function Shell({
           ...on,
           still,
         });
+      botRestored(stamp.gatewayId, gone.id);
       haptic("return");
       setChatNote(UNDO_DELETE.back(name));
       // The conversation that was open opens again.
@@ -1540,6 +1578,7 @@ export function Shell({
     [notifyHost],
   );
   const [, setNoticesChosen] = useState(0);
+  const chatAsked = useRef(false);
   const heldLink = useHeldChatLink();
   const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
   useLayoutEffect(() => {
@@ -1548,12 +1587,18 @@ export function Shell({
       if (!opening) return;
       // Chosen while a link to what waits is still held: this is where the person goes.
       if (heldLink.link?.status === "waiting") heldLink.done(heldLink.link.id);
-      // As a drawer Work closes, so the conversation and its card can take focus.
-      if (drawerOpen) {
+      // A chat link still waiting is offered instead of opening, as after a press in the window.
+      choseElsewhere();
+      // As a drawer Work closes, so the conversation and its card can take focus. A file in the
+      // whole window goes back beside the conversation for the same reason.
+      const closing = panelOpen && drawerAfter;
+      if (closing) {
         keepFocus.current = true;
         setPanel(false);
-      }
+      } else setWorkWide(false);
       if (settingsShown) onCloseSettings?.();
+      // With no card to go to, the keyboard that was in Work goes to the chat.
+      else if (closing && !opening.card) chatAsked.current = true;
       if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
@@ -1567,10 +1612,18 @@ export function Shell({
   // waits, unless the person would lose something by it. The sidebar opens the rest (`openWaiting`).
   const showWaiting = (only: NeedsYouRow | null): boolean => {
     if (inert || shellDialogOpen || leavingLoses(document)) return false;
-    if (drawerOpen) {
+    // Of several, a folded sidebar unfolds for the list, and the main pane narrows with it.
+    const unfolds = !only && railWidth === RAIL_PICTURES;
+    const railNext = unfolds
+      ? railWidthShown(
+          railFoldToggled(railWidth, railKept, railBefore).kept ?? railDefault(shellWidth),
+          shellWidth,
+        )
+      : railWidth;
+    if (panelOpen && drawerBeside(railNext)) {
       keepFocus.current = true;
       setPanel(false);
-    } else if (wideShown) setWorkWide(false);
+    } else setWorkWide(false);
     if (settingsShown) onCloseSettings?.();
     if (only) {
       arriveAtCard(only.taskKey, only.asking.requestId);
@@ -1589,21 +1642,15 @@ export function Shell({
     closeSettingsNow.current = onCloseSettings;
   });
   const leaveSettings = () => {
-    requestAnimationFrame(() => {
-      if (document.activeElement && document.activeElement !== document.body) return;
-      // The first of these on screen: in one pane the chat can be there but hidden.
-      [
-        ".composer-input",
-        ".conversation h1",
-        // The card in the chat's place: its title, so a key still being typed presses nothing.
-        ".other-screen .settings-card-title[tabindex]",
-      ]
-        .map((each) => document.querySelector<HTMLElement>(each))
-        .find(canFocus)
-        ?.focus();
-    });
+    requestAnimationFrame(focusChat);
     closeSettingsNow.current?.();
   };
+  // Asked by a chosen notification, once Work has closed.
+  useEffect(() => {
+    if (!chatAsked.current) return;
+    chatAsked.current = false;
+    requestAnimationFrame(focusChat);
+  });
 
   // Entering Routines closes Work (automation.md section 1); leaving returns focus to what opened it.
   const routinesOpener = useRef<HTMLElement | null>(null);
@@ -1814,7 +1861,7 @@ export function Shell({
           term: term.trim(),
         });
         // As a drawer Work closes, so the message can be seen.
-        if (drawerOpen) {
+        if (drawerBack) {
           keepFocus.current = true;
           setPanel(false);
         }
@@ -1849,7 +1896,7 @@ export function Shell({
       selection,
       openDetail,
       onePane,
-      drawerOpen,
+      drawerBack,
       setPanel,
       state.routines,
       state.tasksByBot,
@@ -2126,7 +2173,7 @@ export function Shell({
   // "Show in chat" on a handed-over file in the pane: its row, scrolled to and filled for 1.6 s.
   const showArtifact = useCallback(
     (rowId: string) => {
-      const fromDrawer = drawerOpen;
+      const fromDrawer = drawerBack;
       const still = stillOnMachine;
       const reveal = () => {
         if (!still()) return;
@@ -2147,7 +2194,7 @@ export function Shell({
           still,
         );
       };
-      if (drawerOpen) {
+      if (drawerBack) {
         keepFocus.current = true;
         setPanel(false);
         requestAnimationFrame(() => requestAnimationFrame(reveal));
@@ -2156,7 +2203,7 @@ export function Shell({
         requestAnimationFrame(reveal);
       }
     },
-    [drawerOpen, setPanel, stillOnMachine, sayInChat],
+    [drawerBack, setPanel, stillOnMachine, sayInChat],
   );
   /** Bring a question's card into view and focus it: that question's own, when it is named. */
   const showQuestion = useCallback(
@@ -2431,14 +2478,14 @@ export function Shell({
   // alone, its composer keeping focus. The file is one press away on the message's own card.
   const onWorkWide = useCallback(
     (next: boolean, asked = false) => {
-      if (asked && drawerOpen) {
+      if (asked && drawerBack) {
         keepFocus.current = true;
         setPanel(false);
         return;
       }
       setWorkWide(next);
     },
-    [drawerOpen, setPanel],
+    [drawerBack, setPanel],
   );
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
@@ -2504,6 +2551,8 @@ export function Shell({
       <ThemePanelNotice />
     </>
   );
+  /** Why a change to the computers didn't happen: in the rail, or in the pane that hides it. */
+  const computerNotice = <ComputerNotice />;
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
   // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
@@ -2593,7 +2642,12 @@ export function Shell({
                 // Another engine's welcome puts away a notice of the one before.
                 <EngineUpdatedNotice key={state.connection.gatewayId} />
               )}
-              {!(cover && onePane) && <JoinNotice />}
+              {!(cover && onePane) && (
+                <>
+                  <JoinNotice />
+                  {!railHidden && computerNotice}
+                </>
+              )}
             </>
           }
           onOpenSettings={onOpenSettings}
@@ -2601,9 +2655,11 @@ export function Shell({
           engineRestarting={state.engineUpdate?.phase === "restarting"}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={canOpenNewBot ? openNewBot : null}
-          onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+          onDuplicateBot={
+            makesHere ? (each) => setDuplicating({ id: each.id, name: each.name }) : null
+          }
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
-          onImportBot={() => setImporting(true)}
+          onImportBot={makesHere ? () => setImporting(true) : null}
           importReason={importUnavailable(copyOffer(state.connection), state.connection)}
           duplicateReason={(name) =>
             copyUnavailable(name, copyOffer(state.connection), engineMachine(state.connection))
@@ -2624,7 +2680,12 @@ export function Shell({
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
-        {noticeSlot && studioNotice}
+        {noticeSlot && (
+          <div className="shell-notices">
+            {studioNotice}
+            {computerNotice}
+          </div>
+        )}
         {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
             Settings shows the rail at its own width when it is only pictures: no edge then either. */}
         {railWidth !== null && !wideShown && !settingsWide && (
@@ -2680,7 +2741,14 @@ export function Shell({
                     <WorkLinksContext.Provider value={workLinks}>
                       <Conversation
                         onCalling={onCalling}
-                        aboveComposer={aboveComposer && studioNotice}
+                        aboveComposer={
+                          aboveComposer && (
+                            <>
+                              {studioNotice}
+                              {computerNotice}
+                            </>
+                          )
+                        }
                         confirmations={confirmations}
                         machine={lastVerified}
                         revealing={reveal !== null && reveal.key === taskKey}
@@ -2833,7 +2901,11 @@ export function Shell({
                       : () => void send({ type: "requestAccess" }).catch(() => {})
                   }
                   onDeleteBot={askDelete}
-                  onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+                  onDuplicateBot={
+                    makesHere
+                      ? (each) => setDuplicating({ id: each.id, name: each.name })
+                      : undefined
+                  }
                   onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
                   onMessageBot={messageFromPane}
                   onRoutines={(botId) => openRoutines({ ...ROUTINES_HOME, bot: botId })}
@@ -2863,7 +2935,7 @@ export function Shell({
             </PanelBoundary>
           )}
         </div>
-        {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
+        {shortcuts && <ShortcutList newBot={canOpenNewBot} onClose={() => setShortcuts(false)} />}
         {/* Above every screen, so an edit survives moving between them. */}
         <ThemePanel onSaved={sayInAppearance} />
         {searchOpen && (

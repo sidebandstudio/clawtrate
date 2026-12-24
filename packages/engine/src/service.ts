@@ -25,12 +25,12 @@ import {
   writeSync,
   type Stats,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { NoAnswerError, NoEngineError, type ControlAnswer } from "./control.ts";
-import { SERVICE_LABEL } from "./control-client.ts";
+import { launcherFile, SERVICE_LABEL } from "./control-client.ts";
 import { prepareHome } from "./home.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import { defaultServeHome } from "./serve.ts";
@@ -165,6 +165,8 @@ export interface ServiceOptions {
   platform: NodeJS.Platform;
   /** The person's home folder: the service's working folder and its `HOME`. */
   personHome: string;
+  /** This program as its lines tell the person to type it (`typedProgram`); else its name alone. */
+  program?: string;
   /**
    * The program the service runs: the Node program and the engine's entry file. From a packaged
    * folder the unit names them through its `current` link (`stableProgram`).
@@ -579,6 +581,34 @@ export function rotateServiceLog(
   }
 }
 
+/** The engine's program by its name alone, as a person types it where its folder is on their `PATH`. */
+export const PROGRAM_NAME = "clawtrate-engine";
+
+/**
+ * Whether the person's launcher (`launcherFile`) leads to the packaged program in `programRoot`: the
+ * same file, however each path is spelled.
+ */
+export function launcherLeads(programRoot: string, personHome: string): boolean {
+  try {
+    const [launcher, program] = [
+      statSync(launcherFile(personHome)),
+      statSync(join(programRoot, CURRENT_LINK, "bin", PROGRAM_NAME)),
+    ];
+    return launcher.dev === program.dev && launcher.ino === program.ino;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * This program as a line for the person to type names it: the launcher's whole path from `~`, which
+ * works whatever their `PATH` holds, when it leads here; else the name alone.
+ */
+export const typedProgram = (programRoot: string | undefined, personHome: string): string =>
+  programRoot !== undefined && launcherLeads(programRoot, personHome)
+    ? `~/${relative(personHome, launcherFile(personHome))}`
+    : PROGRAM_NAME;
+
 /** How `stableProgram` looks at a path: without following a link, and following it. */
 export interface StableLook {
   lstat(path: string): Pick<Stats, "isSymbolicLink">;
@@ -845,7 +875,7 @@ export async function runService(options: ServiceOptions): Promise<void> {
   const fallback = defaultServeHome(options.personHome);
   const home = given ?? unitHome ?? fallback;
   const homeFlag = home === fallback ? "" : ` --home ${shellWord(home)}`;
-  const repair = `clawtrate-engine service install --home ${shellWord(home)}`;
+  const repair = `${options.program ?? PROGRAM_NAME} service install --home ${shellWord(home)}`;
   if (command === "install") {
     const moves = unitHome !== undefined && unitHome !== home ? unitHome : undefined;
     return install(options, system, found, { home, homeFlag, moves, json });
@@ -956,7 +986,7 @@ async function install(
     // known for it to be the one installed.
     if (older?.unknown !== undefined && current) {
       throw new Refusal(
-        `The service still runs the version it had, as its engine did not say which version it runs; run clawtrate-engine service install again to apply ${options.version}.`,
+        `The service still runs the version it had, as its engine did not say which version it runs; run ${options.program ?? PROGRAM_NAME} service install again to apply ${options.version}.`,
         older.unknown,
       );
     }
@@ -1128,7 +1158,7 @@ async function finishInstall(
   const lines = [
     first,
     `The engine is starting in ${home}; its log is ${join(home, SERVICE_LOG)}.`,
-    `To let a device in, run: clawtrate-engine pair${homeFlag}`,
+    `To let a device in, run: ${options.program ?? PROGRAM_NAME} pair${homeFlag}`,
   ];
   if (lingering === undefined) lines.push("It runs while you are logged in on this Mac.");
   else lines.push(lingerLine(options.user, lingering));

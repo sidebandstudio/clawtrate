@@ -69,7 +69,7 @@ import {
 } from "./fold/record.ts";
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
-import { foldUsage } from "./fold/usage.ts";
+import { foldUsage, toldLimits } from "./fold/usage.ts";
 import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
@@ -357,6 +357,8 @@ export interface EngineClient extends HostClient {
   bot(botId: string): ShellBot | undefined;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
+  toldLimits(): boolean;
   /**
    * Whether the engine offers the agent `value` names, as its latest shell says: only an agent it
    * offers is listed, made a bot or set up here. Before its first shell, the released ones.
@@ -391,11 +393,14 @@ export interface EngineClient extends HostClient {
   /**
    * Tells the engine, on this connection and each later one, that this app carries out a change to
    * the person's computers (#3873), and hands `listener` each request it sends, with what answers
-   * it: an answer goes only on the connection the request came on. What it returns stops it; a
-   * request that comes after is refused.
+   * it: an answer goes only on the connection the request came on. `actions`: those the app carries,
+   * so the engine asks it no other; one from before they are named ignores them. Where this app is
+   * another person's than the engine's owner it says nothing, and refuses. What it returns stops it;
+   * a request that comes after is refused.
    */
   carryComputers(
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void,
+    actions: readonly string[],
   ): () => void;
   /** The engine's own update from the app, as `engineUpdate` in the state shows it. */
   readonly engineUpdate: EngineUpdates;
@@ -492,11 +497,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** Who carries a change to the person's computers, while one does (`carryComputers`). */
   let carrier: {
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void;
+    actions: readonly string[];
   } | null = null;
+  /**
+   * Whether the engine knows this app as another person's than its original owner: it says nothing
+   * of the person's computers there. For a device, unknown until the connection's first shell.
+   */
+  let anothers: boolean | undefined;
   /** Says on the connection open now that this app carries. */
   const sayCarries = () => {
-    if (carrier === null || socket === null || !ready) return;
-    const payload = { computers: true };
+    if (carrier === null || socket === null || !ready || anothers !== false) return;
+    const payload = { computers: true, computerActions: [...carrier.actions] };
     send({ t: "call", id: CARRY_CALL_ID, kind: "connection.understands", payload });
   };
   const reaching = new Set<{ sequence: number; done(): void; fail(error: Error): void }>();
@@ -760,6 +771,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         });
         if (device && !saidHere) sayHere(frame.engineId);
         joinWaiting = false;
+        anothers = device ? undefined : false;
         sayCarries();
         send({ t: "follow", stream: "shell", ...(frame.botTeams && { botTeams: true as const }) });
         toldUnseen.clear();
@@ -848,12 +860,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
               ),
               frame.subscriptions,
               offered,
+              toldLimits(frame.bots),
             ),
           );
         if (shellRead) {
           shellRead = false;
           fold();
         } else asNews(fold);
+        if (device) {
+          const known = anothers;
+          anothers = frame.you !== undefined && frame.you.owner !== true;
+          if (known !== false) sayCarries();
+        }
         const after = store.get();
         if (before.bots !== after.bots || before.tasksByBot !== after.tasksByBot) {
           // From each started task, card or not: an older engine names no recipient, so only
@@ -953,7 +971,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             payload: { requestId, answer: value as Payload },
           });
         };
-        if (carrier === null) return answer({ refused: "not-allowed" });
+        if (carrier === null || anothers !== false) return answer({ refused: "not-allowed" });
         carrier.listener(request, answer);
         return;
       }
@@ -1652,6 +1670,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
     subscriptions: () => subscriptions,
+    toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),
     onShell(listener) {
       shellListeners.add(listener);
@@ -1676,8 +1695,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       for (const marked of unheard) listener(marked);
       return () => markedListeners.delete(listener);
     },
-    carryComputers(listener) {
-      const own = { listener };
+    carryComputers(listener, actions) {
+      const own = { listener, actions };
       carrier = own;
       sayCarries();
       return () => {

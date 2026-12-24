@@ -39,12 +39,13 @@ import {
   type ReactNode,
 } from "react";
 import { Creature } from "./Avatar.tsx";
-import { backgroundShown, backgroundStopped } from "./background-engine.ts";
+import { backgroundStopped } from "./background-engine.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { choseElsewhere } from "./chat-link-ready.ts";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
-import { KEY_WORDS } from "./EngineKey.tsx";
+import { KEY_WORDS, keyWordsOf } from "./EngineKey.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
 import { PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
@@ -146,6 +147,8 @@ export const OTHER_WORDS = {
    * with Paste a setup code as on its page.
    */
   added: (name: string) => `${name} was added. Its bots are still loading.`,
+  /** Let in by a yes that came later: listed, with nothing switched to. */
+  nowBeside: "You're let in. Those bots are now beside yours.",
   addedOffline: (name: string) => `${name} was added, but it's offline now.`,
   addedEnded: (name: string) =>
     `${name} was added, but it's no longer connected. To use it again, paste a new setup code.`,
@@ -195,7 +198,8 @@ export function syncHold(
 export type SheetProblem = {
   line: string;
   reason?: string;
-  added?: { homeId: string; name: string };
+  /** `waited`: let in by a yes, so nothing was switched to. */
+  added?: { homeId: string; name: string; waited?: true };
 };
 
 /**
@@ -217,19 +221,24 @@ export function addedNote(
 
 /**
  * `addedNote`, with its button, of the computer called `name`; without one, empty. It is there
- * before it is filled: a screen reader can skip a region that comes with its words. `onPasteCode`
+ * before it is filled: a screen reader can skip a region that comes with its words. `waited`: it was
+ * let in by a yes, so once connected its bots are beside, and nothing was switched to. `onPasteCode`
  * makes room for a new setup code.
  */
 export function AddedNote({
   home,
   name,
+  waited,
   onPasteCode,
 }: {
   home: BotHome | undefined;
   name: string | undefined;
+  waited?: true | undefined;
   onPasteCode?: () => void;
 }) {
-  const note = name === undefined ? null : addedNote(home, name);
+  const came: ReturnType<typeof addedNote> =
+    waited && home?.connected ? { line: OTHER_WORDS.nowBeside } : null;
+  const note = name === undefined ? null : (came ?? addedNote(home, name));
   return (
     <div className="other-added" data-testid="added-note">
       <p role="status">{note?.line}</p>
@@ -309,7 +318,11 @@ export function connectProblem(
     case "added":
       return {
         line: OTHER_WORDS.added(answer.name),
-        added: { homeId: answer.homeId, name: answer.name },
+        added: {
+          homeId: answer.homeId,
+          name: answer.name,
+          ...(answer.waited && { waited: true }),
+        },
       };
     case "failed":
       return {
@@ -1104,6 +1117,8 @@ export function OtherComputerSheetProvider({
     () =>
       bridge.onChatLink?.((delivery) => {
         if (delivery.status !== "pair") return setChatLink(delivery);
+        // Its sheet takes the window, so a chat link still waiting is offered instead of opening.
+        choseElsewhere();
         // One a command printed has its engine's key: it is for the wait that shows the command.
         if (taker.current && delivery.link.includes("&key=")) taker.current(delivery.link);
         else setOpen({ link: delivery.link, at: delivery.id });
@@ -1281,11 +1296,12 @@ export function ConnectOtherSheet({
       current = false;
     };
   }, [mine, here, again, onConnected, onClose]);
-  // Its bots came: the sheet closes, as it does on a code that connects.
+  // Its bots came: the sheet closes, as it does on a code that connects. After a wait for a yes it
+  // stays, and says where they are.
   const { botHomes } = useClawtrateState();
   const added = problem?.added;
   const addedHome = added && botHomes?.find((home) => home.id === added.homeId);
-  const loaded = addedHome?.connected === true;
+  const loaded = addedHome?.connected === true && !added?.waited;
   useEffect(() => {
     if (!loaded) return;
     onConnected?.({ kind: "connected" });
@@ -1464,6 +1480,7 @@ export function ConnectOtherBody({
       <AddedNote
         home={addedHome}
         name={shown?.added?.name}
+        waited={shown?.added?.waited}
         onPasteCode={() => {
           onText("");
           document.getElementById(fieldId)?.focus();
@@ -1970,7 +1987,7 @@ export function OtherPhone({
 }) {
   const bridge = useBridge();
   const { connection, botHomes } = useClawtrateState();
-  const keyWords = KEY_WORDS[backgroundShown(connection, botHomes) ? "background" : "there"];
+  const keyWords = keyWordsOf(connection, botHomes);
   const [code, setCode] = useState<
     { link: string; expiresAtMs: number } | "asking" | "failed" | "expired" | KeyMissing | null
   >(null);
@@ -2032,6 +2049,11 @@ export function OtherPhone({
           <p className="form-error" role="alert">
             {noKey ? keyWords[noKey.why](other.name) : OTHER_WORDS.problems.phone}
           </p>
+        )}
+        {noKey && keyWords.command && (
+          <div className="other-code">
+            <CommandLine command={keyWords.command} label={KEY_WORDS.copy} />
+          </div>
         )}
       </div>
       {sharingOff}

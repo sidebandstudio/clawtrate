@@ -64,6 +64,7 @@ import { Refusal, type RefusalReason } from "./refusal.ts";
 import {
   CURRENT_LINK,
   packagedService,
+  PROGRAM_NAME,
   rootRefused,
   stableProgram,
   type PackagedService,
@@ -152,6 +153,8 @@ export interface UpdateOptions {
   platform: NodeJS.Platform;
   arch: string;
   euid: number;
+  /** This program as its lines tell the person to type it (`typedProgram`); else its name alone. */
+  program?: string;
   /** The running engine: its Node program, its entry file and its version. */
   node: string;
   entry: string;
@@ -375,6 +378,18 @@ export function tryUpdateLock(root: string): (() => void) | undefined {
   } catch (error) {
     if (error instanceof Refusal) return undefined;
     throw error;
+  }
+}
+
+/** Whether an update run of `root` goes on: a live process holds its lock. */
+export function updateRuns(root: string): boolean {
+  try {
+    const letGo = tryUpdateLock(root);
+    letGo?.();
+    return letGo === undefined;
+  } catch {
+    // A folder that takes no lock lets no update run either.
+    return false;
   }
 }
 
@@ -1079,9 +1094,6 @@ export function readableDate(ms: number): string {
   return `${WEEKDAYS[at.getDay()]} ${at.getDate()} ${MONTHS[at.getMonth()]} ${at.getFullYear()} at ${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
-/** The line that says how to start the service again, when neither version came up. */
-const START_AGAIN = "To start it: clawtrate-engine service install";
-
 /** How `switchTo` switches. */
 interface Switch {
   /** `update --back`, whose `to` is the version kept from before. */
@@ -1246,7 +1258,7 @@ async function switchLive(
     );
   }
   throw new Refusal(
-    `${first}, and neither did ${from} when the engine went back to it: the engine is not running. ${START_AGAIN}`,
+    `${first}, and neither did ${from} when the engine went back to it: the engine is not running. To start it: ${options.program ?? PROGRAM_NAME} service install`,
     "not-running",
   );
 }
@@ -1354,7 +1366,7 @@ async function goBackFrom(
     return { running: true };
   }
   throw new Refusal(
-    `The new version did not come up, and neither did ${from} when the engine went back to it, so the engine is on ${to} again, the version that reads the record; it is not running yet. Both versions are kept. To see why: clawtrate-engine status`,
+    `The new version did not come up, and neither did ${from} when the engine went back to it, so the engine is on ${to} again, the version that reads the record; it is not running yet. Both versions are kept. To see why: ${options.program ?? PROGRAM_NAME} status`,
     "not-running",
   );
 }
@@ -1365,7 +1377,8 @@ async function goBackFrom(
  * closed is waited for; one that holds the record, or does not answer, is sent back as at the end
  * of an update (`goBackFrom`), and that is this run's answer. On `from`, an engine that runs means
  * `to` never started and the switch is retired; one that does not is started again, and `from`
- * puts back what it may at its own start. Never clears a different switch.
+ * puts back what it may at its own start. On neither, the version put in use since ends it once
+ * it has committed. Never clears a different switch.
  */
 async function finishSwitch(
   options: UpdateOptions,
@@ -1430,10 +1443,24 @@ async function finishSwitch(
     }
     // Not resolved: the switch and both versions stay, and this run does nothing more.
     throw new Refusal(
-      `An update to ${pending.to} that did not finish could not be undone yet: ${pending.from} did not come up. Both versions are kept. To see why: clawtrate-engine status`,
+      `An update to ${pending.to} that did not finish could not be undone yet: ${pending.from} did not come up. Both versions are kept. To see why: ${options.program ?? PROGRAM_NAME} status`,
       "not-running",
     );
   }
+  // `current` names neither: another version was put in use since, as an install does, and no
+  // update run ever points it there with a switch pending. That update is over once this version,
+  // the one `current` names, has opened the record to apps: its engine answers open, on this
+  // version, its start finished, and `current` still names it after. Anything else keeps the
+  // switch and its note, and the run refuses.
+  const { version } = options;
+  if (version === pending.from || version === pending.to || !on(version)) return;
+  const answer = await options.ask(service.home).catch(() => undefined);
+  if (answer?.ok !== true || answer.version !== version || answer.running !== true) return;
+  if (!on(version)) return;
+  endSwitch(pending);
+  say(
+    `An update to ${pending.to} that did not finish is over: ${version} was put in use since, and is running.`,
+  );
 }
 
 /** `update`, `update --back` or `update --check`, as `argv` says. */
@@ -1478,7 +1505,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
       (readSwitch(unresolved.home) ?? readBack(unresolved.home)) !== undefined
     ) {
       throw new Refusal(
-        "An earlier update of this engine is not finished; nothing is changed. To see why: clawtrate-engine status",
+        `An earlier update of this engine is not finished; nothing is changed. To see why: ${options.program ?? PROGRAM_NAME} status`,
         "not-running",
       );
     }
@@ -1668,7 +1695,7 @@ async function turnsEnded(
       missed = 0;
       if (!told) {
         say(
-          `Bots are working, so the restart waits up to ${minutes} minutes for them to finish. To restart at once, press Ctrl-C and run clawtrate-engine update --now.`,
+          `Bots are working, so the restart waits up to ${minutes} minutes for them to finish. To restart at once, press Ctrl-C and run ${options.program ?? PROGRAM_NAME} update --now.`,
         );
         told = true;
       }

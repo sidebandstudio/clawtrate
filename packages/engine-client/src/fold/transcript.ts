@@ -27,6 +27,7 @@ import {
   MAX_TEAM_STOPPED,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
+  type PersonShown,
   type RoutineBrief,
   type Run,
   type SentThreadLink,
@@ -56,6 +57,7 @@ import {
   drawnAs,
   questionCard,
   sentFilesOf,
+  settingId,
 } from "./cards.ts";
 import { filesRefusedLine } from "./files-refused.ts";
 import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
@@ -186,16 +188,23 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "blocked":
       return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {
-      const { botId, name, makeId, job, jobCut, undone } = line;
-      return { kind: line.kind, botId, name, makeId, job, jobCut, undone };
+      const { kind, botId, name, makeId, job, jobCut, copyOf, undone } = line;
+      const copy = typeof copyOf === "string" ? { copyOf } : {};
+      return { kind, botId, name, makeId, job, jobCut, ...copy, undone };
     }
     case "bot-renamed": {
       const { botId, renameId, from, to, undone } = line;
       return { kind: line.kind, botId, renameId, from, to, undone };
     }
     case "bot-changed": {
-      const { kind, botId, runs } = line;
-      return { kind, botId, ...changesSaid(line), ...(runs && { runs: changesSaid(runs) }) };
+      const { kind, botId, runs, outside } = line;
+      return {
+        kind,
+        botId,
+        ...changesSaid(line),
+        ...(runs && { runs: changesSaid(runs) }),
+        ...(outside && { outside }),
+      };
     }
     case "skill-learned": {
       const { botId, changeId, name, change, noUndo, undone } = line;
@@ -282,6 +291,27 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
           : {};
       return { kind: line.kind, checkInId, messageId, name, change, ...kept, ...named, undone };
     }
+    case "accounts-ended": {
+      const { name, device, mark, works, answered } = line;
+      return {
+        kind: line.kind,
+        ...(name !== undefined && { name }),
+        ...(device !== undefined && { device }),
+        ...(mark !== undefined && { mark }),
+        ...(works !== undefined && { works }),
+        ...(answered && { answered }),
+      };
+    }
+    case "run-stopped": {
+      const { turnId, name, owner, you } = line;
+      return {
+        kind: line.kind,
+        turnId,
+        ...(name !== undefined && { name }),
+        ...(owner && { owner }),
+        ...(you && { you }),
+      };
+    }
     default:
       return null;
   }
@@ -296,6 +326,22 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
   if (message.role !== "person") return null;
   if (message.checkInId !== null) return "check-in";
   return message.fromBot !== null ? "bot" : null;
+}
+
+/** Someone of a team, as the engine says them. */
+export const personOf = ({ name, owner, you, unknown }: PersonShown): PersonShown => ({
+  ...(typeof name === "string" && { name }),
+  ...(owner === true && { owner }),
+  ...(you === true && { you }),
+  ...(unknown === true && { unknown }),
+});
+
+/** Who sent a person's message, and whether it isn't this person's to change, as the engine says. */
+function whoseOf({ from, cantChange }: Message): Pick<TranscriptItem, "from" | "cantChange"> {
+  return {
+    ...(from && { from: personOf(from) }),
+    ...(cantChange === true && { cantChange }),
+  };
 }
 
 /** What a reply answers, as the engine kept it when the reply was sent. */
@@ -557,8 +603,18 @@ function handedOfItem(
 const settingWords = ({ text, change }: Message): string => change?.undoneText ?? text;
 
 /** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
-const settingChangeOf = ({ changeId, undone, replacedBy }: NonNullable<Message["change"]>) => ({
-  settingChange: { changeId, undone, replaced: replacedBy !== undefined },
+const settingChangeOf = ({
+  changeId,
+  setting,
+  undone,
+  replacedBy,
+}: NonNullable<Message["change"]>) => ({
+  settingChange: {
+    changeId,
+    setting: settingId(setting),
+    undone,
+    replaced: replacedBy !== undefined,
+  },
 });
 
 /** Older missed runs have just checkInId and text. Leave those words alone. */
@@ -608,7 +664,7 @@ function itemOf(
   const item: TranscriptItem = {
     id: message.id,
     role,
-    timestamp: message.createdAt,
+    timestamp: line?.kind === "run-stopped" ? null : message.createdAt,
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
@@ -622,6 +678,7 @@ function itemOf(
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
     ...(message.via !== undefined && CHAT_SERVICES.includes(message.via) && { via: message.via }),
+    ...whoseOf(message),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
@@ -949,6 +1006,7 @@ function outgoing(
     ...(message.call && { callId: message.call.id }),
     // Where its turn was bound as it was queued, whatever its bot moved to since.
     ...(turn.worksOn !== undefined && { waitsFor: turn.worksOn }),
+    ...whoseOf(message),
   };
 }
 
@@ -1347,7 +1405,8 @@ function staticFoldOf(
     else if (kind === "approval") {
       const card = approvalCard(req, botId);
       // One the engine's restart closed says so, and only that one (`closedByRestart`).
-      approvals.push(req.closedByRestart ? { ...card, reason: "engine-restarted" } : card);
+      const reason = req.closedByRestart ? "engine-restarted" : req.unanswered ? "run-ended" : null;
+      approvals.push(reason === null ? card : { ...card, reason });
     }
   }
   const unkept = unkeptAnswers(record);

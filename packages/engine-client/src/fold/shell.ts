@@ -23,6 +23,7 @@ import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
 import {
   offeredBy,
+  type DeviceTunnel,
   type Shell,
   type ShellAgent,
   type ShellBot,
@@ -30,7 +31,7 @@ import {
   type ShellTask,
   type ShellTunnel,
 } from "@clawtrate/engine/wire";
-import { cardId } from "./cards.ts";
+import { cardId, settingAsked } from "./cards.ts";
 
 /** The model an account offers first: no model named, so the agent runs its own default. */
 export const DEFAULT_MODEL = "default";
@@ -77,6 +78,13 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
           status: bot.ruleStatus,
         },
       }),
+    ...(bot.askFirst !== undefined && { askFirst: [...bot.askFirst] }),
+    ...(bot.canAsk !== undefined && {
+      canAsk: {
+        ...(bot.canAsk.without && { without: [...bot.canAsk.without] }),
+        connected: bot.canAsk.connected,
+      },
+    }),
     ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
     ...(bot.allowedAt !== undefined && { allowedAt: [...bot.allowedAt] }),
     ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),
@@ -87,6 +95,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
+    ...(bot.cantChat === true && { cantChat: true as const }),
+    ...(bot.cantStartMain === true && { cantStartMain: true as const }),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
   };
@@ -184,6 +194,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
     ...(asking.byOwner === true && { byOwner: true }),
+    ...settingAsked(asking.requestId),
     ...(asking.live === true && { live: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
@@ -262,6 +273,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const }),
+    ...(task.cantChange === true && { cantChange: true as const }),
+    ...(task.cantDelete === true && { cantDelete: true as const }),
   };
 }
 
@@ -403,6 +416,8 @@ export function foldShell(
     ?.slice(0, MAX_WORK_MACHINES)
     .map((machine) => machineOf(machine, offers));
   const sameMachines = JSON.stringify(workMachines) === JSON.stringify(state.workMachines);
+  // Whether its bots can work on one: an engine that says nothing runs none there.
+  const elsewhere = shell.botsElsewhere === true;
   const running = importOf(shell);
   const sameImport = JSON.stringify(running) === JSON.stringify(state.engineImport);
   // Whether this computer joined another engine, and its last move there.
@@ -433,10 +448,13 @@ export function foldShell(
   const held$ = state.connection.lan;
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
   // Tailscale: to the engine's owner, all the shell says of it but its name and its command; to
-  // anyone else, whether it serves the engine and could, once the engine could look.
-  const tunnel = owner ? tunnelOf(shell.tunnel) : lookedTunnel(shell.tunnel);
+  // anyone else, and from an engine that sent only a device's part, whether it serves the engine
+  // and could, once the engine could look.
+  const full = shell.tunnel !== undefined && "looking" in shell.tunnel ? shell.tunnel : undefined;
+  const tunnel = owner && full ? tunnelOf(full) : lookedTunnel(shell.tunnel);
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
+  const makesNone = shell.cantMakeBots === true;
   const sameOwner = ownersDevice === (state.connection.ownersDevice === true);
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
@@ -457,6 +475,8 @@ export function foldShell(
     sameTunnel &&
     sameOwner &&
     sameMachines &&
+    elsewhere === (state.botsElsewhere === true) &&
+    makesNone === (state.cantMakeBots === true) &&
     sameWork &&
     sameJoining
   )
@@ -464,7 +484,7 @@ export function foldShell(
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
-  const { botTeams: _teams, ...rest } = others;
+  const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...rest } = others;
   const { lan: _gone, tunnel: _tunnel, ownersDevice: _was, ...connection } = state.connection;
   return {
     ...rest,
@@ -472,6 +492,8 @@ export function foldShell(
     ...(serviceLinks && { serviceLinks }),
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
+    ...(elsewhere && { botsElsewhere: true as const }),
+    ...(makesNone && { cantMakeBots: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,
@@ -508,7 +530,7 @@ const LOOK_REASONS: readonly TunnelLookReason[] = [
  * The shell's tunnel as anyone but the owner keeps it: whether it serves the engine and could, once
  * the engine could look. Before, and when a look failed, it isn't known.
  */
-function lookedTunnel(tunnel: ShellTunnel | undefined): TunnelState | undefined {
+function lookedTunnel(tunnel: ShellTunnel | DeviceTunnel | undefined): TunnelState | undefined {
   const { on = false, available = false, reason } = tunnel ?? {};
   const looked = available || (reason !== undefined && reason !== "failed");
   return looked ? { on, available } : undefined;

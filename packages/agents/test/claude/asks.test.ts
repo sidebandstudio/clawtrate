@@ -18,6 +18,7 @@ import {
   SKILL_COMMAND_ASKS,
 } from "../../src/claude/asks.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
+import { OpenWork } from "../../src/settle.ts";
 import { codexFolder } from "../codex-folder.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
@@ -1137,6 +1138,63 @@ describe("the hook before each tool is used, when asking", () => {
       expect(await hook(tool)).toEqual({});
       expect(await decided(asks, events, 9, tool, { command: "ls" })).toBe("allowed");
     }
+  });
+
+  it("#4320: a bot that asks about a connected tool starts its helpers in the foreground, a helper's own too, and nothing else about a call changes", async () => {
+    const at = folder();
+    const said = (askFirst: string[], tool: string, input: object, by = {}, every = false) =>
+      new Asks(
+        () => {},
+        ...([
+          every,
+          undefined,
+          at,
+          undefined,
+          undefined,
+          undefined,
+          every,
+          false,
+          askFirst,
+        ] as const),
+      ).beforeTool("t", hookInput(at, tool, { ...input }, by));
+    const mail = ["mcp__mail__send"];
+    const updatedInput = { ...HELP, run_in_background: false };
+    const held = { hookEventName: "PreToolUse", updatedInput };
+    const left = { ...HELP, run_in_background: true };
+    for (const by of [{}, HELPERS[0]]) {
+      for (const input of [HELP, left])
+        expect(await said(mail, "Agent", input, by)).toEqual({ hookSpecificOutput: held });
+      expect(await said(mail, "Agent", updatedInput, by)).toEqual({});
+      // A command stays in the background. So does a workflow, which has no foreground.
+      const command = { command: "npm test", run_in_background: true };
+      expect(await said(mail, "Bash", command, by)).toEqual({});
+      expect(await said(mail, "Workflow", { script: "return 1;" }, by)).toEqual({});
+    }
+    expect(await said(mail, "Agent", left, {}, true)).toEqual({
+      hookSpecificOutput: { ...held, permissionDecision: "ask" },
+    });
+    expect(await said([], "Agent", left)).toEqual({});
+  });
+
+  it("#4320: an approval its turn's end closed says nobody answered it, and one the program took back doesn't", async () => {
+    const open = new OpenWork();
+    const events: AgentEvent[] = [];
+    const asks = new Asks(
+      (event) => (events.push(event), open.track(event)),
+      true,
+      undefined,
+      folder(),
+    );
+    const taken = new AbortController();
+    const first = asks.decide("t", "mcp__mail__send", {}, { ...options(1), signal: taken.signal });
+    taken.abort();
+    expect(await first).toMatchObject({ behavior: "deny" });
+    expect(events.at(-1)).toMatchObject({ status: "dismissed" });
+    expect(events.at(-1)).not.toHaveProperty("unanswered");
+    const second = asks.decide("t", "mcp__mail__send", {}, options(2));
+    asks.forget("t");
+    expect(open.settle("t")).toMatchObject([{ status: "dismissed", unanswered: true }]);
+    expect(await second).toMatchObject({ behavior: "deny" });
   });
 
   it("answers nothing with full access", async () => {

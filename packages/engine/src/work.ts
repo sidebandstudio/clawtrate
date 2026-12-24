@@ -968,6 +968,8 @@ export function startWork(options: WorkOptions): Work {
         movesWeekLimit: boolean;
         /** And that a bot moved to it goes on asking before each use of a tool. */
         askFirst: boolean;
+        /** Which of `MOVED_LIMITS` it said a bot moved to it arrives with. */
+        movesLimits: readonly unknown[];
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -1102,9 +1104,9 @@ export function startWork(options: WorkOptions): Work {
             toolServer: {
               ...proxy.server,
               // The home makes its own ticket for the same work item, and puts it in this one's place.
-              ticket(turnId, itemId) {
+              ticket(turnId, itemId, within) {
                 const ticket = randomBytes(24).toString("base64url");
-                send({ kind: "ticket", sid, ticket, turnId, itemId });
+                send({ kind: "ticket", sid, ticket, turnId, itemId, within });
                 return ticket;
               },
             },
@@ -1468,6 +1470,7 @@ export function startWork(options: WorkOptions): Work {
           moves: frame.moves === true,
           movesWeekLimit: frame.movesWeekLimit === true,
           askFirst: typeof frame.askFirst === "object",
+          movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
         // Read each time it is said: what a program can be held to goes by its last look.
@@ -1568,6 +1571,7 @@ export function startWork(options: WorkOptions): Work {
         linked.version,
         linked.movesWeekLimit,
         linked.askFirst,
+        linked.movesLimits,
       );
     },
     async open(asked, own = {}, link) {

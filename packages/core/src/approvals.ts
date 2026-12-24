@@ -248,6 +248,18 @@ export function firstUnseen(text: string): string | undefined {
 const codeOf = (char: string): string =>
   `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`;
 
+/**
+ * The lines of the engine's own card, to its owner or for one of its settings: what is asked, then
+ * what a yes does. None for any other request, and for one that says it in one line.
+ */
+export function ownersLines(
+  { ownerOnly, byOwner, setting }: { ownerOnly?: true; byOwner?: true; setting?: string },
+  prompt: string,
+): string[] {
+  const lines = prompt.split("\n");
+  return byOwner || ((ownerOnly || setting !== undefined) && lines.length > 1) ? lines : [];
+}
+
 /** The last part of a path: "notes.md". */
 export const fileName = (path: string): string => path.split(/[\\/]/u).pop() || path;
 
@@ -418,12 +430,18 @@ export type ApprovalCard = {
   action?: ApprovalAction;
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
+  /** On the engine, the person's connected accounts were closed for its chat while it was open. */
+  accountsClosed?: true;
   /**
    * On the engine, only its owner may allow it, by their own app or a device they marked as theirs;
    * `you` says whether this connection may.
    */
   byOwner?: true;
-  /** On such a card, what its no is called: "Not now", "Don't allow". */
+  /** On the engine, it was asked because the bot asks about this tool before each use. */
+  ruleAsked?: true;
+  /** On the engine, the bot asks to change this setting of Clawtrate's own, in the engine's words. */
+  setting?: string;
+  /** On a card for the owner or for a setting, what its no is called: "Not now", "Don't allow". */
   declineLabel?: string;
   /** On the card of a message to T3 Code: whether a yes sends it or starts a thread with it. */
   t3Code?: "send" | "start";

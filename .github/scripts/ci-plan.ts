@@ -147,6 +147,10 @@ const DESKTOP_TEST_PATHS = [
   "e2e-updates/**",
   "e2e-packaged/desktop-driver.ts",
   "e2e-packaged/windows.ts",
+  // The update tests walk the first window on Windows with the upgrade trial's probe.
+  "e2e-packaged/windows-beta/app.ts",
+  "e2e-packaged/windows-beta/first-window.ts",
+  "e2e-packaged/real-update/verdict.ts",
 ];
 
 // The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
@@ -213,6 +217,8 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
+  // The upgrade trial's first-window probe. DESKTOP_TEST_PATHS has the trial files it loads.
+  "apps/desktop/test/windows-trial-native.test.ts",
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/agents/test/windows-attachments.test.ts",
@@ -221,6 +227,7 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/tailscale-stand-in.ts",
   "packages/engine-client/test/engine.ts",
   "packages/engine/test/files.test.ts",
+  "packages/engine/test/held-start.test.ts",
   "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
   "packages/engine/test/socket.ts",
@@ -302,6 +309,14 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/key-words.ts",
   // Paired devices asks whether one is the owner's in the engine's own words.
   "packages/engine/src/devices/mark-words.ts",
+  // Updates says why there is no update in the engine's own words.
+  "packages/engine/src/update-words.ts",
+  // Removing one, and turning sharing off, say what a bot's card for it says.
+  "packages/engine/src/devices/paired-words.ts",
+  // The delete dialog says what goes and what stays in the words a bot's card for it uses.
+  "packages/engine/src/bots/delete-words.ts",
+  // The sidebar says why a change to the computers didn't work in the words of a bot's line for it.
+  "packages/engine/src/computer-stop-words.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
@@ -586,6 +601,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/restart-review.test.ts",
   "packages/engine/test/turn-reads.test.ts",
   "packages/engine/test/chat-work.test.ts",
+  "packages/engine/test/chat-service-read.test.ts",
   "packages/engine/test/chat-service-work.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",
@@ -1112,7 +1128,6 @@ async function main(args: string[]): Promise<void> {
   const event = env.GITHUB_EVENT_NAME ?? "";
   const prBase =
     event === "pull_request" ? pullRequestBase(env.GITHUB_SHA, env.PR_HEAD) : undefined;
-  if (prBase) appendFileSync(env.GITHUB_OUTPUT!, `pr-base=${prBase}\n`);
   const committed = (base: string | undefined, head: string | undefined) =>
     base && head ? changed(() => diffNames(process.cwd(), base, head)) : null;
   const files =

@@ -27,14 +27,18 @@ import {
   SETTING_CHANGE_NOTHING_TO_UNDO,
   settingCommand,
   settingNotTheOwner,
+  SETTINGS,
 } from "../src/setting-changes.ts";
 import { NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
+import { askAgain, setMessagesFrom, setReadsAboutYou } from "../src/tools/access-settings.ts";
 import {
+  removeSubscription,
   renameSubscription,
   setNewBotsStart,
   setRunTimeLimit,
 } from "../src/tools/change-setting.ts";
+import { messageBot } from "../src/tools/message-bot.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { commandScope } from "../src/wire/scopes.ts";
@@ -71,13 +75,22 @@ interface Card {
   requestId: string;
   prompt: string;
   options: unknown;
+  /** The whole of what its words cut. */
+  text?: string | undefined;
 }
 
 /**
  * A record with Ada on Codex, two more Codex subscriptions, Work and Home, and her main task; and a
  * call of `set_new_bots_start` as Ada, in the run going in that task.
  */
-function setting({ permissions = "full" }: { permissions?: "full" | "ask" } = {}) {
+function setting({
+  permissions = "full",
+  more = [],
+}: {
+  permissions?: "full" | "ask";
+  /** More bots, by name; each one's id is its name's place here: "more-0". */
+  more?: string[];
+} = {}) {
   const path = recordPath();
   const record = testRecord(path, {
     newId: randomUUID,
@@ -86,9 +99,22 @@ function setting({ permissions = "full" }: { permissions?: "full" | "ask" } = {}
   const db = new DatabaseSync(path);
   db.prepare(
     `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
-     VALUES ('ada', 'Ada', 'null', 'codex', ?, 0, 'ready', 'codex')`,
+     VALUES ('ada', 'Ada', 'null', 'codex', ?, 0, 'ready', 'codex'),
+       ('kit', 'Kit', 'null', 'codex', 'full', 0, 'ready', 'codex'),
+       ('otto', 'Otto', 'null', 'codex', 'full', 0, 'ready', 'codex')`,
   ).run(permissions);
+  for (const [index, name] of more.entries())
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+       VALUES (?, ?, 'null', 'codex', 'full', 0, 'ready', 'codex')`,
+    ).run(`more-${index}`, name);
   db.close();
+  /** Puts into the record what no command here can. */
+  const write = (sql: string) => {
+    const own = new DatabaseSync(path);
+    own.exec(sql);
+    own.close();
+  };
   let at = 1000;
   const commit = (kind: string, payload: Record<string, unknown>) =>
     record.commit({ id: randomUUID(), kind, payload, at: ++at });
@@ -125,6 +151,23 @@ function setting({ permissions = "full" }: { permissions?: "full" | "ask" } = {}
     ok("turn.begin", { turnId: run.turnId! });
     return run.turnId!;
   };
+  /** The run a message from Kit began, sent as its `message_bot` sends it; its id. */
+  const messaged = async () => {
+    const kits = record.view((state) => state.mainTask("kit")!.id);
+    ok("message.send", { taskId: kits, text: "Ask Ada." });
+    const from = record.snapshot(kits).turns.at(-1)!.id;
+    ok("turn.begin", { turnId: from });
+    const started = { count: 0 };
+    await messageBot.run({ bot: "Ada", message: "Change your settings." }, {
+      ...{ ...context(), botId: "kit", taskId: kits, turnId: from },
+      startedThisTurn: () => started,
+    } as unknown as ToolContext);
+    const main = record.view((state) => state.mainTask("ada")!.id);
+    taskId = record.shell().tasks.find((each) => each.botId === "ada" && each.id !== main)!.id;
+    const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+    ok("turn.begin", { turnId });
+    return turnId;
+  };
   const ended = (turnId: string) => ok("turn.end", { turnId, status: "finished" });
   /** The cards the tool put up, each as the record kept it when it was asked. */
   const cards: Card[] = [];
@@ -147,7 +190,10 @@ function setting({ permissions = "full" }: { permissions?: "full" | "ask" } = {}
       async awaitAnswer(turnId: string, requestId: string, open: () => boolean) {
         if (!open()) return undefined;
         const request = record.view((state) => state.request(turnId, requestId))!;
-        cards.push({ requestId, prompt: String(request.prompt), options: request.options });
+        cards.push({
+          ...{ requestId, prompt: String(request.prompt), options: request.options },
+          text: request.text,
+        });
         meanwhile.shift()?.();
         const answer = answers.shift();
         // As the server takes a person's answer: the record first, then the call learns it.
@@ -175,7 +221,7 @@ function setting({ permissions = "full" }: { permissions?: "full" | "ask" } = {}
   const undo = (changeId: string) => commit("setting.undo", { changeId });
   const requests = () => record.snapshot(taskId).requests;
   return {
-    ...{ record, ok, commit, work, home, asked, routine, ended },
+    ...{ record, write, ok, commit, work, home, asked, routine, messaged, ended },
     taskId: () => taskId,
     ...{ cards, answers, meanwhile, call, run, startsOn, lines, changeOf, undo, requests },
   };
@@ -350,10 +396,10 @@ describe("#3873: a bot changes a setting from its chat", () => {
       {
         requestId: expect.stringMatching(/^tool-setting:new-bots-start:codex:/),
         prompt: ASKS("Work"),
-        // Allow and Decline only: never Always allow.
+        // Allow and Don't allow only: never Always allow.
         options: [
           { id: "allow_once", label: "Allow" },
-          { id: "decline", label: "Decline" },
+          { id: "decline", label: "Don't allow" },
         ],
       },
     ]);
@@ -531,6 +577,142 @@ describe("#3873: a bot renames a subscription", () => {
   });
 });
 
+describe("#3873: a bot removes a named subscription", () => {
+  type Setting = ReturnType<typeof setting>;
+  const remove = (s: Setting, subscription = s.work) =>
+    s.call(removeSubscription, { subscription });
+  /** Puts bots on Work, as their settings do. */
+  const onWork = (s: Setting, ...bots: string[]) => {
+    for (const botId of bots) s.ok("bot.update", { botId, agent: "codex", subscription: s.work });
+  };
+  const runsOn = (s: Setting, id: string) => s.record.view((state) => state.bot(id)!.subscription);
+  const there = (s: Setting) => s.record.view((state) => state.subscription(s.work) !== undefined);
+  const LEAVES = " This can't be undone. Sign-in data may stay on the bot's computer.";
+
+  it("#3873: it always asks, saying which bots move and where, and Allow does that in one commit with a line without Undo", async () => {
+    const s = setting();
+    onWork(s, "ada", "kit");
+    // The person's own message, to a bot that never asks.
+    s.asked();
+    s.answers.push(DECLINE, ALLOW);
+    expect(await remove(s)).toEqual({ refused: DECLINED });
+    expect(there(s)).toBe(true);
+    expect(s.lines()).toEqual([]);
+
+    const said = `Ada removed ${NAME("Work")}; 2 bots moved to Codex.`;
+    expect(await remove(s)).toBe(`${said} The task shows a line saying so.`);
+    expect(s.cards.map((card) => card.prompt)).toEqual(
+      Array(2).fill(`Remove ${NAME("Work")}? Ada and Kit move to Codex.${LEAVES}`),
+    );
+    expect(cardSetting(s.cards[0]!.requestId)).toBe(`subscription-removed:${s.work}`);
+    expect(commandScope(settingCommand(`subscription-removed:${s.work}`)!)).toBe("manage");
+    expect(there(s)).toBe(false);
+    expect([runsOn(s, "ada"), runsOn(s, "kit")]).toEqual(["codex", "codex"]);
+    const [line] = s.lines();
+    expect(line!.text).toBe(said);
+    const { changeId, replacedBy } = line!.change!;
+    // Said to be replaced by itself, so no app offers an Undo that couldn't be done.
+    expect(replacedBy).toBe(changeId);
+    const kinds = s.record
+      .eventsAfter(0)
+      .filter((event) => event.commandId === changeId)
+      .map((event) => event.kind);
+    expect(kinds).toContain("subscription.removed");
+    expect(kinds.at(-1)).toBe("message.sent");
+    expect(s.undo(changeId).receipt).toMatchObject({
+      status: "refused",
+      error: SETTING_CHANGE_NOTHING_TO_UNDO,
+    });
+  });
+
+  it("#3873: its bots go where the agent's new bots start, and with none on it the card names none and says where new ones start", async () => {
+    const s = setting();
+    s.ok("subscription.default.set", { agent: "codex", subscription: s.home });
+    onWork(s, "kit");
+    s.asked();
+    s.answers.push(ALLOW, ALLOW);
+    await remove(s);
+    expect(s.cards[0]!.prompt).toBe(
+      `Remove ${NAME("Work")}? Kit moves to ${NAME("Home")}.${LEAVES}`,
+    );
+    expect(s.lines()[0]!.text).toBe(`Ada removed ${NAME("Work")}; 1 bot moved to ${NAME("Home")}.`);
+    expect(runsOn(s, "kit")).toBe(s.home);
+
+    const alone = setting();
+    // Where new bots start itself: they start on the agent's own again.
+    alone.ok("subscription.default.set", { agent: "codex", subscription: alone.work });
+    alone.asked();
+    alone.answers.push(ALLOW);
+    await remove(alone);
+    expect(alone.cards[0]!.prompt).toBe(
+      `Remove ${NAME("Work")}? New Codex bots start on Codex again.${LEAVES}`,
+    );
+    expect(alone.lines()[0]!.text).toBe(`Ada removed ${NAME("Work")}.`);
+    expect(alone.startsOn()).toBe("codex");
+  });
+
+  it("#3873: the card opens to every bot that moves where it cuts their names", async () => {
+    const s = setting({ more: ["Ana", "Bo"] });
+    onWork(s, "ada", "kit", "more-0", "more-1");
+    s.asked();
+    s.answers.push(DECLINE);
+    await remove(s);
+    const [card] = s.cards;
+    expect(card!.prompt).toMatch(/\? \w+, \w+ and 2 more move to Codex\. This can't be undone\./);
+    const [where, all] = card!.text!.split(": ");
+    expect(where).toBe("Moving to Codex");
+    expect(all!.split(", ").sort()).toEqual(["Ada", "Ana", "Bo", "Kit"]);
+  });
+
+  it("#3873: a deleted bot that can come back moves too, and the card and the line count it", async () => {
+    const s = setting();
+    onWork(s, "kit", "otto");
+    s.write("UPDATE bots SET status = 'removed' WHERE id = 'otto'");
+    s.asked();
+    s.answers.push(ALLOW);
+    await remove(s);
+    expect(s.cards[0]).toMatchObject({
+      prompt: `Remove ${NAME("Work")}? Kit and 1 deleted bot move to Codex.${LEAVES}`,
+      text: "Moving to Codex: Kit, Otto (deleted)",
+    });
+    expect(s.lines()[0]!.text).toBe(`Ada removed ${NAME("Work")}; 2 bots moved to Codex.`);
+    expect([runsOn(s, "kit"), runsOn(s, "otto")]).toEqual(["codex", "codex"]);
+  });
+
+  it("#3873: Allow removes nothing once the bots on it aren't the card's, also where another has the same name", async () => {
+    const s = setting({ more: ["Kit"] });
+    onWork(s, "kit");
+    s.asked();
+    s.answers.push(ALLOW, ALLOW);
+    s.meanwhile.push(
+      () => onWork(s, "otto"),
+      () => {
+        s.ok("bot.update", { botId: "kit", agent: "codex", subscription: "codex" });
+        onWork(s, "more-0");
+      },
+    );
+    expect(await remove(s)).toEqual({ refused: CHANGED });
+    expect([runsOn(s, "kit"), runsOn(s, "otto")]).toEqual([s.work, s.work]);
+    s.ok("bot.update", { botId: "otto", agent: "codex", subscription: "codex" });
+    expect(await remove(s)).toEqual({ refused: CHANGED });
+    expect(runsOn(s, "more-0")).toBe(s.work);
+    expect(there(s)).toBe(true);
+    expect(s.lines()).toEqual([]);
+  });
+
+  it("#3873: an agent's own subscription is refused in the command's own words, with no card", async () => {
+    const s = setting();
+    s.asked();
+    expect(await remove(s, "codex")).toEqual({
+      refused: "The default subscription cannot be changed.",
+    });
+    expect(await remove(s, "no-such")).toEqual({
+      refused: "That subscription isn't listed. Call list_subscriptions for the ids.",
+    });
+    expect(s.cards).toEqual([]);
+  });
+});
+
 describe("#3873: a bot sets how long a reply may take", () => {
   const limit = (s: ReturnType<typeof setting>) =>
     s.record.view((state) => state.settings().turnLimitMinutes);
@@ -588,6 +770,387 @@ describe("#3873: a bot sets how long a reply may take", () => {
     expect(commandScope(settingCommand("turn-limit:every-bot")!)).toBe("manage");
     expect(limit(s)).toBe(50);
     expect(s.lines()).toEqual([]);
+  });
+});
+
+describe("#3873: a bot changes its own access", () => {
+  type Setting = ReturnType<typeof setting>;
+  const ada = (s: Setting) => s.record.view((state) => state.bot("ada")!);
+  const texts = (s: Setting) => s.lines().map(({ text }) => text);
+
+  describe("which bots may message it", () => {
+    const messages = (s: Setting, on: boolean, bot?: string) =>
+      s.call(setMessagesFrom, { on, ...(bot !== undefined && { bot }) });
+
+    it("#3873: a bot stops taking another bot's messages at once, also when it asks before changes, and Undo lets that bot in again", async () => {
+      const s = setting({ permissions: "ask" });
+      s.asked();
+      const said = "Ada no longer takes messages from Kit.";
+      expect(await messages(s, false, "kit")).toBe(`${said}${TOLD}`);
+      expect(s.cards).toEqual([]);
+      expect(ada(s).closedTo).toEqual(["kit"]);
+      expect(s.lines()).toMatchObject([
+        { text: said, change: { setting: "messages-from:ada", from: null, to: ["kit"] } },
+      ]);
+      expect(await messages(s, false, "Kit")).toBe("It is like that already. Nothing was changed.");
+      expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+      expect(ada(s).closedTo).toBeNull();
+      expect(s.lines()[0]!.change!.undoneText).toBe("Ada takes messages from Kit again.");
+    });
+
+    it("#3873: letting a bot message it again always asks on a card, also in the person's own run of a bot that never asks", async () => {
+      const s = setting();
+      s.ok("bot.update", { botId: "ada", closedTo: ["kit", "otto"] });
+      s.asked();
+      s.answers.push(DECLINE, ALLOW);
+      expect(await messages(s, true, "Kit")).toEqual({ refused: DECLINED });
+      expect(ada(s).closedTo).toEqual(["kit", "otto"]);
+      const said = "Ada takes messages from Kit again.";
+      expect(await messages(s, true, "Kit")).toBe(`${said}${TOLD}`);
+      expect(s.cards.map((card) => card.prompt)).toEqual([
+        "Let Ada take messages from Kit again?",
+        "Let Ada take messages from Kit again?",
+      ]);
+      expect(ada(s).closedTo).toEqual(["otto"]);
+      expect(cardSetting(s.cards[0]!.requestId)).toBe("messages-from:ada");
+      expect(commandScope(settingCommand("messages-from:ada")!)).toBe("manage");
+    });
+
+    it("#3873: with no bot named it is every other bot, and one let in alone leaves the others out by name", async () => {
+      const s = setting();
+      s.ok("bot.update", { botId: "ada", closedTo: ["kit"] });
+      s.asked();
+      await messages(s, false);
+      expect(ada(s).closedTo).toBe("all");
+      s.answers.push(ALLOW, ALLOW);
+      await messages(s, true, "Kit");
+      expect(ada(s).closedTo).not.toContain("kit");
+      expect(ada(s).closedTo).toContain("otto");
+      await messages(s, true);
+      expect(ada(s).closedTo).toBeNull();
+      expect(texts(s)[0]).toBe("Ada no longer takes messages from other bots.");
+      // "Bot" is the record's own first bot.
+      expect(s.cards[0]).toMatchObject({ prompt: "Let Ada take messages from Kit again?" });
+      expect(texts(s)[1]).toBe("Ada takes messages from Kit again.");
+      expect(s.cards[1]!.prompt).toMatch(
+        /^Let Ada take messages from (Bot and Otto|Otto and Bot) again\?$/,
+      );
+      // Undone from the last to the first, each puts back just what it replaced.
+      for (const index of [2, 1, 0])
+        expect(s.undo(s.changeOf(index)).receipt.status).toBe("accepted");
+      expect(ada(s).closedTo).toEqual(["kit"]);
+      expect(s.lines()[0]!.change!.undoneText).toBe(
+        "Ada takes messages from other bots again, except Kit.",
+      );
+    });
+
+    it("#3873: a card that lets several bots in and cuts their names opens to all of them, who is let in first", async () => {
+      const s = setting({ more: ["Ana", "Bo", "Cy"] });
+      const closedTo = ["more-0", "more-1", "more-2", "kit"];
+      s.ok("bot.update", { botId: "ada", closedTo });
+      s.asked();
+      s.answers.push(DECLINE, DECLINE);
+      await messages(s, true);
+      expect(s.cards[0]).toMatchObject({
+        prompt: "Let Ada take messages from Ana, Bo and 2 more again?",
+        text: "Let in: Ana, Bo, Cy, Kit",
+      });
+      // One let in alone is in the sentence, however many stay out.
+      await messages(s, true, "Kit");
+      expect(s.cards[1]!.prompt).toBe("Let Ada take messages from Kit again?");
+      expect(s.cards[1]!.text).toBeUndefined();
+      // Several let in by a bot that took none.
+      const words = (from: unknown, to: unknown) =>
+        s.record.view((state) => SETTINGS["messages-from"]!.words(state, "ada", from, to))!;
+      expect(words("all", closedTo)).toMatchObject({
+        card: "Let Ada take messages from other bots again, except Ana, Bo and 2 more?",
+        whole: expect.stringMatching(
+          /^Let in: (Bot, Otto|Otto, Bot)\nStill left out: Ana, Bo, Cy, Kit$/,
+        ),
+      });
+    });
+
+    it("#3873: a card that lets one bot in is for that very bot, not for another of its name", async () => {
+      const s = setting({ more: ["Kit"] });
+      const others = s.record.view((state) => state.bots().map(({ id }) => id));
+      const lets = (one: string) => {
+        const to = others.filter((id) => id !== one && id !== "ada");
+        return s.record.view((state) => SETTINGS["messages-from"]!.words(state, "ada", "all", to))!;
+      };
+      expect(lets("kit").card).toBe("Let Ada take messages from Kit again?");
+      expect(lets("more-0").card).toBe(lets("kit").card);
+      expect([lets("kit").standsFor, lets("more-0").standsFor]).toEqual([["kit"], ["more-0"]]);
+    });
+
+    it("#3873: a name two other bots have is refused, saying so", async () => {
+      const s = setting({ more: ["kit"] });
+      s.asked();
+      expect(await messages(s, false, "KIT")).toEqual({
+        refused: expect.stringMatching(
+          /^More than one of your bots is called [Kk]it\. Nothing was changed\.$/,
+        ),
+      });
+      expect(ada(s).closedTo).toBeNull();
+      // By its id it is one bot.
+      expect(await messages(s, false, "more-0")).toContain(
+        "Ada no longer takes messages from kit.",
+      );
+    });
+
+    it("#3873: a bot that isn't there, or itself, is refused, and the person's own choice in Settings takes the Undo", async () => {
+      const s = setting();
+      s.asked();
+      for (const bot of ["Nobody", "Ada"])
+        expect(await messages(s, false, bot)).toEqual({
+          refused: "No other bot has that name. Nothing was changed.",
+        });
+      await messages(s, false, "Kit");
+      // The same list again is no change, and neither is another setting of the bot.
+      s.ok("bot.update", { botId: "ada", closedTo: ["kit"] });
+      s.ok("bot.update", { botId: "ada", usesProfile: false });
+      expect(s.lines()[0]!.change!.replacedBy).toBeUndefined();
+      const person = s.ok("bot.update", { botId: "ada", edit: { closedTo: { add: ["otto"] } } });
+      expect(s.lines()[0]!.change!.replacedBy).toBe(person.receipt.commandId);
+      expect(s.undo(s.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGE_CHANGED_SINCE });
+      expect(ada(s).closedTo).toEqual(["kit", "otto"]);
+    });
+  });
+
+  describe("whether it reads About you", () => {
+    const reads = (s: Setting, on: boolean) => s.call(setReadsAboutYou, { on });
+
+    it("#3873: a bot stops reading About you at once, and Undo gives it back", async () => {
+      const s = setting({ permissions: "ask" });
+      s.asked();
+      const said = "Ada no longer reads About you.";
+      expect(await reads(s, false)).toBe(`${said}${TOLD}`);
+      expect(s.cards).toEqual([]);
+      expect(ada(s).usesProfile).toBe(false);
+      expect(texts(s)).toEqual([said]);
+      expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+      expect(ada(s).usesProfile).toBe(true);
+      expect(s.lines()[0]!.change!.undoneText).toBe("Ada reads About you again.");
+    });
+
+    it("#3873: reading About you again always asks on a card, and the person's own switch takes the Undo", async () => {
+      const s = setting();
+      s.ok("bot.update", { botId: "ada", usesProfile: false });
+      s.asked();
+      s.answers.push(DECLINE, ALLOW);
+      expect(await reads(s, true)).toEqual({ refused: DECLINED });
+      expect(ada(s).usesProfile).toBe(false);
+      expect(await reads(s, true)).toBe(`Ada reads About you again.${TOLD}`);
+      expect(s.cards[0]!.prompt).toBe("Let Ada read About you?");
+      expect(ada(s).usesProfile).toBe(true);
+      const person = s.ok("bot.update", { botId: "ada", usesProfile: false });
+      expect(s.lines()[0]!.change!.replacedBy).toBe(person.receipt.commandId);
+      expect(await reads(s, false)).toBe("It is like that already. Nothing was changed.");
+    });
+  });
+
+  describe("what it does without asking", () => {
+    const PUSH = { kind: "command", command: "git push" };
+    const again = (s: Setting, action: string) => s.call(askAgain, { action });
+    /** The agent asks to do `action`; whether a card opened for it. */
+    const asks = (s: Setting, turnId: string, action: Record<string, unknown>) => {
+      const requestId = randomUUID();
+      const options = [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Decline" },
+      ];
+      s.ok("turn.request", {
+        ...{ turnId, requestId, kind: "approval", prompt: "Allow this?", options, status: "open" },
+        action: { ...action, exact: true },
+      });
+      const open = s.record.view((state) => state.request(turnId, requestId))!.status === "open";
+      return { requestId, open };
+    };
+    /** The person's own "Always allow" of `action`. */
+    const always = (s: Setting, turnId: string, action: Record<string, unknown>) => {
+      const { requestId } = asks(s, turnId, action);
+      const answer = { optionId: "allow_once", always: true };
+      return s.ok("request.answer", { turnId, requestId, answer });
+    };
+
+    it("#3873: ask_again takes one action off at once, so the next one opens a card, and Undo allows it again", async () => {
+      const s = setting({ permissions: "ask" });
+      const turnId = s.asked();
+      always(s, turnId, PUSH);
+      always(s, turnId, { kind: "tool", tool: "WebSearch" });
+      expect(asks(s, turnId, PUSH).open).toBe(false);
+      const said = "Ada asks again before running git push.";
+      expect(await again(s, "git push")).toBe(`${said}${TOLD}`);
+      expect(s.cards).toEqual([]);
+      expect(ada(s).allowed).toEqual([{ kind: "tool", tool: "WebSearch" }]);
+      expect(asks(s, turnId, PUSH).open).toBe(true);
+      expect(s.lines()).toMatchObject([{ text: said, change: { from: PUSH, to: null } }]);
+      expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+      expect(ada(s).allowed).toEqual([{ kind: "tool", tool: "WebSearch" }, PUSH]);
+      expect(s.lines()[0]!.change!.undoneText).toBe(
+        "Ada may run git push without asking, as before.",
+      );
+      expect(asks(s, turnId, PUSH).open).toBe(false);
+    });
+
+    it("#3873: a person's newer Always allow of the same action takes the Undo, and another action's leaves it", async () => {
+      const s = setting();
+      const turnId = s.asked();
+      always(s, turnId, PUSH);
+      await again(s, "git push");
+      always(s, turnId, { kind: "command", command: "git status" });
+      expect(s.lines()[0]!.change!.replacedBy).toBeUndefined();
+      const person = always(s, turnId, PUSH);
+      expect(s.lines()[0]!.change!.replacedBy).toBe(person.receipt.commandId);
+      expect(s.undo(s.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGE_CHANGED_SINCE });
+      expect(ada(s).allowed).toHaveLength(2);
+    });
+
+    it("#3873: ask_again never puts an action on the list: one that isn't there is refused, with what is", async () => {
+      const s = setting();
+      const turnId = s.asked();
+      expect(await again(s, "git push")).toEqual({
+        refused: "There is nothing you do without asking by an Always allow. Nothing was changed.",
+      });
+      always(s, turnId, { kind: "file_change", paths: ["/bots/ada/notes.md"] });
+      expect(await again(s, "git push")).toEqual({
+        refused:
+          "That isn't on what you do without asking. Nothing was changed. On it: " +
+          '"/bots/ada/notes.md".',
+      });
+      const { of, to } = { of: `ada:${"0".repeat(16)}`, to: PUSH };
+      const forged = s.commit("setting.change.bot", {
+        ...{ botId: "ada", taskId: s.taskId(), turnId, setting: "asks-again", of, to },
+      });
+      expect(forged.receipt.status).toBe("refused");
+      expect(ada(s).allowed).toEqual([{ kind: "file_change", path: "/bots/ada/notes.md" }]);
+      expect(await again(s, "/bots/ada/notes.md")).toBe(
+        `Ada asks again before changing notes.md once Ask before changes is on.${TOLD}`,
+      );
+    });
+
+    it("#3873: Undo of an action a rule has come to stop says only that it is back on the list", async () => {
+      const s = setting();
+      const turnId = s.asked();
+      always(s, turnId, PUSH);
+      always(s, turnId, { kind: "tool", tool: "WebSearch" });
+      await again(s, "git push");
+      await again(s, "WebSearch");
+      s.ok("bot.update", { botId: "ada", rules: { deny: ["Bash", "WebSearch"] } });
+      const undone = (index: number) => {
+        expect(s.undo(s.changeOf(index)).receipt.status).toBe("accepted");
+        return s.lines()[index]!.change!.undoneText;
+      };
+      const back = "is back on what Ada may do without asking. A rule still stops it.";
+      expect(undone(0)).toBe(`git push ${back}`);
+      expect(undone(1)).toBe(`Searching the web ${back}`);
+      expect(ada(s).allowed).toHaveLength(2);
+    });
+
+    it("#3873: a command that ends with a line break comes off by its words, and the exact one first", async () => {
+      const s = setting({ permissions: "ask" });
+      const turnId = s.asked();
+      const spaced = { kind: "command", command: " git push\n" };
+      always(s, turnId, spaced);
+      always(s, turnId, PUSH);
+      const said = `Ada asks again before running git push.${TOLD}`;
+      expect(await again(s, "git push")).toBe(said);
+      expect(ada(s).allowed).toEqual([spaced]);
+      expect(await again(s, "git push")).toBe(said);
+      expect(ada(s).allowed).toEqual([]);
+    });
+
+    it("#3873: a file's card opens to its whole path", async () => {
+      const s = setting({ permissions: "ask" });
+      const first = s.asked();
+      always(s, first, { kind: "file_change", paths: ["/bots/ada/notes.md"] });
+      s.ended(first);
+      s.routine();
+      s.answers.push(DECLINE);
+      await again(s, "/bots/ada/notes.md");
+      expect(s.cards[0]).toMatchObject({
+        prompt: "Make Ada ask again before changing notes.md?",
+        text: "/bots/ada/notes.md",
+      });
+    });
+
+    it("#3873: a long tool name is cut in the card, which opens to the whole of it", async () => {
+      const s = setting({ permissions: "ask" });
+      const tool = `Render${"a".repeat(80)}`;
+      const first = s.asked();
+      always(s, first, { kind: "tool", tool });
+      s.ended(first);
+      s.routine();
+      s.answers.push(DECLINE);
+      await again(s, tool);
+      expect(s.cards[0]).toMatchObject({
+        prompt: `Make Ada ask again before using ${tool.slice(0, 60)}…?`,
+        text: tool,
+      });
+    });
+
+    it("#3873: in a routine's run taking an action off asks with one card", async () => {
+      const s = setting();
+      const first = s.asked();
+      always(s, first, { kind: "tool", tool: "WebSearch" });
+      s.ended(first);
+      s.routine();
+      s.answers.push(DECLINE);
+      expect(await again(s, "WebSearch")).toEqual({ refused: DECLINED });
+      expect(s.cards[0]!.prompt).toBe(
+        "Make Ada ask again before searching the web once Ask before changes is on?",
+      );
+      expect(ada(s).allowed).toHaveLength(1);
+    });
+
+    it("#3873: a long command is cut in the card, which opens to the whole of it, and in the line", async () => {
+      const s = setting({ permissions: "ask" });
+      const command = `git push origin ${"a".repeat(80)} --dry-run`;
+      const first = s.asked();
+      always(s, first, { kind: "command", command });
+      always(s, first, PUSH);
+      s.ended(first);
+      s.routine();
+      s.answers.push(ALLOW, DECLINE);
+      const cut = `${command.slice(0, 60)}…`;
+      expect(await again(s, command)).toBe(`Ada asks again before running ${cut}.${TOLD}`);
+      expect(s.cards[0]).toMatchObject({
+        prompt: `Make Ada ask again before running ${cut}?`,
+        text: command,
+      });
+      // A command its card shows whole has nothing more to open.
+      await again(s, "git push");
+      expect(s.cards[1]!.text).toBeUndefined();
+    });
+  });
+
+  it("#3873: another bot's message changes none of them, and gets no card", async () => {
+    const s = setting();
+    const first = s.asked();
+    const requestId = randomUUID();
+    s.ok("turn.request", {
+      ...{ turnId: first, requestId, kind: "approval", prompt: "Allow this?", status: "open" },
+      options: [{ id: "allow_once", label: "Allow" }],
+      action: { kind: "tool", tool: "WebSearch", exact: true },
+    });
+    const answer = { ...ALLOW, always: true };
+    s.ok("request.answer", { turnId: first, requestId, answer });
+    s.ended(first);
+    await s.messaged();
+    const before = ada(s);
+    expect(before.allowed).toHaveLength(1);
+    const calls: [Tool, Record<string, unknown>][] = [
+      [setMessagesFrom, { on: false, bot: "Kit" }],
+      [setReadsAboutYou, { on: false }],
+      [askAgain, { action: "WebSearch" }],
+    ];
+    for (const [tool, input] of calls)
+      expect(await s.call(tool, input)).toEqual({
+        refused:
+          "You can change this only when the person asks you to in the chat. Nothing was changed.",
+      });
+    expect(s.cards).toEqual([]);
+    expect(s.lines()).toEqual([]);
+    expect(ada(s)).toEqual(before);
   });
 });
 
@@ -743,7 +1306,7 @@ describe("#3873: who may answer a setting's card and undo its line", () => {
       prompt: ASKS("Work"),
       options: [
         { id: "allow_once", label: "Allow" },
-        { id: "decline", label: "Decline" },
+        { id: "decline", label: "Don't allow" },
       ],
     });
     for (const given of [ALLOW, { ...ALLOW, always: true }])
@@ -844,11 +1407,18 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     });
   }
 
-  it("#3617: a Manager's words rename no subscription and set no time limit, and each refusal names where Settings has it", async () => {
+  it("#3617: a Manager's words rename or remove no subscription, install no agent, update no engine, set no time limit and change no bot's access, and each refusal names where Settings has it", async () => {
     const rename = (work: string) => ({ subscription: work, name: "Client" });
     for (const [tool, input, place] of [
       ["rename_subscription", rename, "Settings › Providers"],
+      ["remove_subscription", (work: string) => ({ subscription: work }), "Settings › Providers"],
+      ["install_agent", () => ({ agent: "codex" }), "Settings › Providers"],
+      ["check_for_update", () => ({}), "Settings › Updates"],
+      ["update_clawtrate", () => ({ when: "idle" }), "Settings › Updates"],
+      ["cancel_update", () => ({}), "Settings › Updates"],
       ["set_run_time_limit", () => ({ minutes: 30 }), "Settings › General"],
+      ["set_messages_from", () => ({ on: false }), "the bot's settings"],
+      ["set_reads_about_you", () => ({ on: false }), "the bot's settings"],
     ] as const) {
       const e = await shared("full");
       e.plays.set("Change it.", [

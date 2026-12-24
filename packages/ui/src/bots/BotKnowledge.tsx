@@ -24,6 +24,7 @@ import {
 import { noteFilesChanged } from "../files-read.ts";
 import { stillMotion } from "../rail-motion.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { holdWords } from "../unsent-here.ts";
 import {
   ADD_FILE,
   CAME_WITH_IMPORT,
@@ -80,7 +81,7 @@ import {
   VIEW_FILE,
   type ReferenceUse,
 } from "./knowledge-words.ts";
-import { usePageDraft, usePageGives, type DraftKind } from "./page-drafts.ts";
+import { forgetSkillEdit, usePageDraft, usePageGives, type DraftKind } from "./page-drafts.ts";
 import type { ShownChanges } from "./use-changes.ts";
 import "./knowledge.css";
 
@@ -158,8 +159,13 @@ const DRAFT: DraftKind<Draft> = {
     draft.fileName !== PASTED_NAME ||
     draft.stepsName !== null ||
     draft.stepsWhen !== null,
-  // What a picked file holds is kept as a message's files are.
-  inMemory: (draft) => draft.file !== null,
+  // What a picked file holds stays in memory, as a message's files do: its typed names are kept.
+  stored: (draft) =>
+    draft.file === null
+      ? draft
+      : draft.fileName === draft.file && draft.stepsName === null && draft.stepsWhen === null
+        ? null
+        : { ...draft, file: null, text: "" },
   parse: ({ use, text, fileName, scope, stepsName, stepsWhen }) =>
     (use === "file" || use === "memory" || use === "steps") &&
     typeof text === "string" &&
@@ -252,6 +258,12 @@ export function KnowledgePage({
   const card = useRef<HTMLDivElement>(null);
   const [draft, changeDraft] = usePageDraft(DRAFT, connection, botId);
   const { use, text, file, fileName, scope, stepsName, stepsWhen } = draft;
+  // A picked file's text isn't kept: while it is here, it holds what a restart would end.
+  const picked = file !== null;
+  useEffect(() => {
+    holdWords("knowledge", picked);
+    return () => holdWords("knowledge", false);
+  }, [picked]);
   const change = (next: Partial<Draft>) => changeDraft((was) => ({ ...was, ...next }));
   // A give outlives its page: opened again meanwhile, the page still waits for it.
   const [gives, beginGive] = usePageGives("knowledge", connection, botId);
@@ -536,6 +548,7 @@ export function KnowledgePage({
           name: what.name,
           stamp: await stamp(),
         });
+        forgetSkillEdit(connection.gatewayId, botId, what.name);
       }
       announce(what.kind === "memory" ? MEMORY_REMOVED : removedLine(what.name));
       setConfirm(null);

@@ -285,9 +285,45 @@ export function addedLineWords(
 }
 
 /**
+ * Words that ended a bot's use of the owner's connected accounts in a chat. Those from a device that
+ * wasn't marked say how its owner gets the accounts back, always in a new chat: the mark counts for
+ * what it says from then on. `machine` is the engine's computer, where a device is marked, and
+ * `here` the one this app runs on, which a sentence names only as "this Mac" or "this PC".
+ */
+export function accountsEndedWords(
+  line: Extract<EngineLine, { kind: "accounts-ended" }>,
+  bot: string,
+  machine: string,
+  here = machine,
+): string {
+  const { device, mark, works } = line;
+  if (device !== undefined && mark === "done")
+    return (
+      `This chat has messages from before ${device} was marked as yours, so ${bot} can't use your ` +
+      "connected accounts here. Start a new chat."
+    );
+  if (device !== undefined) {
+    const next =
+      mark === "can"
+        ? `Mark it on ${machine}, then start a new chat.`
+        : works === "here"
+          ? `Start a new chat ${/^this (Mac|PC)$/.test(here) ? `on ${here}` : "here"}.`
+          : works === "marked"
+            ? "Start a new chat on a device that's marked as yours."
+            : `Mark another of your devices on ${machine}, then start a new chat on it.`;
+    return `${device} isn't marked as yours, so ${bot} can't use your connected accounts in this chat. ${next}`;
+  }
+  return (
+    `${line.name ?? "Someone else"} ${line.answered ? "answered" : "wrote"} here, so this chat ` +
+    "can't use the owner's connected accounts any more. A new chat can."
+  );
+}
+
+/**
  * What a line says; `bot` is the task's bot's name, and `botId` its id, which a bot's move needs
  * to say whom it moved (without it, that line has no words here). `working` is a line's own action
- * under way (Undo, on a bot's made line or its own rename). A line with an action gets only its
+ * under way (Undo, on a bot's made line or its own rename), and `machine` the engine's computer as
+ * a sentence names it (`machineName`), for a line that names it. A line with an action gets only its
  * words; its buttons and what became of them are the screen's. Null for a kind this build doesn't
  * know.
  */
@@ -296,6 +332,7 @@ export function engineLineWords(
   bot: string,
   working = false,
   botId?: string,
+  machine = "your computer",
 ): EngineLineWords | null {
   switch (line.kind) {
     case "fresh-start":
@@ -329,7 +366,9 @@ export function engineLineWords(
           ? `${line.name} was removed.`
           : working
             ? `Removing ${line.name}…`
-            : `${bot} made ${line.name}.`,
+            : line.copyOf === undefined
+              ? `${bot} made ${line.name}.`
+              : `${bot} made a copy of ${line.copyOf}, called ${line.name}.`,
       );
     case "bot-renamed":
       return plain(
@@ -361,6 +400,12 @@ export function engineLineWords(
       return plain(runSettingLineWords(line, bot, working));
     case "routine-changed":
       return plain(routineLineWords(line, bot, working));
+    case "accounts-ended":
+      return plain(accountsEndedWords(line, bot, machine));
+    case "run-stopped":
+      return plain(
+        `${line.you ? "You" : (line.name ?? (line.owner ? "The owner" : "Someone else"))} stopped this.`,
+      );
     default:
       return null;
   }

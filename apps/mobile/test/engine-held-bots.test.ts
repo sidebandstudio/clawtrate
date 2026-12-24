@@ -1,7 +1,7 @@
 // Home on iPhone on the engine (#53), rendered: Home over a real engine in this process
 // (fixtures/engine-chat.ts) whose bots Otto and Pip have a task each, Otto's answered. Recent shows
 // the task preview and Bots shows the time; no bot is lifted as the Main Bot, whatever its ID; New bot shows on a
-// connection that writes; and with every bot hidden on this phone, Home says Show hidden bots.
+// connection that may manage bots; and with every bot hidden on this phone, Home says Show hidden bots.
 // Hiding, moving and swiping on the engine, kept on this phone and with no bot pin, are in
 // engine-home-arrangement.test.ts. Every name and text is invented.
 
@@ -511,5 +511,17 @@ describe("Home on the engine", () => {
     const drawn = await home();
     expect(drawn.chat.me.client.state.connection.canOperate).toBe(true);
     expect(has(drawn, "new-bot-open")).toBe(true);
+  });
+
+  it("#5010: Home offers New bot only to a person who may manage bots, as the owner alone may", async () => {
+    const owner = await home();
+    expect(owner.chat.me.client.state.connection.canManage).toBe(true);
+    expect(has(owner, "new-bot-open")).toBe(true);
+    const member = await home([], undefined, false, false, (state) => ({
+      ...state,
+      connection: { ...state.connection, canManage: false },
+    }));
+    expect(member.chat.me.client.state.connection.canOperate).toBe(true);
+    expect(has(member, "new-bot-open")).toBe(false);
   });
 });

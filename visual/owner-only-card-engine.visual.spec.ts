@@ -1,6 +1,7 @@
 // A card only the owner can allow, a bot opening Codex's sign-in page, on the engine (#4299), at
 // 1440 and at phone width, dark then light: on another device it offers Deny alone and says where
-// it can be allowed, and on the owner's own Mac it offers both. The transcript is the engine
+// it can be allowed, and on the owner's own Mac it offers both. One that adds a computer (#3873) says
+// what a yes does and where it goes, with nothing to open. The transcript is the engine
 // client's fold of a made-up record (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
@@ -12,6 +13,25 @@ import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const AT = NOW.getTime();
 const NOTE = "This can only be allowed in Clawtrate on Studio.";
+const ADDS = [
+  "Add mini-2 to your computers",
+  "Clawtrate connects to it over SSH, and installs itself there if it isn't yet.",
+  "Address: box.example",
+];
+const REMOVES = {
+  ssh: [
+    "Remove Clawtrate from Office",
+    "Its own name is mini-2.",
+    "Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on Office.",
+    "Clawtrate on Studio is showing Office now, and leaves it.",
+    "This can't be undone, but adding Office again brings its bots back.",
+  ],
+  code: [
+    "Take Office off your computers",
+    "Its bots keep working there. Clawtrate on Studio no longer shows them.",
+    "This can't be undone, but you can add Office again with a new code.",
+  ],
+};
 const OWNER = ["read", "operate", "manage", "owner"];
 const DEVICE = ["read", "operate", "manage"];
 
@@ -146,6 +166,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const card = await show(page, record({ ownerOnly: true }, prompt), OWNER, "dark");
         await expect(card.getByText(prompt, { exact: true })).toBeVisible();
         await picture(card, "owner-only-card-named-dark-phone.png");
+      });
+
+    // The engine sends the address to the owner's own devices alone.
+    for (const [where, scopes, lines, buttons] of [
+      ["owner", OWNER, ADDS, ["Allow", "Don't allow"]],
+      ["elsewhere", DEVICE, ADDS.slice(0, 2), ["Don't allow"]],
+    ] as const)
+      test(`#3873: a card that adds a computer says what happens there, with its address where it is sent, ${where}`, async ({
+        page,
+      }) => {
+        const held = record({ ownerOnly: true }, lines.join("\n"));
+        const card = await show(page, held, [...scopes], "dark");
+        await expect(card.locator(".request-title")).toHaveText(lines[0]!);
+        await expect(card.locator(".request-reason")).toHaveText(lines.slice(1));
+        await expect(card.locator(".request-actions button")).toHaveText([...buttons]);
+        await expect(card.getByText(NOTE)).toHaveCount(where === "elsewhere" ? 1 : 0);
+        await expect(card.locator("summary")).toHaveCount(0);
+        await picture(card, `owner-only-card-adds-${where}-dark-${size.name}.png`);
+      });
+
+    for (const [kind, lines] of Object.entries(REMOVES))
+      test(`#3873: a card that removes a computer says what becomes of its bots, ${kind}`, async ({
+        page,
+      }) => {
+        const held = record({ ownerOnly: true }, lines.join("\n"));
+        const card = await show(page, held, OWNER, "dark");
+        await expect(card.locator(".request-title")).toHaveText(lines[0]!);
+        await expect(card.locator(".request-reason")).toHaveText(lines.slice(1));
+        await expect(card.locator(".request-actions button")).toHaveText(["Allow", "Don't allow"]);
+        await picture(card, `owner-only-card-removes-${kind}-dark-${size.name}.png`);
       });
 
     test("#4299: a card without the mark offers both on another device", async ({ page }) => {

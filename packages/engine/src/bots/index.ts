@@ -34,9 +34,11 @@ import {
   parseBotSettings,
   PERMISSIONS,
   PICTURE_FILES,
+  withClosedTo,
   withLabel,
   type Bot,
   type BotAgent,
+  type BotClosedTo,
   type BotPermissions,
   type PictureFile,
   type PictureInput,
@@ -195,6 +197,8 @@ export interface NewBot {
    * place of `job`, `instructions`, `instructionsFrom`, `soul` and `picture`.
    */
   copyOf?: string;
+  /** Who may not message it, as the record has it; everyone may by default. */
+  closedTo?: BotClosedTo | null;
   /**
    * With `copyOf`: reads the files the record says the person gave that bot. Each it still has is
    * copied into the new one's `references/`; nothing else of that folder is.
@@ -699,7 +703,7 @@ function* creating(
       input.id === undefined
         ? claimFolder(root, folderFor(name), calls)
         : claimExact(root, input.id, calls);
-    const bot: Bot = { id: claim.id, ...fields };
+    const bot: Bot = { id: claim.id, ...fields, ...withClosedTo(input.closedTo) };
     writeNewFile(temp, "bot.json", botJson(bot));
     flushFolder(temp);
     const into = claim;
@@ -1081,6 +1085,19 @@ export function readBotSkill(root: string, id: string, name: string): string | u
     const [file] = ownSkillFiles(root, id, [name]);
     if (file === undefined) return undefined;
     return readOwn(openBot(root, id, "read").folder, file, BOT_FILE_MAX_BYTES)?.text;
+  });
+}
+
+/**
+ * Which skill of its name the bot's own skill at `file` (`ownSkillFiles`) is: when its folder was
+ * made, which a change of its text, its archive and Undo all leave as it was. Undefined where the
+ * disk doesn't say.
+ */
+export function skillMade(root: string, id: string, file: string): string | undefined {
+  return guard(label(id), () => {
+    const { folder } = openBot(root, id, "read");
+    const at = lstatSync(join(folder, ...file.split("/").slice(0, -1)), { bigint: true });
+    return at.birthtimeNs === 0n ? undefined : String(at.birthtimeNs);
   });
 }
 

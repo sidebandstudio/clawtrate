@@ -6,6 +6,7 @@
 //   long       a long answer waits
 //   first      an answer in the person's own direct messages waits, as an earlier request asked
 //   closed     the same, where that request's account can't be allowed any more
+//   read       an answer for #desk waits that was written after reading the channel
 //   late       a message that got here late waits for a start
 //   several    a late message, and two answers: all wait
 //   posting    an answer is on its way to #desk
@@ -37,6 +38,7 @@ const SCENES = [
   "long",
   "first",
   "closed",
+  "read",
   "late",
   "several",
   "posting",
@@ -68,7 +70,7 @@ const FILES = [
 
 type Reply = NonNullable<ServiceWaitCard["reply"]>;
 /** One message of the chat, asked `ago` minutes before now, and what waits or became of it. */
-type Row = Partial<Pick<ServiceWaitCard, "stands" | "service" | "place" | "readFirst">> & {
+type Row = Partial<Pick<ServiceWaitCard, "stands" | "service" | "place" | "read" | "readFirst">> & {
   ask?: string;
   ago?: number;
   reply?: Partial<Reply>;
@@ -80,6 +82,7 @@ const ROWS: Record<WaitsScene, Row[]> = {
   long: [{ reply: { text: LONG } }],
   first: [{ place: null, readFirst: { accounts: ["desk@example.com"], canAllow: true } }],
   closed: [{ place: null, readFirst: { accounts: ["desk@example.com"], canAllow: false } }],
+  read: [{ read: "channel" }],
   late: [{ stands: "start", ago: 210 }],
   several: [
     { stands: "start", ago: 210, ask: "Is the cleanup done?" },
@@ -127,7 +130,7 @@ export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number
   const turns: NonNullable<TaskRows["turns"]> = [];
   cards = ROWS[scene].map((row, index) => {
     const { ago = 5, ask = ASK, place = "#desk", reply, service = "slack", stands = "post" } = row;
-    const { readFirst } = row;
+    const { read, readFirst } = row;
     const seq = index + 1;
     const [messageId, turnId] = [`asked-${seq}`, `turn-${seq}`];
     const sentAt = now - ago * MINUTE;
@@ -169,6 +172,7 @@ export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number
       messageId,
       turnId: stands === "start" ? null : turnId,
       ...(readFirst && { direct: true as const, readFirst }),
+      ...(read && { read }),
       ...(stands !== "start" && {
         reply: {
           files: [],

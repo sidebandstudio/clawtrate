@@ -4,6 +4,7 @@ import {
   NO_FAST_MODE,
   halfWords,
   type Bot,
+  type BotBinding,
   type BridgeCommand,
   type ClawtrateState,
   type Task,
@@ -248,6 +249,8 @@ it.each(["ask", "full"] as const)(
           name: "Pip",
           bot: { ...client.state.bots[0]!, permissions, allowed: [action] },
           shown: { ...(await open()), connectedAt: client.state.connection.connectedAt },
+          offer: undefined,
+          t3Code: false,
         }),
       ),
     );
@@ -924,6 +927,7 @@ async function checkProfileEffort(available: boolean) {
       provider: "demo",
       model: "one",
       effort: "high",
+      shownEffort: null,
       stamp,
     });
     // The profile reads its settings again once the save is answered.
@@ -1204,6 +1208,110 @@ it("#3451 #3540: a bot's effort is the system's menu of its levels, in the syste
   } finally {
     if (view) await act(async () => view!.unmount());
     client.stop();
+  }
+});
+
+/**
+ * Pip's profile, drawn from the store as it changes, with its effort menu on `low` and the bot's
+ * own effort, as the store's binding has it, in its settings read.
+ */
+async function effortMenu() {
+  const { client, open } = fixture(true);
+  const setEffort = (effort: string) =>
+    client.store.update((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        bindings: [{ botId, provider: "demo", model: "one", effort } as BotBinding],
+      },
+    }));
+  setEffort("low");
+  client.readProfileSettings.mockImplementation(async () => ({
+    ...SETTINGS,
+    effort: { text: client.store.get().accounts.bindings[0]!.effort!, cut: false },
+  }));
+  client.readProfileModel.mockResolvedValue({
+    provider: "demo",
+    id: "one",
+    name: "Demo One",
+    available: true,
+    levels: ["low", "medium", "high"],
+    defaultLevel: null,
+    supportsFast: false,
+  });
+  const send = vi.fn(async (command: BridgeCommand) =>
+    command.type === "setBotEffort" ? undefined : refuse(command),
+  );
+  runtime.mockReturnValue({
+    client,
+    send,
+    redact: (s: string) => s,
+    redactExcerpt: (s: string) => s,
+  });
+  const stamp = await open();
+  function Live() {
+    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    return createElement(BotProfile, {
+      bot: state.bots[0]!,
+      state,
+      stamp,
+      left: 0,
+      reader: createProfileReader(),
+      visible: true,
+      onBack: vi.fn(),
+      onRoutines: vi.fn(),
+      onUsage: vi.fn(),
+      onFiles: vi.fn(),
+      onDelete: vi.fn(),
+    });
+  }
+  let view: ReactTestRenderer | undefined;
+  await act(async () => {
+    view = create(
+      createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
+    );
+  });
+  const picker = () => view!.root.findAll((n) => n.type === ("Picker" as never))[0];
+  await act(() => until(() => picker()?.props.selection === "low"));
+  return {
+    client,
+    setEffort,
+    picker: () => picker()!,
+    sent: () => send.mock.calls.filter(([command]) => command.type === "setBotEffort"),
+    end: async () => {
+      await act(async () => view!.unmount());
+      client.stop();
+    },
+  };
+}
+
+it("#1707: the effort menu reads again when another device changes the effort, and sends the effort it showed", async () => {
+  const { setEffort, picker, sent, end } = await effortMenu();
+  try {
+    await act(async () => setEffort("medium"));
+    await act(() => until(() => picker()?.props.selection === "medium"));
+    await act(async () => picker().props.onSelectionChange("high"));
+    expect(sent()).toEqual([[expect.objectContaining({ effort: "high", shownEffort: "medium" })]]);
+  } finally {
+    await end();
+  }
+});
+
+it("#1707: an effort pressed after the connection changed sends nothing", async () => {
+  const { client, picker, sent, end } = await effortMenu();
+  try {
+    const press = picker().props.onSelectionChange;
+    // Pressed before the profile is drawn again for the new connection.
+    await act(async () => {
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: 2_000 },
+      }));
+      press("high");
+    });
+    expect(sent()).toEqual([]);
+  } finally {
+    await end();
   }
 });
 

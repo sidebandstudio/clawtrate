@@ -16,23 +16,31 @@ import { isPairedDeviceCommand } from "../apps/desktop/src/main/paired-device-co
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/memory.ts";
+import { setMacAccess } from "../packages/engine/src/tools/mac-access.ts";
 import { setMacLevel } from "../packages/engine/src/tools/mac-level.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
+import { ACCESS_TOOLS } from "../packages/engine/src/tools/access-settings.ts";
+import { ASKED_BOT_TOOLS } from "../packages/engine/src/tools/asked-bots.ts";
 import { SETTING_CHANGE_TOOLS } from "../packages/engine/src/tools/change-setting.ts";
-import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/computers.ts";
+import { DEVICE_TOOLS } from "../packages/engine/src/tools/devices.ts";
+import { installAgent } from "../packages/engine/src/tools/install-agent.ts";
+import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/remove-computer.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
+import { UPDATE_TOOLS } from "../packages/engine/src/tools/update-clawtrate.ts";
 import { SETTINGS_TOOLS as SUBSCRIPTION_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
 import { tempDir } from "./temp-dir.ts";
 
 /** The bot tools that make a change Settings makes. */
 const SETTINGS_TOOLS = [
   ...SUBSCRIPTION_TOOLS,
+  installAgent,
   signInAgent,
   setJob,
   setInstructions,
   setAsking,
+  setMacAccess,
   setMacLevel,
   ...RUN_SETTING_TOOLS,
   // What a person adds or changes in a bot's memory and in About you.
@@ -40,9 +48,14 @@ const SETTINGS_TOOLS = [
   replaceMemoryTool,
   // The settings a bot changes with one line and one Undo for all (`setting-changes.ts`).
   ...SETTING_CHANGE_TOOLS,
+  ...ACCESS_TOOLS,
+  // What Settings does to one of the person's bots, when they ask for it in a chat.
+  ...ASKED_BOT_TOOLS,
+  ...DEVICE_TOOLS,
+  ...UPDATE_TOOLS,
 ];
 /** What the engine offers: its own list, and what it adds on a Mac its bots may use. */
-const OFFERED = [...TOOLS, setMacLevel];
+const OFFERED = [...TOOLS, setMacAccess, setMacLevel];
 
 const ROOT = join(import.meta.dirname, "..");
 const UI = join(ROOT, "packages/ui/src");
@@ -71,14 +84,14 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 47;
+const NOT_YET = 26;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
   // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on;
   // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off, as
   // `set_week_limit` does the weekly one; `set_mac_level` puts it on View only at once, and asks the
-  // person for more.
+  // person for more, as `set_mac_access` does for whether it asks before it uses the Mac; `delete_bot` always keeps the bot's folder; `ask_again` takes an action off what it does without asking, and never adds one.
   readonly tools: Readonly<Record<string, string>>;
   /** The actions the Mac app carries out itself when a bot's tool asks it (#3873), and that tool. */
   readonly hostTools: Readonly<Record<string, string>>;
@@ -408,7 +421,7 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
   it("#4093: every engine tool is a Settings tool or one listed as something else", () => {
     const settingsTools = SETTINGS_TOOLS.map((tool) => tool.name);
     expect(sorted(OFFERED.map((tool) => tool.name))).toEqual(
-      sorted([...settingsTools, ...Object.values(parity.hostTools), ...parity.otherTools]),
+      sorted([...settingsTools, ...new Set(Object.values(parity.hostTools)), ...parity.otherTools]),
     );
   });
 
@@ -423,7 +436,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
 
   it("#4093: only actions the engine doesn't answer are listed as the gateway's", () => {
     for (const action of parity.gateway) expect(action in ANSWERED, action).toBe(false);
-    for (const action of Object.keys(parity.tools)) expect(action in ANSWERED, action).toBe(true);
+    // The desktop app makes a person's change of a paired device itself, with the engine's own calls,
+    // which are the ones a bot's tool for it makes (#3873).
+    const devices: string[] = DEVICE_TOOLS.map((tool) => tool.name);
+    for (const [action, tool] of Object.entries(parity.tools))
+      expect(action in ANSWERED, action).toBe(!devices.includes(tool));
     // Which engine this app opens on, and which computer a window shows, are the desktop app's own
     // to change, so no engine answers them.
     const is = (own: (command: BridgeCommand) => boolean) => (type: string) =>

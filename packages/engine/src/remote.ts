@@ -262,6 +262,7 @@ function fitsEvent(event: Members): boolean {
         ITEM_KINDS.has(event.kind as string) &&
         ITEM_STATUSES.has(event.status as string) &&
         isText(event.title) &&
+        maybe(event.within, isText) &&
         maybe(event.detail, isText) &&
         maybe(event.startedTaskId, isText) &&
         maybe(event.engineReceipt, isText) &&
@@ -289,9 +290,11 @@ function fitsEvent(event: Members): boolean {
         (event.options as unknown[]).length <= MOST_OPTIONS &&
         ["open", "answered", "dismissed"].includes(event.status as string) &&
         maybe(event.itemId, isName) &&
+        maybe(event.within, isText) &&
         maybe(event.text, (text) => isText(text) && text.length <= CARD_TEXT_MAX_CHARS) &&
         maybe(event.textCut, (cut) => cut === true) &&
-        maybe(event.ruleAsked, (asked) => asked === true)
+        maybe(event.ruleAsked, (asked) => asked === true) &&
+        maybe(event.secret, (secret) => secret === true)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;
@@ -1062,7 +1065,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
             }
             case "ticket": {
               // A ticket only for the turn its session runs now, as this engine's own makes one.
-              const { sid, ticket, turnId, itemId } = body;
+              const { sid, ticket, turnId, itemId, within } = body;
               const remote = isText(sid) ? link.sessions.get(sid) : undefined;
               const make = remote?.toolServer?.ticket;
               if (make === undefined || !isText(turnId) || turnId !== remote?.turn?.id) return;
@@ -1072,7 +1075,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (remote.tickets.size >= TICKETS_WAITING) {
                 remote.tickets.delete(remote.tickets.keys().next().value!);
               }
-              remote.tickets.set(ticket, make(turnId, itemId));
+              remote.tickets.set(ticket, make(turnId, itemId, isText(within) ? within : undefined));
               return;
             }
             case "tool":

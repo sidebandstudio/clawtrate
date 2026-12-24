@@ -23,11 +23,15 @@ let count = 0;
 export const idAt = (ms: number) =>
   String((BigInt(ms - 1_420_070_400_000) << 22n) + BigInt((count += 1) % 4_096));
 
-export async function createServer({ origin = ORIGIN } = {}) {
+export async function createServer({
+  origin = ORIGIN,
+  reads,
+}: { origin?: string; reads?: true } = {}) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const world = await createWorld({
     listenerKey: publicKey.export({ format: "jwk" }).x!,
     origin,
+    ...(reads && { reads }),
   });
   const gateway = await createGatewayStandIn();
   const pauses: number[] = [];

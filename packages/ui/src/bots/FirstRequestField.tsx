@@ -92,6 +92,7 @@ export function FirstRequestField({
         className="input b-job"
         id="b-request"
         data-testid="first-request"
+        data-keeps-words=""
         rows={grow ? 1 : 2}
         data-grow={grow || undefined}
         maxLength={MAX_FIRST_REQUEST_CHARS}

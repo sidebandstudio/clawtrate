@@ -42,6 +42,8 @@ export type MarkCode = {
   code: string;
   expiresAt: number;
   by: "terminal" | "app";
+  /** Beside `terminal`: the owner's app is open there, and takes the code too. */
+  app: boolean;
   /** What this iPhone is called there, once that engine says it. */
   name: string | undefined;
   line: string | null;
@@ -97,6 +99,7 @@ function codeOf(value: unknown, now: number): MarkCode | null {
         ? expiresAt
         : now + CODE_LASTS_MS,
     by,
+    app: by === "terminal" && app === true,
     name: typeof name === "string" && isDeviceName(name) ? name : undefined,
     line: by === "terminal" ? markLine(program, null) : null,
   };
@@ -228,6 +231,8 @@ export type OwnMarkView = {
         /** Where the command runs, or why there is none; with the command, when there is one. */
         run: string | null;
         line: string | null;
+        /** Under the command, where the owner's app there takes the code too. */
+        orInApp: string | null;
       }
     | {
         kind: "end";
@@ -282,7 +287,7 @@ export function ownMarkView(state: OwnMarkState, there: string): OwnMarkView {
         };
   if (sheet === null) return { row, sheet: null };
   if ("code" in sheet) {
-    const { code, expiresAt, by, name, line } = sheet.code;
+    const { code, expiresAt, by, app, name, line } = sheet.code;
     return {
       row,
       sheet: {
@@ -294,6 +299,7 @@ export function ownMarkView(state: OwnMarkState, there: string): OwnMarkView {
         until: W.goodUntil(clockTime(expiresAt)),
         run: by === "app" ? null : line === null ? W.noCommand(there) : W.runThere(there),
         line,
+        orInApp: app ? W.orInApp(HERE, there, name) : null,
       },
     };
   }

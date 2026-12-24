@@ -17,6 +17,7 @@ import {
   staysLine,
   waitTitle,
   whoSees,
+  writtenLine,
 } from "./service-card-words.ts";
 import type { ServiceWaits, ShownWait } from "./service-waits.ts";
 
@@ -236,6 +237,9 @@ export function ServiceCardView({
           open={open && !hidden}
           onAll={() => setOpened(reply.digest)}
         />
+      )}
+      {shows && wait.read && (
+        <p className="request-foot">{writtenLine({ place: wait.place, read: wait.read })}</p>
       )}
       {stays !== null && <p className="request-foot">{stays}</p>}
       {hidden && <p className="request-foot">{WORDS.hidden}</p>}

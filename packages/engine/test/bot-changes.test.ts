@@ -15,9 +15,16 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { keepChanges, keepCutOff, lookAt, lookKept } from "../src/bots/changes.ts";
+import {
+  keepBefore,
+  keepChanges,
+  keepCutOff,
+  lookAt,
+  lookKept,
+  lookOutside,
+} from "../src/bots/changes.ts";
 import { createBot, linkBotSkills } from "../src/bots/index.ts";
-import { botCallers } from "../src/bots/work.ts";
+import { botCallers, botEffectHandlers } from "../src/bots/work.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { createLibrary } from "../src/library/library.ts";
@@ -111,6 +118,16 @@ async function engine({ team = true, account = true } = {}) {
   const write = (name: string, text: string) => writeFileSync(file(name), text);
   /** Time goes by for what is committed next. */
   const later = (ms: number) => void (at += ms);
+  /** The look as a turn of the bot is about to begin. */
+  const looks = () => lookOutside(record, botsRoot, otto, ++at);
+  /** The lines of what was changed in a chat. */
+  const lines = (taskId: string) =>
+    db
+      .prepare(
+        "SELECT line_json FROM messages WHERE task_id = ? AND role = 'system' ORDER BY rowid",
+      )
+      .all(taskId)
+      .map((row) => JSON.parse(String(row.line_json)) as Frame);
   const changes = (peer: Peer) => ask(peer, "read", "bot.changes", {}) as Promise<Frame[]>;
   return {
     record,
@@ -132,6 +149,8 @@ async function engine({ team = true, account = true } = {}) {
     file,
     write,
     later,
+    looks,
+    lines,
     changes,
   };
 }
@@ -191,9 +210,41 @@ it("#3617: who changed a bot goes when the bot is deleted for good", async () =>
   const e = await engine();
   await instructs(e, e.kit, "Be kind.");
   expect(e.db.prepare("SELECT COUNT(*) AS n FROM bot_changes").get()).toEqual({ n: 1 });
+  expect(e.record.lastLook(e.otto)).toBeDefined();
   e.db.prepare("UPDATE bots SET status = 'removed' WHERE id = ?").run(e.otto);
   e.commit("bot.settle", { botId: e.otto, work: "purge", ok: true });
   expect(e.db.prepare("SELECT COUNT(*) AS n FROM bot_changes").get()).toEqual({ n: 0 });
+  expect(e.record.lastLook(e.otto)).toBeUndefined();
+});
+
+it("#3617: a bot deleted for good is a change of the instructions of the others in its bot teams, from who deleted it", async () => {
+  const e = await engine();
+  for (const id of ["ada", "bea"])
+    e.db
+      .prepare(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+         VALUES (?, ?, 'null', 'codex', 'ask', 1, 'ready', 'codex')`,
+      )
+      .run(id, id);
+  const members = [e.otto, "ada", "bea"].map((botId) => ({ botId, role: "" }));
+  e.commit("botTeam.create", { name: "Trip", goal: null, leadBotId: "ada", members }, OWNERS);
+  e.db.exec("UPDATE bots SET status = 'removed' WHERE id = 'ada'");
+  e.commit("bot.purge", { botId: "ada" }, KITS);
+  const { payload } = e.db
+    .prepare("SELECT payload_json AS payload FROM effects WHERE kind = 'bot.purge'")
+    .get() as { payload: string };
+  const purge = botEffectHandlers(e.record, e.botsRoot)["bot.purge"]!;
+  const effect = { payload: JSON.parse(payload) } as Parameters<typeof purge>[0];
+  const settled = (await purge(effect))!;
+  const { events } = e.commit(settled.kind, settled.payload);
+  for (const botId of [e.otto, "bea"])
+    expect(await e.ask(e.me, "read", "bot.changes", { botId })).toMatchObject([
+      { what: "instructions", by: { name: "kit" } },
+    ]);
+  // Who deleted it is said only there, and nothing is kept of the bot itself.
+  const purged = events.find(({ kind }) => kind === "bot.purged")!;
+  expect(JSON.stringify(purged.payload)).not.toContain("kit");
+  expect(await e.ask(e.me, "read", "bot.changes", { botId: "ada" })).toEqual([]);
 });
 
 it("#3617: with no team nothing is kept of who changed a bot, and what was changed before names nobody", async () => {
@@ -531,6 +582,183 @@ it("#3617: what someone changed and what changed during a run they started are t
   e.itself(mine.turnId, () => e.write("AGENTS.md", "Be brief.\n"));
   expect(e.begins(OWNERS).line).toBeUndefined();
   expect(await e.changes(e.me)).toMatchObject([{ what: "instructions", run: { by: ME } }]);
+});
+
+it("#3617: instructions changed outside a bot's runs are said once in the owner's chat and on its page, with nobody's name", async () => {
+  const e = await engine();
+  e.write("AGENTS.md", "Be kind.\n");
+  e.looks();
+  expect(await e.changes(e.me)).toEqual([]);
+  e.write("AGENTS.md", "Be quick.\n");
+  // Its memory is its own to write.
+  e.write("MEMORY.md", "- Likes tea.\n");
+  e.looks();
+  e.looks();
+  const at = expect.any(Number);
+  expect(await e.changes(e.me)).toEqual([{ what: "instructions", at, outside: true }]);
+  expect(await e.changes(e.kit)).toEqual([]);
+  expect(e.begins(KITS).line).toBeUndefined();
+  const { taskId } = e.begins(OWNERS);
+  expect(e.lines(taskId)).toEqual([
+    {
+      kind: "bot-changed",
+      botId: e.otto,
+      people: [],
+      unknown: true,
+      changes: [{ what: "instructions" }],
+      since: at,
+      at,
+      outside: true,
+    },
+  ]);
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  // The look keeps no text.
+  expect(e.record.lastLook(e.otto)).not.toContain("Be quick.");
+});
+
+it("#3617: what changed outside a bot's runs before a save in Settings is told apart from the save, in a line of its own", async () => {
+  const e = await engine();
+  e.looks();
+  e.write("SOUL.md", "Plans.\n");
+  await instructs(e, e.kit, "Be kind.");
+  expect(await e.changes(e.me)).toMatchObject([
+    { what: "instructions", by: { name: "kit" } },
+    { what: "job", outside: true },
+  ]);
+  const { taskId } = e.begins(OWNERS);
+  const [kits, outside, ...more] = e.lines(taskId);
+  expect(kits).toMatchObject({ people: ["kit"], changes: [{ what: "instructions" }] });
+  expect(kits).not.toHaveProperty("outside");
+  expect(outside).toMatchObject({ people: [], changes: [{ what: "job" }], outside: true });
+  expect(more).toEqual([]);
+});
+
+it("#3617: what a run, a save or the engine itself wrote is not said to have changed outside a bot's runs", async () => {
+  const e = await engine();
+  const outside = async () => (await e.changes(e.me)).filter((each) => each.outside);
+  e.looks();
+  const { turnId } = e.begins(KITS);
+  keepBefore(e.record, turnId, lookAt(e.record, e.botsRoot, e.otto));
+  e.itself(turnId, () => e.write("AGENTS.md", "Be quick.\n"));
+  // While a run goes, what changes is that run's to tell.
+  e.write("AGENTS.md", "Be quicker.\n");
+  e.looks();
+  expect(await outside()).toEqual([]);
+  e.itself(turnId, () => {});
+  e.end(turnId);
+  e.looks();
+  await instructs(e, e.kit, "Be kind.");
+  e.looks();
+  // The engine's own work, such as bringing a bot over or moving it, starts the look again.
+  e.record.keepLastLook(e.otto, null);
+  e.write("AGENTS.md", "Brought over.\n");
+  e.looks();
+  e.db.prepare("UPDATE bots SET works_on = 'studio' WHERE id = ?").run(e.otto);
+  e.write("AGENTS.md", "Moved.\n");
+  e.looks();
+  e.db.prepare("UPDATE bots SET works_on = NULL WHERE id = ?").run(e.otto);
+  e.looks();
+  expect(await outside()).toEqual([]);
+});
+
+it("#3617: with no team nothing is looked at outside a bot's runs", async () => {
+  const e = await engine({ team: false });
+  expect(e.looks()).toBeUndefined();
+  e.write("AGENTS.md", "Be quick.\n");
+  await instructs(e, e.me, "Be brief.");
+  expect(e.record.lastLook(e.otto)).toBeUndefined();
+  expect(e.begins(OWNERS).line).toBeUndefined();
+});
+
+it("#3617: a script the bot's settings run, and instructions in a folder further down, are changes of the bot too", async () => {
+  const e = await engine();
+  const { turnId } = e.begins(KITS);
+  const put = (path: string, text: string) => {
+    mkdirSync(join(e.file(path), ".."), { recursive: true });
+    e.write(path, text);
+  };
+  /** What the turn writing these is kept as; null for no change. */
+  const kept = async (path: string, text: string) => {
+    const before = JSON.stringify(await e.changes(e.me));
+    e.itself(turnId, () => put(path, text));
+    const now = await e.changes(e.me);
+    return JSON.stringify(now) === before ? null : now[0]!.what;
+  };
+  for (const path of ["tools/check.sh", "tools/other.sh", "server.js", "lib/serve.py"])
+    put(path, "One.\n");
+  const command = '"$CLAUDE_PROJECT_DIR"/tools/check.sh --all';
+  const hooks = { Stop: [{ hooks: [{ type: "command", command }] }] };
+  expect(await kept(".claude/settings.json", JSON.stringify({ hooks }))).toBe("allowed");
+  const servers = { tides: { command: "node", args: ["server.js"] } };
+  expect(await kept(".mcp.json", JSON.stringify({ mcpServers: servers }))).toBe("allowed");
+  const toml = '[mcp_servers.tides]\ncommand = "python3"\nargs = ["lib/serve.py"]\n';
+  expect(await kept(".codex/config.toml", toml)).toBe("allowed");
+  for (const path of ["tools/check.sh", "server.js", "lib/serve.py"])
+    expect(await kept(path, "Two.\n"), path).toBe("allowed");
+  for (const path of ["site/CLAUDE.md", "site/docs/AGENTS.md", "notes/CLAUDE.local.md"])
+    expect(await kept(path, "Be kind.\n"), path).toBe("instructions");
+  // The bot's ordinary work is neither.
+  for (const path of ["tools/other.sh", "site/README.md"])
+    expect(await kept(path, "Three.\n"), path).toBeNull();
+});
+
+it("#3617: beside a large folder a bot works in, a change to its instructions is still told apart", async () => {
+  const e = await engine();
+  const { turnId } = e.begins(KITS);
+  mkdirSync(e.file("site"));
+  for (let n = 0; n < 2_001; n += 1) e.write(`site/${n}.txt`, "");
+  e.itself(turnId, () => e.write("AGENTS.md", "Be kind.\n"));
+  expect(await e.changes(e.me)).toMatchObject([{ what: "instructions" }]);
+});
+
+it("#3617: no word of a bot's settings is kept in the record, however long it is", async () => {
+  const e = await engine();
+  const long = "tides-".repeat(50);
+  const words = [long, "tides-short", "tools/tides-check.sh"];
+  mkdirSync(e.file("tools"));
+  e.write("tools/tides-check.sh", "One.\n");
+  e.looks();
+  const servers = { sea: { command: "node", args: ["--header", `Bearer ${words[0]}`, ...words] } };
+  e.write(".mcp.json", JSON.stringify({ mcpServers: servers }));
+  const look = e.looks();
+  // Of these words only the script is a file.
+  const scripts = [...look!.files.files.keys()].filter((path) => path.startsWith("!/"));
+  expect(scripts).toHaveLength(1);
+  const { turnId } = e.begins(KITS);
+  keepBefore(e.record, turnId, look);
+  e.itself(turnId, () => e.write("tools/tides-check.sh", "Two.\n"));
+  expect(await e.changes(e.me)).toMatchObject([{ what: "allowed", run: { by: { name: "kit" } } }]);
+  const tables = e.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+  const kept = tables.map(({ name }) =>
+    JSON.stringify(e.db.prepare(`SELECT * FROM "${String(name)}"`).all()),
+  );
+  // The looks are among what was searched.
+  expect(kept.filter((rows) => rows.includes(scripts[0]!))).toHaveLength(2);
+  for (const rows of kept) expect(rows).not.toContain("tides-");
+});
+
+it("#3617: a skill with instructions of its own that is removed, or put back, is a change of that skill alone", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  e.write("skills/invoices/AGENTS.md", "Be exact.\n");
+  const last = async () =>
+    (await e.changes(e.me)).map(({ what, removed }) => (removed ? `${what} gone` : what));
+  const { archived } = (await e.ask(e.kit, "call", "bot.skill.remove", {
+    name: "invoices",
+  })) as Frame;
+  expect(await last()).toEqual(["skill gone"]);
+  await e.ask(e.kit, "call", "bot.skill.undo", { archived });
+  expect(await last()).toEqual(["skill"]);
+});
+
+it("#3617: what changed outside a bot's runs is told also while a run goes that only answers", async () => {
+  const e = await engine();
+  e.looks();
+  // A run that only answers keeps no look, as it writes none of the bot's files.
+  e.begins(KITS);
+  e.write("AGENTS.md", "Be quick.\n");
+  e.looks();
+  expect(await e.changes(e.me)).toMatchObject([{ what: "instructions", outside: true }]);
 });
 
 it("#3617: a change made in Settings while a turn runs stays theirs who made it", async () => {

@@ -63,6 +63,7 @@ import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts
 import { proposalSummary, type Proposed } from "../../../packages/ui/src/brief/proposals.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
+import { aboutItsMac, macAsk } from "../../../packages/ui/src/needs-you/words.ts";
 import {
   isDocument,
   sentEntries,
@@ -115,7 +116,14 @@ export type ChatRow =
       streaming?: true;
       cut?: "local" | "gateway";
     }
-  | { kind: "thought"; id: string; thought: Thought; revision: number }
+  | {
+      kind: "thought";
+      id: string;
+      thought: Thought;
+      revision: number;
+      /** The run its history item names, for a thought whose step the run hasn't matched. */
+      runId?: string;
+    }
   /** The files a bot handed over, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
@@ -364,9 +372,10 @@ export function chatFaceState(
 ): AvatarState {
   // A message on its way says nothing of the bot (`label`): its face waits for the run.
   if (line && line.label === undefined) return line.state;
+  // A question or approval can keep its task's row older than an earlier run's end.
+  if (task.status === "waiting") return "waiting";
   if (transcript && endedSince(transcript, task.updatedAt)) return "idle";
   switch (task.status) {
-    case "waiting":
     case "blocked":
     case "failed":
       return task.status;
@@ -382,13 +391,19 @@ export function chatReplyIdentity(
 ): string | null {
   const latest = rows.findLast((row) => row.kind === "bot" || row.kind === "files");
   if (!latest) return null;
-  if (latest.kind !== "bot" || latest.id.startsWith("live:") || !transcript) return latest.id;
-  const itemId = latest.id.slice(0, latest.id.lastIndexOf(":t"));
+  if (latest.id.startsWith("live:") || !transcript) return latest.id;
+  // A files row (`files:<item>:<place>`) goes with the reply of the item that handed them over.
+  const files = latest.kind === "files";
+  const itemId = files
+    ? latest.id.slice("files:".length, latest.id.lastIndexOf(":"))
+    : latest.id.slice(0, latest.id.lastIndexOf(":t"));
   const item = transcript.items.findLast((item) => item.id === itemId);
   if (item?.runId) return `live:${item.runId}`;
   const run = transcript.runs.findLast((run) => {
     const place = replyRow(run, transcript.items);
-    return place && messageBubbleKey(place.itemId, place.block) === latest.id;
+    return files
+      ? place?.itemId === itemId
+      : place && messageBubbleKey(place.itemId, place.block) === latest.id;
   });
   return run ? `live:${run.id}` : latest.id;
 }
@@ -537,6 +552,8 @@ function rowsOf(
   run: Run | undefined,
   botName: string,
   botId: string,
+  machine: string | undefined,
+  mac: string | undefined,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
@@ -554,7 +571,7 @@ function rowsOf(
       rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });
       return rows;
     }
-    const words = shownEngineLine(line, botName);
+    const words = shownEngineLine(line, botName, machine);
     if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
     return rows;
   }
@@ -572,7 +589,8 @@ function rowsOf(
   }
   if (item.role === "system") {
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
-    const text = texts.join(" ").trim();
+    const said = texts.join(" ").trim();
+    const text = item.settingChange && aboutItsMac(item.settingChange) ? macAsk(said, mac) : said;
     if (text) rows.push({ kind: "event", id: item.id, text });
     rows.push(...noteRow(item));
     return rows;
@@ -610,6 +628,7 @@ function rowsOf(
         id: value.id,
         thought: value,
         revision: run?.reasoningRevision ?? 0,
+        ...(item.runId ? { runId: item.runId } : {}),
       });
   };
   for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {
@@ -671,6 +690,8 @@ export type Ends = {
   bots?: readonly Pick<Bot, "id" | "name">[];
   /** On the engine, its machine's name: its failed turn's card follows the engine's rule. */
   on?: string | undefined;
+  /** The bots' Mac as this device names it in the engine's words about it (`macAsk`). */
+  mac?: string | undefined;
   modelChanges?: readonly ModelChange[];
 };
 
@@ -810,6 +831,8 @@ export function chatRows(
       transcript.workspaceRoot,
       botName,
       task.botId,
+      ends.on,
+      ends.mac,
       ...steps,
     ];
     rows.push(
@@ -826,6 +849,8 @@ export function chatRows(
           thoughtRun,
           botName,
           task.botId,
+          ends.on,
+          ends.mac,
         ),
       ),
     );

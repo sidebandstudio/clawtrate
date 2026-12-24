@@ -86,6 +86,7 @@ import {
   replyTurnText,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
+import { setMessagesFrom } from "../src/tools/access-settings.ts";
 import {
   CALL_TURN_HEADER,
   MAX_CALLS_HELD,
@@ -2290,6 +2291,51 @@ if (process.argv[2] === "serve") {
     expect(landed).toEqual([]);
   });
 
+  it.each(["direct", "linked"])(
+    "#4830: a screen sharing session that opens in the middle of a text: the bot waits, hears what is in for sure, and has to look again (%s)",
+    async (path) => {
+      const { mac, landed, call, quiets, told } = await atTheMac(path);
+      mac.sessions = 0;
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      mac.typing = (count) => {
+        if (count === 2) mac.sessions = 1;
+      };
+      const { error, text } = await call("computer", { action: "type", text: LINE });
+      expect(error).toBe(true);
+      expect(text).toMatch(
+        /^Typed the first 16 of \d+ characters, ending in "[^"]+", then stopped\. /,
+      );
+      expect(text).toContain(
+        "Don't type that part again. The next few characters may have been typed too. " +
+          "The person used the bot's computer meanwhile, so the rest wasn't sent. " +
+          "Take a fresh screenshot before continuing.",
+      );
+      expect(landed).toHaveLength(2);
+      expect(quiets()).toBe(10);
+      expect(await told()).toBeUndefined();
+      expect((await call("computer", KEY)).error).toBe(true);
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect((await call("computer", KEY)).error).toBe(false);
+    },
+  );
+
+  it("#4830: sessions that come and go for 2 minutes end it with the same words as a person who goes on", async () => {
+    const { mac, clockMac, landed, call, quiets, activity } = await atTheMac();
+    mac.sessions = 0;
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    mac.sessions = 1;
+    clockMac.second = (count) => {
+      if (count % 9 === 0) mac.sessions = mac.sessions === 0 ? 1 : 0;
+    };
+    expect(await call("computer", KEY)).toEqual({
+      error: false,
+      text: "You're using the bot's computer. Tell me when I can go on. Say exactly that, then end your turn.",
+    });
+    expect(quiets()).toBe(120);
+    expect(activity.mock.lastCall).toEqual([null]);
+    expect(landed).toEqual([]);
+  });
+
   it.each([
     "Stop in the chat",
     "Stop on the Mac",
@@ -2616,7 +2662,7 @@ if (process.argv[2] === "serve") {
     }
   });
 
-  it("gives a bot no tool that closes a bot, its own included, to other bots", () => {
+  it("#3873: gives a bot no tool that closes another bot to messages, only itself", () => {
     expect(TOOLS.map((tool) => tool.name)).toEqual([
       "rename_bot",
       "set_bot_picture",
@@ -2652,17 +2698,36 @@ if (process.argv[2] === "serve") {
       "set_fast_mode",
       "set_run_limit",
       "set_week_limit",
+      "set_messages_from",
+      "set_reads_about_you",
+      "ask_again",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
       "add_subscription",
+      "install_agent",
       "sign_in_agent",
       "set_new_bots_start",
       "rename_subscription",
+      "remove_subscription",
       "set_run_time_limit",
+      "copy_bot",
+      "delete_bot",
+      "list_devices",
+      "rename_device",
+      "remove_device",
+      "turn_sharing_off",
+      "check_for_update",
+      "update_clawtrate",
+      "cancel_update",
       "list_computers",
       "connect_computer_again",
+      "rename_computer",
+      "add_computer",
+      "remove_computer",
     ]);
+    // Its one other bot is the one kept out: it names none whose own messages change.
+    expect(Object.keys(setMessagesFrom.input)).toEqual(["on", "bot"]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
       expect(tool.description, tool.name).not.toMatch(/closed/i);
@@ -2673,8 +2738,9 @@ if (process.argv[2] === "serve") {
     // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
     const offered = [...TOOLS, ...T3_CODE_TOOLS];
     const names = offered.map((tool) => tool.name);
-    // One of them is offered only where a bot can use the Mac (#4657).
-    for (const kept of OWN_TOOLS) expect([...names, "set_mac_level"]).toContain(kept);
+    // Two of them are offered only where a bot can use the Mac (#4657, #3873).
+    for (const kept of OWN_TOOLS)
+      expect([...names, "set_mac_access", "set_mac_level"]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
@@ -2683,13 +2749,26 @@ if (process.argv[2] === "serve") {
       "change_routine_message",
       "make_bot",
       "set_effort",
+      "set_messages_from",
+      "set_reads_about_you",
+      "ask_again",
       "set_bot_model",
       "add_subscription",
+      "install_agent",
       "sign_in_agent",
       "set_new_bots_start",
       "rename_subscription",
+      "remove_subscription",
       "set_run_time_limit",
+      "copy_bot",
+      "delete_bot",
+      "rename_device",
+      "remove_device",
+      "turn_sharing_off",
+      "update_clawtrate",
+      "cancel_update",
       "connect_computer_again",
+      "rename_computer",
       "send_to_t3_thread",
       "start_t3_thread",
     ]);
@@ -5744,6 +5823,35 @@ describe("proof that a call is the engine's own", () => {
       ]),
     );
   });
+
+  it.each([
+    { call: "a helper's call", shown: true },
+    { call: "a call that isn't shown, of a helper's helper,", shown: false },
+  ])(
+    "#4320: a run waits while $call of an engine's tool does, and works beside another helper",
+    async ({ shown }) => {
+      const e = await engine();
+      e.commit("settings.set", { turnLimitMinutes: 3 });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { mcp } = await e.client(token);
+      report({ id: "helper", status: "running", title: "Agent" });
+      report({ id: "second", status: "running", title: "Agent", within: "helper" });
+      if (shown) report({ id: "call", status: "running", within: "second" });
+      const ticket = input.toolServer!.ticket!(turnId, "call", "second");
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const given = { question: "Which day?", [ENGINE_TICKET_ARGUMENT]: ticket };
+      void mcp.callTool({ name: "ask_question", arguments: given }).catch(() => undefined);
+      await asked;
+      const turn = () => e.record.snapshot(taskId).turns[0];
+      e.clock.advance(10 * 60_000);
+      expect(turn()).toMatchObject({ status: "running", stopRequested: false });
+      report({ id: "other", status: "running", title: "Agent" });
+      e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+      await vi.waitFor(() => expect(turn()).toMatchObject({ stopReason: "limit" }));
+    },
+  );
 
   it("marks a call that waited on the person's approval once it reaches the handler, with its title, as one row", async () => {
     const e = await engine();

@@ -9,6 +9,7 @@ import {
   type ArchivedTask,
   type MessageHit,
   type MessageSearch,
+  type PersonShown,
   type TaskNameOutcome,
 } from "@clawtrate/core";
 import type { Task } from "@clawtrate/engine/wire";
@@ -16,6 +17,7 @@ import type { EngineClient } from "../client.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { titleOf } from "../fold/shell.ts";
+import { personOf } from "../fold/transcript.ts";
 import { heldTo, heldToHello } from "./bots.ts";
 
 /**
@@ -43,6 +45,7 @@ type Hit = {
   role: string;
   checkInId?: string;
   fromBot?: string;
+  from?: PersonShown;
   createdAt: number;
   excerpt: string;
   excerptPlain?: true;
@@ -63,6 +66,8 @@ function archived(task: Task): ArchivedTask {
     preview: null,
     archivedAt: task.archivedAt,
     updatedAt: task.updatedAt,
+    ...(task.cantChange === true && { cantChange: true as const }),
+    ...(task.cantDelete === true && { cantDelete: true as const }),
   };
 }
 
@@ -182,6 +187,7 @@ export const TASK_LIST_COMMANDS = {
           role,
           ...(hit.checkInId === undefined ? {} : { routine: true as const }),
           ...(typeof hit.fromBot === "string" ? { fromBot: hit.fromBot } : {}),
+          ...(hit.from && { from: personOf(hit.from) }),
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
           ...(hit.excerptPlain ? { plain: true as const } : {}),

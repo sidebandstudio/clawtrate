@@ -4,7 +4,7 @@
 // `too-old`, `too-new`, `gone`), the app on its bots while they load (`loading`) or with them read
 // (`ready`), or an open one
 // with an offer (`device-removed`, `computer-removed`, `opened-without`, `unfinished`,
-// `session-unreadable`, `sharing-off`, `no-secure-storage`), with sharing off too (`…-sharing-off`),
+// `session-unreadable`, `sharing-off`, `no-secure-storage`, `let-in`), with sharing off too (`…-sharing-off`),
 // or with none (`bare`), waiting for a yes there (`waiting`), or that wait ended (`declined`,
 // `expired`, `closed`), or none could start (`nobody`). The app is on its bots, or beside an engine of its own with `-beside`.
 // `answer` (`?backgroundanswer=`) is what every press ends in: `done` unless named.
@@ -27,8 +27,18 @@ const OFFERS = [
   "session-unreadable",
   "sharing-off",
   "no-secure-storage",
+  "let-in",
 ] as const;
-const ANSWERS = ["done", "changed", "sharing-off", "working", "busy", "failed", "refused"] as const;
+const ANSWERS = [
+  "done",
+  "changed",
+  "sharing-off",
+  "working",
+  "sending",
+  "busy",
+  "failed",
+  "refused",
+] as const;
 
 /** What the host tells the window for `background`, or null for a name it doesn't know. */
 export function backgroundEngineOf(background: string): BackgroundEngine | null {
@@ -77,7 +87,10 @@ export function onBackgroundEngine(
     engine: true as const,
     computer: "this Mac",
     scopes: [...new Set([...state.connection.scopes, "owner", "manage"])],
-    backgroundEngine: engine,
+    backgroundEngine: {
+      ...engine,
+      ...(engine.offer === "let-in" && state.bots.length > 0 && { lists: true as const }),
+    },
   };
   if (engine.app === "beside") return { ...state, connection };
   if (ready) {

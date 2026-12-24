@@ -99,6 +99,21 @@ describe("#3783: a row of what needs you", () => {
     expect(change()).toBe("Fern waits until you allow or decline it.");
   });
 
+  it("#3873: a card in lines for the owner leads with its first, then says the rest, or where it can be allowed", () => {
+    const prompt = "Add mini-2 to your computers\nClawtrate connects to it over SSH.";
+    const words = (more = {}, on?: string) =>
+      needsYouWords(row(asking("a", "approval", prompt, more)), false, on);
+    expect(words({ ownerOnly: true })).toMatchObject({
+      decision: "Add mini-2 to your computers",
+      change: "Clawtrate connects to it over SSH.",
+    });
+    expect(words({ ownerOnly: true }, "Studio").change).toBe(
+      "Fern waits until you allow it on Studio.",
+    );
+    // A setting's card has no owner's mark without a team.
+    expect(words({ setting: "uses-mac" }).change).toBe("Clawtrate connects to it over SSH.");
+  });
+
   it("#4657: a View only bot's request says it would see the Mac, and one for more that it would control it", () => {
     const words = (action: Partial<ApprovalAction>, on?: string) =>
       needsYouWords(
@@ -301,6 +316,26 @@ describe("#3783: a row of what needs you", () => {
     // Another request's own words are never touched.
     const said = asking("a", "approval", "Move it to this Mac", { action: { kind: "access" } });
     expect(needsYouWords(row(said), false, "studio").decision).toBe("Move it to this Mac");
+    // With a team its words go on after the Mac.
+    const forSam = asking("a", "approval", `${MAC} for Sam's message`, { action: consent });
+    expect(needsYouWords(row(forSam), false, "studio").decision).toBe(
+      "Fern wants to use studio for Sam's message",
+    );
+  });
+
+  it("#3873: on another device a card about using the Mac without asking names that computer, and on its own it says this Mac", () => {
+    const words = (prompt: string, setting: string, on?: string) =>
+      needsYouWords(row(asking("a", "approval", prompt, { setting })), false, on).decision;
+    const free = "Let Fern use this Mac without asking?\nIn all its chats and routines.";
+    expect(words(free, "uses-mac", "Studio")).toBe("Let Fern use Studio without asking?");
+    expect(words(free, "uses-mac", allowedOn({ scopes: ["read"] }))).toBe(
+      "Let Fern use the computer it runs on without asking?",
+    );
+    expect(words(free, "uses-mac")).toBe("Let Fern use this Mac without asking?");
+    const asks = "Make Fern ask before it uses this Mac?";
+    expect(words(asks, "uses-mac", "Studio")).toBe("Make Fern ask before it uses Studio?");
+    // Another setting's words are never touched.
+    expect(words("Use this Mac?", "new-bots-start", "Studio")).toBe("Use this Mac?");
   });
 
   it.each([

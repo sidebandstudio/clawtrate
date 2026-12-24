@@ -13,6 +13,7 @@ import type {
 } from "@clawtrate/core";
 import { machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
+import { sentBy, sentByInside } from "../whose.ts";
 import { plural, type IndexedLink } from "./match.ts";
 
 /** Asked after typing pauses (search.md §6). */
@@ -340,28 +341,31 @@ export const taskRowName = (title: string, bot: string, when: string) =>
 /**
  * Who sent a message hit: the person, the bot, a routine in the person's place, or another bot in
  * it (`MessageHit.fromBot`), named by `name` as the chat names it. A message the task's own bot sent
- * is that bot's. Without `name`, another bot's message is the person's role.
+ * is that bot's. Without `name`, another bot's message is the person's role. With a team, someone
+ * else is named as the chat names them, `inside` a sentence too.
  */
-export type HitSender = MessageHit["role"] | "routine" | { bot: string };
+export type HitSender = MessageHit["role"] | "routine" | { name: string; inside: string };
 export const hitSender = (
-  hit: Pick<MessageHit, "role" | "routine" | "fromBot" | "botId">,
+  hit: Pick<MessageHit, "role" | "routine" | "fromBot" | "botId" | "from">,
   name?: (id: string) => string,
-): HitSender =>
-  hit.routine
-    ? "routine"
-    : hit.fromBot === hit.botId
-      ? "assistant"
-      : hit.fromBot !== undefined && name !== undefined
-        ? { bot: name(hit.fromBot) }
-        : hit.role;
+): HitSender => {
+  if (hit.routine) return "routine";
+  if (hit.fromBot === hit.botId) return "assistant";
+  if (hit.fromBot !== undefined && name !== undefined) {
+    const bot = name(hit.fromBot);
+    return { name: bot, inside: bot };
+  }
+  const by = hit.role === "user" ? sentBy(hit.from) : null;
+  return by === null ? hit.role : { name: by, inside: sentByInside(hit.from)! };
+};
 
 /**
- * Who a message row says sent it: a bot by name, and the person, as "You", or another bot with the
- * bot it went to.
+ * Who a message row says sent it: a bot by name, and the person, as "You", someone else or another
+ * bot with the bot it went to.
  */
 export const messageSender = (sender: HitSender, bot: string) =>
   typeof sender === "object"
-    ? `${sender.bot} to ${bot}`
+    ? `${sender.name} to ${bot}`
     : sender === "routine"
       ? "Routine"
       : sender === "user"
@@ -376,7 +380,7 @@ export const messageRowName = (
   timestamp: number | null,
   snippet: string,
 ) =>
-  `Message in ${title}, from ${typeof sender === "object" ? `${sender.bot} to ${bot}` : sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
+  `Message in ${title}, from ${typeof sender === "object" ? `${sender.inside} to ${bot}` : sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
 
 /** A link row's accessible name, and why it can't be handed over when it can't. */
 export const linkRowName = (link: Pick<IndexedLink, "address" | "refused">, title: string) =>
@@ -394,7 +398,7 @@ export const openedSaid = (
   bot: string,
   timestamp: number | null,
 ) =>
-  `Opened ${title}, at ${typeof sender === "object" ? `${sender.bot}'s message` : sender === "routine" ? "the routine's message" : sender === "user" ? "the user message" : `${bot}'s reply`}${timestamp !== null ? ` of ${dayAndTime(timestamp)}` : ""}`;
+  `Opened ${title}, at ${typeof sender === "object" ? `${sender.inside}'s message` : sender === "routine" ? "the routine's message" : sender === "user" ? "the user message" : `${bot}'s reply`}${timestamp !== null ? ` of ${dayAndTime(timestamp)}` : ""}`;
 
 /** For a task the list doesn't hold whose history lacks the message, why it can't open. */
 export function unheldLine(

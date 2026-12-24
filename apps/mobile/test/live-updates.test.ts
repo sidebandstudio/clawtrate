@@ -1,7 +1,7 @@
 // #652: the iPhone says what #595 made core keep. A task whose live updates couldn't be started
 // says so with Try again, in the chat's note, in the strip after a drop or as its empty state; bots
-// and tasks that failed to load put the gateway's own message behind the strip's "Gateway's
-// message" disclosure; and only the connection says offline. One place at a time offers Try
+// and tasks that failed to load put the gateway's own message behind the strip's "Details"
+// disclosure; and only the connection says offline. One place at a time offers Try
 // again, says "Retrying…" until the task settles, and the note's coming or going keeps the reader
 // at the same message. The Simulator can't make the gateway give every answer, so the screens are
 // drawn here without a native runtime.
@@ -730,7 +730,7 @@ describe("#652: the gateway's message in the iPhone's strip", () => {
     });
   });
 
-  it("puts the message behind a chevron named as the desktop's, a 44-point target that says whether it is open", () => {
+  it("puts the message behind a chevron, a 44-point target that says whether it is open", () => {
     const closed = draw(strip(discoveryFailed()));
     // Closed, nothing of the message is drawn, in the strip or under it.
     expect(strings(closed).join(" ")).not.toContain("not available");
@@ -741,7 +741,6 @@ describe("#652: the gateway's message in the iPhone's strip", () => {
       accessibilityLabel: STRIP_DETAIL_LABEL,
       accessibilityState: { expanded: false },
     });
-    expect(STRIP_DETAIL_LABEL).toBe("Gateway's message");
     // The chevron alone, as on the desktop's phone layout.
     expect(strings(toggle)).toEqual([]);
     expect(all(toggle, (e) => e.type === "ChevronIcon")).toHaveLength(1);
@@ -840,6 +839,23 @@ describe("#652: the gateway's message in the iPhone's strip", () => {
     // Loaded: no strip, and the disclosure closes.
     expect(draw(strip(connected()))).toBeNull();
     expect(byId(draw(strip(discoveryFailed())), "status-strip-detail")).toBeUndefined();
+  });
+
+  it("#1985: calls the disclosure Details, to the eye and to VoiceOver, never the gateway's message", () => {
+    const closed = draw(strip(discoveryFailed(DISCOVERY_NOT_READY)));
+    expect(stops(stripRow(closed)).map(said)).toEqual([
+      `Couldn't load bots and tasks · ${DISCOVERY_NOT_READY}`,
+      "Details",
+      "Retry now",
+    ]);
+    press(byId(closed, "status-strip-detail-toggle"));
+    const open = draw(strip(discoveryFailed(DISCOVERY_NOT_READY)));
+    expect(byId(open, "status-strip-detail")?.props.accessibilityLabel).toBe("Details");
+    const heard = all(open, () => true).flatMap((e) => [
+      e.props.accessibilityLabel,
+      e.props.accessibilityHint,
+    ]);
+    expect([...strings(open), ...heard].join(" ")).not.toMatch(/gateway's message/i);
   });
 });
 
@@ -1392,10 +1408,97 @@ describe("#652: the iPhone strip for VoiceOver and at large text sizes", () => {
     const [stateText, reason] = all(byId(row, "status-strip-text"), (e) => e.type === "Text");
     // The state is never cut: on a narrow column it takes a second line instead.
     expect(stateText?.props.numberOfLines).toBeUndefined();
-    expect(reason?.props.numberOfLines).toBe(1);
+    // The explanation is laid out with room for a second line only to learn it doesn't fit.
+    expect(reason?.props.numberOfLines).toBe(2);
     expect(flat(reason?.props.style).flexShrink as number).toBeGreaterThan(
       flat(stateText?.props.style).flexShrink as number,
     );
+  });
+
+  it("#1985: at the usual size an explanation that doesn't fit whole is left out, never cut mid-phrase, and VoiceOver still hears it", () => {
+    const texts = () =>
+      all(
+        byId(stripRow(draw(strip(reconnecting()))), "status-strip-text"),
+        (e) => e.type === "Text",
+      );
+    const laidOut = (...lines: string[]) =>
+      (texts()[1]!.props.onTextLayout as (event: unknown) => void)({
+        nativeEvent: { lines: lines.map((text) => ({ text, width: 120, height: 18 })) },
+      });
+    laidOut(" · showing saved messages");
+    expect(texts().map((text) => strings(text).join(""))).toEqual([
+      "Reconnecting…",
+      " · showing saved messages",
+    ]);
+    laidOut(" · showing saved ", "messages");
+    expect(texts().map((text) => strings(text).join(""))).toEqual(["Reconnecting…"]);
+    const words = byId(stripRow(draw(strip(reconnecting()))), "status-strip-text")!;
+    expect(words.props.accessibilityLabel).toBe("Reconnecting… · showing saved messages");
+    // A wider window gives it room again.
+    WINDOW.width = 840;
+    expect(texts()).toHaveLength(2);
+  });
+
+  it("#1985: the explanation is unseen until its lines are known, then seen when it fits, and VoiceOver hears it throughout", () => {
+    const words = () => byId(stripRow(draw(strip(reconnecting()))), "status-strip-text")!;
+    const explanation = () => all(words(), (e) => e.type === "Text")[1]!;
+    const laidOut = (...lines: string[]) =>
+      (explanation().props.onTextLayout as (event: unknown) => void)({
+        nativeEvent: { lines: lines.map((text) => ({ text, width: 120, height: 19 })) },
+      });
+    const unseen = flat(explanation().props.style);
+    expect(unseen.opacity).toBe(0);
+    // No taller than one line meanwhile, so the 34-point strip keeps its height.
+    expect(-2 * (unseen.marginVertical as number)).toBe(unseen.lineHeight);
+    expect(words().props.accessibilityLabel).toBe("Reconnecting… · showing saved messages");
+    laidOut(" · showing saved messages");
+    const seen = flat(explanation().props.style);
+    expect(seen.opacity).toBeUndefined();
+    expect(seen.marginVertical).toBeUndefined();
+    // A new width lays it out again, unseen until that layout's lines are known.
+    WINDOW.width = 320;
+    expect(flat(explanation().props.style).opacity).toBe(0);
+    expect(words().props.accessibilityLabel).toBe("Reconnecting… · showing saved messages");
+  });
+
+  it("#1985: Can't reach… puts an error that doesn't fit whole behind Details, which opens it under the strip, and offers none for one that fits", () => {
+    const refused = "connect ECONNREFUSED: the gateway refused the connection";
+    const unreachable = {
+      ...connected(),
+      connection: {
+        ...connected().connection,
+        status: "error" as const,
+        error: { code: "UNREACHABLE", message: refused, hint: null },
+      },
+    };
+    const shown = () => draw(strip(unreachable));
+    const explanation = (drawnStrip: Element) =>
+      all(byId(stripRow(drawnStrip), "status-strip-text"), (e) => e.type === "Text")[1];
+    const laidOut = (...lines: string[]) =>
+      (explanation(shown())!.props.onTextLayout as (event: unknown) => void)({
+        nativeEvent: { lines: lines.map((text) => ({ text, width: 120, height: 19 })) },
+      });
+    // Before its lines are known, and once they fit whole, the error is the strip's own.
+    expect(byId(shown(), "status-strip-detail-toggle")).toBeUndefined();
+    laidOut(` · ${refused}`);
+    expect(strings(explanation(shown()))).toEqual([` · ${refused}`]);
+    expect(byId(shown(), "status-strip-detail-toggle")).toBeUndefined();
+    // A narrower window needs a second line for it: left out of the strip, and behind Details.
+    WINDOW.width = 320;
+    laidOut(" · connect ECONNREFUSED: the gateway", "refused the connection");
+    const cut = shown();
+    expect(explanation(cut)).toBeUndefined();
+    const found = stops(stripRow(cut));
+    expect(said(found[0]!)).toMatch(new RegExp(`^Can't reach .+ · ${refused}$`));
+    expect(found.slice(1).map(said)).toEqual(["Details", "Retry now"]);
+    expect(found[1]?.props.accessibilityState).toEqual({ expanded: false });
+    press(found[1]);
+    const open = shown();
+    const panel = byId(open, "status-strip-detail");
+    expect(panel?.props.accessibilityLabel).toBe("Details");
+    expect(strings(panel)).toEqual([refused]);
+    // Outside the strip's own words, as the gateway's message is.
+    expect(strings(stripRow(open)).join(" ")).not.toContain(refused);
   });
 
   it("at the larger sizes gives the explanation and the buttons lines of their own, nothing cut", () => {
