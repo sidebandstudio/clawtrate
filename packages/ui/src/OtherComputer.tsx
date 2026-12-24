@@ -25,6 +25,7 @@ import {
   type OtherComputerRead,
   type Transcript,
 } from "@clawtrate/core";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 import {
   type ContextType,
   createContext,
@@ -82,6 +83,9 @@ export const OTHER_WORDS = {
   field: "Setup code",
   paste: "Paste",
   leadsTo: (host: string) => `It leads to ${host}, over an encrypted connection.`,
+  /** A code for the same Wi-Fi: by the computer's name there, never by numbers. */
+  leadsToLan: (computer: string) =>
+    `It leads to ${/^[\d.]+$/.test(computer) ? "a computer" : computer} on your Wi-Fi.`,
   leadsHere: (host: string, here: string) => `It leads to ${host}, on ${here}.`,
   /** A link that computer made for itself, and what it is called until it is known. */
   leadsThere: "It leads to the computer that made it.",
@@ -110,6 +114,15 @@ export const OTHER_WORDS = {
   /** The same, for an engine at this computer's own address. */
   checkHere: (here: string) =>
     `Check that its engine is running on ${here}. If you set it up again, connect with a new setup code.`,
+  /** The same, for one on the local network. */
+  checkLan: (here: string) =>
+    `Check that it's awake with Clawtrate open, and on the same Wi-Fi as ${here}.`,
+  /** The same, where macOS seems to hold the app back from that network; `button`: what to press then. */
+  checkHeldBack: (button: string) =>
+    `Clawtrate may be switched off for your local network. Switch it on in System Settings › Privacy & Security › Local Network, then press ${button}.`,
+  openSettings: "Open System Settings",
+  /** Before a Mac's first connection to its local network, which macOS asks the person about. */
+  asksForLan: (here: string) => `If ${here} asks to find devices on local networks, choose Allow.`,
   tryNow: "Try now",
   tryAgain: "Try again",
   /** This computer's own engine, away past the host's limit, and its one fix. */
@@ -148,7 +161,7 @@ export const OTHER_WORDS = {
   notReached: "Clawtrate can't reach the computer that made this link.",
   notReachedLine:
     "The code in it wasn't sent. Connect to that computer over SSH first. While it waits for your yes, press Enter link and paste the link.",
-  unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
+  unreachable: (name: string, here: string) => `Can't reach ${name} from ${here}.`,
   /** The same, for a setup code that leads to this computer's own address. */
   unconfirmed: (address: string, here: string) =>
     `Clawtrate couldn't confirm an engine at ${address} on ${here}. Check that it's running. If it's on another computer, use that computer's address or SSH.`,
@@ -209,6 +222,8 @@ export function syncHold(
 export type SheetProblem = {
   line: string;
   reason?: string;
+  /** macOS seems to hold the app back from the local network: a button opens System Settings there. */
+  settings?: true;
   /** `waited`: let in by a yes, so nothing was switched to. */
   added?: { homeId: string; name: string; waited?: true };
 };
@@ -325,6 +340,7 @@ export function connectProblem(
         line: isOwnAddress(answer.name)
           ? OTHER_WORDS.unconfirmed(answer.name, here)
           : OTHER_WORDS.unreachable(answer.name, here),
+        ...(answer.lan && lanCheck(answer.heldBack, here, OTHER_WORDS.connect)),
       };
     case "key":
       return KEY_FOUND.sheet[answer.found](answer.name);
@@ -347,6 +363,30 @@ export function connectProblem(
     default:
       return { line: OTHER_WORDS.problems[answer.kind] };
   }
+}
+
+/** What to check of a computer on the local network that didn't answer. */
+const lanCheck = (
+  heldBack: true | undefined,
+  here: string,
+  button: string,
+): { reason: string; settings?: true } =>
+  heldBack
+    ? { reason: OTHER_WORDS.checkHeldBack(button), settings: true }
+    : { reason: OTHER_WORDS.checkLan(here) };
+
+/** Opens System Settings where the person lets the app use the local network. */
+export function LocalNetworkButton() {
+  const bridge = useBridge();
+  return (
+    <button
+      type="button"
+      className="button"
+      onClick={() => void bridge.invoke({ type: "otherComputerLocalNetwork" })}
+    >
+      {OTHER_WORDS.openSettings}
+    </button>
+  );
 }
 
 /** A setup link's computer, by its address without the port. */
@@ -394,6 +434,8 @@ export type UnreachedWords = {
   line: LinePart[];
   /** A command to run once, with Copy. */
   code?: string;
+  /** Beside Try again, a button opens System Settings (`LocalNetworkButton`). */
+  settings?: true;
   /**
    * Its engine didn't show its key: trying again is the app's to do, and the button is the ended
    * card's, a new setup code or Connect again (`EndedCard`). Its command is for that computer.
@@ -415,6 +457,10 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
   const gaveUp = connection.wait?.gaveUp;
   switch (gaveUp?.why) {
     case "unreachable":
+      if (other.lan) {
+        const { reason, ...rest } = lanCheck(gaveUp.heldBack, here, OTHER_WORDS.tryAgain);
+        return { title: MACHINE_WORDS.unreachable(name), line: [reason], ...rest };
+      }
       return {
         title: MACHINE_WORDS.unreachable(name),
         line: [own ? OTHER_WORDS.checkHere(here) : OTHER_WORDS.check(name, isTailscaleHost(host))],
@@ -1505,7 +1551,14 @@ export function ConnectOtherBody({
             ? OTHER_WORDS.leadsThere
             : read.here
               ? OTHER_WORDS.leadsHere(read.host, here)
-              : OTHER_WORDS.leadsTo(read.host)}
+              : read.lan
+                ? OTHER_WORDS.leadsToLan(shownComputer(computerAt(read.host)))
+                : OTHER_WORDS.leadsTo(read.host)}
+        </p>
+      )}
+      {read?.kind === "read" && read.asks && !shown && (
+        <p className="other-fine" data-testid="other-asks">
+          {OTHER_WORDS.asksForLan(here)}
         </p>
       )}
       <AddedNote
@@ -1521,6 +1574,7 @@ export function ConnectOtherBody({
         <div role="alert" data-testid="other-problem">
           <p className="form-error">{shown.line}</p>
           {shown.reason && <p className="other-fine">{shown.reason}</p>}
+          {shown.settings && <LocalNetworkButton />}
         </div>
       )}
       {where && (
@@ -1716,6 +1770,17 @@ export function WaitCard({
   const stopped = stage === "stopped";
   const unreached = stage === "unreached" && checked === null ? unreachedWords(connection) : null;
   const restart = restarting && checked === null && unreached === null && !stopped;
+  const press = (checked !== null || !stopped) && !restart && (
+    <button
+      type="button"
+      className="button"
+      data-variant="primary"
+      aria-disabled={(checked === null && trying) || undefined}
+      onClick={checked?.press ?? tryNow}
+    >
+      {checked?.label ?? (unreached ? OTHER_WORDS.tryAgain : OTHER_WORDS.tryNow)}
+    </button>
+  );
   return (
     <div className="facts settings-card" data-testid="other-waiting">
       <div className="settings-card-row">
@@ -1738,18 +1803,15 @@ export function WaitCard({
               )
             ))}
         </span>
-        {(checked !== null || !stopped) && !restart && (
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            aria-disabled={(checked === null && trying) || undefined}
-            onClick={checked?.press ?? tryNow}
-          >
-            {checked?.label ?? (unreached ? OTHER_WORDS.tryAgain : OTHER_WORDS.tryNow)}
-          </button>
-        )}
+        {!unreached?.settings && press}
       </div>
+      {/* Two buttons have a row of their own: beside them the words would have no room. */}
+      {unreached?.settings && (
+        <div className="settings-card-row other-actions">
+          <LocalNetworkButton />
+          {press}
+        </div>
+      )}
       {unreached?.code && (
         <div className="other-code">
           <CommandLine command={unreached.code} label="Copy command" />
@@ -1835,6 +1897,7 @@ function LoadingBots({
           {checked?.label ?? OTHER_WORDS.tryAgain}
         </button>
       )}
+      {checked === null && unreached?.settings && <LocalNetworkButton />}
       {view === "stopped" && checked === null && (
         <button type="button" className="button" data-variant="primary" onClick={onOpenMachine}>
           {OTHER_WORDS.openMachineSettings}

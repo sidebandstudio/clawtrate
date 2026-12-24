@@ -1112,6 +1112,13 @@ A brief, scheduled or requested, draws only on that bot's work. A brief it publi
 - **The notification keeps the same uncertainty.** Its fixed sentence is "Disconnected. We couldn't confirm how this run ended.", never today's "Couldn't finish.", and it never says the run failed or stopped.
 - **Questions and approvals are treated apart.** A question left open stays open after the turn ends, a cut-off included, until the person answers or dismisses it; a separate message is not an answer (F-672). An approval belongs to the turn that asked: once that turn has ended, `machine-away` included, it can't be granted, and no answer to it lets a later turn act.
 
+## A code for the same Wi-Fi on another computer
+
+- **The key decides, never the address or the name.** Anything on a network can take an address or answer to a name, and the engine's certificate is its own. So each way to the computer is only a place to look for the key in the code, and nothing is said before it is shown. That is why trying the next address after a wrong key is safe.
+- **It goes where it was told, and doesn't look around.** The app keeps the addresses and the name the engine last said. It doesn't scan or browse the network, which would need more of macOS's permission and could only find what the key then has to prove. A computer whose address and name both changed needs a new code.
+- **Joined by two ways, a computer is listed twice.** The engine lets each session in only by the way its code was made for, and the one for the Wi-Fi works only at home. A Wi-Fi code that took the place of a session over Tailscale would cut the person off once they leave. So each way keeps an entry of its own.
+- **macOS's question is answered while the app keeps trying.** macOS has [no way to ask for this permission or read it](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), and may refuse the first connection before the person has answered. The app says so before the first try and goes on for as long as a code's try lasts. What gives a no away is only how fast a connection fails, so the words say that Clawtrate "may be" switched off.
+
 ## Connect a phone With Tailscale
 
 - **Offered by what the engine has, not by the system.** This computer's page offers Connect a phone when the engine has a local network or a tunnel, so This PC, whose engine has no local network, gets With Tailscale, and This Mac gets both. Only a person's own launch gives the engine a tunnel, so nothing offers it in a development build, the web host or a paired app.

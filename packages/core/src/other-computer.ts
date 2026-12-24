@@ -4,7 +4,7 @@
 
 import type { JoinWait } from "./joining.ts";
 import type { KeyMissing, MarkMissing } from "./phone-wifi.ts";
-import type { ConnectionState, KeyFound } from "./types.ts";
+import type { ConnectionState, KeyFound, HeldBack } from "./types.ts";
 
 /**
  * The end of the name of the app's own engine while this Mac's background engine is listed beside it
@@ -22,6 +22,8 @@ export type OtherComputer = {
   current: boolean;
   /** This computer, as the app says it on its own engine: "this Mac", "this PC". */
   here: string;
+  /** Reached on the local network, by a code for the same Wi-Fi. */
+  lan?: true;
 };
 
 /**
@@ -197,9 +199,10 @@ export const BACKGROUND_ENGINE_SAYS = {
 export type OtherComputerRead =
   /**
    * Where it leads; `here` when that is this computer's own address, `there` when it is the address
-   * of the computer that made it on that computer itself.
+   * of the computer that made it on that computer itself; `lan` for a code for the same Wi-Fi,
+   * `asks` where macOS may first ask whether this app may use the local network.
    */
-  | { kind: "read"; host: string; here: boolean; there?: true }
+  | { kind: "read"; host: string; here: boolean; there?: true; lan?: true; asks?: true }
   /** A link only a newer Clawtrate reads. */
   | { kind: "newer" }
   | { kind: "invalid" };
@@ -219,8 +222,8 @@ export type OtherComputerAnswer =
   | { kind: "not-let-in"; ended: NonNullable<JoinWait["ended"]> }
   /** Its wait for a yes was cancelled here, or the app quit. The code is used up. */
   | { kind: "cancelled" }
-  /** Nothing answered at its address. */
-  | { kind: "unreachable"; name: string }
+  /** Nothing answered at its address; `lan`: one on the local network. */
+  | ({ kind: "unreachable"; name: string; lan?: true } & HeldBack)
   /** What answered there didn't show the key the code came with (`found`): the code wasn't sent. */
   | { kind: "key"; name: string; found: KeyFound }
   /**

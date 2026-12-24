@@ -21,7 +21,6 @@ import {
 import { hostname } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { addAbortSignal, type Readable, type Writable } from "node:stream";
-import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
 import {
@@ -67,8 +66,8 @@ import {
 } from "./carry.ts";
 import { CANT_ASK_REFUSED } from "./devices/roles.ts";
 import { HomeInUseError, prepareHome } from "./home.ts";
-import { keyedSocket, keyUrl, showsKey } from "./key-check.ts";
-import { PIN_PATTERN, pinOf } from "./lan/key.ts";
+import { keyedSocket, keyUrl, pinnedSocket, showsKey } from "./key-check.ts";
+import { PIN_PATTERN } from "./lan/key.ts";
 import {
   MOVE_LOST,
   MOVE_NOT_JOINED,
@@ -803,18 +802,10 @@ function socketTo({ address, pin, key }: Reached, other?: () => void): WebSocket
     const carrier = new WebSocket(keyUrl(url), options);
     return keyedSocket(carrier, key, (found) => found === "other" && other?.(), options);
   }
-  const socket = new WebSocket(url, {
-    ...options,
-    ...(pin !== undefined && { rejectUnauthorized: false }),
-  });
+  if (pin !== undefined) return pinnedSocket(url, pin, undefined, options);
+  const socket = new WebSocket(url, options);
   // Every failure also closes the socket, which is where each is handled.
   socket.on("error", () => {});
-  if (pin !== undefined) {
-    socket.once("upgrade", (response) => {
-      const shown = (response.socket as TLSSocket).getPeerX509Certificate();
-      if (shown === undefined || pinOf(shown.publicKey) !== pin) socket.terminate();
-    });
-  }
   return socket;
 }
 

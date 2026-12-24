@@ -950,7 +950,8 @@ describe("either side ends it", () => {
       sockets.close();
       await new Promise((resolve) => server.close(resolve));
     });
-    const heard = { connections: 0, frames: 0 };
+    const heard = { dials: 0, connections: 0, frames: 0 };
+    server.on("connection", () => (heard.dials += 1));
     sockets.on("connection", (socket) => {
       heard.connections += 1;
       socket.on("message", () => (heard.frames += 1));
@@ -963,16 +964,16 @@ describe("either side ends it", () => {
       return work;
     };
 
-    // Another key: the socket is opened and ended before a frame is sent, each time it is dialled.
+    // Another key: each dial is ended before even the request for the socket is sent.
     const clock = manualClock();
     const other = working(joinedAt(`${"B".repeat(42)}E`), { clock });
     await vi.waitFor(() => {
       clock.advance(RECONNECT_MAX_MS);
-      expect(heard.connections).toBeGreaterThanOrEqual(2);
+      expect(heard.dials).toBeGreaterThanOrEqual(2);
     });
     other.stop();
     await other.done;
-    expect(heard.frames).toBe(0);
+    expect(heard).toMatchObject({ connections: 0, frames: 0 });
     // Its own key: the hello is sent.
     working(joinedAt(made.pin));
     await vi.waitFor(() => expect(heard.frames).toBe(1));
