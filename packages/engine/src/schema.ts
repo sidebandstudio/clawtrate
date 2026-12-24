@@ -2449,6 +2449,7 @@ function storedVersion(db: DatabaseSync): number {
  * their many records flushing at once took 30 ms a commit.
  */
 export function flushToDrive(db: DatabaseSync): void {
+  if (process.env.CLAWTRATE_TEST_NO_FULLFSYNC === "1") db.exec("PRAGMA synchronous = OFF");
   if (process.platform === "darwin" && process.env.CLAWTRATE_TEST_NO_FULLFSYNC !== "1") {
     db.exec("PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON");
   }
