@@ -10,7 +10,7 @@
   - alertdialog "Remove Clawtrate from Kitchen Mac?":
     - heading "Remove Clawtrate from Kitchen Mac?" [level=2]
     - paragraph: Its own name is mac-mini.
-    - paragraph: Clawtrate stops there and This Mac disconnects. Your bots and their files stay on Kitchen Mac. Install again to bring them back.
+    - paragraph: Clawtrate stops there and this Mac disconnects. Your bots and their files stay on Kitchen Mac. Install again to bring them back.
     - button "Cancel"
     - button "Remove"
   - status: Renamed to Kitchen Mac

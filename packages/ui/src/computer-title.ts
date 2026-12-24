@@ -2,7 +2,7 @@
 // (`gatewayTitle`), and names a computer in full.
 import { WHILE_OPEN, type BotHome, type ConnectionState } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
-import { atStart, gatewayTitle } from "./format.ts";
+import { gatewayTitle } from "./format.ts";
 
 /**
  * On the engine, its computer as the app's other screens call it, and to its owner by its own name
@@ -20,13 +20,25 @@ export function computerTitle(
 
 /**
  * A computer's name as it is drawn beside a bot's, under it in the sidebar and in the chat's title:
- * the name, and apart from it until when the app's own bots work, which is never cut.
+ * the name as given (`homeLabel`), and apart from it until when the app's own bots work, which is
+ * never cut.
  */
 export function homeName(name: string): { name: string; until?: string } {
   const end = `, ${WHILE_OPEN}`;
-  return name.endsWith(end)
-    ? { name: atStart(name.slice(0, -end.length)), until: WHILE_OPEN }
-    : { name: atStart(name) };
+  return name.endsWith(end) ? { name: name.slice(0, -end.length), until: WHILE_OPEN } : { name };
+}
+
+/**
+ * A machine's name inside a sentence: "this Mac", also where the host lists it as "This Mac" or
+ * "This Mac, while Clawtrate is open". Any other as it is.
+ */
+export const inside = (name: string): string =>
+  name.replace(new RegExp(`^This (Mac|PC|computer)(, ${WHILE_OPEN})?$`), "this $1");
+
+/** A computer's name inside a sentence; another's, and one a person gave this one, as it is. */
+export function homeInside(home: Pick<BotHome, "called" | "kind" | "name" | "thisMac">): string {
+  const another = (home.kind === "code" || home.kind === "ssh") && !home.thisMac;
+  return another || home.called !== undefined ? home.name : inside(home.name);
 }
 
 /**

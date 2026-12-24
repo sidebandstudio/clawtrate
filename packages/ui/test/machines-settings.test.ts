@@ -759,6 +759,7 @@ describe("#4082: removing any computer", () => {
     removal: MachineResult | null,
     names: Partial<Machine> = {},
     state: Partial<ClawtrateState> = {},
+    here = "this Mac",
   ) =>
     renderToStaticMarkup(
       createElement(BridgeProvider, {
@@ -778,7 +779,7 @@ describe("#4082: removing any computer", () => {
             state: "ended",
             ...names,
           },
-          here: "this Mac",
+          here,
           removal,
           onRemoved() {},
           onGone() {},
@@ -797,6 +798,32 @@ describe("#4082: removing any computer", () => {
     // Another computer's bots are shown: what is known is that one's.
     expect(sheet(null, { thisMac: true, kind: "code" }, { joining })).not.toContain(back);
     expect(sheet(null, { current: true }, { joining })).not.toContain(back);
+  });
+
+  it("#5163: this Mac is small in the question, and has its capital where it begins a sentence", () => {
+    const app = { state: "open", app: "on" } as const;
+    const own = { kind: "here", name: "this Mac", state: "connected", current: true } as const;
+    const beside = { kind: "code", name: "This Mac", ownName: "This Mac", thisMac: true } as const;
+    expect(page({ ...base, backgroundEngine: app })).toContain("Remove this Mac from this app…");
+    expect(page(base, { ...own, how: "code", ...beside })).toContain(
+      "Remove this Mac from this app…",
+    );
+    for (const each of [own, beside]) {
+      expect(sheet(null, each)).toContain("Remove this Mac from this app?");
+      const failed = sheet({ state: "save-failed" }, each);
+      expect(failed).toContain("This Mac is still on it.");
+    }
+    // A name the person gave it stays as it is.
+    const named = sheet(null, { ...beside, name: "This old Mac", called: "This old Mac" });
+    expect(named).toContain("Remove This old Mac from this app?");
+    const old = sheet(
+      { state: "save-failed" },
+      { ...own, name: "this old Mac" },
+      {},
+      "this old Mac",
+    );
+    expect(old).toContain("Remove this old Mac from this app?");
+    expect(old).toContain("this old Mac is still on it.");
   });
 
   it("#4082: a removal whose write here failed says the computer is still listed, with Try again only", () => {

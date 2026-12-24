@@ -1557,9 +1557,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await both(page);
       const settings = await openComputers(page);
       await row(settings, "code").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       const sheet = page.getByTestId("machine-remove");
-      await expect(sheet.getByRole("heading")).toHaveText("Remove This Mac from this app?");
+      await expect(sheet.getByRole("heading")).toHaveText("Remove this Mac from this app?");
       await expect(sheet).toContainText(
         "Its bots keep working. This app stops showing them and notifying you.",
       );
@@ -1585,9 +1585,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await ready(page);
       const settings = await openComputers(page);
       await row(settings, "here").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       const sheet = page.getByTestId("machine-remove");
-      await expect(sheet.getByRole("heading")).toHaveText("Remove This Mac from this app?");
+      await expect(sheet.getByRole("heading")).toHaveText("Remove this Mac from this app?");
       await expect(sheet).toContainText(
         "Its bots keep working. This app stops showing them and notifying you.",
       );
@@ -1605,7 +1605,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("composer-input")).toBeVisible();
       const settings = await openComputers(page);
       await row(settings, "here").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       await expect(page.getByTestId("machine-remove")).toBeVisible();
       await picture(page, `this-mac-remove-light-${size.name}.png`);
     });
@@ -1622,7 +1622,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const settings = await openComputers(page);
       await row(settings, "here").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       await expect(page.getByTestId("machine-remove")).toContainText(
         "To come back, it needs a yes on another device, or the administrator's command on this Mac.",
       );

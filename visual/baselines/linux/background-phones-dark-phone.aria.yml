@@ -18,6 +18,6 @@
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
   - button "Details"
-  - button "Remove This Mac from this app…"
+  - button "Remove this Mac from this app…"
   - status
 - status

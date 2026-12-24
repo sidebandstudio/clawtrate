@@ -519,10 +519,13 @@ export const MACHINES_WORDS = {
   sshLine: "Or connect one with a setup code. Its bots live there.",
 } as const;
 
-/** What a removal that failed says, by where it stopped (`removalStop`). */
-export const removeFailed = (result: MachineResult, name: string) =>
+/**
+ * What a removal that failed says, by where it stopped (`removalStop`). `atStart`: the name at the
+ * head of a sentence.
+ */
+export const removeFailed = (result: MachineResult, name: string, atStart = name) =>
   ({
-    list: MACHINES_WORDS.saveFailed,
+    list: () => MACHINES_WORDS.saveFailed(atStart),
     unknown: MACHINES_WORDS.unconfirmed,
     reach: MACHINES_WORDS.cantReach,
     half: MACHINES_WORDS.halfRemoved,

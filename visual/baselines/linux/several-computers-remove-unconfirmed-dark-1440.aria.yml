@@ -37,7 +37,7 @@
     - button "Close"
     - alert: Couldn't confirm that box was removed.
     - button "Try again"
-    - button "Only remove it from This Mac"
-    - button "About Only remove it from This Mac"
+    - button "Only remove it from this Mac"
+    - button "About Only remove it from this Mac"
   - status
 - status
