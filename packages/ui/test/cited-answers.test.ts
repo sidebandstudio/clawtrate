@@ -4,7 +4,7 @@
 import { quoteTitle, type TranscriptItem } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { citedAnswers } from "../src/work/cited-answers.ts";
-import { citedPlace } from "../src/work/cited-place.ts";
+import { citedPlace, loadedFiles } from "../src/work/cited-place.ts";
 
 const message = (
   id: string,
@@ -87,7 +87,7 @@ describe("a conversation drawn again", () => {
     // A file handed over before it: every answer after it, none before.
     const later = drawn()(items.toSpliced(3, 0, hands("i", "report.csv")), runs);
     expect(later.looked).toEqual(["See row 2.", "See row 3."]);
-    expect(later.cited).toEqual([expect.anything(), null, null]);
+    expect(later.cited.map((cited) => loadedFiles(cited!).length)).toEqual([1, 2, 2]);
     // Another file in the place of the one before.
     const other = drawn()(items.with(0, hands("h", "other.csv")), runs);
     expect(other.looked).toHaveLength(3);

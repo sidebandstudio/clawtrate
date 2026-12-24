@@ -16,6 +16,7 @@ import {
   CITED_WORDS,
   citedPlace,
   fileMentions,
+  loadedFiles,
   pressChoice,
   runQuestions,
   type Cited,
@@ -67,6 +68,7 @@ describe("an answer naming a place of the file its question quoted", () => {
       handed: STALL,
       at: { row: 4 },
       check: false,
+      before: "asked",
     });
     expect(cite("It's on page 2.", asked("notes.pdf"), [NOTES], true)).toEqual({
       kind: "open",
@@ -74,6 +76,7 @@ describe("an answer naming a place of the file its question quoted", () => {
       handed: NOTES,
       at: { page: 2 },
       check: false,
+      before: "asked",
     });
     expect(CITED_WORDS.open({ row: 4 })).toBe("Open at row 4");
     expect(CITED_WORDS.open({ page: 2 })).toBe("Open at page 2");
@@ -119,9 +122,22 @@ describe("an answer naming a place of the file its question quoted", () => {
     // whatever came after it.
     const older = cite("Row 4.", asked("stall.csv"), [STALL], true);
     expect(older).toMatchObject({ kind: "open", handed: STALL });
-    // Two files of that name before the question can't be told apart: no link at all.
+  });
+
+  it("#4223: with several files of that name before the question, all of them are offered, newest first", () => {
     const later = handed(file("stall.csv", "m9"));
-    expect(cite("Row 4.", asked("stall.csv"), [STALL, OTHER, later], true)).toBeNull();
+    const latest = handed(file("stall.csv", "m10"));
+    for (const whole of [true, false]) {
+      const offer = cite("Row 4.", asked("stall.csv"), [STALL, OTHER, later, latest], whole);
+      expect(offer).toMatchObject({ kind: "open", at: { row: 4 }, check: !whole });
+      expect(loadedFiles(offer!)).toEqual([latest, later, STALL]);
+      // One more sent while the bot worked: the answer may be about that one.
+      const since = ["stall.csv"];
+      expect(cite("Row 4.", asked("stall.csv"), [STALL, later], whole, since)).toBeNull();
+    }
+    // One that was never handed over can't be opened, so the person couldn't pick it.
+    const none = handed({ ...later.file, artifactId: null });
+    expect(cite("Row 4.", asked("stall.csv"), [STALL, none])).toBeNull();
   });
 
   it("#3880: a file the conversation no longer holds says so, only when it is held from its start", () => {
@@ -379,11 +395,11 @@ describe("names compared in the form a quote gives them", () => {
     });
   });
 
-  it("#3880: two files of one name in that form offer nothing", () => {
+  it("#4223: two files of one name in that form are both offered", () => {
     const spaced = handed(file("Q1  report.csv", "m5"));
     const single = handed(file("Q1 report.csv", "m6"));
-    expect(cite("Row 4.", asked("Q1 report.csv"), [spaced, single])).toBeNull();
-    expect(cite("Row 4.", asked("Q1  report.csv"), [spaced, single])).toBeNull();
+    for (const name of ["Q1 report.csv", "Q1  report.csv"])
+      expect(loadedFiles(cite("Row 4.", asked(name), [spaced, single])!)).toEqual([single, spaced]);
   });
 
   it("#3880: a name cut to a quote's length is the file it was cut from", () => {
@@ -475,13 +491,14 @@ describe("a name so long that its quote cuts its ending off", () => {
     const listed = (each: Handed) => ({ ...each.file, artifactId: each.file.artifactId!, seq: 1 });
     const offer = { kind: "open", name: title, at: { row: 4 }, check: true, before: "q" } as const;
     const loaded = { ...offer, handed: table };
-    expect(pressChoice(loaded, { files: [listed(book)], total: 1 })).toEqual({ many: true });
+    // Only the table is one to pick.
+    expect(pressChoice(loaded, { files: [listed(book)], total: 1 })).toEqual({ many: [table] });
     expect(pressChoice(loaded, { files: [listed(table), listed(book)], total: 2 })).toEqual({
-      many: true,
+      many: [table],
     });
     const none = { ...offer, handed: null };
-    expect(pressChoice(none, { files: [listed(book), listed(table)], total: 2 })).toEqual({
-      many: true,
+    expect(pressChoice(none, { files: [listed(book), listed(table)], total: 2 })).toMatchObject({
+      many: [{ file: { artifactId: table.file.artifactId } }],
     });
   });
 
@@ -576,10 +593,21 @@ describe("a press while older messages aren't loaded", () => {
     expect(pressChoice(offer(null), { files: [], total: 0 })).toEqual({ notHere: true });
   });
 
-  it("#3880: two of that name open none, and the line says so", () => {
-    expect(pressChoice(offer(REPORT), { files: [older], total: 1 })).toEqual({ many: true });
+  it("#4223: of several of that name the person picks: each once, newest first, with when it was sent", () => {
+    const sent = { ...older, at: 7 };
+    const many = [REPORT, { ...olderFile, sentAt: 7 }];
+    expect(pressChoice(offer(REPORT), { files: [sent], total: 1 })).toEqual({ many });
     const another = listed("report.csv", "another-report");
-    expect(pressChoice(offer(null), { files: [another, older], total: 2 })).toEqual({ many: true });
+    expect(pressChoice(offer(null), { files: [another, sent], total: 2 })).toMatchObject({
+      many: [{ file: { artifactId: "another-report" } }, { file: { artifactId: "older-report" } }],
+    });
+    // Two loaded ones, which the list holds too.
+    const before = handed(file("report.csv", "m0"));
+    const files = [REPORT, before].map((each) => listed("report.csv", each.file.artifactId!));
+    const two = { ...offer(REPORT), earlier: [before] };
+    expect(pressChoice(two, { files: [...files, sent], total: 3 })).toEqual({
+      many: [REPORT, before, { ...olderFile, sentAt: 7 }],
+    });
     expect(CITED_WORDS.many("report.csv")).toBe(
       "More than one report.csv was sent here. Open the one you mean.",
     );
@@ -597,7 +625,9 @@ describe("a press while older messages aren't loaded", () => {
     expect(pressChoice(offer(REPORT), { files: [], total: 400 })).toBeNull();
     expect(pressChoice(offer(null), { files: [], total: 400 })).toBeNull();
     // Two of them in the part it has are more than one already.
-    expect(pressChoice(offer(REPORT), { files: [older], total: 400 })).toEqual({ many: true });
+    expect(pressChoice(offer(REPORT), { files: [older], total: 400 })).toEqual({
+      many: [REPORT, olderFile],
+    });
   });
 });
 
@@ -666,9 +696,11 @@ describe("the question an answer answers", () => {
     const steer = person("s1", asked("other.csv"), INTO);
     const plain = person("q1", "Which row?");
     expect(offered([plain, hands("h", other), steer])).toMatchObject({ handed: { file: other } });
-    // Two of a name before it, or one before and one after, can't be told apart.
+    // Of two of a name before it, the person picks; with one before and one after, the answer may be
+    // about either.
     const again = person("s1", asked("report.csv"), INTO);
-    expect(offered([hands("h", first), QUESTION, hands("i", second), again])).toBeNull();
+    const two = offered([hands("h", first), QUESTION, hands("i", second), again]);
+    expect(loadedFiles(two!).map((each) => each.file)).toEqual([second, first]);
     expect(offered([hands("h", first), QUESTION, hands("i", second)])).toBeNull();
   });
 

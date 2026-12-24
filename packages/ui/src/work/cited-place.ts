@@ -5,10 +5,10 @@
 // names anything else that looks like a file, or a range or a list of places, offers nothing. The
 // question is what the answer's run was given: the message it started from, and any sent into it
 // on the way (`runQuestions`, #4223). The file is the one of that name sent before the question: a
-// file sent after it never takes the answer over, and two files of one name before it can't be
-// told apart, so neither is offered. Names are compared in the form a quote gives them
-// (`quoteTitle`). Opening the wrong file is the one thing this never does: when in doubt, nothing
-// is offered.
+// file sent after it never takes the answer over, and of several of one name before it, the person
+// picks the one they mean once they press (#4223): a quote keeps only the file's name. Names are
+// compared in the form a quote gives them (`quoteTitle`). Opening the wrong file is the one thing
+// this never does: when in doubt, nothing is offered.
 
 import {
   quoteTitle,
@@ -28,13 +28,23 @@ export type CitedAt = { row: number } | { page: number };
 /**
  * What an answer offers: the file to open and where; the line that says the file is no longer in
  * this conversation; or nothing (null). While the conversation's older part isn't loaded, the file
- * is chosen at the press, from the task's whole list (`check`): `handed` is the one of its name
- * the loaded part holds before the question, if any, and `before` the question's message.
+ * is chosen at the press, from the task's whole list (`check`): `handed` is the newest of its name
+ * the loaded part holds before the question, if any. `earlier` are the loaded part's others of that
+ * name, newest first, when it holds more than one, and `before` is the question's message.
  */
 export type Cited =
-  | { kind: "open"; name: string; at: CitedAt; handed: Handed; check: false }
-  | { kind: "open"; name: string; at: CitedAt; handed: Handed | null; check: true; before: string }
+  | ({
+      kind: "open";
+      name: string;
+      at: CitedAt;
+      earlier?: readonly Handed[];
+      before: string;
+    } & ({ handed: Handed; check: false } | { handed: Handed | null; check: true }))
   | { kind: "not-here"; name: string };
+
+/** The files an offer's name may mean in the loaded part, newest first. */
+export const loadedFiles = (cited: Cited): Handed[] =>
+  cited.kind === "open" && cited.handed ? [cited.handed, ...(cited.earlier ?? [])] : [];
 
 /** A table the reader numbers as the question did: a CSV or TSV file, the heading row 1. */
 const HAS_ROWS = /\.(csv|tsv)$/i;
@@ -104,6 +114,7 @@ export const CITED_WORDS = {
   noPlace: (name: string, at: CitedAt) =>
     "row" in at ? `${name} has no row ${at.row}.` : `${name} has no page ${at.page}.`,
   many: (name: string) => `More than one ${name} was sent here. Open the one you mean.`,
+  more: (count: number) => `${count} more`,
   /** As Files says it. */
   unread: "Couldn't load this task's files.",
 } as const;
@@ -318,43 +329,43 @@ export function citedPlace(
     name === null ? quoted.filter(fits) : name !== undefined && quoted.includes(name) ? [name] : [];
   if (meant.length !== 1 || !fits(meant[0]!)) return null;
   const title = meant[0]!;
-  // The file by what the record holds: the one of that name before the question. With another sent
-  // since, while the bot worked, the answer may be about that one.
+  // The files by what the record holds: those of that name before the question. With another sent
+  // since, while the bot worked, the answer may be about that one; with one of another kind, whose
+  // name is cut to the same words, the question may be.
   const same = sameName(title);
   const all = known.filter((each) => quoteTitle(each) === title).length;
-  if (same.length > 1 || all > same.length || same[0]?.file.artifactId === null) return null;
-  const handed = same[0] ?? null;
-  if (whole)
-    return handed
-      ? { kind: "open", name: title, at, handed, check: false }
-      : { kind: "not-here", name: title };
-  return {
+  const unclear = ({ file }: Handed) => file.artifactId === null || !holds(file.name, at);
+  if (all > same.length || same.some(unclear)) return null;
+  const [handed = null, ...earlier] = same.toReversed();
+  if (whole && !handed) return { kind: "not-here", name: title };
+  const offer = {
     kind: "open",
     name: title,
     at,
-    handed,
-    check: true,
+    ...(earlier.length > 0 && { earlier }),
     before: quotedIn.get(title)!.id,
-  };
+  } as const;
+  return whole && handed ? { ...offer, handed, check: false } : { ...offer, handed, check: true };
 }
 
 /**
  * What a press opens while the conversation's older part isn't loaded, from the task's files of that
  * name sent before the question (`listHandedFiles` with `named`, null when they couldn't be read):
- * with the loaded one, exactly one opens. More than one is said; none is no longer in this
- * conversation. With files that couldn't be read, or not all of them, nothing opens (null): the
- * loaded one may not be the only one. A name cut short may be another kind of file's too: a file
- * that has no such places never opens, and with one beside it nothing opens by itself, since the
- * question may be about that one.
+ * with the loaded ones, exactly one opens. Of more than one, newest first, the person picks; none is
+ * no longer in this conversation. With files that couldn't be read, or not all of them, nothing
+ * opens (null): the loaded one may not be the only one. A name cut short may be another kind of
+ * file's too: a file that has no such places is never one to pick, and with one beside it nothing
+ * opens by itself, since the question may be about that one.
  */
 export function pressChoice(
   cited: Extract<Cited, { check: true }>,
   list: HandedFileList | null,
-): { open: Handed } | { many: true } | { notHere: true } | null {
+): { open: Handed } | { many: Handed[] } | { notHere: true } | null {
   if (list === null) return null;
-  const loaded = cited.handed?.file.artifactId;
+  const loaded = loadedFiles(cited);
+  const ids = new Set(loaded.map((each) => each.file.artifactId));
   const older = list.files
-    .filter((each) => each.artifactId !== loaded && quoteTitle(each.name) === cited.name)
+    .filter((each) => !ids.has(each.artifactId) && quoteTitle(each.name) === cited.name)
     .map((each): Handed => ({
       file: {
         artifactId: each.artifactId,
@@ -363,11 +374,12 @@ export function pressChoice(
         sizeBytes: each.sizeBytes,
         ...(each.document && { document: each.document }),
       },
-      sentAt: null,
+      sentAt: each.at ?? null,
     }));
-  const all = cited.handed ? [...older, cited.handed] : older;
+  // The list is newest first, and what is loaded is newer than what isn't.
+  const all = [...loaded, ...older];
   const fitting = all.filter((each) => holds(each.file.name, cited.at));
-  if (all.length > 1 && fitting.length > 0) return { many: true };
+  if (all.length > 1 && fitting.length > 0) return { many: fitting };
   if (list.total > list.files.length) return null;
   return fitting.length === 1 ? { open: fitting[0]! } : { notHere: true };
 }
@@ -391,14 +403,15 @@ export function markGone(file: ChatFile): void {
   for (const listener of [...listeners]) listener();
 }
 
-/** Whether the engine answered that `file` is gone, drawn again when it does. */
-export function useGone(file: ChatFile | null): boolean {
-  return useSyncExternalStore(
+/** Those of `files` the engine hasn't answered are gone, drawn again when it does. */
+export function useKept(files: readonly Handed[]): Handed[] {
+  useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    () => file !== null && gone.has(keyOf(file)),
-    () => false,
+    () => files.filter((each) => gone.has(keyOf(each.file))).length,
+    () => 0,
   );
+  return files.filter((each) => !gone.has(keyOf(each.file)));
 }

@@ -178,6 +178,7 @@ const entryOf = (file: HandedFile): HandedFileEntry => {
     mimeType: file.type,
     sizeBytes: file.size,
     seq: file.ordinal,
+    at: file.at,
     ...(document && { document }),
   };
 };
