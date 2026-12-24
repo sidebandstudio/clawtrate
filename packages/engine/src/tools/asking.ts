@@ -73,6 +73,7 @@ function cardWords(
   input: Record<string, unknown>,
   computers: ComputerRequests | undefined,
   asks: boolean,
+  from: string | undefined,
 ): string {
   if (tool === "connect_computer_again") {
     // An id no list gave was refused before this.
@@ -106,6 +107,7 @@ function cardWords(
     // The zone the engine runs in, and tells the bot the time in.
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     asks,
+    ...(from !== undefined && { from }),
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
     ...(subscription && { subscriptionName: subscriptionName(subscription) }),
@@ -173,6 +175,7 @@ export async function askPerson(
         context.computers,
         // A bot it makes asks as it does itself, now or to the end of this run.
         state.bot(botId)?.permissions === "ask" || context.stillAsks?.(turnId) === true,
+        context.offered?.from,
       ),
       meant: standsFor(state, botId, tool.name, input),
     }));

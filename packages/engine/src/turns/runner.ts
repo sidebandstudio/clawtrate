@@ -398,7 +398,7 @@ export interface TurnRunnerOptions {
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
   machines?: Pick<
     MachineHub,
-    "adapter" | "linked" | "dropped" | "cut" | "carry" | "canAskEveryTimeNow"
+    "adapter" | "linked" | "dropped" | "cut" | "carry" | "sendsFiles" | "canAskEveryTimeNow"
   >;
   /** A machine's name now, which the line of a turn it was cut off from says. */
   machineName?(machineId: string): string | undefined;
@@ -456,6 +456,8 @@ export interface GrantCalls {
   tickets?: boolean;
   /** The session runs on a machine bots work on (`ToolContext.elsewhere`). */
   elsewhere?: boolean;
+  /** That machine offers the files its bot sends: the session is given `send_file`. */
+  sendsFiles?: boolean;
   /** Told as each of its calls, by its work item where known, starts and stops waiting on a person. */
   waiting?: (turnId: string, requestId: string, waits: boolean, item?: AskedCall) => void;
   /** The engine asks the person about its calls itself: its adapter is told which (`engineAsks`). */
@@ -2486,6 +2488,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(proves?.engineReceipts === true && { receipts: true }),
       ...(proves?.engineTickets === true && { tickets: true }),
       elsewhere,
+      ...(machine !== undefined && { sendsFiles: machines?.sendsFiles(machine) === true }),
       waiting(turnId, requestId, waits, item = {}) {
         const turn = active.get(task.id);
         if (turn?.id !== turnId) return;

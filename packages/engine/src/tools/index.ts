@@ -101,9 +101,10 @@ export const SETTINGS_RULES = settingsRules(
 
 /**
  * What an agent is told of the engine's tools, for the start to append to the engine's rules.
- * `elsewhere`: a session on another machine, told only of the tools it has there (#2531).
+ * `elsewhere`: a session on another machine, told only of the tools it has there (#2531); `sends`:
+ * whether `send_file` is one of them.
  */
-const toolsRules = (elsewhere: boolean) =>
+const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
   "set_asking turns your own Ask before changes on; set_effort changes your own effort, and " +
@@ -115,7 +116,7 @@ const toolsRules = (elsewhere: boolean) =>
     : "set_messages_from stops another bot messaging you, set_reads_about_you stops you reading " +
       "About you, and ask_again makes you ask again before something the person always allowed; " +
       "to give back what the first two took, each asks the person on a card; ") +
-  (elsewhere ? "" : "send_file hands the person a file from your folder in this task; ") +
+  (!sends ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +
   "including earlier messages and long replies; list_tasks lists your tasks and their states; " +
@@ -172,7 +173,11 @@ const toolsRules = (elsewhere: boolean) =>
   "'background' only for a separate job that leaves you distinct work in this chat. Checking " +
   "or delivering the same result is part of the task. These rules supersede any older gateway " +
   "guide. Use read_task for linked tasks and if asked for progress.\n" +
-  (elsewhere
+  (elsewhere && sends
+    ? "You work on another computer than the person's chat is kept on, so they can't open a link to " +
+      "a file in your folder: send them the file. "
+    : "") +
+  (!sends
     ? ""
     : "A file you made for the person is handed with send_file, the original in your folder: never " +
       "write its path in a reply, as a link or as words. Say it is attached only after success. It " +
@@ -188,7 +193,7 @@ const toolsRules = (elsewhere: boolean) =>
   "on that same source. A page that works but looks like a default template is not finished: follow the " +
   "design notes in preview_page. Use the person's real content, readable contrast and keyboard controls. " +
   "Never claim a check you could not run." +
-  (elsewhere ? "" : " Ordinary HTML files sent with send_file have scripts off.") +
+  (!sends ? "" : " Ordinary HTML files sent with send_file have scripts off.") +
   "\n" +
   "For a small static visual, use a fenced block tagged " +
   "'html preview' or 'svg preview' for a self-contained visual. Use responsive HTML, inline CSS " +
@@ -197,3 +202,5 @@ const toolsRules = (elsewhere: boolean) =>
 
 export const TOOLS_RULES = toolsRules(false);
 export const TOOLS_RULES_ELSEWHERE = toolsRules(true);
+/** For a session on a machine that offers the files its bot sends (`offer.ts`). */
+export const TOOLS_RULES_SENDING = toolsRules(true, true);

@@ -3,7 +3,18 @@ import { basename } from "node:path";
 import { z } from "zod";
 import { hashText } from "../bots/files.ts";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
-import { botFile, defineTool, madeBefore, refuse, type ToolContext } from "./tool.ts";
+import { shownName } from "../bots/index.ts";
+import { NotTakenError, type OfferedFile } from "../offer.ts";
+import {
+  botFile,
+  defineTool,
+  FILES_ELSEWHERE,
+  goesOn,
+  madeBefore,
+  refuse,
+  type ToolContext,
+  ToolRefusal,
+} from "./tool.ts";
 
 const MB = 1024 * 1024;
 
@@ -80,6 +91,11 @@ export const sendFile = defineTool({
       ),
   },
   outgoing({ path }, context) {
+    // One on another computer is known by what that computer offers: nothing is asked for yet.
+    if (context.elsewhere) {
+      const { name, type, size, hash } = offeredTo(context, path).file;
+      return Promise.resolve([{ name, type, size, hash }]);
+    }
     const bytes = botFile(context, path, MAX_SENT_FILE_BYTES);
     const name = basename(path);
     const file = { name, type: typeOf(bytes, name), size: bytes.byteLength, hash: hashText(bytes) };
@@ -89,7 +105,16 @@ export const sendFile = defineTool({
     const { size, hash } = context.approved![0]!;
     return context.refusal("file.send", { taskId: context.taskId, size, hash });
   },
-  run({ path, caption, document }, context) {
+  async run({ path, caption, document }, context) {
+    if (context.elsewhere) {
+      const { file, take } = offeredTo(context, path);
+      const { name, size, hash } = file;
+      const { taskId } = context;
+      const refused = context.refusal("file.send", { taskId, size, hash });
+      if (refused !== undefined) return refuse(refused);
+      const bytes = await whileItRuns(context, take);
+      return deliver(context, name, bytes, typeOf(bytes, name), caption, undefined, document);
+    }
     const bytes = botFile(context, path, MAX_SENT_FILE_BYTES);
     const name = basename(path);
     const seen = context.approved?.[0];
@@ -102,6 +127,53 @@ export const sendFile = defineTool({
     return deliver(context, name, bytes, typeOf(bytes, name), caption, path, document);
   },
 });
+
+/** The file at `path` in the bot's folder on another computer, as that computer offers it. */
+function offeredTo(context: ToolContext, path: string) {
+  const { offered } = context;
+  if (offered === undefined) return refuse(FILES_ELSEWHERE);
+  const { file, take } = offered;
+  // The card says the path, so what comes is the file of that name and no other.
+  const named = basename(path);
+  if (typeof file !== "string" && file.name === named) {
+    try {
+      offered.look();
+    } catch (error) {
+      if (error instanceof NotTakenError) return refuse(error.message);
+      throw error;
+    }
+    return { file, take };
+  }
+  const name = shownName(named);
+  const why = {
+    "not-there": `${name} isn't in your folder.`,
+    "too-large": `${name} is larger than ${MAX_SENT_FILE_BYTES / MB} MB, the most a file can be.`,
+    "not-plain":
+      `${name} can't be sent. Only a plain file in your folder can, by its path there such as ` +
+      "out/report.pdf.",
+  };
+  return refuse(`${why[typeof file === "string" ? file : "not-plain"]} Nothing was sent.`);
+}
+
+const ENDED = "This run was stopped or ended first. Nothing was sent.";
+
+/** The bytes `take` gives, only while the call's run goes on: a Stop ends it at once. */
+async function whileItRuns(context: ToolContext, take: OfferedFile["take"]): Promise<Uint8Array> {
+  const stop = new AbortController();
+  const unsubscribe = context.record.subscribe(({ kind, payload }) => {
+    if (kind === "turn.stopping" && payload.turnId === context.turnId) stop.abort();
+  });
+  try {
+    if (!goesOn(context)) return refuse(ENDED);
+    const bytes = await take(AbortSignal.any([context.signal, stop.signal]));
+    return goesOn(context) ? bytes : refuse(ENDED);
+  } catch (error) {
+    if (error instanceof NotTakenError) return refuse(error.message);
+    return error instanceof ToolRefusal || goesOn(context) ? Promise.reject(error) : refuse(ENDED);
+  } finally {
+    unsubscribe();
+  }
+}
 
 const PAGE = "application/vnd.clawtrate.page";
 

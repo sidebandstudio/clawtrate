@@ -509,7 +509,7 @@ export function createSituation(options: {
   clock: TurnClock;
   computer?: Computer;
   /** The engine's tools a bot's session here, or on another computer, hasn't got (`tools/server.ts`). */
-  notGiven?: (bot: BotSetup, elsewhere: boolean) => readonly string[];
+  notGiven?: (bot: BotSetup, machine: string | undefined) => readonly string[];
 }): Situation {
   const { record, botsRoot, clock, computer, notGiven } = options;
   // Checked once, so no turn can fail on it.
@@ -593,7 +593,7 @@ export function createSituation(options: {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
-      const without = notGiven?.(bot, elsewhere) ?? [];
+      const without = notGiven?.(bot, machine) ?? [];
       const askFirst = (bot.askFirst ?? []).filter((tool) => !without.includes(tool));
       const text = buildSituation({
         ...facts,

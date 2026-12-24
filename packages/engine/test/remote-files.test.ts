@@ -1,8 +1,10 @@
-// The files of a message to a bot that was moved to another computer: this computer's engine and
-// the home it joined, each in a temporary home of its own, with the scripted agent. The link goes
-// through a relay here, which can change, hold or cut what is sent.
+// The files of a message to a bot that was moved to another computer, and the files that bot sends
+// the person: this computer's engine and the home it joined, each in a temporary home of its own,
+// with the scripted agent. The link goes through a relay here, which can change, hold or cut what is
+// sent.
 import { randomBytes, randomUUID } from "node:crypto";
 import type * as nodeFs from "node:fs";
+import type * as nodeHttp from "node:http";
 import {
   chmodSync,
   existsSync,
@@ -13,12 +15,15 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import {
+  ENGINE_TICKET,
   ScriptedAgent,
   type AgentAdapter,
   type AgentCapabilities,
@@ -26,6 +31,8 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -40,10 +47,16 @@ import {
 } from "../src/carry.ts";
 import { hashText, walk } from "../src/bots/files.ts";
 import { startEngine } from "../src/index.ts";
+import type * as offers from "../src/offer.ts";
+import { BYTES_A_DAY, dailyCount, FILES_A_DAY, offerFile, TAKE_MS } from "../src/offer.ts";
+import { RECORD } from "../src/record-copy.ts";
 import { createMachineHub, NO_FILES_THERE } from "../src/remote.ts";
+import { TOOLS_RULES } from "../src/tools/index.ts";
+import { CALL_OFFER_HEADER } from "../src/tools/server.ts";
+import { FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import { SETTINGS_CHANGED_LINE } from "../src/turns/runner.ts";
 import type { Payload } from "../src/types.ts";
-import { MAX_MESSAGE_FILES, MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
+import { MAX_MESSAGE_FILES, MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../src/wire/frames.ts";
 import {
   INCOMING_FOLDER,
   joinHome,
@@ -59,6 +72,32 @@ import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
 let room: number | undefined;
 /** While true, no folder for files to come into can be made: the disk is full. */
 let full = false;
+/** What runs around each open and look at a path, while a test sets it. */
+let around: (<T>(path: string, look: () => T) => T) | undefined;
+const looking = <T>(path: string, look: () => T): T =>
+  around === undefined ? look() : around(path, look);
+/** Every computer has sent here all it can today. */
+let sentAll = false;
+vi.mock("../src/offer.ts", async (original) => {
+  const offer = await original<typeof offers>();
+  const dailyCount: typeof offer.dailyCount = (now) => {
+    const mayCome = offer.dailyCount(now);
+    return (...asked) => !sentAll && mayCome(...asked);
+  };
+  return { ...offer, dailyCount };
+});
+/** The word the home put with the last call of a file, or the one it puts with each from now on. */
+const words: { last?: string; again?: string } = {};
+vi.mock("node:http", async (original) => {
+  const http = await original<typeof nodeHttp>();
+  const request = ((url: string, options: nodeHttp.RequestOptions, ...then: []) => {
+    const headers = options.headers as Record<string, string> | undefined;
+    const word = headers?.[CALL_OFFER_HEADER];
+    if (word !== undefined) headers![CALL_OFFER_HEADER] = words.again ?? (words.last = word);
+    return http.request(url, options, ...then);
+  }) as typeof http.request;
+  return { ...http, request };
+});
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof nodeFs>();
   return {
@@ -68,6 +107,10 @@ vi.mock("node:fs", async (original) => {
         throw Object.assign(new Error("No space."), { code: "ENOSPC" });
       return fs.mkdirSync(path, options);
     }) as typeof fs.mkdirSync,
+    openSync: ((path: string, ...how: [number]) =>
+      looking(path, () => fs.openSync(path, ...how))) as typeof fs.openSync,
+    lstatSync: ((path: string, ...how: []) =>
+      looking(path, () => fs.lstatSync(path, ...how))) as typeof fs.lstatSync,
     statfsSync: ((path: string) =>
       room === undefined
         ? fs.statfsSync(path)
@@ -115,6 +158,10 @@ async function relayTo(port: number) {
     toHome: pass,
     /** Each call the home made there, by its name. */
     calls: [] as string[],
+    /** Its home is from before it took a file from there. */
+    olderHome: false,
+    /** Sends the machine `body` as its home would. */
+    say: (_body: Payload) => {},
     cut: () => {},
     /** The machine's end goes, and its home hears nothing of it. */
     cutUnheard: () => {},
@@ -141,7 +188,10 @@ async function relayTo(port: number) {
       home.readyState === WebSocket.OPEN ? up(String(data)) : void early.push(String(data)),
     );
     home.on("message", (data) => {
-      const { body } = JSON.parse(String(data)) as { body?: Payload };
+      const { body, ...frame } = JSON.parse(String(data)) as { body?: Payload; t: string };
+      if (frame.t === "welcome" && relay.olderHome) {
+        return machine.send(JSON.stringify({ ...frame, takesFiles: undefined }));
+      }
       if (body?.kind === "call") relay.calls.push(String(body.call));
       on(machine, String(data), () => relay.toMachine);
     });
@@ -150,6 +200,7 @@ async function relayTo(port: number) {
       home.terminate();
     };
     relay.deaf = () => home.pause();
+    relay.say = (body) => machine.send(JSON.stringify({ t: "work", body }));
     let unheard = false;
     relay.cutUnheard = () => {
       unheard = true;
@@ -239,7 +290,7 @@ async function movedBot(agent = scripted(SAID, SAID), had?: (folder: string) => 
   const [taskId] = task.made as [string];
   const folder = join(work, "bots", engineId, botId);
   const at = {
-    ...{ agent, atHome, relay, work, folder, botId, taskId, machineId, connected },
+    ...{ agent, atHome, relay, work, folder, homeFolder, botId, taskId, machineId, connected },
     get me() {
       return home.me;
     },
@@ -276,9 +327,13 @@ async function movedBot(agent = scripted(SAID, SAID), had?: (folder: string) => 
     /** What is there of files still coming. */
     incoming: () =>
       existsSync(join(work, INCOMING_FOLDER)) ? readdirSync(join(work, INCOMING_FOLDER)) : [],
-    /** The home stops, and starts again on its record. */
-    async restartHome() {
+    /** The files the task holds, as the person sees them. */
+    sent: async () =>
+      (await at.task()).messages.flatMap(({ file }) => (file ? [file as Frame] : [])),
+    /** The home stops, and starts again on its record, which `change` may write to. */
+    async restartHome(change?: (homeFolder: string) => void) {
       await home.running.close();
+      change?.(homeFolder);
       home = await start(homeFolder, true);
       relay.to = home.running.port;
     },
@@ -743,6 +798,643 @@ describe("files with a message to a bot moved to another computer", { timeout: 6
     await at.send("Read it.", await at.put({ "plan.txt": Buffer.from("New.") }));
     await at.ends({ status: "failed" });
     expect(at.agent.started).toEqual([]);
+  });
+});
+
+const REPORT = "out/report.pdf";
+const sendFile = (path = REPORT, id = "t1"): ScriptStep => ({
+  ...{ type: "tool", id, tool: "send_file", input: { path, caption: "The report" }, tell: true },
+});
+const WAITS: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }];
+
+/** Wren, moved, whose first run sends `REPORT`, already in its folder there. */
+async function sender(bytes = Buffer.from("%PDF-1.7 Report"), ...turns: ScriptStep[][]) {
+  const at = await movedBot(scripted(...(turns.length > 0 ? turns : [[sendFile()], SAID])));
+  mkdirSync(join(at.folder, "out"));
+  writeFileSync(join(at.folder, REPORT), bytes);
+  return Object.assign(at, {
+    bytes,
+    path: join(at.folder, REPORT),
+    /** The parts the home asked for. */
+    parts: () => at.relay.calls.filter((call) => call === "file.part").length,
+    /** What the bot said last: what its call was answered. */
+    told: async () => (await at.task()).messages.findLast(({ file, line }) => !file && !line)?.text,
+    /** What the home keeps of files, in its store. */
+    kept: () =>
+      existsSync(join(at.homeFolder, "files")) ? list(join(at.homeFolder, "files")) : [],
+  });
+}
+type Sender = Awaited<ReturnType<typeof sender>>;
+const large = () => randomBytes(2 * CARRY_PART_BYTES + 5);
+
+/** Nothing came, and the bot was told `why`. */
+async function refusedAs(at: Sender, why: string) {
+  await at.ends({ status: "finished" });
+  expect(await at.told()).toBe(why);
+  await nothingCame(at);
+}
+async function nothingCame(at: Sender) {
+  expect(await at.sent()).toEqual([]);
+  expect(at.kept()).toEqual([]);
+}
+/** Runs `then` once the home has the first part, before that computer hears it ask for the next. */
+const afterFirstPart = (at: Sender, then: (body: Payload) => Payload | undefined) =>
+  void (at.relay.toMachine = (body) =>
+    body.call === "file.part" && (body.input as { offset: number }).offset > 0 ? then(body) : body);
+/** The home waits for the second part, which that computer never hears it ask for. */
+async function heldComing(at: Sender) {
+  let held: Payload | undefined;
+  afterFirstPart(at, (body) => void (held = body));
+  await at.send("Send it.");
+  await settle(() => expect(held).toBeDefined());
+  return held!;
+}
+/** What that computer answers when asked for `body`, as if by its home, which never hears it. */
+async function asked(at: Sender, body: Payload) {
+  const id = randomUUID();
+  const { toHome } = at.relay;
+  let answer: Payload | undefined;
+  at.relay.toHome = (each) => (each.id === id ? void (answer = each) : toHome(each));
+  at.relay.say({ kind: "call", call: "file.part", ...body, id });
+  await settle(() => expect(answer).toBeDefined());
+  at.relay.toHome = toHome;
+  return answer!;
+}
+
+/** Starts a run that waits, and gives what sends a file in it, as the bot's program would. */
+async function calls(at: Sender) {
+  await at.send("Send it.");
+  await settle(() => expect(at.agent.started).toHaveLength(1));
+  const { url, bearerToken, ticket } = at.agent.opened[0]!.toolServer!;
+  const client = new Client({ name: "test", version: "1" });
+  const requestInit = { headers: { Authorization: `Bearer ${bearerToken}` } };
+  await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit }));
+  onTestFinished(() => client.close());
+  return (path: string) => {
+    const _meta = { [ENGINE_TICKET]: ticket!(at.agent.started[0]!.turnId, `item-${++ids}`) };
+    return client.callTool({ name: "send_file", arguments: { path }, _meta });
+  };
+}
+/** Wren asks before each use of `send_file`. */
+const asksFirst = (at: Sender) =>
+  done(at.me, "command", "bot.update", {
+    ...{ botId: at.botId, askFirst: ["mcp__clawtrate__send_file"] },
+  });
+
+describe("a file a bot moved to another computer sends", { timeout: 60_000 }, () => {
+  it("#2531: it comes whole and is an ordinary file of the chat, also once that computer is gone; no path goes there", async () => {
+    const at = await sender(Buffer.concat([Buffer.from("%PDF-1.7 "), large()]));
+    const asks: Payload[] = [];
+    at.relay.toMachine = (body) => {
+      if (body.call === "file.part") asks.push(body);
+      return body;
+    };
+    await at.send("Send it.");
+    await at.ends({ status: "finished" });
+    const [file, ...more] = await at.sent();
+    expect(more).toEqual([]);
+    expect(file).toMatchObject({
+      ...{ name: "report.pdf", type: "application/pdf", size: at.bytes.length },
+    });
+    expect(await at.told()).toContain("Sent report.pdf (application/pdf");
+    expect(asks).toHaveLength(3);
+    for (const { input } of asks) expect(Object.keys(input as object)).toEqual(["id", "offset"]);
+
+    await done(at.me, "call", "machine.remove", { machineId: at.machineId });
+    rmSync(at.folder, { recursive: true });
+    const read: Buffer[] = [];
+    for (let offset = 0, ended = false; !ended;) {
+      const { value } = await done(at.me, "read", "task.file", {
+        ...{ taskId: at.taskId, fileId: file!.id, offset },
+      });
+      const piece = value as { bytes: string; done: boolean };
+      read.push(Buffer.from(piece.bytes, "base64"));
+      offset += read.at(-1)!.length;
+      ended = piece.done;
+    }
+    expect(Buffer.concat(read).equals(at.bytes)).toBe(true);
+    await done(at.me, "command", "task.delete", { taskId: at.taskId });
+    await settle(() => expect(at.kept()).toEqual([]));
+  });
+
+  it("#2531: an empty file comes too, and one is what its bytes say, not its name", async () => {
+    const at = await sender(Buffer.alloc(0), [sendFile(), sendFile("page.png", "t2")]);
+    writeFileSync(join(at.folder, "page.png"), "<script>alert(1)</script>");
+    await at.send("Send them.");
+    await at.ends({ status: "finished" });
+    expect(await at.sent()).toMatchObject([
+      { name: "report.pdf", size: 0, type: "application/octet-stream" },
+      { name: "page.png", type: "application/octet-stream" },
+    ]);
+  });
+
+  it("#2531: a bot there is told to send a file, as the person can't open a link to it; a bot at home is told nothing new", async () => {
+    const at = await sender();
+    await at.send("Send it.");
+    await at.ends({ status: "finished" });
+    const words = "so they can't open a link to a file in your folder: send them the file.";
+    expect(at.agent.opened[0]!.instructions.split(words)).toHaveLength(2);
+    expect(at.agent.opened[0]!.instructions).toContain("handed with send_file");
+    expect(TOOLS_RULES).not.toContain(words);
+  });
+
+  const PLAIN =
+    "report.pdf can't be sent. Only a plain file in your folder can, by its path there such as out/report.pdf. Nothing was sent.";
+  it.each<[string, string, (at: Sender, outside: string) => string | void]>([
+    ["isn't there", "report.pdf isn't in your folder. Nothing was sent.", (at) => rmSync(at.path)],
+    ["is a link", PLAIN, (at, outside) => (rmSync(at.path), symlinkSync(outside, at.path))],
+    ["has a second name", PLAIN, (at, outside) => linkSync(at.path, `${outside}.also`)],
+    [
+      "is behind a link",
+      PLAIN,
+      (at, outside) => {
+        rmSync(join(at.folder, "out"), { recursive: true });
+        symlinkSync(join(outside, ".."), join(at.folder, "out"));
+      },
+    ],
+    [
+      "is too large",
+      "report.pdf is larger than 32 MB, the most a file can be. Nothing was sent.",
+      (at) => truncateSync(at.path, MAX_SENT_FILE_BYTES + 1),
+    ],
+  ])("#2531: a file that %s is not offered, and the bot is told why", async (_, why, spoil) => {
+    const at = await sender();
+    const outside = join(tempDir("files-outside-"), "report.pdf");
+    writeFileSync(outside, "Private.");
+    spoil(at, outside);
+    await at.send("Send it.");
+    await refusedAs(at, why);
+    expect(at.parts()).toBe(0);
+  });
+
+  it("#2531: nor is one outside the bot's folder, however its path is written", async () => {
+    const paths = ["../../../work.json", "/etc/hosts", "out/../../x", "out\\report.pdf"];
+    const at = await sender(
+      undefined,
+      paths.map((path, n) => sendFile(path, `t${n}`)),
+    );
+    await at.send("Send them.");
+    await at.ends({ status: "finished" });
+    const said = (await at.task()).messages.filter(({ role }) => role !== "person");
+    expect(said).toHaveLength(paths.length);
+    for (const { text } of said) expect(text).toContain("can't be sent. Only a plain file");
+    await nothingCame(at);
+  });
+
+  const CHANGED = "report.pdf changed or was moved before all of it was sent. Nothing was sent.";
+  it.each<[string, (at: Sender, outside: string) => void]>([
+    ["is written to", (at) => writeFileSync(at.path, at.bytes)],
+    ["is gone", (at) => rmSync(at.path)],
+    [
+      "becomes a link",
+      (at, outside) => (renameSync(at.path, outside), symlinkSync(outside, at.path)),
+    ],
+    ["gets a second name", (at, outside) => linkSync(at.path, outside)],
+    ["is moved away with its folder", (at, outside) => renameSync(join(at.path, ".."), outside)],
+    [
+      "is behind a link now",
+      (at, outside) => {
+        renameSync(join(at.path, ".."), outside);
+        symlinkSync(outside, join(at.path, ".."));
+      },
+    ],
+  ])(
+    "#2531: a file that %s half way is looked at again, and nothing is kept",
+    async (_, change) => {
+      const at = await sender(large());
+      const outside = join(tempDir("files-outside-"), "moved");
+      afterFirstPart(at, (body) => (change(at, outside), body));
+      await at.send("Send it.");
+      await refusedAs(at, CHANGED);
+      expect(at.parts()).toBe(2);
+    },
+  );
+
+  it.each<[string, (bytes: Buffer) => Buffer]>([
+    ["other bytes", (bytes) => (bytes.writeUInt8(bytes[0]! ^ 1), bytes)],
+    ["fewer bytes", (bytes) => bytes.subarray(1)],
+    ["more bytes", (bytes) => Buffer.concat([bytes, bytes])],
+  ])("#2531: %s than were offered are not taken", async (_, spoil) => {
+    const at = await sender();
+    at.relay.toHome = (body) => {
+      const { bytes } = (body.value ?? {}) as { bytes?: string };
+      if (bytes === undefined) return body;
+      return { ...body, value: { bytes: spoil(Buffer.from(bytes, "base64")).toString("base64") } };
+    };
+    await at.send("Send it.");
+    await refusedAs(at, "report.pdf didn't arrive whole from Studio. Nothing was sent.");
+  });
+
+  it("#2531: an offer the home can't take as one is no file, whatever that computer says of it", async () => {
+    for (const wrong of [{ size: MAX_SENT_FILE_BYTES + 1 }, { hash: "abc" }, { name: "../a" }]) {
+      const at = await sender();
+      at.relay.toHome = (body) =>
+        body.offer === undefined
+          ? body
+          : { ...body, offer: { ...(body.offer as object), ...wrong } };
+      await at.send("Send it.");
+      await refusedAs(at, FILES_ELSEWHERE);
+      expect(at.parts()).toBe(0);
+    }
+  });
+
+  it("#2531: an offer of a file by another name than the call's is refused, and no card is put up", async () => {
+    const at = await sender();
+    await asksFirst(at);
+    at.relay.toHome = (body) =>
+      body.offer ? { ...body, offer: { ...(body.offer as object), name: "other.app" } } : body;
+    await at.send("Send it.");
+    await refusedAs(at, PLAIN);
+    expect((await at.task()).requests).toEqual([]);
+    expect(at.parts()).toBe(0);
+  });
+
+  it("#2531: the word the home puts with a call names its file for that call alone", async () => {
+    const at = await sender(undefined, WAITS);
+    const send = await calls(at);
+    expect((await send(REPORT)).isError).not.toBe(true);
+    onTestFinished(() => void delete words.again);
+    words.again = words.last!;
+    expect(await send(REPORT)).toMatchObject({
+      isError: true,
+      content: [{ text: FILES_ELSEWHERE }],
+    });
+    expect(at.parts()).toBe(1);
+    expect(await at.sent()).toHaveLength(1);
+  });
+
+  it("#2531: two files sent at once in one chat both come, one after the other", async () => {
+    const at = await sender(large(), WAITS);
+    const two = large();
+    writeFileSync(join(at.folder, "two.txt"), two);
+    const send = await calls(at);
+    const asks: string[] = [];
+    at.relay.toMachine = (body) => {
+      if (body.call === "file.part") asks.push((body.input as { id: string }).id);
+      return body;
+    };
+    for (const { isError } of await Promise.all([send(REPORT), send("two.txt")]))
+      expect(isError).not.toBe(true);
+    const [first, , , second] = asks;
+    expect(first).not.toBe(second);
+    expect(asks).toEqual([first, first, first, second, second, second]);
+    const files = (await at.sent()).map(({ name, size }) => ({ name, size }));
+    expect(files).toHaveLength(2);
+    expect(files).toContainEqual({ name: "report.pdf", size: at.bytes.length });
+    expect(files).toContainEqual({ name: "two.txt", size: two.length });
+  });
+
+  it("#2531: the number of an offer is good once, for its own run, on its own connection", async () => {
+    const at = await sender(large(), [sendFile()], WAITS);
+    const first = await heldComing(at);
+    const { sid, input } = first as { sid: string; input: { id: string } };
+    const part = (offset: number, more: Payload = {}) =>
+      asked(at, { sid, input: { id: input.id, offset }, ...more });
+    const no = { ok: false };
+    // Another number, and another place in the file: the second ends the offer.
+    expect(await part(0, { input: { id: randomUUID(), offset: 0 } })).toMatchObject(no);
+    expect(await part(CARRY_PART_BYTES)).toMatchObject({ ok: true });
+    expect(await part(2 * CARRY_PART_BYTES)).toMatchObject({ ok: true });
+    for (const offset of [0, CARRY_PART_BYTES, at.bytes.length])
+      expect(await part(offset)).toMatchObject(no);
+  });
+
+  it("#2531: ...nor in the bot's next run, or once that computer has linked again", async () => {
+    const at = await sender(large(), [sendFile()], WAITS);
+    const { sid, input } = (await heldComing(at)) as { sid: string; input: { id: string } };
+    // That computer never hears its call was answered, so it still holds the offer.
+    at.relay.toMachine = (body) => (body.kind === "tool.answer" ? undefined : body);
+    const [turn] = (await at.task()).turns;
+    await done(at.me, "command", "turn.stop", { turnId: turn!.id });
+    await at.ends({ status: "stopped" });
+    let session = "";
+    const { toMachine } = at.relay;
+    at.relay.toMachine = (body) => {
+      if (body.call === "start") session = String(body.sid);
+      return toMachine(body);
+    };
+    const next = { input: { id: input.id, offset: CARRY_PART_BYTES } };
+    await at.send("Wait.");
+    await settle(() => expect(at.agent.started).toHaveLength(2));
+    expect(await asked(at, { sid, ...next })).toMatchObject({ ok: false });
+    expect(session).not.toBe("");
+    expect(await asked(at, { sid: session, ...next })).toMatchObject({ ok: false });
+    at.relay.cut();
+    await at.connected();
+    await at.send("Again.");
+    await settle(() => expect(at.agent.started).toHaveLength(3));
+    expect(await asked(at, { sid: session, ...next })).toMatchObject({ ok: false });
+    await nothingCame(at);
+  });
+
+  it("#2531: a Stop half way ends it at once and keeps nothing, and the next file comes", async () => {
+    const at = await sender(large(), [sendFile()], [sendFile()]);
+    await heldComing(at);
+    const [turn] = (await at.task()).turns;
+    // Its call is answered before the bot's program there hears of the Stop.
+    let answered = false;
+    let interrupt: Payload | undefined;
+    at.relay.toMachine = (body) => {
+      if (body.call === "interrupt") return void (interrupt = body);
+      answered ||= body.kind === "tool.answer";
+      return body.kind === "tool.answer" ? undefined : body;
+    };
+    await done(at.me, "command", "turn.stop", { turnId: turn!.id });
+    await settle(() => expect(answered && interrupt).toBeTruthy());
+    at.relay.pass();
+    at.relay.say(interrupt!);
+    await at.ends({ status: "stopped" });
+    await nothingCame(at);
+    await at.send("Once more.");
+    await at.ends({ status: "stopped" }, { status: "finished" });
+    expect(await at.sent()).toMatchObject([{ name: "report.pdf" }]);
+  });
+
+  it.each<[string, (at: Sender) => unknown]>([
+    ["a cut link", (at) => at.relay.cut()],
+    [
+      "removing the computer",
+      (at) => done(at.me, "call", "machine.remove", { machineId: at.machineId }),
+    ],
+    [
+      "deleting the bot",
+      (at) => done(at.me, "command", "bot.remove", { botId: at.botId, stopWork: true }),
+    ],
+  ])("#2531: %s half way keeps nothing of the file", async (_, end) => {
+    const at = await sender(large());
+    await heldComing(at);
+    const asks = at.parts();
+    await end(at);
+    await settle(async () => expect((await at.task()).turns[0]!.status).not.toBe("running"));
+    await nothingCame(at);
+    expect(at.parts()).toBe(asks);
+  });
+
+  it("#2531: a computer that links again on another socket ends what it was sending on the one before", async () => {
+    const at = await sender(large());
+    await heldComing(at);
+    const asks = at.parts();
+    let answered = false;
+    at.relay.toMachine = (body) => ((answered ||= body.kind === "tool.answer"), body);
+    at.relay.cutUnheard();
+    await settle(() => expect(answered).toBe(true));
+    await nothingCame(at);
+    expect(at.parts()).toBe(asks);
+  });
+
+  it("#2531: once that computer's switch is off, it gives no further part", async () => {
+    const at = await sender(large());
+    let given = 0;
+    at.relay.toHome = (body) => {
+      if ((body.value as { bytes?: string } | undefined)?.bytes !== undefined) given += 1;
+      return body;
+    };
+    afterFirstPart(at, (body) => (setWork(at.work, { on: false }), body));
+    await at.send("Send it.");
+    await settle(async () => expect((await at.task()).turns[0]!.status).not.toBe("running"));
+    expect(given).toBe(1);
+    await nothingCame(at);
+  });
+
+  const askAbout = async (at: Sender) => {
+    await asksFirst(at);
+    await at.send("Send it.");
+    return settle(async () => {
+      const { requests } = (await at.task()) as unknown as { requests: Frame[] };
+      expect(requests).toMatchObject([{ status: "open", ruleAsked: true }]);
+      return requests[0]!;
+    });
+  };
+  it("#2531: a bot that asks before each use puts up its card at home, with the file and where it is, and a no asks for nothing", async () => {
+    const at = await sender();
+    const card = await askAbout(at);
+    expect(card.prompt).toContain('"report.pdf" (1 KB)');
+    expect(card.prompt).toContain(`Send you the file "${REPORT}" from Studio: The report`);
+    const { turnId } = card;
+    const answer = { optionId: "decline" };
+    await done(at.me, "command", "request.answer", { turnId, requestId: card.id, answer });
+    await refusedAs(at, "The person declined this. Nothing was done.");
+    expect(at.parts()).toBe(0);
+  });
+
+  it.each([
+    ["comes after a yes", false],
+    ["changed while the card waited is not sent", true],
+  ])("#2531: a file asked about %s", async (_, changes) => {
+    const at = await sender();
+    const card = await askAbout(at);
+    expect(at.parts()).toBe(0);
+    if (changes) writeFileSync(at.path, "%PDF-1.7 Another");
+    const answer = { optionId: "allow_once" };
+    const { turnId } = card;
+    await done(at.me, "command", "request.answer", { turnId, requestId: card.id, answer });
+    if (changes) return refusedAs(at, CHANGED);
+    await at.ends({ status: "finished" });
+    expect(await at.sent()).toMatchObject([{ name: "report.pdf" }]);
+  });
+
+  it("#2531: a bot whose rules leave it out sends nothing, and nothing is asked for; a rule made half way holds too", async () => {
+    const deny = { deny: ["mcp__clawtrate__send_file"] };
+    const before = await sender();
+    await done(before.me, "command", "bot.update", { botId: before.botId, rules: deny });
+    await before.send("Send it.");
+    await before.ends({ status: "finished" });
+    expect(before.parts()).toBe(0);
+    await nothingCame(before);
+
+    const at = await sender(large());
+    const held = await heldComing(at);
+    await done(at.me, "command", "bot.update", { botId: at.botId, rules: deny });
+    at.relay.pass();
+    at.relay.say(held);
+    await at.ends({ status: "finished" });
+    expect(await at.told()).toBe("Not allowed for this bot: using clawtrate's send_file.");
+    await nothingCame(at);
+  });
+
+  it("#2531: a chat with no room for it, or a home with none, asks for nothing", async () => {
+    const at = await sender(undefined, [sendFile()], [sendFile("two.txt")], [sendFile("two.txt")]);
+    writeFileSync(join(at.folder, "two.txt"), "Two.");
+    await at.send("Send it.");
+    await at.ends({ status: "finished" });
+    onTestFinished(() => void (room = undefined));
+    room = 7;
+    await at.send("And this.");
+    await at.ends({ status: "finished" }, { status: "finished" });
+    expect(await at.told()).toBe(
+      "There isn't enough free space for two.txt on the computer this chat is kept on. Nothing was sent.",
+    );
+    room = undefined;
+    await at.restartHome((home) => {
+      const db = new DatabaseSync(join(home, RECORD));
+      db.exec(`UPDATE files SET size = ${MAX_TASK_FILE_BYTES}`);
+      db.close();
+    });
+    await at.connected();
+    await at.send("Now?");
+    await settle(async () => expect(await at.told()).toBe("This task has no room for more files."));
+    expect(at.parts()).toBe(1);
+  });
+
+  it("#2531: one file comes at a time on a connection, in either direction: a second offer waits for the first", async () => {
+    const at = await sender(large(), [sendFile()]);
+    const { me, botId } = at;
+    let offers = 0;
+    at.relay.toHome = (body) => ((offers += body.offer === undefined ? 0 : 1), body);
+    const held = await heldComing(at);
+    const other = await done(me, "command", "task.create", { botId, title: "Other" });
+    const third = await done(me, "command", "task.create", { botId, title: "Third" });
+    const [[two], [three]] = [other.made, third.made] as [[string], [string]];
+    await done(me, "command", "message.send", { taskId: two, text: "You too." });
+    await settle(() => expect(offers).toBe(2));
+    const files = await at.put({ "plan.txt": Buffer.from("New.") }, three);
+    await done(me, "command", "message.send", { taskId: three, text: "Read it.", files });
+    await settle(() => expect(at.agent.opened).toHaveLength(3));
+    expect(at.parts()).toBe(2);
+    expect(at.relay.calls).not.toContain("files");
+    at.relay.pass();
+    at.relay.say(held);
+    const ended = async (taskId: string) =>
+      (await follow(me, { stream: "task", taskId }, "task.snapshot")).turns;
+    for (const taskId of [at.taskId, two, three]) {
+      await settle(async () => expect(await ended(taskId)).toMatchObject([{ status: "finished" }]));
+    }
+    // Both files, whole and one after the other, then the message's, then what its bot sends.
+    const calls = at.relay.calls.filter((call) => /^file/.test(call));
+    const whole = ["file.part", "file.part", "file.part"];
+    expect(calls).toEqual([...whole, ...whole, "files", "files.part", "files.end", ...whole]);
+    expect(at.received()).toEqual(["plan.txt"]);
+  });
+
+  it("#2531: a file that takes too long to come is given up, and the bot is told", async () => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const late = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      ms === TAKE_MS ? late.signal : timeout(ms),
+    );
+    onTestFinished(() => void vi.restoreAllMocks());
+    const at = await sender(large());
+    await heldComing(at);
+    late.abort();
+    await refusedAs(at, "report.pdf took too long to come from Studio. Nothing was sent.");
+  });
+
+  it("#2531: a bot can be made to ask before each file it sends while its computer is away, as that one last said", async () => {
+    const at = await sender();
+    const add = async () => {
+      const payload = { botId: at.botId, askFirst: ["mcp__clawtrate__send_file"] };
+      const id = `add-${++ids}`;
+      at.me.send({ t: "command", id, kind: "bot.update", payload });
+      return until(at.me, (frame) => frame.id === id);
+    };
+    const port = at.relay.to;
+    const goAway = async () => {
+      at.relay.to = 1;
+      at.relay.cut();
+      await settle(async () => {
+        const { value } = await done(at.me, "read", "machines.list");
+        expect(value).toMatchObject([{ connected: false }]);
+      });
+    };
+    at.relay.toHome = ({ sendsFiles: _, ...body }) => body;
+    at.relay.cut();
+    await at.connected();
+    await goAway();
+    expect(await add()).toMatchObject({ ok: false, reason: "Wren isn't given send_file." });
+    at.relay.pass();
+    at.relay.to = port;
+    await at.connected();
+    await goAway();
+    expect(await add()).toMatchObject({ ok: true });
+  });
+
+  it("#2531: ...and so it can where that computer hasn't said since the home started", async () => {
+    const at = await sender();
+    at.relay.toHome = (body) => (body.kind === "agents" ? undefined : body);
+    await at.restartHome();
+    await asksFirst(at);
+  });
+
+  it("#2531: an older engine on that computer: the bot isn't given send_file, nor told of it", async () => {
+    const at = await sender();
+    at.relay.toHome = ({ sendsFiles: _, ...body }) => body;
+    at.relay.cut();
+    await at.connected();
+    await at.send("Send it.");
+    await at.ends({ status: "finished" });
+    expect(at.agent.opened[0]!.instructions).not.toContain("send_file");
+    expect(await at.told()).toContain("send_file not found");
+    await nothingCame(at);
+  });
+
+  it("#2531: an older engine at home is offered nothing", async () => {
+    const at = await sender();
+    at.relay.olderHome = true;
+    at.relay.cut();
+    await at.connected();
+    const calls: Payload[] = [];
+    at.relay.toHome = (body) => (body.kind === "tool" && calls.push(body), body);
+    await at.send("Send it.");
+    await at.ends({ status: "finished" });
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) expect(call).not.toHaveProperty("offer");
+    await nothingCame(at);
+  });
+});
+
+describe("a file as it is offered", () => {
+  it("#2531: the file offered is the one in the bot's own folder, also while that folder changes", () => {
+    // Windows looks each folder up by its path (`bots/files.ts`).
+    if (process.platform === "win32") return;
+    const root = tempDir("files-offer-");
+    const outside = tempDir("files-outside-");
+    const [folder, aside] = [join(root, "wren", "out"), join(root, "aside")];
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "a.txt"), "Mine.");
+    writeFileSync(join(outside, "a.txt"), "Private.");
+    let looks = 0;
+    around = (path, look) => {
+      if (basename(path) !== "a.txt") return look();
+      looks += 1;
+      renameSync(folder, aside);
+      symlinkSync(outside, folder);
+      try {
+        return look();
+      } finally {
+        rmSync(folder);
+        renameSync(aside, folder);
+      }
+    };
+    onTestFinished(() => void (around = undefined));
+    const offer = offerFile(root, ["wren", "out", "a.txt"]);
+    expect(offer.file).toMatchObject({ name: "a.txt", size: 5, hash: hashText("Mine.") });
+    expect(Buffer.from(offer.part(0)).toString()).toBe("Mine.");
+    expect(looks).toBeGreaterThan(3);
+  });
+
+  it("#2531: a computer that has sent all it can in a day is asked for nothing more, and nor is the person", async () => {
+    const at = await sender();
+    await asksFirst(at);
+    onTestFinished(() => void (sentAll = false));
+    sentAll = true;
+    await at.send("Send it.");
+    await refusedAs(at, "Studio has sent as many files as it can in 24 hours. Try again later.");
+    expect((await at.task()).requests).toEqual([]);
+    expect(at.parts()).toBe(0);
+  });
+
+  it("#2531: one computer sends only so many files here in a day, and so much of them", () => {
+    let now = 1_000;
+    const mayCome = dailyCount(() => now);
+    const most = BYTES_A_DAY / MAX_SENT_FILE_BYTES;
+    for (let n = 0; n < most; n += 1) expect(mayCome("studio", MAX_SENT_FILE_BYTES)).toBe(true);
+    expect(mayCome("studio", 1)).toBe(false);
+    // Looking counts nothing.
+    for (let n = 0; n <= FILES_A_DAY; n += 1) expect(mayCome("attic", 0, false)).toBe(true);
+    for (let n = 0; n < FILES_A_DAY; n += 1) expect(mayCome("attic", 0)).toBe(true);
+    expect(mayCome("attic", 0)).toBe(false);
+    now += 24 * 60 * 60_000;
+    expect(mayCome("studio", 1)).toBe(true);
   });
 });
 

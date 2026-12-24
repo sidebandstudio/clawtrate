@@ -431,14 +431,14 @@ export interface BotResolver {
  * text of its own files, with its memory: the person's profile in the folder `profile` too, when
  * this engine keeps one, the bot uses it and the task's words may (`chatMayUseProfile`), and the
  * notes of the task it runs for. `rules`, the engine's own, go with them; for a bot on another
- * machine, `elsewhereRules` when given, which name only the tools it has there. Its settings are
+ * machine, what `elsewhereRules` answers for it when given, which name only the tools it has there. Its settings are
  * `botSettingsOf`'s, which `current` answers again for the runner to hold a setup to.
  */
 export function createBotResolver(options: {
   record: EngineRecord;
   botsRoot: string;
   rules: string;
-  elsewhereRules?: string;
+  elsewhereRules?: (machine: string) => string;
   profile?: string;
 }): BotResolver & Required<Pick<BotResolver, "current" | "missing" | "preview">> {
   const { record, botsRoot, profile } = options;
@@ -454,7 +454,7 @@ export function createBotResolver(options: {
     if (identity === "missing") return undefined;
     const elsewhere = worksElsewhere(row.worksOn);
     const shared = !elsewhere && profile !== undefined ? { profile } : {};
-    const rules = elsewhere ? (options.elsewhereRules ?? options.rules) : options.rules;
+    const rules = (elsewhere && options.elsewhereRules?.(row.worksOn!)) || options.rules;
     let parts: ContextPart[];
     let loaded: string | undefined;
     // What a conversation on Codex is told nothing of, since it is not known (`givenText`).

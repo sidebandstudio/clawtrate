@@ -41,8 +41,11 @@ export interface FileToCarry extends CarriedFile {
   read(offset: number, length: number): Uint8Array;
 }
 
-const NOT_CARRIED = ["not-whole", "no-room", "not-placed"] as const;
-/** Why files didn't arrive: one wasn't whole, there is no room for it, or it couldn't be put there. */
+const NOT_CARRIED = ["not-whole", "no-room", "not-placed", "changed"] as const;
+/**
+ * Why files didn't arrive: one wasn't whole, there is no room for it, it couldn't be put there, or
+ * it isn't the file it was where it comes from.
+ */
 export type NotCarried = (typeof NOT_CARRIED)[number];
 
 /** Files that didn't arrive: why, and the file it was for. */
