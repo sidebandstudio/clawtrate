@@ -59,14 +59,15 @@ const SHARED_TOOLS = new Set(["remember", "forget", "save_gmail_draft"]);
 /**
  * A call's line, with the Clawtrate tool row's words for the engine's memory tools and a Gmail
  * draft: "Remembered “…”", or "Forgot “…”" once the person forgot it from the chat, and "Tried to
- * save a draft to …" for a failed draft that may be there. Any other call, and one that ended any
- * other way, keeps its line.
+ * save a draft to …" for a failed draft that may be there, or "Tried to save a draft" for someone
+ * else's. Any other call, and one that ended any other way, keeps its line.
  */
 export function shownLineOf(call: ActionCall, ctx: ReadingContext, forgot = false): ActionLine {
   const line = lineOf(call, ctx);
   if (!call.engineTool || !SHARED_TOOLS.has(call.engineTool)) return line;
   const row = clawtrateToolRow(call, ctx, true);
-  if (!row?.title) return line;
+  // Someone else's draft that may be there has no title: its words name no one.
+  if (!row || (!row.title && call.mayBeSaved !== true)) return line;
   const words =
     line.outcome === "running"
       ? row.running
@@ -80,7 +81,10 @@ export function shownLineOf(call: ActionCall, ctx: ReadingContext, forgot = fals
   if (words === undefined) return line;
   // The row's words end in its title, a memory's quoted: the verb is what comes before. A draft
   // being saved names no one yet.
-  const object = [`“${row.title}”`, row.title].find((each) => words.endsWith(` ${each}`)) ?? "";
+  const object =
+    row.title === null
+      ? ""
+      : ([`“${row.title}”`, row.title].find((each) => words.endsWith(` ${each}`)) ?? "");
   const verb = object ? words.slice(0, -(object.length + 1)) : words;
   // `spoken` and `title` start with the line's verb and object: the row's words take their place.
   const said = [line.verb, line.object].filter(Boolean).join(" ").length;

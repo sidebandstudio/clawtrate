@@ -106,4 +106,15 @@ describe("a Gmail draft's line", () => {
     const saving = draft({ status: "running", endedAt: null, isError: false, text: null });
     expect(shownLineOf(saving, {}).title).toBe("Saving a draft");
   });
+
+  it("#3617: someone else's failed draft that may be there says the bot tried to save it, and never to whom", () => {
+    const { engineTitle: _, ...others } = draft({ text: null });
+    const line = shownLineOf({ ...others, mayBeSaved: true }, {});
+    expect([line.verb, line.object, line.title]).toEqual([
+      "Tried to save a draft",
+      "",
+      "Tried to save a draft",
+    ]);
+    expect(shownLineOf(others, {}).title).not.toMatch(/^Tried/);
+  });
 });
