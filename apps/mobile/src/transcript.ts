@@ -41,6 +41,7 @@ import {
   type ActionCall,
   type FeedEntry,
   type InterSessionMessage,
+  type PersonShown,
   type ReadingContext,
   type ChatFile,
   type ChatPicture,
@@ -106,6 +107,10 @@ export type ChatRow =
       question?: string;
       /** The passages of the bot's replies it quotes, as the engine recorded them. */
       quotes?: ReplyQuote[];
+      /** With a team, who sent it (`TranscriptItem.from`). */
+      from?: PersonShown;
+      /** Someone else's name over the first of their messages in a row (`withSenders`). */
+      named?: string;
     }
   | {
       kind: "bot";
@@ -613,6 +618,7 @@ function rowsOf(
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         ...(item.answers ? { question: item.answers.question } : {}),
         ...(item.quotes?.length ? { quotes: item.quotes } : {}),
+        ...(item.from ? { from: item.from } : {}),
       });
     rows.push(...noteRow(item));
     return rows;

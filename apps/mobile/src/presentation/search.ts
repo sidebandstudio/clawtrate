@@ -339,7 +339,12 @@ export function searchView(input: SearchInput): SearchView {
             const when = rowTime(hit.timestamp, now);
             // Scrubbed as the gateway sent it, before its white space is made one.
             const snippet = snippetText(redactExcerpt(hit.snippet));
-            const sender = hitSender(hit, botName);
+            const found = hitSender(hit, botName);
+            // With a team, a person's name is scrubbed as the snippet is, shown and heard.
+            const sender =
+              typeof found === "object" && hit.fromBot === undefined
+                ? { name: redactExcerpt(found.name), inside: redactExcerpt(found.inside) }
+                : found;
             return {
               key: `message:${hit.sessionKey}:${hit.messageId}`,
               kind: "message",
