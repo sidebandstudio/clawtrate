@@ -355,7 +355,8 @@ export const connectedAsks = (input: OpenSessionInput): string[] =>
 
 /**
  * Claude Code's own rules to ask for `askFirst`, by its names: running commands is its shell's
- * tools. The web has none: only the hook sees whether a call goes online.
+ * tools. The web has none: only the hook sees whether a call goes online, or that the engine
+ * doesn't know a tool.
  */
 const askRules = (askFirst: readonly string[]): string[] =>
   askFirst.flatMap((pattern) =>

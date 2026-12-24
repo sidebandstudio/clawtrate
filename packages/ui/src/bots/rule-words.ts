@@ -73,14 +73,14 @@ export function ruleDetail(pattern: string): string {
 
 /**
  * What a denied call would have done: "running programs", "using mail's send", "messaging another
- * bot". For the web rule it is the engine's `what`: "using the web", or a tool the engine doesn't
- * know, by its name.
+ * bot". For the web rule it is the engine's `what`: "using the web", or a tool by its name, as for
+ * one the engine doesn't know under either rule.
  */
 function usedWords(pattern: string, what: string): string {
   const own = ownOf(pattern);
   if (own) return own.doing;
   const kind = kindOf(pattern);
-  if (kind === "shell") return "running programs";
+  if (kind === "shell") return what.startsWith("using ") ? what : "running programs";
   if (kind === "web") return what;
   if (kind === "builtin") return `using ${pattern}`;
   const { server, tool } = partsOf(pattern);
