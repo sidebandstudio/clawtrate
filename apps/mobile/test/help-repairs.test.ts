@@ -25,7 +25,10 @@ import {
 import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { HELP_ASK_WORDS } from "../../../packages/ui/src/help-ask.ts";
 import { HELP_WORDS, OUTCOME_WORDS } from "../../../packages/ui/src/help-prompt.ts";
-import { FIRST_RUN_WORDS as W } from "../../../packages/ui/src/setup/first-run-words.ts";
+import {
+  FIRST_RUN_WORDS as W,
+  INSTALL_ENDS,
+} from "../../../packages/ui/src/setup/first-run-words.ts";
 import { HelpSheet } from "../src/components/HelpSheet.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
@@ -325,6 +328,22 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(textOf(view!.root)).toContain(why);
     expect(native.announced).toEqual([why]);
     expect(off("help-program-fix")).toBe(false);
+  });
+
+  it("#5405: on iPhone, an install another copy already runs is said as being installed, not as one that didn't finish", async () => {
+    const checks = engineHelpChecks(
+      answer({ agents: [{ agent: "codex", state: "not-found", signInCommand: null }] }),
+      PHONE,
+    );
+    send.mockImplementation(async (command) =>
+      command.type === "installAgent" ? { result: "failed", reason: "busy" } : undefined,
+    );
+    await open(checks);
+    await press("help-program-fix");
+    const why = `${W.beingInstalled("Codex")} ${INSTALL_ENDS.busy!("Codex", COMPUTER)}`;
+    expect(textOf(view!.root)).toContain(why);
+    expect(textOf(view!.root)).not.toContain(W.didntInstall("Codex"));
+    expect(native.announced).toEqual([why]);
   });
 
   it("#1649: on iPhone, Sign in signs in by code: the sign-in page opens, the code pasted goes once, and closing stops a sign-in still waiting", async () => {
