@@ -1,5 +1,5 @@
 - alertdialog "Restart to update?":
   - heading "Restart to update?" [level=2]
-  - paragraph: Restart asks Clawtrate to install version 0.2.0 and reopen. If macOS stages the update, it can install the next time Clawtrate quits.
+  - paragraph: Clawtrate closes, installs version 0.2.0 and opens again. If that doesn't finish, it may install the next time you quit.
   - button "Cancel"
   - button "Restart"

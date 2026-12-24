@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent you already have, on your own plan.
+  - paragraph: Your bots run on your own Claude or ChatGPT plan. Set up the one you have.
   - heading "What your bots run on" [level=3]
   - button "Set up both"
   - list:
