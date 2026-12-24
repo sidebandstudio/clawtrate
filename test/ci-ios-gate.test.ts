@@ -153,10 +153,16 @@ describe("the iOS workflow's gate", () => {
     expect(missing, "files the Simulator checks import that ios.yml's paths leave out").toEqual([]);
   });
 
-  it("lists the engine's packages, which the phone runs on", () => {
+  it("lists the core's source and the engine's packages, which the phone runs on, and not the interface's", () => {
+    expect(PATHS).toContain("packages/core/src/**");
     expect(PATHS).toContain("packages/engine*/**");
-    for (const file of ["packages/engine/package.json", "packages/engine-client/package.json"])
+    for (const file of [
+      "packages/core/src/index.ts",
+      "packages/engine/package.json",
+      "packages/engine-client/package.json",
+    ])
       expect(covered.has(file), file).toBe(true);
+    expect([...covered].filter((file) => file.startsWith("packages/ui/"))).toEqual([]);
   });
 
   it("#2761: a Mac driver, packaging or released-client edit keeps its own checks without booting a phone", () => {
@@ -219,7 +225,12 @@ describe("the iOS workflow's gate", () => {
 
   it("lists nothing else that a pull request's checks don't import", () => {
     const imported = importedByChecks();
-    const own = [".github/workflows/ios.yml", "apps/mobile/**", "packages/engine*/**"];
+    const own = [
+      ".github/workflows/ios.yml",
+      "apps/mobile/**",
+      "packages/core/src/**",
+      "packages/engine*/**",
+    ];
     for (const path of included.filter((path) => !own.includes(path)))
       expect(
         tracked(`:(glob)${path}`).some((file) => imported.has(file)),
