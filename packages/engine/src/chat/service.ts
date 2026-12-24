@@ -404,13 +404,14 @@ export class ChatServices {
     // Before anything else, as anything else may send. Nothing goes until all of it is read.
     this.#hushed = true;
     try {
-      for (const each of stopped as unknown[]) {
-        const { linkId, threadId } = (each ?? {}) as Payload;
-        if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
-      }
+      // First, as an answer that waits again with its card isn't stopped, and one on its way is.
       for (const each of late as unknown[]) {
         const { eventId, linkId } = (each ?? {}) as Payload;
         if (stable(linkId) && stable(eventId)) this.#late(linkId, eventId);
+      }
+      for (const each of stopped as unknown[]) {
+        const { linkId, threadId } = (each ?? {}) as Payload;
+        if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
       }
     } finally {
       this.#hushed = false;
@@ -642,9 +643,10 @@ export class ChatServices {
           ? undefined
           : discordChecked(this.#options.config.discordKey, frame, given)
         : given;
-    // Its person reads that it won't run, or has. Going by the service's clock this holds with a wrong
-    // one here, but for one set anew since the connection began, and for what that took to arrive.
-    // Only the service's own refusal of what a press posts is exact.
+    // Its person reads that it won't run, or has. This goes by the service's clock, whatever this one
+    // says. One set ahead since the connection began drops good presses until the next connection,
+    // and what that took to arrive isn't counted. Only the service's own refusal of what a press
+    // posts is exact.
     const { until = Infinity } = checked?.what.kind === "press" ? checked.what : {};
     if (this.#options.clock.now() + this.#ahead >= until) return;
     const result = checked === undefined ? "refused" : this.#take(checked);
@@ -848,9 +850,9 @@ export class ChatServices {
     }
     for (const seq of [...this.#tokens.keys(), ...this.#copies.keys()]) {
       const outcome = this.chat.outcome(seq);
-      // Don't post may still have come too late, until the service has taken its card away.
-      if (outcome !== undefined && !(outcome === "ended" && this.chat.pressed(seq) !== undefined))
-        this.#forget(seq);
+      if (outcome === undefined) continue;
+      // The press it was settled by may still have come too late, and then it waits again.
+      if (outcome === "posted" || this.chat.pressed(seq) === undefined) this.#forget(seq);
     }
   }
 

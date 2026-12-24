@@ -54,6 +54,8 @@ export interface NodeHost {
   inRooms(): string;
   /** Names of calls between rooms that don't get through, for a test to fill. */
   lost: Set<string>;
+  /** Names of those that get through, and whose answer is lost on the way back. */
+  unanswered: Set<string>;
   close(): Promise<void>;
 }
 
@@ -176,6 +178,7 @@ export async function startNodeHost(options: {
     return found;
   };
   const lost = new Set<string>();
+  const unanswered = new Set<string>();
   // Rooms are far apart on a real host: what they hand each other is a copy.
   const far = <T extends object>(room: () => T): T =>
     new Proxy({} as T, {
@@ -187,7 +190,9 @@ export async function startNodeHost(options: {
           requests += 1;
           meter.count("rooms");
           const target = room() as Record<string | symbol, (...args: unknown[]) => unknown>;
-          return structuredClone(await target[name]!(...structuredClone(given)));
+          const answer = await target[name]!(...structuredClone(given));
+          if (unanswered.has(String(name))) throw new Error("The room's answer was lost.");
+          return structuredClone(answer);
         },
     });
   const parts: Parts = {
@@ -306,6 +311,7 @@ export async function startNodeHost(options: {
     asked: () => asked,
     day,
     lost,
+    unanswered,
     everything: () => keeping("SELECT * FROM kept"),
     inRooms: () => keeping("SELECT * FROM kept WHERE room <> 'day'"),
     async close() {

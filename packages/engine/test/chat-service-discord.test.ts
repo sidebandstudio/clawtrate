@@ -146,6 +146,33 @@ it("#4187: in a server's channel the card is pressed with Discord's own signatur
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
 });
 
+it("#5427: an answer at a command's own address keeps it while the press it was settled by may have come too late", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+  const asked = at.interaction();
+  service.deliver(linkId, asked);
+  await soon(() => expect(service.cards()).toHaveLength(1));
+  const { card } = service.cards()[0]!;
+  const press = () => {
+    const pressed = at.interaction({ type: 3, data: { custom_id: `post ${card}` } });
+    service.deliver(linkId, { ...pressed, kind: "press", card, press: "post" });
+    return pressed.eventId;
+  };
+  const stands = () => engine.links()?.waiting?.map((each) => each.stands);
+  // The service gave it up while the line was cut, for longer than a post may wait.
+  service.sending = ({ what }) =>
+    what.as === "post" ? { outcome: "uncertain" } : { outcome: "failed", why: "too-late" };
+  const first = press();
+  await soon(() => expect(stands()).toEqual(["uncertain"]));
+  service.sending = () => ({ outcome: "posted" });
+  service.frame({ t: "late", linkId, eventId: first });
+  await soon(() => expect(stands()).toEqual(["post"]));
+  expect(await service.got(press())).toBe("running");
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  expect(service.posted.find(({ what }) => what.as === "post")).toMatchObject({
+    reply: asked.reply.token,
+  });
+});
+
 it("#4187: after its fifteen minutes an answer is in Clawtrate alone", async () => {
   const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
   service.deliver(linkId, at.interaction());

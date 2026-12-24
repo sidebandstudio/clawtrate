@@ -387,8 +387,8 @@ export abstract class InstallationRoom implements InstallationPort {
       this.parts
         .engine(engineId)
         .deliver(delivery)
-        // It may have got there all the same. Of a press on a card nothing is said then, as it still
-        // counts, and the card stands to be pressed again.
+        // It may have got there all the same. Of a press on a card nothing is said then, as it may
+        // still count, and the card stands to be pressed again.
         .catch(() => (settles(delivery) ? ("running" as const) : ("away" as const)))
     );
   }

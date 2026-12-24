@@ -821,6 +821,13 @@ describe.each(WAYS)("$name", (way) => {
       await goes();
     });
 
+    it("#5427: that got there is never said to have come to nothing, though no word of it came back", async () => {
+      const { ends, posted, press } = await shows();
+      ends.world.host.unanswered.add("deliver");
+      await press();
+      await posted();
+    });
+
     it("#5427: is said once to have come to nothing, however often it was pressed", async () => {
       const { ends, givenUp, goes, press } = await shows();
       ends.world.pressMs = 1_000;

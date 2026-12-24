@@ -1229,8 +1229,9 @@ export class Chat {
   }
 
   /**
-   * The person was told that this press won't run, so the service refuses all that comes of it. Its
-   * answer waits for them again, with the card they pressed. False when it is no press that counts.
+   * The service took nothing that came of this press: its person was told that it won't run, or
+   * either side started again meanwhile. Its answer waits for them again, with the card they
+   * pressed. False when it is no press that counts.
    */
   #unpress(linkId: string, eventId: string): boolean {
     return transaction(this.#db, () => {
@@ -1724,9 +1725,9 @@ export class Chat {
 
   /**
    * Takes the one claim an event has and hands its reply over. The last check, the claim and the
-   * hand-over are one synchronous step. A claim is given back only with a press that came too late,
-   * of which the service takes nothing, so nothing is posted twice: with no `digest` or press,
-   * `from` asks again for what `post` knows surely didn't go.
+   * hand-over are one synchronous step. A claim is given back only with a press of which the service
+   * took nothing (`#unpress`), so nothing is posted twice: with no `digest` or press, `from` asks
+   * again for what `post` knows surely didn't go.
    */
   async #deliver(
     seq: number,

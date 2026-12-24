@@ -328,6 +328,18 @@ describe("a press its person read won't run", () => {
     },
   );
 
+  it("#5427: leaves the answer waiting also when its person stopped something else in that thread since", async () => {
+    const { again, first, late, linkId, service } = await pressed();
+    late.add(first);
+    service.ready = {
+      late: [{ linkId, eventId: first }],
+      stopped: [{ linkId, threadId: "100.1" }],
+    };
+    service.cut();
+    await soon(() => expect(service.signedIn).toHaveLength(2));
+    await again();
+  });
+
   it("#5427: changes nothing of a post its person then asked for in Clawtrate", async () => {
     const { card, engine, first, late, linkId, release, releaseNext, seq, service, waits } =
       await pressed();
