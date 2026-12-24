@@ -71,10 +71,9 @@ export async function onEngine(page: Page): Promise<void> {
     const fold = (state: ClawtrateState): ClawtrateState => {
       const known = folded.get(state);
       if (known) return known;
-      const { checkIns: _, ...rest } = state;
       const routines = state.routines as unknown as Any;
       const next = {
-        ...rest,
+        ...state,
         routines: {
           ...routines,
           error: words(routines.error),
