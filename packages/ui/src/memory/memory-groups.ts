@@ -21,6 +21,12 @@ export const forgotLine = (text: string) =>
   `Forgot “${text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text}”`;
 export const usesProfileLine = (bot: string) => `${bot} gets what you've shared in About you.`;
 
+/** Over the page of a memory longer than a turn is given, beside Preview context. */
+export const tooLongLine = (bot: string) =>
+  `This is too long for ${bot} to read at once. It reads the first part and misses the rest.`;
+/** After the last memory the bot is given whole. */
+export const readsToHere = (bot: string) => `${bot} reads up to here.`;
+
 export type MemoryGroups = {
   /** Null while the bot doesn't use the person's profile. */
   personal: MemoryEntry[] | null;
@@ -40,6 +46,19 @@ export function memoryGroups(items: readonly MemoryEntry[], usesProfile: boolean
     bot: items.filter((item) => item.scope === "bot"),
     tasks: [...tasks].map(([taskId, items]) => ({ taskId, items })),
   };
+}
+
+/**
+ * The items the bot's reading stops before: the first one left out of About you, and of its own
+ * memory, or of each conversation's notes when it gets all of its own.
+ */
+export function readingStops({ personal, bot, tasks }: MemoryGroups): ReadonlySet<MemoryEntry> {
+  const stop = (items: readonly MemoryEntry[]) => items.filter((item) => item.leftOut).slice(0, 1);
+  const own = stop(bot);
+  return new Set([
+    ...stop(personal ?? []),
+    ...(own.length > 0 ? own : tasks.flatMap(({ items }) => stop(items))),
+  ]);
 }
 
 /** A bot's name and a conversation's name, by id; null for one the app no longer has. */

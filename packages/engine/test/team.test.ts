@@ -4174,6 +4174,67 @@ describe("#3617: the owner's profile on a shared engine", () => {
     expect(e.record.view((state) => chatMayUseProfile(state, undefined))).toBe(false);
   });
 
+  it("#5363: whether a memory is too long counts exactly what the turn gets", async () => {
+    const e = engine();
+    const { record, botsRoot, profile } = e;
+    const options = { record, botsRoot, profile };
+    const resolver = createBotResolver({ ...options, rules: "" });
+    addPerson(e.db);
+    const mine = e.working(e.ada, OWNERS);
+    const theirs = e.working(e.ada, MEMBERS);
+    const about = (lines: number) =>
+      writeFileSync(join(profile, "USER.md"), `${`- ${"Likes tea ".repeat(100)}\n`.repeat(lines)}`);
+    const { signal } = new AbortController();
+    /** The tool's answer to one more note of the chat, once the bot's next turn there is as it says. */
+    const told = async (taskId: string, turnId: string, text: string, elsewhere = false) => {
+      const note = { scope: "task", text };
+      const said = (await e.call({ taskId, turnId }, rememberTool, note, elsewhere)).text;
+      const setup = await resolver.preview(e.ada, taskId);
+      expect(said.includes("too long")).toBe(!setup!.instructions.includes(text));
+      const { value } = botReaders(options)["bot.memory"]!({ botId: e.ada }, signal) as {
+        value: { items: MemoryEntry[] };
+      };
+      const listed = value.items.find((item) => item.taskId === taskId && item.text === text);
+      expect(listed?.leftOut === true).toBe(said.includes("too long"));
+      return said;
+    };
+    // The bot's own memory leaves room for a few notes, or for most of the profile.
+    writeFileSync(join(botsRoot, e.ada, "MEMORY.md"), `- ${"Dry soil ".repeat(160)}\n`.repeat(10));
+    about(0);
+    expect(await told(mine.taskId, mine.turnId, "Book on Friday.")).not.toContain("too long");
+    const short = await told(theirs.taskId, theirs.turnId, "Water at six.");
+    about(4);
+    expect(await told(mine.taskId, mine.turnId, "Book on Monday.")).toContain(
+      "Shorten your memory",
+    );
+    expect(await told(theirs.taskId, theirs.turnId, "Water at ten.")).toBe(
+      short.replace("six", "ten"),
+    );
+    // One of theirs in the owner's chat, and its next turn is given no profile to count.
+    e.end(mine.turnId);
+    const joined = e.send(mine.taskId, MEMBERS);
+    expect(await told(mine.taskId, joined.turnId, "Book on Tuesday.")).not.toContain("too long");
+    // Nor is any turn of a bot on another computer.
+    const own = e.working(e.ada, OWNERS);
+    expect(await told(own.taskId, own.turnId, "Pack a map.")).toContain("too long");
+    e.db.prepare("UPDATE bots SET works_on = 'garden' WHERE id = ?").run(e.ada);
+    expect(await told(own.taskId, own.turnId, "Pack a hat.", true)).not.toContain("too long");
+  });
+
+  it("#5363: where a turn may not change the bot's memory, the bot is only asked to tell the person that it's too long", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const theirs = e.working(e.ada, MEMBERS);
+    writeFileSync(
+      join(e.botsRoot, e.ada, "MEMORY.md"),
+      `- ${"Dry soil ".repeat(200)}\n`.repeat(10),
+    );
+    const note = { scope: "task", text: "Water at six." };
+    expect((await e.call(theirs, rememberTool, note)).text).toBe(
+      "Remembered in this task's notes: Water at six. But your memory is too long. At the start of a turn you get only its first part, so you won't see this note next time. Tell the person that it's too long.",
+    );
+  });
+
   it("#3617: with a team, only the owner's devices show or change the owner's profile", async () => {
     const e = engine();
     const { record, botsRoot, profile } = e;
