@@ -1521,7 +1521,15 @@ export function Chat({
   );
   const running = runningRow?.kind === "activity" ? runningRow.running : runningRow;
   // A failed turn is heard in its card's words, whose reason core may have cut.
-  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt, obscured, machine);
+  useRunAnnouncement(
+    bot.name,
+    transcript,
+    redact,
+    redactExcerpt,
+    obscured,
+    machine,
+    link.canApprove,
+  );
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The list draws each row in a cell of its own under its header, from the top of the content: a
   // row's place there is its cell's and its own in the cell. A row the list hasn't placed is where
