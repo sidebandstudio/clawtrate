@@ -567,6 +567,27 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it("#1384: Forget lets go of the computer's file thumbnails", async () => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    host.session = joined[0]!;
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const { documentThumbnails } = await import("../src/presentation/document-previews.ts");
+    const runtime = startRuntime();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      documentThumbnails.put("report", "data:image/png;base64,AA==");
+      await runtime.engineSession!.forget();
+      expect(documentThumbnails.get("report")).toBeNull();
+      shownRuntime.get().client.stop();
+    } finally {
+      runtime.client.stop();
+      host.session = null;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it("keeps a session whose Forget the Keychain refused, still clearing it when the engine ends it (#2074)", async () => {
     const { setup, joined } = codes();
     expect(await redeem(setup, await newLink())).toBe("paired");

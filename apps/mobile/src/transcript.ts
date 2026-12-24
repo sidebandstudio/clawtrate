@@ -27,6 +27,7 @@ import {
   callFromBlock,
   MAX_PICTURE_BYTES,
   cleanFileName,
+  guessKind,
   type Bot,
   foldLineOf,
   groupFeed,
@@ -472,7 +473,8 @@ export function pictureFile(picture: ChatPicture): BotAttachment {
     ...(drawn ? { picture } : {}),
     artifactId: picture.artifactId,
     name:
-      extension && !/\.[a-z0-9]+$/i.test(name)
+      // Core's picture names leave TIFF out.
+      extension && guessKind(name) !== "picture" && !/\.tiff?$/i.test(name)
         ? cleanFileName(`${name}.${extension === "jpeg" ? "jpg" : extension}`)
         : name,
     mimeType,

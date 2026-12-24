@@ -32,6 +32,7 @@ import { ENGINE_CODE } from "./host/secrets.ts";
 import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
 import { sessionScope, type EngineSession } from "./host/engine-session.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
+import { documentThumbnails } from "./presentation/document-previews.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createPush, type Push } from "./push.ts";
@@ -435,6 +436,7 @@ function createRuntime(
             keepMachine(READS_STORE, scope!, null);
             if (replacement) return addMachine(ios, replacement, shown);
             forgetReads(engineId);
+            documentThumbnails.clear();
             removeMachine(ios, shown);
           },
         },
