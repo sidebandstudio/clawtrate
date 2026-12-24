@@ -4,6 +4,7 @@
 import {
   createStore,
   initialState,
+  type BotBinding,
   type BridgeCommand,
   type CatalogModel,
   type Bot,
@@ -90,7 +91,12 @@ afterEach(async () => {
   view = undefined;
 });
 
-async function picker(task: Task, engine = true, models = MODELS) {
+async function picker(
+  task: Task,
+  engine = true,
+  models = MODELS,
+  modelChoice?: BotBinding["modelChoice"],
+) {
   const store = createStore({
     ...initialState,
     connection: {
@@ -101,7 +107,13 @@ async function picker(task: Task, engine = true, models = MODELS) {
       ...(engine && { engine: true as const }),
     },
     discovery: { ...initialState.discovery, botsRead: read, tasksRead: read },
-    accounts: { ...initialState.accounts, models },
+    accounts: {
+      ...initialState.accounts,
+      models,
+      ...(modelChoice && {
+        bindings: [{ botId: bot.id, provider: "codex", modelChoice } as BotBinding],
+      }),
+    },
     bots: [bot],
     tasksByBot: { [bot.id]: [task] },
   });
@@ -255,4 +267,44 @@ it("#3451: a task's models and efforts are rows of the system's grouped list, th
 it("#3451: the bot's own model and effort leave Use Ada's own held", async () => {
   await picker(own);
   expect(modifierOf(byId("task-model-inherit")[0]!.props, "disabled")).toBe(true);
+});
+
+it("#5230: a bot's model that doesn't count is not chosen in a chat's menu, unless the chat has one of its own, and choosing it again saves it", async () => {
+  const old: Task = { ...own, inheritedModel: "codex/garden-large" };
+  const { send } = await picker(old, true, MODELS, "needed");
+  expect(choices()).toEqual(["Garden Large", "Garden Small"]);
+  expect(byId("task-model-choice").map(checked)).toEqual([false, false]);
+  expect(byId("task-model-current")).toHaveLength(0);
+  await act(async () => byId("task-model-choice")[0]!.props.onPress({ nativeEvent: {} }));
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "setTaskModel", patch: { model: "codex/garden-large" } }),
+  );
+  await act(async () => view?.unmount());
+  await picker({ ...old, modelOverride: "codex/garden-small" }, true, MODELS, "needed");
+  expect(byId("task-model-choice").map(checked)).toEqual([false, true]);
+});
+
+it("#5230: what the agent picks itself is no choice where the bot's model has to be chosen, and stays where the agent picks one", async () => {
+  const large: Task = { ...own, inheritedModel: "codex/garden-large" };
+  await picker(large, true, MODELS, "made");
+  expect(choices()).toEqual(["Garden Large", "Garden Small"]);
+  expect(byId("task-model-choice").map(checked)).toEqual([true, false]);
+  await act(async () => view?.unmount());
+  await picker(large);
+  expect(choices()).toEqual(["Codex picks, Garden Large today", "Garden Large", "Garden Small"]);
+  expect(byId("task-model-choice").map(checked)).toEqual([false, true, false]);
+});
+
+it("#5230: Use Ada's own is gone while the bot needs a model chosen, but for an effort of the chat's own alone, and stays otherwise", async () => {
+  const shown = async (task: Task, choice?: "made" | "needed") => {
+    await picker(task, true, MODELS, choice);
+    const found = byId("task-model-inherit").length === 1;
+    await act(async () => view?.unmount());
+    return found;
+  };
+  expect(await shown(small, "needed")).toBe(false);
+  expect(await shown(own, "needed")).toBe(false);
+  expect(await shown({ ...own, effort: "low" }, "needed")).toBe(true);
+  expect(await shown(small, "made")).toBe(true);
+  expect(await shown(small)).toBe(true);
 });

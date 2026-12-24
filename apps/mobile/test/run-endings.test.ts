@@ -925,3 +925,32 @@ describe("#1649: Get help on a failed run, on iPhone", () => {
     await act(() => until(() => checked(drawn)));
   });
 });
+
+describe("#5230: Change model in Get help on a run whose model was refused, on iPhone", () => {
+  /** A run of a chat whose agent wouldn't run its model, with Get help open on its checks. */
+  async function helpOn(options: Parameters<typeof drawEngine>[1]) {
+    const made = await onEngine([
+      [{ type: "end", outcome: "failed", failure: { kind: "model_refused" } }],
+    ]);
+    await made.send();
+    await until(() => made.t().runs[0]?.state === "failed");
+    const drawn = await drawEngine(made, options);
+    await press(one(drawn, "turn-error-help"));
+    await act(() =>
+      until(() => all(drawn, "help-sheet").length === 1 && all(drawn, "help-status").length === 0),
+    );
+    return drawn;
+  }
+
+  it("#5230: opens the chat's Model page, whether the chat has a model of its own or runs on its bot's", async () => {
+    for (const task of [{}, { modelOverride: "scripted/dev-2" }]) {
+      const drawn = await helpOn({ task });
+      const fix = one(drawn, "help-attempt-fix");
+      expect(fix.props.label).toBe("Change model");
+      expect(all(drawn, "task-model-page")).toHaveLength(0);
+      await press(fix);
+      expect(all(drawn, "help-sheet")).toHaveLength(0);
+      expect(one(drawn, "task-model-page")).toBeDefined();
+    }
+  });
+});

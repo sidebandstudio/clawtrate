@@ -298,6 +298,9 @@ function turnError(
   const details = refused ? null : said.details;
   // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
   const raw = on === undefined ? run.error?.raw : undefined;
+  // A program missing or signed out on another computer (#5230): only Try again helps, once it is
+  // put right there. Get help's Install and Sign in are for the engine's own computer.
+  const otherComputer = run.error?.worksOn !== undefined;
   return {
     kind: "turn-error",
     id: `turn-error:${run.id}`,
@@ -306,7 +309,7 @@ function turnError(
     reason: reason ?? "",
     notes: notes.join("\n"),
     tryAgain: writes && said.resend ? (said.sending ? "busy" : "offered") : null,
-    tryAgainLeads: said.retryLeads,
+    tryAgainLeads: said.retryLeads || otherComputer,
     requestId,
     details,
     raw: requestId !== null || raw !== undefined || details !== null,
@@ -320,6 +323,7 @@ function turnError(
     help:
       on !== undefined &&
       !run.retryGatewayChanged &&
+      !otherComputer &&
       (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout"),
     // The desktop says it only for a run that names no subscription, as its used-up card says the
     // rest; the phone has no used-up card, so every such run says it here.
