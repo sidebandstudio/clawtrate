@@ -161,6 +161,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["start_brief", ["gather your brief", "Gathering your brief", "Gathered your brief"]],
   ["publish_brief", ["write your brief", "Writing your brief", "Wrote your brief"]],
   ["propose_brief", ["propose a brief", "Proposing a brief", "Proposed a brief"]],
+  ["check_bot", ["check a bot", "Checking a bot", "Checked a bot"]],
   [
     "list_subscriptions",
     ["list the subscriptions", "Listing the subscriptions", "Listed the subscriptions"],
@@ -423,6 +424,7 @@ const TOOL_NOUNS: Record<string, string> = {
   start_brief: "Your brief",
   publish_brief: "Your brief",
   propose_brief: "Your brief",
+  check_bot: "A bot",
   install_agent: "An agent",
   check_for_update: "Clawtrate",
   update_clawtrate: "Clawtrate",

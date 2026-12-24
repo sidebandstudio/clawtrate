@@ -16,8 +16,11 @@ import {
   type BotAgent,
   type ShellAgent,
   type ShellModel,
+  type ShellSubscription,
 } from "../wire/frames.ts";
 import { botAddRefusal, subscriptionName, type Subscription } from "../subscriptions/record.ts";
+import { clockTime } from "../checkins/commands.ts";
+import { usableTimeZone } from "../situation.ts";
 import { effortOn, shownList } from "../agents/models.ts";
 
 /** What a model id names for the agent's own choice, as the app's model menus name it. */
@@ -141,8 +144,24 @@ function signInWords(state: string | undefined, plan: string | undefined): strin
   return "not checked yet";
 }
 
-/** Each subscription the bots can run on, with its sign-in, its models and the bots on it. */
+/** Why no bot is moved to a subscription now, though it is signed in: its folder, or its limit. */
+function heldWords({ homeChanged, out }: Pick<ShellSubscription, "homeChanged" | "out">): string {
+  if (homeChanged)
+    return " Its folder moved or changed, so nothing starts on it: don't move a bot to it.";
+  if (out === null) return "";
+  const zone = usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const until = out.until === null ? "" : ` until ${clockTime(out.until, zone)}`;
+  return ` At its usage limit${until}: don't move a bot to it.`;
+}
+
+/**
+ * Each subscription the bots can run on, with its sign-in, its usage limit while it is at it, its
+ * models and the bots on it.
+ */
 function listed(context: ToolContext, programs: ToolPrograms): string {
+  const now = new Map(
+    context.record.shell((context.now ?? Date.now)()).subscriptions.map((each) => [each.id, each]),
+  );
   const { subscriptions, bots } = context.record.view((state) => ({
     subscriptions: state.subscriptions(),
     bots: state.bots().filter((bot) => bot.status === "ready"),
@@ -153,6 +172,7 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
   );
   const lines = shown.map((subscription) => {
     const signIn = programs.signInOf(subscription);
+    const held = now.get(subscription.id);
     const row = agentRow(programs, subscription.agent);
     const state = subscription.isDefault ? row?.state : signIn?.state;
     const plan = subscription.isDefault ? row?.plan : signIn?.plan;
@@ -170,7 +190,8 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
     return (
       `- ${subscriptionName(subscription)}, agent ${AGENT_NAMES[subscription.agent]}, ` +
       `id ${subscription.id}: ` +
-      `${signInWords(state, plan)}. ${modelsSentence(subscription.agent, models)} ` +
+      `${signInWords(state, plan)}.${held === undefined ? "" : heldWords(held)} ` +
+      `${modelsSentence(subscription.agent, models)} ` +
       `Bots on it: ${on.length === 0 ? "none" : on.join(", ")}.`
     );
   });
@@ -183,8 +204,8 @@ export const listSubscriptions = defineTool({
     "Lists the subscriptions the bots can run on, as Settings › Providers (called " +
     "Subscriptions in the iPhone app and older apps) shows them, after " +
     "the same look at the agents' programs: each one's agent, name and id, whether it is signed " +
-    "in, the models it offers (each model's id, then its name) and the bots on it with their " +
-    "models. Use its ids with set_bot_model and refresh_models.",
+    "in, whether it is at its usage limit, the models it offers (each model's id, then its name) " +
+    "and the bots on it with their models. Use its ids with set_bot_model and refresh_models.",
   input: {},
   async run(_input, context) {
     const programs = need(context);
@@ -233,8 +254,11 @@ function moveOf(
   const model = chosen === null ? null : chosen.id;
   const effort = effortOn(chosen ?? own, row.effort);
   const moving = to.id !== row.subscription || to.agent !== row.agent;
+  // One chosen on another subscription doesn't count as chosen here (`whyNotRunnable`) until it is
+  // chosen again.
+  const counts = model === null || row.modelSubscription === row.subscription;
   // It takes no effort: one that would change alone is no change asked for.
-  if (!moving && model === row.model) {
+  if (!moving && model === row.model && counts) {
     return { unchanged: `${row.name} already runs on that: nothing changed.` };
   }
   return {
@@ -259,7 +283,8 @@ export const setBotModel = defineTool({
     `its model ids, or ${OWN_CHOICE} for the agent's own choice where list_subscriptions offers ` +
     "it. Its effort stays when the new model takes it. A bot that asks before changes isn't moved " +
     "to an agent that can't be held to it: only the person can do that. The task shows a line " +
-    "saying what changed, and the person can undo it. " +
+    "saying what changed, and the person can undo it. Choosing again what the bot is set to " +
+    "already, where that choice no longer counted, adds no line. " +
     "Then it reads the bot back and returns what it runs on now, and whether that subscription " +
     "is signed in, or why it was refused.",
   input: {
@@ -277,6 +302,12 @@ export const setBotModel = defineTool({
     if ("refused" in move) return move.refused;
     return "payload" in move ? context.refusal("bot.update", move.payload) : undefined;
   },
+  // Another model on the same subscription goes at once, with Undo.
+  mustAsk(input, context) {
+    if (context.checks?.asks(context.turnId) !== true) return false;
+    const move = moveOf(input, context);
+    return "payload" in move && "subscription" in move.payload;
+  },
   async run(input, context) {
     const programs = need(context);
     const refusals = context.elsewhere ? ELSEWHERE_REFUSALS : SUBSCRIPTION_REFUSALS;
@@ -287,6 +318,7 @@ export const setBotModel = defineTool({
     const result = context.commit("bot.update", move.payload);
     const { row } = move;
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    context.checks?.repaired(context.turnId, (bot) => bot.id === row.id);
     // Read back from the record, and the subscription's sign-in as its last look found it.
     const now = context.record.view((state) => {
       const bot = state.bot(row.id);

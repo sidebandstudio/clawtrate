@@ -19,6 +19,7 @@ import { SCHEMA_VERSION, startEngine } from "../src/index.ts";
 import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
 import { SETTING_CHANGE_NOTHING_TO_UNDO } from "../src/setting-changes.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
+import { createRunChecks } from "../src/tools/run-checks.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import {
   cancelUpdate,
@@ -95,12 +96,13 @@ function engineRecord(permissions: "full" | "ask" = "full") {
       clock,
     });
   const updates = engineAt("1.0.0");
+  const checks = createRunChecks(record);
   const cards: string[] = [];
   const answers: (RequestAnswer | undefined)[] = [];
   const meanwhile: (() => void)[] = [];
   const context = (bot: string, taskId = main(bot)) => {
     return {
-      ...{ botId: bot, taskId, record, updates },
+      ...{ botId: bot, taskId, record, updates, checks },
       turnId: record.view((state) => state.runningTurn(taskId)?.id),
       computerName: () => "mini-2",
       signal: new AbortController().signal,
@@ -140,11 +142,19 @@ function engineRecord(permissions: "full" | "ask" = "full") {
       .map((message) => message.text);
   return {
     ...{ record, commit, ok, main, asked, ended, stand, updates, engineAt, clock, left },
-    ...{ cards, answers, meanwhile, call, update, said },
+    ...{ cards, answers, meanwhile, call, update, said, checks },
   };
 }
 
 describe("#3873: a bot updates the engine it runs on", () => {
+  it("#1649: in a run that looked at a bot with check_bot, an update asks first", async () => {
+    const s = engineRecord();
+    s.checks.look(s.asked(), "ada");
+    await s.update("idle");
+    expect(s.cards).toHaveLength(1);
+    expect(s.stand.updates).toEqual([]);
+  });
+
   it("#3873: check_for_update says what is out and changes nothing", async () => {
     const s = engineRecord();
     s.asked();

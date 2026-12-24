@@ -161,6 +161,12 @@ async function settings(
         return record.commit({ id: `effect:tool:${++n}`, kind, payload, at: Math.max(at, 6000) });
       },
     }) as unknown as ToolContext;
+  /** Writes to the record as nothing in the engine does. */
+  const sql = (text: string) => {
+    const written = new DatabaseSync(path0);
+    written.exec(text);
+    written.close();
+  };
   /** A tool's answer as the agent reads it: its text, or its refusal as `refused`. */
   const run = async (tool: Tool, input: Record<string, unknown>, given = context()) => {
     try {
@@ -206,6 +212,7 @@ async function settings(
     });
   };
   return {
+    sql,
     ...{ restarted },
     ...{ record, programs, signed, models, plans, named, failing, unlisted, during },
     ...{ commit, committed, context, run, canSign, cwd, asked, ended },
@@ -416,6 +423,17 @@ describe("a bot's tools for Settings › Providers", () => {
     ).toMatchObject({ status: "refused", error: RUNS_ON_NOTHING_TO_UNDO });
     expect(s.bot("pip")).toMatchObject({ agent: "claude", model: "sonnet", effort: "medium" });
     expect(s.lines()[0]).toMatchObject({ undone: false });
+  });
+
+  it("#1649: set_bot_model chooses a model again that was chosen on another subscription, so it counts", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    s.commit("bot.update", { botId: "ada", model: "opus" });
+    s.sql("UPDATE bots SET model_subscription = 'codex' WHERE id = 'ada'");
+    const again = { subscription: "claude", model: "opus" };
+    expect(await s.run(setBotModel, again)).toContain("Ada now runs on Claude Code, opus");
+    expect(s.bot("ada")).toMatchObject({ model: "opus", modelSubscription: "claude" });
+    expect(await s.run(setBotModel, again)).toBe("Ada already runs on that: nothing changed.");
   });
 
   it("#4093: set_bot_model takes only the engine's own choices, and refuses the rest in fixed sentences", async () => {

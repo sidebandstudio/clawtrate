@@ -478,6 +478,11 @@ export interface StateView
    * while it ran, or an answer to its question. With `after`, only what came later than that time.
    */
   personSpokeIn(turnId: string, after?: number): boolean;
+  /**
+   * The bot's run that failed last, across its tasks, whether one that began later finished, and
+   * the ids of those begun later that are still going.
+   */
+  newestFailed(botId: string): { id: string; since: boolean; going: string[] } | undefined;
   /** The bot's open card asking to turn its Ask before changes off, in any of its tasks. */
   stopAskingCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */

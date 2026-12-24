@@ -414,6 +414,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   remember: { scope: "personal", text: "Starts an internship in June." },
   forget: { scope: "bot", item: "Prefers tea." },
   replace_memory: { scope: "bot", item: "Prefers tea.", text: "Prefers green tea." },
+  check_bot: { bot: "Pip" },
   list_subscriptions: {},
   refresh_models: { subscription: "claude" },
   list_computers: {},
