@@ -18,6 +18,10 @@ describe("F-588: Refresh in the Model menu", () => {
     const own = { type: "refreshModels", provider: "acme", account: "acme:work", stamp };
     expect(parseBridgeCommand(own)).toEqual(own);
     expect(() => parseBridgeCommand({ ...own, account: "" })).toThrow();
+    // #4240: of the computer the bot works on.
+    const there = { ...own, machine: "m1" };
+    expect(parseBridgeCommand(there)).toEqual(there);
+    expect(() => parseBridgeCommand({ ...own, machine: "" })).toThrow();
     expect(() => parseBridgeCommand({ type: "refreshModels", provider: "acme" })).toThrow();
     expect(() => parseBridgeCommand({ type: "refreshModels", provider: "", stamp })).toThrow();
   });

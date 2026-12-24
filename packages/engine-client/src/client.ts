@@ -33,6 +33,7 @@ import {
   type ClientFrame,
   type ComputersRequest,
   type DevicePaired,
+  type MachineModels,
   type Payload,
   type ShellBot,
   type ShellSubscription,
@@ -76,6 +77,7 @@ import { foldUsage, toldLimits } from "./fold/usage.ts";
 import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
+import { createModelsThere } from "./machine-models.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
 import { PIN_PATTERN } from "./link.ts";
@@ -682,6 +684,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }),
   );
 
+  /** Folds the engine's latest shell again, with what was read since. */
+  let foldAgain = () => {};
+  const modelsOn = createModelsThere(
+    (machineId) => client.call("machine.models", { machineId }) as Promise<MachineModels>,
+    () => foldAgain(),
+  );
+
   const updates = createEngineUpdates({
     store,
     call: (kind, payload) => client.call(kind, payload),
@@ -917,6 +926,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const before = store.get();
         const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
+        // Before the fold, which shows no list whose machine carries no mark now.
+        modelsOn.follow(frame.machines);
         const fold = () =>
           update((state) =>
             foldUsage(
@@ -932,6 +943,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   pictures.urlOf,
                   showsServiceWaits,
                   people,
+                  modelsOn.of,
                 ),
                 frame,
                 read,
@@ -943,6 +955,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
               toldLimits(frame.bots),
             ),
           );
+        foldAgain = fold;
         if (shellRead) {
           shellRead = false;
           fold();
@@ -1326,6 +1339,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     forgetSendings();
     bots = [];
     pictures.forget();
+    modelsOn.forget();
     subscriptions = null;
     shellSequence = 0;
     update((state) => ({
@@ -1404,6 +1418,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (reconnect) forgetSendings();
         bots = [];
         pictures.forget();
+        modelsOn.forget();
         subscriptions = null;
         shellSequence = 0;
         // What waits is sent only to the engine it was meant for: another one forgets it.
@@ -1460,6 +1475,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       forgetSendings();
       bots = [];
       pictures.forget();
+      modelsOn.forget();
       subscriptions = null;
       shellSequence = 0;
       engineId = null;

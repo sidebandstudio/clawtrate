@@ -1,8 +1,9 @@
 // The engine's shell (its bots and its task list) as the state's bots, tasks and discovery. A bot
 // or task that did not change keeps its object, and so does a list none of whose rows changed.
-import { DEFAULT_MODEL, MAX_WORK_MACHINES } from "@clawtrate/core";
+import { DEFAULT_MODEL, MAX_MACHINE_MODELS, MAX_WORK_MACHINES } from "@clawtrate/core";
 import type {
   Bot,
+  CatalogModel,
   ClawtrateState,
   DiscoveryState,
   EngineAgent,
@@ -337,7 +338,11 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
 });
 
 /** A machine bots work on, with only the agents this app knows that the engine offers. */
-const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): WorkMachine => ({
+const machineOf = (
+  machine: ShellMachine,
+  offers: (agent: string) => boolean,
+  models: CatalogModel[] | undefined,
+): WorkMachine => ({
   id: machine.id,
   name: machine.name,
   connected: machine.connected,
@@ -350,6 +355,7 @@ const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): W
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
   ...(machine.twoConnected === true && { twoConnected: true }),
+  ...(models && { models }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */
@@ -378,6 +384,8 @@ export function foldShell(
   showsServiceWaits = false,
   /** The app has the people of a shared engine (`EngineClientOptions.people`). */
   showsPeople: boolean = PEOPLE,
+  /** A machine's models, as last read (`createModelsThere`). */
+  modelsOn: (machineId: string) => CatalogModel[] | undefined = () => undefined,
 ): ClawtrateState {
   const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
   const bots = keep(state.bots, shown, (bot) => bot.id);
@@ -426,9 +434,14 @@ export function foldShell(
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
   // To a connection that manages the engine alone; none otherwise.
-  const workMachines = shell.machines
-    ?.slice(0, MAX_WORK_MACHINES)
-    .map((machine) => machineOf(machine, offers));
+  let modelsLeft = MAX_MACHINE_MODELS;
+  const workMachines = shell.machines?.slice(0, MAX_WORK_MACHINES).map((machine) => {
+    // A machine's list is kept whole or not at all: cut, it would offer what its programs don't.
+    const listed = modelsOn(machine.id);
+    const models = listed && listed.length <= modelsLeft ? listed : undefined;
+    modelsLeft -= models?.length ?? 0;
+    return machineOf(machine, offers, models);
+  });
   const sameMachines = JSON.stringify(workMachines) === JSON.stringify(state.workMachines);
   // Whether its bots can work on one: an engine that says nothing runs none there.
   const elsewhere = shell.botsElsewhere === true;

@@ -2,6 +2,7 @@
 // one account a subscription; each agent's models, its own default first, then the models its
 // program listed; and each bot's binding to the account it runs on.
 import {
+  modelsThere,
   unreadEvidence,
   type AccountsState,
   type BotBinding,
@@ -9,12 +10,14 @@ import {
   type ClawtrateState,
   type GatewayAccount,
   type ReadStamp,
+  type WorkMachine,
 } from "@clawtrate/core";
 import {
   CHOICE_REQUIRED,
   offeredBy,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type BotAgent,
+  type MachineModels,
   type Shell,
   type ShellBot,
   type ShellModel,
@@ -211,6 +214,12 @@ export function subscriptionModels(
   return own?.modelsListed === true ? listModels(bot.agent, own.models) : null;
 }
 
+/** The models a machine's programs list, as `machine.models` answers, of the agents known here. */
+export const machineCatalog = (agents: MachineModels["agents"]): CatalogModel[] =>
+  agents.flatMap(({ agent, models }) =>
+    AGENT_NAMES[agent] === undefined ? [] : listModels(agent, models),
+  );
+
 function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogModel[] {
   const own = listed.find((each) => each.isDefault);
   return [
@@ -232,13 +241,16 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
 /**
  * The levels the bot's model offers now, as the engine reads them for Undo of its effort (`modelOf`
  * in its `bots/run-settings.ts`): none for a model its list doesn't have. Undefined where the
- * engine doesn't look at its agent.
+ * engine doesn't look at its agent, and while the machine it works on hasn't said its models.
  */
-function levelsOf(bot: ShellBot, shell: Shell): string[] | undefined {
+function levelsOf(bot: ShellBot, shell: Shell, machines?: WorkMachine[]): string[] | undefined {
   const looked = shell.agents?.some((each) => each.agent === bot.agent) === true;
   const models =
-    subscriptionModels(bot, shell.subscriptions) ?? (looked ? agentModels(bot.agent, shell) : null);
-  if (models === null) return undefined;
+    bot.worksOn === undefined
+      ? (subscriptionModels(bot, shell.subscriptions) ??
+        (looked ? agentModels(bot.agent, shell) : undefined))
+      : modelsThere(machines, bot.worksOn, bot.agent);
+  if (models === undefined) return undefined;
   return models.find((each) => each.id === (bot.model ?? DEFAULT_MODEL))?.levels ?? [];
 }
 
@@ -252,8 +264,13 @@ export const needsModel = (
   CHOICE_REQUIRED[bot.agent] && (bot.model === null || bot.modelSubscription !== bot.subscription);
 
 /** A bot's binding: the account of its subscription, and its model or the agent's default. */
-function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[], shell: Shell): BotBinding {
-  const levels = levelsOf(bot, shell);
+function bindingOf(
+  bot: ShellBot,
+  accounts: readonly GatewayAccount[],
+  shell: Shell,
+  machines?: WorkMachine[],
+): BotBinding {
+  const levels = levelsOf(bot, shell, machines);
   const account = accountIdOf({ agent: bot.agent, id: bot.subscription });
   const model = bot.model ?? DEFAULT_MODEL;
   return {
@@ -310,7 +327,7 @@ export function foldAccounts(
   const models = agents.flatMap((agent) => agentModels(agent, shell));
   const bindings = keepBindings(
     held.bindings,
-    shownBots(shell).map((bot) => bindingOf(bot, accounts, shell)),
+    shownBots(shell).map((bot) => bindingOf(bot, accounts, shell, state.workMachines)),
   );
   const next: AccountsState = {
     ...held,
