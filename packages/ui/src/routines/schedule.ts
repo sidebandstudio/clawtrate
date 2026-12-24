@@ -48,7 +48,7 @@ type Parts = {
   weekday: number;
 };
 
-function partsIn(ms: number, tz: string): Parts {
+export function partsIn(ms: number, tz: string): Parts {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone: tz,
