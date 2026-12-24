@@ -118,6 +118,8 @@ let shown: Renderer;
 let sent: BridgeCommand[] = [];
 /** The address the work code made comes with. */
 let codeHost: string | null = null;
+/** How the host answers that this app forgets a computer. */
+let forgotten: "removed" | "not-found" = "removed";
 /** Gives what is mounted another state, as the host does when the engine says something new. */
 let become: (next: ClawtrateState) => Promise<void>;
 async function mount(first: ClawtrateState, child: React.ReactElement) {
@@ -140,6 +142,7 @@ async function mount(first: ClawtrateState, child: React.ReactElement) {
       sent.push(command);
       if (command.type === "machinesFound") return Promise.resolve([]);
       if (command.type === "workMachineRemove") return Promise.resolve({ kind: "removed" });
+      if (command.type === "otherComputerForget") return Promise.resolve({ state: forgotten });
       if (command.type === "workCode")
         return Promise.resolve({
           ...{ kind: "made", code: "MADEUPCODEABCDEFGHIJ", expiresAt: 60_000 },
@@ -285,6 +288,25 @@ describe("an engine that says its bots can work on another computer", () => {
     });
     await press("Studio");
     expect(buttons("Remove Studio from this Mac…")).toHaveLength(1);
+  });
+
+  it.each([
+    ["removed", "Removed this Mac from this app."],
+    ["not-found", "This Mac isn't on this list anymore."],
+  ] as const)("#5163: the background engine's side %s: %s", async (answer, said) => {
+    forgotten = answer;
+    const shell = stateOf(YES);
+    const homes = [
+      { id: "own", name: "This Mac, while Clawtrate is open", kind: "here", current: true },
+      { id: "background", name: "This Mac", kind: "code", current: false, thisMac: true },
+    ].map((each) => ({ ...each, connected: true, gatewayId: each.id, bots: [], tasksByBot: {} }));
+    await computers({ ...shell, botHomeId: "own", botHomes: homes as unknown as BotHome[] });
+    const rows = shown.root.findAll((node) => node.type === "button");
+    const row = rows.filter((node) => /^This Mac(?!, while)/.test(textOf(node)));
+    await act(async () => (row[0]!.props.onClick as () => void)());
+    await press("Remove this Mac from this app…");
+    await press("Remove");
+    expect(text()).toContain(said);
   });
 
   it("#2535: this Mac's page has Move bots and Let a computer bring its bots", async () => {

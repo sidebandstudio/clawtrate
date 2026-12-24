@@ -33,7 +33,7 @@ async function homes(page: Page) {
     const tasksByBot = { otto: state.tasksByBot.otto!, pip: state.tasksByBot.pip! };
     const here: BotHome = {
       id: "here",
-      name: "This Mac",
+      name: "this Mac",
       kind: "here",
       current: true,
       connected: true,
@@ -247,7 +247,7 @@ test("#3721: a delayed switch opens the exact task and each engine keeps its dra
       connection: {
         ...state.connection,
         status: "error",
-        otherComputer: { name: "Studio", here: "This Mac", current: true, host: "studio.example" },
+        otherComputer: { name: "Studio", here: "this Mac", current: true, host: "studio.example" },
       },
     }));
   });

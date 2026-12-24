@@ -68,7 +68,7 @@ test("#3612: a missed routine in a scripted bot's chat says when it was due afte
     await page.getByTestId("routine-runs").filter({ hasText: name }).click();
     await page.locator("li[data-run]").getByTestId("task").click();
     const chat = page.getByTestId("transcript");
-    const machine = (computer ?? "this computer").replace(/^this /, "This ");
+    const machine = computer ?? "this computer";
     await expect(chat.getByTestId("engine-line")).toHaveText([
       `“${name}” didn't run yesterday: ${machine} was away at 7:30 AM.`,
     ]);

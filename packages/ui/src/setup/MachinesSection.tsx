@@ -1164,9 +1164,14 @@ const removable = (machine: Machine, connection: ConnectionState) =>
   machine.kind !== "here" || (machine.current && removesThisMac(connection));
 /** Whether Remove takes this Mac's background engine from this app. */
 const isThisMac = (machine: Machine) => machine.thisMac === true || machine.kind === "here";
-/** What Remove calls it: this computer as a sentence names it, at the head of one. */
-const calledOf = (machine: Machine, here: string) =>
-  machine.kind === "here" ? atStart(here) : machine.name;
+/**
+ * What Remove calls it: this computer as a sentence names it, `start` at the head of one; any other,
+ * and one the person named, by its name.
+ */
+const calledOf = (machine: Machine, here: string, start = false) => {
+  if (!isThisMac(machine) || machine.called !== undefined) return machine.name;
+  return start ? atStart(here) : here;
+};
 /** Where Remove takes it from: this app, for this Mac's background engine. */
 const fromOf = (machine: Machine, here: string) => (isThisMac(machine) ? W.thisApp : here);
 
@@ -1398,7 +1403,7 @@ export function RemoveSheet({
         )}
         {failed ? (
           <p id="machine-remove-line" className="form-error" role="alert">
-            {removeFailed(failed, name)}
+            {removeFailed(failed, name, calledOf(machine, here, true))}
           </p>
         ) : (
           <p id="machine-remove-line">
@@ -1713,7 +1718,7 @@ export function useEngineMachines({
   const onGone = () => {
     if (!shown) return;
     setRemoving(null);
-    setRemoved({ line: W.gone(calledOf(shown, here)), lingerOffCommand: null });
+    setRemoved({ line: W.gone(calledOf(shown, here, true)), lingerOffCommand: null });
     setAt({ page: "list" });
   };
   const sheets = (

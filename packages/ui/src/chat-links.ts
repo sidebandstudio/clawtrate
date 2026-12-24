@@ -9,6 +9,8 @@ import {
   type Task,
 } from "@clawtrate/core";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
+import { homeInside } from "./computer-title.ts";
+import { homeLabel } from "./format.ts";
 
 /** A link that opens a chat, or can't. */
 export type ChatDelivery = Exclude<
@@ -50,8 +52,8 @@ export function chatLinkTarget(
   const { link } = delivery;
   const home = botHomes?.find((each) => each.gatewayId === link.gateway);
   if (botHomes ? !home : gatewayId !== link.gateway) return { refusal: LINK_WORDS.notPaired };
-  if (home && !home.connected) return { refusal: LINK_WORDS.offline(home.name) };
-  const where = home?.name ?? LINK_WORDS.here;
+  if (home && !home.connected) return { refusal: LINK_WORDS.offline(homeLabel(home)) };
+  const where = home ? homeInside(home) : LINK_WORDS.here;
   const bot = botsOn(home).find((each) => each.id === link.bot);
   if (!bot) return { refusal: LINK_WORDS.noBot(where) };
   const tasks = tasksOf(bot);

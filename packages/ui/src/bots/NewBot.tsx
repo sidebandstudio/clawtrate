@@ -40,6 +40,8 @@ import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
+import { homeInside, inside } from "../computer-title.ts";
+import { homeLabel } from "../format.ts";
 import { systemName } from "../help-prompt.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { Segments } from "../appearance/Segments.tsx";
@@ -1406,7 +1408,14 @@ export function NewBot({
     const machines =
       homes ??
       (homeId !== botHomeId && botHomeId
-        ? [{ id: botHomeId, name: computer, connected: connection.status === "connected" }]
+        ? [
+            {
+              id: botHomeId,
+              name: computer,
+              kind: "here" as const,
+              connected: connection.status === "connected",
+            },
+          ]
         : null);
     const intro = (
       <>
@@ -1439,9 +1448,9 @@ export function NewBot({
                 label="Machine"
                 value={homeId ?? ""}
                 none="Choose a machine"
-                choices={machines.map(({ id, name, connected }) => ({
-                  value: id,
-                  label: connected ? name : `${name} · Offline`,
+                choices={machines.map((each) => ({
+                  value: each.id,
+                  label: each.connected ? homeLabel(each) : `${homeLabel(each)} · Offline`,
                 }))}
                 onChoose={(id) => void chooseHome(id)}
                 disabled={preparing || held}
@@ -1585,7 +1594,7 @@ export function NewBot({
           </>
         );
       if (focus === "pending" || focus === "accepted")
-        return <Wait>Connecting to {home?.name ?? computer}…</Wait>;
+        return <Wait>Connecting to {home ? homeInside(home) : inside(computer)}…</Wait>;
       if (!canSubmitHere) {
         const resume = !focus && home && homeId !== botHomeId;
         return (
@@ -1596,7 +1605,7 @@ export function NewBot({
               </p>
             )}
             <button type="button" className="button" onClick={() => void chooseHome(homeId)}>
-              {resume ? `Use ${home.name}` : "Try again"}
+              {resume ? `Use ${homeInside(home)}` : "Try again"}
             </button>
           </>
         );

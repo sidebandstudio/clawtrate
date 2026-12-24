@@ -31,6 +31,7 @@ import { approvalView, resolvedView } from "../src/cards/model.ts";
 import { rawPlace } from "../src/cards/raw-format.ts";
 import { settlingRaw } from "../src/cards/raw.ts";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
+import { homeInside, inside } from "../src/computer-title.ts";
 import { atStart, engineMachine, machineName } from "../src/format.ts";
 import { endingOf, notRunWords, turnErrorOf, type RunEnding } from "../src/live.ts";
 import { RunEnding as RunEndingCard } from "../src/LiveTurn.tsx";
@@ -363,6 +364,32 @@ describe("the machine's name", () => {
     expect(atStart("this Mac")).toBe("This Mac");
     expect(atStart("your computer")).toBe("Your computer");
     expect(atStart("studio")).toBe("studio");
+  });
+
+  it("#5163: inside a sentence only this computer's own name turns small, never another's or a given one", () => {
+    const name = "This Mac";
+    expect(homeInside({ kind: "here", name: "This Mac, while Clawtrate is open" })).toBe(
+      "this Mac",
+    );
+    expect(homeInside({ kind: "code", thisMac: true, name })).toBe("this Mac");
+    expect(homeInside({ kind: "code", thisMac: true, name, called: name })).toBe(name);
+    expect(homeInside({ kind: "code", name })).toBe(name);
+    expect(homeInside({ kind: "ssh", name })).toBe(name);
+  });
+
+  it("#5163: only the app's own names change, whole; a name a person gave stays as it is", () => {
+    for (const own of ["Mac", "PC", "computer"]) {
+      expect(atStart(`this ${own}`)).toBe(`This ${own}`);
+      expect(inside(`This ${own}`)).toBe(`this ${own}`);
+      expect(inside(`this ${own}`)).toBe(`this ${own}`);
+    }
+    // The phone app's own name for itself.
+    expect(atStart("this iPhone")).toBe("This iPhone");
+    expect(inside("This Mac, while Clawtrate is open")).toBe("this Mac");
+    for (const given of ["this old Mac", "This old Mac", "This Mac mini", "this Mac, upstairs"]) {
+      expect(atStart(given)).toBe(given);
+      expect(inside(given)).toBe(given);
+    }
   });
 });
 

@@ -194,6 +194,7 @@ import {
   contextWords,
   daysAgo,
   fullDate,
+  homeLabel,
   machineName,
   sentence,
   stampTime,
@@ -2732,9 +2733,10 @@ export function Conversation({
     const from = `${draftScope ?? ""}|${standIn}`;
     if (drawn.carried && draftHome(from) !== from) holdFiles(from, 0);
   }, [drawn.carried, draftScope, standIn]);
-  const onHome = useClawtrateSelector((state) =>
-    namesHomes(state.botHomes) ? state.botHomes?.find((home) => home.current)?.name : undefined,
-  );
+  const onHome = useClawtrateSelector((state) => {
+    const home = namesHomes(state.botHomes) && state.botHomes?.find((each) => each.current);
+    return home ? homeLabel(home) : undefined;
+  });
   // The team of a team's chat: absent for any other task, and once the team is removed.
   const botTeams = useClawtrateSelector((state) => state.botTeams);
   const team = botTeams?.find((each) => each.id === task?.teamChat?.teamId);

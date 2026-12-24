@@ -1,4 +1,4 @@
-import { loopbackHost, type Bot, type ConnectionState } from "@clawtrate/core";
+import { loopbackHost, type Bot, type BotHome, type ConnectionState } from "@clawtrate/core";
 import { BOTS_COMPUTER } from "./bots-computer.ts";
 
 const MINUTE = 60_000;
@@ -111,9 +111,21 @@ export const hereOf = (connection: ConnectionState, platform?: string): string =
 export const computerLabel = (computer: string | undefined): string =>
   (computer ?? "this computer").replace(/^this /, "This ");
 
-/** A machine's name at the head of a sentence: "This Mac", "Your computer"; a host name as it is. */
+/**
+ * A machine's name at the head of a sentence: "This Mac", "Your computer". Only the app's own names
+ * change, whole: any other may be one a person gave ("this old Mac").
+ */
 export const atStart = (name: string): string =>
-  name.replace(/^(this|your) /, (word) => word[0]!.toUpperCase() + word.slice(1));
+  /^(this (Mac|PC|computer|iPhone)|your computer)$/.test(name)
+    ? name[0]!.toUpperCase() + name.slice(1)
+    : name;
+
+/**
+ * A computer's name where it stands alone or begins a sentence: "This Mac" for this computer;
+ * another's as it is, for a person may have given it. Inside a sentence: `homeInside`.
+ */
+export const homeLabel = (home: Pick<BotHome, "kind" | "name">): string =>
+  home.kind === "here" ? atStart(home.name) : home.name;
 
 /** Text a person wrote, ended as a sentence: its own final mark kept, else a period added. */
 export const sentence = (text: string): string => (/[.!?…。！？]$/u.test(text) ? text : `${text}.`);
