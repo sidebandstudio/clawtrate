@@ -1,6 +1,6 @@
-// Live conversation scenes for the fixture: the access request on the read
-// tier, and a run in each of its states on the interactive tier. Every run is
-// on Otto's "Disk almost full on the media box" task. Invented content only.
+// Live conversation scenes for the fixture: the read tier, and a run in each of
+// its states on the interactive tier. Every run is on Otto's "Disk almost full
+// on the media box" task. Invented content only.
 
 import {
   listedBots,
@@ -8,7 +8,6 @@ import {
   bridgeError,
   applyQuestionRequested,
   emptyActivity,
-  INTERACTIVE_SCOPES,
   matchesMenuQuery,
   MAX_MENU_ROWS,
   MAX_TEXT_BLOCK_CHARS,
@@ -37,12 +36,6 @@ import { interactive } from "./engine-connection.ts";
 import * as engine from "./engine-task.ts";
 
 export const LIVE_SCENES = [
-  "access-asking",
-  "access-requested",
-  "access-denied",
-  "access-expired",
-  "access-error",
-  "access-granted",
   "read-wait",
   "composer",
   "run-thinking",
@@ -116,22 +109,10 @@ export const FAILED_EVENT = {
 const SECOND = 1000;
 /** Made up: the token the held-token scene's device holds for its gateway. */
 const HELD_TOKEN = "qX7pZm-test-token-0000";
-const REQUEST_ID = "7c41d09e-52b3-4e8a-9f10-3d6b2a7e9c41";
 
 const withTranscript = (state: ClawtrateState, change: (t: Transcript) => Transcript) => ({
   ...state,
   transcripts: { ...state.transcripts, [OPEN_TASK]: change(state.transcripts[OPEN_TASK]!) },
-});
-
-const upgrade = (
-  state: ClawtrateState,
-  change: Partial<ClawtrateState["connection"]["upgrade"]>,
-) => ({
-  ...state,
-  connection: {
-    ...state.connection,
-    upgrade: { ...state.connection.upgrade, scopes: [...INTERACTIVE_SCOPES], ...change },
-  },
 });
 
 /** A queued message's run: on the engine its turn's own id, on the gateway the message's. */
@@ -939,44 +920,6 @@ export function liveScene(
   const onThisMac = base.connection.engine ? engineScene(name, base, now) : undefined;
   if (onThisMac) return { initial: onThisMac, steps: [] };
   switch (name) {
-    case "access-asking":
-      return { initial: upgrade(base, { status: "requesting" }), steps: [] };
-    case "access-requested":
-      return {
-        initial: upgrade(base, {
-          status: "pending",
-          requestId: REQUEST_ID,
-          approveCommand: `openclaw devices approve ${REQUEST_ID}`,
-          approveNote: null,
-        }),
-        steps: [],
-      };
-    case "access-denied":
-      return { initial: upgrade(base, { status: "rejected" }), steps: [] };
-    case "access-expired":
-      return { initial: upgrade(base, { status: "expired" }), steps: [] };
-    case "access-error":
-      return {
-        initial: upgrade(base, {
-          status: "error",
-          error: "The gateway did not answer within 60 seconds.",
-        }),
-        steps: [],
-      };
-    case "access-granted":
-      return {
-        initial: upgrade(base, {
-          status: "pending",
-          requestId: REQUEST_ID,
-          approveCommand: `openclaw devices approve ${REQUEST_ID}`,
-        }),
-        steps: [
-          {
-            after: 300,
-            change: (state) => upgrade(interactive(state), { status: "approved" }),
-          },
-        ],
-      };
     case "read-wait":
       return {
         initial: withTranscript(base, (transcript) => ({

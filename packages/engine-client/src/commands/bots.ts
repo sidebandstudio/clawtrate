@@ -128,12 +128,14 @@ export function pictureOf(avatar: string | null): { bytes: string } | null {
 
 /**
  * Resolves with the bot once the engine's shell shows `done` of it (undefined once it is gone).
- * The connection ending first leaves what happened unknown.
+ * The connection ending first leaves what happened unknown; with `now`, so does one that is only
+ * away, for a caller that can ask again.
  */
 export function untilBot(
   client: EngineClient,
   botId: string,
   done: (bot: ShellBot | undefined) => boolean,
+  now = false,
 ): Promise<ShellBot | undefined> {
   return new Promise((resolve, reject) => {
     const stop = () => {
@@ -142,7 +144,8 @@ export function untilBot(
     };
     const check = () => {
       const { status } = client.state.connection;
-      if (status === "error" || status === "disconnected" || status === "idle") {
+      const ended = status === "error" || status === "disconnected" || status === "idle";
+      if (ended || (now && status !== "connected")) {
         stop();
         reject(new OutcomeUnknownError());
       } else if (done(client.bot(botId))) {
@@ -159,11 +162,18 @@ export function untilBot(
 /**
  * Resolves once the engine has made the bot, or rejects when it failed to or was removed since.
  * `at`, when the engine's receipt says when it made the bot (#4268): then one not listed was
- * deleted for good, and one listed under its id as made at another time is another bot.
+ * deleted for good, and one listed under its id as made at another time is another bot. `now`: as
+ * for `untilBot`.
  */
-export async function made(client: EngineClient, botId: string, at?: number): Promise<void> {
+export async function made(
+  client: EngineClient,
+  botId: string,
+  at?: number,
+  now = false,
+): Promise<void> {
   const other = (bot: ShellBot) => at !== undefined && bot.createdAt !== at;
-  const bot = await untilBot(client, botId, (now) => now?.status !== "creating" || other(now));
+  const done = (each?: ShellBot) => each?.status !== "creating" || other(each);
+  const bot = await untilBot(client, botId, done, now);
   if (bot === undefined ? at !== undefined : bot.status === "removed" || other(bot)) {
     throw new Error(MADE_THEN_REMOVED);
   }

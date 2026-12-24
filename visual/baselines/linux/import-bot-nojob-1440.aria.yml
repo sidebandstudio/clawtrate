@@ -146,7 +146,7 @@
   - paragraph:
     - text: Personality · Not in the file. Nothing is written; the new bot keeps what it starts with.
     - button "About Personality"
-  - group: Settings · 3 to write
+  - group: Settings · 2 to write
   - group: Not created · a Clawtrate file never carries these
   - contentinfo:
     - button "Cancel"

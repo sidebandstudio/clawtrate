@@ -688,6 +688,9 @@ function itemOf(
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
+    ...(message.turnId !== null && (message.status === "steered" || message.answers !== undefined)
+      ? { intoRun: message.turnId }
+      : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
     ...whoseOf(message),

@@ -167,10 +167,10 @@ function missedFields(checkIn: CheckIn, dueAt: number) {
 
 /**
  * One run of a check-in: its record, and what it sends. With `next`, the schedule moves to it
- * (null: no run is left, so it turns off); without, it stays where it was. `away`: the name of the
- * machine its bot works on, which wasn't connected when it came due. `pastLimit`: why its bot's
- * limit skips it, when nothing else does, with the lines that says in the bot's chat; `week`, for
- * its weekly limit.
+ * (null: no run is left, so it turns off); without, it stays where it was. `away`: why the
+ * machine its bot works on couldn't run it when it came due. `pastLimit`: why its bot's limit skips
+ * it, when nothing else does, with the lines that says in the bot's chat; `week`, for its weekly
+ * limit.
  */
 function run(
   state: StateView,
@@ -250,7 +250,7 @@ function run(
   } else if (away !== undefined) {
     // Nothing is made for it: it would only wait for the machine, and never runs elsewhere.
     status = "skipped-away";
-    reason = `${away} wasn't connected.`;
+    reason = away;
   } else if (lastTurn?.status === "queued" || lastTurn?.status === "running") {
     status = "skipped-busy";
     const waiting =
@@ -762,8 +762,9 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
 
   /**
    * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
-   * connected. Its command id is made from the check-in and the slot, so the same run is decided
-   * once; a slot the schedule has moved past does nothing.
+   * connected, or when `two` computers have connected on its join. Its command id is made from the
+   * check-in and the slot, so the same run is decided once; a slot the schedule has moved past does
+   * nothing.
    */
   "checkin.fire"(state, command, newId) {
     const checkIn = checkInOf(state, command);
@@ -779,7 +780,12 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
     const tooSoon = last !== undefined && isTooSoonAfter(command.at, last.firedAt);
     const next = afterFiring(checkIn, command.at);
-    const away = text(command.payload, "away");
+    const machine = text(command.payload, "away");
+    const away =
+      machine &&
+      (command.payload.two === true
+        ? `Two computers had connected as ${machine}.`
+        : `${machine} wasn't connected.`);
     // What a person runs by hand (`checkin.run`) is never held to the daily limit. With both
     // reached, the week's is said: it holds longer, and a one-time routine's line is there.
     const week = routinePastWeek(state, checkIn, command.at, newId);

@@ -52,10 +52,10 @@ test.describe("credits and licenses behaviour", () => {
       "SIL OPEN FONT LICENSE Version 1.1",
     );
 
-    await filter.fill("pdf.js");
+    await filter.fill("pdfjs-dist");
     const pdfSummary = settings
       .getByTestId("credits-notice-list")
-      .locator("summary", { hasText: "pdf.js" });
+      .locator("summary", { hasText: "pdfjs-dist" });
     await expect(pdfSummary).toHaveCount(1);
     await pdfSummary.click();
     await expect(settings.getByTestId("credits-notice-list")).toContainText("Apache License");

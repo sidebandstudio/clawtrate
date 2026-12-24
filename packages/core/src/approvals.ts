@@ -451,6 +451,11 @@ export type ApprovalCard = {
    * `you` says whether this connection may.
    */
   byOwner?: true;
+  /**
+   * On the engine, for an email from an account that isn't this person's, once it no longer waits:
+   * what became of it. The email itself is sent only to its person (`action.mail`).
+   */
+  mailState?: "sending" | "sent" | "not-sent" | "unconfirmed";
   /** On the engine, it was asked because the bot asks about this tool before each use. */
   ruleAsked?: true;
   /** On the engine, the bot asks to change this setting of Clawtrate's own, in the engine's words. */

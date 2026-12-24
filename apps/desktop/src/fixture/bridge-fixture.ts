@@ -37,6 +37,7 @@ import {
   GATEWAY_CHANGED_MESSAGE,
   cleanGatewayName,
   handedFileList,
+  quoteTitle,
   type ApprovalCard,
   type BridgeCommand,
   type BridgeResultFor,
@@ -194,7 +195,6 @@ export const SCENES = [
   "offline-down",
   "help-refused",
   "help-attempts",
-  "access-narrowed",
   "bots-16",
   "bots-100",
   ...LIVE_SCENES,
@@ -446,12 +446,6 @@ function scene(
   switch (name) {
     case "main":
       return { initial: base, steps: [] };
-    // A full pairing the gateway granted read alone (§8).
-    case "access-narrowed":
-      return {
-        initial: withConnection(base, { gatewayUrl: "wss://gateway.example", fullPairing: true }),
-        steps: [],
-      };
     case "connecting":
       return {
         initial: withConnection(idle(), { status: "connecting", gatewayUrl: GATEWAY_URL }),
@@ -698,8 +692,6 @@ export function createFixtureBridge(
     long?: number;
     /** `context=unnamed`: Preview context is of a main conversation with no name yet. */
     unnamedContext?: boolean;
-    /** `full=1`: the scene's connection is a full pairing, on a host that pairs with full control. */
-    fullPairing?: boolean;
     /** `?phone=` (any value): the desktop host on a Mac, as Settings shows it there. */
     phone?: string | null;
     /** Bots on another computer (`?other=`, `other-computer.ts`): the desktop host answers them. */
@@ -804,9 +796,8 @@ export function createFixtureBridge(
   raceArchive(): void;
   /**
    * Hold the fixture's timed scene steps and delayed answers (a decision applied, refused, or read
-   * back; a reconnect answered; admin or device access granted; a machine setting read or saved)
-   * until `release`: a test that must see a state lasting only until the answer comes holds it,
-   * looks, then lets the answer through.
+   * back; a reconnect answered; a machine setting read or saved) until `release`: a test that must
+   * see a state lasting only until the answer comes holds it, looks, then lets the answer through.
    * An answer asked for while held comes on release without waiting for a page timer, which a
    * loaded machine can leave unfired for longer than a check waits.
    */
@@ -821,13 +812,11 @@ export function createFixtureBridge(
   openedPictures: SavedFile[];
 } {
   const now = Date.now();
-  // Only OpenClaw upgrades a pairing, separates answering from writing, has the Computer Use
-  // plugin, or judges a bot's name from its edits of its own file. The engine keeps a retry's
-  // files itself.
+  // Only OpenClaw separates answering from writing, has the Computer Use plugin, or judges a
+  // bot's name from its edits of its own file. The engine keeps a retry's files itself.
   const gateway =
     options.gateway === true ||
     isBotNameScene(name) ||
-    name.startsWith("access-") ||
     name === "approval-readonly" ||
     name === "question-readonly" ||
     name.startsWith("not-run-computer-use") ||
@@ -997,8 +986,6 @@ export function createFixtureBridge(
     };
   if (options.gatewayName && state.connection.gatewayUrl)
     state = withConnection(state, { gatewayName: cleanGatewayName(options.gatewayName) || null });
-  if (options.fullPairing)
-    state = { ...state, connection: { ...state.connection, fullPairing: true } };
   // The host keeps the choice across every state it sets, as it keeps the target below.
   let showGatewayBot = options.showGatewayBot ?? false;
   state = { ...state, showGatewayBot };
@@ -1429,10 +1416,14 @@ export function createFixtureBridge(
     if (command.type === "listHandedFiles") {
       // As the gateway lists the task's files (`artifacts.list`): each file the bot's messages
       // carry that it handed over, newest message first, in the gateway's own shapes.
-      const items = state.transcripts[command.key]?.items ?? [];
+      const all = state.transcripts[command.key]?.items ?? [];
+      const { named } = command;
+      const until = named ? all.findIndex((item) => item.id === named.before) : all.length;
+      if (until < 0) throw new Error("The files didn't load.");
+      const items = all.slice(0, until);
       const artifacts = items.flatMap((item, at) =>
         (item.files ?? []).flatMap((file) =>
-          file.artifactId === null
+          file.artifactId === null || (named && quoteTitle(file.name) !== named.title)
             ? []
             : [
                 {

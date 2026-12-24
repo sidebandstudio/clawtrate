@@ -66,7 +66,7 @@ import {
   writeFailed,
 } from "./carry.ts";
 import { CANT_ASK_REFUSED } from "./devices/roles.ts";
-import { prepareHome } from "./home.ts";
+import { HomeInUseError, prepareHome } from "./home.ts";
 import { keyedSocket, keyUrl, showsKey } from "./key-check.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
 import {
@@ -79,6 +79,7 @@ import {
   type OwnBots,
 } from "./move.ts";
 import { notOffered, type Offer, offerFile } from "./offer.ts";
+import { type HomeLock, takeHomeLock } from "./record-switch.ts";
 import { Refusal } from "./refusal.ts";
 import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
 import { messagesOf, startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
@@ -108,6 +109,12 @@ export const BUSY = "Another clawtrate-engine work is changing this computer's p
  * each take the home's turns and moves on the same session.
  */
 export const HOLDER_FILE = "work.pid";
+/**
+ * The lock that program holds until its link has closed, taken as the engine's own is
+ * (`takeHomeLock`): the system lets it go when the program ends. `work.pid` stays beside it, for a
+ * version that only looks there.
+ */
+export const LINK_LOCK_FILE = "link.lock";
 export const WORK_HELD =
   "Another program on this computer, such as Clawtrate moving bots, is already working for the engine it joined. Try again once it stops.";
 /** A dial, or an answer on it, that has not come by then is given up. */
@@ -590,11 +597,15 @@ function running(pid: number, startedAt: number | undefined): boolean {
   return now === undefined || Math.abs(now - startedAt!) <= 2_000;
 }
 
+/** This process's own links, by their work folder, each until it has closed or the next has it. */
+const ownLinks = new Map<string, { lock: HomeLock; signal: AbortSignal; done: Promise<void> }>();
+
 /**
- * Takes this computer's link for this process (`HOLDER_FILE`), under `work.lock`: refused while
- * another program that still runs holds it. Gives what lets it go.
+ * Takes this computer's link for this process (`LINK_LOCK_FILE`, `HOLDER_FILE`) and keeps it while
+ * `run` does: refused while another program holds it, or another `startWork` here that wasn't told
+ * to stop. One here that is closing hands its lock on, and `run` waits until it has closed.
  */
-function holdLink(home: string): () => void {
+function holdLink(home: string, signal: AbortSignal): (run: () => Promise<void>) => Promise<void> {
   const path = join(home, HOLDER_FILE);
   const holder = (): { pid: number; startedAt?: number } | undefined => {
     try {
@@ -608,19 +619,43 @@ function holdLink(home: string): () => void {
       return undefined;
     }
   };
-  locked(home, () => {
-    const held = holder();
-    if (held !== undefined && held.pid !== process.pid && running(held.pid, held.startedAt))
-      throw new Said(WORK_HELD);
-    const startedAt = processStartedAt(process.pid);
-    writeKept(path, { pid: process.pid, ...(startedAt !== undefined && { startedAt }) });
-  });
-  return () => {
-    try {
-      locked(home, () => holder()?.pid === process.pid && rmSync(path, { force: true }));
-    } catch {
-      // Left for the next to take over, as one this process held or whose process ended.
-    }
+  const before = ownLinks.get(home);
+  if (before?.signal.aborted === false) throw new Said(WORK_HELD);
+  let lock: HomeLock;
+  try {
+    lock = before?.lock ?? takeHomeLock(home, LINK_LOCK_FILE);
+  } catch (error) {
+    throw error instanceof HomeInUseError ? new Said(WORK_HELD) : error;
+  }
+  try {
+    locked(home, () => {
+      const held = holder();
+      if (held !== undefined && held.pid !== process.pid && running(held.pid, held.startedAt))
+        throw new Said(WORK_HELD);
+      const startedAt = processStartedAt(process.pid);
+      writeKept(path, { pid: process.pid, ...(startedAt !== undefined && { startedAt }) });
+    });
+  } catch (error) {
+    if (before === undefined) lock.release();
+    throw error;
+  }
+  return (run) => {
+    const own = { lock, signal, done: Promise.resolve() };
+    ownLinks.set(home, own);
+    own.done = (before?.done ?? own.done)
+      .catch(() => {})
+      .then(run)
+      .finally(() => {
+        if (ownLinks.get(home) !== own) return;
+        ownLinks.delete(home);
+        try {
+          locked(home, () => holder()?.pid === process.pid && rmSync(path, { force: true }));
+        } catch {
+          // Left for the next to take over, as one this process held or whose process ended.
+        }
+        lock.release();
+      });
+    return own.done;
   };
 }
 
@@ -1169,11 +1204,12 @@ export function startWork(options: WorkOptions): Work {
   const { botsRoot } = prepareHome(home);
   const workFiles = [
     home,
-    ...[WORK_FILE, JOINED_FILE, LOCK_FILE, HOLDER_FILE, CONVERSATIONS_FILE, PLACED_FILE].map(
-      (name) => join(home, name),
-    ),
+    ...[
+      ...[WORK_FILE, JOINED_FILE, LOCK_FILE, HOLDER_FILE, LINK_LOCK_FILE],
+      ...[CONVERSATIONS_FILE, PLACED_FILE],
+    ].map((name) => join(home, name)),
   ];
-  const letGo = holdLink(home);
+  const holding = holdLink(home, signal);
   try {
     // What an earlier process was sent and didn't finish: the home sends it again from the start.
     rmSync(join(home, INCOMING_FOLDER), { recursive: true, force: true });
@@ -1199,6 +1235,8 @@ export function startWork(options: WorkOptions): Work {
         askFirst: boolean;
         /** Which of `MOVED_LIMITS` it said a bot moved to it arrives with. */
         movesLimits: readonly unknown[];
+        /** And that its disk holds two files whose names differ only in capitals. */
+        tellsCaseApart: boolean;
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -1771,19 +1809,23 @@ export function startWork(options: WorkOptions): Work {
     }
   };
 
-  /** Waits `ms`, or less if this computer's rules change or the work aborts. */
-  const pause = (ms: number): Promise<void> =>
+  /**
+   * Waits `ms`, or less if this computer's rules change or the work aborts. Gives whether it waited
+   * all of it.
+   */
+  const pause = (ms: number): Promise<boolean> =>
     new Promise((resolve) => {
       let cancel = (): void => {};
-      const done = (): void => {
+      const done = (all: boolean): void => {
         cancel();
-        signal.removeEventListener("abort", done);
+        signal.removeEventListener("abort", early);
         wake = () => {};
-        resolve();
+        resolve(all);
       };
-      cancel = clock.after(ms, done);
-      signal.addEventListener("abort", done, { once: true });
-      wake = done;
+      const early = (): void => done(false);
+      cancel = clock.after(ms, () => done(true));
+      signal.addEventListener("abort", early, { once: true });
+      wake = early;
     });
 
   /**
@@ -1876,6 +1918,7 @@ export function startWork(options: WorkOptions): Work {
           movesWeekLimit: frame.movesWeekLimit === true,
           askFirst: typeof frame.askFirst === "object",
           movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
+          tellsCaseApart: frame.tellsCaseApart === true,
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
         // Read each time it is said: what a program can be held to goes by its last look.
@@ -1887,7 +1930,8 @@ export function startWork(options: WorkOptions): Work {
           );
         // This computer tells its program to ask when the home's `open` says so (`asksEveryTime`).
         // It takes the files of a message (`takeFiles`), and offers a file its bot sends (`offerIn`).
-        const does = { asksWhenTold: true, takesFiles: true, sendsFiles: true };
+        // It closes one link before it dials the next, whichever program here does (`holdLink`).
+        const does = { asksWhenTold: true, takesFiles: true, sendsFiles: true, oneLink: true };
         out({ kind: "agents", agents: offered(), ...does });
         // Then what each one's own sign-in here is, once looked at, and again whenever the home
         // asks: it moves a bot here only onto one signed in (#2534). One look at a time.
@@ -1938,8 +1982,8 @@ export function startWork(options: WorkOptions): Work {
         return;
       }
       if (signal.aborted) return;
-      await pause(wait);
-      wait = Math.min(wait * 2, RECONNECT_MAX_MS);
+      // A change here is dialled at once, and leaves the next wait as long as this one.
+      if (await pause(wait)) wait = Math.min(wait * 2, RECONNECT_MAX_MS);
     }
   };
 
@@ -1950,11 +1994,12 @@ export function startWork(options: WorkOptions): Work {
   } catch {
     // Read again on each of the home's pings instead.
   }
-  const done = run().finally(() => {
-    watcher?.close();
-    closeSessions();
-    letGo();
-  });
+  const done = holding(() =>
+    run().finally(() => {
+      watcher?.close();
+      closeSessions();
+    }),
+  );
 
   const work: Work = {
     done,
@@ -1978,6 +2023,7 @@ export function startWork(options: WorkOptions): Work {
         linked.movesWeekLimit,
         linked.askFirst,
         linked.movesLimits,
+        linked.tellsCaseApart,
       );
     },
     async open(asked, own = {}, link) {

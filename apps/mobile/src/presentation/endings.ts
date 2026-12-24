@@ -81,6 +81,8 @@ export type TurnErrorRow = {
   releases: boolean;
   /** On the engine, Get help is offered: it says what the engine knows of why the run failed. */
   help: boolean;
+  /** On the engine, when a usage limit that stopped the run resets, as reported; said while ahead. */
+  resetsAt: number | null;
 };
 
 /** "Worked for 1m 12s · 14 actions · 1 failed" (7.7). */
@@ -319,6 +321,10 @@ function turnError(
       on !== undefined &&
       !run.retryGatewayChanged &&
       (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout"),
+    // The desktop says it only for a run that names no subscription, as its used-up card says the
+    // rest; the phone has no used-up card, so every such run says it here.
+    resetsAt:
+      on !== undefined && run.error?.kind === "usage-limit" ? (run.error.resetsAt ?? null) : null,
   };
 }
 

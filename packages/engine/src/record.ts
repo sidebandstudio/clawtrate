@@ -312,7 +312,12 @@ export class EngineRecord {
     return Object.fromEntries(
       Object.entries(READERS).map(([kind, reader]) => [
         kind,
-        (payload: Payload) => transaction(this.#db, () => reader(this.#db, payload), "DEFERRED"),
+        (payload: Payload) =>
+          transaction(
+            this.#db,
+            () => reader(this.#db, payload, stateView(this.#db, this.#botsRoot, this.pendingMail)),
+            "DEFERRED",
+          ),
       ]),
     );
   }

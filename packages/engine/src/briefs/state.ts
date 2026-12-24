@@ -7,19 +7,18 @@
 // ids of that hand-off, and the read summary is its counts.
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { ACP_ASK, mark } from "@clawtrate/agents";
+import { mark } from "@clawtrate/agents";
 import { worksElsewhere } from "../bots/bot.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { nextRun, type Schedule } from "../checkins/schedule.ts";
-import { ACCOUNT_CARD } from "../chat/work.ts";
-import { withoutAccount } from "../devices/accounts.ts";
+import { listedPrompt } from "../devices/accounts.ts";
 import type { EngineRecord } from "../record.ts";
 import type { ToolContext } from "../tools/tool.ts";
 import { turnAsks, wordsCount } from "../turns/speaker.ts";
 import { memberWrote } from "../turns/task-result.ts";
-import type { Payload, Projector, Reader } from "../types.ts";
+import type { Payload, Projector, Reader, StateView } from "../types.ts";
 import { BRIEF_READS, type BriefRead } from "../checkins/state.ts";
 import type { BriefCount, BriefSection, BriefSummary } from "../wire/frames.ts";
 
@@ -364,6 +363,7 @@ function sinceOf(
  */
 export function briefMaterial(
   db: DatabaseSync,
+  state: StateView,
   botId: string,
   taskId: string,
   turnId: string,
@@ -500,22 +500,10 @@ export function briefMaterial(
     out.read.questions = counted(out.questions, count("*", shown(QUESTIONS)));
   }
   if (reads.includes("tasks")) {
-    // Nor does any other card about a connected account name one then.
-    const team = db.prepare("SELECT 1 FROM people LIMIT 1").get() !== undefined;
     out.tasks = all(
       `SELECT tasks.id, tasks.title, tasks.bot_id, bots.name, tasks.status,
-         -- With a team, an email's, or an account's, names no address: a brief can be read by
-         -- someone else.
-         (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM people) THEN prompt
-             WHEN json_extract(action_json, '$.mail') IS NOT NULL THEN 'Send this email?'
-             WHEN id LIKE '${ACCOUNT_CARD}%' THEN 'Use a connected account?'
-             -- One of a program that titles its calls as it likes may be for one.
-             WHEN id LIKE '${ACP_ASK}%' AND EXISTS (SELECT 1 FROM connections)
-               AND NOT EXISTS (SELECT 1 FROM items WHERE items.turn_id = requests.turn_id
-                 AND items.id = requests.item_id AND items.kind NOT IN ('tool_call', 'search'))
-               THEN 'Use a tool?' ELSE prompt END
-           FROM requests WHERE task_id = tasks.id AND status = 'open'
-           AND kind = 'approval' ORDER BY rowid LIMIT 1) AS prompt,
+         (SELECT json_array(turn_id, id) FROM requests WHERE task_id = tasks.id
+           AND status = 'open' AND kind = 'approval' ORDER BY rowid LIMIT 1) AS asked,
          (SELECT failure_message FROM turns WHERE task_id = tasks.id
            ORDER BY rowid DESC LIMIT 1) AS failure
        ${shown(NEEDING)}
@@ -530,12 +518,12 @@ export function briefMaterial(
         bot: String(row.name),
       };
       if (row.status === "waiting") {
+        const [turnId, requestId] = JSON.parse(String(row.asked ?? "[]")) as string[];
+        const request = state.request(turnId ?? "", requestId ?? "");
         return {
           ...base,
           why: "approval",
-          ...(row.prompt == null
-            ? {}
-            : { prompt: cut(team ? withoutAccount(row.prompt) : row.prompt) }),
+          ...(request && { prompt: cut(listedPrompt(state, request)) }),
         };
       }
       return {
@@ -721,14 +709,14 @@ export const BRIEF_READERS: Record<string, Reader> = {
    * bot's task not yet handed one, as one with no routine; with `unasked`, no chat with a Member's
    * words but its own. Refused for any other turn.
    */
-  "brief.material"(db, payload) {
+  "brief.material"(db, payload, state) {
     const { botId, taskId, turnId, askedIn, unasked } = payload;
     if (typeof botId !== "string" || typeof taskId !== "string" || typeof turnId !== "string") {
       return { refused: "Bad read." };
     }
     if (askedIn !== undefined && typeof askedIn !== "string") return { refused: "Bad read." };
     const asked = askedIn === undefined ? undefined : { timeZone: askedIn };
-    const material = briefMaterial(db, botId, taskId, turnId, asked, unasked === true);
+    const material = briefMaterial(db, state, botId, taskId, turnId, asked, unasked === true);
     return material === undefined ? { refused: NOT_A_BRIEF_RUN } : { value: material };
   },
 };

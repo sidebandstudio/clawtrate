@@ -310,6 +310,14 @@ export interface StateView
    * other than a message there; undefined while nothing did, and for any other chat.
    */
   outside(taskId: string): Outside | undefined;
+  /**
+   * Whether the task's first run was begun by the words of a person of the team other than the
+   * original owner, as the record knows them now. Not where it was several people's words, nobody's
+   * known, or a message from Slack or Discord, nor in a chat anything was brought into from
+   * elsewhere. The connected accounts are never used in a chat that holds such words, so none is in
+   * one that began with them.
+   */
+  begunByOther(taskId: string): boolean;
   /** Who started the chat; null for the original owner, and for one several people's words did. */
   chatFrom(taskId: string): string | null;
   /**
@@ -669,6 +677,7 @@ export interface FollowCursor {
 export type Reader = (
   db: DatabaseSync,
   payload: Payload,
+  state: StateView,
 ) => { value: unknown } | { refused: string };
 
 export type FollowResult =

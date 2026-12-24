@@ -59,8 +59,7 @@ const EVERY: Record<Kind, 0> = {
   startSignIn: 0, answerSignIn: 0, cancelSignIn: 0, dismissSignIn: 0, recheckSignIn: 0,
   chooseSignInAccount: 0, saveApiKey: 0, setAccountLabel: 0, disconnectAccount: 0, setNewBotsStart: 0, confirmAccountHome: 0, addSubscription: 0, createBot: 0,
   dismissBotCreation: 0, sendSetupMessage: 0, undoNewBot: 0, dismissNewBot: 0, readBotJob: 0,
-  setBotJob: 0, finishBot: 0, changeBotAccount: 0, setBotModel: 0, moveBot: 0,
-  setModelDefaults: 0, putBackModelDefaults: 0, putBackModel: 0,
+  setBotJob: 0, finishBot: 0, changeBotAccount: 0, setBotModel: 0, moveBot: 0, putBackModel: 0,
   setBotEffort: 0, setBotFastMode: 0, setBotPermissions: 0, setBotClosedTo: 0, setBotRunLimit: 0, readBotRuns: 0, setBotWeekLimit: 0, readBotWeek: 0, setBotComputer: 0, setBotMacLevel: 0, setBotUsesProfile: 0, setBotRules: 0, setBotAskFirst: 0, removeAllowedAction: 0, listKeptRules: 0, removeKeptRule: 0, allowBotModel: 0, undoModelAllowed: 0,
   undoBotName: 0, undoLearnedSkill: 0, undoRunsOn: 0, undoSubscriptionAdd: 0, undoBotSetting: 0, undoMacLevel: 0, undoRunSetting: 0, undoSetting: 0, undoRoutineChange: 0, readBotChanges: 0, listBotChangers: 0, listDeletedBots: 0, deletedBotsSaid: 0, listBotSkills: 0, readBotSkill: 0, addBotSkill: 0,
   listBotReferences: 0, checkBotReferences: 0, readBotReference: 0, addBotReference: 0, removeBotReference: 0,
@@ -76,7 +75,7 @@ const EVERY: Record<Kind, 0> = {
   readUsage: 0, readUsageLimits: 0, readWorkCounts: 0, readUsageHistory: 0, changeBudget: 0, refreshUsage: 0, listRoutines: 0,
   searchMessages: 0, searchRoutines: 0, searchFiles: 0, endFileSearches: 0,
   readBotDelete: 0, deleteBot: 0, finishBotDelete: 0, restoreBot: 0,
-  readBotCopy: 0, duplicateBot: 0, checkBotCopy: 0, retryBotCopy: 0, findBotCopy: 0,
+  readBotCopy: 0, duplicateBot: 0, checkBotCopy: 0, retryBotCopy: 0, readBotMade: 0, giveBotFiles: 0,
   readBotExport: 0, checkBotImport: 0, importBot: 0,
   helpReadAgain: 0, switchToClaudeCode: 0,
 };

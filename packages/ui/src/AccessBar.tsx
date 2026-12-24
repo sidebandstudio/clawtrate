@@ -1,128 +1,34 @@
-import { UPGRADE_STOPPED, type ConnectionState } from "@clawtrate/core";
-import type { ReactNode } from "react";
+import type { ConnectionState } from "@clawtrate/core";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { ApprovalNote, CommandLine } from "./ConnectScreen.tsx";
 import { CopyIcon, EyeIcon } from "./icons.tsx";
 
 /**
  * What stands in the composer's place on the read tier (conversation.md,
  * section 3). It asks for nothing: the engine gives a device its access when
- * it is let in. The command and the request id are the host's. The engine waits
- * on the gateway's answer continuously (`device.scopes.waitUpgrade`), so the
- * bar says it updates by itself and offers no "Check now" and no countdown;
- * nor "Cancel request", since the gateway has no way to withdraw a request
- * it holds.
+ * it is let in.
  */
 export function AccessBar({ bot, connection }: { bot: string; connection: ConnectionState }) {
-  const upgrade = connection.upgrade;
-
-  let tone: "danger" | undefined;
-  let body: ReactNode;
-  if (connection.fullPairing) {
-    // A full pairing the gateway granted less: its limit stands, and nothing asks again (§2).
-    body = (
-      <>
-        <b>OpenClaw granted less than full control.</b> You can follow {bot}'s work here.
-      </>
-    );
-  } else {
-    switch (upgrade.status) {
-      case "requesting":
-        body = "Asking the gateway…";
-        break;
-      case "approved":
-        body = (
-          <>
-            <b>Approved.</b> Connecting again with the new access…
-          </>
-        );
-        break;
-      case "pending":
-        body = (
-          <>
-            <b>Waiting for the gateway's owner.</b>
-            {upgrade.approveCommand
-              ? " Approve this request on the gateway's machine:"
-              : " The owner approves this request on the gateway's machine."}
-          </>
-        );
-        break;
-      case "rejected":
-        body = (
-          <>
-            <b>The request was denied.</b> Nothing changed. This device can still read.
-          </>
-        );
-        break;
-      case "expired":
-        body = (
-          <>
-            <b>The request expired</b> before it was approved.
-          </>
-        );
-        break;
-      case "error":
-        tone = "danger";
-        body = (
-          <>
-            <b>{upgrade.stopped ? UPGRADE_STOPPED : "Couldn't send the request."}</b>{" "}
-            {upgrade.error}
-          </>
-        );
-        break;
-      case "idle":
-        // The engine sends a read-only device the requests; the gateway doesn't.
-        body = connection.engine ? (
-          <>
-            <b>Read-only.</b> You can follow {bot}'s work and read its approvals and questions here,
-            but not answer them.
-          </>
-        ) : (
-          <>
-            <b>Read-only.</b> You can follow {bot}'s work here. Approvals and questions aren't shown
-            on this connection.
-          </>
-        );
-        break;
-    }
-  }
-
-  const pending = upgrade.status === "pending";
   return (
     <footer className="composer" data-readonly="true">
       <div className="composer-inner">
-        <section
-          className="access-bar"
-          role="region"
-          aria-label="Access"
-          data-tone={tone}
-          data-status={upgrade.status}
-          data-testid="access-bar"
-        >
+        <section className="access-bar" role="region" aria-label="Access" data-testid="access-bar">
           <div className="access-row">
             <EyeIcon />
             <span className="shelf-text" aria-live="polite">
-              {body}
+              {/* The engine sends a read-only device the requests; the gateway doesn't. */}
+              {connection.engine ? (
+                <>
+                  <b>Read-only.</b> You can follow {bot}'s work and read its approvals and questions
+                  here, but not answer them.
+                </>
+              ) : (
+                <>
+                  <b>Read-only.</b> You can follow {bot}'s work here. Approvals and questions aren't
+                  shown on this connection.
+                </>
+              )}
             </span>
           </div>
-          {pending && upgrade.approveCommand && (
-            <CommandLine command={upgrade.approveCommand} label="Copy approve command" />
-          )}
-          {pending && (
-            <p className="access-wait" data-testid="access-wait">
-              This changes by itself as soon as the owner approves or denies the request, or it
-              expires.
-            </p>
-          )}
-          {pending && upgrade.requestId && (
-            <>
-              <div className="access-id">
-                <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
-                <CopyValue value={upgrade.requestId} label="Copy request id" />
-              </div>
-              <ApprovalNote note={upgrade.approveNote} command={upgrade.approveCommand} />
-            </>
-          )}
         </section>
       </div>
     </footer>

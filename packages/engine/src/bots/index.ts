@@ -438,6 +438,24 @@ export function moveBot(
 }
 
 /**
+ * Whether the disk under `root` holds two names that differ only in capitals as two. Tried with a
+ * folder of its own there; false when it can't be.
+ */
+export function tellsCaseApart(root: string): boolean {
+  const name = `${CREATING}case-${randomUUID()}`;
+  try {
+    mkdirSync(join(root, name));
+    try {
+      return entryAt(join(root, name.toUpperCase())) === undefined;
+    } finally {
+      rmdirSync(join(root, name));
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Removes the half-made bots an engine that stopped left behind. Only at start, before any is made.
  * One that can't be removed stays until the next start.
  */

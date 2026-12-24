@@ -289,8 +289,11 @@ test("#3873: a bot sets this app's updates to Beta and back and downloads one wh
   }
 });
 
-/** Made up. No service gave it out, and none is asked. */
-const KEY = "made-up-KEY-0123456789-abcdef";
+/**
+ * Made up. No service gave it out, and none is asked. It has no digit and no letter from a to f, so
+ * no id, hash or time holds a piece of it by chance.
+ */
+const KEY = "zonk-yurt-VOWS-grunt-moth-quiz";
 
 /**
  * The desktop's own main process side of the speech services for `page`, in `folder`, on a stand-in
@@ -427,13 +430,17 @@ for (const width of [1440, 390]) {
       const kept = [engine.home, folder].flatMap((at) =>
         readdirSync(at, { recursive: true, withFileTypes: true })
           .filter((each) => each.isFile())
-          .map((each) => readFileSync(join(each.parentPath, each.name), "latin1")),
+          .map((each) => [each.name, readFileSync(join(each.parentPath, each.name), "latin1")]),
       );
       expect(frames.length).toBeGreaterThan(0);
       expect(kept.length).toBeGreaterThan(1);
-      const everything = [shown, ...frames, ...kept].join("\n");
-      for (let at = 0; at + 6 <= KEY.length; at += 1)
-        expect(everything.includes(KEY.slice(at, at + 6)), "a part of the key").toBe(false);
+      const everywhere = [["the page", shown], ["the socket", frames.join("\n")], ...kept];
+      const found = everywhere.flatMap(([where, text]) =>
+        Array.from({ length: KEY.length - 5 }, (_, at) => KEY.slice(at, at + 6))
+          .filter((piece) => text!.includes(piece))
+          .map((piece) => `${piece} in ${where}`),
+      );
+      expect(found, "parts of the key").toEqual([]);
     } finally {
       await engine.remove();
       rmSync(folder, { recursive: true, force: true });

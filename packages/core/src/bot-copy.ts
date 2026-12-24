@@ -136,8 +136,12 @@ export type BotCopySource = {
 };
 
 export type BotCopyOutcome =
-  /** Nothing was sent: access, another gateway, or a read before the create that failed. */
-  | { kind: "not-sent"; message: string }
+  /**
+   * Nothing was sent: access, another gateway, or a read before the create that failed. For a
+   * create under its own id, `why`: there was no connection, the bot was made and removed since, or
+   * the app stopped it before it went (`unsent`). Without `why` the engine refused it.
+   */
+  | { kind: "not-sent"; message: string; why?: "offline" | "removed" | "unsent" }
   /** The gateway refused the create, in its own words: nothing was made. */
   | { kind: "refused"; message: string }
   /**
@@ -156,6 +160,19 @@ export type BotCopyOutcome =
    * answer for one of them was lost and the bot's list couldn't be read, so it may have them.
    */
   | { kind: "made"; plan: CopyPlan; notAdded?: string[]; unsure?: true };
+
+/** An import's files the made bot goes without, by name; `unsure` as in `BotCopyOutcome`. */
+export type GivenToBot = { notAdded: string[]; unsure?: true };
+
+/**
+ * What became of a create or a copy whose answer never came, by the id it was sent under: the bot
+ * it made, one still being made, why there is none, one removed since, or none, which one still on
+ * its way can change. `unread`: no answer to this either. `older`: this engine can't say.
+ */
+export type BotMade =
+  | { kind: "made"; botId: string }
+  | { kind: "refused"; message: string }
+  | { kind: "making" | "removed" | "none" | "unread" | "older" };
 
 export const ACCOUNT_CHANGED =
   "The accounts on the gateway changed since this was read. Choose the copy's account again.";
@@ -231,7 +248,7 @@ export type ImportModelCheck = {
   defaultModel: string | null;
   /** On the engine, the model its agent's default is today, when its list names one. */
   today?: string;
+  /** On the engine, what the bot would run on, which Add Bot sends as it was shown. */
+  runsOn?: ImportRunsOn;
 };
-
-export const IMPORT_MODELS_UNREAD =
-  "Clawtrate couldn't read this gateway's models, so it can't check the file's model.";
+export type ImportRunsOn = { agent: string; model: string | null; effort: string | null };

@@ -31,7 +31,12 @@ import {
   writeBotFile,
 } from "./bots/index.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
-import { addReferenceFile, readReferenceFile, referenceFiles } from "./bots/references.ts";
+import {
+  addReferenceFile,
+  foldedName,
+  readReferenceFile,
+  referenceFiles,
+} from "./bots/references.ts";
 import { recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
@@ -106,6 +111,11 @@ export const skillWaits = (name: string): string =>
 export const UNREADABLE = "Some of that bot couldn't be read, so it can't move.";
 export const fileTooLarge = (name: string): string =>
   `That bot's file ${name} is larger than 1 MB, so it can't move.`;
+/** The home's disk can't hold all its files: `names` are those that differ only in capitals. */
+export const sameNames = (bot: string, names: readonly string[]): string =>
+  names.length === 2
+    ? `${bot} has two files whose names differ only in capitals: ${names[0]} and ${names[1]}. Ask ${bot} to rename one, then move ${bot} again.`
+    : `${bot} has files whose names differ only in capitals, such as ${names[0]} and ${names[1]}. Ask ${bot} to rename them, then move ${bot} again.`;
 export const MESSAGE_FILES =
   "That bot's chats have files sent with messages, which can't move yet.";
 export const MESSAGE_TOO_LONG = "That bot's chats have a message too long to move.";
@@ -294,8 +304,11 @@ export interface OwnBots {
    * bots, without dropping the bot: a bot is only ever dropped by the try that sent all of it.
    */
   bringBack(botId: string, parent: string): void;
-  /** The bot as it goes, or why it can't. */
-  read(botId: string): Leaving | string;
+  /**
+   * The bot as it goes, or why it can't. `apart`: the home it goes to holds two files whose names
+   * differ only in capitals.
+   */
+  read(botId: string, apart?: boolean): Leaving | string;
   /**
    * Ends the bot here once its home holds it, unless it changed since `read` gave `digest`: its
    * folder goes to `to`, where `work` runs it, and it is removed with no folder to put back, kept
@@ -482,6 +495,12 @@ function ownNames(folder: string): string[] {
   return names;
 }
 
+/** Those of `names` that differ from another of them only in capitals, side by side. */
+function namedAlike(names: readonly string[]): string[] {
+  const alike = Map.groupBy(names, foldedName);
+  return [...alike.values()].filter((group) => group.length > 1).flat();
+}
+
 /**
  * Whether a move took part of a bot still here, or deleted here and not yet gone for good, to the
  * home of `joinKey`, on an earlier join.
@@ -502,7 +521,7 @@ export function ownBots(options: {
 }): OwnBots {
   const { record, botsRoot, closeBot, now = Date.now } = options;
 
-  const look = (botId: string): Leaving | string => {
+  const look = (botId: string, apart = false): Leaving | string => {
     const row = record.view((state) => state.bot(botId));
     const dropped = row?.status === "removed" && row.arrivalUnconfirmed;
     if (row?.status === "failed" && row.failure === "missing") return FOLDER_GONE;
@@ -566,6 +585,8 @@ export function ownBots(options: {
       }
       const large = files.find((file) => file.hash === null);
       if (large !== undefined) return fileTooLarge(large.name);
+      const alike = apart ? [] : namedAlike(files.map((file) => file.name));
+      if (alike.length > 0) return sameNames(row.name, alike);
     }
     // A file goes as base64, and one a person gave as its text.
     for (const { size } of files) bytes += 4 * Math.ceil(size / 3);
@@ -651,7 +672,8 @@ export function ownBots(options: {
       if (existsSync(to)) return FOLDER_STAYED;
       await closeBot(botId);
       // Nothing waits from this look to the drop's commit: what the home has is all there is.
-      const found = look(botId);
+      // Its names were checked as it was read, and are part of the digest.
+      const found = look(botId, true);
       if (typeof found === "string") return found;
       if (found.digest !== digest) return MOVE_CHANGED;
       try {
@@ -727,7 +749,8 @@ export type Ask = (body: Payload) => Promise<unknown>;
  * bots in, `joinKey` names this computer's join of that home, and `homeVersion` is that home's
  * version, as its welcome said it, and `weekLimits` whether it said a bot moved there keeps its
  * weekly limit, `askFirst` whether it goes on asking before each use of a tool, and `limits` which of
- * `MOVED_LIMITS` it arrives with.
+ * `MOVED_LIMITS` it arrives with, and `apart` whether it holds two files whose names differ only in
+ * capitals.
  */
 export async function moveOut(
   own: OwnBots,
@@ -739,6 +762,7 @@ export async function moveOut(
   weekLimits = false,
   askFirst = false,
   limits: readonly unknown[] = [],
+  apart = false,
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -747,7 +771,7 @@ export async function moveOut(
   const moved: Moved[] = [];
   for (const from of botIds) {
     own.bringBack(from, parent);
-    const leaving = own.read(from);
+    const leaving = own.read(from, apart);
     if (typeof leaving === "string") throw new MoveRefused(leaving);
     // Only the engine it was dropped for holds what came of it: another would take it as removed.
     if (leaving.dropped && leaving.joinKey !== null && leaving.joinKey !== joinKey)

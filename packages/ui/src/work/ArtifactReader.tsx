@@ -232,6 +232,20 @@ export function contentPhase(
   };
 }
 
+/**
+ * How many rows the table file `name` has, the heading one of them: none when it is empty, which
+ * shows as its text. Null for any other file, and for one of which only the start was read.
+ */
+export function rowsOf(
+  name: string,
+  content: Extract<ArtifactPhase, { status: "content" }>,
+): number | null {
+  if (!content.preview || content.preview.cut !== null) return null;
+  if (content.table) return content.table.totalRows;
+  const kind = kindOf(name, content.mimeType);
+  return (kind === "csv" || kind === "tsv") && content.text === "" ? 0 : null;
+}
+
 /** The sentence over a source that stands where its kind has a preview: a drawing or long JSON. */
 function sourceWhy(kind: Kind, preview: Preview | null): { why?: string } {
   if (kind === "svg") return { why: ARTIFACT_WORDS.pictureNotDrawn };
@@ -271,7 +285,10 @@ function unreadableWhy(
   return {};
 }
 
-/** Requests whose named place was used: each opens there once, never again when kept open. */
+/**
+ * Requests whose named place was used: each opens there once, never again when kept open. A reader
+ * drawn again before its file was read hasn't used it (#4223).
+ */
 const placed = new WeakSet<ArtifactRequest>();
 
 /**
@@ -455,9 +472,11 @@ export function ArtifactReader({
   // The place an answer named (#3880), for this opening only: the table or the pages drawn first
   // take it, and a table drawn again, or the file opened again, is where the person left it.
   const [openAt] = useState(() => (request.at && !placed.has(request) ? request.at : null));
+  // A PDF takes it once its pages are there, any other file once it is read.
+  const readWhole = content !== null && !isPdf;
   useEffect(() => {
-    if (request.at) placed.add(request);
-  }, [request]);
+    if (request.at && readWhole) placed.add(request);
+  }, [request, readWhole]);
   const pending = useRef(openAt);
   const [noPage, setNoPage] = useState(false);
   // Where it was read last in this session, and in which view (F-634).
@@ -521,6 +540,7 @@ export function ArtifactReader({
                 },
                 took: () => {
                   pending.current = null;
+                  placed.add(request);
                 },
                 none: () => setNoPage(true),
               },
@@ -688,12 +708,8 @@ export function ArtifactReader({
   // A row or a page the file doesn't have, said plainly; a row past the part of a table shown may
   // be in the file, and the reader already says only part is shown.
   const table = content?.body === "table" ? content.table : null;
-  const noRow =
-    openAt !== null &&
-    "row" in openAt &&
-    table !== null &&
-    content?.preview?.cut == null &&
-    openAt.row > table.totalRows;
+  const rowCount = content && rowsOf(file.name, content);
+  const noRow = openAt !== null && "row" in openAt && rowCount !== null && openAt.row > rowCount;
   // A row the table shows is in the table's view; one it doesn't leaves the view as it was.
   const rowShown =
     openAt !== null &&

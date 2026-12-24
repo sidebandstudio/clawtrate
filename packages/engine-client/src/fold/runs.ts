@@ -209,6 +209,9 @@ export function stepOf(
     ...(item.engineTool === undefined ? {} : { engineTool: item.engineTool }),
     ...(engineTitle === null ? {} : { engineTitle }),
     ...(item.engineTool !== undefined && item.existed === true ? { existed: true as const } : {}),
+    ...(item.engineTool !== undefined && item.mayBeSaved === true
+      ? { mayBeSaved: true as const }
+      : {}),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
     ...filesOf(item),
   };
@@ -254,7 +257,10 @@ function emailSaysHowItEnded(
   const finished = actions.filter(
     (each) => sends(each) && (each.status === "completed" || each.status === "failed"),
   );
-  const cards = requests.filter((request) => request.action?.mail !== undefined);
+  // To everyone but the email's person, its card has only how it ended.
+  const cards = requests.filter(
+    ({ action, mailState }) => action?.mail !== undefined || mailState !== undefined,
+  );
   return cards.length > finished.length;
 }
 

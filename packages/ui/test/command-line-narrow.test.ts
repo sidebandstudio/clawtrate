@@ -408,6 +408,16 @@ describe("the engine's own tool rows", () => {
     expect(said({ text: no })).toEqual(["Couldn't save a draft", no]);
   });
 
+  it("#3617: someone else's draft that may be there says the bot tried to save it, and never to whom", () => {
+    const said = (change: Partial<ActionCall>) =>
+      classed(
+        drawn({ ...own("t", "save_gmail_draft"), isError: true, ...change }, engine),
+        "action-object",
+      )[0]!.children;
+    expect(said({ mayBeSaved: true })).toEqual(["Tried to save a draft"]);
+    expect(said({})).toEqual(["Couldn't save a draft"]);
+  });
+
   it("a failed call's words alone never mean a refusal", () => {
     const row = drawn(
       {

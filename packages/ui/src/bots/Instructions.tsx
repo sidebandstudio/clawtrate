@@ -20,7 +20,6 @@ import {
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
-import { useGranted } from "./parts.tsx";
 import { atStart, engineMachine } from "../format.ts";
 import { folderWords } from "../live.ts";
 import { HOW_IT_WORKS, PERSONALITY } from "./settings-sections.ts";
@@ -199,7 +198,6 @@ export function useInstructionsEditor({
   const canEdit = online && admin && stamp !== null;
   // Below admin the reason is given; with no read of the live connection's bot list, none is.
   const needsAdmin = online && !admin && stamp !== null;
-  const granted = useGranted(connection);
   const key = draftKey(opened?.gatewayId ?? null, botId);
   const [reads, setReads] = useState<InstructionRead[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
@@ -394,7 +392,6 @@ export function useInstructionsEditor({
     online,
     canEdit,
     needsAdmin,
-    granted,
     missing,
     reads,
     readError,

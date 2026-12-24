@@ -38,6 +38,7 @@ import {
   isTerminal,
   nothingNewWords,
   runningRunId,
+  folderWords,
   questionPending,
   saidErrorRows,
   ATTEMPT_FAILURE_WORDS,
@@ -47,7 +48,7 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
-import type { HandoffStop, RecoveryReason } from "@clawtrate/core";
+import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { machineName, sentence } from "./format.ts";
 
@@ -67,20 +68,8 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
   return transcript ? activeRun(transcript) : undefined;
 }
 
-export { questionPending };
-
-export type FolderWords = { title: string; reason: string };
-
-/** A missing folder's words, the same as the engine's refusals (`missingFolderWords` in its frames). */
-export function folderWords(
-  bot: Pick<Bot, "name" | "missingFolder"> | undefined,
-): FolderWords | undefined {
-  if (bot?.missingFolder === undefined) return undefined;
-  return {
-    title: `${bot.name}'s folder is missing.`,
-    reason: `Put it back at ${bot.missingFolder}, or remove ${bot.name}.`,
-  };
-}
+export { folderWords, questionPending };
+export type { FolderWords };
 
 /**
  * A refusal the bot's one missing-folder card already explains. In the desktop app it arrives after
@@ -346,6 +335,9 @@ export function clawtrateToolRow(
       failed: `Tried to ${action} to ${to}`,
       title: to,
     };
+  // Someone else's draft, which may be there too: who it is to is not said here.
+  if (call.mayBeSaved === true)
+    return { action, running, done, failed: `Tried to ${action}`, title: null };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
   // A call that found what it makes already there says so: the row made nothing.

@@ -300,6 +300,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     ...(request.ownerOnly === true && { ownerOnly: true }),
     ...(request.accountsClosed === true && { accountsClosed: true }),
     ...(request.byOwner === true && { byOwner: true }),
+    ...(request.mailState !== undefined && { mailState: request.mailState }),
     ...(request.ruleAsked === true && { ruleAsked: true }),
     ...asked,
     ...(declineLabel !== undefined && { declineLabel }),

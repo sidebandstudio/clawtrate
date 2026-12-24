@@ -34,6 +34,7 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { SaveDraftCardView, DraftLetter } from "./SaveDraftCard.tsx";
+import { MAIL_TITLES, mailLineForOthers } from "./mail-words.ts";
 import { MailCardView } from "./MailCard.tsx";
 import { MessageFiles } from "./MessageFiles.tsx";
 import { settlingRaw } from "./raw.ts";
@@ -317,6 +318,36 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
         track={track}
         resultRef={resolvedLine}
       />
+    );
+
+  // An email from someone else's account: how it ended, and that its person was asked.
+  if (card.mailState && card.status !== "pending")
+    return (
+      <section
+        className="card request"
+        data-kind="approval"
+        data-state={card.mailState}
+        data-testid="mail-card"
+        id={domId}
+        aria-labelledby={`${domId}-title`}
+        {...track}
+      >
+        <header className="request-head">
+          <h2 className="request-title" id={`${domId}-title`}>
+            {MAIL_TITLES[card.mailState]}
+          </h2>
+        </header>
+        <p
+          className="request-summary mail-line"
+          role="status"
+          tabIndex={-1}
+          ref={(node) => {
+            resolvedLine.current = node;
+          }}
+        >
+          {mailLineForOthers(card.plugin?.title ?? "", card.mailState)}
+        </p>
+      </section>
     );
 
   if (card.draft && card.status === "pending")
@@ -834,6 +865,12 @@ function PendingApproval({
           {view.summary.code && view.summary.lead ? "." : ""}
         </p>
       )}
+      {/* What a command is for comes before it: the reason says it to who doesn't read code. */}
+      {view.asked?.command && view.reason && (
+        <p className="request-reason" data-leads>
+          {view.reason}
+        </p>
+      )}
       {/* Text alone: nothing here opens it. */}
       {view.asked && (
         <p className="request-asked" data-address={view.asked.address || undefined}>
@@ -847,7 +884,8 @@ function PendingApproval({
         </p>
       )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
-      {view.reason &&
+      {!view.asked?.command &&
+        view.reason &&
         (view.saysAll ? view.reason.split("\n") : [view.reason]).map((line) => (
           <p className="request-reason" key={line}>
             {line}

@@ -89,7 +89,7 @@ type ChainStart<C extends BridgeCommand> = C extends { type: "changeNotRunComput
         ? BotCopyOutcome
         : C extends { type: "readBotCopy" }
           ? BotCopySource
-          : C extends { type: "duplicateBot" | "findBotCopy" }
+          : C extends { type: "duplicateBot" }
             ? BotCopyOutcome
             : C extends { type: "checkBotCopy" | "retryBotCopy" }
               ? CopyPlan
@@ -356,8 +356,6 @@ type TypeBefore =
   | "finishBot"
   | "changeBotAccount"
   | "setBotModel"
-  | "setModelDefaults"
-  | "putBackModelDefaults"
   | "putBackModel"
   | "setBotEffort"
   | "allowBotModel"
@@ -399,7 +397,6 @@ type TypeBefore =
   | "duplicateBot"
   | "checkBotCopy"
   | "retryBotCopy"
-  | "findBotCopy"
   | "readBotExport"
   | "checkBotImport"
   | "importBot";

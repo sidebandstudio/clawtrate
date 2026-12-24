@@ -48,11 +48,27 @@ function whoSends(from: string, machine: string, { you, canAnswer }: Whose): str
   return `Only the person who connected ${from} can send this email. If that's you, use Clawtrate on ${machine}, or mark this device as yours there.`;
 }
 
+/** The title of an email that no longer waits, by what became of it, on anyone's card. */
+export const MAIL_TITLES: Readonly<Record<NonNullable<Approval["mailState"]>, string>> = {
+  sending: "Sending…",
+  sent: "Sent",
+  "not-sent": "Not sent",
+  unconfirmed: "Not confirmed",
+};
+
+const NOT_CONFIRMED = "Gmail didn't say whether it went";
+
 /** An email Gmail never confirmed, on its card and in Activity: it may have gone. */
 export const MAIL_NOT_CONFIRMED = {
-  title: "Not confirmed",
-  line: "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
+  title: MAIL_TITLES.unconfirmed,
+  line: `${NOT_CONFIRMED}, so check Sent in Gmail before sending it again.`,
 } as const;
+
+/** The line under `MAIL_TITLES` for everyone but the email's person: `asked` says who that is. */
+export const mailLineForOthers = (
+  asked: string,
+  state: NonNullable<Approval["mailState"]>,
+): string => (state === "unconfirmed" ? `${asked} ${NOT_CONFIRMED}.` : asked);
 
 /**
  * Each state's title and its one grey line. `machine` is the engine's computer as the app names it,
@@ -77,27 +93,30 @@ export function mailWords(
             line: whoSends(from, knownMachine(machine) ?? "this bot's computer", card),
           };
     case "sending":
-      return { title: "Sending…", line: "Waiting for Gmail to confirm it." };
+      return { title: MAIL_TITLES.sending, line: "Waiting for Gmail to confirm it." };
     case "sent":
-      return { title: "Sent", line: `Gmail confirmed it went from ${from}.` };
+      return { title: MAIL_TITLES.sent, line: `Gmail confirmed it went from ${from}.` };
     case "not-sent":
-      return { title: "Not sent", line: `Nothing went from ${from}.` };
+      return { title: MAIL_TITLES["not-sent"], line: `Nothing went from ${from}.` };
     case "unconfirmed":
       return MAIL_NOT_CONFIRMED;
     case "voided":
-      return { title: "Not sent", line: "This email can't be sent any more." };
+      return { title: MAIL_TITLES["not-sent"], line: "This email can't be sent any more." };
     case "declined":
-      return { title: "Not sent", line: "It was declined." };
+      return { title: MAIL_TITLES["not-sent"], line: "It was declined." };
     case "refused":
       // What closed the card, never whether the bot may ask now: that may have been set again since.
       return {
-        title: "Not sent",
+        title: MAIL_TITLES["not-sent"],
         line: mail.signInEnded
           ? `${from} needed to sign in again.`
           : "Sending was stopped before this email went.",
       };
     case "ended":
-      return { title: "Not sent", line: "The request ended before anyone approved it." };
+      return {
+        title: MAIL_TITLES["not-sent"],
+        line: "The request ended before anyone approved it.",
+      };
   }
 }
 

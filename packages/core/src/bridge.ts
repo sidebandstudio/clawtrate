@@ -77,8 +77,6 @@ import { MAX_BOT_NAME_CHARS } from "./bot-names.ts";
 import {
   modelIdProblem,
   parseModelRef,
-  type ChosenDefaults,
-  type DefaultsBackupEdit,
   type FolderRemoval,
   type ModelList,
   type ModelRefresh,
@@ -263,6 +261,9 @@ import {
   MAX_COPY_SETTING_CHARS,
   MAX_COPY_SHOWN_CHARS,
   type BotCopyOutcome,
+  type BotMade,
+  type GivenToBot,
+  type ImportRunsOn,
   type BotCopySource,
   type BotExportRead,
   type ImportModelCheck,
@@ -696,8 +697,17 @@ export type BridgeCommand =
   | { type: "dismissCreation"; creationId: string }
   /** A task's files and its folder, read now. */
   | { type: "listTaskFiles"; key: string }
-  /** The files the bot handed over in the task, as the gateway lists them (`HandedFileList`). */
-  | { type: "listHandedFiles"; key: string; stamp: GatewayStamp }
+  /**
+   * The files the bot handed over in the task, as the gateway lists them (`HandedFileList`). With
+   * `named`, only those a quote names `title` (`quoteTitle`), of messages before the message
+   * `before`, however many files the task has (#4223): refused when they can't all be read.
+   */
+  | {
+      type: "listHandedFiles";
+      key: string;
+      stamp: GatewayStamp;
+      named?: { title: string; before: string };
+    }
   /**
    * The messages between the open task's bot and `botId` that this task started, a page at a time:
    * the newest, or the ones before the place an answer named (`ExchangeRead.earlier`). With
@@ -1236,16 +1246,6 @@ export type BridgeCommand =
       account: string;
       stamp: GatewayStamp;
     }
-  /** Settings › Models: the defaults every bot uses (gateway-settings.md section 4.1). */
-  | {
-      type: "setModelDefaults";
-      values: ChosenDefaults;
-      restart: boolean;
-      stamp: GatewayStamp;
-      edit?: DefaultsBackupEdit;
-      changeId?: string;
-    }
-  | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId: string; restart?: boolean }
   /**
    * Put back the model a setup sign-in gave a bot (#932): `before` again, only while the bot still
    * has `after`.
@@ -1890,13 +1890,20 @@ export type BridgeCommand =
       account?: string | null;
       /** What the copy is for: written as New bot writes a job, and read back. */
       job: string;
+      /** The copy's own id on the engine: tried again under it, there is never a second one. */
+      commandId?: string;
     }
   /** Check again: the copy's rows read again, nothing written. */
   | { type: "checkBotCopy"; plan: CopyPlan }
   /** Try again: the rows still at their starting values written once more. */
   | { type: "retryBotCopy"; plan: CopyPlan }
-  /** Check again after a create whose answer didn't come: the bot list, read. */
-  | { type: "findBotCopy"; name: string; stamp: ReadStamp }
+  /**
+   * What became of an `importBot` or a `duplicateBot` whose answer didn't come, by its `commandId`.
+   * It only reads. `copyOf`: the bot a copy was of, for the words of one that failed.
+   */
+  | { type: "readBotMade"; commandId: string; stamp: GatewayStamp; copyOf?: string }
+  /** Gives a bot found that way the files of its Clawtrate file it doesn't have yet. */
+  | { type: "giveBotFiles"; botId: string; stamp: GatewayStamp; attachmentId: string }
   // Export and import (`bot-copy.ts`, `bot-file.ts`). Reading needs `operator.read`; Add Bot, admin.
   /** What a Clawtrate file of this bot would hold, read now. */
   | { type: "readBotExport"; botId: string }
@@ -1911,8 +1918,12 @@ export type BridgeCommand =
       attachmentId: string;
       stamp: ReadStamp;
       name: string;
-      /** The person chose to go on without the file's model, the models unread. */
-      withoutModel?: boolean;
+      /** As for `duplicateBot`. */
+      commandId?: string;
+      /** An earlier try under that id went without an answer: the bot may be there, with files. */
+      again?: true;
+      /** What the review showed the bot would run on; without it, the file's is looked up again. */
+      runsOn?: ImportRunsOn;
       /** What the new bot is for, as the review's field has it. */
       job: string;
       /** The review showed the files the file holds for the bot; without it, such a file is refused. */
@@ -2160,8 +2171,6 @@ export type BridgeResultByType = {
   changeBotAccount: void;
   setBotModel: void;
   moveBot: void;
-  setModelDefaults: void;
-  putBackModelDefaults: void;
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
@@ -2297,7 +2306,8 @@ export type BridgeResultByType = {
   duplicateBot: BotCopyOutcome;
   checkBotCopy: CopyPlan;
   retryBotCopy: CopyPlan;
-  findBotCopy: BotCopyOutcome;
+  readBotMade: BotMade;
+  giveBotFiles: GivenToBot;
   readBotExport: BotExportRead;
   checkBotImport: ImportModelCheck;
   importBot: BotCopyOutcome;
@@ -2894,29 +2904,6 @@ function sessionKey(value: unknown): string {
   return value;
 }
 
-/** A model reference, `<provider>/<model>` with an optional `@<account>`. */
-function modelRef(value: unknown): string {
-  const text = id(value, "model");
-  if (text.length > 256 || parseModelRef(text) === null) throw new Error("invalid model");
-  return text;
-}
-
-/** The settings of one Models change: only those named, each a value or `null` to take it out. */
-/** The default model and thinking. Backups change one at a time (`edit`), never as a list. */
-function defaultsValuesOf(value: unknown): ChosenDefaults {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error("invalid defaults");
-  const record = value as Record<string, unknown>;
-  const out: ChosenDefaults = {};
-  for (const key of Object.keys(record)) {
-    if (key !== "primary" && key !== "thinking") throw new Error("invalid defaults");
-  }
-  if ("primary" in record) out.primary = record.primary === null ? null : modelRef(record.primary);
-  if ("thinking" in record)
-    out.thinking = record.thinking === null ? null : id(record.thinking, "thinking level");
-  return out;
-}
-
 /** A model id under the one rule the typed field uses too (`modelIdProblem`). */
 function modelId(value: unknown): string {
   if (typeof value !== "string" || modelIdProblem(value) !== null) throw new Error("invalid model");
@@ -3345,6 +3332,17 @@ const COPY_STATUSES: readonly CopyRowStatus[] = [
   "no-source",
   "too-large",
 ];
+
+/** What an import's review showed the bot would run on. */
+function runsOnOf(value: unknown): ImportRunsOn {
+  const runsOn = record(value, "agent");
+  const setting = (v: unknown) => shortText(v, MAX_SHOWN_NAME_CHARS, "setting");
+  return {
+    agent: setting(runsOn.agent),
+    model: nullable(runsOn.model, setting),
+    effort: nullable(runsOn.effort, setting),
+  };
+}
 
 /** A copy's plan as the dialog sends it back, field by field. */
 function copyPlan(value: unknown): CopyPlan {
@@ -4287,45 +4285,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "refreshModels",
         provider: providerId(command.provider),
         stamp: gatewayStampOf(command.stamp),
-      };
-    case "setModelDefaults": {
-      const edit =
-        command.edit && typeof command.edit === "object" && !Array.isArray(command.edit)
-          ? (command.edit as Record<string, unknown>)
-          : null;
-      if (
-        command.edit !== undefined &&
-        (!edit || (edit.operation !== "add" && edit.operation !== "remove"))
-      )
-        throw new Error("invalid backup edit");
-      const changeId =
-        command.changeId === undefined ? undefined : id(command.changeId, "change id");
-      const values = defaultsValuesOf(command.values);
-      if (edit && Object.keys(values).length !== 0) throw new Error("invalid defaults");
-      if (!edit && !changeId && Object.keys(values).length === 0)
-        throw new Error("invalid defaults");
-      return {
-        type: "setModelDefaults",
-        values,
-        ...(edit
-          ? {
-              edit: {
-                operation: edit.operation as DefaultsBackupEdit["operation"],
-                model: edit.operation === "add" ? modelRef(edit.model) : id(edit.model, "model"),
-              },
-            }
-          : {}),
-        ...(changeId ? { changeId } : {}),
-        restart: command.restart === true,
-        stamp: gatewayStampOf(command.stamp),
-      };
-    }
-    case "putBackModelDefaults":
-      return {
-        type: "putBackModelDefaults",
-        stamp: gatewayStampOf(command.stamp),
-        changeId: id(command.changeId, "change id"),
-        restart: command.restart === true,
       };
     case "allowBotModel": {
       const provider = providerId(command.provider);
@@ -5560,12 +5519,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     }
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
-    case "listHandedFiles":
+    case "listHandedFiles": {
+      const named = command.named as { title?: unknown; before?: unknown } | null | undefined;
       return {
         type: "listHandedFiles",
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
+        ...(named != null && {
+          named: { title: id(named.title, "file name"), before: id(named.before, "message id") },
+        }),
       };
+    }
     case "readExchange": {
       const { before, startedKey } = command;
       return {
@@ -6138,7 +6102,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         attachmentId: id(command.attachmentId, "attachment id"),
         stamp: readStampOf(command.stamp),
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
-        ...(command.withoutModel === undefined ? {} : { withoutModel: flag(command.withoutModel) }),
+        ...(command.commandId === undefined
+          ? {}
+          : { commandId: id(command.commandId, "create command") }),
+        ...(command.again === true ? { again: true as const } : {}),
+        ...(command.runsOn === undefined ? {} : { runsOn: runsOnOf(command.runsOn) }),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
         ...(command.references === true ? { references: true as const } : {}),
       };
@@ -6156,17 +6124,28 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { account: nullable(command.account, (v) => id(v, "account")) }),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
+        ...(command.commandId === undefined
+          ? {}
+          : { commandId: id(command.commandId, "create command") }),
       };
     }
     case "checkBotCopy":
       return { type: "checkBotCopy", plan: copyPlan(command.plan) };
     case "retryBotCopy":
       return { type: "retryBotCopy", plan: copyPlan(command.plan) };
-    case "findBotCopy":
+    case "readBotMade":
       return {
-        type: "findBotCopy",
-        name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
-        stamp: readStampOf(command.stamp),
+        type: "readBotMade",
+        commandId: id(command.commandId, "create command"),
+        stamp: gatewayStampOf(command.stamp),
+        ...(command.copyOf === undefined ? {} : { copyOf: botId(command.copyOf) }),
+      };
+    case "giveBotFiles":
+      return {
+        type: "giveBotFiles",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+        attachmentId: id(command.attachmentId, "attachment id"),
       };
     case "readBotDelete":
       return { type: "readBotDelete", botId: botId(command.botId) };

@@ -26,7 +26,7 @@ import {
 } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
-import { GrantedBar, Note } from "../bots/parts.tsx";
+import { Note } from "../bots/parts.tsx";
 import { useMarkdownPreview } from "../bots/Personality.tsx";
 import { PartArt } from "./art/PartArt.tsx";
 
@@ -104,7 +104,6 @@ export function InstructionsTab({
         </p>
       ) : (
         <>
-          {editor.granted && <GrantedBar />}
           {!online && (
             <p className="b-hint">Connect to {editor.place.where} to read the instructions.</p>
           )}

@@ -5,7 +5,8 @@
 // name to give the bot, each instruction file in full as text, the settings that will be written
 // and what is left out, and what a file never carries. Nothing is created until Add Bot. Then the
 // host reads the file, with that picture, itself, and the same writes and read-backs as Duplicate
-// follow, with the same rows. The dialog belongs to the gateway and connection it opened on.
+// follow, with the same rows. The dialog belongs to the gateway and connection it opened on. An Add
+// Bot that stops half way stays with that engine across reconnects (`HalfWay.tsx`).
 
 import {
   avatarFor,
@@ -25,11 +26,13 @@ import {
   shownExactly,
   type BotCopyOutcome,
   type BotFile,
+  type CatalogModel,
   type ConnectionState,
   type CopyPlan,
   type ReadStamp,
   type ImportModelCheck,
   type PictureLost,
+  randomId,
   utf8Bytes,
   withPicture,
 } from "@clawtrate/core";
@@ -37,10 +40,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Creature } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { CloseIcon, ChevronIcon } from "../icons.tsx";
-import { copyOffer, refusedLine, unconfirmedLine } from "./copy-words.ts";
+import { copyOffer, refusedLine } from "./copy-words.ts";
 import { copyResultView, CopyResultFoot } from "./CopyResult.tsx";
 import { pictureAgain } from "./AvatarPicker.tsx";
 import { Dialog } from "./Dialog.tsx";
+import { HalfWay, pressedOn, type Press } from "./HalfWay.tsx";
+import { leftAt, leftBy, madeWords, onNow, readStampOf, type HalfWayAt } from "./half-way-words.ts";
 import {
   DROP_LIMIT,
   ENGINE_DROP_LIMIT,
@@ -55,10 +60,10 @@ import {
   IMPORT_TITLE,
   INSTRUCTION_NAMES,
   instructionFileLine,
-  MODELS_UNREAD_LINE,
   NEVER_LINES,
   NO_ACCOUNT_LINE,
   engineNoAccountLine,
+  importUnavailable,
   NOT_CREATED_TITLE,
   pictureLeftOut,
   readingLine,
@@ -72,7 +77,6 @@ import {
   shownBot,
   sizeRefusal,
   sizeWords,
-  WITHOUT_MODEL,
 } from "./file-words.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { JobField, Note, Wait } from "./parts.tsx";
@@ -81,6 +85,8 @@ import { engineMachine } from "../format.ts";
 
 /** `file`, and `bytes` as the host reads it, with its picture drawn again; `lost`: without it, and why. */
 type Chosen = { fileName: string; bytes: Uint8Array; file: BotFile; lost: PictureLost | null };
+/** One press of Add Bot: what it sends, as the review showed it, the same for every try. */
+type Added = Press & { chosen: Chosen; job: string; runsOn: ImportModelCheck["runsOn"] };
 type Phase =
   | { at: "choose"; refused: string | null }
   | { at: "reading"; fileName: string }
@@ -91,13 +97,8 @@ type Phase =
       note: { lead?: string; text: string } | null;
     }
   | { at: "adding"; chosen: Chosen }
-  | {
-      at: "unconfirmed";
-      chosen: Chosen;
-      listed: boolean | null;
-      botId: string | null;
-      checking?: boolean;
-    }
+  /** It isn't known whether the bot was made, or nothing was sent (`HalfWay.tsx`). */
+  | { at: "half-way"; chosen: Chosen; added: Added; why: HalfWayAt }
   /** Made, without some of the file's files for the bot: `line` names them. */
   | { at: "not-added"; botId: string; line: string }
   | { at: "result"; chosen: Chosen; plan: CopyPlan; working?: "check" | "retry"; error?: string };
@@ -126,11 +127,17 @@ function FileText({ text, bot }: { text: string; bot: string }) {
 
 export function ImportBot({
   connection,
+  models,
   onClose,
 }: {
   connection: ConnectionState;
-  /** `open`: the new bot to open, when the person chose "Open". */
-  onClose: (open: string | null) => void;
+  /** The models the app holds: once they change, the review checks the file's again. */
+  models: readonly CatalogModel[];
+  /**
+   * `open`: the new bot to open, once it is made or the person chose "Open". `said`: what a screen
+   * reader says of one that opens by itself, some time after its press.
+   */
+  onClose: (open: string | null, said?: string) => void;
 }) {
   const bridge = useBridge();
   const [phase, setPhase] = useState<Phase>({ at: "choose", refused: null });
@@ -139,19 +146,15 @@ export function ImportBot({
   const [job, setJob] = useState("");
   const [said, setSaid] = useState("");
   const [over, setOver] = useState(false);
-  // The person chose to go on without the file's model, the gateway's models unread.
-  const [withoutModel, setWithoutModel] = useState(false);
   // The instruction texts the person opened with Show.
   const [shown, setShown] = useState<Set<string>>(() => new Set());
   const input = useRef<HTMLInputElement>(null);
   // The review's model check, kept for a review shown again after Add Bot was refused.
   const checked = useRef<ImportModelCheck | null>(null);
   // Where the dialog opened: the gateway, the target and the connection's start then. Another of
-  // any of them, a reconnect to the same gateway included, ends the dialog.
-  const [origin] = useState<ReadStamp>(() => ({
-    ...gatewayStamp(connection),
-    connectedAt: connection.connectedAt,
-  }));
+  // any of them, a reconnect to the same gateway included, ends the dialog, but for an Add Bot under
+  // way: refused after a reconnect, its review goes on from there.
+  const [origin, setOrigin] = useState<ReadStamp>(() => readStampOf(connection));
   const elsewhere =
     (origin.gatewayId !== null &&
       connection.gatewayId !== null &&
@@ -174,6 +177,11 @@ export function ImportBot({
   const offer = copyOffer(connection);
   const engine = connection.engine === true;
   const on = engineMachine(connection);
+  // As now, for what ends after a wait.
+  const latest = useRef(connection);
+  useEffect(() => {
+    latest.current = connection;
+  });
 
   // Read a chosen file in its order; nothing of a refused file is used or shown but its reason.
   const take = async (picked: File) => {
@@ -212,61 +220,62 @@ export function ImportBot({
     setJob(file.job ?? "");
     setShown(new Set());
     setSaid("Showing what the file would create");
-    checkModel(chosen);
-  };
-
-  // The review's model check: the host reads the gateway's models first when they aren't yet.
-  // Shown as reading until it answers; Try again asks it again.
-  const checkModel = (chosen: Chosen) => {
-    const file = chosen.file;
     checked.current = null;
-    setWithoutModel(false);
     setPhase({ at: "review", chosen, check: null, note: null });
-    bridge.invoke({ type: "checkBotImport", model: file.model, effort: file.effort }).then(
-      (check) => {
-        checked.current = check;
-        if (live.current)
-          setPhase((was) =>
-            was.at === "review" && was.chosen === chosen ? { ...was, check } : was,
-          );
-      },
-      () => {
-        const check: ImportModelCheck = {
-          model: file.model === null ? "none" : "unknown",
-          effort: file.effort ? "unknown" : "none",
-          defaultModel: null,
-        };
-        checked.current = check;
-        if (live.current)
-          setPhase((was) =>
-            was.at === "review" && was.chosen === chosen ? { ...was, check } : was,
-          );
-      },
-    );
   };
 
-  const ended = (chosen: Chosen, outcome: BotCopyOutcome) => {
+  // The review's model check, asked again whenever the models or the connection change: the line
+  // follows by itself. Shown as reading until its first answer.
+  const reviewed = phase.at === "review" ? phase.chosen : null;
+  useEffect(() => {
+    if (reviewed === null) return;
+    let current = true;
+    const { model, effort } = reviewed.file;
+    bridge.invoke({ type: "checkBotImport", model, effort }).then(
+      (check) => {
+        if (!current) return;
+        checked.current = check;
+        setPhase((was) =>
+          was.at === "review" && was.chosen === reviewed ? { ...was, check } : was,
+        );
+      },
+      // The host went away: the next change of the connection asks again.
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [bridge, reviewed, models, connection.status, connection.connectedAt]);
+
+  /** The review again, saying why, on the connection there is now. */
+  const refusedWith = (chosen: Chosen, note: { lead?: string; text: string }) => {
+    setOrigin(readStampOf(latest.current));
+    setPhase({ at: "review", chosen, check: checked.current, note });
+    setSaid(note.text);
+  };
+  const without = (botId: string, line: string) => {
+    setPhase({ at: "not-added", botId, line });
+    setSaid(line);
+  };
+  const halfWay = (added: Added, why: HalfWayAt) => {
+    if (live.current) setPhase({ at: "half-way", chosen: added.chosen, added, why });
+  };
+
+  const ended = (added: Added, outcome: BotCopyOutcome) => {
+    const { chosen } = added;
     if (!live.current) return;
-    if (outcome.kind === "not-sent" || outcome.kind === "account-changed")
-      setPhase({ at: "review", chosen, check: checked.current, note: { text: outcome.message } });
+    const at = leftAt(outcome, added.earlier);
+    if (at !== null || outcome.kind === "unconfirmed") halfWay(added, at ?? "lost");
+    else if (outcome.kind === "not-sent" || outcome.kind === "account-changed")
+      refusedWith(chosen, { text: outcome.message });
     else if (outcome.kind === "refused") {
       const line = refusedLine(outcome.message);
-      setPhase({
-        at: "review",
-        chosen,
-        check: checked.current,
-        note: { lead: line.lead.replace("the copy", "the bot"), text: line.rest },
-      });
+      refusedWith(chosen, { lead: line.lead.replace("the copy", "the bot"), text: line.rest });
       setSaid("The gateway didn't make the bot");
-    } else if (outcome.kind === "unconfirmed") {
-      setPhase({ at: "unconfirmed", chosen, listed: outcome.listed, botId: outcome.botId });
-      setSaid("Couldn't confirm creation");
     } else if (engine) {
       const { plan, notAdded, unsure } = outcome;
       if (notAdded === undefined) return onClose(plan.botId);
-      const line = (unsure ? mayBeWithout : madeWithout)(plan.name, notAdded);
-      setPhase({ at: "not-added", botId: plan.botId, line });
-      setSaid(line);
+      without(plan.botId, (unsure ? mayBeWithout : madeWithout)(plan.name, notAdded));
     } else {
       setPhase({ at: "result", chosen, plan: outcome.plan });
       setSaid(
@@ -277,47 +286,77 @@ export function ImportBot({
     }
   };
 
-  // Add Bot: the file handed to the host, which reads it again; sent once.
-  const add = async (chosen: Chosen) => {
-    const named = copyName(name);
-    const soul = engine ? soulOf(chosen.file) : null;
-    if (named === null || (soul === null && !jobGiven(job))) return;
+  /** The file handed to the host, which reads it again. */
+  const attach = async ({ bytes }: Chosen): Promise<string> => {
+    const data = new ArrayBuffer(bytes.length);
+    new Uint8Array(data).set(bytes);
+    return (await bridge.attach({ name: "bot.json", type: "application/json", data })).id;
+  };
+
+  // One try of a press: sent once, on the connection there is now, and always under its own id.
+  const send = async (press: Added) => {
+    const added = onNow(press, latest.current);
+    const { chosen } = added;
     setPhase({ at: "adding", chosen });
+    let attachmentId: string;
     try {
-      const buffer = new ArrayBuffer(chosen.bytes.length);
-      new Uint8Array(buffer).set(chosen.bytes);
-      const attached = await bridge.attach({
-        name: "bot.json",
-        type: "application/json",
-        data: buffer,
-      });
+      attachmentId = await attach(chosen);
+    } catch {
+      return halfWay(added, added.earlier ?? "no-file");
+    }
+    try {
       const outcome = await bridge.invoke({
         type: "importBot",
-        attachmentId: attached.id,
-        stamp,
-        name: named,
-        ...(checked.current?.model === "unknown" && withoutModel ? { withoutModel: true } : {}),
-        job: soul === null ? cleanJob(job) : "",
-        // The review above lists them.
+        attachmentId,
+        stamp: added.stamp,
+        name: added.name,
+        commandId: added.id,
+        ...(added.earlier === undefined ? {} : { again: true }),
+        ...(added.runsOn === undefined ? {} : { runsOn: added.runsOn }),
+        job: added.job,
+        // The review lists them.
         ...(chosen.file.references === undefined ? {} : { references: true }),
       });
-      ended(chosen, outcome);
-    } catch {
-      // No outcome came back: nothing says the bot wasn't made. Check again reads, only.
-      ended(chosen, { kind: "unconfirmed", name: named, listed: null, botId: null });
+      ended(added, outcome);
+    } catch (error) {
+      halfWay(added, leftBy(error, added.earlier));
     }
   };
 
-  const findAgain = (chosen: Chosen) => {
-    setPhase((was) => (was.at === "unconfirmed" ? { ...was, checking: true } : was));
-    bridge.invoke({ type: "findBotCopy", name: copyName(name) ?? name, stamp }).then(
-      (outcome) => ended(chosen, outcome),
-      () =>
-        live.current &&
-        setPhase((was) =>
-          was.at === "unconfirmed" ? { ...was, checking: false, listed: null } : was,
-        ),
-    );
+  // Add Bot: a press of its own, with what the review shows.
+  const add = (chosen: Chosen, check: ImportModelCheck) => {
+    const named = copyName(name);
+    const soul = engine ? soulOf(chosen.file) : null;
+    if (named === null || (soul === null && !jobGiven(job))) return;
+    void send({
+      ...pressedOn(connection),
+      id: randomId(),
+      name: named,
+      files: chosen.file.references !== undefined,
+      chosen,
+      job: soul === null ? cleanJob(job) : "",
+      runsOn: check.runsOn,
+    });
+  };
+
+  // The bot of a lost answer is there: it is given the files it still misses, then opens. The dialog
+  // stays until they are added, as at the first try.
+  const found = async (added: Added, botId: string) => {
+    const { chosen, name: named } = added;
+    const files = chosen.file.references;
+    if (files === undefined) return onClose(botId, madeWords(named));
+    setPhase({ at: "adding", chosen });
+    setSaid("");
+    const gave = await attach(chosen)
+      .then((attachmentId) => {
+        const { gatewayId, target } = onNow(added, latest.current).stamp;
+        const stamp = { gatewayId, target };
+        return bridge.invoke({ type: "giveBotFiles", botId, stamp, attachmentId });
+      })
+      .catch(() => ({ notAdded: files.map((file) => file.name), unsure: true as const }));
+    if (!live.current) return;
+    if (gave.notAdded.length === 0) return onClose(botId, madeWords(named));
+    without(botId, (gave.unsure ? mayBeWithout : madeWithout)(named, gave.notAdded));
   };
 
   const again = (chosen: Chosen, plan: CopyPlan, how: "check" | "retry") => {
@@ -331,10 +370,7 @@ export function ImportBot({
       );
   };
 
-  const busy =
-    phase.at === "adding" ||
-    (phase.at === "result" && phase.working !== undefined) ||
-    (phase.at === "unconfirmed" && phase.checking === true);
+  const busy = phase.at === "adding" || (phase.at === "result" && phase.working !== undefined);
   const close = (open: string | null = null) => {
     if (!busy) onClose(open);
   };
@@ -349,7 +385,7 @@ export function ImportBot({
     const target =
       phase.at === "review" || phase.at === "choose"
         ? rootRef.current?.querySelector<HTMLElement>("[data-b-focus]")
-        : phase.at === "result" || phase.at === "unconfirmed" || phase.at === "not-added"
+        : phase.at === "result" || phase.at === "half-way" || phase.at === "not-added"
           ? rootRef.current?.querySelector<HTMLElement>("h2")
           : null;
     target?.focus();
@@ -358,7 +394,9 @@ export function ImportBot({
   let title = IMPORT_TITLE;
   let body: ReactNode;
   let foot: ReactNode;
-  if (elsewhere && phase.at !== "adding" && phase.at !== "not-added") {
+  if (phase.at === "half-way") {
+    // Its own, below.
+  } else if (elsewhere && phase.at !== "adding" && phase.at !== "not-added") {
     body = (
       <Note tone="warn" testId="import-elsewhere">
         <p>
@@ -448,40 +486,6 @@ export function ImportBot({
         </button>
       </div>
     );
-  } else if (phase.at === "unconfirmed") {
-    body = (
-      <Note tone="warn" testId="copy-unconfirmed">
-        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed, on)}</p>
-        {/* They are given only once the bot is known to be made. */}
-        {phase.listed === true && phase.chosen.file.references !== undefined && (
-          <p>
-            {madeWithout(
-              copyName(name) ?? name,
-              phase.chosen.file.references.map((file) => file.name),
-            )}
-          </p>
-        )}
-      </Note>
-    );
-    foot = (
-      <div className="b-actions b-delete-actions">
-        {closeButton()}
-        {phase.listed === true && phase.botId ? (
-          <button type="button" className="button" onClick={() => close(phase.botId)}>
-            Open
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="button"
-            disabled={phase.checking}
-            onClick={() => findAgain(phase.chosen)}
-          >
-            Check again
-          </button>
-        )}
-      </div>
-    );
   } else if (phase.at === "result") {
     const view = copyResultView({
       plan: phase.plan,
@@ -507,7 +511,7 @@ export function ImportBot({
     const { chosen } = phase;
     const file = chosen.file;
     const adding = phase.at === "adding";
-    const check = phase.at === "review" ? phase.check : null;
+    const check = phase.at === "review" ? phase.check : checked.current;
     const settings = settingsRow(file, check, engine);
     const soul = engine ? soulOf(file) : null;
     // On the engine the job is written to `SOUL.md`, so that file has no row of its own.
@@ -522,7 +526,6 @@ export function ImportBot({
       named !== null &&
       (soul !== null || jobGiven(job)) &&
       check !== null &&
-      (check.model !== "unknown" || withoutModel) &&
       sameStamp(gatewayStamp(connection), stamp);
     title = reviewTitle(file.name);
     body = (
@@ -567,29 +570,6 @@ export function ImportBot({
         <Note>
           <p>{engine ? ENGINE_REVIEW_NOTE : REVIEW_NOTE}</p>
         </Note>
-        {check?.model === "unknown" && (
-          <Note tone="warn" testId="import-models-unread">
-            <p>{MODELS_UNREAD_LINE}</p>
-            <label className="b-delete-check">
-              <input
-                type="checkbox"
-                checked={withoutModel}
-                disabled={adding}
-                onChange={(event) => setWithoutModel(event.target.checked)}
-                data-testid="import-without-model"
-              />
-              <span>{WITHOUT_MODEL}</span>
-            </label>
-            <button
-              type="button"
-              className="button"
-              disabled={adding}
-              onClick={() => checkModel(chosen)}
-            >
-              Try again
-            </button>
-          </Note>
-        )}
         <div className="b-import-rows" data-testid="import-rows">
           {rows.map((row) => {
             const open = shown.has(row.name);
@@ -697,7 +677,7 @@ export function ImportBot({
             className="button"
             data-variant="primary"
             disabled={!canAdd}
-            onClick={() => void add(chosen)}
+            onClick={() => check && add(chosen, check)}
             data-testid="import-add"
           >
             {adding ? "Adding…" : "Add Bot"}
@@ -725,8 +705,25 @@ export function ImportBot({
             <CloseIcon />
           </button>
         </header>
-        <div className="b-body">{body}</div>
-        <footer className="b-foot">{foot}</footer>
+        {phase.at === "half-way" ? (
+          <HalfWay
+            press={phase.added}
+            at={phase.why}
+            file={phase.chosen.fileName}
+            connection={connection}
+            needs={importUnavailable("needs-admin")!}
+            onFound={(botId) => void found(phase.added, botId)}
+            onRefused={(text) => refusedWith(phase.chosen, { text })}
+            onRetry={(earlier) => void send({ ...phase.added, earlier })}
+            onClose={() => close()}
+            onSay={setSaid}
+          />
+        ) : (
+          <>
+            <div className="b-body">{body}</div>
+            <footer className="b-foot">{foot}</footer>
+          </>
+        )}
         <p className="visually-hidden" role="status" aria-live="polite">
           {said}
         </p>

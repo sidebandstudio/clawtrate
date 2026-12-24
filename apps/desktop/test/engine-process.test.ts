@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createEngineClient } from "@clawtrate/engine-client";
 import {
   FILE_NOT_REMOVED_LINE,
@@ -25,6 +25,7 @@ import {
 import { windowlessComputer } from "@clawtrate/engine/mac";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { nowOf, onNow, readStampOf } from "../../../packages/ui/src/bots/half-way-words.ts";
 import { freePort } from "../../../packages/engine/test/socket.ts";
 import {
   EnginePortTakenError,
@@ -1219,6 +1220,44 @@ describe("the desktop's runtime on an engine it started", () => {
     await runtime.reattach(engine);
     expect(runtime.client.state.connection.status).toBe("connected");
     expect(runtime.client.state.connection.error).toBeNull();
+  });
+
+  it("#1458: an import without an answer is looked for once the app is brought back to its own engine, as a new target", async () => {
+    const engine = await listeningEngine();
+    const runtime = await startHostRuntime({
+      kind: "desktop",
+      displayName: "Clawtrate Desktop",
+      version: "0.2.0",
+      engine: { ...engine, dropped: () => {} },
+    });
+    onTestFinished(() => runtime.stop());
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    const connection = () => runtime.client.state.connection;
+    const press = { id: randomUUID(), stamp: readStampOf(connection()) };
+    const { botId } = await session.apply({
+      type: "createBot",
+      name: "Robin",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      job: "Helps with the garden.",
+      stamp: press.stamp,
+      commandId: press.id,
+    });
+
+    runtime.detach();
+    expect(nowOf(connection(), press.stamp.gatewayId)).toBe("offline");
+    await runtime.reattach(engine);
+    expect(connection().target).not.toBe(press.stamp.target);
+    expect(nowOf(connection(), press.stamp.gatewayId)).toBe("here");
+    const look = ({ stamp }: typeof press) =>
+      session.apply({ type: "readBotMade", commandId: press.id, stamp });
+    expect(await look(onNow(press, connection()))).toEqual({ kind: "made", botId });
+    // The stamp of the press itself names a connection that is gone.
+    expect(await look(press)).toEqual({ kind: "unread" });
   });
 
   it("brought back, a socket that goes before any welcome leaves the client as it was, for the host to dial again", async () => {
