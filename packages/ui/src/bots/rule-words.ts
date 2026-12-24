@@ -326,14 +326,46 @@ export function allowedRow(action: AllowedAction): { title: string; detail: stri
   };
 }
 
-/** Settings › Allowed without asking, over every bot's: with several computers, of which one. */
-export const allowedPageLead = (computer: string | undefined): string =>
-  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow. Remove one and that bot asks again.`;
+/**
+ * Settings › Allowed without asking, over every bot's: with several computers, of which one. With
+ * `kept`, the page also lists what a program kept, where another rule may still allow the same, so
+ * it says which ones it is about.
+ */
+export const allowedPageLead = (computer: string | undefined, kept = false): string =>
+  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow${kept ? " in Clawtrate" : ""}. Remove one and that bot asks again.`;
 export const ALLOWED_NONE = "Nothing yet. When you answer Always allow, it shows here.";
 
 /** Under a bot's rows, for an agent program that may keep an "always" of its own from before. */
 export const keptAlwaysLine = (agent: string, name: string): string =>
   `${programOf(agent)} may also keep things you always allowed ${name} in an older Clawtrate. They aren't listed here.`;
+
+/** Over the entries of a bot's settings file that its program kept, which are listed. */
+export const keptRulesLead = (agent: string, name: string): string =>
+  `Kept by ${programOf(agent)} in ${name}'s folder, from an older Clawtrate or written there by hand.`;
+/** Said once one is removed. */
+export const keptRuleRemoved = (name: string): string => `Removed from ${name}'s folder`;
+
+/**
+ * An entry of Claude Code's settings file as a row: in words for the kinds an older app had it keep,
+ * and any other by its exact text, as what it allows would be a guess.
+ */
+export function keptRuleRow(rule: string): { title: string; detail: string } {
+  const [, tool = "", of] = /^(\w+)(?:\((.*)\))?$/su.exec(rule) ?? [];
+  // With an escape or a wildcard in it, it says more than its words would. A path is shown as written.
+  const plain = of === undefined || (of.trim() !== "" && !/[*\\]/u.test(of));
+  if ((tool === "Bash" || tool === "PowerShell") && of !== undefined && plain)
+    return allowedRow({ kind: "command", command: of });
+  if (tool === "WebSearch" && of === undefined) return allowedRow({ kind: "tool", tool });
+  if (tool === "WebFetch") {
+    const site = of?.startsWith("domain:") && plain ? of.slice("domain:".length).trim() : "";
+    const row = allowedRow({ kind: "tool", tool });
+    if (of === undefined) return row;
+    if (site !== "") return { ...row, detail: `Only on ${site}.` };
+  }
+  if ((tool === "Read" || tool === "Glob" || tool === "Grep") && of?.trim() !== "")
+    return { title: "Read files", detail: of ?? "Every file." };
+  return { title: "Another rule", detail: rule };
+}
 
 /** The row of a bot that may use the computer it is on: "Use this Mac", or only "See this Mac". */
 export const macRowTitle = (computer: string, level?: "control" | "view"): string =>

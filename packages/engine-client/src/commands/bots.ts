@@ -27,6 +27,7 @@ import {
   type BotReferences,
   type BotRuns,
   type BotWeek,
+  type KeptRules,
   type ReferenceNow,
   type SharedSkill,
   type MemoryEntry,
@@ -55,6 +56,8 @@ import { sharedSkills } from "./shared-skills.ts";
 
 /** A write refused because the file changed since it was read, in the words screens look for. */
 export const CHANGED_SINCE_READ = "This file changed since it was read.";
+/** The same, of a bot's settings file whose entries a page lists: it lists them again. */
+const FILE_CHANGED = "That file has just changed. This is what's in it now.";
 /** The engine's reason for that refusal. */
 const STALE = "stale";
 /** A bot's job is its `SOUL.md`, which ends with a line break. */
@@ -329,6 +332,21 @@ export const BOT_COMMANDS = {
       (each) => JSON.stringify(each) !== JSON.stringify(action),
     );
     await client.command("bot.update", { botId, allowed });
+  },
+  async listKeptRules({ botId }, { client }) {
+    return (await client.read("bot.kept-always", { botId })) as KeptRules | null;
+  },
+  async removeKeptRule(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, index, hash } = command;
+    try {
+      const left = await client.call("bot.kept-always.remove", { botId, index, hash });
+      return left as unknown as KeptRules | null;
+    } catch (error) {
+      if (!(error instanceof EngineRefusal)) throw error;
+      const line = error.reason === STALE ? FILE_CHANGED : CHANGE_NOT_SAVED;
+      throw new Error(line, { cause: error });
+    }
   },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
