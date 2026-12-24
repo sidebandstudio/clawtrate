@@ -91,6 +91,43 @@ describe("#3011: a routine's runs in the task list", () => {
     expect(e.row(own)).not.toHaveProperty("routine");
   });
 
+  it("#5276: says how a routine's last run ended, in the unread chat it ended in, until the person writes there", () => {
+    const e = world();
+    const id = e.routine("Backup check");
+    const start = (at: number) => {
+      const { events } = e.run("checkin.run", { checkInId: id }, at);
+      const sent = events.find((event) => event.kind === "message.sent")!;
+      return { taskId: sent.taskId!, turnId: (sent.payload as { startsTurn: string }).startsTurn };
+    };
+    const end = (at: number, how: object) => {
+      const { taskId, turnId } = start(at);
+      e.run("turn.begin", { turnId, canSteer: false }, at);
+      e.run("turn.end", { turnId, ...how }, at + 5);
+      e.run("task.mark", { taskId, unread: true }, at + 6);
+      return taskId;
+    };
+    const fails = (failureKind: string) => ({ status: "failed", failureKind });
+    const failed = end(T0 + 1000, fails("other"));
+    expect(e.row(failed).routineRun).toEqual({ id, endedAt: T0 + 1005, failed: true });
+    // Still so while the next one runs; once that ends, the chat it ended in says it instead.
+    const next = start(T0 + 2000);
+    expect(e.row(failed).routineRun).toBeDefined();
+    e.run("turn.begin", { turnId: next.turnId, canSteer: false }, T0 + 2000);
+    e.run("turn.end", { turnId: next.turnId, status: "finished" }, T0 + 2005);
+    expect([e.row(failed), e.row(next.taskId)].map((row) => row.routineRun)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    e.run("task.mark", { taskId: next.taskId, unread: true }, T0 + 2006);
+    expect(e.row(next.taskId).routineRun).toEqual({ id, endedAt: T0 + 2005 });
+    // The person wrote there and was answered.
+    e.say(next.taskId, T0 + 3000);
+    e.run("task.mark", { taskId: next.taskId, unread: true }, T0 + 3003);
+    expect(e.row(next.taskId)).not.toHaveProperty("routineRun");
+    for (const how of [{ status: "stopped" }, fails("machine-away")])
+      expect(e.row(end(T0 + 4000, how))).not.toHaveProperty("routineRun");
+  });
+
   it("#3011: a task a routine keeps its runs in belongs to no routine's row, also once that routine is gone", () => {
     const e = world();
     const id = e.routine("Daily log", "one-task");
@@ -142,6 +179,9 @@ describe("#3011: a routine's runs in the task list", () => {
     shellTasks(watched);
     expect(plans.join("\n")).toContain("SEARCH first USING INDEX");
     expect(plans.join("\n")).not.toMatch(/SCAN (first|later|check_ins)/);
+    // #5276: how each routine's last run ended is read from the routines alone, by index.
+    expect(plans.join("\n")).toContain("SCAN routines");
+    expect(plans.join("\n")).not.toMatch(/SCAN (runs|each|turns|ran|ended|asked|messages)/);
     db.close();
   });
 });

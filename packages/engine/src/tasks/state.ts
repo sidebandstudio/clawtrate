@@ -23,6 +23,7 @@ import {
   type ShellAsking,
   type ShellOpenRequest,
   type ShellRoutine,
+  type ShellRoutineRun,
 } from "../wire/frames.ts";
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
@@ -330,12 +331,53 @@ const ACTIVITY_AT = `COALESCE(
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
 
 /**
+ * How each routine's last run went, by the chat it ended in, for the chats someone hasn't read: a
+ * notification counts no other. Read from the routines, so the many chats their runs made cost
+ * nothing. Runs that were skipped or missed have no turn. After the run's own turn, only one that
+ * tries it again or one the person began counts: with theirs, they were there.
+ */
+function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
+  const rows = stmt(
+    db,
+    `SELECT runs.task_id, runs.check_in_id, routines.purpose, ended.ended_at, ended.status
+     FROM check_ins AS routines
+       JOIN check_in_runs AS runs ON runs.rowid = (SELECT each.rowid FROM check_in_runs AS each
+           JOIN turns ON turns.id = each.turn_id AND turns.ended_at IS NOT NULL
+         WHERE each.check_in_id = routines.id ORDER BY each.rowid DESC LIMIT 1)
+       JOIN tasks ON tasks.id = runs.task_id AND tasks.archived_at IS NULL
+         AND (tasks.unread = 1 OR tasks.id IN (SELECT task_id FROM unread_chats))
+       JOIN turns AS ran ON ran.id = runs.turn_id
+       JOIN turns AS ended ON ended.rowid = (SELECT turns.rowid FROM turns
+           JOIN messages AS asked ON asked.id = turns.message_id
+         WHERE turns.task_id = tasks.id AND turns.rowid >= ran.rowid AND turns.ended_at IS NOT NULL
+           AND (turns.message_id = ran.message_id OR (asked.role = 'person'
+             AND asked.check_in_id IS NULL AND asked.from_bot IS NULL))
+         ORDER BY turns.rowid DESC LIMIT 1)
+     WHERE ended.message_id = ran.message_id AND ended.status IN ('finished', 'failed')
+       AND ended.failure_kind IS NOT 'machine-away'
+     ORDER BY ended.ended_at`,
+  ).all();
+  return new Map(
+    rows.map((row) => [
+      String(row.task_id),
+      {
+        id: String(row.check_in_id),
+        endedAt: Number(row.ended_at),
+        ...(row.status === "failed" && { failed: true as const }),
+        ...(row.purpose === "brief" && { brief: true as const }),
+      },
+    ]),
+  );
+}
+
+/**
  * The tasks not archived, pinned first, then by their last message (or creation), newest first.
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const { asks, open } = openRequests(db);
   const routines = routineTasks(db);
+  const runs = routineRuns(db);
   return stmt(
     db,
     `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
@@ -387,6 +429,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       activityAt: row.activity_at === null ? null : Number(row.activity_at),
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
+      ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
     }));
 }
 

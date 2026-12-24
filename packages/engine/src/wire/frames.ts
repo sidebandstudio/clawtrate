@@ -3358,6 +3358,12 @@ export interface ShellTask extends Task {
   /** The routine one of whose runs made it. Absent on a task a routine keeps all its runs in. */
   routine?: ShellRoutine;
   /**
+   * How its routine's last run ended, whatever lines came since, in the task it ended in while that
+   * is unread to someone. Absent once the person wrote there after it, when it was stopped or how
+   * it ended isn't known (`cutOff`), and from an engine before it.
+   */
+  routineRun?: ShellRoutineRun;
+  /**
    * While its bot waits because someone uses the keyboard or mouse of the engine's Mac. Never in
    * the record, so a restart ends it. An app from before it ignores it.
    */
@@ -3395,6 +3401,17 @@ export interface ShellRoutine {
   /** When the run began. */
   at: number;
   deleted?: true;
+}
+
+/** A routine's run that ended: a skipped or missed one never began. */
+export interface ShellRoutineRun {
+  /** Its check-in's id. */
+  id: string;
+  endedAt: number;
+  /** It failed; absent when it finished. */
+  failed?: true;
+  /** The routine writes the person a brief. */
+  brief?: true;
 }
 
 /** The most open requests a task's `openRequests` lists; past it the list is left out. */

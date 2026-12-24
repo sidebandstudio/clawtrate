@@ -807,6 +807,11 @@ export type Task = {
   teamChat?: TeamChat;
   /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
   routine?: TaskRoutine;
+  /**
+   * On the engine, how its routine's last run ended, in the task it ended in while that is unread.
+   * Absent once the person wrote there after it.
+   */
+  routineRun?: TaskRoutineRun;
   /** On the engine, its bot waits because someone uses its Mac: present and true only meanwhile. */
   personAtMac?: true;
   /**
@@ -845,6 +850,17 @@ export type TaskRoutine = {
   deleted?: true;
   /** The task has a name of its own, not the routine's. */
   named?: true;
+};
+
+/** How a routine's run that ended in a task went (`Task.routineRun`): never a skipped or missed one. */
+export type TaskRoutineRun = {
+  /** The routine's id. */
+  id: string;
+  endedAt: number;
+  /** It failed; absent when it finished. */
+  failed?: true;
+  /** The routine writes the person a brief. */
+  brief?: true;
 };
 
 /** Who started a task, as the gateway recorded it (`Task.startedBy`). */
