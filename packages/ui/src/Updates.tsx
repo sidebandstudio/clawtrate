@@ -12,7 +12,7 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { ENGINE_PROGRAM } from "./background-engine.ts";
+import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
 import { Confirm } from "./bots/Dialog.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import {

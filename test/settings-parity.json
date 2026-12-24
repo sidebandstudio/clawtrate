@@ -113,11 +113,13 @@
   ],
   "person": [
     "addBotReference",
+    "backgroundEngineBack",
     "backgroundEngineCancel",
     "backgroundEngineConnect",
     "backgroundEngineLetIn",
     "backgroundEngineNewKey",
     "backgroundEngineRemove",
+    "backgroundEngineSharingOff",
     "backgroundEngineStart",
     "backgroundEngineUpdate",
     "backgroundEngineWithout",

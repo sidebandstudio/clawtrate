@@ -40,6 +40,7 @@ import {
   statOf,
   unitText,
 } from "./mac-unit.ts";
+import { CURRENT_LINK } from "./program-folder.ts";
 import { CLOSED_MS } from "./record-switch.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import { closedLine, defaultServeHome } from "./serve.ts";
@@ -582,9 +583,6 @@ export interface StableLook {
   lstat(path: string): Pick<Stats, "isSymbolicLink">;
   stat(path: string): Pick<Stats, "dev" | "ino" | "isFile">;
 }
-
-/** The link beside a packaged engine's version folders that names the version in use. */
-export const CURRENT_LINK = "current";
 
 /**
  * The Node program and entry file a unit names. Run from a packaged folder, where `entry` is
