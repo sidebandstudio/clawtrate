@@ -23,6 +23,20 @@ let last = performance.now();
 const real = setInterval;
 real(() => {
   const now = performance.now();
-  if (now - last > 800) say(`loop ${Math.round(now - last)} ms`);
+  if (now - last > 500) say(`loop ${Math.round(now - last)} ms at ${Math.round(now)}`);
   last = now;
 }, 50).unref();
+import { PerformanceObserver } from "node:perf_hooks";
+import { afterAll, expect } from "vitest";
+const mb = (): string => {
+  const { rss, heapUsed } = process.memoryUsage();
+  return `${Math.round(rss / 1e6)} MB, heap ${Math.round(heapUsed / 1e6)} MB`;
+};
+new PerformanceObserver((list) => {
+  for (const { duration, startTime } of list.getEntries())
+    if (duration > 150) say(`gc ${Math.round(duration)} ms at ${Math.round(startTime)}, ${mb()}`);
+}).observe({ entryTypes: ["gc"] });
+afterAll(() => {
+  const cpu = process.cpuUsage();
+  say(`end ${expect.getState().testPath?.split("/").pop()} ${mb()}, up ${Math.round(performance.now() / 1000)} s, cpu ${Math.round((cpu.user + cpu.system) / 1e6)} s`);
+});
