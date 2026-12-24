@@ -32,10 +32,6 @@ export const MAX_CHECKIN_PROMPT_CHARS = 4_000;
 export const MAX_CHECKIN_EVERY_CHARS = 64;
 /** The most bots a save may also write: one per bot Clawtrate lists. */
 export const MAX_CHECKIN_KEPT = 32;
-export const KEEP_TOO_MANY = `More than ${MAX_CHECKIN_KEPT} other bots check in through the gateway's default, and Clawtrate writes at most ${MAX_CHECKIN_KEPT} of them in one change.`;
-export const KEEP_TOO_LONG =
-  "The cadence the gateway's default gives is longer than Clawtrate writes back.";
-export const CHECKIN_BOT_DELETED = "This bot was deleted while you were editing.";
 
 /** The bot's heartbeat job as `cron.list` returns it: what will actually run. */
 export type CheckInJob = {
@@ -112,24 +108,6 @@ export type CheckInsState = {
   settings: CheckInSetting[] | null;
   defaults: CheckInDefaults | null;
   save: CheckInSave | null;
-};
-
-/** A bot another save also writes, at the cadence it inherits now. */
-export type CheckInKept = { botId: string; every: string };
-
-/**
- * What a save asks. `every` and `prompt` are null when the person left them
- * as they were ("" prompt: the default's). `was` is the bot's own setting the
- * draft started from, and `kept` the other bots the dialog said it would also
- * write: if the gateway's config no longer matches them, nothing is written.
- * `stamp` is where the draft was read; nothing is written anywhere else.
- */
-export type CheckInDraft = {
-  stamp: GatewayStamp;
-  every: string | null;
-  prompt: string | null;
-  was: { every: string | null; prompt: string | null };
-  kept: CheckInKept[];
 };
 
 const UNITS: Record<string, number> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
@@ -241,74 +219,5 @@ export function readDefaults(config: unknown): CheckInDefaults {
     every: every.slice(0, MAX_CHECKIN_EVERY_CHARS),
     everyCut: every.length > MAX_CHECKIN_EVERY_CHARS,
     ...prompt(defaults?.prompt),
-  };
-}
-
-const sameKept = (a: readonly CheckInKept[], b: readonly CheckInKept[]) =>
-  a.length === b.length &&
-  a.every((each) => b.some((other) => other.botId === each.botId && other.every === each.every));
-
-const CHANGED = "Check-ins changed on the gateway since this dialog opened, so nothing was saved.";
-
-/**
- * The one patch a save writes and what must be true once it took, or why it
- * cannot be written over this `config.get` answer: a `conflict` the person
- * can save over once they have seen it, or a save `refused` outright. Only
- * the fields the person changed are written, and the other bots only as the
- * draft disclosed. Everything here comes from the same config as `baseHash`.
- */
-export function planCheckIn(
-  botId: string,
-  draft: CheckInDraft,
-  config: unknown,
-):
-  | { conflict: string }
-  | { refused: string }
-  | { patch: RawRecord | null; own: RawRecord; expect: CheckInKept[] } {
-  const agents = agentsOf(config);
-  const entries = asRecord(agents?.entries);
-  if (!entries) {
-    return configData(config) && agents?.entries === undefined
-      ? { conflict: CHECKIN_BOT_DELETED }
-      : { refused: "Clawtrate couldn't read this gateway's bots from its config." };
-  }
-  const entry = asRecord(entries[botId]);
-  if (!Object.hasOwn(entries, botId) || !entry) return { conflict: CHECKIN_BOT_DELETED };
-  const raw = asRecord(entry.heartbeat);
-  const setting = readSettings(config, [botId])[0];
-  if (
-    draft.every !== null &&
-    typeof raw?.every === "string" &&
-    raw.every.length > MAX_CHECKIN_EVERY_CHARS
-  )
-    return { refused: "This cadence is longer than Clawtrate edits." };
-  if (draft.every !== null && (setting?.every ?? null) !== draft.was.every)
-    return { conflict: `${CHANGED} Its cadence was changed.` };
-  if (draft.prompt !== null && setting?.promptCut)
-    return { conflict: `${CHANGED} Its prompt is now longer than Clawtrate edits.` };
-  if (draft.prompt !== null && (setting?.prompt ?? null) !== draft.was.prompt)
-    return { conflict: `${CHANGED} Its prompt was changed.` };
-  const heartbeat: RawRecord = {};
-  if (draft.every !== null) heartbeat.every = draft.every;
-  if (draft.prompt !== null) heartbeat.prompt = draft.prompt.trim() === "" ? null : draft.prompt;
-  const inherited = enrolledByDefault(agents);
-  // Any setting of its own enrolls the bot: one that did not check in stays off.
-  if (!raw && !inherited.includes(botId) && draft.every === null && draft.prompt !== null)
-    heartbeat.every = "0m";
-  if (Object.keys(heartbeat).length === 0) return { patch: null, own: {}, expect: [] };
-  const every = inheritedEvery(agents);
-  const kept = inherited.filter((id) => id !== botId).map((id) => ({ botId: id, every }));
-  if (kept.length > MAX_CHECKIN_KEPT) return { refused: KEEP_TOO_MANY };
-  if (kept.length > 0 && every.length > MAX_CHECKIN_EVERY_CHARS) return { refused: KEEP_TOO_LONG };
-  if (!sameKept(kept, draft.kept))
-    return { conflict: `${CHANGED} Which bots check in through the default changed.` };
-  const patch: RawRecord = { [botId]: { heartbeat } };
-  for (const each of kept) patch[each.botId] = { heartbeat: { every: each.every } };
-  // Once written, the bot has a setting of its own, so it has a job, at the cadence the gateway resolves.
-  const own = typeof raw?.every === "string" ? raw.every : every;
-  return {
-    patch: { agents: { entries: patch } },
-    own: heartbeat,
-    expect: [{ botId, every: (heartbeat.every as string | undefined) ?? own }, ...kept],
   };
 }

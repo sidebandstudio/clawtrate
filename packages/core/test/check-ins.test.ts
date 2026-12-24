@@ -1,10 +1,9 @@
 // Check-ins read from the config by OpenClaw 2026.10.6's rules (docs/decisions.md, "Check-ins"):
-// who checks in, each bot's cadence, and the patch a save writes.
+// who checks in and each bot's cadence.
 
 import { describe, expect, it } from "vitest";
 import { enforce } from "../src/bounds.ts";
-import { stampOn } from "./client-harness.ts";
-import { CHECK_INS, planCheckIn, readDefaults, readSettings } from "../src/index.ts";
+import { CHECK_INS, readDefaults, readSettings } from "../src/index.ts";
 
 /** The bots Clawtrate lists; the gateway also has "quill", which it does not. */
 const BOTS = ["main", "marlow", "otto"];
@@ -49,31 +48,6 @@ describe("reading check-ins", () => {
     // A sole bot owns it; with several and nothing naming one, nobody does.
     expect(readDefaults(config(undefined, { quill: {} })).inherited).toEqual(["quill"]);
     expect(readDefaults(config(undefined, entries)).inherited).toEqual([]);
-  });
-});
-
-describe("F-201 the patch a save writes", () => {
-  it("F-201: a prompt for a bot that does not check in keeps it off, and clearing a prompt removes it", () => {
-    const config = {
-      config: { agents: { entries: { otto: {}, main: { heartbeat: { prompt: "P" } } } } },
-    };
-    const was = { every: null, prompt: null };
-    const stamp = stampOn("gw-1");
-    expect(
-      planCheckIn("otto", { stamp, every: null, prompt: "Q", was, kept: [] }, config),
-    ).toMatchObject({
-      patch: { agents: { entries: { otto: { heartbeat: { every: "0m", prompt: "Q" } } } } },
-    });
-    expect(
-      planCheckIn(
-        "main",
-        { stamp, every: null, prompt: "", was: { every: null, prompt: "P" }, kept: [] },
-        config,
-      ),
-    ).toMatchObject({ patch: { agents: { entries: { main: { heartbeat: { prompt: null } } } } } });
-    expect(
-      planCheckIn("otto", { stamp, every: null, prompt: null, was, kept: [] }, config),
-    ).toEqual({ patch: null, own: {}, expect: [] });
   });
 });
 
