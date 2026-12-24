@@ -133,12 +133,14 @@ import { CANT_WORK, WORK_OFF } from "../chat/work.ts";
 import type { Live } from "./live.ts";
 import {
   cutOffLine,
+  FilesNotSentError,
   KEPT_A_TURN,
   MACHINE_GONE,
   MachineGoneError,
   REMOTE_TURNS_OFF,
   RulesNotHeldThereError,
   SENT_TOO_MUCH,
+  NO_FILES_THERE,
   type MachineHub,
 } from "../remote.ts";
 
@@ -401,7 +403,10 @@ export interface TurnRunnerOptions {
     keep(before: ReturnType<typeof lookAt>, turnId: string, beside: string[]): void;
   };
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
-  machines?: Pick<MachineHub, "adapter" | "linked" | "dropped" | "canAskEveryTimeNow">;
+  machines?: Pick<
+    MachineHub,
+    "adapter" | "linked" | "dropped" | "cut" | "carry" | "canAskEveryTimeNow"
+  >;
   /** A machine's name now, which the line of a turn it was cut off from says. */
   machineName?(machineId: string): string | undefined;
 }
@@ -879,8 +884,10 @@ interface Running {
   whenStarted: Promise<void>;
   markStarted: () => void;
   stopRequested: boolean;
-  /** Ends the opening of its session: a Stop, or the engine closing. */
+  /** Ends the opening of its session, and the sending of its files: a Stop, or the engine closing. */
   readonly opening: AbortController;
+  /** While its files go to the machine it runs on: ends that when its bot is moved elsewhere. */
+  carrying?: AbortController;
   ended: boolean;
   /** The turn ended, or left its session to go on in a new one (`left`). */
   whenEnded: Promise<void>;
@@ -1345,6 +1352,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     void session.readLimits().then(answered, () => answered(undefined));
   };
 
+  /** Turns whose session closed while their files went to its machine, and that went again. */
+  const carriedAgain = new Set<string>();
+
   const finish = (
     turn: Running,
     status: "finished" | "stopped" | "failed",
@@ -1353,6 +1363,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
+    carriedAgain.delete(turn.id);
     turn.stopWait?.();
     turn.delegated?.cancel();
     // However it ends: what was shown live, its last piece included, stays. A repeat held back
@@ -1693,6 +1704,32 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /**
+   * The files the message carries, put on the machine the turn runs on (`MachineHub.carry`) before
+   * anything of the message is given there. Undefined when that ended with the turn, or a Stop.
+   */
+  const carry = async (turn: Running, held: Held, message: Message) => {
+    if (files === undefined || message.files.length === 0) return [];
+    // Files between bots on two computers go nowhere yet (`tools/message-bot.ts`).
+    if (message.fromBot !== null) throw new LineError(NO_FILES_THERE);
+    const moved = (turn.carrying = new AbortController());
+    try {
+      const ids = message.files.map((file) => file.id);
+      const ends = AbortSignal.any([turn.opening.signal, moved.signal]);
+      return await machines!.carry(held.session, files.stored(turn.taskId, ids), ends);
+    } catch (error) {
+      if (turn.ended || turn.stopRequested) return undefined;
+      if (closing) throw new EngineClosingError();
+      if (moved.signal.aborted) throw new LineError(SETTINGS_CHANGED_LINE);
+      if (error instanceof FilesNotSentError) {
+        throw new LineError(error.line(options.machineName?.(held.machine!)));
+      }
+      throw error;
+    } finally {
+      delete turn.carrying;
+    }
+  };
+
+  /**
    * Starts or ends the turn's wait on a person. It waits while it asks (its program's requests, and
    * its calls of the engine's tools that ask: an approval or a question) and does nothing else: no
    * work under way but the items its requests and those calls name, the ones each of these was made
@@ -1923,9 +1960,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const turn = active.get(taskId);
       if (turn?.session === held && turn.delegated) return handedOff(turn);
       if (turn?.session !== held) return;
+      // The engine closed while its files went: the next start ends it, as any run left on a machine.
+      if (closing && turn.carrying !== undefined) return;
       // What it was given and never confirmed is why it ended, more than its machine's going, and
       // that more than its program's end.
       if (held.unconfirmed > 0) finish(turn, "failed", { kind: "other" }, INPUT_UNCONFIRMED);
+      else if (!turn.sending && machines?.cut(held.session) === true) waitsAgain(turn);
       else if (held.machine !== undefined && machines?.dropped(held.session) === true) {
         // Given its input there, it may have run on: how it ended is never taken as known.
         if (!turn.sending) waitsAgain(turn);
@@ -1933,6 +1973,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           const line = cutOffLine(options.machineName?.(held.machine));
           finish(turn, "failed", { kind: "machine_away" }, line);
         }
+      } else if (turn.carrying !== undefined && !carriedAgain.has(turn.id)) {
+        // Its machine can close it as the oldest idle one while its files wait here for another
+        // chat's. It was given nothing, so it goes again, once.
+        carriedAgain.add(turn.id);
+        waitsAgain(turn);
       } else finish(turn, "failed", { kind: "process_ended" });
       return;
     }
@@ -2895,10 +2940,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ));
       const work = record.view((state) => state.workOf(message.id));
       if (turn.stopRequested || work?.holds === false) return finish(turn, "stopped");
-      // Its machine went as the session opened, before this turn held it.
-      if (held.machine !== undefined && machines?.dropped(held.session) === true) {
+      // Its machine went as the session opened, before this turn held it, or linked again.
+      if (machines?.dropped(held.session) === true || machines?.cut(held.session) === true) {
         return waitsAgain(turn);
       }
+      // Before the checks below, which hold for what is so once the files are there.
+      const carried = held.machine === undefined ? undefined : await carry(turn, held, message);
+      if (turn.ended) return;
+      if (turn.stopRequested) return finish(turn, "stopped");
       // A restart's attempt is held to its limits again before its input goes: past its time limit
       // it stops as the limit stops a turn; its task archived meanwhile, it stops.
       if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
@@ -2980,12 +3029,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Its files are there before that commit: a restart half-way through them runs it again, and
       // one that can't be put there leaves the message not given.
       const inText = begun.attached;
-      const attached = given(
-        turn,
-        inText === undefined
-          ? message
-          : { ...message, files: message.files.filter(({ id }) => !inText.ids.includes(id)) },
-      );
+      const attached =
+        carried ??
+        given(
+          turn,
+          inText === undefined
+            ? message
+            : { ...message, files: message.files.filter(({ id }) => !inText.ids.includes(id)) },
+        );
       // The attempt is `sending` in this commit, flushed before the input goes: a restart from
       // here on never gives it again.
       mustCommit(turn.taskId, `${turn.prefix}:handed`, "turn.hand", {
@@ -3286,6 +3337,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (event.kind === "settings.changed") {
       checkLimits();
+      return;
+    }
+    if (event.kind === "bot.relocated") {
+      for (const turn of active.values()) {
+        if (turn.session?.botId === event.payload.botId) turn.carrying?.abort();
+      }
       return;
     }
     if (event.kind === "bot.purged") {

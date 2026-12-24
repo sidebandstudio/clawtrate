@@ -440,6 +440,8 @@ export interface TurnFile {
   readonly name?: string;
   /** Another bot sent it: the path is the bot's own copy, in its folder. */
   readonly fromBot?: true;
+  /** The person sent it, and the path is the bot's own copy, in its folder. */
+  readonly inBotFolder?: true;
 }
 
 /** A task of the application's that the person linked in the message, which the agent may read. */

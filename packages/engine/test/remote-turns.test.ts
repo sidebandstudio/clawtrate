@@ -3357,6 +3357,16 @@ describe("the home's remote adapter", () => {
     expect(hub.linked("machine-1")).toBe(true);
     expect(hub.dropped(session)).toBe(true);
   });
+  it("#2531: a session its machine left by linking again is cut only while it runs no turn", async () => {
+    const idle = await opened();
+    const busy = await opened();
+    await busy.start("first");
+    expect(idle.hub.cut(idle.session)).toBe(false);
+    linked(idle.hub);
+    linked(busy.hub);
+    expect(idle.hub.cut(idle.session)).toBe(true);
+    expect(busy.hub.cut(busy.session)).toBe(false);
+  });
   it("#2532: a link says its machine is back once, however often the machine lists its agents", () => {
     const back: string[] = [];
     const hub = createMachineHub({ names: () => [], back: (machineId) => back.push(machineId) });

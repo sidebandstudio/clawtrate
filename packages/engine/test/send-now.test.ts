@@ -142,7 +142,10 @@ describe("queued.send-now", () => {
       }),
     );
     const receive = vi.fn<TaskFiles["receive"]>(() => []);
-    const files = { receive, give: () => [], folder: () => "/files", close: () => {} };
+    const files = {
+      ...{ receive, give: () => [], stored: () => [] },
+      ...{ folder: () => "/files", close: () => {} },
+    };
     const began = until(e.record, (event) => event.kind === "turn.began");
     const worker = e.run(files);
     await began;
