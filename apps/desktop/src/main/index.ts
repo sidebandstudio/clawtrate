@@ -2060,7 +2060,9 @@ app.on("before-quit", (event) => {
       .then(() => stopping.stop())
       .finally(() => {
         engineStopped = true;
-        app.quit();
+        // Never within this event, where an engine already down would bring it: Electron forgets a
+        // quit asked for before it has this one's answer, and the app stays with no window.
+        setImmediate(() => app.quit());
       });
   }
 });

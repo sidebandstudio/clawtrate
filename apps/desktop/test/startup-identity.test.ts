@@ -487,7 +487,9 @@ beforeEach(() => {
   vi.resetModules();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A quit under way asks again a turn after what it waits for: that belongs to its own test.
+  for (let turn = 0; turn < 2; turn++) await new Promise((resolve) => setImmediate(resolve));
   Object.defineProperty(process, "platform", platform);
   vi.unstubAllEnvs();
   rmSync(dataDir, { recursive: true, force: true });
@@ -2172,6 +2174,19 @@ describe("quitting with bots on this Mac", () => {
     quit();
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
     expect(recorded.ask).not.toHaveBeenCalled();
+  });
+
+  it("#5123: with an engine that is down already, the first quit ends the app", async () => {
+    await startWith("darwin", []);
+    // Command-Q comes from macOS: what is already settled runs before Electron takes the event's
+    // answer, and a quit asked for by then is lost with the one that was held.
+    const answered = new Promise((resolve) => setImmediate(resolve));
+    expect(quit()).toBe(true);
+    await answered;
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    expect(recorded.quits).toBe(0);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(quit()).toBe(false);
   });
 
   it("F-749: shutdown or logout never waits for an answer", async () => {
