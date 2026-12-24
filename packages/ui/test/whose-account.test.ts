@@ -14,7 +14,7 @@ import {
   type Sent,
 } from "../src/whose.ts";
 
-const NAMAN: PersonShown = { name: "Naman" };
+const SAM: PersonShown = { name: "Sam" };
 const YOU: PersonShown = { name: "Robin", owner: true, you: true };
 const OWNER: PersonShown = { owner: true };
 const NOBODY: PersonShown = { unknown: true };
@@ -26,7 +26,7 @@ describe.each([
   it.each([
     ["one's own", YOU, "Your", "your"],
     ["one's own, with no team", undefined, "Your", "your"],
-    ["someone else's, by name", NAMAN, "Naman's", "Naman's"],
+    ["someone else's, by name", SAM, "Sam's", "Sam's"],
     ["the owner's, with no name known", OWNER, "The owner's", "the owner's"],
     ["one of an account nobody knows", NOBODY, "A", "a"],
   ] as const)(
@@ -47,7 +47,7 @@ it("#4187: a message from Clawtrate names no account", () => {
   ];
   expect(said()).toEqual([null, null, "your message"]);
   expect(said(YOU)).toEqual([null, null, "your message"]);
-  expect(said(NAMAN)).toEqual(["Naman", "Naman", "Naman's message"]);
+  expect(said(SAM)).toEqual(["Sam", "Sam", "Sam's message"]);
   expect(said(OWNER)).toEqual(["The owner", "the owner", "the owner's message"]);
   expect(said(NOBODY)).toEqual(["Someone else", "someone else", "someone else's message"]);
 });
@@ -62,15 +62,15 @@ it("#4187: each waiting message from Slack names its account, and the one from C
     "You",
     null,
   ]);
-  expect(over({ from: NAMAN }, { from: NAMAN, ...slack }, { from: NAMAN })).toEqual([
-    "Naman",
-    "Naman's Slack account",
-    "Naman",
+  expect(over({ from: SAM }, { from: SAM, ...slack }, { from: SAM })).toEqual([
+    "Sam",
+    "Sam's Slack account",
+    "Sam",
   ]);
   // With nothing from there, as ever.
-  expect(over({ from: YOU }, { from: NAMAN }, { from: NAMAN }, { from: YOU })).toEqual([
+  expect(over({ from: YOU }, { from: SAM }, { from: SAM }, { from: YOU })).toEqual([
     null,
-    "Naman",
+    "Sam",
     null,
     null,
   ]);
@@ -93,13 +93,13 @@ const transcript = (sent: Sent): Transcript =>
 
 it("#4187: one's own message from Slack is one's own, and someone else's isn't", () => {
   const elses = (from?: PersonShown) => isElses(transcript({ from, via: "slack" }), "u1");
-  expect([elses(), elses(YOU), elses(NAMAN), elses(NOBODY)]).toEqual([false, false, true, true]);
+  expect([elses(), elses(YOU), elses(SAM), elses(NOBODY)]).toEqual([false, false, true, true]);
 });
 
 it("#4187: the message a thread is on keeps the account it came from", () => {
-  const root = messageOf(transcript({ from: NAMAN, via: "discord" }), "u1")!;
-  expect(writtenBy(root)).toBe("Naman's Discord account");
-  expect(messageOf(transcript({ from: NAMAN }), "u1")).not.toHaveProperty("via");
+  const root = messageOf(transcript({ from: SAM, via: "discord" }), "u1")!;
+  expect(writtenBy(root)).toBe("Sam's Discord account");
+  expect(messageOf(transcript({ from: SAM }), "u1")).not.toHaveProperty("via");
 });
 
 it("#4187: a brief's quote of a message from Slack names the account it came from", () => {
@@ -107,6 +107,6 @@ it("#4187: a brief's quote of a message from Slack names the account it came fro
   const source = { kind: "message", messageId: "u1", taskId: KEY, botId: "ada" } as const;
   const head = (sent: Sent) => quoteOf(state, source, transcript(sent)).head;
   expect(head({ via: "slack" })).toBe("Your Slack account");
-  expect(head({ from: NAMAN, via: "slack" })).toBe("Naman's Slack account");
-  expect([head({}), head({ from: NAMAN })]).toEqual(["You", "Naman"]);
+  expect(head({ from: SAM, via: "slack" })).toBe("Sam's Slack account");
+  expect([head({}), head({ from: SAM })]).toEqual(["You", "Sam"]);
 });
