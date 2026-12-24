@@ -8,7 +8,6 @@ import { pictureRatio } from "../presentation/sent-files.ts";
 import { useRuntime } from "../runtime.ts";
 import { collectPicture } from "../sent-pictures.ts";
 import { S, useTheme } from "../theme/index.ts";
-import { EyeIcon } from "./icons.tsx";
 import { PictureViewer, pictureFrame } from "./SentFiles.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -19,7 +18,6 @@ type Props = {
   picture: ChatPicture;
   drawnOn: ShownStamp;
   canLoad: boolean;
-  thumbnailLabel?: string;
 };
 type Size = { width: number; height: number };
 const offScreen = () => () => {};
@@ -29,26 +27,11 @@ export function BotPicture({ onScreen, ...props }: Props & { onScreen: boolean }
   const { c } = useTheme();
   const { width, height } = props.picture;
   const [size, setSize] = useState<Size | null>(width && height ? { width, height } : null);
-  const frame = pictureFrame(c, size ? pictureRatio(size.width, size.height) : 4 / 3);
-  const style = props.thumbnailLabel ? { ...frame, width: 96, height: 96, aspectRatio: 1 } : frame;
+  const style = pictureFrame(c, size ? pictureRatio(size.width, size.height) : 4 / 3);
   const { inlinePictures, redact } = useRuntime();
   const slot = useMemo(() => inlinePictures.slot(), [inlinePictures]);
   const granted = useSyncExternalStore(onScreen ? slot.subscribe : offScreen, slot.granted);
   if (!onScreen) return <View style={style} />;
-  if (!granted && props.thumbnailLabel)
-    // A tile is too small for a worded button at large text sizes; the eye says the same.
-    return (
-      <Pressable
-        testID="bot-picture-show"
-        accessibilityRole="button"
-        accessibilityLabel={props.thumbnailLabel}
-        accessibilityHint="Shows the picture"
-        onPress={() => slot.show()}
-        style={[style, { justifyContent: "center", alignItems: "center" }]}
-      >
-        <EyeIcon color={c["text-muted"]} size={20} />
-      </Pressable>
-    );
   if (!granted)
     return (
       <View style={[style, { justifyContent: "center", alignItems: "center" }]}>
@@ -56,10 +39,7 @@ export function BotPicture({ onScreen, ...props }: Props & { onScreen: boolean }
           testID="bot-picture-show"
           label="Show picture"
           spoken={
-            props.thumbnailLabel ??
-            (props.picture.prompt
-              ? `Show picture: ${redact(props.picture.prompt)}`
-              : "Show picture")
+            props.picture.prompt ? `Show picture: ${redact(props.picture.prompt)}` : "Show picture"
           }
           onPress={slot.show}
         />
@@ -73,7 +53,6 @@ function VisiblePicture({
   picture,
   drawnOn,
   canLoad,
-  thumbnailLabel,
   size,
   onSize,
   slot,
@@ -160,11 +139,9 @@ function VisiblePicture({
     attempt,
     canLoad,
   ]);
-  const alt =
-    thumbnailLabel ??
-    (picture.prompt
-      ? `Picture made from the description: ${redact(picture.prompt)}`
-      : "A picture the bot handed over");
+  const alt = picture.prompt
+    ? `Picture made from the description: ${redact(picture.prompt)}`
+    : "A picture the bot handed over";
   if (result && "error" in result)
     return (
       <View style={{ maxWidth: "86%", gap: 6, alignItems: "flex-start" }}>
@@ -200,9 +177,7 @@ function VisiblePicture({
   return (
     <>
       <Pressable
-        testID={
-          decoded ? (thumbnailLabel ? "looked-at-thumbnail" : "bot-picture") : "bot-picture-loading"
-        }
+        testID={decoded ? "bot-picture" : "bot-picture-loading"}
         disabled={!decoded}
         accessibilityState={{ busy: !decoded, disabled: !decoded }}
         accessibilityRole="imagebutton"
@@ -217,7 +192,7 @@ function VisiblePicture({
         {!open && (
           <Image
             source={{ uri: result.uri }}
-            resizeMode={thumbnailLabel ? "cover" : "contain"}
+            resizeMode="contain"
             style={{ width: "100%", height: "100%" }}
             onLoad={({ nativeEvent: { source } }) => {
               if (source.width > 0 && source.height > 0)
