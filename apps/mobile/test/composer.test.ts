@@ -5,6 +5,7 @@
 
 import {
   MAX_ERROR_JSON_CHARS,
+  type Bot,
   type BridgeCommand,
   type ClawtrateState,
   type OutgoingMessage,
@@ -21,6 +22,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
+import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { Avatar } from "../src/components/Avatar.tsx";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
@@ -172,6 +174,8 @@ type Drawn = {
 };
 type Screen = {
   task?: Task;
+  /** New task's bot, in place of `BOT`. */
+  bot?: Bot;
   /** A task just created here: the chat opens with the field focused. */
   autoFocus?: boolean;
   newTask?: boolean;
@@ -192,6 +196,9 @@ type Screen = {
   refuse?: (command: BridgeCommand) => Error | null;
   /** The task of this key as the client lists it now, in place of `TASK`. */
   live?: string;
+  /** New task's Mark as yours, and the runtime's word on whether this device can be marked. */
+  onOwnMark?: () => void;
+  ownMark?: Runtime["ownMark"];
 };
 
 /** The chat of a task (or a new task's), drawn from the client's state as it changes. */
@@ -206,6 +213,7 @@ async function draw(
   const backs: number[] = [];
   function Live({
     task,
+    bot,
     newTask,
     backMenu,
     autoFocus,
@@ -215,17 +223,19 @@ async function draw(
     onTasks,
     covered,
     openDuo,
+    onOwnMark,
   }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
     return newTask
       ? createElement(NewTask, {
           state,
-          bot: BOT,
+          bot: bot ?? BOT,
           choices: state.connection.engine ? state.bots : undefined,
           ...(backMenu && { backMenu: { menu: { offer: 1, rows: [] }, choose: () => {} } }),
           onBack: () => void backs.push(1),
           onCreated: (key: string) => void created.push(key),
+          onOwnMark,
         })
       : createElement(Chat, {
           state,
@@ -398,6 +408,7 @@ function engineRuntimeOf(
   chat: EngineChat,
   drafts: Drafts,
   refuse?: (command: BridgeCommand) => Error | null,
+  ownMark?: Runtime["ownMark"],
 ) {
   const commands: BridgeCommand[] = [];
   const runtime = chat.runtime({
@@ -408,6 +419,7 @@ function engineRuntimeOf(
     },
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     drafts,
+    ...(ownMark && { ownMark }),
   } as never);
   return { runtime, commands };
 }
@@ -422,7 +434,7 @@ function drawOn(
     chat.me.client,
     { live: chat.key, ...screen },
     drafts,
-    engineRuntimeOf(chat, drafts, screen.refuse),
+    engineRuntimeOf(chat, drafts, screen.refuse, screen.ownMark),
   );
 }
 const PAUSED: ScriptStep[] = [PAUSE];
@@ -820,6 +832,26 @@ describe("a new task on the engine (F-282)", () => {
     expect(drawn.backs).toEqual([]);
   });
 
+  it("#3220: pushed, New task's field takes the focus only once the push has ended, so the bar's Back never empties as it ends", async () => {
+    const ended: Array<() => void> = [];
+    const stop = vi.fn();
+    const drawn = await drawOn(await engineChat([]), {
+      newTask: true,
+      bar: {
+        setOptions: vi.fn(),
+        holdBack: vi.fn(),
+        onShown: (run) => (ended.push(run), stop),
+      },
+    });
+    input.focus.mockClear();
+    expect(field(drawn).props.autoFocus).toBe(false);
+    await act(async () => ended[0]!());
+    expect(input.focus).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalled();
+    // Focused as the field's own autoFocus would, VoiceOver stays where the push left it.
+    expect(native.focused).toEqual([]);
+  });
+
   it("F-708: opens as the start of a conversation with the bot: its picture, its name and what Send does", async () => {
     const drawn = await drawOn(await engineChat([]), { newTask: true });
     expect(drawn.renderer.root.findAllByType(Avatar).map((each) => each.props.size)).toContain(
@@ -848,6 +880,51 @@ describe("a new task on the engine (F-282)", () => {
     expect(drawn.drafts.get(draftKey(chat.me.client.state.connection, "new:otto"))).toBe("");
     // The task being made is not the message sent: the new task's chat says Sent when it is.
     expect(native.announced).toEqual(["Sending"]);
+  });
+
+  it("#3617: for a bot that takes no message of a Member's, New task says why in the message box's place", async () => {
+    const chat = await engineChat([]);
+    // The bot as a Member's app lists it (`Bot.cantChat`, engine-team-may.test.ts).
+    const drawn = await drawOn(chat, { newTask: true, bot: { ...chat.bot(), cantChat: true } });
+    expect(texts(drawn, "cant-chat")).toEqual([CANT_ASK_REFUSED]);
+    expect(all(drawn, "new-task-hint")).toEqual([]);
+    expect(all(drawn, "new-task-name")).not.toEqual([]);
+    expect(all(drawn, "composer-field")).toEqual([]);
+    expect(all(drawn, "send")).toEqual([]);
+    expect(all(drawn, "read-only")).toEqual([]);
+  });
+
+  it("#3617: on a device nobody marked, New task says so with Mark as yours in the message box's place", async () => {
+    const chat = await engineChat([]);
+    const onOwnMark = vi.fn();
+    const drawn = await drawOn(chat, {
+      newTask: true,
+      bot: chat.bot(),
+      // As the engine welcomes a device from before the team that nobody was given.
+      state: (live) => ({ ...live, connection: { ...live.connection, onlyReads: true } }),
+      onOwnMark,
+      // This device's row in Settings can show the code it is marked with.
+      ownMark: { call: async () => ({ mine: false, terminal: "no", app: true }) } as never,
+    });
+    await settle(() => all(drawn, "others-chat-mark").length === 1);
+    expect(texts(drawn, "others-chat-words")).toEqual([
+      "This device isn't marked as yours, so it can't write here.",
+    ]);
+    for (const gone of ["composer-field", "send", "read-only", "cant-chat", "new-task-hint"])
+      expect(all(drawn, gone), gone).toEqual([]);
+    await act(async () => one(drawn, "others-chat-mark").props.onPress({ nativeEvent: {} }));
+    expect(onOwnMark).toHaveBeenCalledOnce();
+    expect(chat.sent("message.send")).toEqual([]);
+  });
+
+  it("#3617: with one person on the engine, New task has its message box", async () => {
+    const chat = await engineChat([]);
+    const drawn = await drawOn(chat, { newTask: true, bot: chat.bot() });
+    expect(all(drawn, "cant-chat")).toEqual([]);
+    expect(texts(drawn, "new-task-hint")).toEqual([
+      "Your first message starts a new task with Otto.",
+    ]);
+    expect(field(drawn).props).toMatchObject({ placeholder: "Ask Otto" });
   });
 
   it("takes a tap on a creation's button at once while the keyboard is up, as the chat does", async () => {

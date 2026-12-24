@@ -59,6 +59,7 @@ const taskFileOf = (file: TaskChangedFile): TaskFile => ({
   missing: !file.outside && !file.present,
   size: file.size,
   updatedAt: file.at,
+  ...(file.worksOn !== undefined && { worksOn: file.worksOn }),
 });
 
 /** Room kept in an answer for what is not a file, as a gateway's list keeps it. */

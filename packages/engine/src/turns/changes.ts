@@ -131,7 +131,10 @@ const NO_TASK = "No such task.";
 
 /** The record's own reads of the rows; no client reads them directly. */
 export const TASK_CHANGE_READERS: Record<string, Reader> = {
-  /** A page of the task's changes, newest first, after the id `after`, with its bot. */
+  /**
+   * A page of the task's changes, newest first, after the id `after`, with its bot; each with the
+   * machine its turn ran on, if it was one.
+   */
   "task.changes"(db, payload) {
     const { taskId, after, limit } = payload as {
       taskId: string;
@@ -142,7 +145,8 @@ export const TASK_CHANGE_READERS: Record<string, Reader> = {
     if (task === undefined) return { refused: NO_TASK };
     const rows = db
       .prepare(
-        `SELECT * FROM task_changes WHERE task_id = ? AND (? IS NULL OR id < ?)
+        `SELECT *, (SELECT works_on FROM turns WHERE turns.id = task_changes.turn_id) AS works_on
+         FROM task_changes WHERE task_id = ? AND (? IS NULL OR id < ?)
          ORDER BY id DESC LIMIT ?`,
       )
       .all(taskId, after, after, limit + 1);

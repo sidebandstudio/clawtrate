@@ -2,7 +2,7 @@
 // on it, who leads and what each does. Nothing is saved until the person opens Review, which is
 // the bot teams' sheet filled in, and saves what they left in it. That save names this card,
 // and the engine keeps its receipt on the card's line in the same write: what the card says after is
-// that receipt. Only a chat's newest proposal can be saved.
+// that receipt. Only a chat's newest proposal can be saved, and not from another person's chat.
 import type {
   BotTeam,
   BotTeamSettings,
@@ -15,6 +15,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
 import { ChatsIcon, CheckIcon } from "../icons.tsx";
+import { unmarkedChangeWords } from "../others-chat-words.ts";
 import { BotTeamSheet } from "../settings/BotTeams.tsx";
 import { OpenSettings } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
@@ -67,7 +68,8 @@ function whyNot(
       !team?.members.some((member) => member.botId === botId),
   );
   if (lost !== undefined) return W.lost(lost.name, bot);
-  return connection.canManage ? null : W.notYours;
+  if (connection.canManage) return null;
+  return connection.onlyReads ? unmarkedChangeWords(connection) : W.notYours;
 }
 
 export function TeamProposal({
@@ -240,18 +242,20 @@ function ProposalCard({
         {leaving.map((each) => row(each.botId, each.removed ?? each.botId, W.leaves))}
       </ul>
       {why === null ? (
-        <div className="request-actions">
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            data-testid="review-team"
-            disabled={!env.connected}
-            onClick={onReview}
-          >
-            Review
-          </button>
-        </div>
+        !env.othersChat && (
+          <div className="request-actions">
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-testid="review-team"
+              disabled={!env.connected}
+              onClick={onReview}
+            >
+              Review
+            </button>
+          </div>
+        )
       ) : (
         <p className="request-foot" data-testid="team-proposal-why">
           {why}

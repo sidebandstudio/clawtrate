@@ -25,7 +25,7 @@ import {
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, codeOf, hashText, isNewPlainName } from "../bots/files.ts";
+import { BotError, codeOf, hashText, isNewPlainName, PLAIN_NAME } from "../bots/files.ts";
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
@@ -36,6 +36,7 @@ import {
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
@@ -478,6 +479,7 @@ export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: 
       const kept = withoutGatewayGuides(name, here.bytes);
       if (kept === here.bytes) continue;
       copied = writeBotFile(botsRoot, botId, name, kept, here.hash);
+      record.keepLastLook(botId, null);
       if (hashText(here.bytes) !== hash) continue;
     } catch (error) {
       // Missing, linked or changed since the read. Leave it for the next start.
@@ -555,6 +557,7 @@ function skillFiles(
 /** A reader's message as what it brings to a task; pictures and files in it are left. */
 function entriesOf(
   message: OpenClawMessage,
+  product: Product,
   leave: (code: string, count: number) => void,
 ): ChatEntry[] {
   for (const part of message.skipped) {
@@ -579,7 +582,8 @@ function entriesOf(
   const entries: ChatEntry[] = [];
   if (message.text.trim() !== "") {
     const role = message.role === "user" ? "person" : "bot";
-    entries.push({ type: "message", source, role, text: message.text, at });
+    const by = message.writer && writtenIn(message.writer, product);
+    entries.push({ type: "message", source, role, text: message.text, at, ...(by && { by }) });
   }
   message.toolCalls.forEach((call, index) => {
     const title = cut(call.name || "Tool", TITLE_MAX_CHARS);
@@ -708,6 +712,10 @@ export function importEffectHandlers(options: {
             continue;
           }
           let here: { bytes: Uint8Array | null; hash: string | null };
+          if (!file.name.split("/").every((part) => PLAIN_NAME.test(part))) {
+            left("fileNames");
+            continue;
+          }
           try {
             here = readBotFileBytes(botsRoot, botId, file.name);
           } catch (error) {
@@ -749,6 +757,8 @@ export function importEffectHandlers(options: {
           if (before !== undefined && hashText(kept) === before) continue;
           try {
             writeBotFile(botsRoot, botId, file.name, kept, here.hash);
+            // The engine's own work, no change from outside: the next look starts again.
+            record.keepLastLook(botId, null);
           } catch (error) {
             left(
               error instanceof BotError && error.code === "changed"
@@ -912,7 +922,9 @@ export function importEffectHandlers(options: {
             break;
           }
           if (next.done) break;
-          const entries = entriesOf(next.value, (code, by) => leave(result, code, named, by));
+          const entries = entriesOf(next.value, product, (code, by) =>
+            leave(result, code, named, by),
+          );
           if (entries.length === 0) continue;
           if (page.length === 0) first = messageSource(next.value);
           page.push(...entries);

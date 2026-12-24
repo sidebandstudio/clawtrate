@@ -5,7 +5,8 @@
 import type { Bot, GoogleAccount, GoogleOffer, HelloStamp } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { BotIcon, CheckIcon, ChevronIcon, MailIcon, PlusIcon, SparkleIcon } from "../icons.tsx";
+import { Select } from "../bots/parts.tsx";
+import { BotIcon, CheckIcon, MailIcon, PlusIcon, SparkleIcon } from "../icons.tsx";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsRow } from "../settings/parts.tsx";
 import { ICONS, Sheet } from "./AccountPage.tsx";
 import { SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
@@ -217,22 +218,29 @@ export function SetUpTaskDialog({
         {step.changed && <Note text={TASK_WORDS.chooseAgain} tone="warn" />}
         <SettingsCard>
           <SettingsRow icon={<BotIcon />} title={ACCESS_WORDS.bot}>
-            <Choice name={ACCESS_WORDS.bot} value={bot?.id} onChoose={setBotId}>
-              {bots.map(({ id, name }) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </Choice>
+            <Select
+              label={ACCESS_WORDS.bot}
+              labelShown={false}
+              field={{ className: "cx-pick" }}
+              value={bot?.id ?? ""}
+              choices={bots.map(({ id, name }) => ({ value: id, label: name }))}
+              onChoose={setBotId}
+            />
           </SettingsRow>
           <SettingsRow icon={<MailIcon />} title={TASK_WORDS.account}>
-            <Choice name={TASK_WORDS.account} value={account?.id} onChoose={setAccountId}>
-              {choices.map(({ account: { id, address }, needs }) => (
-                <option key={id} value={id} disabled={needs !== null}>
-                  {needs === null ? address : `${address} · ${needs}`}
-                </option>
-              ))}
-            </Choice>
+            <Select
+              label={TASK_WORDS.account}
+              labelShown={false}
+              field={{ className: "cx-pick" }}
+              value={account?.id ?? ""}
+              choices={choices.map(({ account: { id, address }, needs }) => ({
+                value: id,
+                label: address,
+                ...(needs === null ? {} : { disabled: true, note: needs }),
+              }))}
+              roomy
+              onChoose={setAccountId}
+            />
           </SettingsRow>
         </SettingsCard>
         <p className="cx-card-line">{TASK_WORDS.adds}</p>
@@ -408,27 +416,6 @@ const Failed = ({ text }: { text: string }) => (
     {text}
   </p>
 );
-
-function Choice({
-  name,
-  value,
-  onChoose,
-  children,
-}: {
-  name: string;
-  value: string | undefined;
-  onChoose: (id: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <span className="cx-mode">
-      <select aria-label={name} value={value} onChange={(event) => onChoose(event.target.value)}>
-        {children}
-      </select>
-      <ChevronIcon />
-    </span>
-  );
-}
 
 const Foot = ({ onBack, children }: { onBack: () => void; children: ReactNode }) => (
   <div className="b-actions cx-foot">

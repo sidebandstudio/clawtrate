@@ -557,20 +557,17 @@
   min-height: 65px;
   margin-top: 14px;
   padding: 10px 13px;
-  border-radius: 12px;
   line-height: 1.5;
 }
 
 .sp-team-sheet[data-review] .b-field > input {
   height: 42px;
   padding: 0 13px;
-  border-radius: 12px;
 }
 
 .sp-team-sheet[data-review] .b-select {
   min-height: 41px;
   padding-left: 13px;
-  border-radius: 12px;
 }
 
 .sp-team-sheet[data-review] .b-select span {

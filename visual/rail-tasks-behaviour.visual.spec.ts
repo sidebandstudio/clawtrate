@@ -4,7 +4,16 @@
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { RAIL_NOTICE_MS } from "../packages/ui/src/task-menu.ts";
-import { contextFor, moveTarget, NOW, openFixture, sentStamp, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  moveTarget,
+  NOW,
+  openFixture,
+  picture,
+  sentStamp,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const OTTO = "bot=otto&task=agent:otto:disk-space";
@@ -245,6 +254,122 @@ test("F-278: a confirmed delete of a settled task removes its row and its menu a
   await expect(archived.getByTestId("archived-task")).toHaveCount(1);
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
+
+/** Otto with 120 settled tasks, as the engine lists them, 50 at a time; `fails`: the next page, once. */
+async function manySettled(page: Page, fails: boolean) {
+  await page.evaluate(
+    ([now, fails]) => {
+      const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      const task = (n: number) => ({
+        ...{ key: `settled-${n}`, botId: "otto", sessionId: null, preview: null },
+        ...{ title: `Check ${n + 1} of the disks`, updatedAt: null },
+        archivedAt: now - n * 3_600_000,
+      });
+      const all = Array.from({ length: 120 }, (_, n) => task(n));
+      const count = () =>
+        fixture.setState((state) => ({
+          ...state,
+          bots: (state.bots as { id: string }[]).map((bot) =>
+            bot.id === "otto" ? { ...bot, archivedTasks: all.length } : bot,
+          ),
+        }));
+      let failed = !fails;
+      fixture.invoke = (command) => {
+        if (command.type !== "listArchived") return invoke(command);
+        const after = command.after as { key: string } | undefined;
+        if (after && !failed) {
+          failed = true;
+          return Promise.reject(new Error("Clawtrate isn't connected."));
+        }
+        const from = after ? all.findIndex(({ key }) => key === after.key) + 1 : 0;
+        return Promise.resolve({
+          tasks: all.slice(from, from + 50),
+          more: from + 50 < all.length,
+        });
+      };
+      Object.assign(window, {
+        settleOneMore: () => {
+          all.unshift(task(-1));
+          count();
+        },
+        leaveSettled: (many: number) => {
+          all.length = many;
+          count();
+        },
+      });
+      count();
+    },
+    [NOW.getTime(), fails] as const,
+  );
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`Settled tasks past the first 50, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#5364: Show 50 more leaves the list where it is, moves the keyboard to the first new task, and is still there after a page that failed", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=rail-write&${OTTO}`, "dark");
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await manySettled(page, true);
+      await page.getByRole("button", { name: "Settled" }).click();
+      const list = page.getByRole("list", { name: "Otto's settled tasks" });
+      const rows = list.getByTestId("archived-task");
+      await expect(rows).toHaveCount(50);
+      const older = list.getByRole("button", { name: "Show 50 more" });
+      await older.focus();
+      await page.keyboard.press("Enter");
+      await expect(list.getByRole("alert")).toHaveText(
+        "Couldn't read the settled tasks. Clawtrate isn't connected.",
+      );
+      await expect(older).toBeFocused();
+      await expect(rows).toHaveCount(50);
+      await picture(page, `rail-settled-older-failed-dark-${size.name}.png`);
+      const last = await rows.last().boundingBox();
+      await page.keyboard.press("Enter");
+      await expect(rows).toHaveCount(100);
+      await expect(list.getByRole("alert")).toHaveCount(0);
+      await expect(rows.nth(50)).toBeFocused();
+      expect(await rows.nth(49).boundingBox()).toEqual(last);
+      // The last page takes the button with it: the keyboard still goes to the first new task.
+      await expect(older).toHaveCount(0);
+      const rest = list.getByRole("button", { name: "Show 20 more" });
+      await rest.focus();
+      await page.keyboard.press("Enter");
+      await expect(rows).toHaveCount(120);
+      await expect(rest).toHaveCount(0);
+      await expect(rows.nth(100)).toBeFocused();
+    });
+
+    test("#5364: read again, the settled tasks keep the keyboard when its row or the button goes", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=rail-write&${OTTO}`, "dark");
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await manySettled(page, false);
+      await page.getByRole("button", { name: "Settled" }).click();
+      const list = page.getByRole("list", { name: "Otto's settled tasks" });
+      const rows = list.getByTestId("archived-task");
+      await expect(rows).toHaveCount(50);
+      // One settled elsewhere pushes the last row off.
+      await rows.last().focus();
+      await page.evaluate(() => (window as unknown as { settleOneMore(): void }).settleOneMore());
+      await expect(rows.last()).toHaveAccessibleName("Reopen Check 49 of the disks");
+      await expect(rows).toHaveCount(50);
+      await expect(rows.last()).toBeFocused();
+      // The rest reopened elsewhere, the button goes.
+      const older = list.getByRole("button", { name: "Show 50 more" });
+      await older.focus();
+      await page.evaluate(() =>
+        (window as unknown as { leaveSettled(many: number): void }).leaveSettled(40),
+      );
+      await expect(older).toHaveCount(0);
+      await expect(rows).toHaveCount(40);
+      await expect(rows.last()).toBeFocused();
+    });
+  });
 
 test("#450: a settled row read before the host's target moved acts with the stamp of its read; a failed read again shows no stale rows", async ({
   page,
@@ -891,6 +1016,12 @@ test("F-056: double-click or F2 renames in place; Enter renames, Escape keeps th
 
   // The menu's Rename; a taken name stays in the field with the gateway's reason.
   await taskMenu(page, "Router update");
+  // Its letters move in it and choose nothing, also to the row whose own key is F2 (#5148).
+  await page.keyboard.type("ma");
+  await expect(page.getByRole("menuitem", { name: /^Mark as / })).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.type("ren");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused();
   await page.getByRole("menuitem", { name: "Rename" }).click();
   await page.getByRole("textbox", { name: "Rename Router update" }).fill("Taken");
   await page.keyboard.press("Enter");

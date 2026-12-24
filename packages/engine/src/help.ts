@@ -88,6 +88,7 @@ function facts(
           return found && state.task(found.taskId)?.botId === botId ? found : undefined;
         });
   if (turnId !== undefined && turn === undefined) return { refused: "That run is not this bot's." };
+  const ranOn = turn?.worksOn === undefined ? undefined : there?.(turn.worksOn, bot.agent)?.name;
   // A bot on another computer runs that computer's program and sign-in, never this one's.
   const told = bot.worksOn === undefined ? undefined : there?.(bot.worksOn, bot.agent);
   // A look there that didn't finish leaves what it said before: not known.
@@ -127,6 +128,9 @@ function facts(
           status: turn.status,
           failureKind: turn.failureKind,
           resetsAt: turn.resetsAt,
+          // Where it ran, which its bot may have left since; named to who is told of that computer.
+          elsewhere: turn.worksOn !== undefined,
+          ...(ranOn !== undefined && { computer: ranOn }),
         },
       }),
     },

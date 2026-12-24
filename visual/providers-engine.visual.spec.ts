@@ -1142,7 +1142,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await agents("not-found");
       const card = page.getByTestId("agent-missing");
       await expect(card).toContainText("Claude Code isn't on this Mac.");
-      await expect(card.getByRole("button")).toHaveText(["Set up"]);
+      await expect(card.getByRole("button")).toHaveText(["Set up", "Get help"]);
+      await picture(page, `engine-first-run-from-a-chat-missing-dark-${size.name}.png`);
       // Set up, then Ready: the card says so, and offers the run's own Try again.
       await agents("ready");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is ready on this Mac.");
@@ -1156,6 +1157,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(["retryNotRun", "sendAgain"]).toContain(sent[0]!.type);
     });
 
+    test("#1649: Get help on a used-up card opens the panel about that bot and that run", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      const runId = await card.getAttribute("data-run");
+      await keepEveryCommand(page);
+      await card.getByRole("button", { name: "Get help" }).click();
+      await expect(page.getByTestId("get-help-panel")).toBeVisible();
+      expect(await commands(page)).toMatchObject([
+        { type: "helpCheck", subject: { botId: "otto", run: { runId } } },
+      ]);
+    });
+
     test("used up, before the move: which and until when, and Move to in one write", async ({
       page,
     }) => {
@@ -1165,8 +1180,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const move = card.getByTestId("move-to");
       await expect(move).toHaveText("Move to Claude Code · Work");
       await expect(card.getByRole("button")).toHaveText([
+        "Try again at 7:20 PM",
         "Move to Claude Code · Work",
         "View in Providers",
+        "Get help",
       ]);
       await picture(page, `used-up-move-dark-${size.name}.png`);
 
@@ -1187,6 +1204,85 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           model: "default",
         }),
       ]);
+    });
+
+    test("#5276: used up: its message waits for the reset with Cancel, and says after that it was tried again", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      await card.getByTestId("try-at-reset").click();
+      const waits = card.getByTestId("waits-for-reset");
+      await expect(waits.getByRole("status")).toHaveText("Trying again at 7:20 PM");
+      await expect(card.getByTestId("try-at-reset")).toHaveCount(0);
+      await expect(waits.getByRole("button", { name: "Cancel" })).toBeFocused();
+      await picture(page, `used-up-waits-dark-${size.name}.png`);
+      await waits.getByRole("button", { name: "Cancel" }).click();
+      await expect(waits).toHaveCount(0);
+      await expect(card.getByTestId("try-at-reset")).toBeFocused();
+
+      // It went at the reset: the same words again below it, with their answer.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => {
+              const run = transcript.runs.find((each) => each.error?.kind === "usage-limit");
+              const [waited] = transcript.outbox;
+              if (!run || !waited) return [key, transcript];
+              const at = run.error!.resetsAt!;
+              // As on the engine: the message is in the chat, and the run names it.
+              const asked = {
+                id: "asked",
+                role: "user" as const,
+                timestamp: run.startedAt,
+                blocks: [{ kind: "text" as const, text: waited.text }],
+                model: null,
+              };
+              const theirs = { anchorItemId: asked.id, anchorKeyed: true as const };
+              const { error: _, ...ran } = run;
+              return [
+                key,
+                {
+                  ...transcript,
+                  items: [
+                    ...transcript.items,
+                    asked,
+                    { ...asked, id: "asked-again", timestamp: at },
+                    {
+                      id: "answered",
+                      role: "assistant" as const,
+                      timestamp: at + 60_000,
+                      blocks: [{ kind: "text" as const, text: "Last night's backup finished." }],
+                      model: null,
+                    },
+                  ],
+                  runs: [
+                    ...transcript.runs.map((each) =>
+                      each === run
+                        ? { ...run, ...theirs, atReset: { at, state: "sent" as const } }
+                        : each,
+                    ),
+                    {
+                      ...ran,
+                      ...{ id: "tried-again", state: "completed" as const, error: null },
+                      ...{ anchorItemId: "asked-again", anchorKeyed: true as const },
+                      ...{ startedAt: at, endedAt: at + 60_000 },
+                    },
+                  ],
+                  outbox: [],
+                },
+              ];
+            }),
+          ),
+        }));
+      });
+      await expect(page.getByTestId("used-up")).toHaveCount(0);
+      await expect(page.getByTestId("tried-at-reset")).toHaveText("Tried again at 7:20 PM");
+      await picture(page, `used-up-tried-dark-${size.name}.png`);
     });
 
     test("used up, moving to the agent's own with no plan: Move to its Default, and the write goes to it", async ({
@@ -1434,7 +1530,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await usedUp(page, ["claude:claude", "claude:work"]);
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
-      await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
+      await expect(card.getByRole("button")).toHaveText([
+        "Try again at 7:20 PM",
+        "View in Providers",
+        "Get help",
+      ]);
       await picture(page, `used-up-dark-${size.name}.png`);
     });
 
@@ -1458,7 +1558,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
-      await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
+      await expect(card.getByRole("button")).toHaveText([
+        "Try again at 7:20 PM",
+        "View in Providers",
+        "Get help",
+      ]);
       await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
     });
 
@@ -1566,6 +1670,52 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const menu = page.getByRole("menu");
       await expect(menu).toBeVisible();
       await expect(menu.getByRole("menuitemradio").first()).toBeVisible();
+    });
+
+    test("#5230: Change model on a run of a chat with a model of its own opens that chat's menu", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=not-run-no-account&access=admin&${OTTO_DISK}&panel=closed&taskmodel=own`,
+      );
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        const error = { message: "", kind: "model-refused" as const, choice: "dev-2" };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot["otto"]!.map((task) => ({
+              ...task,
+              modelOverride: "scripted/dev-2",
+            })),
+          },
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) => (run.error ? { ...run, error } : run)),
+              },
+            ]),
+          ),
+        }));
+      });
+      const card = page.getByTestId("turn-error");
+      await card.getByRole("button", { name: "Change model" }).click();
+      const model = page.getByTestId("task-model-select");
+      await expect(model).toHaveAccessibleName("Model: dev-2");
+      await expect(model).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByTestId("model-select")).toHaveCount(0);
+      // Once: closed, it stays closed.
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(model).toBeFocused();
     });
 
     test("F-477 F-480: used up: View in Providers opens the page of the subscription the turn's record names, says it's used up, and writes nothing", async ({

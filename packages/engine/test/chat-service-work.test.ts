@@ -166,6 +166,64 @@ it("#4187: the app turns real work on and off, for a private conversation of the
   expect(engine.opened.at(-1)).toMatchObject({ answersOnly: true });
 });
 
+it("#5338: runs that the service told won't run are stopped before their places hear another word", async () => {
+  const f = await atWork();
+  const says = () =>
+    f.service.sends.flatMap(({ what }) => (what.as === "status" ? what.status : []));
+  const goesOn = f.write("100.2", "And that", [...page, { type: "pause", ms: 60_000 }]);
+  const { turnId, id: requestId } = await f.card();
+  const waits = f.write("100.1", "Read it", [...page, say("Done.")]);
+  await soon(() => expect(says()).toEqual(["waiting", "waiting"]));
+  f.service.away = true;
+  f.service.cut();
+  await soon(() => expect(f.engine.links()?.reachable).toBe(false));
+  const yes = { turnId, requestId, answer: { optionId: "allow_once" } };
+  expect(await f.engine.ask("command", "request.answer", yes)).toMatchObject({ ok: true });
+  // As the first of them ends, the second one has something new to say.
+  f.service.ready = { late: [waits, goesOn].map((eventId) => ({ linkId: f.linkId, eventId })) };
+  f.service.away = false;
+  await f.engine.call("retry");
+  await soon(() => expect(says()).toEqual(["waiting", "waiting", "done", "done"]));
+  const chats = await Promise.all(f.engine.tasks().map(({ id }) => f.engine.snapshot(id)));
+  expect(chats.map(({ turns }) => turns[0]!.status)).toEqual(["stopped", "stopped"]);
+  expect(f.service.texts()).toEqual([]);
+});
+
+it("#5338: a late message its person started goes on though it was told won't run, and its place hears no more of it than its end", async () => {
+  const f = await atWork();
+  f.engine.clock.advance(20 * 60_000);
+  await soon(() => expect(f.service.signedIn).toHaveLength(2));
+  await soon(() => expect(f.engine.links()?.reachable).toBe(true));
+  const sentAt = f.engine.clock.now() - 15 * 60_000;
+  const [started, left] = ["Read it", "And that"].map((text) =>
+    f.service.deliver(f.linkId, { sentAt, text, threadId: "100.1" }),
+  ) as [string, string];
+  const waits = () => f.engine.shell().serviceLinks as { waiting?: { seq: number }[] };
+  await soon(() => expect(waits().waiting).toHaveLength(2));
+  const again = page.map((step) => ({ ...step, id: "again" }) as ScriptStep);
+  f.turns.push([...page, ...again, calendar, say("Done.")]);
+  await f.engine.call("run", { seq: waits().waiting![0]!.seq });
+  await f.card();
+  await soon(() => expect(f.service.sends.at(-1)?.what).toMatchObject({ status: "waiting" }));
+  for (const eventId of [started, left]) f.service.frame({ t: "late", linkId: f.linkId, eventId });
+  await soon(() => expect(waits().waiting).toEqual([]));
+  const before = f.service.sends.length;
+  await f.answer("allow_once");
+  await soon(async () => expect((await f.card()).id).toBe("again"));
+  await f.answer("allow_once");
+  await soon(async () => {
+    const { messages } = await f.engine.snapshot(f.engine.tasks()[0]!.id);
+    expect(JSON.stringify(messages)).toContain("Done.");
+    expect(JSON.stringify(messages)).not.toContain("And that");
+  });
+  await soon(() => expect(f.service.texts()).toEqual(["Done."]));
+  await soon(() => expect(f.service.sends.at(-1)?.what).toMatchObject({ status: "done" }));
+  // Each names the question, so that the service refuses it.
+  for (const { eventId } of f.service.sends.slice(before))
+    expect([started, left]).toContain(eventId);
+  expect(f.service.sends.filter(({ what }) => what.as === "offer")).toHaveLength(1);
+});
+
 it("#4187: no bot, no device of someone else's and none that may only use the bots turns real work on", async () => {
   const service = await chatService();
   let input: Frame = {};
@@ -456,12 +514,9 @@ it("#4187: an answer to be read first whose post nobody confirmed is told as tha
   await f.answer("answer_first");
   await soon(async () => expect(await f.engine.waiting()).toHaveLength(1));
   const [{ reply, seq }] = (await f.engine.waiting()) as [ServiceWaiting];
-  f.service.sending = ({ what }) => (what.as === "post" ? "lost" : { outcome: "posted" });
+  f.service.sending = ({ what }) => (what.as === "post" ? "unknown" : { outcome: "posted" });
   const post = { seq, digest: reply!.digest };
   expect(await f.engine.call("post", post)).toEqual({ outcome: "uncertain" });
-  await soon(() => expect(f.engine.links()?.reachable).toBe(false));
-  f.engine.clock.advance(5_000);
-  await soon(() => expect(f.engine.links()?.reachable).toBe(true));
   await expect(f.engine.call("again", { seq })).rejects.toThrow("already settled");
   expect(f.service.texts()).toEqual(["Harbour lunch."]);
 });

@@ -82,10 +82,7 @@
       - button "Routines"
     - heading "More" [level=3]
     - text: Messages from other bots Any of your other bots can message Pip.
-    - combobox "Messages from other bots" [disabled]:
-      - option "Every bot" [selected]
-      - option "Every bot except…"
-      - option "No bot"
+    - 'button "Messages from other bots: Every bot" [disabled]': Every bot
     - heading "Skills" [level=3]
     - paragraph: No skills yet.
     - button "Add skill" [disabled]
@@ -106,7 +103,7 @@
   - term: Label
   - definition: planning
   - term: Picture
-  - definition: PNG, 1 by 1
+  - definition: PNG, 128 by 128
   - term: Model
   - definition: openai/gpt-5.5-mini · its account, Home, left out
   - term: How hard it thinks

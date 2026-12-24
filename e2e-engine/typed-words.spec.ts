@@ -101,6 +101,8 @@ test("#4124: what was typed and not sent is back after a restart, only where it 
   await again.getByRole("textbox", { name: "Name" }).fill("");
   await again.getByRole("textbox", { name: "What is it for?" }).fill("");
   await again.getByRole("button", { name: "Close" }).click();
+  // The window gives the keyboard back as it goes; an Enter before that would land on the bot's row.
+  await expect(botRow(page, "Alder")).toBeFocused();
   await ownAnswer(page).press("Enter");
   await answeredAs(page, QUESTION, "Coast path");
   await expect.poll(() => kept(page)).not.toContain("Coast path");

@@ -8,7 +8,8 @@ import { accountsClosedBy, SERVICE_NAMES, workIn } from "../turns/speaker.ts";
 import type { StateView } from "../types.ts";
 import { askQuestion } from "./ask-question.ts";
 import { NotAllowed, NOT_ANSWERED, STOPPED } from "./asking.ts";
-import { ACCOUNT_TOOLS, refusedAccess } from "./google.ts";
+import { openFor } from "./google-send.ts";
+import { refusedAccess, usedFor } from "./google.ts";
 import { MEMORY_TOOLS_ELSEWHERE } from "./memory.ts";
 import { readTask } from "./read-task.ts";
 import { sendFile } from "./send-file.ts";
@@ -55,6 +56,39 @@ const NOT_ALLOWED =
   "The person didn't allow this account for this request. Nothing was done. Answer without it, and " +
   "don't ask for it again in this request.";
 
+/** Refuses a use of the person's accounts once their chat is closed to them, and tells the person. */
+function heldToOpenChat(
+  tool: Tool,
+  input: Record<string, unknown>,
+  { botId, commit, record }: ToolContext,
+  turnId: string,
+): void {
+  const how = record.view((state) => accountsClosedBy(state, turnId));
+  if (how === undefined) return;
+  commit("chat.closed", { turnId }, `chat:closed:${turnId}`);
+  refusedAccess(record, botId, tool.name, input);
+  throw new ToolRefusal(`${CLOSED[how]} ${TOLD}`);
+}
+
+/**
+ * The same for a call that names no account, before it is asked which of several it means
+ * (`withAccount`): in a closed chat it may use none of those open to the bot.
+ */
+export function closedToUnnamed(
+  tool: Tool,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): void {
+  const capability = usedFor(tool.name);
+  const { record, turnId } = context;
+  if (capability === undefined || input.account !== undefined || turnId === undefined) return;
+  const open = openFor(context, capability);
+  const theirs = record.view((state) =>
+    open.some(({ id }) => state.connector(id) === workIn(state, turnId)?.person),
+  );
+  if (theirs) heldToOpenChat(tool, input, context, turnId);
+}
+
 /**
  * Lets a call of a tool that uses a connected account through once the person allowed that account
  * for this request: the first such call puts up its one card, and every other waits for its answer.
@@ -68,7 +102,7 @@ export async function allowedAccounts(
   context: ToolContext,
   held: () => void,
 ): Promise<void> {
-  const capability = Object.hasOwn(ACCOUNT_TOOLS, tool.name) ? ACCOUNT_TOOLS[tool.name] : undefined;
+  const capability = usedFor(tool.name);
   const { botId, record, turnId } = context;
   if (capability === undefined || turnId === undefined) return;
   const sends = capability === "send";
@@ -85,12 +119,7 @@ export async function allowedAccounts(
     refusedAccess(record, botId, tool.name, input);
     throw error;
   };
-  const stillOpen = () => {
-    const how = record.view((state) => accountsClosedBy(state, turnId));
-    if (how === undefined) return;
-    context.commit("chat.closed", { turnId }, `chat:closed:${turnId}`);
-    refuse(new ToolRefusal(`${CLOSED[how]} ${TOLD}`));
-  };
+  const stillOpen = () => heldToOpenChat(tool, input, context, turnId);
   const requestId = `${ACCOUNT_CARD}${id}`;
   const card = () => record.view((state) => state.request(turnId, requestId));
   if (!mayAsk) return;

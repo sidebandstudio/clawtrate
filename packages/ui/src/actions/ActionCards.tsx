@@ -17,6 +17,7 @@ import {
   makeBotMainChat,
   openChatWith,
   outcomeCounts,
+  insideWords,
   outcomeOf,
   readableOf,
   screenControlRefusal,
@@ -58,6 +59,7 @@ import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import {
+  asRunning,
   clawtrateToolName,
   clawtrateToolRow,
   elapsed,
@@ -88,6 +90,8 @@ export type ActionEnv = {
   lost: boolean;
   /** Approvals are not sent on this connection. */
   readOnly: boolean;
+  /** Whom the card a call waits on waits for (`waitsForWords`), where the engine says. */
+  waits?: (callId: string) => string | undefined;
   /** The reasoning effort the task asks for, when its row records one. */
   effort: string | null;
   /** The effort each run asked for, as recorded when it was first seen under way (F-044). */
@@ -102,6 +106,8 @@ export type ActionEnv = {
   drew: (callId: string) => void;
   /** On the engine, the machine the calls ran on. */
   on?: string | undefined;
+  /** The calls that have just ended and still say they run (`useQuickSteps`). */
+  quick?: ReadonlySet<string> | undefined;
 };
 
 /** How a card or row came to be drawn (`ActionEnv.arriving`), taken once, as it is first drawn. */
@@ -130,7 +136,13 @@ export const actionDomId = (callId: string) => `action-${callId.replace(/[^\w-]/
 
 /** The call as this connection sees it: last seen while the connection is lost, the read tier's waiting words. */
 function seen(call: ActionCall, env: ActionEnv): ActionCall {
-  return { ...call, lastSeen: env.lost, readOnly: env.readOnly };
+  const waits = env.waits?.(call.id);
+  return {
+    ...call,
+    lastSeen: env.lost,
+    readOnly: env.readOnly,
+    ...(waits !== undefined && { waits }),
+  };
 }
 
 // The line --------------------------------------------------------------------------
@@ -144,9 +156,11 @@ type RowLine = ActionLine & {
 
 /**
  * Keep the call's detail, status and duration. Only its name, its recorded state and, on a
- * Clawtrate tool row, the title the engine's record kept for the call give the label.
+ * Clawtrate tool row, the title the engine's record kept for the call give the label. A call that
+ * ended at once still reads as running for a moment (`useQuickSteps`).
  */
-function rowLine(call: ActionCall, env: ActionEnv): RowLine {
+function rowLine(given: ActionCall, env: ActionEnv): RowLine {
+  const call = env.quick?.has(given.id) ? asRunning(given) : given;
   const line = lineOf(call, env.ctx);
   const words = ownToolWords(call, env.ctx, env.on !== undefined);
   if (!words) return line;
@@ -158,7 +172,9 @@ function rowLine(call: ActionCall, env: ActionEnv): RowLine {
   const took = tookOf(call);
   const state =
     line.state.type === "word"
-      ? line.state.word.toLowerCase()
+      ? line.outcome === "waiting"
+        ? insideWords(line.state.word)
+        : line.state.word.toLowerCase()
       : line.state.type === "elapsed"
         ? "running"
         : took === null
@@ -759,7 +775,8 @@ export function CurrentAction({ member, revision }: { member: FeedMember; revisi
   // A command keeps its whole line in bold; any other action its words, its detail the sentence.
   const words = [line.verb, line.object, line.mono ? line.detail : ""].filter(Boolean).join(" ");
   const name = row ? clawtrateToolName(row, call) : words;
-  const sentence = (!line.mono && line.detail) || NOW_SENTENCE[line.outcome] || "";
+  const waits = line.outcome === "waiting" && call.waits !== undefined && `${call.waits}.`;
+  const sentence = (!line.mono && line.detail) || waits || NOW_SENTENCE[line.outcome] || "";
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.call(call.id), false);
   return (
     <details
@@ -865,7 +882,7 @@ function FoldState({ fold }: { fold: FoldLine }) {
       return (
         <>
           <Glyph state="waiting" />
-          {s.readOnly ? "Waiting for approval" : "Waiting for you"}
+          {s.waits ?? (s.readOnly ? "Waiting for approval" : "Waiting for you")}
         </>
       );
     case "running":

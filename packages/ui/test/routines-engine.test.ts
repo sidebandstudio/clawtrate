@@ -15,8 +15,10 @@ import {
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { editorEntry } from "../src/others-chat-words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Editor } from "../src/routines/Editor.tsx";
+import { ENGINE_TARGETS } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { runOutcome } from "../src/routines/schedule.ts";
 
@@ -161,13 +163,6 @@ const rows = (html: string) =>
     ([, on, label]) => `${label}: ${on}`,
   );
 
-const options = (html: string, id: string) =>
-  [
-    ...(html.match(new RegExp(`id="${id}"[^>]*>(.*?)</select>`))?.[1] ?? "").matchAll(
-      /<option value="([^"]+)"[^>]*>([^<]+)</g,
-    ),
-  ].map(([, value, words]) => `${value}: ${words}`);
-
 describe("the Routines page on the engine", () => {
   it("shows the list, its switches and New routine", () => {
     const engine = draw();
@@ -185,9 +180,10 @@ describe("the Routines page on the engine", () => {
 
   it("offers the engine's two targets and no delivery in the editor", () => {
     const engine = editor();
-    expect(options(engine, "e-target")).toEqual([
-      "isolated: A new task each run",
-      "other: The same task every time",
+    expect(engine).toContain('aria-label="Runs in: A new task each run"');
+    expect(ENGINE_TARGETS).toEqual([
+      ["isolated", "A new task each run"],
+      ["other", "The same task every time"],
     ]);
     expect(engine).not.toContain('id="e-results"');
     // A new daily routine's zone is shown before Save (F-196).
@@ -199,6 +195,48 @@ describe("the Routines page on the engine", () => {
     const ran = { ...LISTED[0]!, lastRunAt: Date.now() - 60_000, lastStatus: "ok" as const };
     const label = view(stateOf([ran])).match(/aria-label="(Morning check[^"]*)"/)?.[1];
     expect(label).toMatch(/started$/);
+  });
+
+  it("#2532: a run whose computer disconnected says so, and isn't said to have failed", () => {
+    const error = "Spare laptop disconnected. We couldn't confirm how this run ended.";
+    expect(runOutcome(run({ status: "error", error, cutOff: true }), true)).toEqual({
+      text: error,
+      mark: "stopped",
+    });
+    const cut = {
+      ...LISTED[0]!,
+      lastRunAt: Date.now() - 60_000,
+      lastStatus: "error" as const,
+      lastFailure: "machine-away" as const,
+    };
+    const list = view(stateOf([cut]));
+    expect(list).toContain("Last run disconnected");
+    expect(list).toMatch(/aria-label="Morning check[^"]*disconnected"/);
+    expect(list).not.toMatch(/failed/);
+  });
+
+  it("#2532: a routine whose run waits for a computer that isn't connected says so, and Running now once it is", () => {
+    const waits = {
+      ...LISTED[0]!,
+      lastRunAt: Date.now() - 60_000,
+      lastStatus: "ok" as const,
+      lastTurn: "running" as const,
+      waitsFor: "laptop",
+    };
+    const machine = { id: "laptop", name: "Spare laptop", connected: false, lastSeenAt: 1 };
+    const away = view({ ...stateOf([waits]), workMachines: [machine] });
+    expect(away).toContain("Waiting for Spare laptop");
+    expect(away).not.toContain("Running now");
+    // Also for a screen reader, with a later run skipped and with a one-time one, off once sent.
+    const heard = /aria-label="Morning check[^"]*waiting for spare laptop"/;
+    const skipped = { ...waits, lastStatus: "skipped" as const, lastSkip: "away" as const };
+    const at = { ...waits.schedule, kind: "at" as const, at: new Date().toISOString() };
+    const once = { ...waits, enabled: false, nextRunAt: null, schedule: at };
+    for (const each of [waits, skipped, once])
+      expect(view({ ...stateOf([each]), workMachines: [machine] })).toMatch(heard);
+    const here = view({ ...stateOf([waits]), workMachines: [{ ...machine, connected: true }] });
+    expect(here).toContain("Running now");
+    expect(here).not.toContain("Waiting for Spare laptop");
   });
 
   it("F-190: the routine list points to the chat waiting for you", () => {
@@ -340,13 +378,64 @@ describe("the Routines page on the engine", () => {
     expect(shown([once], { routine: "r3" }, false)).toContain("Next run");
   });
 
+  describe("another person's routine on an engine several people share", () => {
+    const sams: Routine = { ...LISTED[0]!, cantReword: true, whose: { name: "Sam" } };
+    const ONLY_SAM = "Only Sam can change what this routine says or run it now.";
+    const field = (html: string, id: string) =>
+      html.match(new RegExp(`<[a-z]+[^>]*id="${id}"[^>]*>`))?.[0] ?? "";
+
+    it("#3617: its editor shows the name and the words to read, with who can change them, and still sets its time", () => {
+      const html = editor(sams);
+      expect(html).toContain(ONLY_SAM);
+      for (const id of ["e-name", "e-text"]) expect(field(html, id)).toMatch(/readonly=""/i);
+      expect(html).toContain("Look at the garden beds.");
+      expect(field(html, "e-when")).not.toMatch(/disabled|readonly/i);
+      expect(html).not.toMatch(/<fieldset[^>]*disabled/);
+      expect(html).toContain(">Save changes</button>");
+      // One's own has its words to change, and nothing about whose it is.
+      const own = editor(LISTED[0]);
+      expect(own).not.toContain("can change what this routine says");
+      for (const id of ["e-name", "e-text"]) expect(field(own, id)).not.toMatch(/readonly/i);
+    });
+
+    it("#3617: on a device nobody marked its editor is only read, and says how to mark the device", () => {
+      const html = editor({ ...LISTED[0]!, cantReword: true });
+      expect(html).toContain(
+        "This device isn&#x27;t marked as yours, so it can&#x27;t change this. Mark it in Settings › Computers on this Mac.",
+      );
+      expect(html).toMatch(/<fieldset[^>]*disabled/);
+      expect(html).not.toContain(">Save changes</button>");
+      expect(html).toContain(">Close</button>");
+      // Its title promises no edit; one whose time can be set keeps it.
+      const title = (drawn: string) => drawn.match(/<h2[^>]*>([^<]+)<\/h2>/)?.[1];
+      expect([html, editor(sams), editor(LISTED[0])].map(title)).toEqual([
+        "Routine",
+        "Edit routine",
+        "Edit routine",
+      ]);
+    });
+
+    it("#3617: its menu opens an editor that is only read as that, and any other to edit", () => {
+      expect(editorEntry({ cantReword: true })).toBe("Open routine");
+      expect(editorEntry({ cantReword: true, whose: { name: "Sam" } })).toBe("Edit routine");
+      expect(editorEntry(LISTED[0]!)).toBe("Edit routine");
+    });
+
+    it("#3617: its page has no Run now, and still its pause", () => {
+      const page = (each: Routine) => view(stateOf([each]), { routine: each.id });
+      expect(page(LISTED[0]!)).toContain("Run now");
+      expect(page(sams)).not.toContain("Run now");
+      expect(page(sams)).toContain("Pause");
+    });
+  });
+
   it("leaves out what the engine doesn't keep on a routine's page", () => {
     const facts = (html: string) => [...html.matchAll(/<dt>([^<]+)<\/dt>/g)].map(([, dt]) => dt);
     expect(facts(view(stateOf(LISTED), { routine: "r1" }))).toEqual(["Schedule", "Next run"]);
   });
 
   it("says routines run only while the app is open, for an engine on this computer only", () => {
-    const line = "Routines on this Mac run only while Clawtrate is open.";
+    const line = "Routines on this Mac run only while Clawtrate is open and this Mac is awake.";
     expect(draw()).toContain(line);
     const paired = stateOf(LISTED, { connection: { scopes: [], computer: "Ada's Mac" } });
     expect(view(paired)).not.toContain("only while Clawtrate is open");

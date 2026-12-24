@@ -32,6 +32,16 @@ export type WorkLinks = {
   openExchange?(request: ExchangeRequest): void;
 };
 
+let choices = 0;
+/**
+ * The person chose something to open beside the conversation. What it answers says whether that is
+ * still their newest choice: one that has to be looked for first never opens over a newer (#4223).
+ */
+export function choose(): () => boolean {
+  const mine = (choices += 1);
+  return () => mine === choices;
+}
+
 export const WorkLinksContext = createContext<WorkLinks | null>(null);
 
 const nameOf = (path: string) => path.split("/").pop() ?? path;

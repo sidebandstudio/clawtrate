@@ -198,8 +198,13 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     sends: [] as ChatSend[],
     posted: [] as ChatSend[],
     consumed: new Map<string, ChatSendOutcome>(),
-    /** What becomes of a send; `lost` cuts the line after Slack took it, `silent` never answers. */
-    sending: (_send: ChatSend): ChatSendOutcome | "lost" | "silent" | Promise<ChatSendOutcome> => ({
+    /**
+     * What becomes of a send. Slack took it with each word of these: `lost` cuts the line before the
+     * answer, `unknown` does too and the service doesn't know later either, `silent` never answers.
+     */
+    sending: (
+      _send: ChatSend,
+    ): ChatSendOutcome | "lost" | "unknown" | "silent" | Promise<ChatSendOutcome> => ({
       outcome: "posted",
     }),
     /** Refuses a call, or holds it until the promise ends. */
@@ -468,9 +473,10 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
           return void say(failed);
         }
         const sent = await s.sending(call);
-        if (sent === "lost" || sent === "silent") {
+        if (sent === "lost" || sent === "unknown" || sent === "silent") {
           s.posted.push(call);
-          return void (sent === "lost" && socket.terminate());
+          if (sent === "lost") s.consumed.set(call.sendId, { outcome: "posted" });
+          return void (sent !== "silent" && socket.terminate());
         }
         if (sent.outcome === "posted") s.posted.push(call);
         s.consumed.set(call.sendId, sent);
@@ -592,7 +598,8 @@ function talk(peer: Peer) {
       else if (frame.t === "task.snapshot") answers.get(`task ${String(frame.taskId)}`)?.(frame);
       else if (typeof frame.id === "string") answers.get(frame.id)?.(frame);
     }
-  })();
+    // It reads until the connection closes.
+  })().catch(() => {});
   peer.send({ t: "follow", stream: "shell" });
   return {
     shell: () => shell,

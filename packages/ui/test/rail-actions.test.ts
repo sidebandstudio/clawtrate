@@ -74,6 +74,16 @@ describe("the rail's sections and task states", () => {
     ).toEqual({ pins: ["a"], hidden: ["b"], order: ["c"], sections: [{ name: "W", bots: ["d"] }] });
   });
 
+  it("#2532: a task whose computer disconnected shows it until it is opened, never as failed", () => {
+    const cut = task("agent:o:c", { status: "failed", cutOff: true, updatedAt: 5 });
+    expect(taskState(cut, {}, null)).toBe("disconnected");
+    expect(taskState(cut, { [cut.key]: 5 }, null)).toBeNull();
+    expect(taskState(cut, {}, cut.key)).toBeNull();
+    expect(summarize([cut], {}, null).state).toBe("disconnected");
+    const failed = task("agent:o:f", { status: "failed", updatedAt: 4 });
+    expect(summarize([cut, failed], {}, null).state).toBe("failed");
+  });
+
   it("F-057: a stopped task shows its mark until it is opened; a queued one shows its own; the avatar takes stopped, not queued", () => {
     const stopped = task("agent:o:s", { status: "stopped", updatedAt: 5 });
     const queued = task("agent:o:q", { status: "queued" });

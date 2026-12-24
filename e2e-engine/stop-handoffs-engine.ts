@@ -8,7 +8,7 @@
 //   `start a task about <words>` calls `start_task`,
 //   `keep working` pauses until Stop ends the turn, `keep working past a Stop` pauses until the
 //   check lets it go and its program does not stop when asked, `reply <words>` says them, and
-//   `fail` ends the turn failed;
+//   `fail` ends the turn failed; passages quoted before it are left out;
 // - `hold` runs until the check lets it go or Stop ends it;
 // - `stubborn` runs until the check lets it go, and its program does not stop when asked: a run
 //   that ends finished after its Stop;
@@ -86,7 +86,7 @@ const stubborn = (text: string) =>
 
 /** The script a turn plays, by the words of its text. */
 export function handoffScript(text: string): ScriptStep[] {
-  const steps = /^Steps: (.+)$/s.exec(text);
+  const steps = /^(?:(?:>[^\n]*\n)+\n)?Steps: (.+)$/s.exec(text);
   if (steps !== null) {
     return steps[1]!.split(";").map((step, index): ScriptStep => {
       const words = step.trim();

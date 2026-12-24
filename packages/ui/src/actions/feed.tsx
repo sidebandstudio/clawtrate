@@ -43,6 +43,7 @@ import {
   type ChatFile,
   type ChatPicture,
   type RoutineBrief,
+  waitsForWords,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -68,6 +69,7 @@ import { scrollToMessage } from "../reading-line.ts";
 import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
+import { MessageBoundary, MessageWords } from "../MessageBoundary.tsx";
 import { MessageUnit, useMessageEnv } from "../Messages.tsx";
 import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
@@ -763,6 +765,7 @@ export function ActionScope({
   readOnly,
   effort = null,
   runEfforts,
+  quick,
   ctx: given,
   children,
 }: {
@@ -775,11 +778,13 @@ export function ActionScope({
   effort?: string | null;
   /** The effort each run asked for, by run id, as recorded when it was first seen under way (F-044). */
   runEfforts?: ReadonlyMap<string, string | null>;
+  /** The calls that have just ended and still say they run (`useQuickSteps`). */
+  quick?: ReadonlySet<string> | undefined;
   ctx: ReadingContext;
   children: ReactNode;
 }) {
   // The gateway's name map, tool inventory and workspace root: what the reading may know at a start.
-  const { mcpTools, builtinTools, workspaceRoot, runsOn } = transcript;
+  const { mcpTools, builtinTools, workspaceRoot, runsOn, approvals, questions } = transcript;
   // Commands and raw calls only when the person chose to see them (7.11).
   const [commandsShown] = useShowCommands();
   const quiet = !commandsShown;
@@ -1102,18 +1107,27 @@ export function ActionScope({
       rawState,
       lost,
       readOnly,
+      waits: (callId) => {
+        const id = index.get(callId)?.step.approvalId ?? null;
+        const card = id && [...approvals, ...questions].find((each) => each.id === id);
+        return card ? waitsForWords(card) : undefined;
+      },
       effort,
       ...(runEfforts ? { runEfforts } : {}),
       arriving: (callId: string) =>
         arrived.current.has(callId) ? "again" : drawn.current ? "new" : "first",
       drew: (callId: string) => void arrived.current.add(callId),
       on,
+      quick,
     };
   }, [
     on,
+    quick,
     taskKey,
     transcript.runs,
     transcript.sessionKey,
+    approvals,
+    questions,
     ctx,
     rawState,
     lost,
@@ -1241,10 +1255,33 @@ function Bubble({
   );
 }
 
+function HistoryWords(ref: Extract<FeedRef, { t: "text" }>) {
+  const title = ref.sentAt == null ? undefined : fullDate(ref.sentAt);
+  if (ref.brief)
+    return <BriefReply brief={ref.brief} sentAt={ref.sentAt ?? null} words={ref.text} />;
+  // Its drafts are cards between bubbles of the bot's own words.
+  if (drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }))
+    return (
+      <WithDrafts
+        text={ref.text}
+        messageId={ref.messageId ?? null}
+        bubble={(text, first) => (
+          <Bubble title={first ? title : undefined}>
+            <Markdown text={text} reply />
+          </Bubble>
+        )}
+      />
+    );
+  return (
+    <Bubble title={title}>
+      <CutMarkdown text={ref.text} cut={ref.cut} />
+    </Bubble>
+  );
+}
+
 // A new feed can carry the same text and attachments for hundreds of earlier replies.
 // Pass the fields separately so unchanged bubbles keep their Markdown and message tools.
 const HistoryBubble = memo(function HistoryBubble(ref: Extract<FeedRef, { t: "text" }>) {
-  const title = ref.sentAt == null ? undefined : fullDate(ref.sentAt);
   return (
     <MessageUnit
       message={
@@ -1254,28 +1291,21 @@ const HistoryBubble = memo(function HistoryBubble(ref: Extract<FeedRef, { t: "te
       }
     >
       <WithLinkSites>
-        {ref.brief ? (
-          <BriefReply brief={ref.brief} sentAt={ref.sentAt ?? null} words={ref.text} />
-        ) : drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
-          // Its drafts are cards between bubbles of the bot's own words.
-          <WithDrafts
-            text={ref.text}
-            messageId={ref.messageId ?? null}
-            bubble={(text, first) => (
-              <Bubble title={first ? title : undefined}>
-                <Markdown text={text} reply />
-              </Bubble>
-            )}
-          />
-        ) : (
-          <Bubble title={title}>
-            <CutMarkdown text={ref.text} cut={ref.cut} />
-          </Bubble>
-        )}
+        <MessageWords text={ref.text} bubble={(words) => <Bubble>{words}</Bubble>}>
+          <HistoryWords {...ref} />
+        </MessageWords>
         <CutNotice text={ref.text} cut={ref.cut} />
       </WithLinkSites>
-      {ref.pictures && <BubblePictures pictures={ref.pictures} />}
-      {ref.files && <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />}
+      {ref.pictures && (
+        <MessageBoundary shows={ref.pictures}>
+          <BubblePictures pictures={ref.pictures} />
+        </MessageBoundary>
+      )}
+      {ref.files && (
+        <MessageBoundary shows={ref.files}>
+          <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />
+        </MessageBoundary>
+      )}
     </MessageUnit>
   );
 });
@@ -1318,9 +1348,14 @@ function GroupView({
           return <HistoryBubble {...ref} />;
         case "preamble":
           return (
-            <Bubble live={!ref.preamble.ended}>
-              <Markdown text={ref.preamble.text} reply />
-            </Bubble>
+            <MessageWords
+              text={ref.preamble.text}
+              bubble={(words) => <Bubble live={!ref.preamble.ended}>{words}</Bubble>}
+            >
+              <Bubble live={!ref.preamble.ended}>
+                <Markdown text={ref.preamble.text} reply />
+              </Bubble>
+            </MessageWords>
           );
         case "reply":
           return <>{reply(ref.run)}</>;
@@ -1348,16 +1383,16 @@ function Groups({
   return (
     <>
       {groups.map((group) => (
-        <GroupView
+        <MessageBoundary
           key={
             group.type === "action" || group.type === "fold"
               ? `a:${group.key}`
               : `${group.type}:${group.key}`
           }
-          group={group}
-          revision={revision}
-          reply={reply}
-        />
+          shows={group}
+        >
+          <GroupView group={group} revision={revision} reply={reply} />
+        </MessageBoundary>
       ))}
     </>
   );

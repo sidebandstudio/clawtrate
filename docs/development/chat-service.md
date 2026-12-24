@@ -2,7 +2,7 @@
 
 The channel service stands between Slack or Discord and a person's engine. It lives in [`packages/chat-service`](../../packages/chat-service). It isn't deployed, and nothing connects to it yet. What the two say to each other is in [`chat-service.ts`](../../packages/core/src/chat-service.ts). What may be kept and sent is in [the engine guide](../engine-v2.md#slack-and-discord).
 
-It has two kinds of rooms. An engine's room holds its socket, its links, the requests it began, the ids of its sends and those of what runs. An installation's room is one Slack workspace or one person on Discord. It holds which place belongs to which link, and Slack's sign-in, encrypted. On Cloudflare each room is a Durable Object ([`worker.ts`](../../packages/chat-service/src/worker.ts)). In the tests each is an object over one SQLite file ([`node-host.ts`](../../packages/chat-service/test/node-host.ts)).
+It has two kinds of rooms. An engine's room holds its socket, its links, the requests it began, the ids of its sends, those of what runs, and those of questions it gave up because the engine's word came too late. An installation's room is one Slack workspace or one person on Discord. It holds which place belongs to which link, and Slack's sign-in, encrypted. On Cloudflare each room is a Durable Object ([`worker.ts`](../../packages/chat-service/src/worker.ts)). In the tests each is an object over one SQLite file ([`node-host.ts`](../../packages/chat-service/test/node-host.ts)).
 
 ## Settings
 
@@ -26,9 +26,42 @@ The host holds these by name. No value is in the repository. A service missing o
 
 Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`. `/open/slack` is the page that a button in Slack leads to, since those open only web addresses. It opens `clawtrate://connections/slack` and says in words where that is. `/open` is the same for a line that says a bot waits, in Slack and in Discord. It opens `clawtrate://open`, which names nothing and approves nothing. Clawtrate comes forward and looks at its own list, “Needs you”: one request opens in its task, at its card, and of several the list shows, with the keyboard on the first. Where a device waits to be let in, the list shows too, and the link never opens or answers that question. With none, with a dialog open, or where words typed on a page would be lost, the app stays where it was.
 
+## Putting it up
+
+The service has no public address of its own. A page at Cloudflare Pages stands in front of it ([`page`](../../packages/chat-service/page)). It holds nothing and passes every request on as it came, also the ones that open a socket. A Worker takes an address only from a domain that Cloudflare runs. A page takes one from any, by a CNAME record.
+
+1. In `packages/chat-service`, run `wrangler deploy`. Then set each setting it needs with `wrangler secret put` and its name. [Wrangler](https://developers.cloudflare.com/workers/wrangler/) is Cloudflare's own tool and isn't installed with the repository.
+2. In `packages/chat-service/page`, make the page once, then put it up:
+
+   ```bash
+   wrangler pages project create clawtrate-chat --production-branch main --force
+   wrangler pages deploy public --branch main
+   ```
+
+   Without `--force`, Cloudflare makes a Worker of it, which can't have the address.
+
+3. At Cloudflare, add the address to the page under Custom domains. Only then add the record where the domain is kept. In the other order the address shows an error.
+
+The service answers only at `CHAT_ORIGIN`. The page also has addresses at `pages.dev`, one for each time it was put up, and nothing gets through at those.
+
+### Stopping it
+
+- **Slack alone:** run `wrangler secret delete SLACK_SIGNING_SECRET`. Within seconds the service refuses everything from Slack, and nobody can link it. An answer under way still arrives, and Unlink still works.
+- **Discord alone:** stop the listener, then run `wrangler secret delete DISCORD_PUBLIC_KEY`. No answer under way arrives, and a line that says a bot works may stay. Unlink still works.
+- **Everything:** stop the listener. Its connection stays open otherwise, and Discord goes on. Then, in `page`, run `wrangler pages deploy closed --branch main`. Within seconds no request gets through. A computer that is connected stays so, and an answer under way in Slack may still arrive. To open again, put `public` up and start the listener. Each computer comes back by itself.
+
+After a longer stop, look at both apps' pages. Slack may have turned its events off, and Discord may have taken the service's addresses away.
+
+When a key got out, make a new one:
+
+- `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `DISCORD_CLIENT_SECRET` are made on the app's page at Slack or Discord and set here.
+- The bot's login is made on the app's page at Discord. It goes into the listener's file `discord-login`. Then restart the listener.
+- The listener's own key is made [with `openssl`](#the-listener). Restart the listener and set the public key it names as `DISCORD_LISTENER_KEY`.
+- For `CHAT_SEAL_KEY`, first press Revoke Tokens on the Slack app's page, while the service still hears Slack, so that it can end the links. Then set a new one. Everyone links Slack again.
+
 ## Limits
 
-Cloudflare's free plan counts every row written in a day, for the whole service. One address may open 10 engine sockets a minute and 500 a day. An engine may make 2,000 calls a day that write something and begin 40 links. The last 50 of those calls are for what already runs: no new question is taken then, and "done" still goes through after them. Anyone can make an engine's key, so an engine that nothing is linked to may send 300 frames a day. Then its socket is closed, and it is refused until its day is over. A person may send 300 things a day in one Slack workspace, and 300 at Discord. Nothing is written before an engine has signed in, and a room that keeps nothing any more is deleted. The limit on sockets is kept in memory, so it slows one address down and doesn't stop many. Before the service is deployed, set a rate limit at Cloudflare for every path, since each plain request counts too. `/slack/` and `/discord/` need a higher one, because all of Slack's and Discord's own requests come there. Cloudflare's free plan has a single such rule, which counts and blocks for ten seconds at a time.
+Cloudflare's free plan counts every row written in a day, for the whole service. One address may open 10 engine sockets a minute and 500 a day. An engine may make 2,000 calls a day that write something and begin 40 links. The last 50 of those calls are for what already runs: no new question is taken then, and "done" still goes through after them. Anyone can make an engine's key, so an engine that nothing is linked to may send 300 frames a day. Then its socket is closed, and it is refused until its day is over. A person may send 300 things a day in one Slack workspace, and 300 at Discord. Nothing is written before an engine has signed in, and a room that keeps nothing any more is deleted. Each instance of the service keeps both limits on sockets in memory. Cloudflare also counts the one for a minute, for all instances in a data center together.
 
 What runs is kept with the engine's socket, where it costs no row, and in the store only while the engine is gone. A question that ends within two minutes costs two more written rows for the alarm and no request. A longer one costs one request and one written row every two minutes. An engine's room has one alarm, set for whatever comes first, and none of this while nothing runs. A run nobody ends is forgotten after 23 hours.
 

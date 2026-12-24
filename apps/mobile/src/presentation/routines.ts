@@ -1,12 +1,15 @@
 import {
   gatewayStamp,
+  type Bot,
   type BotRoutines,
   type BridgeCommand,
   type BridgeResultFor,
   type ClawtrateState,
+  type ConnectionState,
   type Routine,
   type RoutineWrite,
 } from "@clawtrate/core";
+import { editorEntry, othersRoutineWords } from "../../../../packages/ui/src/others-chat-words.ts";
 import type { Read } from "../../../../packages/ui/src/routines/read.ts";
 import {
   ordered,
@@ -14,12 +17,29 @@ import {
   scheduleLine,
   nextRunWords,
   nextRunZoneWords,
+  folderWaitWords,
+  waitingSince,
 } from "../../../../packages/ui/src/routines/words.ts";
-import { viewerZone, when } from "../../../../packages/ui/src/routines/schedule.ts";
+import { partsIn, viewerZone, when } from "../../../../packages/ui/src/routines/schedule.ts";
+import { capital } from "../../../../packages/ui/src/settings/skills-words.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { switchNote } from "../../../../packages/ui/src/routines/refusals.ts";
 
 export const ROUTINES_BACK = "Back to routines";
+
+/**
+ * Someone else's routine on an engine several people share (`Routine.cantReword`): why its name and
+ * words are only read here, with no Run now, and what opens its editor, where time, pause and
+ * Delete stay this person's. Null for one's own.
+ */
+export const othersRoutine = (
+  routine: Pick<Routine, "cantReword" | "whose">,
+  connection: Pick<ConnectionState, "computer">,
+): { why: string; entry: string } | null =>
+  routine.cantReword
+    ? { why: othersRoutineWords(routine.whose, connection), entry: editorEntry(routine) }
+    : null;
+
 export const HISTORY_BACK = "Back to run history";
 
 export function allTimeZones(): string[] {
@@ -81,6 +101,7 @@ export function routineList(
 
 export function routineRow(
   routine: Routine,
+  owner: Pick<Bot, "name" | "missingFolder">,
   now: number,
   redact: (text: string) => string,
   redactExcerpt: (text: string) => string,
@@ -90,24 +111,42 @@ export function routineRow(
   const schedule = redact(scheduleLine(routine, on).text);
   const next = redact(nextRunWords(routine, now));
   const status = !routine.enabled ? "Paused" : null;
+  const since = waitingSince(routine, owner, now);
+  const waits = since === null ? null : redact(folderWaitWords(since, owner.name));
   return {
     title,
     schedule,
     next,
     nextZone: nextRunZoneWords(routine, now, on),
     status,
-    spoken: [title, status, schedule, routine.enabled ? `Next run, ${next}` : next]
+    /** While it waits for its bot's folder, what that says in place of its next run. */
+    waits,
+    spoken: [title, status, schedule, waits ?? (routine.enabled ? `Next run, ${next}` : next)]
       .filter(Boolean)
       .join(", "),
   };
 }
 
-/** The offset distinguishes runs in the repeated hour when clocks go back. */
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+/** Counted from the wall clock: Hermes splits a "GMT-4" offset at its sign and calls "GMT" the zone. */
+function offsetMinutes(at: number, zone: string) {
+  const p = partsIn(at, zone);
+  return (
+    (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(at / MINUTE) * MINUTE) /
+    MINUTE
+  );
+}
+
+/** In the person's own zone; only in the hour the clocks repeat does the offset tell two runs apart. */
 export function runTime(at: number, now: number, zone: string) {
-  const offset = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
-    .formatToParts(at)
-    .find((part) => part.type === "timeZoneName")?.value;
-  return `${when(at, now, zone)} ${offset ?? zone}`;
+  const time = capital(when(at, now, zone));
+  const offset = offsetMinutes(at, zone);
+  if (offsetMinutes(at - HOUR, zone) <= offset && offsetMinutes(at + HOUR, zone) >= offset)
+    return time;
+  const size = Math.abs(offset);
+  return `${time} GMT${offset < 0 ? "-" : "+"}${Math.floor(size / 60)}${size % 60 ? `:${size % 60}` : ""}`;
 }
 
 /** Include the connection's hello and the live cron changes that affect history. */

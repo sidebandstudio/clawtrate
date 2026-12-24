@@ -39,8 +39,10 @@ import {
   textBlockCut,
   type Thought,
   type ActionCall,
+  type ChatServiceName,
   type FeedEntry,
   type InterSessionMessage,
+  type PersonShown,
   type ReadingContext,
   type ChatFile,
   type ChatPicture,
@@ -52,6 +54,7 @@ import {
   type Task,
   type Transcript,
   type TranscriptItem,
+  type WorkMachine,
 } from "@clawtrate/core";
 import { actionWords, echoesRunError, isTerminal, openServiceWaits } from "@clawtrate/core";
 import { redactCall } from "./presentation/action-details.ts";
@@ -63,6 +66,7 @@ import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts
 import { proposalSummary, type Proposed } from "../../../packages/ui/src/brief/proposals.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
+import { aboutItsMac, macAsk } from "../../../packages/ui/src/needs-you/words.ts";
 import {
   isDocument,
   sentEntries,
@@ -105,6 +109,12 @@ export type ChatRow =
       question?: string;
       /** The passages of the bot's replies it quotes, as the engine recorded them. */
       quotes?: ReplyQuote[];
+      /** With a team, who sent it (`TranscriptItem.from`). */
+      from?: PersonShown;
+      /** The service it came through (`TranscriptItem.via`). */
+      via?: ChatServiceName;
+      /** Someone else's name over the first of theirs in a row, or its account (`withTeam`). */
+      named?: string;
     }
   | {
       kind: "bot";
@@ -181,6 +191,8 @@ export type RunningLine = {
   label?: string;
   tone: "live" | "lost" | "off";
   warn?: true;
+  /** It waits for someone else, whom `text` names (`statusLineName`). */
+  waitsForAnother?: true;
   state: AvatarState;
   badge: "waiting" | "blocked" | null;
   shimmer: boolean;
@@ -193,6 +205,12 @@ export type RunningLine = {
  * not given.
  */
 export type Link = { connected: boolean; closed: boolean; current?: boolean; canApprove?: boolean };
+
+/** Whether this phone answers what the run waits on: a question, or an approval where it may approve. */
+export const answersHere = (transcript: Transcript, run: Run, canApprove: boolean | undefined) =>
+  questionPending(transcript, run) ||
+  (canApprove === true &&
+    transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id));
 
 /** A credential scrubber (`Runtime.redact`). */
 type Scrub = (text: string) => string;
@@ -301,10 +319,7 @@ export function runningWords(
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
       current,
-      interactive:
-        questionPending(transcript, run) ||
-        (link.canApprove === true &&
-          transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id)),
+      interactive: answersHere(transcript, run, link.canApprove),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
     });
     const phrase = link.closed
@@ -315,6 +330,7 @@ export function runningWords(
       name: botName,
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),
+      ...(view.waitsForAnother ? { waitsForAnother: true as const } : {}),
       state: view.state,
       badge: view.badge,
       // The desktop's light crosses the phrase while the bot thinks or works.
@@ -552,6 +568,7 @@ function rowsOf(
   botName: string,
   botId: string,
   machine: string | undefined,
+  mac: string | undefined,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
@@ -587,7 +604,8 @@ function rowsOf(
   }
   if (item.role === "system") {
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
-    const text = texts.join(" ").trim();
+    const said = texts.join(" ").trim();
+    const text = item.settingChange && aboutItsMac(item.settingChange) ? macAsk(said, mac) : said;
     if (text) rows.push({ kind: "event", id: item.id, text });
     rows.push(...noteRow(item));
     return rows;
@@ -610,6 +628,8 @@ function rowsOf(
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         ...(item.answers ? { question: item.answers.question } : {}),
         ...(item.quotes?.length ? { quotes: item.quotes } : {}),
+        ...(item.from ? { from: item.from } : {}),
+        ...(item.via ? { via: item.via } : {}),
       });
     rows.push(...noteRow(item));
     return rows;
@@ -687,6 +707,10 @@ export type Ends = {
   bots?: readonly Pick<Bot, "id" | "name">[];
   /** On the engine, its machine's name: its failed turn's card follows the engine's rule. */
   on?: string | undefined;
+  /** On the engine, the machines bots work on: a card of a run on one names it (`endingRows`). */
+  machines?: readonly WorkMachine[] | undefined;
+  /** The bots' Mac as this device names it in the engine's words about it (`macAsk`). */
+  mac?: string | undefined;
   modelChanges?: readonly ModelChange[];
 };
 
@@ -730,7 +754,15 @@ export function chatRows(
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
-      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on).map((row) =>
+      endingRows(
+        run,
+        transcript,
+        botName,
+        ends.writes ?? false,
+        ends.bots,
+        ends.on,
+        ends.machines,
+      ).map((row) =>
         row.kind === "run-line" && effortChanges.length > 0
           ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
           : row,
@@ -827,6 +859,7 @@ export function chatRows(
       botName,
       task.botId,
       ends.on,
+      ends.mac,
       ...steps,
     ];
     rows.push(
@@ -844,6 +877,7 @@ export function chatRows(
           botName,
           task.botId,
           ends.on,
+          ends.mac,
         ),
       ),
     );

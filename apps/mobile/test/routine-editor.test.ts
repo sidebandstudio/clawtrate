@@ -337,6 +337,26 @@ it("F-189: edits an existing routine from its detail screen and sends original a
   expect(allById("routine-editor")).toHaveLength(0);
 });
 
+it("#3617: someone else's routine opens with its name and words only read, in the Bot row's grey, and why, while its time can change", async () => {
+  const theirs: Routine = { ...initialRoutine, cantReword: true, whose: { name: "Sam" } };
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ routines: [theirs] }), theirs.id);
+  await press("routine-edit");
+  for (const field of ["routine-name", "routine-instruction"]) {
+    expect(off(field), field).toBe(true);
+    expect(modifierOf(byId(field).props, "foregroundStyle"), field).toEqual({
+      type: "hierarchical",
+      style: "secondary",
+    });
+  }
+  expect(off("routine-when")).toBeFalsy();
+  // The page under the sheet says it too.
+  expect(allById("routine-theirs").map(textOf)).toEqual([
+    "Only Sam can change what this routine says or run it now.",
+    "Only Sam can change what this routine says or run it now.",
+  ]);
+});
+
 it("F-189: a refused save explains why, scrubs secrets, and keeps everything typed", async () => {
   send.mockImplementation(async (command) => {
     if (command.type === "createRoutine")

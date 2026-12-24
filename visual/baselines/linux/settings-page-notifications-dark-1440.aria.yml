@@ -37,7 +37,7 @@
     - switch "Notifications on this Mac" [checked]
     - text: Quiet hours
     - button "About Quiet hours"
-    - text: Pause notifications during these hours.
+    - text: Pause notifications during these hours. Quiet hours here don't apply to your iPhone.
     - switch "Quiet hours" [checked]
     - group "Quiet hours":
       - text: From

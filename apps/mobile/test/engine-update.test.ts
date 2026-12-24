@@ -1,6 +1,11 @@
 // The engine's own update on the phone (F-791), outside Settings: the strip that says a dropped
 // connection says the update's restart instead. Settings' row and sheet are in settings.test.ts.
-import { initialState, type ClawtrateState, type ConnectionState } from "@clawtrate/core";
+import {
+  initialState,
+  type ClawtrateState,
+  type ConnectionState,
+  type EngineUpdateState,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { updateView } from "../src/presentation/engine-update.ts";
 import { stripFor } from "../src/presentation/strip.ts";
@@ -61,6 +66,69 @@ describe("#3737: iPhone update words name the computer and Clawtrate", () => {
     ])
       for (const words of [view?.title, view?.line, view?.primary?.label])
         expect(words ?? "").not.toMatch(/\bengine\b/i);
+  });
+});
+
+describe("#5144: on iPhone, an update that was cut off", () => {
+  it("says it was cut off and offers Try again, while a file that couldn't change keeps its sentence", () => {
+    const on = { computer: "Garden Mac", working: [], connected: true };
+    expect(
+      updateView({ phase: "failed", reason: "failed", asked: true, cutOff: true }, on),
+    ).toMatchObject({
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "The update on Garden Mac was cut off. Try again to finish it.",
+      primary: { label: "Try again" },
+    });
+    expect(updateView({ phase: "failed", reason: "failed", asked: true }, on).line).toBe(
+      "A file of Clawtrate's on Garden Mac couldn't be changed.",
+    );
+  });
+});
+
+describe("#5164: on iPhone, an update that didn't go through", () => {
+  const on = { computer: "Garden Mac", working: [], connected: true };
+  const failed = { phase: "failed", reason: "failed", asked: true } as const;
+  const noRoom =
+    "There isn't enough free space on Garden Mac to back up your data before the update.";
+
+  it("says what was really wrong for each detail, and offers Try again", () => {
+    for (const [update, line] of [
+      [{ ...failed, detail: "no-room" }, `${noRoom} Make some room, then try again.`],
+      [
+        { ...failed, detail: "no-room", missing: 1_600_000_000 },
+        `${noRoom} Free up about 2 GB, then try again.`,
+      ],
+      [
+        { ...failed, detail: "disk-full" },
+        "There isn't enough free space on Garden Mac for the update. Make some room, then try again.",
+      ],
+      [
+        { ...failed, reason: "not-running", detail: "unfinished" },
+        "An earlier update on Garden Mac isn't finished. Try again in a minute.",
+      ],
+      [
+        { ...failed, detail: "unexpected" },
+        "Something went wrong while updating Garden Mac. Try again in a minute.",
+      ],
+    ] satisfies [EngineUpdateState, string][])
+      expect(updateView(update, on), line).toEqual({
+        title: "Couldn't update Clawtrate on Garden Mac.",
+        line,
+        primary: { id: "engine-update-again", label: "Try again", press: { type: "updateEngine" } },
+        secondary: [],
+      });
+  });
+
+  it("says a cut-off update over its detail, a detail over its reason, and a file that couldn't change without either", () => {
+    expect(updateView({ ...failed, cutOff: true, detail: "unexpected" }, on).line).toBe(
+      "The update on Garden Mac was cut off. Try again to finish it.",
+    );
+    expect(updateView({ ...failed, reason: "not-running", detail: "unfinished" }, on).line).toBe(
+      "An earlier update on Garden Mac isn't finished. Try again in a minute.",
+    );
+    expect(updateView(failed, on).line).toBe(
+      "A file of Clawtrate's on Garden Mac couldn't be changed.",
+    );
   });
 });
 

@@ -201,7 +201,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             botHomes: [
               {
                 id: "home-here",
-                name: "This Mac",
+                name: "this Mac",
                 kind: "here",
                 current: true,
                 connected: true,

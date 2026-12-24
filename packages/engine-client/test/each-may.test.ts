@@ -1,68 +1,20 @@
 // With a team, what each person may do and who sent or stopped what, as their app's state has it: what
 // the engine says of a chat, a bot, a subscription, a message and a stopped run, live and from
 // history alike. On a real engine with stand-in people.
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import type { ScriptStep } from "@clawtrate/agents";
-import type { ClawtrateState } from "@clawtrate/core";
+import { initialState, type ClawtrateState } from "@clawtrate/core";
+import type { Shell } from "@clawtrate/engine/wire";
 import { enforce } from "../../core/src/bounds.ts";
 import { TRANSCRIPT } from "../../core/src/state-bounds.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { addDevice, addPerson, testRecord } from "../../engine/test/helpers.ts";
 import { EngineLine } from "../../ui/src/EngineLine.tsx";
+import { welcomed, type Welcome } from "../src/fold/connection.ts";
+import { foldShell } from "../src/fold/shell.ts";
 import type { SubscriptionLimits } from "../src/fold/usage.ts";
-import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { connected, peer, stamp, until, type Peer } from "./engine.ts";
+import { alone, row, say, team } from "./team.ts";
 
-const WAITS: ScriptStep[] = [{ type: "pause", ms: 600_000 }];
-const sleep = () => new Promise<void>(() => {});
-
-/** An engine with one bot, on which the owner has a chat, and the owner's app there. */
-async function alone() {
-  const e = await engine([[{ type: "say", pieces: ["Done."] }]]);
-  const me = await peer(e.address);
-  const botId = await bot(me);
-  const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
-  await say(me, key, "Go");
-  await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
-  return { e, me, botId, key };
-}
-
-async function say(who: Peer, key: string, text: string) {
-  await who.apply({ type: "openSession", key });
-  await who.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
-}
-
-/**
- * The same engine with a team: the owner's app, and Sam's, a Member, whose own chat is `own`. With
- * `asks` false the bot's program can't be held to ask first, so no Member can use the bot.
- */
-async function team(asks = true) {
-  const { e, me, botId, key } = await alone();
-  me.client.stop();
-  await e.close();
-  const path = join(e.home, "record.sqlite");
-  const record = testRecord(path);
-  const db = new DatabaseSync(path);
-  addPerson(db);
-  const credential = addDevice(record, db, "sam", ["read", "operate"]);
-  db.close();
-  record.close();
-  const agent = { clock: { sleep }, capabilities: { asksEveryTime: asks } };
-  const shared = await engine([WAITS, WAITS], { home: e.home, agent });
-  const [owner, sam] = [await peer(shared.address), await peer(shared.address, { credential })];
-  await connected(owner.client);
-  await connected(sam.client);
-  const { key: own } = await sam.apply({ type: "newTask", botId, label: "Mine" });
-  await until(sam.client, (state) => row(state, own));
-  return { address: shared.address, owner, sam, credential, botId, key, own };
-}
-
-const row = (state: ClawtrateState, key: string) =>
-  Object.values(state.tasksByBot)
-    .flat()
-    .find((task) => task.key === key);
 const said = (state: ClawtrateState, key: string, text: string) => {
   const chat = state.transcripts[key];
   return (
@@ -113,6 +65,12 @@ it("#3617: a Member's app is told that a plan's use isn't theirs to see, never t
       true,
     );
   }
+  // Both go by the bots the engine has, so also with none left to show.
+  for (const { id: botId } of owner.client.state.bots)
+    await owner.client.command("bot.remove", { botId, stopWork: true });
+  await until(sam.client, (state) => state.bots.length === 0);
+  for (const { providers } of [sam.client.state.usage!.limits, await read(sam)])
+    expect(providers.every((each) => each.notTold === true)).toBe(true);
   // Nor has a session reported any here to the owner, whose they are to see.
   for (const { providers } of [owner.client.state.usage!.limits, await read(owner)])
     expect(providers.some((each) => "notTold" in each)).toBe(false);
@@ -143,9 +101,16 @@ it("#3617: everyone's app is told who sent each message and who stopped a run, l
   expect(both(owner.client.state).some((each) => "cantChange" in each!)).toBe(false);
 
   await sam.apply({ type: "stopRun", key, runId: run.id });
-  const line = { engineLine: { kind: "run-stopped", turnId: run.id, name: "sam" }, blocks: [] };
-  for (const who of [sam, owner])
-    expect(await until(who.client, (state) => stopped(state, key))).toMatchObject(line);
+  const line = { kind: "run-stopped", turnId: run.id, name: "sam" };
+  for (const [who, engineLine] of [
+    [sam, { ...line, you: true }],
+    [owner, line],
+  ] as const)
+    expect(await until(who.client, (state) => stopped(state, key))).toMatchObject({
+      engineLine,
+      blocks: [],
+    });
+  expect(stopped(owner.client.state, key)!.engineLine).toEqual(line);
 
   // Opened again, from what the engine kept.
   const again = await peer(address, { credential });
@@ -156,18 +121,124 @@ it("#3617: everyone's app is told who sent each message and who stopped a run, l
   expect(both(again.client.state).map((each) => [each?.from, each?.cantChange])).toEqual(
     both(sam.client.state).map((each) => [each?.from, each?.cantChange]),
   );
-  // All of it is within what a chat may hold, and no screen draws the line yet, nor a time for it.
+  // All of it is within what a chat may hold, and the line has no time of its own.
   const kept = enforce(TRANSCRIPT, again.client.state.transcripts[key]!);
   expect(kept.items).toEqual(again.client.state.transcripts[key]!.items);
   expect(item.timestamp).toBeNull();
+  for (const [who, words] of [
+    [again, ">You stopped this.<"],
+    [owner, ">sam stopped this.<"],
+  ] as const)
+    expect(
+      renderToStaticMarkup(
+        createElement(EngineLine, {
+          line: stopped(who.client.state, key)!.engineLine!,
+          bot: "Ada",
+        }),
+      ),
+    ).toContain(words);
+});
+
+it("#3617: everyone's app is told of a message from a device nobody marked that who sent it isn't known, also as a search finds it", async () => {
+  const { address, unmarked, owner, sam, key } = await team(true, "member", "Hidden plums");
+  const nobody = await peer(address, { credential: unmarked });
+  await connected(nobody.client);
+  for (const who of [owner, sam, nobody]) await who.apply({ type: "openSession", key });
+  const search = { type: "searchMessages", query: "plums", botId: null } as const;
+  for (const who of [owner, sam, nobody]) {
+    const from = await until(who.client, (state) => said(state, key, "Hidden plums")?.from);
+    expect(from).toEqual({ unknown: true });
+    const { hits } = await who.apply(search);
+    expect(hits.map((hit) => hit.from)).toEqual([{ unknown: true }]);
+  }
+  const kept = enforce(TRANSCRIPT, sam.client.state.transcripts[key]!);
   expect(
-    renderToStaticMarkup(createElement(EngineLine, { line: item.engineLine!, bot: "Ada" })),
-  ).toBe("");
+    said({ transcripts: { [key]: kept } } as unknown as ClawtrateState, key, "Hidden plums"),
+  ).toHaveProperty("from", { unknown: true });
+});
+
+it("#3617: a Member's app is told that they can't make a bot, also with none left to say so", async () => {
+  const { owner, sam } = await team();
+  expect(sam.client.state.cantMakeBots).toBe(true);
+  expect(owner.client.state).not.toHaveProperty("cantMakeBots");
+  for (const { id: botId } of owner.client.state.bots)
+    await owner.client.command("bot.remove", { botId, stopWork: true });
+  await until(sam.client, (state) => state.bots.length === 0);
+  expect(sam.client.state.cantMakeBots).toBe(true);
+});
+
+it("#3617: the app on a device nobody marked is told that it only reads, and what that leaves out", async () => {
+  const { address, unmarked, owner, key } = await team(true, "member", "Hidden plums");
+  const nobody = await peer(address, { credential: unmarked });
+  await connected(nobody.client);
+  await until(nobody.client, (state) => row(state, key));
+  await nobody.apply({ type: "openSession", key });
+  await until(nobody.client, (state) => said(state, key, "Hidden plums"));
+  const { state } = nobody.client;
+  expect(state.connection).toMatchObject({ onlyReads: true, canManage: false, canOperate: true });
+  expect(state.cantMakeBots).toBe(true);
+  expect(row(state, key)).toMatchObject({ cantWrite: true, cantChange: true, cantDelete: true });
+  expect(said(state, key, "Hidden plums")).toMatchObject({ cantChange: true });
+  // What a bot's plan used is theirs to see: only a Member isn't told.
+  expect(JSON.stringify(state.usage)).not.toContain("notTold");
+  expect(owner.client.state.connection).not.toHaveProperty("onlyReads");
+  expect(owner.client.state.connection.canManage).toBe(true);
+});
+
+it("#3617: once such a device is marked its app may change bots again, and a new connection to that engine doesn't say so before", () => {
+  const read = { target: 1, hello: 1 } as unknown as Parameters<typeof foldShell>[2];
+  const shell = (more: Partial<Shell>) =>
+    ({ sequence: 1, tasks: [], bots: [], subscriptions: [], ...more }) as unknown as Shell;
+  const welcome = {
+    ...{ t: "welcome", engineId: "one", version: "1.0.0", protocol: 1 },
+    scopes: ["read", "operate", "manage"],
+  } as unknown as Welcome;
+  const start = (from: ClawtrateState, frame = welcome): ClawtrateState => ({
+    ...from,
+    connection: welcomed(from.connection, frame, 1),
+  });
+  const reads = foldShell(start(initialState), shell({ onlyReads: true }), read);
+  expect(reads.connection).toMatchObject({ onlyReads: true, canManage: false });
+  expect(foldShell(reads, shell({ onlyReads: true }), read)).toBe(reads);
+  expect(start(reads).connection.canManage).toBe(false);
+  expect(start(reads, { ...welcome, engineId: "two" }).connection.canManage).toBe(true);
+  const marked = foldShell(start(reads), shell({}), read);
+  expect(marked.connection.canManage).toBe(true);
+  expect(marked.connection).not.toHaveProperty("onlyReads");
+});
+
+it("#3617: a Manager's and a Member's app are told what of the engine is not theirs to change, and the app of its owner nothing", async () => {
+  for (const role of ["manager", "member"] as const) {
+    const { owner, sam } = await team(true, role);
+    expect(sam.client.state.connection, role).toMatchObject({
+      ...{ cantRunComputer: true, ownersAlone: true, canManage: role === "manager" },
+    });
+    for (const word of ["cantRunComputer", "ownersAlone"])
+      expect(owner.client.state.connection).not.toHaveProperty(word);
+  }
+});
+
+it("#3617: what of the engine is not a person's to change follows what it last said, and goes with their new role", () => {
+  const read = { target: 1, hello: 1 } as unknown as Parameters<typeof foldShell>[2];
+  const shell = (more: Partial<Shell>) =>
+    ({ sequence: 1, tasks: [], bots: [], subscriptions: [], ...more }) as unknown as Shell;
+  const told = { cantRunComputer: true, ownersAlone: true } as const;
+  const manager = foldShell(initialState, shell(told), read);
+  expect(manager.connection).toMatchObject(told);
+  expect(foldShell(manager, shell(told), read)).toBe(manager);
+  const second = foldShell(manager, shell({ ownersAlone: true }), read);
+  expect(second.connection).toHaveProperty("ownersAlone", true);
+  expect(second.connection).not.toHaveProperty("cantRunComputer");
+  expect(foldShell(second, shell({}), read).connection).not.toHaveProperty("ownersAlone");
 });
 
 it("#3617: with one person on the engine nothing of it is in the app's state", async () => {
   const { me, botId, key } = await alone();
-  await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+  await say(me, key, "Ripe plums");
+  await until(me.client, (state) => said(state, key, "Ripe plums"));
+  const { hits } = await me.apply({ type: "searchMessages", query: "plums", botId: null });
+  expect(hits).not.toEqual([]);
+  await me.apply({ type: "archiveTask", key, stop: true, stamp: stamp(me.client) });
   const { tasks } = await me.apply({ type: "listArchived", botId });
   const limits = await me.apply({ type: "readUsageLimits", stamp: stamp(me.client) });
   expect(tasks).toHaveLength(1);
@@ -175,5 +246,8 @@ it("#3617: with one person on the engine nothing of it is in the app's state", a
   expect(JSON.stringify([bots, tasksByBot, transcripts, usage, tasks, limits])).not.toMatch(
     /"(cantChange|cantDelete|cantChat|cantStartMain|notTold|run-stopped)"/,
   );
-  expect(JSON.stringify(transcripts)).not.toContain('"from"');
+  expect(me.client.state).not.toHaveProperty("cantMakeBots");
+  for (const word of ["onlyReads", "cantRunComputer", "ownersAlone"])
+    expect(me.client.state.connection).not.toHaveProperty(word);
+  expect(JSON.stringify([transcripts, hits])).not.toContain('"from"');
 });

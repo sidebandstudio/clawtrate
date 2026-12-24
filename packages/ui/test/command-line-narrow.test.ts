@@ -139,6 +139,7 @@ describe("the engine's own tool rows", () => {
     ["schedule_check_in", "schedule a routine", "Scheduling a routine", "Scheduled a routine"],
     ["make_bot", "create a bot", "Creating a bot", "Created a bot"],
     ["computer", "use the computer", "Using the computer", "Used the computer"],
+    ["check_bot", "check a bot", "Checking a bot", "Checked a bot"],
     [
       "list_subscriptions",
       "list the subscriptions",
@@ -182,9 +183,43 @@ describe("the engine's own tool rows", () => {
       "Connecting a computer again",
       "Connected a computer again",
     ],
+    ["remove_skill", "change its skills", "Changing its skills", "Changed its skills"],
     ["rename_computer", "rename a computer", "Renaming a computer", "Renamed a computer"],
     ["add_computer", "add a computer", "Adding a computer", "Added a computer"],
     ["remove_computer", "remove a computer", "Removing a computer", "Removed a computer"],
+    [
+      "read_app_settings",
+      "read the app's settings",
+      "Reading the app's settings",
+      "Read the app's settings",
+    ],
+    [
+      "change_app_setting",
+      "change an app setting",
+      "Changing an app setting",
+      "Changed an app setting",
+    ],
+    [
+      "check_app_update",
+      "look for an app update",
+      "Looking for an app update",
+      "Looked for an app update",
+    ],
+    [
+      "open_voice_settings",
+      "wait for a speech key",
+      "Waiting for a speech key",
+      "Waited for a speech key",
+    ],
+    [
+      "list_devices",
+      "list your paired devices",
+      "Listing your paired devices",
+      "Listed your paired devices",
+    ],
+    ["rename_device", "rename a device", "Renaming a device", "Renamed a device"],
+    ["remove_device", "remove a device", "Removing a device", "Removed a device"],
+    ["turn_sharing_off", "turn off sharing", "Turning off sharing", "Turned off sharing"],
     ["save_gmail_draft", "save a draft", "Saving a draft", "Saved a draft"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;
@@ -372,6 +407,16 @@ describe("the engine's own tool rows", () => {
     ]);
     const no = "Google refused the request on desk@example.com.";
     expect(said({ text: no })).toEqual(["Couldn't save a draft", no]);
+  });
+
+  it("#3617: someone else's draft that may be there says the bot tried to save it, and never to whom", () => {
+    const said = (change: Partial<ActionCall>) =>
+      classed(
+        drawn({ ...own("t", "save_gmail_draft"), isError: true, ...change }, engine),
+        "action-object",
+      )[0]!.children;
+    expect(said({ mayBeSaved: true })).toEqual(["Tried to save a draft"]);
+    expect(said({})).toEqual(["Couldn't save a draft"]);
   });
 
   it("a failed call's words alone never mean a refusal", () => {

@@ -52,6 +52,7 @@ import {
   hashText,
   inTurns,
   isDeviceName,
+  isOwnName,
   confirmFolders,
   PLAIN_NAME,
   readBytes,
@@ -72,6 +73,7 @@ import { canReceive, receiveFiles, type ReceivedFile } from "./received.ts";
 import {
   agentSkillFiles,
   isEngineSkillEntry,
+  isSkillName,
   isSkillPlace,
   linkSkills,
   SKILL_PLACES,
@@ -225,6 +227,8 @@ export interface BotFileEntry {
   size: number;
   /** Null when the file is too large to read. */
   hash: string | null;
+  /** When it was last written, to the millisecond. */
+  changedAt: number;
 }
 
 export interface BotList {
@@ -437,6 +441,36 @@ export function moveBot(
   });
 }
 
+/** Which names of files a disk holds, each false when it isn't known. */
+export interface DiskNames {
+  /** Names with accents, spaces and signs, not only plain ones (`PLAIN_NAME`). */
+  takesNames: boolean;
+  /** Two names that differ only in capitals, as two. */
+  tellsCaseApart: boolean;
+  /** Two names that differ only in how an accent is written, as two. */
+  tellsAccentsApart: boolean;
+}
+
+/** Which names the disk under `root` holds, tried with a folder of its own there. */
+export function diskNames(root: string): DiskNames {
+  const name = `${CREATING}case-\u00e9 :?-${randomUUID()}`;
+  const none = (other: string) => entryAt(join(root, other)) === undefined;
+  try {
+    mkdirSync(join(root, name));
+    try {
+      return {
+        takesNames: true,
+        tellsCaseApart: none(name.toUpperCase()),
+        tellsAccentsApart: none(name.normalize("NFD")),
+      };
+    } finally {
+      rmdirSync(join(root, name));
+    }
+  } catch {
+    return { takesNames: false, tellsCaseApart: false, tellsAccentsApart: false };
+  }
+}
+
 /**
  * Removes the half-made bots an engine that stopped left behind. Only at start, before any is made.
  * One that can't be removed stays until the next start.
@@ -504,7 +538,7 @@ interface Copy {
 /**
  * Reads what a copy of the bot `id` starts with, writing nothing: its `AGENTS.md` and `SOUL.md`, its
  * picture, and each skill of its `skills/` that `listBotFiles` lists, with every plain file and
- * folder of it that has a plain name. The files the person gave it are read by `readGivenFiles`.
+ * folder of it that isn't hidden. The files the person gave it are read by `readGivenFiles`.
  * All in one step, so no write of the engine's comes between two of these files. Nothing is read
  * through a link: a link, a file with a name elsewhere too (a hard link) or anything else that is
  * not a plain file or a folder is skipped. Each file is read whole as `readSteadyBytes` reads one,
@@ -539,7 +573,6 @@ function readCopy(root: string, id: string): Copy {
       picture = { picture: type, bytes: counted(bytes) };
   }
   const skills: Copy["skills"] = [];
-  const plain = (name: string) => SEGMENT.test(name) && !isDeviceName(name);
   const add = (entry: Copy["skills"][number]) => {
     count += 1;
     if (count > BOT_COPY_FILES_MAX) {
@@ -548,8 +581,8 @@ function readCopy(root: string, id: string): Copy {
     skills.push(entry);
   };
   /**
-   * Each plain file and folder below the folder at `parts`, the last of the checked folders `at`,
-   * with the bytes of the skill so far.
+   * Each plain file and folder that isn't hidden below the folder at `parts`, the last of the
+   * checked folders `at`, with the bytes of the skill so far.
    */
   const copyFolder = (at: Folder[], parts: string[], size: number): number => {
     if (parts.length - 2 > BOT_COPY_DEPTH_MAX) {
@@ -557,7 +590,7 @@ function readCopy(root: string, id: string): Copy {
     }
     add({ parts });
     const entries = readdirSync(join(folder, ...parts), { withFileTypes: true })
-      .filter((entry) => plain(entry.name))
+      .filter((entry) => isOwnName(entry.name))
       .sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const entry of entries) {
       const path = [...parts, entry.name];
@@ -582,7 +615,7 @@ function readCopy(root: string, id: string): Copy {
   };
   if (entryAt(join(folder, "skills"))?.isDirectory() === true) {
     const names = readdirSync(join(folder, "skills"), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && plain(entry.name))
+      .filter((entry) => entry.isDirectory() && isSkillName(entry.name))
       .map((entry) => entry.name)
       .sort();
     let made = false;
@@ -826,10 +859,17 @@ function ownBotJson(
   return found !== undefined;
 }
 
-/** A damaged settings file can be rewritten, but cannot establish the bot's identity. */
-export function folderIdentity(root: string, bot: Pick<Bot, "id" | "createdAt">) {
+/**
+ * Whether `folder` in `root` is the bot's: the one of its id, unless named. A damaged settings file
+ * can be rewritten, but cannot establish the bot's identity.
+ */
+export function folderIdentity(
+  root: string,
+  bot: Pick<Bot, "id" | "createdAt">,
+  folder: string = bot.id,
+) {
   try {
-    const { folders } = botFolder(root, bot.id);
+    const { folders } = botFolder(root, folder);
     return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
   } catch (error) {
     return error instanceof BotError && error.code === "unavailable" ? "unverified" : "missing";
@@ -882,21 +922,20 @@ function ownFile(name: string, read = false): string[] {
     read &&
     parts.length === 4 &&
     SKILL_PLACES.some(([top, below]) => parts[0] === top && parts[1] === below) &&
-    SEGMENT.test(parts[2] ?? "") &&
+    isOwnName(parts[2] ?? "") &&
     parts[3] === "SKILL.md";
   const allowed =
-    parts.every((part) => !isDeviceName(part)) &&
-    ((parts.length === 1 && OWN_FILES.has(name)) ||
-      (parts.length >= 2 &&
-        parts[0] === "memory" &&
-        name.endsWith(".md") &&
-        parts.slice(1).every((part) => SEGMENT.test(part))) ||
-      name === MEMORY_ARCHIVE_FILE ||
-      (parts.length === 3 &&
-        parts[0] === "skills" &&
-        SEGMENT.test(parts[1] ?? "") &&
-        parts[2] === "SKILL.md") ||
-      placeSkill);
+    (parts.length === 1 && OWN_FILES.has(name)) ||
+    (parts.length >= 2 &&
+      parts[0] === "memory" &&
+      name.endsWith(".md") &&
+      parts.slice(1).every((part) => isOwnName(part))) ||
+    name === MEMORY_ARCHIVE_FILE ||
+    (parts.length === 3 &&
+      parts[0] === "skills" &&
+      isOwnName(parts[1] ?? "") &&
+      parts[2] === "SKILL.md") ||
+    placeSkill;
   if (!allowed) throw new BotError("invalid", "not one of the bot's files");
   return parts;
 }
@@ -1029,10 +1068,10 @@ export function addSkillFile(
  * For each of `names`, the bot's own file of that skill, by its path in the bot's folder, or
  * undefined when it has none: its `skills/<name>/SKILL.md` first, else a skill the agent wrote as a
  * folder of its own in `.claude/skills/` or `.agents/skills/`, as `listBotFiles` lists it. A
- * `SKILL.md` is a plain file with one name, the name a plain one and its folder's exactly as the
- * folder's listing gives it (where case is ignored, another case reaches the folder but is not its
- * name), and no part of the way a link. Nothing is read inside it; a bot whose folder is not there
- * has none. `bot.commands` and `bot.skill` both decide by it.
+ * `SKILL.md` is a plain file with one name, the name its folder's exactly as the folder's listing
+ * gives it (where case is ignored, another case reaches the folder but is not its name), and no
+ * part of the way a link. Nothing is read inside it; a bot whose folder is not there has none.
+ * `bot.commands` and `bot.skill` both decide by it.
  */
 export function ownSkillFiles(
   root: string,
@@ -1056,7 +1095,7 @@ export function ownSkillFiles(
     return names.map(() => undefined);
   }
   return names.map((name) => {
-    if (!SEGMENT.test(name) || isDeviceName(name)) return undefined;
+    if (!isSkillName(name)) return undefined;
     if (listed.has(name)) {
       try {
         const at = join(folder, "skills", name);
@@ -1103,15 +1142,15 @@ export function skillMade(root: string, id: string, file: string): string | unde
 
 /**
  * The bot's own files that are there, by name, with their sizes and hashes; a skill the agent wrote
- * in `.claude/skills/` or `.agents/skills/` among them.
+ * in `.claude/skills/` or `.agents/skills/` among them. A name is any that `isOwnName` lets it have.
  */
 export function listBotFiles(root: string, id: string): BotFileEntry[] {
   return guard(label(id), () => {
     const { folder } = openBot(root, id, "read");
     const names = [...OWN_FILES];
     const below = (parts: string[]) =>
-      readdirSync(join(folder, ...parts), { withFileTypes: true }).filter(
-        (entry) => SEGMENT.test(entry.name) && !isDeviceName(entry.name),
+      readdirSync(join(folder, ...parts), { withFileTypes: true }).filter(({ name }) =>
+        isOwnName(name),
       );
     const memory = (parts: string[]): void => {
       for (const entry of below(parts)) {
@@ -1129,17 +1168,17 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
     // A skill the agent wrote as a folder of its own where its program looks, where it is.
     names.push(...agentSkillFiles(folder));
     const files: BotFileEntry[] = [];
+    const add = (name: string, hash: string | null) => {
+      const entry = entryAt(join(folder, name));
+      if (entry !== undefined)
+        files.push({ name, size: entry.size, hash, changedAt: Math.trunc(entry.mtimeMs) });
+    };
     for (const name of names) {
       try {
         const read = readOwn(folder, name, BOT_FILE_MAX_BYTES);
-        const size = entryAt(join(folder, name))?.size;
-        if (read !== undefined && size !== undefined)
-          files.push({ name, size, hash: hashText(read.text) });
+        if (read !== undefined) add(name, hashText(read.text));
       } catch (error) {
-        const size = entryAt(join(folder, name))?.size;
-        if (error instanceof BotError && error.code === "too-large" && size !== undefined) {
-          files.push({ name, size, hash: null });
-        }
+        if (error instanceof BotError && error.code === "too-large") add(name, null);
       }
     }
     return files;
@@ -1155,7 +1194,7 @@ export const linkBotSkills = (root: string, id: string, calls?: SkillCalls): Lef
   guard(label(id), () => linkSkills(openBot(root, id).folder, calls));
 
 /** The parts of a path inside a bot's folder, with `/` between them; any other path is refused. */
-function partsInside(path: string): string[] {
+export function partsInside(path: string): string[] {
   const parts = path.split("/");
   const inside =
     !/[\\\0:]/.test(path) &&

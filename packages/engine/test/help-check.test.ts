@@ -79,7 +79,13 @@ describe("help.check", () => {
         folderMissing: false,
         subscription: { id: "codex", name: expect.any(String), homeChanged: false, out: null },
       },
-      turn: { id: turnId, status: "failed", failureKind: "not-signed-in", resetsAt: null },
+      turn: {
+        id: turnId,
+        status: "failed",
+        failureKind: "not-signed-in",
+        resetsAt: null,
+        elsewhere: false,
+      },
     });
     expect(signIns).toEqual(["codex"]);
 

@@ -7,7 +7,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AttachmentStore, createStore, type Bot, type BridgeCommand } from "@clawtrate/core";
+import {
+  AttachmentStore,
+  createStore,
+  QUIET_HOURS_DEFAULT,
+  type Bot,
+  type BridgeCommand,
+} from "@clawtrate/core";
 import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
@@ -355,8 +361,8 @@ describe("a bot's profile on the engine", () => {
     const view = await profile(chosen);
     await waitFor(() => ids(view).includes("profile-rules"));
     await pressButton(view, "profile-rules");
-    await waitFor(() => ids(view).includes("profile-rule-add-web"));
-    const addWeb = view.root.findByProps({ testID: "profile-rule-add-web" }).props.onPress;
+    await waitFor(() => ids(view).includes("profile-rule-add-web-deny"));
+    const addWeb = view.root.findByProps({ testID: "profile-rule-add-web-deny" }).props.onPress;
     await act(async () => {
       const rules = { deny: ["shell"], writeOnly: ["habits.md"] };
       await other.client.command("bot.update", { botId, rules });
@@ -368,6 +374,23 @@ describe("a bot's profile on the engine", () => {
       deny: ["shell", "web"],
       writeOnly: ["habits.md"],
     });
+  });
+
+  it("#5004: on the engine, a tool put on Ask first on iPhone is listed under Rules, and Remove takes it off", async () => {
+    const chosen = await pip();
+    const { botId, engine } = chosen;
+    const view = await profile(chosen);
+    const tool = "mcp__clawtrate__message_bot";
+    await waitFor(() => ids(view).includes("profile-rules"));
+    await pressButton(view, "profile-rules");
+    await waitFor(() => ids(view).includes(`profile-rule-add-${tool}-ask`));
+    await pressButton(view, `profile-rule-add-${tool}-ask`);
+    await act(() => until(engine, () => engine.bot(botId)?.askFirst?.includes(tool)));
+    await waitFor(() => ids(view).includes(`profile-ask-first-${tool}`));
+    const row = view.root.findByProps({ testID: `profile-ask-first-${tool}` }).parent!;
+    await act(async () => row.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }));
+    await act(() => until(engine, () => engine.bot(botId)?.askFirst?.includes(tool) !== true));
+    await waitFor(() => !ids(view).includes(`profile-ask-first-${tool}`));
   });
 
   it("#3550: Messages from other bots: every bot, every bot except those switched off, or no bot, each written to the bot's record", async () => {
@@ -461,9 +484,9 @@ describe("a bot's profile on the engine", () => {
   it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
     const chosen = await pip();
     const permission = createStore<Permission | null>("undetermined");
-    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    const choices = createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT });
     const setBot = vi.fn((botId: string, on: boolean) =>
-      choices.set({ offKinds: [], off: on ? [] : [botId] }),
+      choices.set({ ...choices.get(), off: on ? [] : [botId] }),
     );
     runtime.mockReturnValue({ ...runtime(), push: { permission, choices, setBot } });
     const view = await profile(chosen);
@@ -542,6 +565,62 @@ describe("a bot's profile on the engine", () => {
       .reads("bot.file")
       .filter((read) => (read as { name: string }).name.startsWith("skills/"));
     expect(skillFiles).toEqual([]);
+  });
+
+  it("#5230: the Model row opens the bot's models, and a choice there changes the bot's model with the Mac's command", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    const value = () =>
+      view.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
+      );
+    await waitFor(() => tree(view).includes("Garden Small") && ids(view).includes("profile-model"));
+    await pressButton(view, "profile-model");
+    const rows = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "task-model-choice",
+      );
+    expect(ids(view)).toContain("profile-detail");
+    expect(rows().map((row) => modifierOf(row.props, "accessibilityLabel"))).toEqual([
+      "Codex picks, Garden Large today",
+      "Garden Large",
+      "Garden Small",
+    ]);
+    await act(async () => rows()[1]!.props.onPress({ nativeEvent: {} }));
+    expect(chosen.sent).toContainEqual({
+      type: "setBotModel",
+      botId: chosen.botId,
+      model: "garden-large",
+      effort: "low",
+      shownEffort: null,
+      stamp: chosen.stamp,
+    });
+    await waitFor(
+      () =>
+        chosen.client.state.accounts.bindings.find((each) => each.botId === chosen.botId)?.model ===
+        "garden-large",
+    );
+    // Saved, the page closes on the profile, which names the new model.
+    await waitFor(() => value().findByType("Text" as never).children[0] === "Garden Large");
+    expect(ids(view)).not.toContain("profile-detail");
+  });
+
+  it("#5230: the Model row is a plain fact for someone who may not change bots", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-model"));
+    act(() => {
+      chosen.engine.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: false },
+      }));
+    });
+    expect(ids(view)).not.toContain("profile-model");
+    const value = view.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
+    );
+    expect(value.findByType("Text" as never).children).toEqual(["Garden Small"]);
+    for (let up = value.parent; up; up = up.parent) expect(up.props.onPress).toBeUndefined();
   });
 
   it("F-050: Delete bot… is the profile's last button, and deleting from its sheet takes the bot off the engine", async () => {

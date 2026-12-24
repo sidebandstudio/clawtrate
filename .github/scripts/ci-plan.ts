@@ -92,6 +92,7 @@ export const KNOWN = [
   "visual",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
+  "vitest.two-engines.config.ts",
 ];
 
 // The lists below are git pathspecs, read with :(glob).
@@ -137,6 +138,22 @@ export const DESKTOP_PACKAGE_PATHS = [
   ...ENGINE_PACKAGE_PATHS,
 ];
 
+// The Mac's package job also runs the launch check. The gate test follows what that loads.
+export const MACOS_PACKAGE_PATHS = [
+  ...DESKTOP_PACKAGE_PATHS,
+  "playwright.packaged.config.ts",
+  "e2e-packaged/*.ts",
+  "e2e-packaged/first-run/computer.ts",
+  "e2e/global-setup.ts",
+  "e2e/pick-from.ts",
+  "e2e/ports.ts",
+  "e2e/processes.ts",
+  "e2e/run-record.ts",
+  "e2e/setup-sandbox.ts",
+  "e2e-engine/bot-folder.ts",
+  "e2e-engine/handed.ts",
+];
+
 const DESKTOP_TEST_PATHS = [
   "vitest.config.ts",
   "playwright.updates.config.ts",
@@ -147,6 +164,10 @@ const DESKTOP_TEST_PATHS = [
   "e2e-updates/**",
   "e2e-packaged/desktop-driver.ts",
   "e2e-packaged/windows.ts",
+  // The update tests walk the first window on Windows with the upgrade trial's probe.
+  "e2e-packaged/windows-beta/app.ts",
+  "e2e-packaged/windows-beta/first-window.ts",
+  "e2e-packaged/real-update/verdict.ts",
 ];
 
 // The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
@@ -198,6 +219,7 @@ const WINDOWS_SHARED = [
 ];
 export const WINDOWS_PACKAGE_PATHS = [
   ...WINDOWS_SHARED,
+  "e2e/pick-from.ts",
   "e2e/ports.ts",
   "e2e-packaged/**",
   "e2e-engine/bot-folder.ts",
@@ -209,16 +231,25 @@ export const WINDOWS_PATHS = [
   ...DESKTOP_TEST_PATHS,
   "e2e-packaged/global-setup.ts",
   "e2e-packaged/overlay-diagnostics.ts",
+  "apps/desktop/test/tailscale-pairing.test.ts",
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
+  // The upgrade trial's first-window probe. DESKTOP_TEST_PATHS has the trial files it loads.
+  "apps/desktop/test/windows-trial-native.test.ts",
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/agents/test/windows-attachments.test.ts",
   "packages/engine/test/windows-attachments.test.ts",
+  "packages/engine/test/tunnel-windows.test.ts",
+  "packages/engine/test/tailscale-stand-in.ts",
+  "packages/engine-client/test/engine.ts",
   "packages/engine/test/files.test.ts",
+  "packages/engine/test/held-start.test.ts",
+  "packages/engine/test/held-start-kill.ts",
   "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
+  "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
 ];
 
@@ -272,6 +303,7 @@ export const OLDER_CLIENT_PATHS = [
   "packages/engine/test/older-clients-prepare.sh",
   "packages/engine/test/older-clients.connected.ts",
   "packages/engine/test/older-releases.json",
+  "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
   // This app's client against a released engine brings this checkout's client.
   "packages/engine-client/test/older-engine.connected.ts",
@@ -300,8 +332,14 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/devices/mark-words.ts",
   // Updates says why there is no update in the engine's own words.
   "packages/engine/src/update-words.ts",
+  // Removing one, and turning sharing off, say what a bot's card for it says.
+  "packages/engine/src/devices/paired-words.ts",
+  // Settings lists People only where this build lets people be managed.
+  "packages/engine/src/devices/people-on.ts",
   // The delete dialog says what goes and what stays in the words a bot's card for it uses.
   "packages/engine/src/bots/delete-words.ts",
+  // A bot's Rules page says of its Ask first list what the bot says when it adds to it.
+  "packages/engine/src/bots/ask-words.ts",
   // The sidebar says why a change to the computers didn't work in the words of a bot's line for it.
   "packages/engine/src/computer-stop-words.ts",
   // The memory page reads items with the engine's parser.
@@ -336,6 +374,7 @@ export const VISUAL_ENGINE_PATHS = [
  * loads. Changes to `ci.yml` itself still run every job.
  */
 const OTHER_WORKFLOW_PATHS = [
+  ".github/workflows/background-update.yml",
   ".github/workflows/codeql.yml",
   ".github/workflows/engine-proofs.yml",
   ".github/workflows/first-run.yml",
@@ -347,6 +386,7 @@ const OTHER_WORKFLOW_PATHS = [
   ".github/workflows/release-candidate.yml",
   ".github/workflows/site.yml",
   ".github/workflows/stale-drafts.yml",
+  ".github/workflows/two-engines.yml",
   ".coderabbit.yaml",
   ".gitattributes",
   ".gitignore",
@@ -385,11 +425,13 @@ const NO_BROWSER_PATHS = [
   "playwright.updates.config.ts",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
+  "vitest.two-engines.config.ts",
   PACKAGE_TESTS,
 ];
 
-/** The made-up files and designs the screenshot tests and their fixture draw. */
+/** The made-up files and designs the screenshot tests and their fixture draw, and a helper of theirs. */
 export const VISUAL_SHARED_PATHS = [
+  "e2e/pick-from.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/guides-published.ts",
   "packages/ui/test/docx-fixtures.ts",
@@ -436,15 +478,20 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "apps/desktop/src/main/dictate.ts",
   "apps/desktop/src/main/google-commands.ts",
   "apps/desktop/src/main/machine-commands.ts",
+  "apps/desktop/src/main/notification-settings.ts",
   "apps/desktop/src/main/notifications.ts",
   "apps/desktop/src/main/other-computer-commands.ts",
   "apps/desktop/src/main/paired-device-commands.ts",
   "apps/desktop/src/main/phone-wifi-commands.ts",
+  "apps/desktop/src/main/speech-key-asks.ts",
+  "apps/desktop/src/main/speech-request.ts",
   "apps/desktop/src/main/speech-services.ts",
+  "apps/desktop/src/main/update/update-settings.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/sent-attachments-rows.ts",
   "packages/engine/test/chat-service-stand-in.ts",
   "packages/engine/test/google-server.ts",
+  "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
   "packages/import/test/make-home.ts",
   "packages/import/test/openclaw-tables.ts",
@@ -499,7 +546,7 @@ const jobInputs = (globs: readonly string[]) => {
 };
 
 const inMacos = jobInputs(MACOS_PATHS);
-const inMacPackage = jobInputs(DESKTOP_PACKAGE_PATHS);
+const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
 const inWindows = jobInputs(WINDOWS_PATHS);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
@@ -616,6 +663,7 @@ const PHONE_WORKSPACE_TESTS = [
   "apps/mobile/test/**/*.test.ts",
   "packages/ui/test/appearance-paint.test.ts",
   "packages/ui/test/turn-error-row.test.ts",
+  "packages/ui/test/who-answers.test.ts",
   "tools/credits/test/credits.test.ts",
 ];
 // These checks start Playwright for Windows diagnostics or desktop scenes.
@@ -1060,6 +1108,7 @@ export const PR_WORKFLOWS = {
   "engine-proofs.yml": "Engine proofs",
   "engine-real-update.yml": "Engine real update",
   "mark-proof.yml": "Mark proof",
+  "two-engines.yml": "Two engines",
 };
 
 function workflowMatch(name: string, files: string[] | null, committed: boolean): string {

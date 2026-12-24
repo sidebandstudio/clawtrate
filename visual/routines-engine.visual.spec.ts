@@ -9,7 +9,7 @@ import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
 
 const view = (page: Page) => page.getByTestId("routines-view");
 
-type RunScene = "held" | "waiting" | "file" | "failed" | "skipped" | "limited" | "folder";
+type RunScene = "held" | "waiting" | "file" | "failed" | "skipped" | "limited" | "folder" | "waits";
 
 async function onEngine(page: Page, scene?: RunScene) {
   await page.evaluate((scene) => {
@@ -18,12 +18,6 @@ async function onEngine(page: Page, scene?: RunScene) {
         setState(change: (state: ClawtrateState) => ClawtrateState): void;
       };
     };
-    // The engine doesn't answer a bot's own check-ins: its check-ins are these routines.
-    const send = clawtrateFixture.send.bind(clawtrateFixture);
-    clawtrateFixture.send = ((command: { type: string }) =>
-      command.type === "refreshCheckIns"
-        ? Promise.reject(new Error("This isn't available yet."))
-        : send(command as never)) as ClawtrateBridge["send"];
     // A run as the engine's client gives it: when, how it went and why, and nothing more.
     const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
     clawtrateFixture.invoke = (async (command: { type: string }) => {
@@ -119,9 +113,13 @@ async function onEngine(page: Page, scene?: RunScene) {
         })),
       };
     }) as ClawtrateBridge["invoke"];
-    // The engine's check-ins are its routines: no bot has check-ins of its own.
-    clawtrateFixture.setState(({ checkIns: _, ...state }) => ({
+    clawtrateFixture.setState((state) => ({
       ...state,
+      ...(scene === "waits" && {
+        workMachines: [
+          { id: "laptop", name: "Spare laptop", connected: false, lastSeenAt: Date.now() },
+        ],
+      }),
       bots: state.bots.map((bot) =>
         scene === "folder" && bot.id === "pip"
           ? { ...bot, missingFolder: "/Volumes/Work/Clawtrate/bots/pip" }
@@ -156,10 +154,12 @@ async function onEngine(page: Page, scene?: RunScene) {
               ...(!paused && (scene === "waiting" || scene === "held")
                 ? { lastTurn: "running" as const, waitingSessionKey: "notes" }
                 : {}),
+              // Sent for their bots' computer, which isn't connected; the one-time one is off since.
+              ...(scene === "waits" ? { lastTurn: "running" as const, waitsFor: "laptop" } : {}),
               nextRunAt: paused ? null : each.nextRunAt,
               // A one-time routine its bot's daily limit skipped: off, with no run made, and marked
               // as not run.
-              ...(paused && scene === "limited"
+              ...(paused && (scene === "limited" || scene === "waits")
                 ? {
                     schedule: {
                       kind: "at" as const,
@@ -169,6 +169,10 @@ async function onEngine(page: Page, scene?: RunScene) {
                       everyMs: null,
                       name: null,
                     },
+                  }
+                : {}),
+              ...(paused && scene === "limited"
+                ? {
                     lastStatus: "skipped" as const,
                     lastSkip: "run-limit" as const,
                     notRun: "run-limit" as const,
@@ -299,6 +303,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(once.getByRole("button", { name: "Run Plan the week now" })).toBeEnabled();
       await picture(page, `routines-limited-list-dark-${size.name}.png`);
+    });
+
+    test("#2532: with a bot's computer away, a routine's run says that it waits for it, also a one-time one's", async ({
+      page,
+    }) => {
+      await routines(page, phone, "waits");
+      for (const name of ["Morning digest", "Plan the week"]) {
+        const row = view(page).getByTestId("routine-row").filter({ hasText: name });
+        await expect(row).toContainText("Waiting for Spare laptop");
+        await expect(row).not.toContainText("Running now");
+      }
+      await picture(page, `routines-waits-list-dark-${size.name}.png`);
     });
 
     test("#4319: one its bot's daily limit skipped says so, and a one-time one stays in the list", async ({

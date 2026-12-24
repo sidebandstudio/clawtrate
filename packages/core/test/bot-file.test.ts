@@ -13,6 +13,7 @@ import {
   pictureProblem,
   readBotFile,
   utf8Strict,
+  withPicture,
   writeBotFile,
   type BotFile,
 } from "../src/bot-file.ts";
@@ -59,6 +60,18 @@ describe("F-265 the order a file is read in", () => {
         instructions: { "AGENTS.md": "# Wren\n", "SOUL.md": "Patient and practical.\n" },
       },
     });
+  });
+
+  it("#1458: a name and a label are read as one line, and a blank label is none", () => {
+    const read = (label: string) =>
+      readBotFile(
+        bytesOf({ ...good(), bot: { ...good().bot, name: " Wren\r\n of\nhome ", label } }),
+      );
+    expect(read("In the\u2028garden")).toMatchObject({
+      ok: true,
+      file: { name: "Wren of home", label: "In the garden" },
+    });
+    expect(read(" \n ")).toMatchObject({ ok: true, file: { label: null } });
   });
 
   it("F-265 1, the size: past 5 MB is refused before the JSON is read", () => {
@@ -141,6 +154,46 @@ describe("F-265 the order a file is read in", () => {
     expect(pictureProblem(`data:image/png;base64,${"A".repeat(40_000)}`)).toBe(
       "Its picture is longer than 32,768 characters.",
     );
+  });
+
+  it("#1458: a file refused only for the picture in it says what the rest of it is", () => {
+    const file = good();
+    const read = (picture: unknown, more: object = {}) =>
+      readBotFile(bytesOf({ ...file, bot: { ...file.bot, picture, ...more } }));
+    const rest = readBotFile(bytesOf({ ...file, bot: { ...file.bot, picture: null } }));
+    if (!rest.ok) throw new Error(rest.reason);
+    expect(read(`data:image/png;base64,${"A".repeat(40_000)}`)).toEqual({
+      ok: false,
+      reason: "Its picture is longer than 32,768 characters.",
+      without: { file: rest.file, lost: "too-large" },
+    });
+    for (const picture of ["data:image/png;base64,@@@@", "data:text/plain;base64,QUJD"])
+      expect(read(picture)).toMatchObject({
+        ok: false,
+        without: { file: rest.file, lost: "unread" },
+      });
+    // One at an address, one that isn't text, and anything else wrong refuse the whole file.
+    for (const each of [
+      read("https://example.invalid/p.png"),
+      read(7),
+      read("data:image/png;base64,@@@@", { label: 7 }),
+    ]) {
+      expect(each.ok).toBe(false);
+      expect(each).not.toHaveProperty("without");
+    }
+  });
+
+  it("#1458: another picture in a file changes nothing else in it, and none never makes it larger", () => {
+    const file = { ...good(), bot: { ...good().bot, picture: PNG } };
+    const bytes = bytesOf(file);
+    const other = PNG.replace("Jggg==", "Jggh==");
+    expect(JSON.parse(utf8Strict(withPicture(bytes, other))!)).toEqual({
+      ...file,
+      bot: { ...file.bot, picture: other },
+    });
+    const none = withPicture(bytes, null);
+    expect(none.length).toBeLessThan(bytes.length);
+    expect(readBotFile(none)).toMatchObject({ ok: true, file: { name: "Wren", picture: null } });
   });
 });
 

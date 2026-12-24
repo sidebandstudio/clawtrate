@@ -11,6 +11,7 @@ import { effortGoneRefusal } from "../src/bots/run-settings.ts";
 import { SETTING_CHANGED_SINCE, SETTING_NOTHING_TO_UNDO } from "../src/bots/own-settings.ts";
 import { setEffort, setFastMode } from "../src/tools/run-settings.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
+import type { ShellModel } from "../src/wire/frames.ts";
 import { commandScope } from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 
@@ -55,6 +56,7 @@ function own(
   db.prepare(
     "INSERT INTO subscription_state (subscription_id, models_json, models_at) VALUES (?, ?, 1)",
   ).run("claude", JSON.stringify(MODELS));
+  if (elsewhere) db.exec("UPDATE bots SET works_on = 'laptop'");
   db.close();
   /** The program's list, read again. */
   const relist = (models: object[]) => {
@@ -470,6 +472,76 @@ describe("Undo of a bot's own effort and fast mode", () => {
     await had.run(setEffort, { effort: "high" });
     had.undo(had.changeOf(0));
     expect(had.lines()[0]).toMatchObject({ from: "low", fromShown: "low", undone: true });
+  });
+
+  /** Pip on another computer, whose Claude Code lists `there`: undefined when it hasn't said. */
+  const away = (there: object[] | undefined, bot: Parameters<typeof own>[0] = {}) => {
+    const s = own(bot, true);
+    const says = { models: there };
+    s.record.modelsThere = (machineId, agent) =>
+      machineId === "laptop" && agent === "claude" ? (says.models as ShellModel[]) : undefined;
+    return { ...s, says };
+  };
+
+  it("#4240: a bot on another computer takes a level its model has there, and is refused one only this computer lists", async () => {
+    const there = [
+      model("opus", { isDefault: true, efforts: ["low", "max"], defaultEffort: "low" }),
+    ];
+    const s = away(there, { effort: null });
+    expect(await s.run(setEffort, { effort: "high" })).toEqual({
+      refused: "Your model doesn't offer that effort. It offers: low, max. Nothing was changed.",
+    });
+    expect(await s.run(setEffort, { effort: "max" })).toContain("Your effort is now max.");
+    // The line names the level that computer's model has of its own, and so does Undo.
+    expect(s.lines()).toMatchObject([{ from: null, fromShown: "low", to: "max" }]);
+    s.says.models = [model("opus", { isDefault: true, efforts: ["high"], defaultEffort: "high" })];
+    expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+    expect(s.lines()).toMatchObject([{ fromShown: "high", undone: true }]);
+  });
+
+  it("#4240: on another computer, set_fast_mode says fast mode is on only when its model there runs fast, or that computer hasn't said", async () => {
+    const runs = (fast: boolean) => [model("opus", { isDefault: true, fast })];
+    const on = "Fast mode is already on. Nothing was changed.";
+    const refused = {
+      refused:
+        "Only the person can turn fast mode on, with its switch in your settings. Nothing was changed.",
+    };
+    // This computer's list says the opposite of each: opus runs fast here, and sonnet doesn't.
+    const can = away([model("sonnet", { isDefault: true, fast: true })], {
+      model: "sonnet",
+      fast: true,
+    });
+    expect(await can.run(setFastMode, { on: true })).toBe(on);
+    const cannot = away(runs(false), { fast: true });
+    expect(await cannot.run(setFastMode, { on: true })).toEqual(refused);
+    // Nor when the list there doesn't have the bot's model.
+    const unlisted = away(runs(true), { model: "sonnet", fast: true });
+    expect(await unlisted.run(setFastMode, { on: true })).toEqual(refused);
+    const unsaid = away(undefined, { model: "sonnet", fast: true });
+    expect(await unsaid.run(setFastMode, { on: true })).toBe(on);
+    for (const s of [can, cannot, unlisted, unsaid]) expect(s.lines()).toEqual([]);
+  });
+
+  it("#4240: Undo on another computer is refused for a level its model there dropped, and never for what it hasn't said", async () => {
+    const dropped = away([model("opus", { isDefault: true })], { effort: "low" });
+    await dropped.run(setEffort, { effort: "high" });
+    dropped.says.models = [model("opus", { isDefault: true, efforts: ["high"] })];
+    expect(dropped.undo(dropped.changeOf(0)).receipt).toMatchObject({
+      status: "refused",
+      error: effortGoneRefusal("low"),
+    });
+    for (const [effort, shown] of [
+      ["low", "low"],
+      [null, null],
+    ] as const) {
+      // With nothing said, a change goes by this computer's list; its Undo names only what was set.
+      const s = away(undefined, { effort });
+      expect(await s.run(setEffort, { effort: "high" })).toContain("Your effort is now high.");
+      s.relist([model("opus", { isDefault: true, efforts: ["high"] })]);
+      expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+      expect(s.pip().effort).toBe(effort);
+      expect(s.lines()).toMatchObject([{ fromShown: shown, undone: true }]);
+    }
   });
 
   it("#4240: an older Undo is refused once the person chose since, even the very effort or fast mode the bot had set", async () => {

@@ -19,6 +19,8 @@ import {
   BotError,
   CLOSED_TO_MAX_BOTS,
   createBot,
+  diskNames,
+  listBotFiles,
   listBots,
   PICTURE_MAX_BYTES,
   readBot,
@@ -34,6 +36,7 @@ import {
   writeBot,
   writeBotFile,
 } from "../../src/index.ts";
+import { isOwnName } from "../../src/bots/files.ts";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
@@ -300,6 +303,64 @@ describe("bot folders", () => {
       expect(error).toBeInstanceOf(BotError);
       expect((error as BotError).code).toBe("unavailable");
       expect((error as BotError).message).not.toContain(root);
+    }
+  });
+
+  it("#2531: says which names of files the disk its bots are on holds, and leaves nothing there", () => {
+    const root = tempDir("bots-case-");
+    expect(diskNames(join(root, "none"))).toEqual({
+      ...{ takesNames: false, tellsCaseApart: false, tellsAccentsApart: false },
+    });
+    const { takesNames, tellsCaseApart, tellsAccentsApart } = diskNames(root);
+    expect(readdirSync(root)).toEqual([]);
+    const odd = join(root, "Caf\u00e9 :?");
+    try {
+      mkdirSync(odd);
+    } catch {
+      // As it said.
+    }
+    expect(existsSync(odd)).toBe(takesNames);
+    rmSync(odd, { recursive: true, force: true });
+    for (const [names, apart] of [
+      [["Notes.md", "notes.md"], tellsCaseApart],
+      [["Caf\u00e9.md", "Cafe\u0301.md"], tellsAccentsApart],
+    ] as const) {
+      for (const name of names) writeFileSync(join(root, name), "One.");
+      expect(readdirSync(root)).toHaveLength(apart ? 2 : 1);
+      for (const name of names) rmSync(join(root, name), { force: true });
+    }
+  });
+
+  it("#5249: a bot's note may have any name that is one part of a path and isn't hidden, and is listed under it", () => {
+    const root = tempDir("bots-names-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "claude" });
+    const listed = () =>
+      listBotFiles(root, id).flatMap(({ name }) => (name.startsWith("memory/") ? [name] : []));
+    const signs = diskNames(root).takesNames ? " 9:10" : "";
+    const names = [`memory/Caf\u00e9 notes${signs}.md`, "memory/plan.md"];
+    for (const name of names) {
+      writeBotFile(root, id, name, "Kept.", null);
+      expect(readBotFile(root, id, name).text).toBe("Kept.");
+    }
+    expect(listed().toSorted()).toEqual(names);
+    for (const name of [".a", "..", "", "a\\b", "a\nb", "a\u2028b", "a\ufffdb", "con"])
+      for (const path of [`memory/${name}.md`, `memory/${name}/b.md`, `skills/${name}/SKILL.md`])
+        expect(() => writeBotFile(root, id, path, "No.", null)).toThrow(
+          "not one of the bot's files",
+        );
+    expect(listed()).toHaveLength(2);
+  });
+
+  it("#2531: on Windows a file's name is also one that names that file alone, as it is written", () => {
+    const every = ["plan.md", "Caf\u00e9 notes.md", "a~b.md", "console.md", "con notes.md"];
+    const elsewhere = [
+      ...["a:b.md", "a<b.md", "a>b.md", 'a"b.md', "a|b.md", "a?b.md", "a*b.md", "x::$DATA"],
+      ...["a.md.", "a.md ", "con .md", "nul ", "ABCDEF~1.md"],
+    ];
+    for (const platform of ["win32", "darwin", "linux"] as const) {
+      expect(every.filter((name) => !isOwnName(name, platform))).toEqual([]);
+      const refused = elsewhere.filter((name) => !isOwnName(name, platform));
+      expect(refused).toEqual(platform === "win32" ? elsewhere : []);
     }
   });
 

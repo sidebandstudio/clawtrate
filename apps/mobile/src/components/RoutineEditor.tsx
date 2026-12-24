@@ -93,7 +93,7 @@ import {
   zoneCity,
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
-import { allTimeZones } from "../presentation/routines.ts";
+import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
@@ -214,6 +214,10 @@ export function RoutineEditor({
   );
   const live = cached ?? (read.status === "ready" ? (read.value ?? undefined) : undefined);
   const initial = mode.mode === "edit" ? mode.routine : undefined;
+  // Someone else's routine: its name and words are only read here, and its time stays this person's.
+  const theirs = initial && othersRoutine(live ?? initial, connection);
+  // In the Bot row's grey, so they don't look like fields to type in.
+  const onlyRead = theirs ? [foregroundStyle({ type: "hierarchical", style: "secondary" })] : [];
   const [original, setOriginal] = useState<RoutineFields | null>(() =>
     initial ? fieldsOf(initial) : null,
   );
@@ -967,7 +971,8 @@ export function RoutineEditor({
                     onSubmit(() => {
                       if (mode.mode === "new") void textRef.current?.focus();
                     }),
-                    ...off,
+                    disabled(busy || !!theirs),
+                    ...onlyRead,
                   ]}
                 />
                 {/* A row, not a footer: a footer coming and going rebuilds the section, and the
@@ -987,11 +992,20 @@ export function RoutineEditor({
                   axis="vertical"
                   value={draft.text}
                   onChange={(text) => set({ text })}
-                  modifiers={[lineLimit({ min: 3, max: 12 }), ...off]}
+                  modifiers={[
+                    lineLimit({ min: 3, max: 12 }),
+                    disabled(busy || !!theirs),
+                    ...onlyRead,
+                  ]}
                 />
                 {errors.text && (
                   <Text testID="routine-instruction-error" modifiers={danger}>
                     {errors.text}
+                  </Text>
+                )}
+                {theirs && (
+                  <Text testID="routine-theirs" modifiers={muted}>
+                    {redact(theirs.why)}
                   </Text>
                 )}
               </Section>

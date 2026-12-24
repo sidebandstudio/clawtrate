@@ -91,6 +91,7 @@ vi.mock("electron", () => {
     enableSandbox() {},
     setAppUserModelId() {},
     getVersion: () => "1.0.0",
+    getSystemLocale: () => "en-US",
     getAppPath: () => electron.appDir,
     getPath: () => electron.appDir,
     setPath: (_name: string, path: string) => electron.userData.push(path),
@@ -142,6 +143,7 @@ vi.mock("electron", () => {
     // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
     systemPreferences: {
       isTrustedAccessibilityClient: () => false,
+      getUserDefault: () => false,
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},
       subscribeNotification: () => 0,
@@ -174,8 +176,12 @@ vi.mock("../src/host/runtime.ts", async () => {
         onDevicePaired: () => () => {},
         // Another device marked as the person's own, said once (#4146).
         onDeviceMarked: () => () => {},
+        // Another device that joined as this person, said once.
+        onDeviceJoined: () => () => {},
         // What a bot asks of the person's computers, carried out by the app (#3873).
         carryComputers: () => () => {},
+        // What a bot asks of the app's own settings, carried out by the app (#3873).
+        carryAppSettings: () => () => {},
       },
       info: {},
       policy: {},
@@ -183,7 +189,6 @@ vi.mock("../src/host/runtime.ts", async () => {
       session: () => ({
         apply: async () => undefined,
         openTasks: () => new Set(["task-1"]),
-        computerViewer: () => null,
         dispose() {},
       }),
       handedFile: (stamp: unknown, taskId: string, fileId: string) =>

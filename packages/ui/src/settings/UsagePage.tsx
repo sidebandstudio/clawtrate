@@ -590,11 +590,11 @@ const PRICES_READ = new Date(`${PRICE_SOURCES.claude.read}T12:00:00`).toLocaleDa
   year: "numeric",
 });
 
-/** Under the API equivalent, how much of the use it covers, where that isn't all of it. */
-const coverage = (covered: number) =>
+/** Under the API equivalent: that nobody owes it, and how much of the use it covers, unless all. */
+export const costNote = (covered: number) =>
   covered < 1
-    ? `Prices cover ${Math.min(99, Math.max(1, Math.floor(covered * 100)))}% of tokens`
-    : undefined;
+    ? `Not a bill · Prices cover ${Math.min(99, Math.max(1, Math.floor(covered * 100)))}% of tokens`
+    : "Not a bill";
 
 /**
  * The large figures, each choosing what the chart shows; the lines; the chart; its range and View
@@ -643,7 +643,7 @@ function Report({
     none[kind]
       ? MISSING_WORDS[none[kind]]
       : kind === "cost" && cost
-        ? coverage(cost.covered)
+        ? costNote(cost.covered)
         : undefined;
   const bucket = (start: number) => bucketName(start, view.every, zone, view.every === "hour");
   const counted = history.countedFrom;
@@ -939,7 +939,7 @@ function Quota({
 }
 
 /** Each plan's limits on the engine: what is left in each window, and when it resets. */
-function PlanLimits({
+export function PlanLimits({
   tone,
   onOpenAccount,
 }: {
@@ -994,7 +994,11 @@ function PlanLimits({
         </p>
       </SettingsGroup>
     );
-  const plans = plansOf(accounts, limits).map(({ account, windows: read, none, endedAt }) => {
+  // With a team, only the plans whose limits this person is told; with none, no group at all.
+  const hidden = limits.providers.flatMap((each) => (each.notTold ? [each.account] : []));
+  const told = plansOf(accounts, limits).filter(({ account }) => !hidden.includes(account.id));
+  if (told.length === 0 && hidden.length > 0) return null;
+  const plans = told.map(({ account, windows: read, none, endedAt }) => {
     const name = providerName(account, accounts);
     const windows = read.map((each) =>
       each.readAt === undefined && limits.updatedAt !== null

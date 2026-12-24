@@ -79,17 +79,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
     }
 
-    test("#4187: over a message is the service it came from, and the bar over the message field asks what its card asks", async ({
+    test("#4187: over a message is the account it came from, and the bar over the message field asks what its card asks", async ({
       page,
     }) => {
       const asked = page.getByTestId("transcript-turn").and(page.locator('[data-role="user"]'));
       const bar = page.getByTestId("needs-you");
       await open(page, "late");
-      await expect(asked.getByTestId("message-via")).toHaveText("From Slack");
+      await expect(asked.getByTestId("message-via")).toHaveText("Your Slack account");
       await expect(bar).toContainText("Answer this now?");
       await open(page, "unnamed");
-      await expect(asked.getByTestId("message-via")).toHaveText("From Discord");
+      await expect(asked.getByTestId("message-via")).toHaveText("Your Discord account");
       await expect(bar).toContainText("Post this in Discord?");
+    });
+
+    test("#4187: a chat names the account each message from Slack came from, and none over one from Clawtrate", async ({
+      page,
+    }) => {
+      await open(page, "accounts");
+      const chat = page.getByTestId("transcript");
+      await expect(chat.getByTestId("message-via")).toHaveText([
+        "Your Slack account",
+        "A Slack account",
+      ]);
+      await expect(chat.getByTestId("message-from")).toHaveCount(0);
+      await expect(chat.getByTestId("service-card")).toHaveCount(0);
+      await picture(chat, `service-accounts-dark-${size.name}.png`);
+      await pictureOnly(page).toHaveScreenshot(`service-accounts-chat-dark-${size.name}.png`);
     });
 
     test("#4187: Post by keyboard names the answer shown, goes once, and focus is on what became of it", async ({

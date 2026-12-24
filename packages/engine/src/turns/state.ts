@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
@@ -153,6 +154,10 @@ function recoveryOfRow(row: Row): { recovery?: TurnRecovery } {
   return recovery === undefined ? {} : { recovery };
 }
 
+/** Why a retry in `state` was cancelled, from its row's `why`: null on one that wasn't. */
+export const whyOf = (state: unknown, why: unknown): RetryWhy | null =>
+  why == null ? (state === "cancelled" ? "missed" : null) : (String(why) as RetryWhy);
+
 /** A row's retry, without the parts it does not have. */
 function retryOfRow(row: Row): { retry?: TurnRetry } {
   if (row.retry_json == null) return {};
@@ -160,15 +165,16 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
     at: number;
     subscriptionId: string;
     state: TurnRetry["state"];
-    why: RetryWhy | null;
+    why: string | null;
     retryTurnId: string | null;
   };
+  const why = whyOf(kept.state, kept.why);
   return {
     retry: {
       at: kept.at,
       subscriptionId: kept.subscriptionId,
       state: kept.state,
-      ...(kept.why === null ? {} : { why: kept.why }),
+      ...(why === null ? {} : { why }),
       ...(kept.retryTurnId === null ? {} : { retryTurnId: kept.retryTurnId }),
     },
   };
@@ -362,6 +368,7 @@ type TurnView = Pick<
   | "turn"
   | "runningTurn"
   | "activeTurns"
+  | "tasksAtWork"
   | "turnsAt"
   | "turnOfMessage"
   | "lastTurn"
@@ -373,13 +380,16 @@ type TurnView = Pick<
   | "pendingHandoffsTo"
   | "handoffOf"
   | "targetEnd"
+  | "item"
   | "itemInput"
   | "startingCalls"
   | "itemStartedTask"
   | "request"
   | "answeredBy"
   | "personSpokeIn"
+  | "newestFailed"
   | "openRequests"
+  | "everyOpenRequest"
   | "requestsOf"
   | "stopAskingCard"
   | "stopAskingRefused"
@@ -399,7 +409,7 @@ type TurnView = Pick<
 
 export function turnView(db: DatabaseSync): TurnView {
   const turn = (sql: string, ...values: string[]): Turn | undefined => {
-    const row = db.prepare(sql).get(...values);
+    const row = stmt(db, sql).get(...values);
     return row === undefined ? undefined : toTurn(row);
   };
   return {
@@ -422,6 +432,14 @@ export function turnView(db: DatabaseSync): TurnView {
         .prepare(`${TURNS} WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid`)
         .all(taskId)
         .map(toTurn),
+    tasksAtWork: () =>
+      db
+        .prepare(
+          `SELECT task_id FROM turns WHERE status IN ('queued', 'running')
+           UNION SELECT task_id FROM retries WHERE state = 'scheduled' ORDER BY task_id`,
+        )
+        .all()
+        .map((row) => String(row.task_id)),
     turnsAt: (taskId, at) =>
       db
         .prepare(
@@ -499,6 +517,10 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(taskId);
       return row?.ended == null ? undefined : (String(row.ended) as TargetEnd);
     },
+    item(turnId, itemId) {
+      const row = db.prepare(`${ITEMS} WHERE turn_id = ? AND id = ?`).get(turnId, itemId);
+      return row === undefined ? undefined : toItem(row);
+    },
     itemInput(turnId, itemId) {
       const row = db
         .prepare("SELECT input_json FROM items WHERE turn_id = ? AND id = ?")
@@ -542,6 +564,29 @@ export function turnView(db: DatabaseSync): TurnView {
                AND COALESCE(requests.answered_at, 0) > ?))`,
         )
         .get(turnId, after, after) !== undefined,
+    newestFailed(botId) {
+      const failed = db
+        .prepare(
+          `SELECT turns.id, turns.ended_at, turns.subscription_id FROM tasks
+             JOIN turns ON turns.task_id = tasks.id AND turns.status = 'failed'
+           WHERE tasks.bot_id = ? ORDER BY turns.ended_at DESC, turns.rowid DESC LIMIT 1`,
+        )
+        .get(botId);
+      if (failed === undefined) return undefined;
+      // Asked for that one alone, never for each run of the bot's that failed.
+      const later = db
+        .prepare(
+          `SELECT EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
+               AND turns.status = 'finished'
+             WHERE tasks.bot_id = ?1 AND turns.started_at > ?2) AS since,
+             EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
+               AND turns.status IN ('finished', 'running') AND turns.id <> ?3
+             WHERE tasks.bot_id = ?1 AND turns.started_at >= ?2
+               AND turns.subscription_id IS ?4 AND ${MODEL} IS (SELECT ${MODEL} FROM turns WHERE turns.id = ?3)) AS same`,
+        )
+        .get(botId, Number(failed.ended_at), failed.id!, failed.subscription_id!)!;
+      return { id: String(failed.id), since: later.since === 1, same: later.same === 1 };
+    },
     stopAskingCard(botId) {
       const row = db
         .prepare(
@@ -603,6 +648,15 @@ export function turnView(db: DatabaseSync): TurnView {
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
         .all(taskId)
+        .map(toRequest),
+    everyOpenRequest: () =>
+      db
+        .prepare(
+          `SELECT requests.* FROM requests JOIN turns ON turns.id = requests.turn_id
+           WHERE requests.status = 'open'
+           ORDER BY turns.status = 'running' DESC, requests.rowid`,
+        )
+        .all()
         .map(toRequest),
     mailAsked: (turnId) =>
       db
@@ -981,7 +1035,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     ).run(value(event, "turnId"));
     // Its bot is told the task's name here, which stays in what it was given when it changes later.
     db.prepare(
-      `UPDATE turns SET read_unproven = 1 WHERE id = ? AND EXISTS (SELECT 1 FROM tasks
+      `UPDATE turns SET read_unproven = MAX(read_unproven, 1) WHERE id = ? AND EXISTS (SELECT 1 FROM tasks
          WHERE tasks.id = turns.task_id AND title_person IS NOT NULL AND title_person IS NOT ?)`,
     ).run(value(event, "turnId"), localPerson(db));
     // Given again, in a new conversation that holds them too: what was given late with the turn's

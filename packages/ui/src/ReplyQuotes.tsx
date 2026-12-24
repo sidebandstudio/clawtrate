@@ -18,6 +18,7 @@ import { addQuote, type QuotePlace } from "./quotes.ts";
 import { DRAWN_BRIEF, quotedInBrief, selectedInBrief, storedWordsOf } from "./brief/quote.ts";
 import { ASK_WORDS, inSight } from "./work/ask-about-this.tsx";
 import { openFoldsAround } from "./folds.ts";
+import { keepShown } from "./reading-line.ts";
 
 const MARKDOWN =
   '.msg[data-role="assistant"] > .bubble > [data-markdown], .msg[data-role="assistant"] > .bubble > .cut-text > [data-markdown]';
@@ -421,6 +422,7 @@ export function QuoteNavigation({
     const { scroll, ranges } = back;
     const rect = ranges[0]!.getClientRects()[0]!;
     scroll.scrollBy(0, rect.top - scroll.getBoundingClientRect().top - scroll.clientHeight / 3);
+    keepShown(ranges[0]!.startContainer);
     CSS.highlights.set("quoted", new Highlight(...ranges));
     const timer = setTimeout(() => CSS.highlights.delete("quoted"), 2200);
     return () => {
@@ -453,6 +455,7 @@ export function QuoteNavigation({
               );
               if (button) {
                 back.scroll.scrollBy(0, button.getBoundingClientRect().top - back.top);
+                keepShown(button);
                 button.focus({ preventScroll: true });
               }
               setBack(null);

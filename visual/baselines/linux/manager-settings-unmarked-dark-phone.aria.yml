@@ -1,0 +1,12 @@
+- status
+- region "studio Your bots":
+  - button "Back to Computers"
+  - heading "studio Your bots" [level=3]
+  - text: Connected · with a setup code
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - text: This device isn't marked as yours, so it can't show these. Mark it in Settings › Computers on studio.
+  - button "Details"
+  - button "Remove studio from this Mac…"
+  - status
+- status

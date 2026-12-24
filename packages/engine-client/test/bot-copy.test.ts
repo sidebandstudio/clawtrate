@@ -1,19 +1,29 @@
 // Duplicate, Export and Import a bot through the session, against a real engine in this process.
 import { randomUUID } from "node:crypto";
 import type * as Fs from "node:fs";
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
-import type { AgentModel } from "@clawtrate/agents";
+import type { AgentAdapter, AgentModel } from "@clawtrate/agents";
 import {
   AttachmentStore,
+  CHANGED_WHILE_CHOOSING,
   validateAttachmentMeta,
   writeBotFile,
   type BotFile,
   type BridgeSession,
 } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
-import { createEngineSession } from "../src/index.ts";
+import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 /** What a test does as the engine opens a file. */
@@ -42,10 +52,11 @@ class HostStore extends AttachmentStore {
   }
 }
 
-async function setUp(options: Parameters<typeof peer>[1] = {}) {
-  const { address, home } = await engine([], {
-    look: async () => ({ found: true, signedIn: true, models: MODELS }),
-  });
+async function setUp(
+  options: Parameters<typeof peer>[1] = {},
+  look: AgentAdapter["look"] = async () => ({ found: true, signedIn: true, models: MODELS }),
+) {
+  const { address, home } = await engine([], { look });
   const me = await peer(address, options);
   await until(me.client, (state) => state.accounts.models.some((each) => each.id === "gpt-a"));
   const store = new HostStore();
@@ -108,6 +119,16 @@ const FILE: BotFile = {
   instructions: { "AGENTS.md": "Be brief.\n", "SOUL.md": "Keeps the garden.\n" },
 };
 
+/** A PNG that says it is this large, with nothing drawn in it. */
+function headOf(width: number, height: number): string {
+  const bytes = Buffer.alloc(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+  bytes.write("IHDR", 12, "latin1");
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return `data:image/png;base64,${bytes.toString("base64")}`;
+}
+
 describe("a bot copied, exported and imported on the engine", () => {
   it("duplicates a bot with its instructions, job and settings", async () => {
     const { me } = await setUp();
@@ -151,9 +172,10 @@ describe("a bot copied, exported and imported on the engine", () => {
   async function givenAda(
     then: (path: string) => void,
     reshape?: (frame: Record<string, unknown>) => void,
+    rewrite?: (frame: Record<string, unknown>) => void,
   ) {
     const { address, home } = await engine([]);
-    const me = await peer(address, reshape && { reshape });
+    const me = await peer(address, { ...(reshape && { reshape }), ...(rewrite && { rewrite }) });
     const botId = await bot(me, "Ada", "Helps with the garden.");
     await me.client.call("bot.reference.add", { botId, name: "trip.txt", text: "Platform 4.\n" });
     const path = join(home, "bots", botId, "references", "trip.txt");
@@ -163,7 +185,7 @@ describe("a bot copied, exported and imported on the engine", () => {
     onTestFinished(() => {
       disk.onOpen = undefined;
     });
-    const duplicate = async () =>
+    const duplicate = async (commandId?: string) =>
       me.apply({
         type: "duplicateBot",
         botId,
@@ -171,6 +193,7 @@ describe("a bot copied, exported and imported on the engine", () => {
         name: "Ada copy",
         copy: [],
         job: "",
+        ...(commandId !== undefined && { commandId }),
       });
     const names = () => me.client.state.bots.map((each) => each.name);
     return { me, botId, duplicate, names };
@@ -195,16 +218,36 @@ describe("a bot copied, exported and imported on the engine", () => {
 
   it("#4243: a copy stopped by a file that changed names it and leaves no bot, and works when tried again", async () => {
     let changed = false;
-    const { duplicate, names } = await givenAda((path) => {
+    const { me, botId, duplicate, names } = await givenAda((path) => {
       if (!changed) appendFileSync(path, "Or 5.\n");
       changed = true;
     });
-    expect(await duplicate()).toEqual({
-      kind: "not-sent",
-      message: "trip.txt changed while Ada was being copied. Try again.",
-    });
+    const changedLine = "trip.txt changed while Ada was being copied. Try again.";
+    expect(await duplicate("copy-1")).toEqual({ kind: "not-sent", message: changedLine });
     expect(names()).toEqual(["Ada"]);
+    // #1458: a look at that copy later says the same.
+    const looked = await me.apply({
+      type: "readBotMade",
+      commandId: "copy-1",
+      stamp: stamp(me.client),
+      copyOf: botId,
+    });
+    expect(looked).toEqual({ kind: "refused", message: changedLine });
     expect(await duplicate()).toMatchObject({ kind: "made" });
+  });
+
+  it("#1458: a copy that failed is never said to have been made and removed, also by an engine that can't look", async () => {
+    let older = false;
+    const { duplicate, names } = await givenAda(unreadable, undefined, (frame) => {
+      if (older && frame.kind === "bot.created") frame.kind = "bot.unheard-of";
+    });
+    const line =
+      "trip.txt can't be read, so Ada wasn't copied. Remove it from Ada's Knowledge, or try again.";
+    expect(await duplicate("copy-1")).toEqual({ kind: "not-sent", message: line });
+    expect(await duplicate("copy-1")).toEqual({ kind: "not-sent", message: line });
+    older = true;
+    expect(await duplicate("copy-1")).toMatchObject({ kind: "unconfirmed" });
+    expect(names()).toEqual(["Ada"]);
   });
 
   it("#4243: the file a failed copy names is one plain line, cut to what a file's name may take", async () => {
@@ -255,6 +298,7 @@ describe("a bot copied, exported and imported on the engine", () => {
       effort: "offered",
       defaultModel: "Codex picks",
       today: "GPT A",
+      runsOn: { agent: "codex", model: "gpt-a", effort: "high" },
     });
     const outcome = await importOf(session, me, id, "Ada two");
     if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
@@ -277,6 +321,7 @@ describe("a bot copied, exported and imported on the engine", () => {
     );
     expect(outcome).toEqual({
       kind: "not-sent",
+      why: "unsent",
       message:
         "Clawtrate can't read this file. Its AGENTS.md is larger than 1 MB. Nothing in it was used.",
     });
@@ -295,6 +340,7 @@ describe("a bot copied, exported and imported on the engine", () => {
       effort: "refused",
       defaultModel: "Codex picks",
       today: "GPT A",
+      runsOn: { agent: "codex", model: null, effort: null },
     });
     const outcome = await importOf(session, me, attach(store, file), "Wren");
     if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
@@ -305,6 +351,33 @@ describe("a bot copied, exported and imported on the engine", () => {
       ["AGENTS.md", "Be brief.\n"],
       ["SOUL.md", "Keeps the garden.\n"],
     ]);
+  });
+
+  it("#4240: checks a file's model by the subscription new bots start on, and makes the bot there", async () => {
+    const work = realpathSync(tempDir("engine-client-work-"));
+    const own: AgentModel = { ...MODELS[0]!, id: "gpt-c", name: "GPT C", efforts: ["max"] };
+    const { me, store, session } = await setUp({}, async ({ home }) => ({
+      ...{ found: true, signedIn: true },
+      models: home === work ? [own] : MODELS,
+    }));
+    await bot(me);
+    const added = { agent: "codex", name: "Work", home: work };
+    const id = (await me.client.command("subscription.add", added)).made[0]!;
+    await me.client.call("agents.look", { subscription: id });
+    await me.client.command("subscription.default.set", { agent: "codex", subscription: id });
+    await until(me.client, (state) =>
+      state.accounts.accounts.some((each) => each.startsHere && each.models !== undefined),
+    );
+    const check = (model: string, effort: string) =>
+      session.apply({ type: "checkBotImport", model, effort });
+    expect(await check("codex/gpt-a", "high")).toMatchObject({ model: "unlisted", today: "GPT C" });
+    expect(await check("codex/gpt-c", "max")).toMatchObject({ model: "listed", effort: "offered" });
+    const file = attach(store, { ...FILE, model: "codex/gpt-c", effort: "max" });
+    const outcome = await importOf(session, me, file, "Wren");
+    if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+    expect(me.client.bot(outcome.plan.botId)).toMatchObject({
+      ...{ subscription: id, model: "gpt-c", effort: "max" },
+    });
   });
 
   it("refuses, in its whole words, what the engine wouldn't take, before anything is made", async () => {
@@ -320,6 +393,7 @@ describe("a bot copied, exported and imported on the engine", () => {
     const quoted = '"'.repeat(1_000_000);
     const refused = (reason: string) => ({
       kind: "not-sent",
+      why: "unsent",
       message: `Clawtrate can't read this file. ${reason} Nothing in it was used.`,
     });
     for (const [file, reason] of [
@@ -337,12 +411,36 @@ describe("a bot copied, exported and imported on the engine", () => {
         "Its picture and instructions are too large together.",
       ],
       [{ ...FILE, picture: GIF }, "Its picture isn't a PNG, JPEG or WebP image."],
+      // #1458: from its head alone, never decoded.
+      [{ ...FILE, picture: headOf(60_000, 60_000) }, "Its picture is too large."],
+      [{ ...FILE, picture: headOf(8193, 1) }, "Its picture is too large."],
+      [{ ...FILE, picture: headOf(0, 128) }, "Its picture isn't a PNG, JPEG or WebP image."],
     ] as const) {
       const outcome = await importOf(session, me, attach(store, file), "Wren");
       expect(outcome, reason).toEqual(refused(reason));
     }
     expect(creates()).toHaveLength(sent);
     expect(me.client.state.bots).toHaveLength(before);
+  });
+
+  it("#1458: a picture larger than a file holds is handed over to be drawn smaller, but not past what a window takes", async () => {
+    const { me, home, store, session } = await setUp();
+    const botId = await bot(me);
+    const small = headOf(128, 128);
+    const at = stamp(me.client);
+    await me.apply({ type: "setBotPicture", botId, avatar: small, expected: null, stamp: at });
+    const exported = (of: BridgeSession) => of.apply({ type: "readBotExport", botId });
+    expect((await exported(session)).picture).toEqual({ kind: "inline", url: small });
+    // As a bot brought over keeps its own.
+    const file = join(home, "bots", botId, "picture.png");
+    const large = Buffer.concat([readFileSync(file), Buffer.alloc(300_000)]);
+    writeFileSync(file, large);
+    const url = `data:image/png;base64,${large.toString("base64")}`;
+    expect((await exported(session)).picture).toEqual({ kind: "large", url });
+    const window = createEngineSession(me.client, { attachments: store, maxResultChars: 262_144 });
+    const read = await exported(window);
+    expect(read.picture).toEqual({ kind: "unfit", tooLarge: true });
+    expect(read.files["SOUL.md"]).toMatchObject({ state: "present" });
   });
 
   it("imports a label longer than the engine keeps cut to its 40 characters", async () => {
@@ -421,6 +519,7 @@ describe("a bot copied, exported and imported on the engine", () => {
     );
     expect(await importShown(session, me, id, "Wren")).toEqual({
       kind: "not-sent",
+      why: "unsent",
       message:
         "Clawtrate can't read this file. It has a file named “../../escape.txt”, a name Clawtrate can't use. Nothing in it was used.",
     });
@@ -438,6 +537,7 @@ describe("a bot copied, exported and imported on the engine", () => {
     const id = attach(store, { ...FILE, references: [TRIP] });
     expect(await importOf(session, me, id, "Wren")).toEqual({
       kind: "not-sent",
+      why: "unsent",
       message: "This bot comes with files. Import it on your Mac.",
     });
     expect(me.client.state.bots).toHaveLength(before);
@@ -524,5 +624,320 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(outcome).toMatchObject({ kind: "made", notAdded: ["trip.txt"], unsure: true });
     expect(me.sockets.at(-1)!.requested).toBe(other.address);
     expect(me.sockets.at(-1)!.sent.map((frame) => frame.kind)).not.toContain("bot.references");
+  });
+});
+
+describe("#1458 a bot whose making stopped half way", () => {
+  /** Add Bot's press for `file`, and each try of it: the same request under the same id. */
+  const press = (at: Awaited<ReturnType<typeof setUp>>, file: BotFile, name = "Robin") => {
+    const { me, store, session } = at;
+    const commandId = `press-${randomUUID()}`;
+    return {
+      /** `again`: a try after one without an answer. `on`: the connection the app took it for. */
+      add: (again = false, on = read(me)) =>
+        session.apply({
+          type: "importBot",
+          attachmentId: attach(store, file),
+          stamp: on,
+          name,
+          job: "",
+          commandId,
+          ...(again && { again }),
+          runsOn: { agent: "codex", model: null, effort: null },
+          references: true,
+        }),
+      look: () => session.apply({ type: "readBotMade", commandId, stamp: stamp(me.client) }),
+      give: (botId: string) =>
+        session.apply({
+          type: "giveBotFiles",
+          botId,
+          stamp: stamp(me.client),
+          attachmentId: attach(store, file),
+        }),
+    };
+  };
+  const LOST = { kind: "unconfirmed", name: "Robin", listed: null, botId: null };
+  const named = (me: Peer, name = "Robin") =>
+    me.client.state.bots.filter((each) => each.name === name);
+  const creates = (me: Peer) =>
+    me.sockets.flatMap((each) => each.sent).filter((frame) => frame.kind === "bot.create");
+
+  /** Once the connection is lost: a new one to the same engine. */
+  async function back(me: Peer) {
+    await until(me.client, (state) => state.connection.status !== "connected");
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(me.client, (state) => state.connection.status === "connected");
+  }
+
+  it("#1458: a connection that ends after the engine made the bot and before its answer leaves it unknown, and a look finds that one bot", async () => {
+    const at = await setUp();
+    const { me } = at;
+    await bot(me);
+    const { add, look } = press(at, FILE);
+    me.hold.when = (frame) =>
+      frame.t === "result" && creates(me).some((each) => each.id === frame.id);
+    me.hold.onHeld = () => me.sockets.at(-1)!.socket.terminate();
+    expect(await add()).toEqual(LOST);
+    me.hold.when = null;
+    await back(me);
+
+    const became = await look();
+    expect(became).toEqual({ kind: "made", botId: named(me)[0]?.id });
+    // Tried again all the same, it is that bot.
+    expect(await add()).toMatchObject({ kind: "made", plan: { botId: named(me)[0]!.id } });
+    expect(named(me)).toHaveLength(1);
+  });
+
+  it("#1458: a request that arrives after a look found nothing, and Try again, make one bot", async () => {
+    let kept: Record<string, unknown> | undefined;
+    const at = await setUp({
+      withhold: (frame) => {
+        if (kept !== undefined || JSON.stringify(frame.payload)?.includes("Robin") !== true)
+          return false;
+        kept = frame;
+        return true;
+      },
+    });
+    const { me } = at;
+    await bot(me);
+    const { add, look } = press(at, FILE);
+    const adding = add();
+    await vi.waitFor(() => expect(kept).toBeDefined());
+    me.sockets.at(-1)!.socket.terminate();
+    expect(await adding).toEqual(LOST);
+    await back(me);
+    expect(await look()).toEqual({ kind: "none" });
+
+    me.sockets.at(-1)!.socket.send(JSON.stringify(kept));
+    const again = await add();
+    expect(again).toMatchObject({ kind: "made" });
+    me.sockets.at(-1)!.socket.send(JSON.stringify(kept));
+    expect(await look()).toEqual({ kind: "made", botId: named(me)[0]!.id });
+    expect(named(me)).toHaveLength(1);
+  });
+
+  it("#1458: a bot of the same name that someone else made isn't taken for it", async () => {
+    let cut = true;
+    const at = await setUp({
+      withhold: (frame) =>
+        cut && frame.kind === "bot.create" && JSON.stringify(frame.payload).includes("garden.\\n"),
+    });
+    const { me } = at;
+    await bot(me);
+    const { add, look } = press(at, FILE);
+    const adding = add();
+    await vi.waitFor(() => expect(creates(me)).toHaveLength(2));
+    me.sockets.at(-1)!.socket.terminate();
+    expect(await adding).toEqual(LOST);
+    await back(me);
+    cut = false;
+    const theirs = await bot(me, "Robin", "Counts the trains.");
+
+    expect(await look()).toEqual({ kind: "none" });
+    const refused = "Another bot is already called Robin.";
+    expect(await add()).toEqual({ kind: "not-sent", message: refused });
+    // The refusal is that press's own from then on.
+    expect(await look()).toEqual({ kind: "refused", message: refused });
+    expect(named(me).map((each) => each.id)).toEqual([theirs]);
+  });
+
+  /** A press for a file that comes with `references`, whose answer is lost with the bot made. */
+  async function lostWith(
+    references: { name: string; text: string }[],
+    options: Parameters<typeof setUp>[0] = {},
+  ) {
+    const at = await setUp(options);
+    const { me, home } = at;
+    await bot(me);
+    const { add, look, give } = press(at, { ...FILE, references });
+    me.hold.when = (frame) =>
+      frame.t === "result" && creates(me).some((each) => each.id === frame.id);
+    me.hold.onHeld = () => me.sockets.at(-1)!.socket.terminate();
+    expect(await add()).toEqual(LOST);
+    me.hold.when = null;
+    await back(me);
+    const botId = await until(me.client, () => named(me)[0]?.id);
+    const path = (name: string) => join(home, "bots", botId, "references", name);
+    /** The bot writes a file of its own there, as in one of its turns. */
+    const writes = (name: string, text: string) => {
+      mkdirSync(join(home, "bots", botId, "references"), { recursive: true });
+      writeFileSync(path(name), text);
+    };
+    const text = (name: string) => readFileSync(path(name), "utf8");
+    return { me, add, look, give, botId, writes, text };
+  }
+
+  it("#1458: a file the bot was given and somebody edited since stays as it is, found or tried again", async () => {
+    const { me, add, look, give, botId, writes, text } = await lostWith([TRIP, NOTES]);
+    expect(await look()).toEqual({ kind: "made", botId });
+    expect(await give(botId)).toEqual({ notAdded: [] });
+    expect(await has(me, botId)).toEqual(["notes.txt", "trip.txt"]);
+    const edited = `${TRIP.text}Seat 12.\n`;
+    writes(TRIP.name, edited);
+    expect(await has(me, botId)).toEqual(["notes.txt"]);
+
+    expect(await give(botId)).toEqual({ notAdded: [] });
+    const again = await add(true);
+    expect(again).toMatchObject({ kind: "made", plan: { botId } });
+    expect(again).not.toHaveProperty("notAdded");
+    expect(text(TRIP.name)).toBe(edited);
+  });
+
+  it("#1458: a file the bot wrote itself by then stays as it is, found or tried again", async () => {
+    const { add, look, give, botId, writes, text } = await lostWith([TRIP, NOTES]);
+    expect(await look()).toEqual({ kind: "made", botId });
+    writes(NOTES.name, "Written by the bot.\n");
+    expect(await give(botId)).toEqual({ notAdded: [] });
+    expect(text(NOTES.name)).toBe("Written by the bot.\n");
+    expect(text(TRIP.name)).toBe(TRIP.text);
+    expect(await add(true)).not.toHaveProperty("notAdded");
+    expect(text(NOTES.name)).toBe("Written by the bot.\n");
+  });
+
+  it("#1458: on an engine that would write over them, Try again gives none that could be there, and says so", async () => {
+    // Such an engine knows neither the look nor `onlyNew`.
+    const { me, add, botId, writes, text } = await lostWith([TRIP, NOTES, PRICES], {
+      rewrite: (frame) => {
+        if (frame.kind === "bot.created") frame.kind = "bot.unheard-of";
+        delete (frame.payload as { onlyNew?: true } | undefined)?.onlyNew;
+      },
+    });
+    await me.client.call("bot.reference.add", { botId, ...TRIP });
+    const edited = `${TRIP.text}Seat 12.\n`;
+    writes(TRIP.name, edited);
+    writes(NOTES.name, "Written by the bot.\n");
+    expect(await add(true)).toMatchObject({
+      kind: "made",
+      plan: { botId },
+      notAdded: ["notes.txt", "Prices.csv"],
+      unsure: true,
+    });
+    expect(text(TRIP.name)).toBe(edited);
+    expect(text(NOTES.name)).toBe("Written by the bot.\n");
+  });
+
+  it("#1458: a try the app stops before it goes says it never went, unlike one the engine refuses", async () => {
+    const at = await setUp();
+    const { me } = at;
+    await bot(me);
+    const { add } = press(at, FILE);
+    const before = creates(me).length;
+    const on = read(me);
+    // Brought back to the same engine as a new target, before the try gets there.
+    expect(await add(true, { ...on, target: on.target + 1 })).toEqual({
+      kind: "not-sent",
+      message: CHANGED_WHILE_CHOOSING,
+      why: "unsent",
+    });
+    expect(creates(me)).toHaveLength(before);
+  });
+
+  it("#1458: a connection that goes before the bot is ready ends the wait at once, as no answer", async () => {
+    const at = await setUp();
+    const { me } = at;
+    await bot(me);
+    const { add, look } = press(at, FILE);
+    // The answer comes, and the list that shows the bot never does.
+    me.hold.when = (frame) => JSON.stringify(frame).includes('"Robin"') && frame.t !== "result";
+    let gone = false;
+    me.hold.onHeld = () => {
+      if (!gone) me.sockets.at(-1)!.socket.terminate();
+      gone = true;
+    };
+    // Nothing has brought the connection back yet.
+    expect(await add()).toMatchObject({ kind: "unconfirmed", name: "Robin" });
+    expect(me.client.state.connection.status).toBe("reconnecting");
+    me.hold.when = null;
+    await back(me);
+    expect(await look()).toEqual({ kind: "made", botId: named(me)[0]!.id });
+    expect(named(me)).toHaveLength(1);
+  });
+
+  it("#1458: a bot found afterwards is given only the files it misses, never over one it has by then", async () => {
+    const { me, look, give, botId, text } = await lostWith([TRIP, NOTES]);
+    expect(await look()).toEqual({ kind: "made", botId });
+    expect(await has(me, botId)).toEqual([]);
+
+    const mine = { name: TRIP.name, text: "Leaves at noon.\n" };
+    await me.client.call("bot.reference.add", { botId, ...mine });
+    expect(await give(botId)).toEqual({ notAdded: [] });
+    expect(await has(me, botId)).toEqual(["notes.txt", "trip.txt"]);
+    expect(text(TRIP.name)).toBe(mine.text);
+    expect(text(NOTES.name)).toBe(NOTES.text);
+  });
+
+  it("#1458: an engine from before the look says so, and Try again opens the bot it made", async () => {
+    const at = await setUp({
+      rewrite: (frame) => {
+        if (frame.kind === "bot.created") frame.kind = "bot.unheard-of";
+      },
+    });
+    const { me } = at;
+    await bot(me);
+    const { add, look } = press(at, FILE);
+    const first = await add();
+    expect(first).toMatchObject({ kind: "made" });
+    expect(await look()).toEqual({ kind: "older" });
+    expect(await add()).toEqual(first);
+    expect(named(me)).toHaveLength(1);
+  });
+
+  it("#1458: with no connection nothing is sent, and that is said; a bot made and removed since is too", async () => {
+    const at = await setUp();
+    const { me } = at;
+    await bot(me);
+    const { add, look } = press(at, FILE);
+    const outcome = await add();
+    if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+    const { botId } = outcome.plan;
+    await me.client.command("bot.remove", { botId });
+    await until(me.client, () => me.client.bot(botId)?.status === "removed");
+    expect(await look()).toEqual({ kind: "removed" });
+    expect(await add()).toMatchObject({ kind: "not-sent", why: "removed" });
+
+    const other = press(at, FILE, "Wren");
+    const before = creates(me).length;
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status !== "connected");
+    expect(await other.add()).toMatchObject({ kind: "not-sent", why: "offline" });
+    expect(await other.look()).toEqual({ kind: "unread" });
+    expect(creates(me)).toHaveLength(before);
+  });
+
+  it("#1458: Add Bot makes the bot on what the review showed, whatever the list says by then", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    const shown = await session.apply({
+      type: "checkBotImport",
+      model: "codex/gpt-a",
+      effort: "high",
+    });
+    expect(shown.runsOn).toEqual({ agent: "codex", model: "gpt-a", effort: "high" });
+    const outcome = await session.apply({
+      type: "importBot",
+      attachmentId: attach(store, FILE),
+      stamp: read(me),
+      name: "Robin",
+      job: "",
+      commandId: "as-shown",
+      // The review had no list to check the file's model by.
+      runsOn: { agent: "codex", model: null, effort: null },
+    });
+    if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+    expect(me.client.bot(outcome.plan.botId)).toMatchObject({ model: null, effort: null });
+  });
+
+  it("#1458: while the agent has given no list of its models, a file's model can't be checked", async () => {
+    const { address } = await engine([], { look: async () => ({ found: true, signedIn: true }) });
+    const me = await peer(address);
+    await bot(me);
+    const check = (model: string) => me.apply({ type: "checkBotImport", model, effort: "high" });
+    expect(await check("codex/gpt-a")).toMatchObject({
+      model: "unknown",
+      effort: "unknown",
+      runsOn: { agent: "codex", model: null, effort: null },
+    });
+    // An agent that isn't offered here has no list to wait for.
+    expect(await check("nobody/gpt-a")).toMatchObject({ model: "unlisted", effort: "refused" });
   });
 });

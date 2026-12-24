@@ -1,0 +1,8 @@
+{
+  // The page in front of the channel service. A Worker takes an address only from a domain that
+  // Cloudflare runs. A page takes one from any.
+  "name": "clawtrate-chat",
+  "pages_build_output_dir": "public",
+  "compatibility_date": "2026-12-01",
+  "services": [{ "binding": "SERVICE", "service": "clawtrate-chat-service" }],
+}

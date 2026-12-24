@@ -33,13 +33,7 @@
     - heading "Dictation" [level=4]
     - button "Transcribe with OpenAI": Transcribe with Dictated audio goes to OpenAI. OpenAI
     - text: Language
-    - combobox "Language":
-      - option "Detect automatically" [selected]
-      - option "Deutsch"
-      - option "English (UK)"
-      - option "English (US)"
-      - option "Español"
-      - option "Français"
+    - 'button "Language: Detect automatically"': Detect automatically
     - text: Show microphone In testing
     - button "About Show microphone"
     - text: Dictated text appears as a draft for review.

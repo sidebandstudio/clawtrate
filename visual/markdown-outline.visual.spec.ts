@@ -206,6 +206,44 @@ for (const size of [SMALL, PHONE, WIDE])
     });
   });
 
+for (const size of [PHONE, WIDE])
+  test.describe(`markdown outline short ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#1500: in a short window the open list ends inside the reader's view, on a whole row", async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "garden-plan.md", "markdown");
+      await openList(page);
+      await items(page).filter({ hasText: "Rain barrel" }).click();
+      await reader(page).getByRole("button", { name: "Find in this file" }).click();
+      const bar = (await reader(page).getByTestId("reader-find").boundingBox())!;
+      const view = (await page.locator(".work-sections").boundingBox())!;
+      // 100 pixels of the view left under Find's bar: less than the list's least height was.
+      const below = size.height - (view.y + view.height);
+      await page.setViewportSize({
+        width: size.width,
+        height: Math.ceil(bar.y + bar.height + 100 + below),
+      });
+      await settle(page);
+      await openList(page);
+      await expect(list(page)).toBeVisible();
+      const at = await boxes(page);
+      expect(at.list.bottom).toBeLessThanOrEqual(at.view.bottom);
+      expect(at.scrolls).toBe(true);
+      expect((await rows(page)).whole).toBe(true);
+      // Every heading is still reached inside it.
+      await page.keyboard.press("End");
+      await expect(items(page).last()).toBeFocused();
+      const last = (await items(page).last().boundingBox())!;
+      expect(last.y).toBeGreaterThanOrEqual(at.list.top - 0.5);
+      expect(last.y + last.height).toBeLessThanOrEqual(at.list.bottom + 0.5);
+      await still(page);
+      await expect(page).toHaveScreenshot(`outline-short-dark-${size.name}.png`);
+    });
+  });
+
 /** The head's actions after the name, by their names, as `head-fold.ts` names them. */
 const HEAD_ACTIONS = [
   { id: "outline", button: "Outline", item: "Outline" },
@@ -308,6 +346,31 @@ test.describe("markdown outline from More", () => {
     await page.keyboard.press("Escape");
     await expect(list(page)).toBeHidden();
     await expect(head.getByTestId("reader-more")).toBeFocused();
+  });
+});
+
+test.describe("markdown outline Tab", () => {
+  test.use({ ...contextFor(WIDE, "dark"), reducedMotion: "reduce" });
+
+  test("#1500: Tab in the open list closes it and focus goes on to the next control; Shift+Tab to the one before", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "garden-plan.md", "markdown");
+    const outline = reader(page).getByRole("button", { name: "Outline", exact: true });
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+    for (const key of ["Tab", "Shift+Tab"]) {
+      // Where the key goes from the button itself, with the list closed.
+      await outline.focus();
+      await page.keyboard.press(key);
+      const next = await focused();
+      expect(next).not.toBe("Outline");
+      await openList(page);
+      await expect(items(page).first()).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(list(page)).toBeHidden();
+      expect(await focused()).toBe(next);
+    }
   });
 });
 

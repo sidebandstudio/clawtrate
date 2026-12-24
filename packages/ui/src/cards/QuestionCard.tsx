@@ -533,23 +533,7 @@ function PendingQuestion({
           </div>
         );
       })}
-      {readOnly && (
-        <>
-          <p className="request-ended">{QUESTION_WORDS.readOnly}</p>
-          {!env.connection.fullPairing && !env.connection.engine && (
-            <div className="request-actions">
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                onClick={() => void env.send({ type: "requestAccess" })}
-              >
-                {QUESTION_WORDS.requestAccess}
-              </button>
-            </div>
-          )}
-        </>
-      )}
+      {readOnly && !env.othersChat && <p className="request-ended">{QUESTION_WORDS.readOnly}</p>}
       {failure && !busy && (
         <p className="standing-error" role="alert">
           <b>{QUESTION_WORDS.couldNotSend}</b> {failure}

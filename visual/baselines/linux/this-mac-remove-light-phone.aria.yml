@@ -2,7 +2,7 @@
 - region "This Mac Your bots":
   - button "Back to Computers"
   - heading "This Mac Your bots" [level=3]
-  - text: Bots work while this Mac is on. Running
+  - text: Bots work while this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
   - heading "Phones and other apps" [level=4]
   - text: Connecting a phone isn't available yet.
@@ -13,9 +13,9 @@
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
   - button "Details"
-  - button "Remove This Mac from this app…"
-  - alertdialog "Remove This Mac from this app?":
-    - heading "Remove This Mac from this app?" [level=2]
+  - button "Remove this Mac from this app…"
+  - alertdialog "Remove this Mac from this app?":
+    - heading "Remove this Mac from this app?" [level=2]
     - paragraph: Its bots keep working. This app stops showing them and notifying you.
     - button "Cancel"
     - button "Remove"

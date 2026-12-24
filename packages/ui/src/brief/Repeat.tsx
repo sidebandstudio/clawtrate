@@ -30,6 +30,8 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { awayWords } from "../background-engine.ts";
+import { Select } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
 import { machineName } from "../format.ts";
@@ -42,6 +44,7 @@ import { notSentNote } from "../routines/refusals.ts";
 import { ROUTINE_SAID, UNDO } from "../routines/words.ts";
 import { botZones, ZoneSelect } from "../routines/ZoneSelect.tsx";
 import { itemIdentity } from "../hold-place.ts";
+import { keepShown } from "../reading-line.ts";
 import {
   briefHere,
   CHANGED_SINCE,
@@ -604,6 +607,7 @@ export function RepeatCard({
     if (quiet.current) return;
     reads.current?.holdPlace();
     head.current?.closest(".rrepeat-card")?.scrollIntoView({ block: "nearest" });
+    if (head.current) keepShown(head.current);
     head.current?.focus({ preventScroll: true });
   }, []);
   const set = (part: Partial<Choice>) => setChoice((each) => ({ ...each, ...part }));
@@ -673,18 +677,16 @@ export function RepeatCard({
             {botName}
           </span>
         ) : (
-          <select
-            className="b-select rrepeat-bot"
-            id={`${ids}-bot`}
+          <Select
+            label="Bot"
+            labelShown={false}
+            field={{ id: `${ids}-bot` }}
+            overPage
             value={choice.botId}
-            onChange={(event) => set({ botId: event.target.value })}
-          >
-            {bots.map((each) => (
-              <option key={each.id} value={each.id}>
-                {each.name}
-              </option>
-            ))}
-          </select>
+            none={botName}
+            choices={bots.map((each) => ({ value: each.id, label: each.name }))}
+            onChoose={(botId) => set({ botId })}
+          />
         )}
       </div>
       <div className="rrepeat-field">
@@ -746,10 +748,9 @@ export function RepeatCard({
             onChange={(event) => event.target.value && set({ time: event.target.value })}
           />
           <ZoneSelect
-            className="b-select rrepeat-zone"
             id={`${ids}-tz`}
+            overPage
             disabled={held}
-            label="Time zone"
             value={choice.tz}
             botName={botName}
             zones={botZones(routines, choice.botId)}
@@ -1512,7 +1513,7 @@ function RepeatHere({
           <p>
             {owner.name} couldn&apos;t write {pastDayWords(due, now, tz)}&apos;s brief
             {missed
-              ? `: ${machineName(env.connection)} was away at ${clockIn(due, tz)}.`
+              ? `: ${machineName(env.connection)} ${awayWords(env.connection)} at ${clockIn(due, tz)}.`
               : reason
                 ? `: ${reason}`
                 : "."}
@@ -1573,7 +1574,7 @@ function RepeatHere({
             )}
           </div>
         )
-      ) : admin && offered && !proposed && (!unverified || press === "down") ? (
+      ) : admin && offered && !env.othersChat && !proposed && (!unverified || press === "down") ? (
         <div className="rrepeat-offer" data-testid="repeat-offer">
           <p>
             {Number(start.time.slice(0, 2)) < 12

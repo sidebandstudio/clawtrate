@@ -325,6 +325,26 @@ test.describe("diagrams 320", () => {
     await expect(page).toHaveScreenshot("diagram-pie-many-dark-320.png");
   });
 
+  test("#1592: in a very narrow column Open larger is under Source, never over it", async ({
+    page,
+  }) => {
+    await open(page);
+    const pipeline = (await flowcharts(page)).nth(1);
+    const source = pipeline.locator(".md-diagram-source summary");
+    await expect(larger(pipeline)).toBeVisible();
+    const places = async () =>
+      Promise.all([source, larger(pipeline)].map(async (each) => (await each.boundingBox())!));
+    const [wideSource, wideLarger] = await places();
+    expect(Math.abs(wideSource!.y - wideLarger!.y)).toBeLessThan(wideSource!.height);
+    await pipeline.evaluate((figure) => ((figure as HTMLElement).style.width = "130px"));
+    await expect
+      .poll(async () => {
+        const [one, two] = await places();
+        return two!.y >= one!.y + one!.height;
+      })
+      .toBe(true);
+  });
+
   test("F-639: a wide flowchart is whole at 320, with its Open larger named beside Source", async ({
     page,
   }) => {
@@ -498,7 +518,7 @@ test.describe("diagrams behaviour", () => {
     await expect(page.getByText("How does signing in reach the gateway?")).toBeVisible();
   });
 
-  test("F-639: the large view keeps its picture through a redraw, until Close", async ({
+  test("F-639 #1592: the large view stays open through a redraw and shows the new picture, until Close", async ({
     page,
   }) => {
     await open(page);
@@ -506,6 +526,14 @@ test.describe("diagrams behaviour", () => {
     await picture.click();
     const large = page.getByTestId("picture-viewer");
     await expect(large).toBeVisible();
+    const before = await large.locator("img").getAttribute("src");
+    // Zoomed in twice past its actual size: where the redraw has to leave it.
+    const level = large.locator(".picture-zoom-level");
+    await large.getByRole("button", { name: "Actual size", exact: true }).click();
+    await expect(level).toHaveText("100%");
+    await page.keyboard.press("+");
+    await page.keyboard.press("+");
+    await expect(level).toHaveText("200%");
     // The theme changes while it is open: the block draws again in the new colours, and the view
     // never leaves the page, even for a moment.
     await page.evaluate(() => {
@@ -521,6 +549,9 @@ test.describe("diagrams behaviour", () => {
       await page.evaluate(() => (window as unknown as { viewerLeft: boolean }).viewerLeft),
     ).toBe(false);
     await expect(large).toHaveCount(1);
+    await expect(large.locator("img")).not.toHaveAttribute("src", before!);
+    await expect(large.locator("img")).toHaveAttribute("src", (await picture.getAttribute("src"))!);
+    await expect(level).toHaveText("200%");
     await page.keyboard.press("Escape");
     await expect(large).toHaveCount(0);
     // Closed, it doesn't come back when the next drawing arrives.

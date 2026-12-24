@@ -42,6 +42,9 @@ export type ArchivedTask = {
 
 export type ArchivedList = { tasks: ArchivedTask[]; more: boolean };
 
+/** The archived task a page starts after: the last one of the page before. */
+export type ArchivedPlace = { archivedAt: number; key: string };
+
 /** Archive or delete was asked of a task whose run is still active, without "Stop and …". */
 /** What an archive refused because the task is working says; it crosses the bridge as a message. */
 export const ACTIVE_RUN_MESSAGE = "This task is still working. Stop it first.";

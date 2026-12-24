@@ -25,9 +25,8 @@
   - alert:
     - paragraph: Otto couldn't finish this turn
     - button "Dismiss this error"
-    - paragraph: The reason is under Details.
+    - paragraph: "Could not resolve host: prices.example.invalid"
     - button "Try again"
     - button "Get help"
-    - button "Details"
   - group: Couldn't finish after 59s 2 actions
   - status

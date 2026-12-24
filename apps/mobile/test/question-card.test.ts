@@ -1305,6 +1305,7 @@ describe("a task's files on iPhone, on the engine", () => {
       sheet,
       cancel: () => {},
       later: () => {},
+      photosOff: () => false,
       write: async (_folder, name, bytes) => {
         written.push({ name, bytes });
         return "preview-file";

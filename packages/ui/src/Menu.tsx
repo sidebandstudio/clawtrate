@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { isTyped, typedOn, typedRow, type Typed } from "./type-ahead.ts";
 
 export type MenuEntry =
   | {
@@ -25,6 +26,10 @@ export type MenuEntry =
       label: string;
       checked: boolean;
       onSelect: () => void;
+      /** As an item's: shown, reachable, and announced as unavailable. */
+      disabled?: boolean;
+      /** The language its label is in, where it isn't the app's: it is read out and drawn in it. */
+      lang?: string;
       note?: string;
       hint?: string;
     }
@@ -59,9 +64,9 @@ export function menuInSight(): (() => void) | undefined {
 /**
  * A menu: role `menu` with `menuitem`s and `menuitemradio`s. It opens with focus
  * on the checked item, or else the first. Up and Down move and wrap, Home and
- * End go to the ends, Enter or Space chooses. Escape closes it and asks for
- * focus to return to the trigger, unless `onEscape` takes it first (a panel
- * that closes); Tab and a click outside close it.
+ * End go to the ends, letters go to the row they start, and Enter or Space
+ * chooses. Escape closes it and asks for focus to return to the trigger, unless
+ * `onEscape` takes it first (a panel that closes); Tab and a click outside close it.
  */
 export function Menu({
   label,
@@ -73,6 +78,8 @@ export function Menu({
   focusAt,
   onEscape,
   fitWindow = false,
+  overPage = false,
+  typed,
 }: {
   label: string;
   entries: MenuEntry[];
@@ -94,8 +101,26 @@ export function Menu({
    * row stays in reach however many it has (one taller than the window scrolls, by its style).
    */
   fitWindow?: boolean;
+  /** Drawn over everything on the page: nothing it opens in cuts it off or moves its place. */
+  overPage?: boolean;
+  /** The letter that opened it: it opens on the row that letter goes to. */
+  typed?: Typed | null;
 }) {
   const ref = useRef<HTMLUListElement>(null);
+  const word = useRef<Typed | null>(typed ?? null);
+  const rows = () => [...(ref.current?.querySelectorAll<HTMLElement>(".menu-item") ?? [])];
+  const typedTo = (items: HTMLElement[], from: number, text: string): HTMLElement | undefined =>
+    items[
+      typedRow(
+        items.map((each) => each.getAttribute("aria-label") ?? each.textContent ?? ""),
+        from,
+        text,
+      )
+    ];
+
+  useLayoutEffect(() => {
+    if (overPage) ref.current?.showPopover?.();
+  }, [overPage]);
 
   useLayoutEffect(() => {
     const menu = ref.current;
@@ -169,6 +194,11 @@ export function Menu({
       menu?.querySelector<HTMLElement>('[aria-checked="true"]') ??
       menu?.querySelector<HTMLElement>(".menu-item")
     )?.focus();
+    if (!typed) return;
+    const items = rows();
+    const checked = items.findIndex((each) => each.getAttribute("aria-checked") === "true");
+    typedTo(items, checked, typed.text)?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Only as it opens.
   }, []);
 
   useEffect(() => {
@@ -191,7 +221,7 @@ export function Menu({
   }, [onClose, trigger]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>(".menu-item") ?? [])];
+    const items = rows();
     const index = items.indexOf(document.activeElement as HTMLElement);
     let next: number | null = null;
     if (event.key === "ArrowDown") next = (index + 1) % items.length;
@@ -206,13 +236,25 @@ export function Menu({
     } else if (event.key === "Tab") {
       onClose(false);
       return;
+    } else if (isTyped(event)) {
+      const now = typedOn(word.current, event.key, event.timeStamp);
+      if (now === null) return;
+      const row = typedTo(items, index, now.text);
+      // A space chooses the row, as a button's own key, unless a row's name goes on with it.
+      if (event.key === " " && !row) return;
+      event.preventDefault();
+      word.current = now;
+      row?.focus();
     }
     if (next !== null) {
       event.preventDefault();
+      word.current = null;
       items[next]?.focus();
     }
   };
 
+  // Beside rows with a tick, a shortcut leaves the tick's column free: they all end on one line.
+  const ticks = entries.some((entry) => entry.kind === "radio");
   return (
     <ul
       ref={ref}
@@ -220,6 +262,7 @@ export function Menu({
       role="menu"
       aria-label={label}
       style={style}
+      popover={overPage ? "manual" : undefined}
       onKeyDown={onKeyDown}
     >
       {entries.map((entry, index) => {
@@ -271,10 +314,12 @@ export function Menu({
                   className="menu-item"
                   role="menuitemradio"
                   aria-checked={entry.checked}
+                  lang={entry.lang}
+                  aria-disabled={entry.disabled || undefined}
                   aria-label={entry.label}
                   aria-description={entry.note}
                   tabIndex={-1}
-                  onClick={entry.onSelect}
+                  onClick={entry.disabled ? undefined : entry.onSelect}
                 >
                   <span className="menu-item-text">
                     {entry.label}
@@ -317,6 +362,7 @@ export function Menu({
                       {entry.hint}
                     </kbd>
                   )}
+                  {entry.hint && ticks && <span className="glyph" aria-hidden="true" />}
                 </button>
               </li>
             );

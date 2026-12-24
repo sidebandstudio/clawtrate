@@ -22,6 +22,7 @@ import {
   type AllowedAction,
   allowedOf,
   ALLOWED_MAX_CHARS,
+  allowedNamed,
   type BotRules,
   checkAllowed,
   checkRules,
@@ -319,6 +320,7 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     expect(asking).toMatchObject({ permissionMode: "bypassPermissions", resume: "s-1" });
     expect(asking.settings).toEqual({
       fastMode: false,
+      disableAllHooks: true,
       permissions: { ask: ["mcp__mail__send", "mcp__docs"] },
     });
     expect(asking.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
@@ -329,6 +331,35 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     expect(start(["mcp__mail"], { ownFolderOnly: true }).settings).toMatchObject({
       permissions: { ask: ["mcp__mail"], blockReadsOutsideWorkingDirectories: true },
     });
+  });
+
+  it("#5080: Claude Code is told to ask before each command by its shell's tools, and the hook alone asks before going online", () => {
+    const callbacks = {
+      canUseTool: async () => ({ behavior: "allow" as const }),
+      beforeTool: async () => ({}),
+      stderr: () => {},
+    };
+    const start = (askFirst: string[]) =>
+      queryOptions(
+        { cwd: "/tmp/bot", instructions: "", env: {}, askFirst },
+        "/bin/claude",
+        callbacks,
+      );
+    const both = start(["shell", "mcp__mail__send", "web"]);
+    expect(both.settings).toEqual({
+      fastMode: false,
+      disableAllHooks: true,
+      permissions: { ask: ["Bash", "PowerShell", "Monitor", "mcp__mail__send"] },
+    });
+    expect(both.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+    const web = start(["web"]);
+    expect(web.settings).toEqual({
+      fastMode: false,
+      disableAllHooks: true,
+      permissions: { ask: [] },
+    });
+    expect(web.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+    expect(web.hooks?.PreSkillShellCommand?.[0]?.hooks).toEqual([callbacks.beforeTool]);
   });
 
   it("#3548: installs the hook in every mode for a bot with rules, and only then outside asking", () => {
@@ -1226,5 +1257,19 @@ describe("#3705: an action allowed for good", () => {
       "refused",
     );
     expect(checkAllowed({ kind: "command" }, [one])).toHaveProperty("refused");
+  });
+
+  it("#2531: an action is named with the computer where it was given, and an app that names none can still remove it", () => {
+    const here: AllowedAction = { kind: "command", command: "ls" };
+    const there: AllowedAction = { ...here, on: "studio" };
+    expect(allowedNamed([there, here], here)).toEqual([here]);
+    expect(allowedNamed([there, here], there)).toEqual([there]);
+    expect(allowedNamed([there], here)).toEqual([there]);
+    expect(allowedNamed([there, here], { ...here, on: null })).toEqual([here]);
+    expect(allowedNamed([there], { ...here, on: null })).toEqual([]);
+    expect(allowedNamed([here], there)).toEqual([]);
+    expect(allowedNamed([here], null)).toEqual([]);
+    expect(checkAllowed([here], [there])).toEqual([there]);
+    expect(checkAllowed([there], [here])).toHaveProperty("refused");
   });
 });

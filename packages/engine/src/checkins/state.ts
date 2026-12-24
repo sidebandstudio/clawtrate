@@ -1,9 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
+import { hashText } from "../bots/files.ts";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
-import type { BotCheckIns } from "../wire/frames.ts";
+import type { BotCheckIns, PersonShown } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 import { chainFrom, chainText } from "../tasks/chain.ts";
-import { speakerColumns, speakerFrom, type Speaker } from "../turns/speaker.ts";
+import {
+  allowedNow,
+  SEVERAL,
+  speakerColumns,
+  speakerFrom,
+  type Speaker,
+} from "../turns/speaker.ts";
 
 export type CheckInTarget = "new-task" | "one-task";
 
@@ -16,7 +23,7 @@ export type PauseReason = "person" | "imported" | "bot-removed";
  * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.
  * `skipped-away`: the machine its bot works on wasn't connected when it came due.
  * `skipped-run-limit`: its bot had used its runs for the day (`turns/run-limit.ts`), or its tokens
- * for the week (`turns/week-limit.ts`), as the run's reason says.
+ * for the week (`turns/week-limit.ts`), or the plan it runs on was used up, as the run's reason says.
  */
 export type RunStatus =
   | "sent"
@@ -97,6 +104,8 @@ export interface CheckInRun {
 export interface RunTurn {
   state: "running" | "done" | "failed" | "stopped";
   waiting?: true;
+  /** Not begun yet, and sent for this machine: it starts there alone. Told to whoever manages it. */
+  waitsFor?: string;
   /** The failure's kind and its sentence, as the turn keeps them, when it has one. */
   failureKind?: string;
   failureMessage?: string;
@@ -122,10 +131,20 @@ export type HistoryRun = ListedRun & { botId: string; name: string };
 export type ShownCheckIn = CheckIn & {
   importedFrom?: "openclaw" | "hermes";
   /**
-   * With a team, to someone who may edit it and isn't the owner: its runs may use the owner's
-   * connected accounts, and an edit of its message, its purpose or what a brief reads ends that.
+   * To someone with `manage`, once the engine lets people be managed: whose the routine is, for
+   * someone else's (`person`), and to the owner, that it isn't known to be theirs (`nobodys`), so
+   * its runs don't use their connected accounts until it is (`checkin.claim`).
    */
-  editEndsAccounts?: true;
+  person?: PersonShown;
+  nobodys?: true;
+  /** To the owner, beside one they may take as theirs: what `checkin.claim` holds it to. */
+  mark?: string;
+  /** Beside a routine that is off: the person whose removal turned it off, by their name. */
+  offWith?: string;
+  /** With a team, to everyone but the person it is from: they can't change its words or run it now. */
+  cantReword?: true;
+  /** Whose it is, with `cantReword`; none on a device that is nobody's. */
+  whose?: PersonShown;
 };
 
 /** A check-in as `checkins.list` gives it: its text cut to a preview; `checkin.get` has it whole. */
@@ -176,6 +195,21 @@ export const toCheckIn = (row: Row): CheckIn => ({
     : {}),
 });
 
+/**
+ * What the owner says yes to when they take a routine as theirs (`checkin.claim`), as one hash:
+ * all of it that a run goes by.
+ */
+export const routineMark = (routine: CheckIn): string => {
+  const { botId, name, text, schedule, target, taskId, enabled } = routine;
+  const { purpose = null, reads = null, deliver = null } = routine;
+  return hashText(
+    JSON.stringify([
+      ...[botId, name, text, schedule, target, taskId, enabled],
+      ...[purpose, reads, deliver],
+    ]),
+  );
+};
+
 export const toRun = (row: Row): CheckInRun => ({
   id: String(row.id),
   checkInId: String(row.check_in_id),
@@ -191,6 +225,13 @@ export interface CheckInView {
   checkIn(id: string): CheckIn | undefined;
   /** Who made or last changed the routine, as recorded; nulls where nothing was (`turns/speaker.ts`). */
   checkInSpeaker(id: string): Speaker;
+  /**
+   * Whose the routine is: the person's its words are from, or for several people's, the person's it
+   * was kept for (`Speaker.of`). Null for nobody's known, and for no such routine.
+   */
+  checkInFrom(id: string): string | null;
+  /** The routines from this person that are on, a deleted one that can still be put back among them. */
+  routinesOn(person: string): string[];
   /** A check-in the person deleted that is still kept to be put back (`checkin.restore`). */
   removedCheckIn(id: string): CheckIn | undefined;
   /** When a check-in the person deleted was deleted; undefined for one not deleted. */
@@ -232,6 +273,9 @@ export interface KeptUndo {
   speaker?: Payload;
 }
 
+/** Whose a routine is (`checkInFrom`), for SQL. */
+const ROUTINE_FROM = `iif(check_ins.person_id = '${SEVERAL}', check_ins.kept_for, check_ins.person_id)`;
+
 export function checkInView(db: DatabaseSync): CheckInView {
   const one = <T>(as: (row: Row) => T, sql: string, value: string): T | undefined => {
     const row = db.prepare(sql).get(value);
@@ -243,11 +287,33 @@ export function checkInView(db: DatabaseSync): CheckInView {
       `SELECT * FROM check_in_runs WHERE check_in_id = ? AND ${where} ORDER BY rowid DESC LIMIT 1`,
       checkInId,
     );
+  const speaker = (id: string): Speaker => {
+    const row = db
+      .prepare(
+        `SELECT person_id, ${allowedNow("check_ins", ROUTINE_FROM)} AS allowed, unproven, kept_for
+         FROM check_ins
+         WHERE id = ?`,
+      )
+      .get(id);
+    const said = speakerFrom(row);
+    return said.person === SEVERAL && row?.kept_for != null
+      ? { ...said, of: String(row.kept_for) }
+      : said;
+  };
   return {
-    checkInSpeaker: (id) =>
-      speakerFrom(
-        db.prepare("SELECT person_id, allowed, unproven FROM check_ins WHERE id = ?").get(id),
-      ),
+    checkInSpeaker: speaker,
+    checkInFrom(id) {
+      const { person, of } = speaker(id);
+      return person === SEVERAL ? (of ?? null) : person;
+    },
+    routinesOn: (person) =>
+      db
+        .prepare(
+          `SELECT id FROM check_ins WHERE enabled = 1
+             AND ${ROUTINE_FROM} = ? ORDER BY rowid`,
+        )
+        .all(person)
+        .map((row) => String(row.id)),
     checkIn: (id) =>
       one(toCheckIn, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL", id),
     removedCheckIn: (id) =>
@@ -417,6 +483,12 @@ const idOf = (event: StoredEvent): string => {
   return id;
 };
 
+/** Whose a routine of several people's words is, as its event's `speaker` says it. */
+const keptFor = (speaker: unknown): string | null => {
+  const { of } = (speaker ?? {}) as Payload;
+  return typeof of === "string" ? of : null;
+};
+
 export const CHECKIN_PROJECTORS: Record<string, Projector> = {
   "checkin.created"(db, event) {
     const made = event.payload.checkIn as Omit<CheckIn, "createdAt"> & { askedFor?: boolean };
@@ -424,8 +496,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
          chain_depth, purpose, reads_json, deliver_json, change_id, chain_json, person_id, allowed,
-         unproven, asked_for)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         unproven, asked_for, kept_for)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -454,6 +526,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
         : chainText(chainFrom(db, null, made.startedByTask, made.botId)),
       ...speakerColumns(db, event.payload.speaker),
       made.askedFor === false ? 0 : 1,
+      keptFor(event.payload.speaker),
     );
   },
   "checkin.changed"(db, event) {
@@ -463,12 +536,14 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       const { rest, named } = event.payload.speaker as Payload;
       db.prepare(
         `UPDATE check_ins SET person_id = iif(?5, person_id, ?1), allowed = iif(?5, allowed, ?2),
-           unproven = ?3 OR (?4 AND (unproven IS NOT 0 OR person_id IS NOT ?1)) WHERE id = ?6`,
+           unproven = ?3 OR (?4 AND (unproven IS NOT 0 OR person_id IS NOT ?1)),
+           kept_for = iif(?5, kept_for, ?7) WHERE id = ?6`,
       ).run(
         ...speakerColumns(db, event.payload.speaker),
         Number(rest === true),
         Number(named === true),
         idOf(event),
+        keptFor(event.payload.speaker),
       );
     }
   },

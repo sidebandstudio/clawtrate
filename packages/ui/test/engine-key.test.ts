@@ -40,6 +40,7 @@ vi.stubGlobal("document", { activeElement: null });
 const { BridgeProvider } = await import("../src/bridge.tsx");
 const { KEY_WORDS, keyWordsOf } = await import("../src/EngineKey.tsx");
 const { OtherPhone } = await import("../src/OtherComputer.tsx");
+const { OWN_MARK_WORDS } = await import("../src/setup/own-mark-words.ts");
 const { AddPage } = await import("../src/setup/WorkMachines.tsx");
 const { MachinePhoneRow, refusalOf } = await import("../src/setup/MachinesSection.tsx");
 const { ThisMacPhoneSheet, ThisMacSharing } = await import("../src/ThisMacPhone.tsx");
@@ -217,7 +218,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
       host: null,
       engineId: "engine-made-up",
     };
-    const page = createElement(AddPage, { home: "This Mac", onSsh() {} });
+    const page = createElement(AddPage, { home: "this Mac", homeAtStart: "This Mac", onSsh() {} });
     await mount(page, { workCode: [gone, code], engineKeyRenew: [{ kind: "made" }] });
     await press("Make a code");
     expect(text()).toContain(KEY_GONE);
@@ -227,7 +228,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     expect(text()).toContain(code.code);
     await act(() => shown.unmount());
 
-    const there = createElement(AddPage, { home: "studio", onSsh() {} });
+    const there = createElement(AddPage, { home: "studio", homeAtStart: "studio", onSsh() {} });
     await mount(there, { workCode: [gone, code] }, theirs);
     await press("Make a code");
     expect(text()).toContain(KEY_WORDS.there.gone("studio"));
@@ -236,6 +237,23 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     expect(asked).toEqual(["workCode", "workCode"]);
     expect(text()).toContain(code.code);
   });
+
+  it.each([
+    ["gone", "This Mac lost the key"],
+    ["unreadable", "on this Mac. Restart this Mac first."],
+  ] as const)(
+    "#2531: Add a computer with its key %s says this Mac small, and raised only at a sentence's head",
+    async (why, said) => {
+      const page = createElement(AddPage, {
+        home: "this Mac",
+        homeAtStart: "This Mac",
+        onSsh() {},
+      });
+      await mount(page, { workCode: [{ kind: "no-key", why }] }, theirs);
+      await press("Make a code");
+      expect(text()).toContain(said);
+    },
+  );
 
   it("#4551: another computer's phone code names that computer, with no button to make its key", async () => {
     const other: OtherComputer = {
@@ -258,6 +276,33 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
         button: "again",
       });
       if (why === "gone") await act(() => shown.unmount());
+    }
+  });
+
+  it("#3617: another computer's phone code says where to mark the phone, or why no code is made there", async () => {
+    const phone = createElement(OtherPhone, { other: { name: "studio" }, ask: 0, onAsked() {} });
+    const waits = { ...made, waitsForMark: true };
+    const named = { ...theirs, gatewayName: "studio" };
+    await mount(phone, { otherComputerPhoneCode: [waits] }, named);
+    await press("Make a code");
+    expect(text()).toContain(
+      "Once it has joined, open Settings › Computers › studio on the iPhone and tap Mark as yours.",
+    );
+    await act(() => shown.unmount());
+    for (const [why, line] of [
+      ["unconfirmable", OWN_MARK_WORDS.unconfirmable("studio")],
+      ["not-administrator", OWN_MARK_WORDS.notAdministrator("studio")],
+    ] as const) {
+      await mount(phone, { otherComputerPhoneCode: [{ kind: "no-mark", why }, made] }, named);
+      await press("Make a code");
+      expect(text()).toContain(line);
+      expect(boxes()).toEqual([]);
+      expect(refusalOf(`mark-${why}`, "studio")).toEqual({ line: [line], button: "again" });
+      // Asked again once that is put right.
+      await press("Make a code");
+      expect(text()).not.toContain(line);
+      expect(text()).not.toContain("Mark as yours");
+      if (why === "unconfirmable") await act(() => shown.unmount());
     }
   });
 
@@ -300,7 +345,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
       const noKey = { kind: "no-key", why };
       const phone = (name: string) =>
         createElement(OtherPhone, { other: { name }, ask: 0, onAsked() {} });
-      const add = (home: string) => createElement(AddPage, { home, onSsh() {} });
+      const add = (home: string) => createElement(AddPage, { home, homeAtStart: home, onSsh() {} });
       // With no launcher in its place, the program's name alone, as before.
       const bare = { ...background, backgroundEngine: { state: "open", app: "on" } as const };
       for (const [page, answers, connection, words, run] of [
@@ -312,6 +357,14 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
           { otherComputerPhoneCode: [noKey] },
           elsewhere,
           KEY_WORDS.there[why]("studio"),
+          null,
+        ],
+        // One a person called so: its name stays as it is, also at the head of the sentence.
+        [
+          phone("this Mac"),
+          { otherComputerPhoneCode: [noKey] },
+          elsewhere,
+          KEY_WORDS.there[why]("this Mac"),
           null,
         ],
         [add("studio"), { workCode: [noKey] }, elsewhere, KEY_WORDS.there[why]("studio"), null],

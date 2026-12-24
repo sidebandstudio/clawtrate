@@ -1,12 +1,12 @@
 // Duplicate <Bot> (docs/parity.md F-048) in the fixture mode, on the engine: the dialog asks for
-// the copy's name and makes the copy whole, which then opens; a create whose answer didn't come
-// is followed only by reading; and Duplicate… is shown but not offered without admin. The
+// the copy's name and makes the copy whole, which then opens; a copy whose answer didn't come is
+// looked for by its request's id; and Duplicate… is shown but not offered without admin. The
 // fixture answers the copy (bot-copy.ts in the fixture lists its states), as the engine's client
 // folds it (visual/bots-helpers.ts). The engine's refusal of a name is bot-names-engine's. Dark,
 // at 1440 and phone width.
 import { test, type Page } from "@playwright/test";
 import { onEngine } from "./bots-helpers.ts";
-import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
 
 const PIP = "scene=main&bot=pip&panel=open&tab=settings";
 const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone === true);
@@ -68,18 +68,19 @@ for (const size of SHOWN) {
       });
     }
 
-    test("F-048: a create whose answer didn't come writes nothing more and offers Open", async ({
+    test("#1458: a copy whose answer didn't come may have been made, and nothing more is sent", async ({
       page,
     }) => {
       const dialog = await openCopy(page, "copyresult=unconfirmed");
       await dialog.getByTestId("copy-send").click();
-      await expect(dialog.getByTestId("copy-unconfirmed")).toHaveText(
-        "Couldn't confirm creation. This Mac lists a bot called Pip copy. Open it to review it.",
+      await expect(dialog.getByTestId("half-way")).toHaveText(
+        "No answer came from this Mac. Pip copy may have been made.",
       );
-      await expect(dialog.getByRole("button", { name: "Open" })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Check again" })).toBeEnabled();
       await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`copy-bot-unconfirmed-${size.name}.png`);
+      expect(await sentCopies(page)).toHaveLength(1);
     });
   });
 }
@@ -96,18 +97,18 @@ test.describe("behaviour", () => {
     ]);
   });
 
-  test("F-048: a list that can't be read after a lost create offers Check again, which only reads", async ({
-    page,
-  }) => {
-    const dialog = await openCopy(page, "copyresult=unknown");
+  test("#1458: Check again only looks, and opens the copy once it finds it", async ({ page }) => {
+    const dialog = await openCopy(page, "copyresult=unconfirmed&became=unread,made");
     await dialog.getByTestId("copy-send").click();
-    await expect(dialog.getByTestId("copy-unconfirmed")).toHaveText(
-      "Couldn't check whether Pip copy was created.",
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(dialog.getByTestId("half-way")).toHaveText(
+      "This Mac didn't answer, so it isn't known yet whether Pip copy was made.",
     );
     await dialog.getByRole("button", { name: "Check again" }).click();
-    await expect(dialog.getByTestId("copy-unconfirmed")).toHaveText(
-      "Couldn't confirm creation. This Mac doesn't list a bot called Pip copy.",
-    );
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByTestId("bot-list").getByRole("button", { name: /^Pip copy(,|$)/ }),
+    ).toHaveAttribute("aria-current", "true");
     expect(await sentCopies(page)).toHaveLength(1);
   });
 
@@ -135,5 +136,29 @@ test.describe("behaviour", () => {
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(row).toBeFocused();
+  });
+});
+
+test.describe("one pane", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.phone)!,
+      "dark",
+    ),
+  );
+
+  test("#1458: a copy opens in front of the list", async ({ page }) => {
+    await openFixture(page, "scene=main&access=admin", "dark");
+    await onEngine(page);
+    await showList(page);
+    await page.getByRole("button", { name: "More for Pip", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Duplicate…" }).click();
+    const dialog = page.getByTestId("duplicate-bot");
+    await dialog.getByTestId("copy-send").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByTestId("transcript").getByRole("heading", { name: "Pip copy" }),
+    ).toBeVisible();
+    await expect(page.getByTestId("bot-list")).toBeHidden();
   });
 });

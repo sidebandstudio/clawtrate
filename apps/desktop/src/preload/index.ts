@@ -2,6 +2,8 @@
 // objects cross the bridge.
 
 import type {
+  AppSettingAnswer,
+  AppSettingAsk,
   DesktopUpdates,
   DesktopUpdateSnapshot,
   AttachmentInfo,
@@ -18,6 +20,7 @@ import type {
   NoticeTarget,
   NotificationsSnapshot,
   OpenPictureResult,
+  PageSetting,
   SaveResult,
   StatePatch,
   SpeechSource,
@@ -105,6 +108,8 @@ export type DesktopHostApi = {
   onThermalState(listener: (state: unknown) => void): () => void;
   /** Whether the Mac is in Low Power Mode, now and as it changes; the main process reads it. */
   onLowPower(listener: (on: unknown) => void): () => void;
+  /** Hears what a bot asks of the settings this page keeps, and answers each once. */
+  onAppSetting(answer: (ask: AppSettingAsk<PageSetting>) => Promise<AppSettingAnswer>): () => void;
   /** Whether macOS lets the app see and use the screen, and each one's page in System Settings. */
   macPermissions?: { read(): Promise<unknown>; open(permission: MacPermission): void };
   /**
@@ -114,6 +119,8 @@ export type DesktopHostApi = {
   notifications: DesktopNotifications;
   /** Trackpad feedback for a moment, by its kind alone. A Mac's only: absent on other systems. */
   haptic?(kind: HapticKind): void;
+  /** Which task's chat is on screen, for whether somebody is at it. A Mac's only, as `haptic`. */
+  chatOnScreen?(key: string | null): void;
 };
 
 /** Take the notification the person chose, once, and hand it to the listeners there are now. */
@@ -231,6 +238,8 @@ const api: DesktopHostApi = {
     setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on, homeId),
     setQuiet: (quiet) => ipcRenderer.invoke("clawtrate:notifications:quiet", quiet),
     setTask: (task, choice) => ipcRenderer.invoke("clawtrate:notifications:task", task, choice),
+    setOffFor: (what, offFor) =>
+      ipcRenderer.invoke("clawtrate:notifications:off-for", what, offFor, homeId),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: NotificationsSnapshot) =>
         listener(snapshot);
@@ -365,10 +374,21 @@ const api: DesktopHostApi = {
       ipcRenderer.removeListener("clawtrate:low-power", handler);
     };
   },
+  onAppSetting(answer) {
+    const handler = (_event: IpcRendererEvent, id: number, ask: AppSettingAsk<PageSetting>) =>
+      void answer(ask).then(
+        (given) => ipcRenderer.send("clawtrate:app-setting:answer", id, given),
+        // Whether it was changed isn't known: main says so once its wait is over.
+        () => {},
+      );
+    ipcRenderer.on("clawtrate:app-setting", handler);
+    return () => ipcRenderer.removeListener("clawtrate:app-setting", handler);
+  },
   // Only the kind word crosses; the main process checks it, the window and the time since the last.
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
+        chatOnScreen: (key: string | null) => ipcRenderer.send("clawtrate:chat-on-screen", key),
         setUnsent: (unsent: boolean | number) => ipcRenderer.send("clawtrate:unsent", unsent),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),

@@ -42,6 +42,7 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
 vi.stubGlobal("document", { activeElement: null });
 
 const { BridgeProvider } = await import("../src/bridge.tsx");
+const { OtherPhone } = await import("../src/OtherComputer.tsx");
 const { useEngineMachines } = await import("../src/setup/MachinesSection.tsx");
 
 const base: ConnectionState = {
@@ -231,5 +232,81 @@ describe("#4124: a phone's code on this Mac's background bots", () => {
     expect(codes()).toHaveLength(2);
     expect(text()).toContain("second-code");
     expect(text()).not.toContain("This code has expired.");
+  });
+});
+
+describe("#5146: a phone's code that another program's port stops", () => {
+  const taken = { kind: "port-taken", port: 4791 } as const;
+  const SENTENCE =
+    "Another program on this Mac is using port 4791. Close it, then press Try again.";
+  /** A device of this Mac's background engine: its Wi-Fi is on and doesn't listen. */
+  const background: ConnectionState = {
+    ...base,
+    scopes: ["read", "operate", "manage"],
+    phoneCodes: true,
+    lan: { on: true, listening: false },
+    backgroundEngine: { state: "open", launcher: true, app: "on" },
+  };
+  /** The phone's row on This Mac's page, opened anew. */
+  const opened = async () => {
+    connection = background;
+    const phone = createElement(OtherPhone, { other: { name: "this Mac" }, ask: 0, onAsked() {} });
+    await act(async () => {
+      shown = create(createElement(BridgeProvider, { bridge, children: phone }));
+    });
+  };
+  const row = () => shown.root.findAll((node) => node.props["data-testid"] === "other-phone")[0]!;
+  const labels = () =>
+    row()
+      .findAll((node) => node.type === "button")
+      .map(textOf);
+  const pressed = (label: string) => act(() => (button(label).props.onClick as () => void)());
+  const answered = (code: OtherComputerPhoneCode) => act(async () => codes().at(-1)!.answer(code));
+
+  it("#5146: the page names the port and its button reads Try again, until a press gives another answer", async () => {
+    await opened();
+    expect(labels()).toEqual(["Make a code"]);
+    await pressed("Make a code");
+    await answered(taken);
+    expect(textOf(row())).toContain(SENTENCE);
+    expect(labels()).toEqual(["Try again"]);
+
+    // Asked again, the button keeps its words, and a second press asks for nothing more.
+    await pressed("Try again");
+    await pressed("Try again");
+    expect(codes()).toHaveLength(2);
+    expect(labels()).toEqual(["Try again"]);
+    await answered(taken);
+    expect(textOf(row())).toContain(SENTENCE);
+
+    for (const other of [{ kind: "failed" }, { kind: "no-key", why: "gone" }] as const) {
+      await pressed(labels()[0]!);
+      await answered(taken);
+      await pressed("Try again");
+      await answered(other);
+      expect(labels()[0]).toBe("Make a code");
+      expect(textOf(row())).not.toContain("port");
+    }
+
+    // The port is free: the code takes the button's place.
+    await pressed("Make a code");
+    await answered(taken);
+    await pressed("Try again");
+    const expiresAtMs = Date.now() + 5 * 60_000;
+    await answered({ kind: "made", link: "made-up-link", expiresAtMs });
+    expect(text()).toContain("made-up-link");
+    expect(button("Try again")).toBeUndefined();
+    expect(textOf(row())).not.toContain("port");
+  });
+
+  it("#5146: the page opened anew says Make a code again", async () => {
+    await opened();
+    await pressed("Make a code");
+    await answered(taken);
+    expect(labels()).toEqual(["Try again"]);
+    await act(() => shown.unmount());
+    await opened();
+    expect(labels()).toEqual(["Make a code"]);
+    expect(textOf(row())).not.toContain("port");
   });
 });

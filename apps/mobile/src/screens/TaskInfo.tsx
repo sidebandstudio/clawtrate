@@ -29,11 +29,15 @@ import {
   type ViewStyle,
 } from "react-native";
 import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
-import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { workPlace } from "../../../../packages/ui/src/bots/works-on-words.ts";
-import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
+import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
+import {
+  folderOf,
+  formatSize,
+  taskFileKey,
+} from "../../../../packages/ui/src/work/files-format.ts";
 import { BotDocument, BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
 import { useReduceMotion } from "../components/motion.ts";
@@ -43,7 +47,6 @@ import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { BackButton } from "../components/Top.tsx";
-import { TaskComputer } from "../components/TaskComputer.tsx";
 import { VirtualScreen } from "../components/VirtualScreen.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
@@ -73,7 +76,7 @@ import {
 import { taskModelHere, taskModelSummary } from "../presentation/task-model.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { handedOverEntries } from "../transcript.ts";
-import { TaskModel } from "./TaskModel.tsx";
+import { BotModel, TaskModel } from "./TaskModel.tsx";
 
 // Wait for a burst of file-tool results to settle, as the desktop Files tab does.
 const REFETCH_AFTER_MS = 600;
@@ -469,6 +472,7 @@ function Reader({
   subscribe,
   file,
   bot,
+  machines,
   taskKey,
   list,
   transcript,
@@ -477,6 +481,7 @@ function Reader({
   subscribe: Runtime["client"]["store"]["subscribe"];
   file: FileSelection;
   bot: Bot;
+  machines: ClawtrateState["workMachines"];
   taskKey: string | null;
   list: TaskFileList | null;
   transcript: Transcript | undefined;
@@ -493,8 +498,15 @@ function Reader({
             taskKey!,
             current,
           )
-        : readPreview(send, file, taskKey, bot.id, current),
-    [send, client, subscribe, file, taskKey, bot.id],
+        : readPreview(
+            send,
+            file,
+            taskKey,
+            { id: bot.id, name: bot.name, worksOn: bot.worksOn },
+            machines,
+            current,
+          ),
+    [send, client, subscribe, file, taskKey, bot.id, bot.name, bot.worksOn, machines],
   );
   const read = useFileRead(scope, load, previewVersion(transcript, list, file));
   const [failedImage, setFailedImage] = useState<string | null>(null);
@@ -726,6 +738,7 @@ export function TaskInfo({
   besideChat = false,
   ownScreen = false,
   attachment,
+  model,
 }: {
   state: ClawtrateState;
   opened: GatewayStamp;
@@ -740,6 +753,11 @@ export function TaskInfo({
   ownScreen?: boolean;
   attachment?: Attachment | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
+  /**
+   * Opens at a Model page: Get help's Change model on a run of this chat (#5230), at the chat's own
+   * where it has one, else at its bot's.
+   */
+  model?: "task" | "bot" | undefined;
 }) {
   const indicators = useSidePaneIndicators(besideChat);
   const { c } = useTheme();
@@ -752,8 +770,9 @@ export function TaskInfo({
   );
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
   const [file, setFile] = useState<FileSelection | null>(attachment ?? null);
-  const [pickingModel, setPickingModel] = useState(false);
-  const [computerExpanded, setComputerExpanded] = useState(false);
+  const [pickingModel, setPickingModel] = useState<"task" | "bot" | false>(model ?? false);
+  // The bot's page over a chat changes more than the chat: its title says whose it is.
+  const modelTitle = pickingModel === "bot" ? `${redact(bot.name)}'s model` : "Model";
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
   // On the engine a model goes by its name (desk rule 16).
@@ -830,9 +849,6 @@ export function TaskInfo({
     file: FileSelection | null,
     backLabel: string,
     preview = false,
-    computerRow?: ReactNode,
-    computerSignIn?: ReactNode,
-    scrollComputerRow = false,
   ) => {
     const content = (
       <ScrollView
@@ -853,12 +869,10 @@ export function TaskInfo({
                 : "task-info-details"
         }
       >
-        {scrollComputerRow && computerRow}
-        {computerSignIn}
         {!navBar && (
           <LevelTitle
             text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
-            active={!preview && !computerSignIn}
+            active={!preview}
           />
         )}
         {file ? (
@@ -867,6 +881,7 @@ export function TaskInfo({
             subscribe={client.store.subscribe}
             file={file}
             bot={bot}
+            machines={state.workMachines}
             taskKey={taskKey}
             list={list}
             transcript={transcript}
@@ -893,7 +908,7 @@ export function TaskInfo({
                 testID="task-model-row"
                 accessibilityRole="button"
                 accessibilityLabel={`Model, ${summary}`}
-                onPress={() => setPickingModel(true)}
+                onPress={() => setPickingModel("task")}
                 style={{
                   minHeight: TOUCH.taskRow,
                   flexDirection: "row",
@@ -1035,7 +1050,8 @@ export function TaskInfo({
                     {kind === "modified" ? "Changed" : "Read"}
                   </Txt>
                   {entries.map((entry) => {
-                    const mark = marks.get(entry.path);
+                    // No step names a file on another computer: one with its path is a file's here.
+                    const mark = entry.worksOn === undefined ? marks.get(entry.path) : undefined;
                     const detail = [
                       redact(folderOf(entry.workspacePath ?? entry.path)),
                       formatSize(entry.size),
@@ -1047,7 +1063,7 @@ export function TaskInfo({
                       .join(" · ");
                     return (
                       <FileRow
-                        key={entry.path}
+                        key={taskFileKey(entry)}
                         name={redact(entry.name)}
                         detail={detail}
                         time={entry.updatedAt === null ? "" : stampTime(entry.updatedAt)}
@@ -1084,7 +1100,7 @@ export function TaskInfo({
     return (
       <ScreenFrame
         top={!navBar}
-        rail={rail && !computerExpanded}
+        rail={rail}
         pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
         style={{ flex: 1, backgroundColor: c.bg }}
       >
@@ -1094,14 +1110,7 @@ export function TaskInfo({
           </ClockRow>
         )}
         {!preview && status}
-        {computerSignIn ? (
-          <KeyboardPadding style={{ flex: 1 }}>{content}</KeyboardPadding>
-        ) : (
-          <>
-            {!scrollComputerRow && computerRow}
-            {content}
-          </>
-        )}
+        {content}
       </ScreenFrame>
     );
   };
@@ -1115,7 +1124,7 @@ export function TaskInfo({
         <NavBar
           title={
             pickingModel
-              ? "Model"
+              ? modelTitle
               : fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))
           }
           // Over a chat, its first page's Back closes it and goes back to the chat.
@@ -1133,7 +1142,7 @@ export function TaskInfo({
           }
         />
       )}
-      {vertical && !computerExpanded && (
+      {vertical && (
         <VerticalBar
           actions={[barBack(pickingModel ? "Back to task info" : redact(back), goBack)]}
         />
@@ -1141,7 +1150,7 @@ export function TaskInfo({
       <SwipeBack
         page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, fileKey])}
         left={left}
-        onBack={computerExpanded || (ownScreen && start && !pickingModel) ? undefined : goBack}
+        onBack={ownScreen && start && !pickingModel ? undefined : goBack}
         onPreview={start && !pickingModel ? onPreviewChat : undefined}
         preview={
           pickingModel
@@ -1160,58 +1169,60 @@ export function TaskInfo({
         {pickingModel && task ? (
           <ScreenFrame
             top={!navBar}
-            rail={rail && !computerExpanded}
+            rail={rail}
             pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
           >
-            {!vertical && (
+            {!vertical && !navBar && (
               <ClockRow style={styles.header}>
                 <BackButton label="Back to task info" onPress={goBack} />
               </ClockRow>
             )}
             {status}
             {/* The choices are the system's own list, which scrolls itself. */}
-            <View testID="task-model-page" style={{ flex: 1 }}>
+            <View
+              testID={pickingModel === "bot" ? "bot-model-page" : "task-model-page"}
+              style={{ flex: 1 }}
+            >
               <View style={[styles.content, { paddingBottom: S["space-3"] }]}>
-                {!navBar && <LevelTitle text="Model" active />}
-                {!canChooseModel && (
+                {!navBar && <LevelTitle text={modelTitle} active />}
+                {pickingModel === "task" && !canChooseModel && (
                   <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
                 )}
               </View>
-              {canChooseModel && (
-                <TaskModel
-                  key={JSON.stringify([
-                    opened.target,
-                    opened.gatewayId,
-                    state.connection.connectedAt,
-                    task.botId,
-                    task.key,
-                    task.sessionId,
-                  ])}
-                  task={task}
+              {pickingModel === "bot" ? (
+                <BotModel
                   bot={bot}
-                  opened={opened}
-                  connection={state.connection}
-                  waiting={task.status === "running" || task.status === "waiting"}
+                  state={state}
+                  shown={
+                    state.connection.canManage
+                      ? botListStamp(state.connection, state.discovery)
+                      : null
+                  }
                   onSaved={() => setPickingModel(false)}
                 />
+              ) : (
+                canChooseModel && (
+                  <TaskModel
+                    key={JSON.stringify([
+                      opened.target,
+                      opened.gatewayId,
+                      state.connection.connectedAt,
+                      task.botId,
+                      task.key,
+                      task.sessionId,
+                    ])}
+                    task={task}
+                    bot={bot}
+                    opened={opened}
+                    connection={state.connection}
+                    waiting={task.status === "running" || task.status === "waiting"}
+                    onSaved={() => setPickingModel(false)}
+                  />
+                )
               )}
             </View>
           </ScreenFrame>
-        ) : task &&
-          !attachment &&
-          start &&
-          (computerExpanded || state.computer?.desktop === true) ? (
-          <TaskComputer
-            key={task.key}
-            state={state}
-            opened={opened}
-            taskKey={task.key}
-            onExpanded={setComputerExpanded}
-            pane={besideChat ? "list" : left > 0 ? "detail" : undefined}
-          >
-            {(row, signIn, scrollRow) => page(folder, file, back, false, row, signIn, scrollRow)}
-          </TaskComputer>
         ) : (
           page(folder, file, back)
         )}

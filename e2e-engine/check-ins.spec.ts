@@ -1,10 +1,9 @@
 // A bot's check-ins on the engine: the engine keeps them as routines, on its own schedule, and has
 // no heartbeat setting of a bot's own. So Settings offers no Check-ins, a bot's routines show no
-// check-ins above them, and the engine answers no check-in command; a bot's check-ins are made,
+// check-ins above them, and the bridge has no check-in command; a bot's check-ins are made,
 // changed and run as its routines (routines.spec.ts, routines-edit.spec.ts).
 
 import { expect, test } from "@playwright/test";
-import { NOT_AVAILABLE } from "../packages/engine-client/src/errors.ts";
 import { seedBot, seedCommand } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
 
@@ -33,6 +32,6 @@ test("F-201: on the engine a bot's check-ins are its routines: Settings has no C
   await expect(view.getByTestId("check-in-summary")).toHaveCount(0);
 
   await expect(seedCommand(URL, () => ({ type: "refreshCheckIns", botId }))).rejects.toThrow(
-    NOT_AVAILABLE,
+    "unknown command",
   );
 });

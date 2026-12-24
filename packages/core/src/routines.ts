@@ -48,7 +48,8 @@ export type BriefDelivery = { chat: true; phone: boolean };
  * was due; `busy`, its last run hadn't finished; `too-soon`, a bot's own routine ran too recently;
  * `no-subscription`, its bot has no subscription chosen on this machine; `away`, the machine its
  * bot works on wasn't connected; `run-limit`, its bot had used its runs for the day;
- * `week-limit`, its bot had used its tokens for the week.
+ * `week-limit`, its bot had used its tokens for the week; `plan-out`, the plan its bot runs on was
+ * used up.
  */
 export const ROUTINE_SKIPS = [
   "missed",
@@ -58,6 +59,7 @@ export const ROUTINE_SKIPS = [
   "away",
   "run-limit",
   "week-limit",
+  "plan-out",
 ] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
 /**
@@ -77,6 +79,7 @@ export const ROUTINE_FAILURES = [
   "home-changed",
   "auth-required",
   "choice-needed",
+  "machine-away",
   "other",
 ] as const;
 export type RoutineFailure = (typeof ROUTINE_FAILURES)[number];
@@ -149,6 +152,8 @@ export type Routine = {
    * `lastStatus: "error"` with the engine's sentence.
    */
   lastTurn?: "running" | "done" | "stopped";
+  /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
+  waitsFor?: string;
   /** The task of the turn waiting for an answer, even across later skipped runs. */
   waitingSessionKey?: string;
   /** On the engine: its own bot made it, with its tool. */
@@ -166,6 +171,13 @@ export type Routine = {
   reads?: BriefRead[];
   /** A brief's: where it goes. */
   deliver?: BriefDelivery;
+  /**
+   * On an engine several people share, its words are another person's: they can't be changed here,
+   * nor the routine run now.
+   */
+  cantReword?: true;
+  /** Whose it is, with `cantReword`; absent on a device that isn't marked as anyone's. */
+  whose?: { name?: string; owner?: true };
   /** Set from `started` until `finished` (`state.runningAtMs`). */
   runningAt: number | null;
   deleteAfterRun: boolean;
@@ -217,6 +229,8 @@ export type RoutineRun = {
   status: "ok" | "error" | "skipped" | "other";
   /** On the engine, for a skipped run: why. */
   skip?: RoutineSkip;
+  /** On the engine: its computer disconnected first, so how it went isn't known; `error` says so. */
+  cutOff?: true;
   completion: "succeeded" | "failed" | "unknown" | null;
   error: string | null;
   summary: string | null;
@@ -236,6 +250,8 @@ export type RoutineRun = {
    */
   turn?: "running" | "done" | "stopped";
   waiting?: true;
+  /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
+  waitsFor?: string;
 };
 
 const CRON_REQUEST_RUN_ID =

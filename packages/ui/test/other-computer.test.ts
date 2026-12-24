@@ -12,12 +12,14 @@ import {
   type OtherComputerRead,
   type WaitGaveUp,
 } from "@clawtrate/core";
+import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
+  AddedNote,
   addedNote,
   connectProblem,
   ConnectOtherBody,
@@ -37,6 +39,20 @@ import {
   WayInRow,
 } from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
+import { StatusStrip, stripFor } from "../src/StatusStrip.tsx";
+
+type Drawn = {
+  type: unknown;
+  children: unknown[];
+  props: { onClick(): void };
+  findAllByType(type: string): Drawn[];
+};
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): { root: Drawn; unmount(): void };
+  act(work: () => void): void;
+};
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof React>();
@@ -229,6 +245,20 @@ describe("Connect to another computer", () => {
     });
   });
 
+  it("#4551: a code that wasn't sent, as another key or none was shown, says so and what to do", () => {
+    const said = (found: "other" | "none") =>
+      connectProblem({ kind: "key", name: "studio", found }, "this Mac");
+    expect(said("other")).toEqual({
+      line: "studio shows another key than the one in this code.",
+      reason: "The code wasn't sent. Make a new one on that computer and paste it here.",
+    });
+    expect(said("none")).toEqual({
+      line: "studio has no key to show.",
+      reason:
+        "The code wasn't sent. Update and restart Clawtrate on that computer, then make a new code there.",
+    });
+  });
+
   it("#4401: a computer added whose bots aren't here yet is said to be added and still loading, never a failure", () => {
     const answer = { kind: "added", name: "studio", homeId: "home-studio" } as const;
     expect(connectProblem(answer, "this Mac")).toEqual({
@@ -265,10 +295,16 @@ describe("Connect to another computer", () => {
       line: "studio isn't on this list anymore.",
     });
     expect(addedNote(home({ connected: true }), "studio")).toBeNull();
+    // After a wait for a yes nothing was switched to: it says so once they are here.
+    const said = (each: BotHome, waited?: true) =>
+      renderToStaticMarkup(createElement(AddedNote, { home: each, name: "studio", waited }));
+    expect(said(home({ connected: true }), true)).toContain("Those bots are now beside yours.");
+    expect(said(home({ connected: true }))).not.toContain("beside");
+    expect(said(home({ connecting: true }), true)).toContain("Its bots are still loading.");
   });
 
   it("#4082: says why a code pasted on a computer's page changed nothing: another change runs, or that computer isn't listed", () => {
-    const studio = { homeId: "home-studio", name: "studio" };
+    const studio = { homeId: "home-studio", name: "studio", listed: "studio" };
     expect(connectProblem({ kind: "busy" }, "this Mac", studio)).toEqual({
       line: "A computer is being added or removed. Try again when that's done.",
     });
@@ -343,7 +379,7 @@ describe("Settings › Machines", () => {
     const there = computerSection(studio({}));
     expect(there).toContain('studio<span class="mh-tag">Your bots</span>');
     expect(there).toContain(">Connected<");
-    expect(there).toContain("Bots here work while this Mac is on.");
+    expect(there).toContain("Bots here work while Clawtrate is open and this Mac is awake.");
     // Its row says the wait's stage, as the rail's foot does.
     expect(computerSection(studio({ status: "connecting" }))).toContain(">Connecting…<");
     const long = { since: Date.now() - 3 * 60_000, failed: 2 };
@@ -409,6 +445,32 @@ describe("Settings › Machines", () => {
     expect(ended).toContain(">Paste a setup code<");
     expect(ended).not.toContain("Use this Mac instead");
     expect(ended.match(/<button/g)).toHaveLength(1);
+  });
+
+  it("#3617: tells someone an Owner removed that they have no access any more, and what would bring them back", () => {
+    const error = { code: "DEVICE_SESSION_ENDED", message: "", hint: null };
+    const cover = (removed: boolean) => {
+      const connection = studio({
+        status: "error",
+        error: { ...error, ...(removed && { removed }) },
+      });
+      return unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(OtherComputerCover, {
+              state: { connection, discovery: initialState.discovery },
+            }),
+          }),
+        ),
+      );
+    };
+    expect(cover(true)).toContain(">You no longer have access to studio<");
+    expect(cover(true)).toContain(
+      ">An Owner removed you. If they invite you again, paste the new code.<",
+    );
+    expect(cover(true)).toContain(">Paste a setup code<");
+    expect(cover(false)).not.toContain("no longer have access");
   });
 
   it("F-716: says Tailscale's check on the cover and the machine's card, with Verify, and Try again once it ended", () => {
@@ -500,6 +562,8 @@ describe("Settings › Machines", () => {
         { why: "host-unknown", runOnce: "ssh studio" },
         { why: "key-not-kept" },
         { why: "sign-in-failed" },
+        { why: "key", found: "other" },
+        { why: "key", found: "none" },
       ] as const) {
         expect(view({ wait: { since: at, failed: 1, gaveUp } }, 1_000, 1)).toBe("unreached");
         expect(view({ status: "disconnected", wait: { since: at, failed: 3, gaveUp } }, 0)).toBe(
@@ -542,6 +606,12 @@ describe("Settings › Machines", () => {
       expect(lineText(words({ why: "sign-in-failed" })!.line)).toBe(
         "Check that ssh studio works in Terminal, then press Try again.",
       );
+      const key = { why: "key", found: "none" } as const;
+      expect(words(key)).toMatchObject({
+        title: "studio has no key to show",
+        code: "~/.local/bin/clawtrate-engine pair --new-key",
+        key: true,
+      });
       // A connection that stopped on an error of its own.
       const malformed = { code: "MALFORMED", message: "", hint: null };
       expect(unreachedWords(studio({ status: "error", error: malformed }))).toEqual({
@@ -558,6 +628,42 @@ describe("Settings › Machines", () => {
       expect(unreachedWords(studio({ status: "error", error: mismatch }))).toBeNull();
       expect(unreachedWords({ ...thisMac, status: "error", error: malformed })).toBeNull();
     });
+
+    it.each([
+      ["other", "studio shows a new key"],
+      ["none", "studio has no key to show"],
+    ] as const)(
+      "#4551: over a chat, a computer that showed %s in place of its key says so in one short line, whose button opens its page",
+      (found, text) => {
+        const connection = studio({
+          status: "reconnecting",
+          wait: { since: at, failed: 1, gaveUp: { why: "key", found } },
+        });
+        const strip = stripFor({ ...initialState, connection }, "dropped", null, "unreached")!;
+        expect(strip).toMatchObject({ text, more: null });
+        const onOpenComputer = vi.fn();
+        const onRetry = vi.fn();
+        let drawn!: ReturnType<typeof create>;
+        act(() => {
+          drawn = create(
+            createElement(StatusStrip, {
+              strip,
+              retryAt: null,
+              onRetry,
+              onReload: () => {},
+              onOpenComputer,
+            }),
+          );
+        });
+        const [button, ...others] = drawn.root.findAllByType("button");
+        expect(others).toEqual([]);
+        expect(button!.children).toEqual(["Open computer settings"]);
+        button!.props.onClick();
+        expect(onOpenComputer).toHaveBeenCalledOnce();
+        expect(onRetry).not.toHaveBeenCalled();
+        act(() => drawn.unmount());
+      },
+    );
 
     it("#4178: under a name of the person's own, a command and the SSH settings still go by the SSH name", () => {
       const words = (gaveUp: WaitGaveUp) =>

@@ -8,8 +8,8 @@ import {
   againLine,
   canDisconnect,
   canSignIn,
-  CONNECT_WORDS,
   connectedLine,
+  goesTo,
   goesWithout,
   groupLine,
   groupToAdd,
@@ -20,6 +20,7 @@ import {
   removalEnded,
   removalQuestion,
   signInEnded,
+  throughServer,
   waitingLine,
 } from "../src/connections/connect-words.ts";
 
@@ -54,10 +55,20 @@ describe("connecting a Google account", () => {
     expect(groupLine("calendar", true)).toBe(groupLine("calendar", false));
   });
 
-  it("#4249: the card says who can't read Google data, in the exact words", () => {
-    expect(CONNECT_WORDS.privacy).toContain(
-      "No Clawtrate server can read your Google data or gets your Google sign-in.",
+  it("#5314: the card says where what a bot uses goes, by what this build connects", () => {
+    expect(goesTo(["mail", "calendar"])).toBe(
+      "What a bot uses from your mail or calendar goes to its AI provider, such as Anthropic or OpenAI. No Clawtrate server gets your Google sign-in.",
     );
+    expect(goesTo(["calendar"])).toContain("What a bot uses from your calendar goes to");
+    expect(goesTo(["mail"])).toContain("What a bot uses from your mail goes to");
+  });
+
+  it("#5314: the card names Clawtrate's server only for a service this build offers", () => {
+    expect(throughServer([])).toBeNull();
+    expect(throughServer(["slack", "discord"])).toBe(
+      "If you ask in Slack or Discord, the bot's answer passes through Clawtrate's server. It isn't kept there.",
+    );
+    expect(throughServer(["slack"])).toMatch(/^If you ask in Slack, the bot's answer/);
   });
 
   it("#4249: each way a sign-in ends without an account has its own sentence, and one never known is not tried again", () => {

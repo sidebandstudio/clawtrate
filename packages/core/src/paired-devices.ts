@@ -17,8 +17,16 @@ export type ListedDevice = {
   connected: boolean;
   /** The owner said it is theirs. Only their app on the engine's own computer is told. */
   mine?: true;
+  /** With a team, the engine refuses this app its new name and, without `mayRemove`, its removal. */
+  cantChange?: true;
+  /** Beside `cantChange`: another device of this person's, which they may remove. */
+  mayRemove?: true;
+  /** Another person's or their own, with a team: who made the code it joined with (`JoinedNotice`). */
+  by?: MadeBy;
   /** They may say so, there: with a `team`, it then does more than approve their bots' emails. */
   mayMark?: "alone" | "team";
+  /** Beside `mayMark`: it is shown nothing there until they say so. */
+  waits?: true;
   /** Beside `mayMark`: an iPhone, whose app can't send an email yet. */
   iphone?: true;
   /**
@@ -84,7 +92,8 @@ export type OwnMark =
   | { kind: "mine" }
   | { kind: "offered"; by: "terminal" | "app" }
   | { kind: "unconfirmable" | "not-administrator" }
-  | { kind: "none" };
+  /** `unread`: the engine couldn't be asked, so nothing is known of it. */
+  | { kind: "none"; unread?: true };
 
 /**
  * The code made to mark this device, and where it is typed. `command` is the line the app built for
@@ -126,6 +135,15 @@ export type OwnMarkEnd =
  * `app`: the owner's app is on that computer, where a mark is taken back.
  */
 export type MarkedNotice = { id: string; name: string; computer: string; app: boolean };
+
+/** Who made the code a device joined with; no name: the engine's owner, who gave none. */
+export type MadeBy = { name?: string; you?: true };
+
+/**
+ * Another device that joined as this person, said until they close it or the device is gone: its
+ * name, the computer it joined as the app calls it, and who made its code.
+ */
+export type JoinedNotice = { id: string; name: string; computer: string; by: MadeBy };
 
 /** A control, line or paragraph break, or a format character other than a joiner. */
 const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;

@@ -25,6 +25,7 @@ import type {
   Command,
   Decider,
   Decision,
+  NewEvent,
   Payload,
   Projector,
   Reader,
@@ -110,6 +111,8 @@ export interface Subscription {
 
 export interface SubscriptionState {
   limits: string | null;
+  /** When those limits were last read. */
+  limitsSeenAt: number | null;
   outAt: number | null;
   /** When the usage limit it was marked with resets, when the agent said; null otherwise. */
   outUntil: number | null;
@@ -254,6 +257,7 @@ export function subscriptionView(db: DatabaseSync): SubscriptionView {
       if (row === undefined) return undefined;
       return {
         limits: row.limits_json === null ? null : String(row.limits_json),
+        limitsSeenAt: row.limits_seen_at == null ? null : Number(row.limits_seen_at),
         outAt: row.out_at === null ? null : Number(row.out_at),
         outUntil: row.out_until == null ? null : Number(row.out_until),
         models: row.models_json == null ? null : String(row.models_json),
@@ -310,6 +314,7 @@ export function subscriptionView(db: DatabaseSync): SubscriptionView {
  * `neverSignedIn`.
  */
 export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscription[] {
+  const kept = subscriptionView(db);
   const states = new Map(
     db
       .prepare("SELECT * FROM subscription_state")
@@ -321,7 +326,11 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
     const state = states.get(id);
     const stored = state?.limits_json == null ? null : storedLimits(String(state.limits_json), at);
     const until = state?.out_until == null ? null : Number(state.out_until);
-    const out = state?.out_at != null && (until === null || until > at) ? { until } : null;
+    const skips = planOutUntil(kept.subscriptionState(id), at) !== undefined;
+    const out =
+      state?.out_at != null && (until === null || until > at)
+        ? { until, ...(skips ? { skips: true as const } : {}) }
+        : null;
     return {
       id,
       agent,
@@ -593,6 +602,26 @@ function storedLimits(json: string, at: number): StoredLimits {
     ...(saved.none === true ? { none: true as const } : {}),
     ...(finite(saved.askedAt) ? { askedAt: saved.askedAt } : {}),
   };
+}
+
+/** The windows of a whole plan, by the ids its program gives them; any other is a part's own. */
+const WHOLE_PLAN = ["five_hour", "seven_day", "primary", "secondary"];
+
+/**
+ * When a subscription resets, while all of it is used up at `at`: a turn stopped on its limit, its
+ * reset is known and still ahead, and a window of the whole plan is full. With no limits read since
+ * that turn, its word stands, unless a full window of one model or another quota explains it.
+ */
+export function planOutUntil(
+  kept: Pick<SubscriptionState, "limits" | "limitsSeenAt" | "outAt" | "outUntil"> | undefined,
+  at: number,
+): number | undefined {
+  if (kept?.outAt == null || kept.outUntil === null || kept.outUntil <= at) return undefined;
+  const { windows } = kept.limits === null ? { windows: [] } : storedLimits(kept.limits, at);
+  const full = windows.filter(({ usedPercent }) => usedPercent !== undefined && usedPercent >= 100);
+  const readSince = kept.limitsSeenAt !== null && kept.limitsSeenAt > kept.outAt;
+  const out = full.some(({ id }) => WHOLE_PLAN.includes(id)) || (!readSince && full.length === 0);
+  return out ? kept.outUntil : undefined;
 }
 
 /** Whether windows were kept at all, those that have reset since included. */
@@ -1005,18 +1034,22 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
      * What the turn runner reports: the limits a session on it said, merged into those stored;
      * nothing when the merge changes nothing. `asked`: its program's answer to the engine's own ask
      * (`limit-reads.ts`), always kept, with its time. `forget`: another account may be signed in,
-     * so what was kept goes.
+     * so what was kept goes, and with it a usage limit it was marked with.
      */
     "subscription.limits"(state, command) {
       const { subscriptionId, limits: reported, asked, forget } = command.payload;
       if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
         return NOTHING;
       }
-      const stored = state.subscriptionState(subscriptionId)?.limits ?? null;
+      const kept = state.subscriptionState(subscriptionId);
+      const stored = kept?.limits ?? null;
       if (forget === true) {
-        if (stored === null) return NOTHING;
-        const event = { kind: "subscription.limits.forgotten", payload: { subscriptionId } };
-        return { events: [event], effects: [] };
+        const events: NewEvent[] = [];
+        if (stored !== null)
+          events.push({ kind: "subscription.limits.forgotten", payload: { subscriptionId } });
+        if (kept?.outAt != null)
+          events.push({ kind: "subscription.back", payload: { subscriptionId } });
+        return { events, effects: [] };
       }
       if (typeof reported !== "object" || reported === null) return NOTHING;
       const before = stored === null ? null : storedLimits(stored, command.at);

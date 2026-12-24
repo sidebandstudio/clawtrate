@@ -1,11 +1,21 @@
-// Connect a phone on this computer's own engine, over the same Wi-Fi: the phone row on this
-// Mac's page in Settings › Machines, the sheet that turns the Wi-Fi on (panel 4, rewritten for the
-// same Wi-Fi) and shows its code (`PhoneCodeSheet`), and the Sharing card with Turn off sharing…
-// (panels 5 and 6). The host turns it on, makes the code and turns sharing off; the code is in
-// this sheet's state alone while it is open, and its pin only inside its link.
+// Connect a phone on this computer's own engine, over the same Wi-Fi or with Tailscale: the phone
+// row on This Mac's or This PC's page in Settings › Machines, the sheet that turns a way on (panel
+// 4, rewritten for the same Wi-Fi, with Tailscale beside it where the engine has a tunnel) and
+// shows its code (`PhoneCodeSheet`), and the Sharing card with Turn off Tailscale… and Turn off
+// sharing… (panels 5 and 6). The host turns each on, makes the code and turns them off; the code is
+// in this sheet's state alone while it is open, and its pin only inside its link.
 
-import type { ConnectionState, HostInfo, KeyMissing, PhoneWifiCode } from "@clawtrate/core";
+import type {
+  ConnectionState,
+  HostInfo,
+  KeyMissing,
+  PhoneWifiCode,
+  TailscaleOff,
+  TailscaleProblem,
+  TunnelState,
+} from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
+import { PAIRED_LINES } from "@clawtrate/engine/paired-words";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMachineChange } from "./machine-change.ts";
 import { useBridge } from "./bridge.tsx";
@@ -16,6 +26,7 @@ import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { machineName } from "./format.ts";
 import { isTailscaleHost } from "./OtherComputer.tsx";
 import {
+  marksOnOf,
   PhoneCodeSheet,
   PhoneSheetHead,
   usePressOnAsk,
@@ -50,9 +61,8 @@ export const WIFI_WORDS = {
   notReachable: "Not reachable on your Wi-Fi right now.",
   reachableLine: (here: string) => `Phones on the same Wi-Fi as ${here}.`,
   turnOff: "Turn off sharing…",
-  turnOffTitle: "Turn off sharing?",
-  turnOffLine: (here: string) =>
-    `Every phone and other app is removed, and ${here} can no longer be reached from them. Each needs a new setup code afterwards.`,
+  turnOffTitle: PAIRED_LINES.sharingOffTitle,
+  turnOffLine: PAIRED_LINES.sharingOffLine,
   turnOffChoice: "Turn off sharing",
   turnOffFailed: "Couldn't turn off sharing. It may still be on. Press Try again.",
   addressFold: "Have a secure address?",
@@ -61,6 +71,71 @@ export const WIFI_WORDS = {
   addressFailed: "Couldn't make a code for your phone. Press Try again.",
   cancel: "Cancel",
 } as const;
+
+export const TAILSCALE_WORDS = {
+  row: "With Tailscale",
+  rowLine: "Your phone connects from anywhere when it uses Tailscale too.",
+  rowOn: "It's on, so your phone can connect from anywhere with Tailscale.",
+  rowInfo: (here: string) =>
+    `Turn on adds one secure address for ${here} to Tailscale. Only devices on your Tailscale network can reach it, and each still needs a setup code.`,
+  turnOn: "Turn on",
+  turningOn: "Turning on…",
+  makeCode: "Make a code",
+  making: "Making a code…",
+  tryAgain: "Try again",
+  problems: {
+    "not-found": (here: string) =>
+      `Tailscale isn't installed on ${here}. Install it and sign in, then press Try again.`,
+    "not-signed-in": (here: string) =>
+      `Tailscale on ${here} isn't signed in. Sign in, then press Try again.`,
+    "not-running": (here: string) =>
+      `Tailscale isn't running on ${here}. Open it, then press Try again.`,
+    "no-https": () =>
+      "HTTPS certificates are off for your Tailscale network. Turn them on in Tailscale's admin console, then press Try again.",
+    version: (here: string) => `Tailscale on ${here} is too old. Update it, then press Try again.`,
+    "not-supported": (here: string) => `Clawtrate can't use Tailscale on ${here}.`,
+    "no-port": (here: string) =>
+      `Tailscale on ${here} already serves something else on ports 443, 8443 and 10000. Free one, then press Try again.`,
+    pending: () => "Tailscale is still adding the address. Press Try again in a moment.",
+    slow: () => "Tailscale took too long to answer. Press Try again.",
+    refused: (here: string) =>
+      `Clawtrate on ${here} can't use Tailscale right now. Press Try again.`,
+    busy: () => "Clawtrate is still working on your last request. Press Try again in a moment.",
+    failed: () => "Clawtrate couldn't reach Tailscale. Press Try again.",
+  } satisfies Record<TailscaleProblem, (here: string) => string>,
+  reachable: "Reachable with Tailscale",
+  reachableLine: "Phones on your Tailscale network.",
+  notOurs: "Added outside Clawtrate, so Clawtrate leaves it on.",
+  turnOff: "Turn off Tailscale…",
+  turnOffTitle: "Turn off Tailscale?",
+  turnOffLine: (here: string) =>
+    `Phones that connect with Tailscale can't reach ${here} until you turn it on again. They aren't removed.`,
+  turnOffChoice: "Turn off",
+  turnOffFailed: "Couldn't turn off Tailscale. It may still be on. Press Try again.",
+  left: {
+    changed: (here: string) =>
+      `The address for ${here} was changed outside Clawtrate, so Clawtrate left it as it is.`,
+    "not-ours": (here: string) =>
+      `Clawtrate didn't add the address for ${here} in Tailscale, so it left it on.`,
+  },
+  close: "Close",
+} as const;
+
+/** The words of a Tailscale failure, as the table has them. */
+export const tailscaleLine = (reason: TailscaleProblem, here: string) =>
+  TAILSCALE_WORDS.problems[reason](here);
+
+/** Turn off Tailscale's failure: why Tailscale couldn't be reached, else that it may still be on. */
+export function tailscaleOffLine(
+  answer: Exclude<TailscaleOff, { kind: "off" }>,
+  here: string,
+): string {
+  if (answer.kind === "left") return TAILSCALE_WORDS.left[answer.entry](here);
+  const { reason } = answer;
+  return reason === "failed" || reason === "slow" || reason === "busy" || reason === "refused"
+    ? TAILSCALE_WORDS.turnOffFailed
+    : tailscaleLine(reason, here);
+}
 
 /**
  * Whether this computer's own engine offers a phone on the same Wi-Fi: the desktop app, as the
@@ -73,6 +148,27 @@ export function wifiOffered(
   return ownsEngine(info, connection) && connection.lan !== undefined;
 }
 
+/**
+ * Whether it offers a phone With Tailscale: the same, where the engine has a tunnel. An engine
+ * before it, or one started without it, says nothing of Tailscale, and none is offered.
+ */
+export function tailscaleOffered(
+  info: Pick<HostInfo, "kind"> | null | undefined,
+  connection: ConnectionState,
+): boolean {
+  return (
+    ownsEngine(info, connection) &&
+    connection.tunnel !== undefined &&
+    typeof connection.gatewayId === "string"
+  );
+}
+
+/** Whether Connect a phone is offered there at all: by either way. */
+export const phoneOffered = (
+  info: Pick<HostInfo, "kind"> | null | undefined,
+  connection: ConnectionState,
+) => wifiOffered(info, connection) || tailscaleOffered(info, connection);
+
 /** This computer, as the code's line names it: its name as shown, else "this Mac". */
 export const computerName = (connection: ConnectionState) =>
   shownComputer(connection.gatewayName ?? "") || connection.computer || "this Mac";
@@ -82,8 +178,37 @@ export type WifiScreen =
   | { kind: "offer" }
   | { kind: "turning" }
   | { kind: "problem"; answer: Exclude<PhoneWifiCode, { kind: "made" }> }
-  /** `host`: the secure address the person typed, for a code that leads there. */
-  | { kind: "made"; code: Extract<PhoneWifiCode, { kind: "made" }>; host?: string };
+  /**
+   * `host`: the secure address the person typed, for a code that leads there; or, with
+   * `tailscale`, the address Tailscale serves the engine at.
+   */
+  | {
+      kind: "made";
+      code: Extract<PhoneWifiCode, { kind: "made" }>;
+      host?: string;
+      tailscale?: true;
+    };
+
+/**
+ * With Tailscale on the sheet: as it is, while its ask is under way, or why it made no code; `no-key`
+ * when the engine's key, which a code needs, is gone or can't be read.
+ */
+export type TailscaleStep =
+  | { kind: "idle" }
+  | { kind: "busy" }
+  | { kind: "problem"; reason: TailscaleProblem }
+  | { kind: "no-key"; answer: KeyMissing };
+
+/** Where the sheet opens With Tailscale: on why the engine's last look says it can't, or as it is. */
+export function knownTailscale(tunnel: TunnelState | undefined): TailscaleStep {
+  if (tunnel === undefined || tunnel.looking || tunnel.available || tunnel.reason === undefined)
+    return { kind: "idle" };
+  return { kind: "problem", reason: tunnel.reason };
+}
+
+/** The host a code's link names, for the sheet's line under it. */
+export const linkHost = (link: string) =>
+  new URLSearchParams(link.slice(link.indexOf("?") + 1)).get("host") ?? "";
 
 /**
  * Why the Wi-Fi is on and doesn't listen, as the engine already says it to its owner: its port taken
@@ -181,9 +306,9 @@ function useWifiCode() {
 }
 
 /**
- * Settings › Machines, this Mac's page: Connect a phone. With the Wi-Fi listening its button makes
- * the code, then opens the sheet on it; else the sheet opens on the Wi-Fi to turn on, or on why it
- * doesn't listen.
+ * Settings › Machines, this computer's page: Connect a phone. With the Wi-Fi listening and no
+ * Tailscale to offer beside it, its button makes the code, then opens the sheet on it; else the
+ * sheet opens on the ways to turn on, or on why the Wi-Fi doesn't listen.
  */
 export function ThisMacPhoneCards({
   connection,
@@ -207,7 +332,7 @@ export function ThisMacPhoneCards({
   });
   const press = () => {
     if (making) return;
-    if (connection.lan?.listening !== true) {
+    if (connection.lan?.listening !== true || connection.tunnel !== undefined) {
       const problem = knownProblem(connection.lan);
       return setOpened(problem ? { kind: "problem", answer: problem } : { kind: "offer" });
     }
@@ -269,18 +394,21 @@ export function PhoneRow({
 }
 
 /**
- * Settings › Machines, this Mac's page, under Connect a phone: Sharing while the Wi-Fi is on, each
- * way in its own line. On and not listening, the Wi-Fi's line says so in grey, with why when the
- * engine says it.
+ * Settings › Machines, this computer's page, under Connect a phone: Sharing while the Wi-Fi or
+ * Tailscale is on, each way in its own line. On and not listening, the Wi-Fi's line says so in grey,
+ * with why when the engine says it. Turn off Tailscale… takes only that way down; Turn off
+ * sharing… removes every device.
  */
 export function ThisMacSharing({ connection }: { connection: ConnectionState }) {
   const bridge = useBridge();
   const [askingOff, setAskingOff] = useState(false);
+  const [askingTailscale, setAskingTailscale] = useState(false);
   const [turning, setTurning] = useState(false);
   const [askingKey, setAskingKey] = useState(false);
   const here = connection.computer ?? "this Mac";
-  if (!connection.lan?.on) return null;
-  const listening = connection.lan.listening;
+  const wifi = connection.lan?.on === true;
+  const tunnel = connection.tunnel?.on === true ? connection.tunnel : null;
+  const listening = connection.lan?.listening === true;
   const problem = knownProblem(connection.lan);
   const offButton = (
     <button type="button" className="button" data-tone="danger" onClick={() => setAskingOff(true)}>
@@ -293,28 +421,30 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
     // Its answer is in the shell: listening, or why not, which the line says.
     void bridge.invoke({ type: "phoneWifiOn" }).finally(() => setTurning(false));
   };
-  return (
+  const card = (
     <>
       <h4 className="b-group">{WIFI_WORDS.sharing}</h4>
       <div className="facts settings-card" data-testid="this-mac-sharing">
-        <div className="settings-card-row">
-          <span className="settings-card-text">
-            <span
-              className="settings-card-title other-wrap"
-              data-state={listening ? undefined : "not-listening"}
-            >
-              {listening ? WIFI_WORDS.reachable : WIFI_WORDS.notReachable}
+        {wifi && (
+          <div className="settings-card-row">
+            <span className="settings-card-text">
+              <span
+                className="settings-card-title other-wrap"
+                data-state={listening ? undefined : "not-listening"}
+              >
+                {listening ? WIFI_WORDS.reachable : WIFI_WORDS.notReachable}
+              </span>
+              {listening ? (
+                <small>{WIFI_WORDS.reachableLine(here)}</small>
+              ) : (
+                problem && <small>{problemLine(problem, here)}</small>
+              )}
             </span>
-            {listening ? (
-              <small>{WIFI_WORDS.reachableLine(here)}</small>
-            ) : (
-              problem && <small>{problemLine(problem, here)}</small>
-            )}
-          </span>
-          {listening && offButton}
-        </div>
+            {listening && tunnel === null && offButton}
+          </div>
+        )}
         {/* Two pills with a long title: under the text, left-aligned, at every width. */}
-        {!listening && (
+        {wifi && !listening && (
           <div className="settings-card-row other-actions phone-sharing-acts">
             {problem?.kind === "no-key" ? (
               <button type="button" className="button" onClick={() => setAskingKey(true)}>
@@ -330,18 +460,51 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
                 {WIFI_WORDS.tryAgain}
               </button>
             )}
-            {offButton}
+            {tunnel === null && offButton}
           </div>
         )}
+        {tunnel !== null && (
+          <div className="settings-card-row" data-testid="tailscale-sharing">
+            <span className="settings-card-text">
+              <span className="settings-card-title other-wrap">{TAILSCALE_WORDS.reachable}</span>
+              <small>
+                {tunnel.ours === false ? TAILSCALE_WORDS.notOurs : TAILSCALE_WORDS.reachableLine}
+              </small>
+            </span>
+            {tunnel.ours !== false && (
+              <button
+                type="button"
+                className="button"
+                aria-disabled={tunnel.working || undefined}
+                onClick={() => {
+                  if (!tunnel.working) setAskingTailscale(true);
+                }}
+              >
+                {TAILSCALE_WORDS.turnOff}
+              </button>
+            )}
+          </div>
+        )}
+        {/* With Tailscale on, Turn off sharing has a row of its own, apart from either way. */}
+        {tunnel !== null && <div className="settings-card-row other-actions">{offButton}</div>}
       </div>
+    </>
+  );
+  return (
+    <>
+      {(wifi || tunnel !== null) && card}
+      {/* The shell can hide the card before Turn off reports a failure. */}
       {askingOff && <TurnOffSharing here={here} onClose={() => setAskingOff(false)} />}
+      {askingTailscale && (
+        <TurnOffTailscale connection={connection} onClose={() => setAskingTailscale(false)} />
+      )}
       {/* The engine listens again by itself once it has one. */}
       {askingKey && <MakeNewKey here={here} onClose={() => setAskingKey(false)} />}
     </>
   );
 }
 
-/** The sheet, opened on `initial`: the code, the Wi-Fi to turn on, or why it couldn't. */
+/** The sheet, opened on `initial`: the code, the ways to turn on, or why the Wi-Fi couldn't. */
 export function ThisMacPhoneSheet({
   connection,
   initial,
@@ -355,6 +518,9 @@ export function ThisMacPhoneSheet({
   const makeCode = useWifiCode();
   const [screen, setScreen] = useState<WifiScreen>(initial);
   const [making, setMaking] = useState(false);
+  const [tailscale, setTailscale] = useState<TailscaleStep>(() =>
+    knownTailscale(connection.tunnel),
+  );
   // Only the newest ask's answer is taken.
   const asked = useRef(0);
   const ask = (shown: WifiScreen | null) => {
@@ -393,6 +559,33 @@ export function ThisMacPhoneSheet({
       () => mine === asked.current && setAddress("failed"),
     );
   };
+  const engineId = connection.gatewayId;
+  /**
+   * With Tailscale: its entry turned on, when it isn't, and a code for it, on the engine this sheet
+   * was opened for. Nothing is asked again by itself: a failure waits for Try again.
+   */
+  const askTailscale = () => {
+    if (typeof engineId !== "string") return;
+    const mine = ++asked.current;
+    setTailscale({ kind: "busy" });
+    // No code: back to the ways from a Tailscale code's sheet, so the reason shows under its row.
+    const refused = (step: Extract<TailscaleStep, { kind: "problem" | "no-key" }>) => {
+      setMaking(false);
+      setTailscale(step);
+      setScreen((now) => (now.kind === "made" && now.tailscale ? { kind: "offer" } : now));
+    };
+    bridge.invoke({ type: "phoneTailscaleCode", engineId }).then(
+      (answer) => {
+        if (mine !== asked.current) return;
+        if (answer.kind === "no-key") return refused({ kind: "no-key", answer });
+        if (answer.kind !== "made") return refused({ kind: "problem", reason: answer.reason });
+        setMaking(false);
+        setTailscale({ kind: "idle" });
+        setScreen({ kind: "made", code: answer, host: linkHost(answer.link), tailscale: true });
+      },
+      () => mine === asked.current && refused({ kind: "problem", reason: "failed" }),
+    );
+  };
   const here = connection.computer ?? "this Mac";
   const code: ShownPhoneCode | null =
     screen.kind === "made"
@@ -402,14 +595,20 @@ export function ThisMacPhoneSheet({
           leads:
             screen.host === undefined
               ? { kind: "wifi", computer: computerName(connection) }
-              : { kind: isTailscaleHost(screen.host) ? "tailscale" : "address", host: screen.host },
+              : {
+                  kind: screen.tailscale || isTailscaleHost(screen.host) ? "tailscale" : "address",
+                  host: screen.host,
+                },
           expiresAtMs: screen.code.expiresAtMs,
+          marksOn: marksOnOf(screen.code, connection),
         }
       : null;
   const joined = useJoinedPhone(
     connection.joined,
     screen.kind === "made" ? screen.code.codeId : undefined,
   );
+  // One ask at a time on the sheet: each way's button waits while another is under way.
+  const busy = screen.kind === "turning" || tailscale.kind === "busy" || address === "busy";
   return (
     <Dialog
       kind="confirm"
@@ -422,10 +621,14 @@ export function ThisMacPhoneSheet({
           code={code}
           machine={machineName(connection)}
           joined={joined}
+          tailscale={connection.tunnel !== undefined}
           making={making}
           // The code stays on screen while the new one is made.
           onNewCode={() => {
-            if (screen.kind === "made" && screen.host !== undefined) {
+            if (screen.kind === "made" && screen.tailscale) {
+              setMaking(true);
+              askTailscale();
+            } else if (screen.kind === "made" && screen.host !== undefined) {
               setMaking(true);
               askAddress(`https://${screen.host}`);
             } else ask(null);
@@ -447,6 +650,14 @@ export function ThisMacPhoneSheet({
           screen={screen}
           here={here}
           address={address}
+          wifi={connection.lan !== undefined}
+          wifiOn={connection.lan?.listening === true}
+          busy={busy}
+          tailscale={
+            connection.tunnel === undefined
+              ? undefined
+              : { step: tailscale, tunnel: connection.tunnel, onPress: askTailscale }
+          }
           onTurnOn={() => ask({ kind: "turning" })}
           onAddress={askAddress}
           onNewKey={(then) => setNewKey({ then })}
@@ -458,11 +669,19 @@ export function ThisMacPhoneSheet({
   );
 }
 
-/** Panel 4 for the same Wi-Fi: the one way, Turn on, as it turns on, and why it couldn't. */
+/**
+ * Panel 4 for this computer: the ways to reach it, the same Wi-Fi where the engine can listen there
+ * and With Tailscale where it has a tunnel, each with Turn on, as it turns on, and why it couldn't.
+ * The first way is the filled button.
+ */
 export function WifiOffer({
   screen,
   here,
   address = null,
+  wifi = true,
+  wifiOn = false,
+  busy = false,
+  tailscale,
   onTurnOn,
   onAddress = () => {},
   onNewKey = () => {},
@@ -471,6 +690,13 @@ export function WifiOffer({
   screen: WifiScreen;
   here: string;
   address?: AddressState;
+  /** Whether the same Wi-Fi is offered, and whether it listens already. */
+  wifi?: boolean;
+  wifiOn?: boolean;
+  /** An ask of the sheet is under way: no button asks another. */
+  busy?: boolean;
+  /** With Tailscale, where the engine has a tunnel: its step, as the engine shows it, and the press. */
+  tailscale?: { step: TailscaleStep; tunnel: TunnelState; onPress: () => void } | undefined;
   onTurnOn: () => void;
   onAddress?: (text: string) => void;
   /** Make a new key pressed; `then` asks again for what needed it. */
@@ -478,50 +704,84 @@ export function WifiOffer({
   onClose: () => void;
 }) {
   const info = useId();
+  const tailscaleInfo = useId();
   const [unfolded, setUnfolded] = useState(false);
   const [text, setText] = useState("");
   const turning = screen.kind === "turning";
   const noKey = screen.kind === "problem" && screen.answer.kind === "no-key";
+  const wifiWords = turning
+    ? wifiOn
+      ? WIFI_WORDS.making
+      : WIFI_WORDS.turningOn
+    : noKey
+      ? KEY_WORDS.make
+      : screen.kind === "problem"
+        ? WIFI_WORDS.tryAgain
+        : wifiOn
+          ? WIFI_WORDS.makeCode
+          : WIFI_WORDS.turnOn;
   return (
     <div className="b-confirm other-sheet phone-sheet" data-screen={screen.kind}>
       <PhoneSheetHead onClose={onClose} />
       <p>{WIFI_WORDS.lede(here)}</p>
-      <div className="facts settings-card" data-testid="wifi-row">
-        <div className="settings-card-row">
-          <span className="settings-card-text">
-            <span className="settings-card-title other-wrap">
-              {WIFI_WORDS.row} <InfoTip id={info} about={WIFI_WORDS.row} />
+      {/* The ways, each a row of one card. */}
+      <div className="facts settings-card">
+        {wifi && (
+          <div className="settings-card-row" data-testid="wifi-row">
+            <span className="settings-card-text">
+              <span className="settings-card-title other-wrap">
+                {WIFI_WORDS.row} <InfoTip id={info} about={WIFI_WORDS.row} />
+              </span>
+              <small>{WIFI_WORDS.rowLine(here)}</small>
             </span>
-            <small>{WIFI_WORDS.rowLine(here)}</small>
-          </span>
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            data-b-focus
-            aria-disabled={turning || undefined}
-            onClick={() => {
-              if (noKey) onNewKey(onTurnOn);
-              else if (!turning) onTurnOn();
-            }}
-          >
-            {turning
-              ? WIFI_WORDS.turningOn
-              : noKey
-                ? KEY_WORDS.make
-                : screen.kind === "problem"
-                  ? WIFI_WORDS.tryAgain
-                  : WIFI_WORDS.turnOn}
-          </button>
-        </div>
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-b-focus
+              aria-disabled={busy || turning || undefined}
+              aria-label={tailscale ? `${wifiWords}, Wi-Fi` : undefined}
+              onClick={() => {
+                if (busy || turning) return;
+                if (noKey) onNewKey(onTurnOn);
+                else onTurnOn();
+              }}
+            >
+              {wifiWords}
+            </button>
+          </div>
+        )}
+        {tailscale && (
+          <TailscaleRow
+            {...tailscale}
+            first={!wifi}
+            busy={busy}
+            infoId={tailscaleInfo}
+            onNewKey={() => onNewKey(tailscale.onPress)}
+          />
+        )}
       </div>
-      {/* Outside the card, whose rows are each drawn: the note shows only when it is opened. */}
-      <InfoCard id={info} block>
-        {WIFI_WORDS.rowInfo(here)}
-      </InfoCard>
-      {screen.kind === "problem" && (
+      {/* Outside the card, whose rows are each drawn: a note shows only when it is opened. */}
+      {wifi && (
+        <InfoCard id={info} block>
+          {WIFI_WORDS.rowInfo(here)}
+        </InfoCard>
+      )}
+      {tailscale && (
+        <InfoCard id={tailscaleInfo} block>
+          {TAILSCALE_WORDS.rowInfo(here)}
+        </InfoCard>
+      )}
+      {wifi && screen.kind === "problem" && (
         <p className="phone-stop" role="alert" data-testid="wifi-problem">
           {problemLine(screen.answer, here)}
+        </p>
+      )}
+      {(tailscale?.step.kind === "problem" || tailscale?.step.kind === "no-key") && (
+        <p className="phone-stop" role="alert" data-testid="tailscale-problem">
+          {tailscale.step.kind === "no-key"
+            ? keyLine(tailscale.step.answer)
+            : tailscaleLine(tailscale.step.reason, here)}
         </p>
       )}
       <button
@@ -538,11 +798,77 @@ export function WifiOffer({
           here={here}
           text={text}
           state={address}
+          busy={busy}
           onText={setText}
           onMake={() => onAddress(text)}
           onNewKey={() => onNewKey(() => onAddress(text))}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * Panel 4's With Tailscale row: Turn on while the engine's look sees no entry serving it, Make a
+ * code once one does, Turning on… or Making a code… while its ask is under way, Try again after it
+ * made none, and Make a new key when the engine's key is gone. The filled button only when it is
+ * the sheet's first way.
+ */
+function TailscaleRow({
+  step,
+  tunnel,
+  onPress,
+  onNewKey,
+  first,
+  busy,
+  infoId,
+}: {
+  step: TailscaleStep;
+  tunnel: TunnelState;
+  onPress: () => void;
+  onNewKey: () => void;
+  first: boolean;
+  busy: boolean;
+  infoId: string;
+}) {
+  const label =
+    step.kind === "busy"
+      ? tunnel.on
+        ? TAILSCALE_WORDS.making
+        : TAILSCALE_WORDS.turningOn
+      : step.kind === "no-key"
+        ? KEY_WORDS.make
+        : step.kind === "problem"
+          ? TAILSCALE_WORDS.tryAgain
+          : tunnel.on
+            ? TAILSCALE_WORDS.makeCode
+            : TAILSCALE_WORDS.turnOn;
+  // Its own ask under way, another of the sheet's, or the engine turning its entry on or off for
+  // another ask: this one waits.
+  const waits = busy || step.kind === "busy" || tunnel.working;
+  return (
+    <div className="settings-card-row" data-testid="tailscale-row">
+      <span className="settings-card-text">
+        <span className="settings-card-title other-wrap">
+          {TAILSCALE_WORDS.row} <InfoTip id={infoId} about={TAILSCALE_WORDS.row} />
+        </span>
+        <small>{tunnel.on ? TAILSCALE_WORDS.rowOn : TAILSCALE_WORDS.rowLine}</small>
+      </span>
+      <button
+        type="button"
+        className="button"
+        data-variant={first ? "primary" : undefined}
+        data-b-focus={first || undefined}
+        aria-disabled={waits || undefined}
+        aria-label={first ? undefined : `${label}, Tailscale`}
+        onClick={() => {
+          if (waits) return;
+          if (step.kind === "no-key") onNewKey();
+          else onPress();
+        }}
+      >
+        {label}
+      </button>
     </div>
   );
 }
@@ -553,11 +879,15 @@ export const addressReady = (text: string) => /^https:\/\/\S+$/i.test(text.trim(
 /** A code for a typed address: being made, or why it couldn't be. */
 type AddressState = "busy" | "failed" | KeyMissing | null;
 
-/** Panel 4's typed address, unfolded, as it was: the field, Make a code and its rule. */
+/**
+ * Panel 4's typed address, unfolded, as it was: the field, Make a code and its rule. Enter and
+ * Make a code both wait for any pending request on the sheet.
+ */
 export function AddressFields({
   here,
   text,
   state,
+  busy = false,
   onText,
   onMake,
   onNewKey,
@@ -565,11 +895,12 @@ export function AddressFields({
   here: string;
   text: string;
   state: AddressState;
+  busy?: boolean;
   onText: (text: string) => void;
   onMake: () => void;
   onNewKey: () => void;
 }) {
-  const ready = addressReady(text) && state !== "busy";
+  const ready = addressReady(text) && state !== "busy" && !busy;
   const noKey = state !== null && typeof state === "object";
   const press = noKey ? onNewKey : onMake;
   return (
@@ -642,6 +973,100 @@ function TurnOffSharing({ here, onClose }: { here: string; onClose: () => void }
     >
       <TurnOffSharingBody here={here} state={state} onCancel={onClose} onTurnOff={turnOff} />
     </Dialog>
+  );
+}
+
+/** Turn off Tailscale's question: what it asks, as it turns off, and what came of it. */
+export type TailscaleOffStep =
+  | { kind: "asking" }
+  | { kind: "busy" }
+  | { kind: "ended"; answer: Exclude<TailscaleOff, { kind: "off" }> };
+
+/**
+ * Turn off Tailscale: only the engine's own entry comes down, and every device stays. It closes
+ * once the entry is off; when it couldn't be, it stays and says why, with Try again; when the entry
+ * was changed outside Clawtrate or never Clawtrate's, it says so, and leaves it.
+ */
+function TurnOffTailscale({
+  connection,
+  onClose,
+}: {
+  connection: ConnectionState;
+  onClose: () => void;
+}) {
+  const bridge = useBridge();
+  const [step, setStep] = useState<TailscaleOffStep>({ kind: "asking" });
+  const here = connection.computer ?? "this Mac";
+  const engineId = connection.gatewayId;
+  const turnOff = () => {
+    if (step.kind === "busy" || typeof engineId !== "string") return;
+    setStep({ kind: "busy" });
+    bridge.invoke({ type: "phoneTailscaleOff", engineId }).then(
+      (answer) => (answer.kind === "off" ? onClose() : setStep({ kind: "ended", answer })),
+      () => setStep({ kind: "ended", answer: { kind: "failed", reason: "failed" } }),
+    );
+  };
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy="tailscale-off-title"
+      describedBy="tailscale-off-line"
+      onClose={onClose}
+      testId="tailscale-off"
+      role="alertdialog"
+    >
+      <TurnOffTailscaleBody here={here} step={step} onCancel={onClose} onTurnOff={turnOff} />
+    </Dialog>
+  );
+}
+
+/** Its content: what it asks, then after a failure why, with Try again, or why it left the entry. */
+export function TurnOffTailscaleBody({
+  here,
+  step,
+  onCancel,
+  onTurnOff,
+}: {
+  here: string;
+  step: TailscaleOffStep;
+  onCancel: () => void;
+  onTurnOff: () => void;
+}) {
+  const left = step.kind === "ended" && step.answer.kind === "left";
+  return (
+    <div className="b-confirm">
+      <h2 id="tailscale-off-title" tabIndex={-1}>
+        {TAILSCALE_WORDS.turnOffTitle}
+      </h2>
+      <p id="tailscale-off-line">{TAILSCALE_WORDS.turnOffLine(here)}</p>
+      {step.kind === "ended" && (
+        <p className="phone-stop" role="alert" data-testid="tailscale-off-ended">
+          {tailscaleOffLine(step.answer, here)}
+        </p>
+      )}
+      <div className="b-actions">
+        {left ? (
+          <button type="button" className="button" data-b-focus onClick={onCancel}>
+            {TAILSCALE_WORDS.close}
+          </button>
+        ) : (
+          <>
+            <button type="button" className="button" data-b-focus onClick={onCancel}>
+              {WIFI_WORDS.cancel}
+            </button>
+            <button
+              type="button"
+              className="button"
+              data-tone="danger"
+              aria-disabled={step.kind === "busy" || undefined}
+              onClick={onTurnOff}
+            >
+              {step.kind === "ended" ? TAILSCALE_WORDS.tryAgain : TAILSCALE_WORDS.turnOffChoice}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 

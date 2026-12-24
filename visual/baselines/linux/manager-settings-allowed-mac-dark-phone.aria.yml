@@ -1,0 +1,10 @@
+- status
+- region "Allowed without asking":
+  - button "Back to settings"
+  - heading "Allowed without asking" [level=3]
+  - paragraph: Answered with Always allow.
+  - heading "Pip" [level=4]
+  - list "Pip":
+    - listitem: Use studio
+  - status
+- status

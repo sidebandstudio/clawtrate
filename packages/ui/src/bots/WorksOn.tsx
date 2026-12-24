@@ -5,6 +5,7 @@
 
 import type { AccountsState, Bot, ConnectionState, WorkMachine } from "@clawtrate/core";
 import { useState, type ReactNode, type RefObject } from "react";
+import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
@@ -51,28 +52,40 @@ export function WhereItWorks({
   const home = computerLabel(connection.computer);
   const here = machines.find((each) => each.id === bot.worksOn);
   const admin = connection.canManage;
+  // A person kept from the engine's computer moves no bot: where it works is said, not offered.
+  const runs = runsComputer(connection);
+  if (!runs && moving !== undefined) setMoving(undefined);
   return (
     <section className="b-section" aria-label={W.group}>
       <h3 className="b-tabgroup">{W.group}</h3>
-      <div className="b-pair" data-alone="" style={{ marginBottom: 8 }}>
-        <Select
-          label={W.row}
-          value={bot.worksOn ?? ""}
-          choices={[
-            { value: "", label: home, note: W.home },
-            ...machines.map((each) => ({
-              value: each.id,
-              label: each.name,
-              note: machineNote(each),
-            })),
-          ]}
-          onChoose={(id) => {
-            if (id !== (bot.worksOn ?? "")) setMoving(id === "" ? null : id);
-          }}
-          disabled={!admin}
-          testId="works-on"
-        />
-      </div>
+      {runs ? (
+        <div className="b-pair" data-alone="" style={{ marginBottom: 8 }}>
+          <Select
+            label={W.row}
+            value={bot.worksOn ?? ""}
+            choices={[
+              { value: "", label: home, note: W.home },
+              ...machines.map((each) => ({
+                value: each.id,
+                label: each.name,
+                note: machineNote(each),
+              })),
+            ]}
+            onChoose={(id) => {
+              if (id !== (bot.worksOn ?? "")) setMoving(id === "" ? null : id);
+            }}
+            disabled={!admin}
+            testId="works-on"
+          />
+        </div>
+      ) : (
+        <dl className="facts" style={{ marginBottom: 8 }} data-testid="works-on">
+          <div>
+            <dt>{W.row}</dt>
+            <dd>{here?.name ?? home}</dd>
+          </div>
+        </dl>
+      )}
       {/* What it runs on there; a request for the model menu (`settlement`) waits for this. */}
       <dl className="facts" data-bs="account">
         {here === undefined ? (
@@ -81,7 +94,7 @@ export function WhereItWorks({
           <MachineRunsOn
             agent={accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? ""}
             machine={here}
-            onOpen={() => setMoving(here.id)}
+            onOpen={runs ? () => setMoving(here.id) : null}
           />
         )}
       </dl>
@@ -117,10 +130,24 @@ function MachineRunsOn({
 }: {
   agent: string;
   machine: WorkMachine;
-  onOpen: () => void;
+  /** Opens the sheet; null where this person can't move it. */
+  onOpen: (() => void) | null;
 }) {
   const logo = engineAgentLogo(agent);
   const line = machineRunsOnLine(agent, machine);
+  if (onOpen === null)
+    return (
+      <div className="b-open-body b-runs-on">
+        <dt className="b-row-main">
+          <span>{RUNS_ON_WORDS.row}</span>
+        </dt>
+        <dd className="b-open-value">
+          {logo && <AgentLogo logo={logo} className="b-value-logo" />}
+          <span>{agentWord(agent)}</span>
+        </dd>
+        <dd className="b-runs-on-line">{line}</dd>
+      </div>
+    );
   return (
     <div>
       <button

@@ -11,10 +11,13 @@ import {
   MAX_ERROR_JSON_CHARS,
   sameStamp,
   type ClawtrateState,
+  type ConnectionState,
   type GatewayStamp,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { othersChatWords } from "../../../../packages/ui/src/others-chat-words.ts";
 import {
   composerFor,
   type ComposerView,
@@ -40,7 +43,41 @@ export const COMPOSER_WORDS = {
   newTask: "New task",
   /** The title a new task has until the gateway's list names it. */
   newTaskTitle: "New task",
+  /**
+   * In New task's composer's place, with a team, for a bot that takes no message of a Member's
+   * (`Bot.cantChat`): the engine's refusal of their send (`CANT_ASK_REFUSED` in
+   * packages/engine/src/devices/roles.ts).
+   */
+  cantChat:
+    "This bot can't ask before it makes changes, so only Managers and the owner can use it.",
 } as const;
+
+/**
+ * What a chat lets this person write on an engine several people share: nothing in someone else's
+ * (`Task.cantWrite`), so no message box, Reply, Add to Chat, nor Try again, Edit, Cancel or Tell it
+ * now, and in its place whose it is with New chat. A device nobody marked yet (`onlyReads`) writes
+ * nowhere and reacts to nothing, and says how to mark it: by `marks`, its own row in Settings,
+ * which can show its code. On an engine one person uses, every chat writes and nothing stands there.
+ */
+export function chatHere(
+  task: Pick<Task, "cantWrite" | "whose">,
+  connection: Pick<ConnectionState, "onlyReads" | "computer">,
+  marks: boolean,
+): {
+  writes: boolean;
+  reacts: boolean;
+  bar: { words: string; newChat: boolean; mark: boolean } | null;
+} {
+  const reacts = connection.onlyReads !== true;
+  if (task.cantWrite !== true && reacts) return { writes: true, reacts, bar: null };
+  const nobodys = task.whose === undefined;
+  const mark = nobodys && marks;
+  return {
+    writes: false,
+    reacts,
+    bar: { words: othersChatWords(task.whose, connection, mark), newChat: !nobodys, mark },
+  };
+}
 
 /** What a new task's empty chat says, as the design's "A new task with no messages". */
 export function newTaskBody(bot: string): string {

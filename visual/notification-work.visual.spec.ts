@@ -426,6 +426,12 @@ for (const [size, work, unfold] of [
 
 // Work goes from under a dialog, and with it the control that opened the dialog.
 const button = (name: string) => (page: Page) => page.getByRole("button", { name }).click();
+/** Work with the bot's settings, the keyboard on a control of its as a dialog opens. */
+async function overWork(page: Page) {
+  const scene = "scene=artifact-pane&access=admin&panel=open&tab=settings&notify=on";
+  await openFixture(page, `${scene}&${OTTO_DISK}`);
+  await page.getByRole("button", { name: "Delete bot…" }).focus();
+}
 const OVER_WORK: [
   name: string,
   open: (page: Page) => Promise<void>,
@@ -433,11 +439,6 @@ const OVER_WORK: [
 ][] = [
   ["Delete bot", button("Delete bot…"), (page) => page.getByTestId("delete-bot")],
   ["Duplicate", button("Duplicate…"), (page) => page.getByTestId("duplicate-bot")],
-  [
-    "Search",
-    (page) => page.keyboard.press("ControlOrMeta+k"),
-    (page) => page.getByTestId("search-palette"),
-  ],
   [
     "the shortcuts",
     (page) => page.keyboard.press("ControlOrMeta+/"),
@@ -452,13 +453,8 @@ for (const size of [NARROW, PHONE])
       test(`#4996: after a finished reply's notification closed Work under ${name}, closing that gives the keyboard to the chat's message field`, async ({
         page,
       }) => {
-        await openFixture(
-          page,
-          `scene=artifact-pane&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=on`,
-        );
+        await overWork(page);
         const work = page.getByTestId("work-panel");
-        // The keyboard is on a control of Work's as the dialog opens.
-        await page.getByRole("button", { name: "Delete bot…" }).focus();
         await open(page);
         await expect(dialog(page)).toBeVisible();
         await choose(page, "approval", DISK, FINISHED);
@@ -468,4 +464,17 @@ for (const size of [NARROW, PHONE])
         await expect(dialog(page)).toHaveCount(0);
         await expect(page.locator(".composer-input")).toBeFocused();
       });
+
+    test("#5276: a finished reply's notification closes Work and Search over it, and gives the keyboard to the chat's message field", async ({
+      page,
+    }) => {
+      await overWork(page);
+      const search = page.getByTestId("search-palette");
+      await page.keyboard.press("ControlOrMeta+k");
+      await expect(search).toBeVisible();
+      await choose(page, "approval", DISK, FINISHED);
+      await expect(page.getByTestId("work-panel")).toHaveCount(0);
+      await expect(search).toHaveCount(0);
+      await expect(page.locator(".composer-input")).toBeFocused();
+    });
   });

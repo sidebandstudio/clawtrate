@@ -670,7 +670,7 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     const [subscription] = receipt.made!;
     const move = { bot: "Bo", subscription, model: "gpt-b" };
     const { card: up, said } = await e.asked("set_bot_model", move);
-    expect(up.prompt).toBe('Change what "Bo" runs on: gpt-b on Codex\u00a0·\u00a0Work');
+    expect(up.prompt).toBe('Move "Bo" to Codex\u00a0·\u00a0Work, with gpt-b');
     const renamed = { subscriptionId: subscription, name: "Office" };
     expect(e.commit("subscription.rename", renamed).receipt.status).toBe("accepted");
     e.answer(up.id, "allow_once");
@@ -679,6 +679,33 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     expect(own.card.prompt).toBe('Change what "Bo" runs on: gpt-b on Codex');
     e.answer(own.card.id, "decline");
     expect(await own.said).toEqual(refused(DECLINED));
+  });
+
+  it("#1649: a card for a move names the bot that moves, and one for a new model alone says no move", async () => {
+    const e = await engine();
+    const home = realpathSync(tempDir("work-"));
+    const { receipt } = e.commit("subscription.add", { agent: "codex", name: "Work", home });
+    const [subscription] = receipt.made!;
+    const asked = async (move: Frame) => {
+      const { card: up, said } = await e.asked("set_bot_model", move);
+      e.answer(up.id, "decline");
+      expect(await said).toEqual(refused(DECLINED));
+      return up.prompt;
+    };
+    const work = "Codex\u00a0·\u00a0Work";
+    // By its id, and the caller itself: each by its name.
+    expect(await asked({ bot: "bo", subscription, model: "default" })).toBe(
+      `Move "Bo" to ${work}, with the model Codex picks`,
+    );
+    expect(await asked({ subscription, model: "gpt-b" })).toBe(`Move "Ada" to ${work}, with gpt-b`);
+    // On the subscription it is on, only the model changes, and each has its name there too.
+    e.commit("bot.update", { botId: "bo", model: "gpt-b" });
+    expect(await asked({ bot: "bo", subscription: "codex", model: "default" })).toBe(
+      'Change what "Bo" runs on: the model Codex picks',
+    );
+    expect(await asked({ subscription: "codex", model: "gpt-b" })).toBe(
+      'Change what "Ada" runs on: gpt-b on Codex',
+    );
   });
 
   it("#4320: a Stop closes the card of a bot's move as unanswered, and the bot stays", async () => {
@@ -1115,7 +1142,7 @@ describe("#4320: a tool a bot asks about before each use", () => {
   it("#4320: a tool that can't be asked about on the bot's program is refused, in words", async () => {
     const { set } = await asksAbout([]);
     const not = (tool: string) => `"${tool}" is not a tool a bot can ask about before each use.`;
-    for (const tool of ["shell", "Write", "mcp__clawtrate", "mcp__Clawtrate__send_file"])
+    for (const tool of ["Bash", "Write", "mcp__clawtrate", "mcp__Clawtrate__send_file"])
       expect(set([tool]).error).toBe(not(tool));
     for (const tool of own("computer", "send_gmail", "list_tasks"))
       expect(set([tool]).error).toBe(not(tool));

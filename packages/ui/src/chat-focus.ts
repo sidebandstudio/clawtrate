@@ -18,6 +18,10 @@ export function focusChat(): void {
   // The first of these on screen: in one pane the chat can be there but hidden.
   [
     ".composer-input",
+    // What stands in its place with a bot that takes none of this person's messages.
+    '[data-testid="closed-chat"]',
+    // Or in another person's chat.
+    '[data-testid="others-chat"]',
     ".conversation h1",
     // The card in the chat's place: its title, so a key still being typed presses nothing.
     ".other-screen .settings-card-title[tabindex]",

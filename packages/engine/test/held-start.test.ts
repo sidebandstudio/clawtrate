@@ -3,7 +3,6 @@
 // has stayed up five seconds on one start, writing the mark first. A failure it catches before
 // then puts the record back; three in a row hold it closed. The version an update came from puts
 // the copy back only while the record has never been opened to apps.
-import { spawn } from "node:child_process";
 import fs, {
   copyFileSync,
   existsSync,
@@ -23,7 +22,6 @@ import { createServer, connect as connectTcp } from "node:net";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl, type ControlAnswer } from "../src/control.ts";
@@ -60,10 +58,10 @@ import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.t
 import { runStatus } from "../src/serve.ts";
 import { PortTakenError, startEngine, type StartEngineOptions } from "../src/start.ts";
 import { sendBack } from "../src/update.ts";
+import { killedAt, WAIT_MS } from "./held-start-kill.ts";
 import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
-import { manualClock, owner, SECRET } from "./socket.ts";
+import { freePort, manualClock, owner, SECRET } from "./socket.ts";
 
-const CHILD = fileURLToPath(new URL("./held-start-child.ts", import.meta.url));
 const BEFORE = SCHEMA_VERSION - 1;
 const platform = process.platform;
 
@@ -122,14 +120,6 @@ function oldHome(): { home: string; record: string; before: Record<string, strin
   return { home, record, before: rowsAt(record) };
 }
 
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-}
-
 const options = (home: string, more: Partial<StartEngineOptions> = {}): StartEngineOptions => ({
   home,
   ownerSecret: SECRET,
@@ -150,9 +140,12 @@ const status = (home: string): Promise<ControlAnswer> =>
 
 /** Asks the home's control socket until its status has `reason`, which comes after IO, not time. */
 async function until(home: string, reason: string): Promise<ControlAnswer> {
+  const end = Date.now() + WAIT_MS;
   for (;;) {
     const said = await status(home);
     if (!said.ok && said.reason === reason) return said;
+    if (Date.now() > end)
+      throw new Error(`No status of ${reason} in ${WAIT_MS} ms: ${JSON.stringify(said)}`);
     await new Promise((resolve) => setImmediate(resolve));
   }
 }
@@ -166,27 +159,6 @@ const refused = (port: number): Promise<boolean> =>
     socket.on("error", () => resolve(true));
     socket.on("close", () => resolve(!said));
   });
-
-/** Starts the child on `home` and kills it, by its handle, once it is where `mode` sends it. */
-async function killedAt(home: string, mode: "settling" | "marked"): Promise<void> {
-  const child = spawn(process.execPath, [CHILD, home, mode], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const ended = new Promise((resolve) => child.once("exit", resolve));
-  if (mode === "marked") {
-    await new Promise<void>((resolve) => {
-      let said = "";
-      child.stdout.on("data", (chunk: Buffer) => {
-        said += chunk.toString("utf8");
-        if (said.includes("marked\n")) resolve();
-      });
-    });
-  } else {
-    await until(home, "settling");
-  }
-  child.kill("SIGKILL");
-  await ended;
-}
 
 /** The start of an older version, under the home's lock as every start holds it. */
 function backAt(home: string, options: StartOpen): "restored" {
@@ -308,6 +280,7 @@ describe("a start that migrates", () => {
         detail: reason,
         service: false,
       },
+      lastUpdate: null,
     });
     await held.close();
     expect(rowsAt(record)).toEqual(before);
@@ -362,6 +335,15 @@ describe("a start that migrates", () => {
     stop.abort();
     await expect(starting).rejects.toThrow("stopped before it opened");
     expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#4850: copies the record and notes its attempt on Windows too", () => {
+    const { home } = oldHome();
+    const opened = openForStart(home, { version: "2.0.0", now: 1 });
+    opened.db.close();
+    opened.lock.release();
+    expect(opened.mode).toBe("closed");
+    expect(readAttempt(home)).toMatchObject({ from: BEFORE, to: SCHEMA_VERSION, failures: 1 });
   });
 
   it("opens a record with nothing to migrate at once, and marks it", async () => {

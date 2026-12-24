@@ -3,10 +3,10 @@
   - paragraph: "Context: 18,432 of 128,000 tokens"
   - text: Today 2:00 AM
   - paragraph: The routine "Earlier" was missed at 2026-12-18 07:30 (America/New_York).
-  - paragraph: "“Weekly report” didn't run Dec 11: This computer was away at 7:30 AM."
-  - paragraph: "“Last week” didn't run Saturday: This computer was away at 7:30 AM."
-  - paragraph: "“Garden” didn't run Wednesday: This computer was away at 7:30 AM."
-  - paragraph: "“A_B” didn't run Dec 17: This computer was away at 7:30 AM."
-  - paragraph: "“Morning brief” didn't run yesterday: This computer was away at 7:30 AM."
-  - paragraph: "“Backups” didn't run today: This computer was away at 7:30 AM."
+  - paragraph: "“Weekly report” didn't run Dec 11: this computer was asleep or Clawtrate was closed at 7:30 AM."
+  - paragraph: "“Last week” didn't run Saturday: this computer was asleep or Clawtrate was closed at 7:30 AM."
+  - paragraph: "“Garden” didn't run Wednesday: this computer was asleep or Clawtrate was closed at 7:30 AM."
+  - paragraph: "“A_B” didn't run Dec 17: this computer was asleep or Clawtrate was closed at 7:30 AM."
+  - paragraph: "“Morning brief” didn't run yesterday: this computer was asleep or Clawtrate was closed at 7:30 AM."
+  - paragraph: "“Backups” didn't run today: this computer was asleep or Clawtrate was closed at 7:30 AM."
   - status

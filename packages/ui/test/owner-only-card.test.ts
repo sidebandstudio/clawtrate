@@ -6,10 +6,10 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { expect, it } from "vitest";
 import { approvalCard } from "../../engine-client/src/fold/cards.ts";
-import type { AgentRequest } from "../../engine/src/wire/frames.ts";
+import { type AgentRequest, SETTING_CARD } from "../../engine/src/wire/frames.ts";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
-import { approvalView } from "../src/cards/model.ts";
+import { approvalView, resolvedView, whoAllows } from "../src/cards/model.ts";
 
 type Instance = {
   type: unknown;
@@ -53,6 +53,8 @@ async function shown(
   scopes: string[],
   connected = true,
   computer: string | null = scopes.includes("owner") ? "this Mac" : "studio",
+  /** Its engine shares the use of its Mac. */
+  sharesMac = false,
 ) {
   const sent: unknown[] = [];
   const env = {
@@ -65,6 +67,7 @@ async function shown(
       engine: true,
       computer: computer ?? undefined,
       scopes,
+      ...(sharesMac && { macComputer: true as const }),
       canApprove: scopes.includes("operate"),
       canManage: scopes.includes("manage"),
     },
@@ -98,6 +101,7 @@ async function shown(
       (card.props.onKeyDown as (event: unknown) => void)({
         key: "Enter",
         metaKey: true,
+        nativeEvent: { isComposing: false },
         preventDefault() {},
         stopPropagation() {},
       });
@@ -105,8 +109,26 @@ async function shown(
   return {
     buttons: decisions.map((node) => node.props["data-decision"]),
     note: all((node) => node.type === "p" && node.children[0] === ALLOWED_ON)[0]?.children.join(""),
+    /** Every line in place of a button the card doesn't have. */
+    lines: all(({ type, props }) => type === "p" && props.className === "request-ended").map(
+      ({ children }) => children.join(""),
+    ),
+    /** The words on every button of its row. */
+    words: all(({ props }) => props.className === "request-actions").flatMap((row) =>
+      row
+        .findAll(({ type }) => type === "button")
+        .map(({ children }) => children.filter((child) => typeof child === "string").join("")),
+    ),
     sent,
     press,
+    /** Presses the button of its row that says `word`. */
+    pressWord: (word: string) =>
+      act(() =>
+        (
+          all(({ type, children }) => type === "button" && children.includes(word))[0]!.props
+            .onClick as () => void
+        )(),
+      ),
     commandEnter,
     close: () => act(() => view.unmount()),
   };
@@ -122,6 +144,178 @@ it("#4299: on another device a card only the owner can allow offers Deny alone, 
   await card.close();
 });
 
+const COMMAND: Partial<AgentRequest> = {
+  prompt: "Run df -h /srv",
+  action: { kind: "command", command: "df -h /srv", exact: true },
+};
+const MAC: Partial<AgentRequest> = {
+  prompt: "Use this Mac",
+  action: { kind: "access", computer: "consent" },
+};
+const MEMBER = ["read", "operate"];
+const [NO_YES, NEITHER, BOTH] = [
+  { answer: false, decline: true, team: true },
+  { answer: false, decline: false, team: true },
+  { answer: true, decline: true, team: true },
+] as const;
+const ROBIN = [{ owner: true as const, name: "Robin" }];
+const ROLES = "Only a Manager or the owner can allow this.";
+
+it.each([
+  ["a Member", MEMBER, { you: NO_YES, canAnswer: ROBIN }, "Only Robin can allow this."],
+  [
+    "a Member, where a Manager can too",
+    MEMBER,
+    { you: NO_YES, canAnswer: [...ROBIN, { name: "Sam" }] },
+    ROLES,
+  ],
+  [
+    "the owner's unmarked device",
+    DEVICE,
+    { you: NO_YES, canAnswer: [{ owner: true as const }] },
+    "Only the owner can allow this.",
+  ],
+  ["one told of nobody who can", MEMBER, { you: NO_YES }, ROLES],
+])(
+  "#3617: on the device of %s a command's card offers no yes and says who can give it",
+  async (_, scopes, says, line) => {
+    const card = await shown(request({ ...COMMAND, ...says }), scopes);
+    expect(card).toMatchObject({ buttons: ["deny"], lines: [line] });
+    await card.commandEnter();
+    expect(card.sent).toEqual([]);
+    await card.press("deny");
+    expect(card.sent).toEqual(["deny"]);
+    await card.close();
+  },
+);
+
+it("#3617: who may not say no either gets no button at all", async () => {
+  for (const change of [COMMAND, { ownerOnly: true as const }]) {
+    const card = await shown(request({ ...change, you: NEITHER, canAnswer: ROBIN }), MEMBER);
+    expect(card.buttons).toEqual([]);
+    expect(card.lines).toHaveLength(1);
+    await card.close();
+  }
+});
+
+it("#3617: a card for the owner's own app, and one that changes the bot, keep their one line", async () => {
+  const says = { you: NO_YES, canAnswer: ROBIN };
+  const sign = await shown(request({ ownerOnly: true, ...says }), DEVICE);
+  expect(sign.lines).toEqual([note("studio")]);
+  await sign.close();
+  const change = await shown(request({ stopAsking: "asked", ...says }), MEMBER);
+  expect(change.buttons).toEqual(["deny"]);
+  expect(change.lines).toEqual(["Only someone who can change The bot's settings can allow this."]);
+  await change.close();
+});
+
+it("#3617: a Manager can allow a command, but not the use of the computer, whose card says who can", async () => {
+  const command = await shown(request({ ...COMMAND, you: BOTH }), DEVICE);
+  expect(command.buttons).toContain("allow-once");
+  expect(command.lines).toEqual([]);
+  await command.close();
+  const mac = await shown(request({ ...MAC, you: NO_YES, canAnswer: ROBIN }), DEVICE);
+  expect(mac).toMatchObject({ words: [], lines: ["Only Robin can allow this."] });
+  await mac.close();
+});
+
+const AGAIN: Partial<AgentRequest> = {
+  prompt: "Otto wants to use this Mac",
+  action: {
+    ...{ kind: "access", computer: "consent", macAccess: "checking" },
+    ...{ installClawtrate: true, reinstallFor: "Otto" },
+  },
+  options: [
+    { id: "allow_once", label: "Allow" },
+    { id: "decline", label: "Stop" },
+  ],
+};
+
+it.each([
+  ["a Manager", DEVICE, true],
+  ["a Member, in a run of their own", MEMBER, true],
+  ["a Manager, where the app isn't told of the Mac", DEVICE, false],
+])(
+  "#3617: a card to install Clawtrate on the bots' computer again keeps Stop for %s, whose no the engine takes, and has no Allow",
+  async (_, scopes, sharesMac) => {
+    const on = [scopes, true, "studio", sharesMac] as const;
+    const says = { canAnswer: ROBIN };
+    const line = { lines: ["Only Robin can allow this."] };
+    const card = await shown(request({ ...AGAIN, ...says, you: NO_YES }), ...on);
+    expect(card).toMatchObject({ words: ["Stop"], ...line });
+    await card.pressWord("Stop");
+    expect(card.sent).toEqual(["deny"]);
+    await card.close();
+    // Not where the engine takes no answer of theirs at all, nor on a card that has no Stop.
+    for (const change of [
+      { ...AGAIN, you: NEITHER },
+      { ...MAC, you: NO_YES },
+    ]) {
+      const none = await shown(request({ ...change, ...says }), ...on);
+      expect(none).toMatchObject({ words: [], ...line });
+      await none.close();
+    }
+  },
+);
+
+it("#3617: who can allow installing Clawtrate again has both Allow and Stop", async () => {
+  for (const says of [{}, { you: BOTH }]) {
+    const card = await shown(request({ ...AGAIN, ...says }), OWNER);
+    expect(card).toMatchObject({ words: ["Allow", "Stop"], lines: [] });
+    await card.close();
+  }
+});
+
+it.each([
+  ["its use", { computer: "consent" }],
+  ["its System Settings", { computer: "recording" }],
+  ["control of it", { macControl: "asked" }],
+  ["the app on it", { installClawtrate: true }],
+] as const)(
+  "#3617: a Manager reads that only an Owner can allow %s on the bots' computer, by name while there is one",
+  (_, asks) => {
+    const action = { kind: "access", ...asks } as const;
+    const second = [...ROBIN, { name: "Noor" }];
+    expect(whoAllows({ action, canAnswer: ROBIN }, "studio")).toBe("Only Robin can allow this.");
+    expect(whoAllows({ action, canAnswer: second }, "studio")).toBe(
+      "Only an Owner can allow this.",
+    );
+    // A Manager can allow anything else, and is named by their role.
+    expect(whoAllows({ canAnswer: second }, "studio")).toBe(ROLES);
+    // One for the owner alone names them, however many Owners there are.
+    for (const owners of [{ ownerOnly: true }, { byOwner: true }] as const)
+      expect(whoAllows({ ...owners, action, canAnswer: ROBIN }, "studio")).toBe(
+        "Only Robin can allow this.",
+      );
+  },
+);
+
+it("#3617: with two Owners a Manager's card for the use of the computer, or control of it, has no yes and says an Owner can", async () => {
+  const says = { you: NO_YES, canAnswer: [...ROBIN, { name: "Noor" }] };
+  const use = await shown(request({ ...MAC, ...says }), DEVICE, true, "studio", true);
+  expect(use).toMatchObject({ words: [], lines: ["Only an Owner can allow this."] });
+  await use.close();
+  const control = await shown(
+    request({ action: { kind: "access", macControl: "asked" }, ...says }),
+    ...([DEVICE, true, "studio", true] as const),
+  );
+  expect(control).toMatchObject({ buttons: ["deny"], lines: ["Only an Owner can allow this."] });
+  await control.close();
+});
+
+it.each([
+  ["one person", {}],
+  ["someone who can", { you: BOTH }],
+])("#3617: with %s a card offers each of its answers", async (_, says) => {
+  const command = await shown(request({ ...COMMAND, ...says }), DEVICE);
+  expect(command.buttons).toEqual(["allow-once", "allow-always", "deny"]);
+  expect(command.lines).toEqual([]);
+  await command.close();
+  const mac = await shown(request({ ...MAC, ...says }), OWNER);
+  expect(mac).toMatchObject({ words: ["Allow for this task", "Always allow"], lines: [] });
+  await mac.close();
+});
+
 it("#3873: a card in lines asks on its first and says what a yes does under it, with nothing to open", () => {
   const prompt =
     "Add mini-2 to your computers\nClawtrate connects to it over SSH.\nAddress: box.example";
@@ -132,9 +326,73 @@ it("#3873: a card in lines asks on its first and says what a yes does under it, 
     reason: "Clawtrate connects to it over SSH.\nAddress: box.example",
     saysAll: true,
   });
+  // A setting's card, by its id, needs no owner's mark: with no team it has none.
+  const [asks, reach] = [
+    "Let Ada use this Mac without asking?",
+    "In all its chats and routines, until you turn it off.",
+  ];
+  expect(view({ id: `${SETTING_CARD}uses-mac:1`, prompt: `${asks}\n${reach}` })).toMatchObject({
+    title: asks,
+    reason: reach,
+    saysAll: true,
+  });
   // One in a single line, and lines without the owner's mark, are shown as before.
   expect(view({ ownerOnly: true }).saysAll).toBe(false);
   expect(view({ prompt }).saysAll).toBe(false);
+});
+
+it.each(["Don't allow", "Decline"])(
+  "#3873: the no of every setting's card is Don't allow, and once given Not allowed, also from an engine that calls it %s",
+  (label) => {
+    const card = approvalCard(
+      request({
+        id: `${SETTING_CARD}new-bots-start:codex:1`,
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label },
+        ],
+        status: "answered",
+        answer: { optionId: "decline" },
+      }),
+      null,
+    );
+    expect(card.declineLabel).toBe("Don't allow");
+    expect(resolvedView(card, [], undefined, undefined)).toMatchObject({
+      tag: "Not allowed",
+      sentence: "Not allowed. Nothing was done.",
+    });
+  },
+);
+
+it("#3873: once a setting's card is allowed it says so, and never that the bot will ask again", () => {
+  const allowed = (id: string) =>
+    resolvedView(
+      approvalCard(
+        request({
+          id,
+          options: [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Don't allow" },
+          ],
+          status: "answered",
+          answer: { optionId: "allow_once" },
+        }),
+        null,
+      ),
+      [],
+      undefined,
+      undefined,
+    );
+  expect(allowed(`${SETTING_CARD}uses-mac:ada:1`)).toMatchObject({
+    tag: "Allowed",
+    tone: "accent",
+    sentence: "Allowed. It can go ahead now.",
+  });
+  // A single action's card was for that once.
+  expect(allowed("tool-1")).toMatchObject({
+    tag: "Allowed once",
+    sentence: expect.stringContaining("will ask again next time."),
+  });
 });
 
 it.each([["this computer"], [null]])(

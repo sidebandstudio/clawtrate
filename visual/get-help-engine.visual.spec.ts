@@ -13,12 +13,17 @@ const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone === true
 
 async function openHelp(
   page: Page,
-  { state, access = "admin", owner }: { state?: string; access?: string; owner?: boolean } = {},
+  {
+    state,
+    access = "admin",
+    owner,
+    more = "",
+  }: { state?: string; access?: string; owner?: boolean; more?: string } = {},
 ) {
   const asked = state === undefined ? "" : `&enginehelp=${state}`;
   await openFixture(
     page,
-    `scene=not-run-sign-in&${OTTO_DISK}&panel=closed&access=${access}${asked}`,
+    `scene=not-run-sign-in&${OTTO_DISK}&panel=closed&access=${access}${asked}${more}`,
     "dark",
   );
   await onEngine(page);
@@ -63,8 +68,11 @@ for (const size of SHOWN) {
 const STATES: {
   state: string;
   title: string;
+  /** The issue its check is of, where that isn't #1649. */
+  issue?: string;
   row: string;
   line: string;
+  reason?: string;
   fix?: string;
   instead?: string;
   access?: string;
@@ -109,15 +117,31 @@ const STATES: {
   },
   {
     state: "folder",
-    title: "a missing folder has no repair",
+    title: "a missing folder says where to put it back, as the chat does",
     row: "folder",
     line: "This bot's folder is missing.",
+    instead: "Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.",
+  },
+  {
+    state: "model",
+    title: "a run its model stopped offers another model",
+    row: "attempt",
+    line: "Claude Code wouldn't run this bot's model.",
+    fix: "Change model",
   },
   {
     state: "away",
     title: "a bot on a computer that isn't connected says so",
     row: "computer",
     line: "This bot works on Spare laptop, which isn't connected.",
+  },
+  {
+    state: "two-computers",
+    title: "a bot on a computer two have connected as says so, and where to choose one",
+    issue: "#2531",
+    row: "computer",
+    line: "Two computers have connected as Spare laptop, where this bot works.",
+    reason: "Its runs wait until you choose one in Settings › Computers.",
   },
   {
     state: "there-signed-out",
@@ -185,7 +209,7 @@ test.describe("each state", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
   for (const each of STATES) {
-    test(`#1649: on the engine, ${each.title}`, async ({ page }) => {
+    test(`${each.issue ?? "#1649"}: on the engine, ${each.title}`, async ({ page }) => {
       const panel = await openHelp(page, {
         state: each.state,
         ...(each.access && { access: each.access }),
@@ -193,6 +217,7 @@ test.describe("each state", () => {
       });
       const row = panel.getByTestId(`help-${each.row}`);
       await expect(row).toContainText(each.line);
+      if (each.reason) await expect(row).toContainText(each.reason);
       if (each.fix) await expect(panel.getByTestId(`help-${each.row}-fix`)).toHaveText(each.fix);
       else await expect(panel.getByTestId(`help-${each.row}-fix`)).toHaveCount(0);
       if (each.instead)
@@ -212,6 +237,102 @@ test.describe("each state", () => {
     });
   }
 });
+
+/**
+ * The bots as an engine that lets one check another has them: Otto on Claude Code, which is signed
+ * out, and the rest on Codex, signed in or, with `none`, signed out too. With `limit`, Claude Code is
+ * at its limit instead.
+ */
+const withTakers = (
+  page: Page,
+  { none = false, limit = false }: { none?: boolean; limit?: boolean } = {},
+) =>
+  page.evaluate(
+    ({ none, limit }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const [account] = state.accounts.accounts;
+        const [binding] = state.accounts.bindings;
+        const own = (agent: "claude" | "codex", status: string) => ({
+          ...account!,
+          ...{ id: `${agent}:${agent}`, provider: agent, status, subscription: agent },
+        });
+        return {
+          ...state,
+          connection: { ...state.connection, checksBots: true, canManage: true },
+          accounts: {
+            ...state.accounts,
+            accounts: [
+              limit
+                ? {
+                    ...own("claude", "ok"),
+                    out: { until: Date.parse("2026-11-16T19:20:00-05:00") },
+                  }
+                : own("claude", "missing"),
+              own("codex", none ? "missing" : "ok"),
+            ],
+            bindings: state.bots.map((bot) => {
+              const agent = bot.id === "otto" ? "claude" : "codex";
+              return {
+                ...binding!,
+                ...{ botId: bot.id, provider: agent, account: `${agent}:${agent}` },
+                ...{ model: "default", mode: "account" as const },
+              };
+            }),
+          },
+        };
+      });
+    },
+    { none, limit },
+  );
+
+for (const size of SHOWN) {
+  test.describe(`a bot takes over, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1649: Get help offers a bot that can answer to fix the problem", async ({ page }) => {
+      const panel = await openHelp(page);
+      await expect(panel.getByTestId("help-ask")).toHaveCount(0);
+      await withTakers(page);
+      await expect(panel.getByTestId("help-ask")).toHaveText("Ask Juniper to fix this");
+      // One white button: the panel's own repair, with the bot to ask beside it in grey.
+      await expect(panel.getByTestId("help-program-fix")).toHaveAttribute(
+        "data-variant",
+        "primary",
+      );
+      await expect(panel.getByTestId("help-ask")).not.toHaveAttribute("data-variant");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`get-help-engine-ask-dark-${size.name}.png`);
+    });
+
+    test("#1649: on a limit, Get help says until when and what else the bot could use", async ({
+      page,
+    }) => {
+      const panel = await openHelp(page, { state: "limit" });
+      await withTakers(page, { limit: true });
+      await expect(panel.getByTestId("help-subscription-note")).toHaveText(
+        "The limit lasts until 7:20 PM. Otto could use Codex.",
+      );
+      await expect(panel.getByTestId("help-ask")).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`get-help-engine-limit-other-dark-${size.name}.png`);
+    });
+
+    test("#1649: Get help says when no bot can answer, and keeps its own repairs", async ({
+      page,
+    }) => {
+      const panel = await openHelp(page);
+      await withTakers(page, { none: true });
+      await expect(panel.getByTestId("help-ask-none")).toHaveText(
+        "No bot can answer right now. Fix this here first.",
+      );
+      await expect(panel.getByTestId("help-ask")).toHaveCount(0);
+      await expect(panel.getByTestId("help-program-fix")).toHaveText("Sign in");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`get-help-engine-ask-none-dark-${size.name}.png`);
+    });
+  });
+}
 
 test.describe("behaviour", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
@@ -237,6 +358,48 @@ test.describe("behaviour", () => {
       { type: "helpCheck", subject: expect.objectContaining({ run: expect.any(Object) }) },
       { type: "helpCheck" },
     ]);
+  });
+
+  test("#1649: Ask to fix this starts one chat with that bot, and says why when it is refused", async ({
+    page,
+  }) => {
+    const panel = await openHelp(page);
+    await withTakers(page);
+    await page.evaluate(() => {
+      const host = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        asked: Array<{ command: object; refuse: (failure: Error) => void }>;
+      };
+      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+      host.asked = [];
+      host.clawtrateFixture.invoke = (command) =>
+        command.type === "createTask" && host.asked.length === 0
+          ? new Promise((_, refuse) => host.asked.push({ command, refuse }))
+          : invoke(command);
+    });
+    const ask = panel.getByTestId("help-ask");
+    await ask.click();
+    await expect(ask).toBeDisabled();
+    await ask.click({ force: true });
+    const pressed = await page.evaluate(() => {
+      const { asked } = window as unknown as {
+        asked: Array<{ command: object; refuse: (failure: Error) => void }>;
+      };
+      asked[0]!.refuse(new Error("Juniper used up its week."));
+      return asked.map(({ command }) => command);
+    });
+    expect(pressed).toEqual([
+      {
+        type: "createTask",
+        botId: "clawtrate-main-bot",
+        text: `Get help found a problem with "Otto". Find out what's wrong, fix what you can and check that it worked.`,
+        label: null,
+      },
+    ]);
+    await expect(panel.getByTestId("help-status")).toHaveText("Juniper used up its week.");
+    // Pressed again, it goes, and the chat takes the panel's place.
+    await ask.click();
+    await expect(panel).toHaveCount(0);
   });
 
   test("#1649: Sign in in Get help opens the agent's own page, as the failed run's Sign in does", async ({
@@ -439,5 +602,44 @@ test.describe("behaviour", () => {
     await panel.getByTestId("help-subscription-fix").click();
     await expect(panel).toHaveCount(0);
     await expect(page.getByTestId("runs-on")).toBeVisible();
+  });
+
+  test("#1649: Change model in Get help opens the bot's model menu", async ({ page }) => {
+    const panel = await openHelp(page, { state: "model" });
+    await expect(panel.getByTestId("help-attempt")).toContainText(
+      "Claude Code wouldn't run this bot's model.",
+    );
+    await panel.getByTestId("help-attempt-fix").click();
+    await expect(panel).toHaveCount(0);
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitemradio").first()).toBeVisible();
+  });
+
+  test("#5230: Change model in Get help opens the chat's own model menu where the chat has one", async ({
+    page,
+  }) => {
+    const panel = await openHelp(page, { state: "model", more: "&taskmodel=own" });
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot["otto"]!.map((task) => ({
+            ...task,
+            modelOverride: "scripted/dev-2",
+          })),
+        },
+      }));
+    });
+    await panel.getByTestId("help-check").click();
+    await expect(panel.getByTestId("help-attempt")).toContainText(
+      "Claude Code wouldn't run this chat's model.",
+    );
+    await panel.getByTestId("help-attempt-fix").click();
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByTestId("task-model-select")).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("menu").getByRole("menuitemradio").first()).toBeVisible();
+    await expect(page.getByTestId("model-select")).toHaveCount(0);
   });
 });

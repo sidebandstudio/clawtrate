@@ -8,6 +8,8 @@ import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { shownComputer } from "./computer-name.ts";
 import {
+  alreadyThere,
+  HOME,
   FOLDER_GONE,
   MOVE_CHANGED,
   MOVE_LOST,
@@ -19,6 +21,7 @@ import {
   MOVE_NO_LIMITS,
   MOVE_NO_WEEK_LIMIT,
   MOVE_OTHER_JOIN,
+  MOVE_TOO_LARGE,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
   MOVE_UNKNOWN_JOIN,
@@ -91,6 +94,10 @@ export function moveWords(here = "the engine's computer", there = `the computer 
       MOVE_TOO_MANY,
       `${at(there)} allowed fewer bots than that. Allow more there, then move them again.`,
     ],
+    [
+      MOVE_TOO_LARGE,
+      `${at(there)} takes at most 1 GB in one move, so the move stopped. If you moved several bots, move fewer at once.`,
+    ],
     [MOVE_NOT_TAKEN, `${at(there)} didn't take that.`],
     [
       WORK_HELD,
@@ -118,7 +125,12 @@ export function moveWords(here = "the engine's computer", there = `the computer 
       `${at(here)} can't confirm where that bot went. Check the computer it moved to. If the bot is there, choose its subscription and turn its routines on.`,
     ],
   ]);
-  return (said: string): string => shown.get(said) ?? said;
+  return (said: string): string => {
+    const name = alreadyThere(said);
+    return name === undefined
+      ? (shown.get(said) ?? said.replace(HOME, () => there))
+      : `${at(there)} already has ${name}, so the one on ${here} stays there. To move this one instead, delete ${name} on ${there} first. Its chats there go with it.`;
+  };
 }
 
 export interface KeptWork {
@@ -168,6 +180,16 @@ export function keepWork(options: {
         : { id: randomUUID(), bots, moved: 0, state: "stopped", reason: MOVE_UNCONFIRMED };
   };
 
+  /** A bot a move took part of there on an earlier join: the one there counts. */
+  const settleJoin = (): void => {
+    if (!joined) return;
+    try {
+      own.joined(joined, options.computerName?.(), there && shownComputer(there));
+    } catch (error) {
+      log?.(`A bot moved before wasn't settled: ${error instanceof Error ? error.message : error}`);
+    }
+  };
+
   const look = (): void => {
     if (stop.signal.aborted) return;
     let now: string | undefined;
@@ -185,6 +207,7 @@ export function keepWork(options: {
       joined = now;
       there = name;
       if (move?.state !== "moving") restore();
+      settleJoin();
       changed();
     } else if (name !== there) {
       there = name;
@@ -281,7 +304,11 @@ export function keepWork(options: {
     // The home names its computer again in each welcome, and this one keeps the name it said.
     cancel();
     look();
-    if (move === moving && startedOn !== joined) restore();
+    if (move === moving && startedOn !== joined) {
+      restore();
+      // What the move sent on the earlier join may have been kept only since.
+      settleJoin();
+    }
     changed();
   };
 

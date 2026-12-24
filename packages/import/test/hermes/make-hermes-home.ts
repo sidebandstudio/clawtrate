@@ -132,6 +132,8 @@ const marked = (parts: unknown) => `\u0000json:${JSON.stringify(parts)}`;
  */
 export function makeStateDatabase(path: string, version = 35): void {
   const db = hermesDatabase(path, version);
+  // In one go: each row by itself is a write to the disk of its own.
+  db.exec("BEGIN");
   const session = db.prepare(
     "INSERT INTO sessions (id, source, chat_type, started_at, ended_at, title, archived) VALUES (?, ?, ?, ?, ?, ?, ?)",
   );
@@ -258,7 +260,39 @@ export function makeStateDatabase(path: string, version = 35): void {
     );
   db.exec(`CREATE TABLE oauth_tokens (provider TEXT, token TEXT);
            INSERT INTO oauth_tokens VALUES ('google', '${DECOY}');`);
+  db.exec("COMMIT");
   db.close();
+}
+
+/**
+ * A chat of one question, `text`, and its answer. `id` is the one its service gave the question.
+ * `more` is those of further questions: "<text> 2" and on.
+ */
+export function addHermesChat(
+  db: DatabaseSync,
+  chat: {
+    source: string;
+    kind?: string;
+    key?: string;
+    origin?: object;
+    id?: null;
+    text?: string;
+    more?: (string | null)[];
+  },
+): void {
+  const { source, kind = null, key = null, origin, id = "m-1", text = "Hello", more = [] } = chat;
+  db.prepare(
+    `INSERT INTO sessions (id, source, chat_type, session_key, origin_json, title, started_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(`s-${text}`, source, kind, key, origin ? JSON.stringify(origin) : null, text, T0);
+  const insert = db.prepare(
+    `INSERT INTO messages (session_id, role, content, platform_message_id, timestamp)
+     VALUES (?, ?, ?, ?, ?)`,
+  );
+  insert.run(`s-${text}`, "user", text, id, T0);
+  insert.run(`s-${text}`, "assistant", "Hi", null, T0 + 1);
+  for (const [i, given] of more.entries())
+    insert.run(`s-${text}`, "user", `${text} ${i + 2}`, given, T0 + 2 + i);
 }
 
 /** An empty `state.db` with Hermes's tables at `version`. */

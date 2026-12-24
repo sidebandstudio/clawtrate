@@ -1,12 +1,14 @@
 // Who changed a bot, as its owner is shown it on the engine (#3617), against approved records, at
 // 1440 and at phone width, dark and light: the chat's quiet line for one change and for several, and
 // where a press on it goes; the grey line under each changed thing in the bot's Settings; and who
-// else can change the bot, over its switches in Settings › Connections. What the engine answers is made up here.
+// else can change the bot, over its switches in Settings › Connections; the bots others deleted,
+// in their group there and in the notice that says them once. What the engine answers is made up here.
 import { test, type Page } from "@playwright/test";
 import type {
   BotChange,
   BotChanger,
   ClawtrateState,
+  DeletedBot,
   EngineLine,
 } from "../packages/core/src/index.ts";
 import { onEngine } from "./bots-helpers.ts";
@@ -32,7 +34,7 @@ const CHANGES: BotChange[] = [
   { what: "asking", at: AT, by: { name: "Kit" } },
   { what: "rules", at: AT - DAY, by: { name: "Theo" } },
   { what: "file", name: "prices.txt", at: AT - DAY, by: { name: "Kit" } },
-  { what: "memory", at: AT - 2 * DAY },
+  { what: "memory", at: AT - 2 * DAY, device: "Ana's iPhone" },
   { what: "instructions", at: AT - 2 * DAY, by: { name: "Kit" } },
   { what: "job", at: AT - 9 * DAY, by: { owner: true, you: true } },
 ];
@@ -40,6 +42,43 @@ const MANAGERS: BotChanger[] = [
   { name: "Kit", role: "manager" },
   { name: "Theo", role: "manager" },
 ];
+
+const DELETED: DeletedBot[] = [
+  { id: 5, name: "Marlow", at: AT - 3_600_000, forGood: true, by: "Kit" },
+  {
+    id: 4,
+    name: "Quartermaster of the weekend sailing club",
+    at: AT - DAY,
+    by: "Theo",
+    folderKept: true,
+  },
+  { id: 3, name: "Iris", at: AT - 2 * DAY, forGood: true, device: "Ana's iPhone" },
+  { id: 2, name: "Ada", at: AT - 9 * DAY, device: "Ana's iPhone", folderKept: true, told: true },
+  { id: 1, name: "Bea", at: AT - 400 * DAY, forGood: true, told: true },
+];
+
+/** The bots others deleted, as the engine answers its owner, read again as on a reconnect. */
+const deleted = (page: Page, bots: DeletedBot[] | null) =>
+  page.evaluate((given) => {
+    const { clawtrateFixture: fixture } = window as unknown as {
+      clawtrateFixture: Fixture & {
+        invoke(command: { type: string; ids?: number[] }): Promise<unknown>;
+      };
+      said?: number[];
+    };
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      if (command.type === "deletedBotsSaid")
+        return void ((window as unknown as { said?: number[] }).said = command.ids!);
+      if (command.type !== "listDeletedBots") return invoke(command);
+      if (given === null) throw new Error("The connection closed.");
+      return { bots: given };
+    };
+    fixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, hello: state.connection.hello + 1 },
+    }));
+  }, bots);
 
 /** What the engine answers its owner of who changed the bot and who else can. */
 const answered = (page: Page) =>
@@ -84,8 +123,13 @@ const line = (
   },
 });
 
-/** The two lines at the end of Otto's chat. */
-const said = (page: Page) =>
+const LINES = [
+  line("one", [{ what: "instructions" }]),
+  line("several", [{ what: "instructions" }, { what: "skill", count: 2 }]),
+];
+
+/** These lines at the end of Otto's chat. */
+const said = (page: Page, items = LINES) =>
   page.evaluate(
     ({ task, items }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -95,13 +139,7 @@ const said = (page: Page) =>
         return { ...state, transcripts: { ...state.transcripts, [task]: transcript } };
       });
     },
-    {
-      task: TASK,
-      items: [
-        line("one", [{ what: "instructions" }]),
-        line("several", [{ what: "instructions" }, { what: "skill", count: 2 }]),
-      ],
-    },
+    { task: TASK, items },
   );
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.name === "phone"))
@@ -134,6 +172,26 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
         await picture(page, name("opened"));
       });
 
+      test("#5249: the chat's line opens the Memory page also while a note is open in it", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, theme);
+        await onEngine(page);
+        await said(page, [line("memory", [{ what: "memory" }])]);
+        const changed = page
+          .getByTestId("transcript")
+          .getByRole("button", { name: /^Kit (has )?changed Otto's memory/ });
+        await changed.click();
+        const memory = page.getByTestId("memory-page");
+        await expect(memory).toBeVisible();
+        await memory.getByRole("button", { name: "meeting-notes" }).click();
+        await expect(page.getByTestId("note-page")).toBeVisible();
+        if (size.name === "phone") await page.keyboard.press("Escape");
+        await changed.click();
+        await expect(page.getByTestId("note-page")).toHaveCount(0);
+        await expect(memory.getByRole("heading", { level: 3 })).toBeFocused();
+      });
+
       test("#3617: the bot's Settings name who last changed each thing", async ({ page }) => {
         await openFixture(page, PANE, theme);
         await onEngine(page);
@@ -151,7 +209,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
           "Changed by Kit,",
         );
         await expect(settings.getByRole("button", { name: /^Memory/ })).toContainText(
-          "Changed by someone,",
+          "Changed from Ana's iPhone,",
         );
         await expect(settings.getByTestId("bot-ask-first-line")).toContainText(
           "Changed by Kit, today.",
@@ -181,5 +239,53 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
           "Kit and Theo are Managers and can change Otto.",
         );
         await picture(page, name("access"));
+      });
+
+      test("#3617: the bots others deleted stand at the foot of Connections, under the accounts and the bots", async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=on`,
+          theme,
+        );
+        await page.keyboard.press("ControlOrMeta+,");
+        await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
+        await expect(page.getByTestId("connections")).toBeVisible();
+        const group = page.getByRole("group", { name: "Deleted bots" });
+        await expect(group).toHaveCount(0);
+        await deleted(
+          page,
+          DELETED.map((bot) => ({ ...bot, told: true })),
+        );
+        await expect(group.locator(".sp-row")).toHaveCount(DELETED.length);
+        await expect(group).toContainText("Iris was deleted for good from Ana's iPhone on");
+        await expect(group.getByText("Its folder was kept.")).toHaveCount(2);
+        await group.scrollIntoViewIfNeeded();
+        await picture(page, name("deleted-on"));
+        await page.getByRole("radio", { name: "By bot" }).click();
+        await expect(group.locator(".sp-row")).toHaveCount(DELETED.length);
+        await deleted(page, null);
+        await expect(group).toContainText("Clawtrate couldn't read which bots were deleted.");
+      });
+
+      test("#3617: the bots others deleted are said once in a notice, until it is dismissed", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on`, theme);
+        const notice = page.getByTestId("rail-notice");
+        await deleted(page, [DELETED[1]!, ...DELETED.slice(3)]);
+        await expect(notice).toContainText("Theo deleted Quartermaster of the weekend");
+        await expect(notice).toContainText("Its folder was kept.");
+        await picture(page, name("deleted-notice"));
+        await notice.getByRole("button", { name: "Dismiss notice" }).click();
+        await expect(notice).toHaveCount(0);
+        expect(await page.evaluate(() => (window as unknown as { said?: number[] }).said)).toEqual([
+          4,
+        ]);
+        await deleted(page, DELETED);
+        await expect(notice).toContainText("2 bots were deleted since");
+        await expect(notice).toContainText("See Settings › Connections.");
+        await picture(page, name("deleted-notice-several"));
       });
     });

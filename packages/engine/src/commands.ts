@@ -1,5 +1,6 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
 import { LEARNED_DECIDERS } from "./bots/learned.ts";
+import { SKILL_CHANGE_DECIDERS } from "./bots/skill-changes.ts";
 import { ASKED_BOT_DECIDERS } from "./bots/asked.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
 import { CHANGE_DECIDERS } from "./bots/changes.ts";
@@ -10,7 +11,9 @@ import { INSTALL_LINE_DECIDERS } from "./agents/install-line.ts";
 import { SETTING_CHANGE_DECIDERS } from "./setting-changes.ts";
 import { ASKED_UPDATE_DECIDERS } from "./asked-update.ts";
 import { COMPUTER_ADD_DECIDERS } from "./computer-adds.ts";
+import { APP_SETTING_DECIDERS } from "./app-settings.ts";
 import { COMPUTER_NAME_DECIDERS } from "./computer-renames.ts";
+import { DEVICE_CHANGE_DECIDERS } from "./device-changes.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_DECIDERS } from "./bots/team-chat.ts";
 import { BOT_TEAM_DECIDERS } from "./bots/teams.ts";
@@ -21,6 +24,7 @@ import { CHAT_DECIDERS } from "./chat/commands.ts";
 import { BOT_CHANGE_DECIDERS, LINE_UNDO_DECIDERS } from "./checkins/bot-changes.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { CONNECTION_DECIDERS } from "./connections/record.ts";
+import { PERSON_DECIDERS } from "./devices/people-commands.ts";
 import { PEOPLE_DECIDERS } from "./devices/people.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
 import { T3_HEARD_DECIDERS } from "./t3code/heard.ts";
@@ -170,7 +174,10 @@ const BUILT_IN: Record<string, Decider> = {
   ...RUN_SETTING_DECIDERS,
   ...SETTING_CHANGE_DECIDERS,
   ...COMPUTER_NAME_DECIDERS,
+  ...APP_SETTING_DECIDERS,
   ...COMPUTER_ADD_DECIDERS,
+  ...DEVICE_CHANGE_DECIDERS,
+  ...SKILL_CHANGE_DECIDERS,
   ...INSTALL_LINE_DECIDERS,
   ...ASKED_UPDATE_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
@@ -195,6 +202,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...T3_DECIDERS,
   ...T3_HEARD_DECIDERS,
   ...PEOPLE_DECIDERS,
+  ...PERSON_DECIDERS,
   ...CHANGE_DECIDERS,
 };
 

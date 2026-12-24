@@ -10,7 +10,9 @@
 // acting where the chat was opened (`useShelf`). Jump to latest takes a
 // reader who is not at the end there. At the foot, above the keyboard, is the
 // composer where the connection writes, and until then the read-only
-// explanation with its request for access (`Access`). Nothing shown
+// explanation with its request for access (`Access`). In someone else's chat on an engine several
+// people share, or on a device nobody marked, whose it is stands there instead, with New chat or
+// Mark as yours and Stop (`OthersChat`), and nothing in the chat writes. Nothing shown
 // carries a credential the gateway sent back. When the chat changes width
 // (iPhone Duo folding, unfolding or turning), the reader stays at the same
 // message (presentation/reading-place.ts). A task whose reload or live updates failed says
@@ -21,6 +23,7 @@
 // task that waits for an answer brings its card into view once, unless the reader
 // moved first, and a question that comes while the chat is open moves nothing. A
 // card's own field that has the focus is kept above the keyboard.
+// With a team, someone else's name stands over the first of their messages in a row (`withTeam`).
 // Touching and holding a message offers its actions, its reactions show under it, and
 // a reply names what it answers (`MessageActions`). The message being replied to lives
 // while the chat is open on that task and gateway; sending, Clear or leaving drops it.
@@ -144,6 +147,7 @@ import {
 } from "../components/MessageActions.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
 import { Access } from "../components/Access.tsx";
+import { OthersChat, useMarkOffered } from "../components/OthersChat.tsx";
 import {
   ActionCard,
   useActionCards,
@@ -187,7 +191,13 @@ import {
   type MessagedEnv,
   type MessagedView,
 } from "../presentation/messaged.ts";
-import { elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
+import {
+  chatHere,
+  composerView,
+  elsewhere,
+  refusalWords,
+  sendWait,
+} from "../presentation/composer.ts";
 import { draftParts } from "../presentation/draft-card.ts";
 import { createDrawn, createKept, createLast } from "../presentation/kept.ts";
 import {
@@ -211,7 +221,7 @@ import {
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { allowedOn, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
 import {
   chatFaceEnding,
@@ -222,7 +232,13 @@ import {
   wantsEarlier,
 } from "../transcript.ts";
 import { runUnfolds, withRunActivity, type ConversationRow } from "../presentation/run-activity.ts";
-import { withOutgoing, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
+import {
+  othersRows,
+  withOutgoing,
+  withTeam,
+  type OutgoingRow,
+  type ShownRow,
+} from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
 import { answerTarget, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
@@ -244,6 +260,7 @@ function redactRow(
       caption: row.caption && redact(row.caption),
       reason: row.reason && redact(row.reason),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
+      ...(row.named === undefined ? {} : { named: redact(row.named) }),
     };
   if (row.kind === "thought")
     return {
@@ -271,6 +288,7 @@ function redactRow(
       text: redact(row.text),
       ...(row.question === undefined ? {} : { question: redact(row.question) }),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
+      ...(row.named === undefined ? {} : { named: redact(row.named) }),
     };
   if (row.kind === "files")
     return { ...row, files: row.files.map((file) => ({ ...file, name: redact(file.name) })) };
@@ -405,6 +423,23 @@ function MessageOut({
   );
 }
 
+/**
+ * With a team, who sent someone else's message, small over the first of theirs in a row, as the
+ * desktop's chat names them; VoiceOver reads it before the message.
+ */
+function SentBy({ name }: { name: string }) {
+  return (
+    <Txt
+      testID="message-from"
+      size={S["text-xs"]}
+      color="text-muted"
+      style={{ textAlign: "right", paddingHorizontal: 14, marginBottom: 4 }}
+    >
+      {name}
+    </Txt>
+  );
+}
+
 type DisclosureChange = (
   key: string,
   open: boolean,
@@ -422,6 +457,8 @@ function useDisclosureChange(at: {
   closedEvent: { current: boolean };
   /** While an opened event is held, the list follows no end. */
   hold: (held: boolean) => void;
+  /** The row stays where it is on screen as it grows or shrinks; `held` while it is open. */
+  keep: (key: string, held: boolean) => void;
 }): DisclosureChange {
   const [change] = useState(() => disclosureChange(at));
   return change;
@@ -440,12 +477,14 @@ function disclosureChange(at: Parameters<typeof useDisclosureChange>[0]): Disclo
       };
       at.following.current = false;
       at.hold(true);
+      if (positioned) at.keep(key, true);
     } else {
       if (at.openedEvent.current?.key === key) {
         at.openedEvent.current = null;
         at.hold(false);
       }
       at.closedEvent.current = true;
+      if (positioned) at.keep(key, false);
     }
   };
 }
@@ -613,6 +652,7 @@ function RowView({
             row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
           )}
           {row.quotes && <SentReplyQuotes messageKey={row.id} quotes={row.quotes} />}
+          {row.named !== undefined && <SentBy name={row.named} />}
         </>
       );
       if (row.files.length === 0)
@@ -660,6 +700,7 @@ function RowView({
       return (
         <ThreadLinksContext.Provider value={null}>
           <OutboxQuote env={actions} messageId={row.id} />
+          {row.named !== undefined && <SentBy name={row.named} />}
           <MessageOut row={row} taskKey={taskKey} onScreen={onScreen} shelf={shelf} />
         </ThreadLinksContext.Provider>
       );
@@ -955,6 +996,8 @@ export function Chat({
   onInfo,
   onProfile,
   onRules,
+  onNewChat,
+  onOwnMark,
   arrive = null,
   covered = false,
   syncPhase: phase = "none",
@@ -983,10 +1026,15 @@ export function Chat({
   /** "Open in <bot>" on a card: the task it names. */
   onOpenTask?: (target: OpenTarget) => void;
   onTasks?: (() => void) | undefined;
-  onInfo?: ((opened: GatewayStamp, file?: Attachment) => void) | undefined;
+  /** Task info beside the chat: at a file, or at a Model page, the chat's own or its bot's. */
+  onInfo?: ((opened: GatewayStamp, file?: Attachment, model?: "task" | "bot") => void) | undefined;
   onProfile?: (() => void) | undefined;
   /** Opens the bot's Rules page. */
   onRules?: (() => void) | undefined;
+  /** Starts this person's own chat with the bot, from someone else's. */
+  onNewChat?: (() => void) | undefined;
+  /** Opens this device's row in Settings, where it can be marked as the owner's. */
+  onOwnMark?: (() => void) | undefined;
   sidebar?: Sidebar | undefined;
   duo?: boolean;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
@@ -1033,7 +1081,13 @@ export function Chat({
   };
   const scroller = useRef<LegendListRef>(null);
   const writes = canOperate(state.connection);
-  const hasComposer = writes || runtime.sample !== undefined;
+  const marks = useMarkOffered(
+    (task.cantWrite === true || state.connection.onlyReads === true) && task.whose === undefined,
+    state.connection,
+  );
+  const may = chatHere(task, state.connection, marks && onOwnMark !== undefined);
+  const composes = writes || runtime.sample !== undefined;
+  const hasComposer = composes && may.writes;
   // The composer's notice, kept while it is gone with the connection.
   const [composerNotice, keepComposerNotice] = useState<ComposerNotice | null>(null);
   // A touch on the chat above the composer closes its "/" or "@" menu.
@@ -1148,10 +1202,11 @@ export function Chat({
   const visibleChanges = elsewhere(opened, gatewayStamp(state.connection))
     ? []
     : changesHere(receipts, task, opened);
-  const [info, setInfo] = useState(false);
+  // "task" or "bot": opened at that Model page.
+  const [info, setInfo] = useState<boolean | "task" | "bot">(false);
   const menuGateway = gatewayStamp(state.connection);
   const canShowInfo = !covered && !elsewhere(opened, menuGateway);
-  const showingInfo = info && canShowInfo;
+  const showingInfo = info !== false && canShowInfo;
   if (info && !canShowInfo) setInfo(false);
   const [focusMore, setFocusMore] = useState(false);
   const closeInfo = () => {
@@ -1270,11 +1325,12 @@ export function Chat({
     taskKey: task.key,
     transcript,
     botName: bot.name,
-    writes,
+    writes: writes && may.reacts,
     connection: state.connection,
     opened,
     covered,
-    replies,
+    replies: replies && may.writes,
+    composer: may.writes,
   });
   const targetId = previewId ?? answerMode?.card.id;
   const sendingAnswer = useSyncExternalStore(
@@ -1325,32 +1381,41 @@ export function Chat({
 
   const items = transcript?.items.length ?? 0;
   const here = answersHere(transcript, state.connection, opened);
-  // Try again and the shelf's buttons that send act only where the connection writes, on the
-  // gateway the chat was opened on.
-  const sends = canOperate(state.connection) && wait === null;
+  // Approvals act only where the connection writes, on the gateway the chat was opened on; Try
+  // again and the shelf's buttons that send only where this person writes too.
+  const decides = canOperate(state.connection) && wait === null;
+  const sends = decides && may.writes;
+  // Where the message box is away, its Stop stays: for whoever may stop what runs there.
+  const stoppable =
+    may.bar && decides && online ? composerView(transcript, bot.name, true).stoppable : null;
   const thinkingHere =
     files?.drawnOn != null &&
     !elsewhere(files.drawnOn, opened) &&
     !elsewhere(opened, gatewayStamp(state.connection));
   const shownRows = transcript
     ? withQuestions(
-        withOutgoing(
-          chatRows(task, transcript, bot.name, now, fresh, redact, {
-            showThinking: thinkingHere,
-            writes: sends,
-            bots: state.bots,
-            on: machine,
-            modelChanges: visibleChanges,
-          }),
-          transcript,
-          online,
-          bot.name,
-          sends,
-          here,
-          state.bots,
-          machine,
-          runningTurn(runtime.work?.record(task.key))?.steers !== false,
-          state.workMachines,
+        withTeam(
+          withOutgoing(
+            chatRows(task, transcript, bot.name, now, fresh, redact, {
+              showThinking: thinkingHere,
+              writes: sends,
+              bots: state.bots,
+              on: machine,
+              machines: state.workMachines,
+              mac: allowedOn(state.connection),
+              modelChanges: visibleChanges,
+            }),
+            transcript,
+            online,
+            bot.name,
+            sends,
+            here,
+            state.bots,
+            machine,
+            runningTurn(runtime.work?.record(task.key))?.steers !== false,
+            state.workMachines,
+          ),
+          bot,
         ).map((row) =>
           scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
         ),
@@ -1362,7 +1427,7 @@ export function Chat({
   const expanded = (id: string) => readView(task.key, viewKeys.run(id)) === true;
   const rows = transcript
     ? withRunActivity(
-        shownRows,
+        may.writes ? shownRows : othersRows(shownRows),
         transcript,
         thinkingHere,
         (step, run) =>
@@ -1459,7 +1524,16 @@ export function Chat({
   );
   const running = runningRow?.kind === "activity" ? runningRow.running : runningRow;
   // A failed turn is heard in its card's words, whose reason core may have cut.
-  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt, obscured, machine);
+  useRunAnnouncement(
+    bot.name,
+    transcript,
+    redact,
+    redactExcerpt,
+    obscured,
+    machine,
+    link.canApprove,
+    state.workMachines,
+  );
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The list draws each row in a cell of its own under its header, from the top of the content: a
   // row's place there is its cell's and its own in the cell. A row the list hasn't placed is where
@@ -1485,7 +1559,9 @@ export function Chat({
   // A page above comes in: the message being read and where it was on screen, from the last
   // layout. The list anchors rows by their cells, but the loading line, a stamp moving to the new
   // top and the margin that follows also move it (#3400).
-  const pin = useRef<{ key: string; screen: number } | null>(null);
+  // A row opened in place is `held`, with its hold, until the reader moves, jumps to the end or
+  // closes it: its Raw can arrive from the engine well after it opened and grow it again (#1755).
+  const pin = useRef<{ key: string; screen: number; held?: true } | null>(null);
   const shownFirst = useRef(firstItem);
   const shownLoading = useRef(loadingEarlier);
   const loadingGone = shownLoading.current && !loadingEarlier;
@@ -1851,11 +1927,19 @@ export function Chat({
     if (!obscured) look();
   }, [obscured, keyboardInset, shownCard]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const keepRow = useRef((_key: string, _held: boolean) => {});
+  keepRow.current = (key, held) => {
+    const box = boxOf(key);
+    if (!box) return;
+    const screen = box.y - scrollY.current;
+    pin.current = held ? { key, screen, held } : { key, screen };
+  };
   const eventDisclosureChanged = useDisclosureChange({
     openedEvent,
     following,
     closedEvent,
     hold: setHolding,
+    keep: (key, held) => keepRow.current(key, held),
   });
 
   const showOpenedEvent = (opened: OpenedEvent) => {
@@ -1893,12 +1977,37 @@ export function Chat({
     refreshActivity((version) => version + 1);
   });
   const line = { bot, onScreen: lineOnScreen };
+  // Get help's Change model (#5230): the Model page of the model the run went by, as on the Mac
+  // (`requestRunModel`): this chat's own where it has one, else its bot's. Made once, as "Open in
+  // <bot>" is: a kept card calls the chat as it is now.
+  const changeModel = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    changeModel.current = () => {
+      const page = task.modelOverride === undefined ? "bot" : "task";
+      if (onInfo) onInfo(opened, undefined, page);
+      else {
+        Keyboard.dismiss();
+        setInfo(page);
+      }
+    };
+  });
+  const [onModel] = useState(() => () => changeModel.current());
   // What a run's ending acts in: one object while the task, its bot and the gateway stay.
   const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
-  const ending = endingEnv([task.key, bot.id, bot.name, opened, task.effort ?? null], () => ({
-    env: { taskKey: task.key, botId: bot.id, bot: bot.name, opened },
-    effort: task.effort ? redactExcerpt(task.effort) : null,
-  }));
+  const ending = endingEnv(
+    [task.key, bot.id, bot.name, opened, task.effort ?? null, !onOpenTask],
+    () => ({
+      env: {
+        taskKey: task.key,
+        botId: bot.id,
+        bot: bot.name,
+        opened,
+        onModel,
+        onOpenTask: onOpenTask && ((target) => onOpen({ ...target, runId: null })),
+      },
+      effort: task.effort ? redactExcerpt(task.effort) : null,
+    }),
+  );
 
   // Each draw keeps only the rows it draws: one with none lets go of every row, and of every card's
   // view.
@@ -2082,6 +2191,7 @@ export function Chat({
               onOwn={state.connection.engine ? () => switchAnswer(row.id, true) : undefined}
               messageOnly={extras || filesAttached}
               onFieldFocus={fieldFocused}
+              othersChat={!may.writes}
             />
           ) : row.kind === "late-question" ? (
             <LateQuestionCard
@@ -2093,6 +2203,7 @@ export function Chat({
               opened={opened}
               wait={wait}
               onFieldFocus={fieldFocused}
+              othersChat={!may.writes}
             />
           ) : row.kind === "asked" ? (
             <AskedLine row={row} connection={state.connection} />
@@ -2102,7 +2213,7 @@ export function Chat({
               bot={bot}
               taskKey={task.key}
               opened={opened}
-              enabled={sends && link.canApprove && fresh.current}
+              enabled={decides && link.canApprove && fresh.current}
               connection={state.connection}
               onRules={onRules}
             />
@@ -2531,7 +2642,8 @@ export function Chat({
                   !moving.current &&
                   left <= NEAR_END));
             if (end && unseenAt !== null) setUnseenAt(null);
-            if (held?.newBelow ? end : !end && held?.positioned) {
+            // The list's own move to keep a row below in place doesn't end the hold of a row it pinned.
+            if (!pin.current?.held && (held?.newBelow ? end : !end && held?.positioned)) {
               openedEvent.current = null;
               setHolding(false);
             }
@@ -2613,9 +2725,10 @@ export function Chat({
             const pinned = pin.current;
             if (pinned) {
               settlePinSoon();
-              setTimeout(() => {
-                if (pin.current === pinned) pin.current = null;
-              }, PIN_MS);
+              if (!pinned.held)
+                setTimeout(() => {
+                  if (pin.current === pinned) pin.current = null;
+                }, PIN_MS);
             }
             requestAnimationFrame(() => {
               if (opened !== null) showOpenedEvent(opened);
@@ -2761,20 +2874,36 @@ export function Chat({
           />
         )}
       </KeyboardStickyView>
-      {!hasComposer && (
-        <ScrollView
-          testID="read-only-scroll"
-          style={{ flexGrow: 0, maxHeight: "35%" }}
-          keyboardShouldPersistTaps="handled"
-        >
-          <Access
-            connection={state.connection}
-            botName={bot.name}
-            testID="read-only"
-            style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
+      {!hasComposer &&
+        (composes && may.bar ? (
+          <OthersChat
+            bar={may.bar}
+            stop={
+              stoppable && {
+                name: `Stop ${bot.name}`,
+                press: () =>
+                  void send({ type: "stopRun", key: task.key, runId: stoppable.id }).catch(
+                    () => {},
+                  ),
+              }
+            }
+            onNewChat={onNewChat}
+            onMark={onOwnMark}
           />
-        </ScrollView>
-      )}
+        ) : (
+          <ScrollView
+            testID="read-only-scroll"
+            style={{ flexGrow: 0, maxHeight: "35%" }}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Access
+              connection={state.connection}
+              botName={bot.name}
+              testID="read-only"
+              style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
+            />
+          </ScrollView>
+        ))}
       {actions.sheet}
       {actions.renderThread(shownRows)}
     </ScreenFrame>
@@ -2850,6 +2979,7 @@ export function Chat({
           onClose={closeInfo}
           left={backSwipe?.left ?? 0}
           onPreviewChat={backSwipe ? setInfoReveal : undefined}
+          model={typeof info === "string" ? info : undefined}
         />
       )}
     </View>

@@ -9,8 +9,23 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** No record kept who made the code a device joined with before `MADE_BY_MIGRATION`. */
+export const BEFORE_MADE_BY = "ALTER TABLE devices DROP COLUMN made_by;";
+/** Every mark was the chat's own, for everyone, before its migration (`UNREAD_CHATS_MIGRATION`). */
+export const BEFORE_UNREAD_CHATS = `${BEFORE_MADE_BY} DROP TABLE unread_chats;`;
+/** No record kept whose a routine of several people's words is before `KEPT_FOR_MIGRATION`. */
+export const BEFORE_KEPT_FOR = `${BEFORE_UNREAD_CHATS} ALTER TABLE check_ins DROP COLUMN kept_for;`;
+/**
+ * No record kept the bots others deleted, or which device a bot was changed from, before its
+ * migration (`DELETED_BOTS_MIGRATION`).
+ */
+export const BEFORE_DELETED_BOTS = `${BEFORE_KEPT_FOR} DROP TABLE deleted_bots;
+  ALTER TABLE bot_changes DROP COLUMN device_id;
+  ALTER TABLE bot_changes DROP COLUMN device_name;
+  ALTER TABLE bot_changes DROP COLUMN devices_differ;`;
 /** No bot could read its linked Slack channel before its migration (`CHANNEL_READ_MIGRATION`). */
-export const BEFORE_CHANNEL_READ = `ALTER TABLE chat_links DROP COLUMN reads;
+export const BEFORE_CHANNEL_READ = `${BEFORE_DELETED_BOTS}
+  ALTER TABLE chat_links DROP COLUMN reads;
   ALTER TABLE chat_events DROP COLUMN read_of; ALTER TABLE chat_events DROP COLUMN read_at;
   ALTER TABLE chat_events DROP COLUMN read_count; ALTER TABLE chat_events DROP COLUMN read_last;`;
 /** No record kept who changed what of a bot before its migration (`BOT_CHANGES_MIGRATION`). */
@@ -89,7 +104,7 @@ export const BEFORE_PEOPLE = `${BEFORE_RUN_USE} DROP TABLE people; ALTER TABLE d
   DROP INDEX tasks_by_person; ALTER TABLE tasks DROP COLUMN person_id;
   ALTER TABLE requests DROP COLUMN answered_by; ALTER TABLE files DROP COLUMN person_id;`;
 /** A person of the team, a stand-in written into the row: with one, the engine has a team. */
-export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt = 0): void {
+export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt = 1): void {
   db.prepare("INSERT INTO people (id, name, role, added_at) VALUES (?, ?, ?, ?)").run(
     id,
     id,
@@ -97,13 +112,17 @@ export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt
     addedAt,
   );
 }
-/** A device the record holds as `person`'s or nobody's, and its token: a stand-in, served after. */
+/**
+ * A device the record holds as `person`'s or nobody's, and its token: a stand-in, served after.
+ * Nobody's is from before the team, unless `joinedAt` says otherwise.
+ */
 export function addDevice(
   record: EngineRecord,
   db: DatabaseSync,
   person: string | null,
   scopes: Scope[],
   ownerDevice = false,
+  joinedAt = person === null ? 0 : Date.now(),
 ): string {
   const token = randomBytes(32).toString("base64url");
   const id = randomUUID();
@@ -115,7 +134,7 @@ export function addDevice(
     scopes,
     tokenHash: createHash("sha256").update(token).digest("hex"),
     host: null,
-    createdAt: Date.now(),
+    createdAt: joinedAt,
     lastSeenAt: Date.now(),
     claimed: true,
     pushAddress: null,
@@ -230,7 +249,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_CHANNEL_READ;
+export const BEFORE_LAST_MIGRATION = BEFORE_MADE_BY;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

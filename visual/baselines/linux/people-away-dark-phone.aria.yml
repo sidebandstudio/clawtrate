@@ -1,0 +1,10 @@
+- status
+- region "People":
+  - button "Back to settings"
+  - heading "People" [level=3]
+  - text: You Owner Studio Mac, Ana's iPhone Sam Member Sam's iPhone
+  - button "Add a device for Sam" [disabled]: Add a device
+  - button "More for Sam" [disabled]
+  - button "Invite someone" [disabled]: Invite someone They can use your bots, with their own code.
+  - status
+- status

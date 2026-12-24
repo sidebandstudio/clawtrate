@@ -11,8 +11,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import { writeView } from "../../../packages/ui/src/actions/view-state.ts";
+import { RUNS_ON_WORDS, untilWords } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { TurnError } from "../src/components/RunEnd.tsx";
 import { endingRows, type TurnErrorRow } from "../src/presentation/endings.ts";
+import { chatRows } from "../src/transcript.ts";
 import type * as MobileRuntime from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
@@ -83,10 +85,15 @@ const TASK = {
 };
 
 /**
- * A task whose one message, with a file, started a turn that failed; `handed` as the engine says.
- * The phone is on the engine `on` now, which is the one the chat was opened on unless said.
+ * A task whose one message, with a file, started a turn that failed; `handed` as the engine says,
+ * and its other `fields`. The phone is on the engine `on` now, which is the one the chat was opened
+ * on unless said.
  */
-function stateWith(handed: boolean, on: typeof OPENED = OPENED): ClawtrateState {
+function stateWith(
+  handed: boolean,
+  on: typeof OPENED = OPENED,
+  fields: Partial<Turn> = {},
+): ClawtrateState {
   const turn: Turn = {
     id: "u1",
     taskId: KEY,
@@ -102,6 +109,7 @@ function stateWith(handed: boolean, on: typeof OPENED = OPENED): ClawtrateState 
     resetsAt: null,
     stopReason: null,
     handed,
+    ...fields,
   };
   const record = fromSnapshot({
     t: "task.snapshot",
@@ -156,8 +164,8 @@ afterEach(async () => {
 });
 
 /** The card drawn on the engine, and what its presses send. */
-async function drawn(handed: boolean, on?: typeof OPENED) {
-  const state = stateWith(handed, on);
+async function drawn(handed: boolean, on?: typeof OPENED, fields?: Partial<Turn>) {
+  const state = stateWith(handed, on, fields);
   const transcript = state.transcripts[KEY]!;
   const row = endingRows(transcript.runs[0]!, transcript, "Ada", true, [], "Garden Mac").find(
     (each): each is TurnErrorRow => each.kind === "turn-error",
@@ -234,5 +242,127 @@ describe("#1649: Get help on a failed turn's card, on iPhone", () => {
       );
     expect(card("Garden Mac")?.help).toBe(true);
     expect(card(undefined)?.help).toBe(false);
+  });
+});
+
+describe("#5236: a usage limit's reset on a failed turn's card, on iPhone", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("#5236: says the reported reset time while it is ahead, and nothing once it passed or with none", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const now = new Date(2026, 11, 24, 15, 0).getTime();
+    vi.setSystemTime(now);
+    const reset = () =>
+      view!.root
+        .findAll(
+          (node) => typeof node.type === "string" && node.props.testID === "turn-error-reset",
+        )
+        .map((node) => node.props.children as string);
+    const limited = (resetsAt: number | null) =>
+      drawn(true, undefined, { failureKind: "usage-limit", resetsAt });
+
+    const at = now + 80 * 60_000;
+    await limited(at);
+    expect(reset()).toEqual([RUNS_ON_WORDS.reportedReset(untilWords(at, now))]);
+    // The card wakes as the reset comes, and says it no more.
+    await act(async () => {
+      vi.advanceTimersByTime(80 * 60_000);
+    });
+    expect(reset()).toEqual([]);
+
+    await act(async () => view?.unmount());
+    await limited(now - 60_000);
+    expect(reset()).toEqual([]);
+    await act(async () => view?.unmount());
+    await limited(null);
+    expect(reset()).toEqual([]);
+  });
+});
+
+describe("#5230: a program missing or signed out on another computer, on iPhone", () => {
+  const ids = () =>
+    view!.root
+      .findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          ["turn-error-retry", "turn-error-help"].includes(node.props.testID as string),
+      )
+      .map((node) => node.props.testID as string);
+
+  it("#5230: the card offers only Try again, as its main button, and no Get help; on the engine's own computer it stays as it was", async () => {
+    for (const failureKind of ["not-found", "not-signed-in"] as const) {
+      const card = (worksOn?: string) => {
+        const transcript = stateWith(true, OPENED, {
+          failureKind,
+          failureMessage: "codex: command not found",
+          ...(worksOn !== undefined && { worksOn }),
+        }).transcripts[KEY]!;
+        return endingRows(transcript.runs[0]!, transcript, "Ada", true, [], "Garden Mac").find(
+          (each): each is TurnErrorRow => each.kind === "turn-error",
+        );
+      };
+      expect(card("shed-mini")).toMatchObject({
+        tryAgain: "offered",
+        tryAgainLeads: true,
+        help: false,
+      });
+      expect(card()).toMatchObject({ tryAgain: "offered", tryAgainLeads: false, help: true });
+
+      await drawn(true, undefined, { failureKind, worksOn: "shed-mini" });
+      expect(ids()).toEqual(["turn-error-retry"]);
+      await act(async () => view?.unmount());
+      await drawn(true, undefined, { failureKind });
+      expect(ids()).toEqual(["turn-error-retry", "turn-error-help"]);
+      await act(async () => view?.unmount());
+    }
+  });
+});
+
+describe("#5230: the computer a program was missing or signed out on, on iPhone", () => {
+  const SHED = { id: "shed-mini", name: "Shed mini", connected: true, lastSeenAt: 1 };
+  /** The card's reason, as the chat's rows say it on the engine's computer "Garden Mac". */
+  const reason = (
+    failureKind: "not-found" | "not-signed-in",
+    worksOn?: string,
+    machines = [SHED],
+  ) => {
+    const transcript = stateWith(true, OPENED, {
+      failureKind,
+      failureMessage: "codex: command not found",
+      ...(worksOn !== undefined && { worksOn }),
+    }).transcripts[KEY]!;
+    const task = {
+      key: KEY,
+      botId: "ada",
+      sessionId: null,
+      title: "Plan",
+      preview: null,
+      updatedAt: null,
+      status: "idle" as const,
+      unread: false,
+    };
+    const link = { connected: true, closed: false };
+    return chatRows(task, transcript, "Ada", 0, link, undefined, {
+      writes: true,
+      on: "Garden Mac",
+      machines,
+    }).find((row): row is TurnErrorRow => row.kind === "turn-error")?.reason;
+  };
+
+  it("#5230: a run on another computer names that one, or the other computer once it's gone from the list", () => {
+    expect(reason("not-found", "shed-mini")).toBe("The agent program isn't on Shed mini.");
+    expect(reason("not-signed-in", "shed-mini")).toBe(
+      "The agent program isn't signed in on Shed mini.",
+    );
+    expect(reason("not-found", "shed-mini", [])).toBe(
+      "The agent program isn't on the other computer.",
+    );
+  });
+
+  it("#5230: a run on the engine's own computer still names that one", () => {
+    expect(reason("not-found")).toBe("The agent program isn't on Garden Mac.");
+    expect(reason("not-signed-in")).toBe("The agent program isn't signed in on Garden Mac.");
   });
 });

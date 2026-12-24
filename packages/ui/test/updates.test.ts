@@ -317,6 +317,31 @@ it.each(restartFailures)("F-231: explains the installer refusal %s", (reason, li
   const spoken = unavailable.html.match(/role="status">([^<]*)</)?.[1];
   expect(spoken?.split(line)).toHaveLength(2);
 });
+it("#309: only a copy refused for a quote in its folder says to run the new installer by hand", () => {
+  const steps =
+    "This copy can't update itself because the path to its folder has an apostrophe. Download the new installer from clawtrate.dev/download/windows, quit Clawtrate, then run it.";
+  const failed = render({
+    kind: "handoff-failed",
+    version: "1.1.0",
+    reason: "windows-folder-quote",
+  });
+  expect(failed.html).toContain(steps);
+  expect(failed.actions).toEqual(["Check for updates"]);
+  // A new check finds the update, and the copy stays refused, so it offers no Download.
+  const install = { kind: "unavailable-in-this-build", reason: "windows-folder-quote" } as const;
+  const offer = render(
+    { kind: "offered", version: "1.1.0", offerId: "shown", releaseDate: "2026-11-01" },
+    { install },
+  );
+  expect(offer.actions).toEqual(["Check for updates"]);
+  expect(offer.html).toContain(steps);
+  // The others involve another copy or a machine-wide install, or Clawtrate can't confirm where
+  // the installer would write, so they don't say it.
+  for (const [reason] of restartFailures)
+    expect(render({ kind: "handoff-failed", version: "1.1.0", reason }).html).not.toMatch(
+      /download\/windows|run it/,
+    );
+});
 it("doesn't call restart unavailable when it is offered or still possible", () => {
   const install = { kind: "restart-available", offerId: "shown" } as const;
   for (const html of [render(verified, { install }).html, render({ kind: "not-checked" }).html])

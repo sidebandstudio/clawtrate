@@ -48,7 +48,8 @@ import { openDatabase } from "../src/schema.ts";
 import { createLibrary } from "../src/library/library.ts";
 import { createSituation, type Told } from "../src/situation.ts";
 import { createFileStore } from "../src/tools/files.ts";
-import { CANT_ONLY_ANSWER, ONLY_ANSWERS_HERE, type ToolGrants } from "../src/turns/runner.ts";
+import { CANT_ONLY_ANSWER, ONLY_ANSWERS_HERE } from "../src/chat/work.ts";
+import type { ToolGrants } from "../src/turns/runner.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { addPerson, recordPath } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
@@ -1663,7 +1664,7 @@ it("#4187: a message from there leaves its task unread, and one queued there can
   f.steps = [HOLD];
   f.chat.receive(f.message(link));
   await vi.waitFor(() => expect(f.given.length).toBe(2));
-  expect(f.record.snapshot(taskId).task?.unread).toBe(true);
+  expect(f.record.view((state) => state.unreadOf("sam").has(taskId))).toBe(true);
 
   for (const kind of ["queued.cancel", "queued.take-back"]) {
     const queued = f.chat.receive(f.message(link, { text: kind }));

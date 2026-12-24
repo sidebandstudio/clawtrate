@@ -43,6 +43,7 @@ import {
   engineBox,
   PKG,
   seedBox,
+  showingNoKey,
   socketInFront,
   stampOf,
   until,
@@ -185,6 +186,7 @@ async function app(
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
     retryFirstMs: 50,
+    open: showingNoKey(),
     ...changeSsh,
   });
   onTestFinished(() => runtime.close());
@@ -2980,8 +2982,9 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
     for (let launch = 0; launch < 2; launch++) {
       const again = await app(await thisMac(), transport, files);
       expect(await press(again, { type: "machineRemove", homeId: id })).toEqual({
-        state: "remove-failed",
-        at: "reach",
+        ...{ state: "remove-failed", at: "reach" },
+        // Clawtrate may be off it already.
+        unsure: true,
       });
       expect(listed(again).box).toMatchObject({ unfinished: true, current: false });
       await again.close();
@@ -2992,6 +2995,32 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
     const again = await app(await thisMac(), transport, files);
     await press(again, { type: "machineRemove", homeId: id });
     expect(listed(again).box).not.toHaveProperty("unfinished");
+  });
+
+  it("#3873: once a Remove got no answer, one that can't reach the computer doesn't say Clawtrate is there, after a relaunch too, until one shows it is", async () => {
+    const { fakes, transport } = await twoBoxes();
+    const files = keptFiles();
+    const runtime = await app(await thisMac(), transport, files);
+    await addMachine(runtime, "box");
+    const homeId = idOf(runtime, "box");
+    const remove = (on: typeof runtime) => press(on, { type: "machineRemove", homeId });
+    const unreached = { state: "remove-failed", at: "reach" };
+    fakes.box.say.remove = { result: "cut" };
+    expect(await remove(runtime)).toEqual({ state: "remove-failed", at: "no-answer" });
+    fakes.box.say.down = true;
+    expect(await remove(runtime)).toEqual({ ...unreached, unsure: true });
+    expect(listed(runtime).box).toMatchObject({ removal: { ...unreached, unsure: true } });
+    await runtime.close();
+    const again = await app(await thisMac(), transport, files);
+    expect(await remove(again)).toEqual({ ...unreached, unsure: true });
+    // Connect again stays offered, as after any Remove this app saw fail.
+    expect(listed(again).box).not.toHaveProperty("unfinished");
+    // Reached, and Clawtrate couldn't be taken off: it is there, and a later try says nothing else.
+    fakes.box.say.down = false;
+    fakes.box.say.remove = { result: "remove-failed", at: "program" };
+    expect(await remove(again)).toEqual({ state: "remove-failed", at: "program" });
+    fakes.box.say.down = true;
+    expect(await remove(again)).toEqual(unreached);
   });
 
   it("#4269: a Remove for a computer that is off, whose session had ended, says it couldn't be reached", async () => {

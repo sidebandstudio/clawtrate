@@ -1,9 +1,11 @@
 // The device sessions' table and the sharing switch. No command or event touches them.
 import type { DatabaseSync } from "node:sqlite";
+import { localPerson } from "../connections/record.ts";
 import { readMeta, transaction, writeMeta } from "../schema.ts";
 import type { Scope } from "../wire/frames.ts";
 import type { PushKey } from "./brief.ts";
 import type { PushChoices } from "./push.ts";
+import type { Role } from "./roles.ts";
 
 export interface DeviceRow {
   id: string;
@@ -22,6 +24,8 @@ export interface DeviceRow {
   here: boolean | undefined;
   /** The person of the team it belongs to (`people`); null for the original owner's and nobody's. */
   personId: string | null;
+  /** Who made the code a person's device joined with, the owner by `ownerPerson`; null: not kept. */
+  madeBy: string | null;
   /** Where its notifications go while it has no socket open; null when it gave none. */
   pushAddress: string | null;
   /** What it chose about them, given with the address; null with none. */
@@ -31,11 +35,28 @@ export interface DeviceRow {
 }
 
 export interface DeviceRows {
+  /** In the order they joined. */
   all(): DeviceRow[];
-  /** A new session always starts unmarked, and nobody's. */
+  /**
+   * A new session always starts unmarked, and nobody's but where its code was made for a person.
+   * With `joins`, that person joins with it, in one commit; false when they no longer can.
+   */
   insert(
-    row: Omit<DeviceRow, "ownerDevice" | "here" | "personId"> & { here?: boolean | undefined },
-  ): void;
+    row: Omit<DeviceRow, "ownerDevice" | "here" | "personId" | "madeBy"> & {
+      here?: boolean | undefined;
+      personId?: string | null;
+      madeBy?: string | null;
+    },
+    joins?: { name: string; role: Role },
+  ): boolean;
+  /**
+   * When a device that joins `at` is kept as having joined, so that it stays on its side of the
+   * first person whatever the computer's clock is set to: the first (`starts`) comes after every
+   * device there is, and once there is one no device comes before them (`standingOf`).
+   */
+  joinsAt(at: number, starts: boolean): number;
+  /** The original owner as `madeBy` names them. */
+  ownerPerson(): string;
   setHere(id: string, here: boolean): void;
   /**
    * Whether a device ever connected with its session (`device`), and whether one of them said it
@@ -44,10 +65,17 @@ export interface DeviceRows {
   joined(): Joined | undefined;
   setJoined(joined: Joined): void;
   remove(id: string): void;
+  /** Whether two computers have connected on the machine's join: kept until its session ends. */
+  twoConnected(id: string): boolean;
+  setTwoConnected(id: string): void;
   /** Removes a machine's session, keeping its token's hash to tell that machine it ended. */
   endMachine(id: string, tokenHash: string): void;
   /** The ended machine session whose token has this hash, or undefined. */
   endedMachine(tokenHash: string): string | undefined;
+  /** Removes the session of a device whose person was removed, and keeps its token's hash too. */
+  endRemoved(id: string, tokenHash: string): void;
+  /** Whether the token with this hash was such a device's. */
+  wasRemoved(tokenHash: string): boolean;
   rename(id: string, name: string): void;
   setOwnerDevice(id: string, ownerDevice: boolean): boolean;
   seen(id: string, at: number): void;
@@ -65,6 +93,11 @@ export interface DeviceRows {
 
 const SHARING = "sharing";
 const JOINED = "joined";
+/** In `machines_ended`, for a device whose person was removed, where a machine's own id stands. */
+const REMOVED = "person-removed";
+
+/** The key in `meta` that says `DeviceRows.twoConnected` of the machine `id`. */
+export const TWO_CONNECTED = "two-connected:";
 
 /** What a record says of the devices that ever connected (`DeviceRows.joined`). */
 export type Joined = "device" | "here";
@@ -81,6 +114,7 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
   ownerDevice: row.owner_device === 1,
   here: row.here == null ? undefined : row.here === 1,
   personId: row.person_id == null ? null : String(row.person_id),
+  madeBy: row.made_by == null ? null : String(row.made_by),
   pushAddress: row.push_address == null ? null : String(row.push_address),
   pushChoices:
     row.push_choices_json == null
@@ -90,13 +124,28 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
 });
 
 export function deviceRows(db: DatabaseSync): DeviceRows {
+  /** `machines_ended` keeps the hash of a session's token, with why it ended: a machine's own id. */
+  const endKept = (id: string, tokenHash: string, as: string): void =>
+    transaction(db, () => {
+      db.prepare("DELETE FROM devices WHERE id = ?").run(id);
+      db.prepare("DELETE FROM meta WHERE key = ?").run(TWO_CONNECTED + id);
+      db.prepare("INSERT OR IGNORE INTO machines_ended (token_hash, id) VALUES (?, ?)").run(
+        tokenHash,
+        as,
+      );
+    });
+  const endedAs = (tokenHash: string): string | undefined => {
+    const row = db.prepare("SELECT id FROM machines_ended WHERE token_hash = ?").get(tokenHash);
+    return row === undefined ? undefined : String(row.id);
+  };
   return {
-    all: () => db.prepare("SELECT * FROM devices ORDER BY created_at, id").all().map(toRow),
+    all: () => db.prepare("SELECT * FROM devices ORDER BY created_at, rowid").all().map(toRow),
     insert(row) {
       db.prepare(
         `INSERT INTO devices
-           (id, name, scopes_json, token_hash, host, created_at, last_seen_at, claimed, here)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, name, scopes_json, token_hash, host, created_at, last_seen_at, claimed, here, person_id,
+            made_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         row.id,
         row.name,
@@ -107,8 +156,19 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
         row.lastSeenAt,
         row.claimed ? 1 : 0,
         row.here === undefined ? null : row.here ? 1 : 0,
+        row.personId ?? null,
+        row.madeBy ?? null,
       );
+      return true;
     },
+    joinsAt(at, starts) {
+      const first = db.prepare("SELECT added_at AS at FROM people ORDER BY rowid LIMIT 1").get();
+      if (first !== undefined) return Math.max(at, Number(first.at));
+      if (!starts) return at;
+      const last = db.prepare("SELECT MAX(created_at) AS at FROM devices").get()?.at;
+      return last == null ? at : Math.max(at, Number(last) + 1);
+    },
+    ownerPerson: () => localPerson(db),
     setHere: (id, here) =>
       void db.prepare("UPDATE devices SET here = ? WHERE id = ?").run(here ? 1 : 0, id),
     joined() {
@@ -117,19 +177,15 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
     },
     setJoined: (joined) => writeMeta(db, JOINED, joined),
     remove: (id) => void db.prepare("DELETE FROM devices WHERE id = ?").run(id),
-    endMachine(id, tokenHash) {
-      transaction(db, () => {
-        db.prepare("DELETE FROM devices WHERE id = ?").run(id);
-        db.prepare("INSERT OR IGNORE INTO machines_ended (token_hash, id) VALUES (?, ?)").run(
-          tokenHash,
-          id,
-        );
-      });
-    },
+    twoConnected: (id) => readMeta(db, TWO_CONNECTED + id) !== undefined,
+    setTwoConnected: (id) => writeMeta(db, TWO_CONNECTED + id, 1),
+    endMachine: (id, tokenHash) => endKept(id, tokenHash, id),
     endedMachine(tokenHash) {
-      const row = db.prepare("SELECT id FROM machines_ended WHERE token_hash = ?").get(tokenHash);
-      return row === undefined ? undefined : String(row.id);
+      const id = endedAs(tokenHash);
+      return id === REMOVED ? undefined : id;
     },
+    endRemoved: (id, tokenHash) => endKept(id, tokenHash, REMOVED),
+    wasRemoved: (tokenHash) => endedAs(tokenHash) === REMOVED,
     rename: (id, name) => void db.prepare("UPDATE devices SET name = ? WHERE id = ?").run(name, id),
     setOwnerDevice: (id, ownerDevice) =>
       db.prepare("UPDATE devices SET owner_device = ? WHERE id = ?").run(ownerDevice ? 1 : 0, id)

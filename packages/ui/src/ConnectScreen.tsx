@@ -1,14 +1,13 @@
 import { TROUBLESHOOTING_URL } from "./help-prompt.ts";
 import type { AvatarChoice, ConnectionError, ConnectionState } from "@clawtrate/core";
-import { gatewayWords, OPENCLAW_PROFILE_LINE } from "@clawtrate/core";
-import { useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { gatewayWords } from "@clawtrate/core";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import logoUrl from "./assets/logo-mark.png";
 import { Creature } from "./Avatar.tsx";
 import { useCommand } from "./bridge.tsx";
 import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ChevronIcon, CopyIcon } from "./icons.tsx";
-import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { CommandText } from "./CommandText.tsx";
 import { GetHelpButton } from "./help-context.tsx";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
@@ -50,33 +49,6 @@ export function CommandLine({ command, label }: { command: string; label: string
       <p className="copy-status" role="status" aria-live="polite">
         {copied ? "Copied." : manual ? `Selected. Press ${shortcut} to copy.` : ""}
       </p>
-    </>
-  );
-}
-
-export function ApprovalNote({ note, command }: { note: string | null; command: string | null }) {
-  const id = useId();
-  if (!note) return null;
-  const profile = command?.startsWith("openclaw devices ");
-  const [before, after] = OPENCLAW_PROFILE_LINE.split("--profile <name>");
-  return (
-    <>
-      <p className="approve-note">
-        {note}
-        {profile && (
-          <>
-            {" "}
-            <InfoTip id={id} about="OpenClaw profiles" describes={false} />
-          </>
-        )}
-      </p>
-      {profile && (
-        <InfoCard id={id}>
-          {before}
-          <span style={{ whiteSpace: "nowrap" }}>{"--profile <name>"}</span>
-          {after}
-        </InfoCard>
-      )}
     </>
   );
 }

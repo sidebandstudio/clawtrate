@@ -50,6 +50,8 @@ export type CardEnv = {
   bots: Bot[];
   transcript: Transcript;
   connection: ConnectionState;
+  /** Another person's chat: its bar says who writes and answers there, so its cards don't. */
+  othersChat?: boolean;
   /** Connected, so a command can reach the gateway now. */
   connected: boolean;
   invoke: <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;

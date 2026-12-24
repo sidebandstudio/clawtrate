@@ -126,6 +126,13 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("tidy_folder", { folder: "out", depth: 2 })).toBe("Tidy folder: out");
   });
 
+  it("#2531: names the other computer a file comes from", () => {
+    const file = { path: "out/report.pdf", caption: "The report" };
+    expect(engineToolPrompt("send_file", file, { from: "Studio" })).toBe(
+      'Send you the file "out/report.pdf" from Studio: The report',
+    );
+  });
+
   it("#4345: says when a new routine runs in the Routines page's words, and the city its time is in", () => {
     // The card's words for when, the same whether its text is short or cut.
     const runs = (when: Record<string, unknown>, timeZone?: string) => {
@@ -322,6 +329,45 @@ describe("a card for one of the engine's tools", () => {
     );
   });
 
+  it("#1649: a card for a move says who moves where and with which model, never the word default", () => {
+    const known = { subscriptionName: "Claude Code\u00a0·\u00a0Work", program: "Claude Code" };
+    const card = (model: string, more: object = {}) =>
+      engineToolPrompt("set_bot_model", { bot: "Bo", subscription: "5f0c", model }, more);
+    const moving = { ...known, moves: true };
+    expect(card("default", moving)).toBe(
+      'Move "Bo" to Claude Code\u00a0·\u00a0Work, with the model Claude Code picks',
+    );
+    expect(card("opus-b", moving)).toBe('Move "Bo" to Claude Code\u00a0·\u00a0Work, with opus-b');
+    // Only the model changes: no move.
+    expect(card("opus-b", known)).toBe(
+      'Change what "Bo" runs on: opus-b on Claude Code\u00a0·\u00a0Work',
+    );
+    expect(card("default", known)).toBe('Change what "Bo" runs on: the model Claude Code picks');
+    expect(card("default")).toBe('Change what "Bo" runs on: the model its program picks');
+    // Its name now, however the call names it.
+    expect(card("opus-b", { ...moving, botName: "Kit" })).toMatch(/^Move "Kit" to /u);
+    expect(card("default", { ...known, botName: "Kit" })).toMatch(/^Change what "Kit" runs on: /u);
+  });
+
+  it("#5153: a draft's card line names the account alone, never what the draft says or who it is to", () => {
+    const input = {
+      account: "desk@example.com",
+      to: ["ferry@example.com"],
+      cc: ["dock@example.com"],
+      subject: "Berths for Monday",
+      body: `The quay is free from nine. ${"word ".repeat(200)}`,
+    };
+    expect(engineToolPrompt("save_gmail_draft", input)).toBe("Save gmail draft: desk@example.com");
+    expect(cardText("save_gmail_draft", input)).toBeUndefined();
+  });
+
+  it("#49: says that a list of T3 Code's threads without a project checks whether it is on", () => {
+    expect(engineToolPrompt("list_t3_threads", {})).toBe("Check whether T3 Code is on");
+    expect(engineToolPrompt("list_t3_threads", { project: "/work/site" })).toBe(
+      'List the T3 Code threads in "/work/site"',
+    );
+  });
+
   it("still says something with its fields missing, and is never the bare title", () => {
     expect(engineToolPrompt("message_bot", {})).toBe("Message a bot");
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");
@@ -395,10 +441,16 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   remember: { scope: "personal", text: "Starts an internship in June." },
   forget: { scope: "bot", item: "Prefers tea." },
   replace_memory: { scope: "bot", item: "Prefers tea.", text: "Prefers green tea." },
+  check_bot: { bot: "Pip" },
   list_subscriptions: {},
   refresh_models: { subscription: "claude" },
   list_computers: {},
   check_for_update: {},
+  list_devices: {},
+  read_app_settings: {},
+  change_app_setting: { setting: "appearance", value: "dark" },
+  check_app_update: {},
+  open_voice_settings: { service: "openai" },
   // The engine puts its own card up, which says the computer's address.
   add_computer: { computer: "mini-2" },
   remove_computer: { computer: "c0123456789ab" },
@@ -407,6 +459,8 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   set_job: { job: "Plans the garden." },
   set_instructions: { text: "Water the beds on Mondays." },
   set_asking: { on: true },
+  remove_skill: { skill: "tide-table" },
+  set_mac_access: { without_asking: false },
   set_mac_level: { level: "view_only" },
   list_routines: {},
   pause_routine: { routine_id: "routine-1" },

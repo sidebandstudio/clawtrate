@@ -59,7 +59,8 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
         numbers(f.lan, ["port"]) &&
         strings(f.lan, ["pin"]) &&
         Array.isArray(f.lan.addresses) &&
-        f.lan.addresses.every((address) => typeof address === "string"))),
+        f.lan.addresses.every((address) => typeof address === "string") &&
+        (f.lan.name === undefined || typeof f.lan.name === "string"))),
   refused: (f) =>
     f.reason === "protocol" ||
     f.reason === "credential" ||
@@ -74,7 +75,14 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
       : f.ok === false && strings(f, ["reason"])),
   answer: (f) =>
     strings(f, ["id"]) && (f.ok === true || (f.ok === false && strings(f, ["reason"]))),
-  shell: (f) => numbers(f, ["sequence"]) && arrays(f, ["tasks", "bots"]),
+  shell: (f) =>
+    numbers(f, ["sequence"]) &&
+    arrays(f, ["tasks", "bots"]) &&
+    (f.changed === undefined ||
+      (isObject(f.changed) &&
+        numbers(f.changed, ["nth", "of"]) &&
+        Array.isArray(f.changed.at) &&
+        Array.isArray(f.changed.gone))),
   "task.events": (f) =>
     strings(f, ["taskId"]) &&
     arrays(f, ["events"]) &&
@@ -95,6 +103,12 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
   // An engine from before `app` leaves it out.
   "device.marked": (f) =>
     strings(f, ["deviceId", "name"]) && (f.app === undefined || typeof f.app === "boolean"),
+  "device.joined": (f) =>
+    strings(f, ["deviceId", "name"]) &&
+    isObject(f.by) &&
+    (f.by.name === undefined || typeof f.by.name === "string"),
+  "device.others": (f) =>
+    Array.isArray(f.deviceIds) && f.deviceIds.every((id) => typeof id === "string"),
   "bot.purged": (f) =>
     strings(f, ["botId"]) &&
     (f.folder === undefined || f.folder === "trash" || f.folder === "deleted") &&
@@ -108,6 +122,11 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
       (each) => each === undefined || typeof each === "string",
     ) &&
     [f.name, f.was].every((each) => each == null || typeof each === "string"),
+  "app-settings.request": (f) =>
+    strings(f, ["requestId", "do"]) &&
+    [f.setting, f.value, f.was, f.of].every(
+      (each) => each === undefined || typeof each === "string",
+    ),
   pong: () => true,
 };
 

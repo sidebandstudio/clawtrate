@@ -71,6 +71,7 @@ it("#2761: main distinguishes full and filtered visual suites from single specs"
     "lint",
   ]);
   expect(candidates(["e2e-packaged/console-close.spec.ts"])).toEqual([
+    "macos-package",
     "windows-package",
     "repository",
     "lint",

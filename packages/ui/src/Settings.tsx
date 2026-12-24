@@ -15,12 +15,10 @@ import type {
 import {
   useContext,
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
-  type ReactNode,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
@@ -28,16 +26,15 @@ import { versionLabel } from "./version-label.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
-import { defaultModelName } from "./bots/ModelsSection.tsx";
-import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { notYetOf } from "./background-engine.ts";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
-import { useT3Code } from "./connections/T3Code.tsx";
+import { t3CodeListed, useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
+import { OWN_MARK_FROM_CONNECTIONS, OWN_MARK_ROW } from "./setup/own-mark-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
 import { NotificationsPage } from "./settings/NotificationsPage.tsx";
@@ -59,6 +56,8 @@ import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { BotTeamsSection, type OpenTask } from "./settings/BotTeams.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { PeoplePage } from "./settings/PeoplePage.tsx";
+import { PEOPLE_NAME } from "./settings/people-words.ts";
 import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
 import { UpdatesPage } from "./settings/UpdatesPage.tsx";
 import {
@@ -72,6 +71,7 @@ import {
   CommandIcon,
   DevicesIcon,
   NodesIcon,
+  PeopleIcon,
   PaletteIcon,
   ScreenPointerIcon,
   SearchIcon,
@@ -105,6 +105,7 @@ import {
   TEAMS_NAME,
   type SettingsSection,
 } from "./settings-meta.ts";
+import { runsBots } from "./whose.ts";
 export {
   sectionNameOn,
   SETTINGS_SECTIONS,
@@ -117,10 +118,7 @@ export {
 export function gatewayState(connection: ConnectionState): string {
   switch (connection.status) {
     case "connected":
-      // Re-pairing: the gateway holds this device's new authorization until its owner decides.
-      return connection.upgrade.status === "requesting" || connection.upgrade.status === "pending"
-        ? "Pairing pending"
-        : "Connected";
+      return "Connected";
     case "pairing":
       return "Pairing pending";
     case "disconnected":
@@ -150,6 +148,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
   switch (id) {
     case "accounts":
       return <BlocksIcon />;
+    case "people":
+      return <PeopleIcon />;
     case "access":
       return <NodesIcon />;
     case "usage":
@@ -181,9 +181,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
 }
 
 /** A page one level down: the section whose row opens it, and its heading. */
-export type SettingsPage = "models" | "credits" | "about-you";
+export type SettingsPage = "credits" | "about-you";
 export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
-  models: ["accounts", "Default model"],
   credits: ["advanced", "Credits and licenses"],
   "about-you": ["general", ABOUT_YOU],
 };
@@ -195,70 +194,6 @@ export function viewMove(
 ): "in" | "back" | "cross" {
   if (from.section !== to.section) return "cross";
   return to.depth > from.depth ? "in" : to.depth < from.depth ? "back" : "cross";
-}
-
-/**
- * A row that opens a page or a sheet: its name, at most one grey line under it and one short value,
- * and a chevron. The button is named by its name and value; the line describes it.
- */
-function OpenRow({
-  name,
-  value,
-  line,
-  page,
-  onOpen,
-  testId,
-  whole = false,
-}: {
-  name: string;
-  value?: ReactNode;
-  line?: string;
-  page?: SettingsPage;
-  onOpen: () => void;
-  testId?: string;
-  /** A value shown whole, never cut: under its name, left-aligned, when it doesn't fit beside. */
-  whole?: boolean;
-}) {
-  const id = useId();
-  const main = line ? (
-    <span className="b-row-main">
-      <span id={`${id}-name`}>{name}</span>
-      <small id={`${id}-line`}>{line}</small>
-    </span>
-  ) : (
-    <span>{name}</span>
-  );
-  const shown = value && (
-    <span className="b-open-value">
-      <span id={`${id}-value`}>{value}</span>
-    </span>
-  );
-  return (
-    <div>
-      <button
-        type="button"
-        className="b-open"
-        data-page={page}
-        data-testid={testId}
-        aria-labelledby={line ? (value ? `${id}-name ${id}-value` : `${id}-name`) : undefined}
-        aria-describedby={line ? `${id}-line` : undefined}
-        onClick={onOpen}
-      >
-        {whole ? (
-          <span className="b-open-body">
-            {main}
-            {shown}
-          </span>
-        ) : (
-          <>
-            {main}
-            {shown}
-          </>
-        )}
-        <ChevronIcon />
-      </button>
-    </div>
-  );
 }
 
 /**
@@ -333,6 +268,8 @@ export function Settings({
     sectionRef.current?.querySelector<HTMLElement>(selector) ??
     navRef.current?.querySelector<HTMLElement>(selector) ??
     null;
+  /** The keyboard on the list: at the section that was open, or the first when it isn't listed. */
+  const toList = () => (find('.b-nav-item[aria-current="page"]') ?? find(".b-nav-item"))?.focus();
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
   // Connections: for the engine's owner, with an account or a service there, or a way to add one;
@@ -356,16 +293,17 @@ export function Settings({
   const { botHomes } = useClawtrateState();
   const accessNotYet = engine && !accessOwn && notYetOf(connection, botHomes).google;
   const shown = {
-    access: accessOwn || t3Code.row !== null || accessNotYet,
+    people: known.people !== undefined,
+    access: accessOwn || t3CodeListed(t3Code, connection) || accessNotYet,
     computerUse: computerUseShown(useClawtrateState(), bridge),
     teams: connection.botTeams === true,
     skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
     voice: bridge.speech?.choice !== undefined || replies,
+    runsBots: runsBots(known),
   };
-  const [section, setSectionState] = useState<Section>(
-    () => initialSection ?? (engine ? "usage" : "accounts"),
-  );
+  const first: Section = !engine ? "accounts" : shown.runsBots ? "usage" : "general";
+  const [section, setSectionState] = useState<Section>(() => initialSection ?? first);
   // Opened for that line or for T3 Code alone, it goes with it, as when the engine started again
   // and can use accounts, or T3 Code is off and gone.
   const forLine = useRef(false);
@@ -375,13 +313,15 @@ export function Settings({
   }, [section, shown.access, accessOwn]);
   // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
   const computerUseLeft = computerUseGone(useClawtrateState(), bridge);
-  if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
+  if (section === "computer-use" && computerUseLeft) setSectionState(first);
   // The bots now live on an engine that keeps no shared skills.
-  if (section === "skills" && skillsGone(connection))
-    setSectionState(engine ? "usage" : "accounts");
+  if (section === "skills" && skillsGone(connection)) setSectionState(first);
   // Or on one that keeps no bot teams, which each welcome says.
   if (section === "teams" && connection.status === "connected" && connection.botTeams !== true)
-    setSectionState(engine ? "usage" : "accounts");
+    setSectionState(first);
+  // Or on one whose people this device may not read, or no longer.
+  if (section === "people" && connection.status === "connected" && !shown.people)
+    setSectionState(first);
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -554,7 +494,7 @@ export function Settings({
           if (back && (narrow || back.dataset.b !== "to-nav")) back.click();
           else if (narrow) {
             setPane("nav");
-            requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
+            requestAnimationFrame(toList);
           } else return false;
           return true;
         }
@@ -590,7 +530,7 @@ export function Settings({
       aria-label="Back to settings"
       onClick={() => {
         setPane("nav");
-        requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
+        requestAnimationFrame(toList);
       }}
     >
       <ArrowBackIcon />
@@ -641,18 +581,7 @@ export function Settings({
       find(`[data-plan="${row}"], [data-page="usage-${row}"]`)?.focus();
     },
     onClose,
-    onUsage: () => setSection("usage"),
-  });
-  const showGatewayBot = useClawtrateState().showGatewayBot === true;
-  const openClawPages = useOpenClawPages({
-    accounts,
-    bots,
-    connection,
-    info,
-    announce,
-    // All OpenClaw settings was the Gateway's page, which is gone.
-    allShown: false,
-    showGatewayBot,
+    ...(shown.runsBots && { onUsage: () => setSection("usage") }),
   });
   const usageSection = useUsageSection({
     bots,
@@ -717,6 +646,15 @@ export function Settings({
     onClose,
     announce,
     initialMachine,
+    initialOwnMark: initialRow === OWN_MARK_ROW || initialRow === OWN_MARK_FROM_CONNECTIONS,
+    // Its switch, once this device is marked; until then the button that led there.
+    ownMarkBack:
+      initialRow === OWN_MARK_FROM_CONNECTIONS
+        ? () => {
+            setSection("access");
+            find('[data-testid="t3-code-switch"], [data-testid="t3-code"] button')?.focus();
+          }
+        : null,
     phoneAsk,
     onPhone: () => setSection("gateway", true),
     machineAsk,
@@ -745,37 +683,11 @@ export function Settings({
           ),
           foot: null,
         };
-      const shown =
-        page === "models" ? openClawPages.models : { body: <CreditsPane />, foot: null };
-      return { title, back: pageBack, body: shown.body, foot: shown.foot };
+      return { title, back: pageBack, body: <CreditsPane />, foot: null };
     }
     switch (section) {
-      case "accounts": {
-        if (engine) return providersView;
-        const view = accountsSection.view!;
-        // The list ends with the default model, for new bots; an account's own page has only
-        // that account.
-        if (view.back !== toNav) return view;
-        return {
-          ...view,
-          body: (
-            <>
-              {view.body}
-              <h4 className="b-group">New bots</h4>
-              <dl className="facts settings-card settings-new-bots">
-                <OpenRow
-                  name={SETTINGS_PAGES.models[1]}
-                  value={defaultModelName(accounts)}
-                  line="A new bot starts on this unless you choose another."
-                  page="models"
-                  whole
-                  onOpen={() => openPage("models")}
-                />
-              </dl>
-            </>
-          ),
-        };
-      }
+      case "accounts":
+        return engine ? providersView : accountsSection.view!;
       case "general":
         return {
           title: "General",
@@ -823,6 +735,20 @@ export function Settings({
         };
       case "skills":
         return skillsSection;
+      case "people":
+        return {
+          title: PEOPLE_NAME,
+          back: toNav,
+          body: (
+            <PeoplePage
+              key={connection.gatewayId}
+              announce={announce}
+              onComputers={() => setSection("gateway")}
+              focusTitle={() => find("#b-section-title")?.focus()}
+            />
+          ),
+          foot: null,
+        };
       case "access":
         return connections;
       case "computer-use":

@@ -35,6 +35,7 @@ import {
   theGoalStatus,
   type VerbForms,
 } from "./action-words.ts";
+import { firstWaits, insideWords } from "./who-answers.ts";
 
 type Rec = Record<string, unknown>;
 
@@ -86,6 +87,8 @@ export type ActionCall = {
   builtin?: boolean;
   /** The run is read on a connection that is not sent approvals (7.10). */
   readOnly?: boolean;
+  /** Whom its card waits for, in words, where the engine says (`waitsForWords`). */
+  waits?: string;
   /** The connection was lost while the call was open. */
   lastSeen?: boolean;
   /** Its run was stopped: an error result that says nothing more is the stop's, not a failure. */
@@ -120,6 +123,8 @@ export type ActionCall = {
   engineTitle?: string;
   /** With `engineTool`: it found its item already there and made nothing (`Step.existed`). */
   existed?: true;
+  /** With `engineTool`: a failed draft that may be saved all the same (`Step.mayBeSaved`). */
+  mayBeSaved?: true;
   /** On the engine, what it sent to T3 Code, as its record says (`Step.t3`): the call has a card. */
   t3?: string;
 };
@@ -2032,6 +2037,7 @@ function stateMark(call: ActionCall, info: KindInfo, o: OutcomeOf): StateMark {
     case "review":
       return { type: "elapsed" };
     case "waiting":
+      if (call.waits !== undefined) return word("waiting", call.waits, "warn");
       return call.readOnly
         ? word("waiting", STATE_WORDS.waitingForApproval, "warn")
         : word("waiting", STATE_WORDS.waitingForYou, "warn");
@@ -2073,6 +2079,7 @@ function stateMark(call: ActionCall, info: KindInfo, o: OutcomeOf): StateMark {
 
 /** The state words an accessible name ends with. */
 function spokenState(call: ActionCall, mark: StateMark, o: OutcomeOf): string {
+  if (o.outcome === "waiting" && call.waits !== undefined) return insideWords(call.waits);
   if (mark.type === "word") return mark.word.toLowerCase();
   if (o.outcome === "running" || o.outcome === "review") return "running";
   const took = tookOf(call);
@@ -2444,7 +2451,8 @@ export type FoldLine = {
   /** The fold's state: waiting, running, a settled count, or done with an optional summed time. */
   status: "waiting" | "running" | "failed" | "problem" | "short" | "done";
   state:
-    | { type: "waiting"; readOnly: boolean }
+    /** `waits`: whom for, where the engine says it of each that waits (`ActionCall.waits`). */
+    | { type: "waiting"; readOnly: boolean; waits?: string }
     | { type: "running"; since: number | null; lastSeen: boolean; leaves: boolean }
     | {
         type: "counts";
@@ -2523,7 +2531,14 @@ export function foldLineOf(calls: ActionCall[], ctx: ReadingContext = {}): FoldL
   let state: FoldLine["state"];
   let status: FoldLine["status"];
   if (waiting) {
-    state = { type: "waiting", readOnly: calls.some((c) => c.readOnly === true) };
+    const waits = firstWaits(
+      calls.flatMap((c, i) => (lines[i]!.outcome === "waiting" ? [c.waits] : [])),
+    );
+    state = {
+      type: "waiting",
+      readOnly: calls.some((c) => c.readOnly === true),
+      ...(waits !== undefined && { waits }),
+    };
     status = "waiting";
   } else if (live && liveCall) {
     state = {
@@ -2555,7 +2570,7 @@ export function foldLineOf(calls: ActionCall[], ctx: ReadingContext = {}): FoldL
   const label = `${verb} ${object}`.trim();
   const stateSpoken =
     state.type === "waiting"
-      ? STATE_WORDS.waitingForYou.toLowerCase()
+      ? insideWords(state.waits ?? STATE_WORDS.waitingForYou)
       : state.type === "running"
         ? "running"
         : state.type === "counts"

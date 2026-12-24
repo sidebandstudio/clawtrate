@@ -1,7 +1,20 @@
 // The engine's own update from iPhone Settings (F-791): what each phase of `engineUpdate` says
 // and what it offers to press. Pure, so the unit tests cover it.
 
-import type { ClawtrateState, EngineUpdateFailure, EngineUpdateState } from "@clawtrate/core";
+import type {
+  ClawtrateState,
+  EngineUpdateDetail,
+  EngineUpdateFailure,
+  EngineUpdateState,
+} from "@clawtrate/core";
+import {
+  MAKE_ROOM,
+  UPDATE_REASONS,
+  updateDiskFull,
+  updateNoRoom,
+  updateUnexpected,
+  updateUnfinished,
+} from "../../../../packages/engine/src/update-words.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
 
 export const updateOn = (computer: string) => `Update Clawtrate on ${computer}`;
@@ -58,23 +71,17 @@ const FAILURES: Record<
   EngineUpdateFailure,
   { line: (computer: string) => string; then: "again" | null }
 > = {
-  "no-feed": { line: () => "Couldn't reach the update server.", then: "again" },
-  "bad-signature": {
-    line: () => "The download wasn't signed by Clawtrate, so it wasn't installed.",
-    then: "again",
-  },
-  "bad-feed": { line: () => "The update server's answer couldn't be read.", then: "again" },
+  "no-feed": { line: () => UPDATE_REASONS["no-feed"], then: "again" },
+  "bad-signature": { line: () => UPDATE_REASONS["bad-signature"], then: "again" },
+  "bad-feed": { line: () => UPDATE_REASONS["bad-feed"], then: "again" },
   "no-file": {
     line: () => "There's no Clawtrate release for this kind of computer yet.",
     then: null,
   },
   "not-newer": { line: (on) => `The newest release is older than Clawtrate on ${on}.`, then: null },
-  "bad-download": { line: () => "The download didn't finish intact.", then: "again" },
-  "bad-package": {
-    line: () => "The download didn't pass its checks, so it wasn't installed.",
-    then: "again",
-  },
-  busy: { line: (on) => `Another update is already running on ${on}.`, then: "again" },
+  "bad-download": { line: () => UPDATE_REASONS["bad-download"], then: "again" },
+  "bad-package": { line: () => UPDATE_REASONS["bad-package"], then: "again" },
+  busy: { line: (on) => `Another install or update is already running on ${on}.`, then: "again" },
   root: {
     line: (on) => `Clawtrate runs as an administrator account on ${on}, so it can't update itself.`,
     then: null,
@@ -105,6 +112,14 @@ const FAILURES: Record<
     then: null,
   },
   failed: { line: (on) => `A file of Clawtrate's on ${on} couldn't be changed.`, then: "again" },
+};
+
+/** The same for what a detail says in place of its reason, which keeps its button. */
+const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefined) => string> = {
+  "no-room": (on, missing) => updateNoRoom(`on ${on}`, missing),
+  "disk-full": (on) => `${updateDiskFull(`on ${on}`)} ${MAKE_ROOM}`,
+  unfinished: (on) => updateUnfinished(`on ${on}`),
+  unexpected: (on) => updateUnexpected(on),
 };
 
 /**
@@ -225,7 +240,11 @@ export function updateView(
         };
       return {
         title: `Couldn't update Clawtrate on ${computer}.`,
-        line: line(computer),
+        line: update.cutOff
+          ? `The update on ${computer} was cut off. Try again to finish it.`
+          : update.detail
+            ? DETAILS[update.detail](computer, update.missing)
+            : line(computer),
         ...(then === "again" && { primary: AGAIN }),
         secondary: [],
       };

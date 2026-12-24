@@ -6,13 +6,14 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import type { DirectCall } from "../server.ts";
 import type { TurnClock } from "../turns/runner.ts";
 import type { DeviceTunnel, ShellTunnel, TunnelReason } from "../wire/frames.ts";
@@ -66,12 +67,39 @@ export type TunnelRun = { found: false } | { found: true; code: number | null; s
  */
 export interface TunnelStarter {
   run(args: readonly string[], signal: AbortSignal): Promise<TunnelRun>;
-  /** This computer's system; Tailscale is looked for on macOS and Linux only. */
+  /** This computer's system; Tailscale is looked for on macOS, Linux and Windows only. */
   platform?: NodeJS.Platform;
 }
 
 /** Where the macOS app keeps its command line, when `tailscale` is not on the PATH. */
 const MAC_APP_PROGRAM = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+
+/**
+ * Tailscale's command line on Windows, by its full path: where Tailscale's installer puts it, in
+ * the 64-bit Program Files folder the environment names (`ProgramW6432`, else `ProgramFiles`).
+ * Never a folder on the PATH, nor the working folder, which Windows searches first for a bare name.
+ * Undefined when that folder is not a full path on a drive, or when the program, or any folder on
+ * the way to it, is not there or is a link or a junction.
+ */
+export function windowsTailscale(env: Readonly<Record<string, string>>): string | undefined {
+  const named = (name: string) =>
+    Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
+  const folder = named("PROGRAMW6432") || named("PROGRAMFILES");
+  if (folder === undefined || !/^[a-z]:\\/i.test(folder)) return undefined;
+  const program = win32.join(win32.normalize(folder), "Tailscale", "tailscale.exe");
+  const parts = program.split("\\");
+  try {
+    // From the first folder under the drive to the program itself; Node says a junction is a link.
+    for (let end = 2; end <= parts.length; end++) {
+      const entry = lstatSync(parts.slice(0, end).join("\\"));
+      if (entry.isSymbolicLink() || (end < parts.length ? !entry.isDirectory() : !entry.isFile()))
+        return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return program;
+}
 
 /** Runs `program` with `args`, its standard output read and nothing else of it. */
 function runProgram(
@@ -85,6 +113,8 @@ function runProgram(
       env: { ...env },
       stdio: ["ignore", "pipe", "ignore"],
       shell: false,
+      // No console window flashes up from the app, which has none of its own.
+      windowsHide: true,
       signal,
     });
     const chunks: Buffer[] = [];
@@ -105,13 +135,20 @@ function runProgram(
   });
 }
 
-/** The real starter: `tailscale` on `env`'s PATH, else the macOS app's own. Tests never call it. */
+/**
+ * The real starter: on Windows, `windowsTailscale` alone, looked for again at each command; else
+ * `tailscale` on `env`'s PATH, else the macOS app's own. Tests give it a made-up environment.
+ */
 export const tailscaleStarter = (
   env: Readonly<Record<string, string>>,
   platform: NodeJS.Platform = process.platform,
 ): TunnelStarter => ({
   platform,
   async run(args, signal) {
+    if (platform === "win32") {
+      const program = windowsTailscale(env);
+      return program === undefined ? { found: false } : runProgram(program, args, env, signal);
+    }
     const ran = await runProgram("tailscale", args, env, signal);
     if (ran.found || platform !== "darwin") return ran;
     return runProgram(MAC_APP_PROGRAM, args, env, signal);
@@ -205,13 +242,17 @@ const isAdded = (value: unknown): value is Added => {
 
 /**
  * What the record at `path` holds. A path that is a link or not a plain file, or what can't be
- * read, holds nothing.
+ * read, holds nothing. Windows has no `O_NOFOLLOW`: there a link is refused before the open, and
+ * a file opened that is not the one seen there is refused after it.
  */
 export function readTunnelRecord(path: string): Added[] {
   let fd: number | undefined;
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    if (!fstatSync(fd).isFile()) return [];
+    const seen = lstatSync(path, { bigint: true });
+    if (!seen.isFile()) return [];
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.dev !== seen.dev || opened.ino !== seen.ino) return [];
     const value = JSON.parse(readFileSync(fd, "utf8")) as { added?: unknown };
     return Array.isArray(value.added) ? value.added.filter(isAdded) : [];
   } catch {
@@ -373,7 +414,8 @@ export function createTunnel(options: TunnelOptions): Tunnel {
 
   /** Asks Tailscale for its version, its state and what it serves; nothing of what it prints is kept. */
   const query = async (): Promise<Looked> => {
-    if (platform !== "darwin" && platform !== "linux") return no("not-supported");
+    if (platform !== "darwin" && platform !== "linux" && platform !== "win32")
+      return no("not-supported");
     const version = await run(VERSION_ARGS);
     if (!version.found) return no("not-found");
     if (version.code !== 0) return no("failed");

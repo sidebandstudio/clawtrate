@@ -1,5 +1,7 @@
 // What a bot may do on the Mac its engine runs on (#4657): View and control, or View only. A whole
 // engine, its socket and its tools; the agent program and the Mac are stand-ins.
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
@@ -8,10 +10,12 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { MAC_LEVEL_WORDS as W } from "../src/bots/mac-level.ts";
 import type { ComputerHost, ComputerResult } from "../src/computer.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { settingNotTheOwner } from "../src/setting-changes.ts";
+import { CHANGED } from "../src/tools/asking.ts";
 import { input, VIEW_ONLY_ACTIONS } from "../src/tools/computer-actions.ts";
 import { computerWords } from "../src/tools/computer-words.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { taskIdOf, testRecord } from "./helpers.ts";
+import { addDevice, addPerson, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
@@ -109,7 +113,8 @@ async function engineOn(host: ComputerHost | null, home = tempDir("ml-")) {
   };
   const bot = async (name = "Ada", peer = me) =>
     ((await shell(peer)).bots as Frame[]).find((each) => each.name === name)!;
-  if (((await shell()).bots as Frame[]).length === 0)
+  // A record opened again has them.
+  if ((await bot()) === undefined)
     for (const name of ["Ada", "Bo"])
       await send(me, "command", "bot.create", {
         name,
@@ -166,17 +171,45 @@ async function engineOn(host: ComputerHost | null, home = tempDir("ml-")) {
     };
     return { call, use: (args: Frame) => call("computer", args), mcp };
   };
-  /** A task of the bot, with a turn running on what the person wrote. */
-  const working = async (of = botId) => {
+  /** A task of the person's with the bot, with a turn running on what they wrote. */
+  const working = async (of = botId, by = me) => {
     const index = opened.length;
-    const made = await send(me, "command", "task.create", { botId: of, title: "Plan" });
+    const made = await send(by, "command", "task.create", { botId: of, title: "Plan" });
     const taskId = String((made.made as string[])[0]);
-    await send(me, "command", "message.send", { taskId, text: "Hello" });
+    await send(by, "command", "message.send", { taskId, text: "Hello" });
     const tools = await session(index);
     await vi.waitFor(async () =>
       expect((await shown(taskId)).turns).toMatchObject([{ status: "running" }]),
     );
     return { taskId, ...tools };
+  };
+  /** A run of a routine of the owner's, in the task it has for itself. */
+  const routine = async () => {
+    const index = opened.length;
+    const tasks = async () => ((await shell()).tasks as Frame[]).map(({ id }) => String(id));
+    const before = await tasks();
+    const made = await send(me, "command", "checkin.create", {
+      botId,
+      name: "Morning",
+      text: "Look at the Mac.",
+      schedule: { kind: "once", at: Date.now() + 86_400_000 },
+    });
+    expect(made).toMatchObject({ ok: true });
+    const checkInId = String((made.made as string[])[0]);
+    expect(await send(me, "command", "checkin.run", { checkInId })).toMatchObject({ ok: true });
+    const tools = await session(index);
+    const taskId = (await tasks()).find((each) => !before.includes(each))!;
+    return { taskId, ...tools };
+  };
+  /** Stops the task's run, and waits until it ended. */
+  const stop = async (taskId: string) => {
+    const turn = ((await shown(taskId)).turns as Frame[]).find((each) => each.status === "running");
+    await send(me, "command", "turn.stop", { turnId: turn!.id });
+    await vi.waitFor(async () =>
+      expect(((await shown(taskId)).turns as Frame[]).map((each) => each.status)).not.toContain(
+        "running",
+      ),
+    );
   };
   const level = async (to: string, peer = me, of = botId) =>
     send(peer, "call", "computer.level", { botId: of, level: to });
@@ -211,6 +244,9 @@ async function engineOn(host: ComputerHost | null, home = tempDir("ml-")) {
     return peer;
   };
   return {
+    engine,
+    routine,
+    stop,
     home,
     close,
     me,
@@ -233,6 +269,31 @@ async function engineOn(host: ComputerHost | null, home = tempDir("ml-")) {
     phone,
     operator,
   };
+}
+
+/** `engineOn` with a team, and a device of Kit's, a Manager, and of Noor's, a second Owner. */
+async function teamOn(host: ComputerHost) {
+  const home = tempDir("ml-");
+  const path = join(home, "record.sqlite");
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  const scopes = ["read", "operate", "manage"] as const;
+  const [kit, noor] = [
+    addDevice(record, db, "kit", [...scopes]),
+    addDevice(record, db, "noor", [...scopes]),
+  ];
+  addPerson(db, "kit", "manager");
+  addPerson(db, "noor", "owner");
+  db.close();
+  record.close();
+  const e = await engineOn(host, home);
+  const device = async (credential: string) => {
+    const peer = await connect(e.engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    return peer;
+  };
+  return { e, kit: await device(kit), noor: await device(noor) };
 }
 
 const OK = { ok: true, value: null };
@@ -782,6 +843,540 @@ describe("#4657: a bot changes its own level", () => {
     expect(without).not.toContain("set_mac_level");
     // Its other tools are there.
     expect(without).toContain("make_bot");
+  });
+});
+
+// The tables below import one another, and one that took its part too early would have none of it.
+it.each<[string, () => Promise<unknown>]>([
+  ["the engine", () => import("../src/index.ts")],
+  ["the settings", () => import("../src/setting-changes.ts")],
+  ["the Mac's level", () => import("../src/bots/mac-level.ts")],
+  ["the record", () => import("../src/record.ts")],
+])("#3873: a yes to the Mac is never lost, also when %s is loaded first", async (_, first) => {
+  vi.resetModules();
+  await first();
+  const { testRecord: fresh } = await import("./helpers.ts");
+  const record = fresh();
+  onTestFinished(() => record.close());
+  const ok = (kind: string, payload: Frame) => {
+    const { receipt } = record.commit({ id: `order-${++ids}`, kind, payload, at: 1 });
+    expect(receipt, kind).toMatchObject({ status: "accepted" });
+    return receipt;
+  };
+  const botId = "bot-1";
+  const taskId = String(ok("task.create", { botId, title: "Plan" }).made[0]);
+  const yes = () => record.view((state) => state.macYes(botId));
+  ok("computer.permission", { botId, taskId, on: true });
+  ok("computer.permission", { botId, on: true });
+  const both = { bot: 1, chats: { [taskId]: 1 } };
+  expect(yes()).toEqual(both);
+  // The bot asks again, and Undo gives back every yes.
+  ok("message.send", { taskId, text: "Stop using my Mac." });
+  const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+  ok("turn.begin", { turnId });
+  const none = { bot: 0, chats: {} };
+  ok("setting.change.bot", { botId, taskId, turnId, setting: "uses-mac", of: botId, to: none });
+  expect(yes()).toEqual(none);
+  const { change } = record.snapshot(taskId).messages.at(-1)!;
+  ok("setting.undo", { changeId: change!.changeId });
+  expect(yes()).toEqual(both);
+});
+
+describe("#3873: a bot changes whether it uses the Mac without asking", () => {
+  const asks = { without_asking: false };
+  const free = { without_asking: true };
+  const UNDO = "The task shows a line saying so, and the person can undo it.";
+  type Engine = Awaited<ReturnType<typeof engineOn>>;
+  /** The task's last line of a changed setting, as an app has it. */
+  const lineOf = async (e: Engine, taskId: string) => {
+    const messages = (await e.shown(taskId)).messages as (Frame & { change?: Frame })[];
+    const { text, change } = messages.findLast((each) => each.change !== undefined)!;
+    return { text, change: change! };
+  };
+  const undo = async (e: Engine, taskId: string, from = e.me) =>
+    send(from, "command", "setting.undo", { changeId: (await lineOf(e, taskId)).change.changeId });
+  /** The chats with a yes of their own, as the owner's app is told. */
+  const chats = async (e: Engine) =>
+    ((await e.shell()).tasks as Frame[]).filter((task) => task.mayUseMac).map((task) => task.id);
+
+  it("#3873: asking again holds at once and ends its use of the Mac, with a line, and Undo gives the standing yes back", async () => {
+    const e = await engineOn(mac());
+    await e.set(true);
+    const { call, use, taskId } = await e.working();
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    expect(await call("set_mac_access", asks)).toEqual({
+      said:
+        `From now on Ada asks before it uses this Mac. ${UNDO} ` +
+        "Don't use this Mac, or ask to, until the person writes to you here again.",
+      error: false,
+    });
+    expect(await e.now()).toEqual([false, "control"]);
+    expect(await use(LOOK)).toEqual({ said: STOPPED, error: true });
+    expect(await e.cards(taskId)).toEqual([]);
+    const said = await lineOf(e, taskId);
+    expect(said.text).toBe("From now on Ada asks before it uses this Mac.");
+    expect(said.change).toMatchObject({ setting: `uses-mac:${e.botId}`, undone: false });
+    // Asked again it is no second change.
+    expect(await call("set_mac_access", asks)).toMatchObject({
+      said: expect.stringContaining("You ask before each use of this Mac already."),
+      error: false,
+    });
+    expect(await undo(e, taskId)).toMatchObject({ ok: true });
+    expect(await e.now()).toEqual([true, "control"]);
+    expect((await lineOf(e, taskId)).change).toMatchObject({
+      undone: true,
+      undoneText: "Ada may use this Mac without asking, as before.",
+    });
+    expect(await undo(e, taskId)).toMatchObject({ ok: false });
+  });
+
+  it("#3873: with the switch off it still takes back what single chats were allowed, and Undo gives those back and no more", async () => {
+    const e = await engineOn(mac());
+    const [first, second, third] = [await e.working(), await e.working(), await e.working()];
+    for (const work of [first, second]) {
+      expect(await e.allowed(work, LOOK, "allow_once")).toMatchObject({ error: false });
+      // One chat at a time has the Mac.
+      const [turn] = (await e.shown(work.taskId)).turns as Frame[];
+      await send(e.me, "command", "turn.stop", { turnId: turn!.id });
+      await vi.waitFor(async () =>
+        expect((await e.shown(work.taskId)).turns).not.toMatchObject([{ status: "running" }]),
+      );
+    }
+    expect((await chats(e)).sort()).toEqual([first.taskId, second.taskId].sort());
+    expect(await e.now()).toEqual([false, "control"]);
+    expect(await third.call("set_mac_access", asks)).toMatchObject({ error: false });
+    expect(await chats(e)).toEqual([]);
+    expect(await undo(e, third.taskId)).toMatchObject({ ok: true });
+    expect((await chats(e)).sort()).toEqual([first.taskId, second.taskId].sort());
+    // The switch turned back would have let it in everywhere.
+    expect(await e.now()).toEqual([false, "control"]);
+    expect((await lineOf(e, third.taskId)).change.undoneText).toBe(
+      "Ada may use this Mac in the 2 chats you allowed, as before.",
+    );
+  });
+
+  it("#3873: not asking is always the person's press on a card, and Undo takes it back and ends its use", async () => {
+    const e = await engineOn(mac());
+    const work = await e.working();
+    const calling = work.call("set_mac_access", free);
+    const card = await e.card(work.taskId);
+    expect(card).toMatchObject({
+      kind: "approval",
+      prompt:
+        "Let Ada use this Mac without asking?\nIn all its chats and routines, until you turn it off.",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Don't allow" },
+      ],
+    });
+    // The list has it in the same two lines, for Needs you.
+    const listed = ((await e.shell()).tasks as Frame[]).find(({ id }) => id === work.taskId)!;
+    expect((listed.asking as Frame).prompt).toBe(card.prompt);
+    expect(await e.now()).toEqual([false, "control"]);
+    await e.answer(card, "allow_once");
+    expect(await calling).toEqual({
+      said: `Ada may use this Mac without asking. ${UNDO}`,
+      error: false,
+    });
+    expect(await e.now()).toEqual([true, "control"]);
+    expect(await work.use(LOOK)).toMatchObject({ error: false });
+    expect(await work.call("set_mac_access", free)).toEqual({
+      said: "You may use this Mac without asking already. Nothing was changed.",
+      error: false,
+    });
+    expect(await undo(e, work.taskId)).toMatchObject({ ok: true });
+    expect(await e.now()).toEqual([false, "control"]);
+    expect((await lineOf(e, work.taskId)).change.undoneText).toBe(
+      "Ada asks before it uses this Mac, as before.",
+    );
+    expect(await work.use(LOOK)).toEqual({ said: STOPPED, error: true });
+  });
+
+  it("#3873: asking again from one chat ends its use of the Mac in another at once, in the middle of a text", async () => {
+    const stand = standInMac("iVBORw0KGgoB");
+    stand.mac.focus = "TextEdit";
+    const e = await engineOn(stand.host);
+    await e.set(true);
+    const [first, second] = [await e.working(), await e.working()];
+    expect(await first.use(LOOK)).toMatchObject({ error: false });
+    let told: Promise<{ error: boolean }> | undefined;
+    stand.mac.typing = (count) => {
+      if (count !== 2) return;
+      told = second.call("set_mac_access", asks);
+      // The check before the third piece takes until the change has been made.
+      Object.assign(stand.mac, { check: told.then(() => "ready") });
+    };
+    const typing = await first.use({ action: "type", text: LONG });
+    expect(await told).toMatchObject({ error: false });
+    expect(typing.error).toBe(true);
+    expect(typing.said).toContain(STOPPED);
+    const typed = stand.landed.length;
+    expect(typed).toBeLessThan(LONG.length / 32);
+    expect(await first.use(CLICK)).toEqual({ said: STOPPED, error: true });
+    expect(stand.landed).toHaveLength(typed);
+    // The chat it was asked in has the line, and the other no card.
+    expect((await lineOf(e, second.taskId)).text).toBe(
+      "From now on Ada asks before it uses this Mac.",
+    );
+    expect(await e.cards(first.taskId)).toEqual([]);
+  });
+
+  it("#3873: a yes to its card holds in its other chats and in a routine's run, as the card says, until the switch is off", async () => {
+    const e = await engineOn(mac());
+    const work = await e.working();
+    const calling = work.call("set_mac_access", free);
+    await e.answer(await e.card(work.taskId), "allow_once");
+    expect(await calling).toMatchObject({ error: false });
+    const routine = await e.routine();
+    expect(await routine.use(LOOK)).toMatchObject({ error: false });
+    expect(await e.cards(routine.taskId)).toEqual([]);
+    await e.stop(routine.taskId);
+    const other = await e.working();
+    expect(await other.use(LOOK)).toMatchObject({ error: false });
+    expect(await e.cards(other.taskId)).toEqual([]);
+    await e.set(false);
+    expect(await other.use(LOOK)).toEqual({ said: STOPPED, error: true });
+  });
+
+  it("#3873: a routine of the owner's puts up the card each way, and nothing changes until they answer", async () => {
+    const e = await engineOn(mac());
+    const { call, taskId } = await e.routine();
+    for (const [args, asked, on] of [
+      [free, "Let Ada use this Mac without asking?", true],
+      [asks, "Make Ada ask before it uses this Mac?", false],
+    ] as const) {
+      const calling = call("set_mac_access", args);
+      const card = await e.card(taskId);
+      expect(String(card.prompt).split("\n")[0]).toBe(asked);
+      expect(await e.now()).toEqual([!on, "control"]);
+      await e.answer(card, "allow_once");
+      expect(await calling).toMatchObject({ error: false });
+      expect(await e.now()).toEqual([on, "control"]);
+    }
+  });
+
+  it("#3873: with a team the card says how far its yes goes there, and only the owner allows it", async () => {
+    const { e, kit, noor } = await teamOn(mac());
+    const work = await e.working();
+    const calling = work.call("set_mac_access", free);
+    const card = await e.card(work.taskId);
+    expect(card).toMatchObject({
+      prompt:
+        "Let Ada use this Mac without asking?\n" +
+        "In all its chats and routines when only you asked, until you turn it off.",
+      ownerOnly: true,
+    });
+    for (const peer of [kit, noor])
+      expect(await e.answer(card, "allow_once", peer)).toMatchObject({ ok: false });
+    expect(await e.now()).toEqual([false, "control"]);
+    await e.answer(card, "allow_once");
+    expect(await calling).toMatchObject({ error: false });
+    expect(await e.now()).toEqual([true, "control"]);
+    expect(await work.use(LOOK)).toMatchObject({ error: false });
+    await e.stop(work.taskId);
+    // As the card says: not where someone else asked.
+    const theirs = await e.working(e.botId, kit);
+    const looking = theirs.use(LOOK);
+    await e.answer(await e.card(theirs.taskId), "decline");
+    expect(await looking).toEqual({ said: STOPPED, error: true });
+  });
+
+  it.each(["kit", "noor"] as const)(
+    "#3873: with a team another person's words (%s) change it neither way, and get no card",
+    async (who) => {
+      const team = await teamOn(mac());
+      const { e } = team;
+      const refused = { said: settingNotTheOwner("the bot's settings"), error: true };
+      const { call, taskId } = await e.working(e.botId, team[who]);
+      expect(await call("set_mac_access", free)).toEqual(refused);
+      await e.set(true);
+      expect(await call("set_mac_access", asks)).toEqual(refused);
+      expect(await e.now()).toEqual([true, "control"]);
+      expect(await e.cards(taskId)).toEqual([]);
+    },
+  );
+
+  it("#3873: a no leaves everything as it was, with no line", async () => {
+    const e = await engineOn(mac());
+    const work = await e.working();
+    const calling = work.call("set_mac_access", free);
+    await e.answer(await e.card(work.taskId), "decline");
+    expect(await calling).toMatchObject({ error: true });
+    expect(await e.now()).toEqual([false, "control"]);
+    const { messages } = await e.shown(work.taskId);
+    expect((messages as Frame[]).filter((each) => each.change)).toEqual([]);
+  });
+
+  it("#3873: on View only the card and the yes are for looking alone, and going up to control ends it and the Undo", async () => {
+    const host = mac();
+    const e = await engineOn(host);
+    await e.level("view");
+    const work = await e.working();
+    const calling = work.call("set_mac_access", free);
+    const card = await e.card(work.taskId);
+    expect(card.prompt).toBe(
+      "Let Ada see this Mac without asking?\nIn all its chats and routines, until you turn it off.",
+    );
+    await e.answer(card, "allow_once");
+    expect(await calling).toMatchObject({
+      said: expect.stringContaining("Ada may see this Mac without asking."),
+    });
+    expect(await work.use(LOOK)).toMatchObject({ error: false });
+    expect(await work.use(CLICK)).toEqual({ said: viewOnly, error: true });
+    expect(performed(host)).toEqual(["screenshot"]);
+    await e.level("control");
+    expect(await e.now()).toEqual([false, "control"]);
+    expect((await lineOf(e, work.taskId)).change.replacedBy).toEqual(expect.any(String));
+    expect(await undo(e, work.taskId)).toMatchObject({ ok: false });
+    expect(await e.now()).toEqual([false, "control"]);
+  });
+
+  it.each([
+    ["view", "control", "see"],
+    ["control", "view", "use"],
+  ])(
+    "#3873: a yes to its card gives nothing once its level went from %s to %s meanwhile, and the next use asks",
+    async (before, after, does) => {
+      const host = mac();
+      const e = await engineOn(host);
+      await e.level(before);
+      const work = await e.working();
+      const calling = work.call("set_mac_access", free);
+      const card = await e.card(work.taskId);
+      expect(String(card.prompt).split("\n")[0]).toBe(`Let Ada ${does} this Mac without asking?`);
+      await e.level(after);
+      await e.answer(card, "allow_once");
+      expect(await calling).toEqual({ said: CHANGED, error: true });
+      expect(await e.now()).toEqual([false, after]);
+      expect(((await e.shown(work.taskId)).messages as Frame[]).filter((m) => m.change)).toEqual(
+        [],
+      );
+      const looking = work.use(LOOK);
+      const asked = await e.card(work.taskId, card);
+      expect(performed(host)).toEqual([]);
+      await e.skip(asked);
+      expect(await looking).toMatchObject({ error: true });
+    },
+  );
+
+  it.each([
+    ["view", 1],
+    ["control", 2],
+  ])(
+    "#3873: the record itself refuses a yes that isn't to the level the bot has, which is %s",
+    (level, bot) => {
+      const record = testRecord();
+      onTestFinished(() => record.close());
+      const [botId, chats] = ["bot-1", {}];
+      const commit = (kind: string, payload: Frame) =>
+        record.commit({ id: `level-${++ids}`, kind, payload, at: 1 }).receipt;
+      const taskId = String(commit("task.create", { botId, title: "Plan" }).made[0]);
+      commit("computer.level", { botId, level });
+      commit("message.send", { taskId, text: "You don't have to ask before you use my Mac." });
+      const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+      commit("turn.begin", { turnId });
+      const change = { botId, taskId, turnId, setting: "uses-mac", of: botId };
+      expect(commit("setting.change.bot", { ...change, to: { bot, chats } })).toMatchObject({
+        status: "refused",
+        error: "That bot's level changed.",
+      });
+      expect(record.view((state) => state.macYes(botId))).toEqual({ bot: 0, chats });
+      const right = { ...change, to: { bot: 3 - bot, chats } };
+      expect(commit("setting.change.bot", right)).toMatchObject({ status: "accepted" });
+    },
+  );
+
+  it("#3873: two cards at once, one to see the Mac and one to control it, never add up to control without asking", async () => {
+    const host = mac();
+    const e = await engineOn(host);
+    await e.level("view");
+    const [first, second] = [await e.working(), await e.working()];
+    const seeing = first.call("set_mac_access", free);
+    const sees = await e.card(first.taskId);
+    const rising = second.call("set_mac_level", { level: "view_and_control" });
+    await e.answer(await e.card(second.taskId), "give_control");
+    expect(await rising).toMatchObject({ error: false });
+    await e.answer(sees, "allow_once");
+    expect(await seeing).toEqual({ said: CHANGED, error: true });
+    expect(await e.now()).toEqual([false, "control"]);
+    // As the card for control says: it asks before it uses the Mac again.
+    const clicking = first.use(CLICK);
+    await e.skip(await e.card(first.taskId, sees));
+    expect(await clicking).toMatchObject({ error: true });
+    expect(performed(host)).toEqual([]);
+  });
+
+  it("#3873: Undo takes a yes back, and gives one back, also once another chat it held in is deleted", async () => {
+    const e = await engineOn(mac());
+    const gone = async () => {
+      const work = await e.working();
+      expect(await e.allowed(work, LOOK, "allow_once")).toMatchObject({ error: false });
+      await e.stop(work.taskId);
+      return () => send(e.me, "command", "task.delete", { taskId: work.taskId });
+    };
+    const removeFirst = await gone();
+    const work = await e.working();
+    const calling = work.call("set_mac_access", free);
+    await e.answer(await e.card(work.taskId), "allow_once");
+    expect(await calling).toMatchObject({ error: false });
+    expect(await removeFirst()).toMatchObject({ ok: true });
+    expect(await undo(e, work.taskId)).toMatchObject({ ok: true });
+    expect(await e.now()).toEqual([false, "control"]);
+    expect(await chats(e)).toEqual([]);
+
+    // Asking again took one chat's yes, and that chat is gone: there is none to say it is back.
+    const removeSecond = await gone();
+    const last = await e.working();
+    expect(await last.call("set_mac_access", asks)).toMatchObject({ error: false });
+    expect(await removeSecond()).toMatchObject({ ok: true });
+    expect(await undo(e, last.taskId)).toMatchObject({ ok: true });
+    expect((await lineOf(e, last.taskId)).change.undoneText).toBe(
+      "Ada asks before it uses this Mac, as before.",
+    );
+    expect([await e.now(), await chats(e)]).toEqual([[false, "control"], []]);
+  });
+
+  it("#3873: Undo on View only says it may see the Mac, also with a yes from before that was for control", async () => {
+    const e = await engineOn(mac());
+    await e.set(true);
+    await e.level("view");
+    const { call, taskId } = await e.working();
+    await call("set_mac_access", asks);
+    expect(await undo(e, taskId)).toMatchObject({ ok: true });
+    expect(await e.now()).toEqual([true, "view"]);
+    expect((await lineOf(e, taskId)).change.undoneText).toBe(
+      "Ada may see this Mac without asking, as before.",
+    );
+  });
+
+  it("#3873: with a team, the owner's words end a use going on in another's chat on a yes for that run, and nobody else's do", async () => {
+    const { e, kit } = await teamOn(mac());
+    const theirs = await e.working(e.botId, kit);
+    expect(await e.allowed(theirs, LOOK, "allow_once")).toMatchObject({ error: false });
+    const already = "You ask before each use of this Mac already. Nothing was changed.";
+    const other = await e.working(e.botId, kit);
+    // Nor are they told how it is set.
+    const refused = { said: settingNotTheOwner("the bot's settings"), error: true };
+    expect(await other.call("set_mac_access", asks)).toEqual(refused);
+    expect(await theirs.use(LOOK)).toMatchObject({ error: false });
+    const mine = await e.working();
+    expect((await mine.call("set_mac_access", asks)).said).toContain(
+      "You ask before each use of this Mac already. What you were doing on it has ended.",
+    );
+    expect(await theirs.use(LOOK)).toEqual({ said: STOPPED, error: true });
+    expect(await e.cards(mine.taskId)).toEqual([]);
+    expect((await mine.call("set_mac_access", asks)).said).toContain(already);
+  });
+
+  it("#3873: told to ask when it does already, it leaves a card that waits in another chat open", async () => {
+    const e = await engineOn(mac());
+    const [first, second] = [await e.working(), await e.working()];
+    const looking = first.use(LOOK);
+    const card = await e.card(first.taskId);
+    expect((await second.call("set_mac_access", asks)).said).toContain(
+      "You ask before each use of this Mac already. Nothing was changed.",
+    );
+    expect(await e.status(first.taskId, card)).toBe("open");
+    await e.answer(card, "allow_once");
+    expect(await looking).toMatchObject({ error: false });
+  });
+
+  it.each<[string, (e: Engine) => Promise<unknown>, [boolean, string]]>([
+    ["the person's switch", (e) => e.set(true), [true, "control"]],
+    [
+      "a yes in one chat",
+      async (e) => e.allowed(await e.working(), LOOK, "allow_once"),
+      [false, "control"],
+    ],
+    ["its level", (e) => e.level("view"), [false, "view"]],
+  ])(
+    "#3873: Undo is refused once %s came after, and changes nothing",
+    async (_, change, stands) => {
+      const e = await engineOn(mac());
+      await e.set(true);
+      const { call, taskId } = await e.working();
+      await call("set_mac_access", asks);
+      await change(e);
+      const before = await chats(e);
+      expect(await undo(e, taskId)).toMatchObject({ ok: false });
+      expect(await e.now()).toEqual(stands);
+      expect(await chats(e)).toEqual(before);
+      // Its app offers no Undo either: the line says a newer change stands.
+      expect((await lineOf(e, taskId)).change).toMatchObject({
+        undone: false,
+        replacedBy: expect.any(String),
+      });
+    },
+  );
+
+  it("#3873: a yes to the card of the app on this Mac takes an older line's Undo too", async () => {
+    const e = await engineOn(mac(installed()));
+    await e.set(true);
+    const first = await e.working();
+    await first.call("set_mac_access", asks);
+    const second = await e.working();
+    expect(await e.allowed(second, LOOK, "allow_once")).toMatchObject({ error: false });
+    expect((await lineOf(e, first.taskId)).change.replacedBy).toEqual(expect.any(String));
+    expect(await undo(e, first.taskId)).toMatchObject({ ok: false });
+    expect(await e.now()).toEqual([false, "control"]);
+  });
+
+  it("#3873: only a device that may turn the switch allows the card or undoes the line", async () => {
+    const e = await engineOn(mac());
+    const work = await e.working();
+    const other = await e.operator();
+    const calling = work.call("set_mac_access", free);
+    const card = await e.card(work.taskId);
+    expect(await e.answer(card, "allow_once", other)).toMatchObject({ ok: false });
+    expect(await e.now()).toEqual([false, "control"]);
+    await e.answer(card, "allow_once");
+    expect(await calling).toMatchObject({ error: false });
+    expect(await undo(e, work.taskId, other)).toMatchObject({ ok: false });
+    expect(await e.now()).toEqual([true, "control"]);
+  });
+
+  it("#3873: a paired device that may turn the switch allows the card and undoes the line", async () => {
+    const e = await engineOn(mac(installed()));
+    const desk = await e.phone();
+    const work = await e.working();
+    const calling = work.call("set_mac_access", free);
+    expect(await e.answer(await e.card(work.taskId), "allow_once", desk)).toMatchObject({
+      ok: true,
+    });
+    expect(await calling).toMatchObject({ error: false });
+    expect(await e.now()).toEqual([true, "control"]);
+    expect(await undo(e, work.taskId, desk)).toMatchObject({ ok: true });
+    expect(await e.now()).toEqual([false, "control"]);
+  });
+
+  it("#3873: another bot's message changes neither way, and gets no card", async () => {
+    const e = await engineOn(mac());
+    await e.set(true);
+    const bo = await e.working(String((await e.bot("Bo")).id));
+    const index = e.opened.length;
+    await bo.call("message_bot", { bot: "Ada", message: "Stop using the Mac" });
+    const ada = await e.session(index);
+    const refused = {
+      said: "You can change this only when the person asks you to in the chat. Nothing was changed.",
+      error: true,
+    };
+    expect(await ada.call("set_mac_access", asks)).toEqual(refused);
+    expect(await e.now()).toEqual([true, "control"]);
+    await e.set(false);
+    expect(await ada.call("set_mac_access", free)).toEqual(refused);
+    expect(await e.now()).toEqual([false, "control"]);
+  });
+
+  it("#3873: it is offered only where a bot can use the Mac, and changes the calling bot alone", async () => {
+    const e = await engineOn(mac());
+    await e.set(true);
+    const bo = await e.working(String((await e.bot("Bo")).id));
+    expect(await bo.call("set_mac_access", asks)).toMatchObject({ error: false });
+    expect(await e.now()).toEqual([true, "control"]);
+    const offered = async (on: Engine) =>
+      (await (await on.working()).mcp.listTools()).tools.map(({ name }) => name);
+    expect(await offered(e)).toContain("set_mac_access");
+    expect(await offered(await engineOn(null))).not.toContain("set_mac_access");
   });
 });
 

@@ -384,6 +384,76 @@ describe("the saved views on disk", () => {
     expect(textBlockCut(kept, 0)).toBe(true);
   });
 
+  it("#3617: keeps who wrote each message, so a kept chat names them as the live one does", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const items: TranscriptItem[] = [
+      { ...text("u0", "user", "Hello"), from: { name: "Sam" } },
+      { ...text("u1", "user", "Hi"), from: { owner: true, you: true } },
+      { ...text("u2", "user", "Hey"), from: { unknown: true } },
+      text("u3", "user", "Hm"),
+    ];
+    views.keep(PAIRING, live({ a: chat("a", items) }), "a", new Map([["a", null]]));
+    await views.flush();
+    const kept = (await savedViews(dir, testBox()).load(PAIRING))!.chat!.items;
+    expect(kept.map((each) => each.from)).toEqual([
+      { name: "Sam" },
+      { owner: true, you: true },
+      { unknown: true },
+      undefined,
+    ]);
+  });
+
+  it("#4187: keeps the service a message came through, so a kept chat names its account as the live one does", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const items: TranscriptItem[] = [
+      { ...text("u0", "user", "Hello"), via: "slack" },
+      { ...text("u1", "user", "Hi"), via: "elsewhere" as "slack" },
+      text("u2", "user", "Hm"),
+    ];
+    views.keep(PAIRING, live({ a: chat("a", items) }), "a", new Map([["a", null]]));
+    await views.flush();
+    const kept = (await savedViews(dir, testBox()).load(PAIRING))!.chat!.items;
+    expect(kept.map((each) => each.via)).toEqual(["slack", undefined, undefined]);
+  });
+
+  it("#3617: keeps that a bot takes none of the person's messages, so its chat opens without the box", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const state = live({ a: chat("a", turns(1)) });
+    const [first] = state.bots;
+    const bots = [
+      { ...first!, id: "shut", cantChat: true as const },
+      { ...first!, id: "open" },
+    ];
+    views.keep(PAIRING, { ...state, bots }, "a");
+    await views.flush();
+    const kept = (await savedViews(dir, testBox()).load(PAIRING))!;
+    expect(kept.bots.map(({ id, cantChat }) => [id, cantChat])).toEqual([
+      ["shut", true],
+      ["open", undefined],
+    ]);
+  });
+
+  it("#3617: keeps that this person makes no bot, so an engine with none offers them no New bot at start", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const opening = {
+      ...initialState,
+      connection: { ...initialState.connection, status: "connecting" as const },
+    };
+    const none = { ...live({}, []), bots: [], tasksByBot: {} };
+    const shown = async (state: ClawtrateState) => {
+      views.keep(PAIRING, state, null);
+      await views.flush();
+      const kept = (await savedViews(dir, testBox()).load(PAIRING))!;
+      return [kept.cantMakeBots, withSaved(opening, kept)!.cantMakeBots];
+    };
+    expect(await shown({ ...none, cantMakeBots: true })).toEqual([true, true]);
+    expect(await shown(none)).toEqual([undefined, undefined]);
+  });
+
   it("F-104 moves a chat's start only once it was written", async () => {
     const dir = tempDir("views-");
     const box = testBox();

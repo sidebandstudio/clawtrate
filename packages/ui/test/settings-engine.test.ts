@@ -95,8 +95,9 @@ function draw(
   host = info,
   limits?: ProviderLimits,
   device: Partial<ClawtrateBridge> = {},
-  keeps: { botTeams?: boolean } = {},
+  keeps: { botTeams?: boolean; cantSetTurnLimit?: true } = {},
   homes?: BotHome[],
+  people?: number,
 ): string {
   const connection = { ...connectionOf(engine), ...keeps };
   const accounts: AccountsState = { ...ready, accounts: list };
@@ -106,6 +107,7 @@ function draw(
     accounts,
     ...(limits && { usage: { ...initialState.usage!, limits } }),
     ...(homes && { botHomes: homes }),
+    ...(people !== undefined && { people }),
   };
   const bridge = {
     info: host,
@@ -165,7 +167,10 @@ const groups = (html: string) =>
   [...html.matchAll(/<h4[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
 
 // Settings keeps the control that opened it: none here.
-beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+beforeAll(() => {
+  vi.stubGlobal("document", { activeElement: null });
+  vi.stubGlobal("innerHeight", 900);
+});
 
 describe("Settings on the engine", () => {
   it("#4654: lists Preferences, Bots, Access and System in order, names the Gateway section Computers, and opens Computers for it; a gateway's list keeps its own names", () => {
@@ -300,6 +305,20 @@ describe("Settings on the engine", () => {
     ).toEqual(["|This Mac, while Clawtrate is open|Engine 2026.10.6|", "|This Mac|Engine 0.9.0|"]);
   });
 
+  it("#3617: General shows how long a reply may take to a person who can't change it, with no field and with whose it is", () => {
+    const row = (keeps: { cantSetTurnLimit?: true }) =>
+      draw("general", true, [CODEX], info, undefined, {}, keeps)
+        .split('data-testid="turn-limit-row"')[1]!
+        .split("</section>")[0]!;
+    const shown = row({ cantSetTurnLimit: true });
+    expect(shown).toContain("Stop a reply that runs longer than");
+    expect(shown).toContain("50 minutes");
+    expect(shown).toContain("Only the owner can change this.");
+    expect(shown).not.toMatch(/<input|<label/);
+    expect(row({})).toContain('data-testid="turn-limit"');
+    expect(row({})).not.toContain("Only the owner can change this.");
+  });
+
   it("#4655: Usage: the plans' limits, and no figure of what bots used until it is read; no budgets", () => {
     const gateway = draw("usage", false);
     for (const part of ["Provider limits", "By bot", "Budgets"]) expect(gateway).toContain(part);
@@ -387,14 +406,12 @@ describe("Settings on the engine", () => {
     const gateway = draw("accounts", false, [plain]);
     expect(gateway).toContain('data-open="connect"');
     expect(gateway).toContain('data-testid="existing-sign-in"');
-    expect(gateway).toContain('data-page="models"');
     expect(gateway).toContain("Your gateway signs in");
     expect(gateway).toContain("Default · Not used yet");
 
     const html = draw("accounts", true);
     expect(html).not.toContain('data-open="connect"');
     expect(html).not.toContain('data-testid="existing-sign-in"');
-    expect(html).not.toContain('data-page="models"');
     expect(html).not.toContain("gateway");
     // Providers: no line about adding, no default model, no New bots card.
     expect(html).not.toContain("isn't available yet");
@@ -554,6 +571,7 @@ describe("#3737: Settings in plain words", () => {
 
 /** Every page that has something in it on some devices or engines, here with something in it. */
 const ALL_SHOWN = {
+  people: true,
   access: true,
   computerUse: true,
   teams: true,
@@ -636,12 +654,30 @@ describe("#4654: what has moved is found by its old words", () => {
           missing.push(`${section}: ${name}`);
     }
     expect(missing).toEqual([]);
-    // Every page but Skills and Bot teams, which the engine drawn here keeps none of.
+    // Every page but Skills, Bot teams and People, which the engine drawn here has none of.
     expect(walked).toEqual(
       settingEntries(true, ALL_SHOWN)
         .map(([section]) => section)
-        .filter((section) => section !== "skills" && section !== "teams"),
+        .filter((section) => !["skills", "teams", "people"].includes(section)),
     );
+  });
+
+  it("#3617: People is listed, opened and found only where the engine lets this device read who uses it", () => {
+    const shown = (people?: number) =>
+      draw("people", true, [CODEX], info, undefined, {}, {}, undefined, people);
+    expect(nav(shown(1))).toContain("People");
+    expect(shown(1)).toContain('<h3 id="b-section-title" tabindex="-1">People');
+    expect(nav(shown())).not.toContain("People");
+    expect(shown()).not.toContain('tabindex="-1">People');
+    expect(found(true, "people")).toEqual([["people", null]]);
+    expect(found(true, "invite someone")).toEqual([["people", "invite-someone"]]);
+    for (const [engine, people] of [
+      [true, false],
+      [false, true],
+    ] as const)
+      expect(
+        settingEntries(engine, { ...ALL_SHOWN, people }).map(([section]) => section),
+      ).not.toContain("people");
   });
 
   it("#4654: limit finds Plan limits under Usage, and sound finds Notifications", () => {

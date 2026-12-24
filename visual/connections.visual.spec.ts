@@ -5,6 +5,7 @@
 // and Activity, with attempts and without. Wide and at phone width, dark and light.
 
 import { test, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import {
   contextFor,
   expect,
@@ -451,7 +452,7 @@ test("#4249: Activity names an account it couldn't read, shows the others, and r
   await expect(activity.getByTestId("activity-failed")).toBeVisible();
   await expect(activity.getByTestId("access-today").getByRole("listitem")).toHaveCount(2);
   // One bot's attempts alone.
-  await page.getByRole("combobox", { name: "Bot" }).selectOption({ label: "Otto" });
+  await pickFrom(page.getByRole("button", { name: "Bot: All bots" }), "Otto");
   await expect(activity.getByTestId("access-today").getByRole("listitem")).toHaveCount(1);
   await expect(activity.getByTestId("access-today")).toContainText("Otto · Read calendar");
 });
@@ -553,11 +554,10 @@ test("#4249: Activity shows every bot's attempts once the bot chosen is removed"
   await connections(page, "granted");
   await page.getByRole("button", { name: "Activity", exact: true }).click();
   const rows = page.getByTestId("access-today").getByRole("listitem");
-  const choice = page.getByRole("combobox", { name: "Bot" });
-  await choice.selectOption({ label: "Pip" });
+  await pickFrom(page.getByRole("button", { name: "Bot: All bots" }), "Pip");
   await expect(rows).toHaveCount(1);
   await record(page, { without: "pip" });
-  await expect(choice.locator("option:checked")).toHaveText("All bots");
+  await expect(page.getByRole("button", { name: "Bot: All bots" })).toBeVisible();
   await expect(rows).toHaveCount(2);
 });
 

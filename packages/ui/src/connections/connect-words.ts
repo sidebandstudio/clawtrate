@@ -3,6 +3,7 @@
 // engine recorded or the app was answered: never which account someone chose at Google, nor that
 // Google ended access when only this computer did.
 import type {
+  ChatServiceName,
   GoogleAbility,
   GoogleAccount,
   GoogleGroup,
@@ -12,10 +13,15 @@ import type {
   GoogleSignIn,
   GoogleSignInAsk,
 } from "@clawtrate/core";
+import { SERVICE_NAMES } from "./service-words.ts";
 import { ABILITY_ORDER, ABILITY_WORDS, allowedFor, hasAccess } from "./words.ts";
 
 /** The page where a Google account lists the apps that have access to it. */
 export const GOOGLE_CONNECTIONS = "https://myaccount.google.com/connections";
+
+/** Where each AI provider keeps the setting that lets it train on a person's chats. */
+export const CLAUDE_SETTINGS = "https://claude.ai/settings/data-privacy-controls";
+export const CHATGPT_SETTINGS = "https://chatgpt.com/#settings/DataControls";
 
 export const CONNECT_WORDS = {
   addApp: "Add app",
@@ -32,8 +38,10 @@ export const CONNECT_WORDS = {
   choose: "What to connect",
   startsOff: "No bot can use it until you turn its access on.",
   keepsAccess: "Bots keep the access they have, where Google still gives it.",
-  privacy:
-    "Mail or events a bot uses may go to its AI provider. No Clawtrate server can read your Google data or gets your Google sign-in.",
+  training:
+    "Their settings decide whether your chats may help train their AI. Turn that off before you connect.",
+  claudeSettings: "Claude settings",
+  chatgptSettings: "ChatGPT settings",
   continueGoogle: "Continue with Google",
   waiting: "Finish signing in with Google in your browser.",
   tryAgain: "Try again",
@@ -68,6 +76,18 @@ export const groupLine = (group: GoogleGroup, sends: boolean): string =>
     : sends
       ? "Read mail and save drafts. Send an email only after you approve it."
       : "Read mail and save drafts. Google will mention sending; no bot can send.";
+
+/** Where what a bot uses goes, of what this build can connect. */
+export const goesTo = (groups: readonly GoogleGroup[]): string => {
+  const from = groups.map((group) => (group === "mail" ? "mail" : "calendar")).join(" or ");
+  return `What a bot uses from your ${from} goes to its AI provider, such as Anthropic or OpenAI. No Clawtrate server gets your Google sign-in.`;
+};
+
+/** What passes through Clawtrate's own server, by the services this build offers; null with none. */
+export const throughServer = (offered: readonly ChatServiceName[]): string | null =>
+  offered.length === 0
+    ? null
+    : `If you ask in ${offered.map((service) => SERVICE_NAMES[service]).join(" or ")}, the bot's answer passes through Clawtrate's server. It isn't kept there.`;
 
 /** What Google can be connected for in this build, as Add an app's row says it. */
 export const offeredLine = (groups: readonly GoogleGroup[]): string =>

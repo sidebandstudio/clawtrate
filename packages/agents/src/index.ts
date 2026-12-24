@@ -19,6 +19,7 @@ export { quotedName } from "./files.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
 export {
+  LOADED_BELOW,
   LOADED_FILES,
   LOADED_FOLDERS,
   loadedAs,
@@ -26,6 +27,7 @@ export {
   OWN_SETTINGS_FOLDERS,
   OWN_SETTINGS_REFUSAL,
   OWN_SETTINGS_RULE,
+  wordsRun,
   writtenByProgram,
 } from "./settings-files.ts";
 export * from "./rules.ts";
@@ -65,7 +67,7 @@ export {
   SIGN_IN_ADDRESS_MAX_CHARS,
   SIGN_IN_BROWSER,
 } from "./claude/launch.ts";
-export { HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "./claude/asks.ts";
+export { blockedBy, HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "./claude/asks.ts";
 export { CODEX_HOME_VARIABLE, CODEX_PLANS, CODEX_SIGN_IN } from "./codex/launch.ts";
 export {
   cleanName,
@@ -99,10 +101,12 @@ export {
 } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
+export { ASK_LABEL_MAX_CHARS, ASK_PROMPT_MAX_CHARS } from "./acp/asks.ts";
 export { OPENCODE } from "./acp/opencode.ts";
 export { KIRO } from "./acp/kiro.ts";
 export { COPILOT } from "./acp/copilot.ts";
 export { ownCommandIn } from "./acp/session.ts";
+export { ACP_ASK } from "./acp/asks.ts";
 export {
   CLAUDE_PLANS,
   KEYCHAIN_LIST_MAX_CHARS,

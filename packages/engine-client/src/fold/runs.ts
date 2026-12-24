@@ -209,6 +209,9 @@ export function stepOf(
     ...(item.engineTool === undefined ? {} : { engineTool: item.engineTool }),
     ...(engineTitle === null ? {} : { engineTitle }),
     ...(item.engineTool !== undefined && item.existed === true ? { existed: true as const } : {}),
+    ...(item.engineTool !== undefined && item.mayBeSaved === true
+      ? { mayBeSaved: true as const }
+      : {}),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
     ...filesOf(item),
   };
@@ -254,7 +257,10 @@ function emailSaysHowItEnded(
   const finished = actions.filter(
     (each) => sends(each) && (each.status === "completed" || each.status === "failed"),
   );
-  const cards = requests.filter((request) => request.action?.mail !== undefined);
+  // To everyone but the email's person, its card has only how it ended.
+  const cards = requests.filter(
+    ({ action, mailState }) => action?.mail !== undefined || mailState !== undefined,
+  );
   return cards.length > finished.length;
 }
 
@@ -335,6 +341,16 @@ export type ReplyInfo = {
   first: boolean;
 } & Pick<Run, "textCall">;
 
+/** Its message to go again at its plan's reset; nothing once something else ended that wait. */
+function atResetOf({ retry }: Turn): Pick<Run, "atReset"> {
+  if (retry === undefined) return {};
+  const { at, state, why } = retry;
+  if (state !== "cancelled")
+    return { atReset: { at, state: state === "queued" ? "sent" : "waiting" } };
+  if (why === "missed") return { atReset: { at, state: "missed" } };
+  return why === "not-runnable" || why === "folder" ? { atReset: { at, state: "not-sent" } } : {};
+}
+
 /**
  * One turn as a run: `text` is its reply, "" when none; `whole` once the engine holds it whole.
  * `first`: no message the conversation draws stands between the turn's own message and its reply,
@@ -389,6 +405,7 @@ export function runOf(
     // never its start time: a failed turn whose message never did is drawn as one that never ran.
     reportedStartAt: turn.status === "failed" && !turn.handed ? null : turn.startedAt,
     ...(turn.handed ? { startSaid: true as const } : {}),
+    ...atResetOf(turn),
     endedAt: turn.endedAt,
     error:
       turn.status === "failed"
@@ -397,6 +414,11 @@ export function runOf(
             kind: turn.failureKind,
             ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
               ? { resetsAt: turn.resetsAt }
+              : {}),
+            // Where its program was missing or signed out, when that was another computer.
+            ...((turn.failureKind === "not-found" || turn.failureKind === "not-signed-in") &&
+            turn.worksOn !== undefined
+              ? { worksOn: turn.worksOn }
               : {}),
             // The choice an authentication was asked for, or the model refused, on those alone.
             ...((turn.failureKind === "auth-required" || turn.failureKind === "model-refused") &&

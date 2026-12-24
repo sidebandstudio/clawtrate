@@ -71,6 +71,25 @@
   margin: 0;
 }
 
+/* What a command also does, under it, as under a wait's. */
+.facts > div.other-code:has(> .other-code-under) {
+  display: block;
+}
+
+.other-code:has(> .other-code-under) > .command {
+  width: fit-content;
+}
+
+.other-code:has(> .other-code-under) > .copy-status:empty {
+  display: none;
+}
+
+.other-code > p.other-code-under {
+  margin: 10px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 .other-code + .form-error,
 .settings-card-row + .form-error {
   margin: 0 0 14px;
@@ -106,7 +125,7 @@
   margin: 0 0 8px;
   padding: 6px 6px 6px 14px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
 }
 
@@ -485,9 +504,15 @@ div.other-added p {
     display: inline;
   }
 
-  /* Under this Mac's background side's long line, the state starts a line of its own. */
+  /* Under this Mac's background side's long line, and where it is a sentence, the state starts a
+     line of its own. */
   .mh-sub.mh-sub-own {
     display: block;
+  }
+
+  /* There a sentence wraps in full. */
+  [data-machine="work"] .mh-sub-own > .mh-sub-word {
+    white-space: normal;
   }
 
   .mh-stop {
@@ -639,8 +664,14 @@ div.other-added p {
 
 .mh-only {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+}
+
+/* What the "i" says stands under the button, as wide as the sheet. */
+.mh-only .info-tip-card {
+  flex: 0 0 100%;
 }
 
 /* Over the view kept of the machine, after a long wait: one line in line above the composer. */

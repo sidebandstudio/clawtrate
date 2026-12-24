@@ -75,7 +75,7 @@ export const installAgent = defineTool({
     if (!row.canInstall) return refuse(failed["not-supported"](program));
     if (row.installUnfinished) return refuse(failed.unfinished(program));
     heldToRun(context);
-    if (runAsks(context, callScope(INSTALL_CALL)))
+    if (context.checks?.asks(context) || runAsks(context, callScope(INSTALL_CALL)))
       await ask(context, installKey(agent), { card: INSTALL_WORDS.card(program) });
     // One may have begun while the card was up.
     if (programs.isInstalling(agent)) return refuse(failed.busy(program));
@@ -131,6 +131,7 @@ export const installAgent = defineTool({
     if (answer.result === "already") return already();
     if (answer.result === "failed") return refuse(failed[why(answer.reason)](program));
     const said = say({ signIn: signIn() });
+    context.checks?.repaired(context, (bot) => bot.agent === agent);
     return `${said} The task shows a line saying so.${signInNext(context, programs, agent)}`;
   },
 });

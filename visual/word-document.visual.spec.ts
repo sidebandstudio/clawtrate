@@ -134,6 +134,24 @@ test.describe("word document behaviour", () => {
     await expect(page.getByTestId("picture-viewer")).toHaveCount(0);
   });
 
+  test("#1512: the picture's More shows with the pointer on it, inside the picture", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "trail-report.docx", "docx");
+    const picture = reader(page).locator(".docx-picture").first();
+    await picture.scrollIntoViewIfNeeded();
+    const more = picture.locator(".picture-more");
+    await expect(more).toHaveCSS("opacity", "0");
+    await picture.hover();
+    await expect(more).toHaveCSS("opacity", "1");
+    const [around, button] = [(await picture.boundingBox())!, (await more.boundingBox())!];
+    expect(button.x).toBeGreaterThanOrEqual(around.x);
+    expect(button.y).toBeGreaterThanOrEqual(around.y);
+    expect(button.x + button.width).toBeLessThanOrEqual(around.x + around.width);
+    expect(button.y + button.height).toBeLessThanOrEqual(around.y + around.height);
+  });
+
   test("F-650: a Word document reopens at the block that was at the top", async ({ page }) => {
     await open(page);
     await show(page, "trail-report.docx", "docx");

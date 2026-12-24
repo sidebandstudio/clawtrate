@@ -1,10 +1,11 @@
 // Settings › Computers: the computers that joined the engine in use to run its bots, as its shell
-// carries them (`workMachines`). Each row names the bots that work there and says Connected, or
-// when the engine last heard from it; its page lists those bots and ends in Remove, whose sheet says
-// which bots need a subscription chosen on the engine's computer. Add a computer makes the code
-// another computer joins with.
+// carries them (`workMachines`). Each row names the bots that work there and says Connected, when
+// the engine last heard from it, or that two computers have connected as it; its page lists those
+// bots and ends in Remove, whose sheet says which bots need a subscription chosen on the engine's
+// computer. Add a computer makes the code another computer joins with.
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useState } from "react";
+import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CommandLine } from "../ConnectScreen.tsx";
@@ -14,15 +15,18 @@ import { KEY_WORDS, keyLine, keyWordsOf, MakeNewKey, ownsEngine } from "../Engin
 import { ChevronIcon } from "../icons.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
+import { PAGE_TITLE } from "../settings/parts.tsx";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINES_WORDS as W } from "./machine-words.ts";
 import { lastSeen } from "./PairedDevices.tsx";
 
 /** What the row's end, and its grey line at phone width, say of it. */
 export const workState = (machine: WorkMachine): { tone?: "ok"; word: string } =>
-  machine.connected
-    ? { tone: "ok", word: W.connectedWord }
-    : { word: lastSeen(machine.lastSeenAt) };
+  machine.twoConnected
+    ? { word: `${W.twoConnected(machine.name)}.` }
+    : machine.connected
+      ? { tone: "ok", word: W.connectedWord }
+      : { word: lastSeen(machine.lastSeenAt) };
 
 /** The bots that work on `machine`, in the app's order. */
 function useBotsOn(machine: WorkMachine) {
@@ -55,10 +59,10 @@ export function WorkRow({ machine, onOpen }: { machine: WorkMachine; onOpen: () 
         <span className="settings-card-title">{machine.name}</span>
         <small>
           {bots && W.workHere(names)}
-          <span className="mh-sub">
+          <span className={machine.twoConnected ? "mh-sub mh-sub-own" : "mh-sub"}>
             {bots && " "}
             <span className="mh-sub-word">
-              {bots && "· "}
+              {bots && !machine.twoConnected && "· "}
               <span className="settings-card-dot" data-tone={state.tone} aria-hidden="true" />
               {state.word}
             </span>
@@ -84,12 +88,19 @@ export function WorkPage({
   onRemove: () => void;
 }) {
   const bots = useBotsOn(machine);
-  const { botsElsewhere } = useClawtrateState();
+  const { botsElsewhere, connection } = useClawtrateState();
   return (
     <div className="settings-cards mh-cards" data-testid="work-machine-page">
       <div className="facts settings-card">
         <div className="settings-card-row">
-          {machine.connected ? (
+          {machine.twoConnected ? (
+            <span className="settings-card-text">
+              <span className="settings-card-title other-wrap">
+                {W.twoConnected(machine.name)}.
+              </span>
+              <small>{W.twoConnectedLine(machine.name)}</small>
+            </span>
+          ) : machine.connected ? (
             <State tone="ok" word={W.connectedWord} />
           ) : (
             <span className="settings-card-text">
@@ -117,23 +128,25 @@ export function WorkPage({
           </div>
         </>
       )}
-      <button
-        type="button"
-        className="button mh-remove"
-        data-tone="danger"
-        data-size="sm"
-        onClick={onRemove}
-      >
-        {W.removeCode(machine.name, home)}
-      </button>
+      {runsComputer(connection) && (
+        <button
+          type="button"
+          className="button mh-remove"
+          data-tone="danger"
+          data-size="sm"
+          onClick={onRemove}
+        >
+          {W.removeCode(machine.name, home)}
+        </button>
+      )}
     </div>
   );
 }
 
 /**
  * Remove: it takes effect at once, while the computer is away too, and chooses no subscription.
- * Every bot that works there needs one chosen on the engine's computer: nothing a bot ran on there
- * counts as chosen here (`machine.gone`).
+ * Every bot that works there needs one chosen on the engine's computer: nothing chosen before
+ * counts (`machine.gone`).
  */
 export function WorkRemoveSheet({
   machine,
@@ -158,7 +171,11 @@ export function WorkRemoveSheet({
       : `${W.needSubscription(
           rows.map((row) => row.name),
           home,
-        )} ${W.foldersStay(rows.length, machine.name)}`;
+        )} ${
+          machine.twoConnected
+            ? W.foldersOnBoth(rows.length)
+            : W.foldersStay(rows.length, machine.name)
+        }`;
   const remove = () => {
     if (busy) return;
     setBusy(true);
@@ -179,6 +196,7 @@ export function WorkRemoveSheet({
       describedBy={line ? "work-remove-line" : undefined}
       onClose={onClose}
       testId="work-machine-remove"
+      fallbackFocus={PAGE_TITLE}
       role="alertdialog"
     >
       <div className="b-confirm">
@@ -222,17 +240,29 @@ export function WorkRemoveSheet({
   );
 }
 
-/** The command the joining computer runs, with what the code came with; null with no address. */
-const joinCommand = (code: Extract<WorkCode, { kind: "made" }>) =>
-  code.host === null
+/**
+ * The command the joining computer runs, with what the code came with; null with no address. The
+ * engine's key goes with the address, which an earlier `work join` reads without it; in quotes, as a
+ * shell may read `#` as its own.
+ */
+const joinCommand = ({ host, engineId, pin, key }: Extract<WorkCode, { kind: "made" }>) =>
+  host === null
     ? null
-    : `clawtrate-engine work on && clawtrate-engine work join --address wss://${code.host} --engine ${code.engineId}${code.pin ? ` --pin ${code.pin}` : ""}`;
+    : `clawtrate-engine work on && clawtrate-engine work join --address ${key && !pin ? `'wss://${host}#key=${key}'` : `wss://${host}`} --engine ${engineId}${pin ? ` --pin ${pin}` : ""}`;
 
 /**
  * Add a computer: a code another computer joins with, good once for 5 minutes, and where to use
- * it there; then setting one up over SSH, as before.
+ * it there; then setting one up over SSH, as before. `homeAtStart` is `home` at the head of a sentence.
  */
-export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
+export function AddPage({
+  home,
+  homeAtStart,
+  onSsh,
+}: {
+  home: string;
+  homeAtStart: string;
+  onSsh: () => void;
+}) {
   const bridge = useBridge();
   const { connection, botHomes } = useClawtrateState();
   const keyWords = keyWordsOf(connection, botHomes);
@@ -265,7 +295,11 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
             {code?.kind === "failed" ? (
               <small role="alert">{W.codeFailed}</small>
             ) : noKey ? (
-              <small role="alert">{makesKey ? keyLine(noKey) : keyWords[noKey.why](home)}</small>
+              <small role="alert">
+                {makesKey
+                  ? keyLine(noKey)
+                  : keyWords[noKey.why](noKey.why === "gone" ? homeAtStart : home)}
+              </small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
             ) : (
@@ -303,9 +337,10 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
               </button>
             </div>
             {command === null ? (
-              <small>{W.noAddress(home)}</small>
+              <small>{W.noAddress(homeAtStart)}</small>
             ) : (
               <>
+                <small>{W.controls(home)}</small>
                 <small>{W.joinThere}</small>
                 <Code line={command} />
               </>

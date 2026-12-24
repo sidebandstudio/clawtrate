@@ -59,7 +59,7 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
     const known = typeof payload.taskId === "string" ? state.task(payload.taskId) : undefined;
     const open = known?.botId === botId && known.archivedAt === null ? known : undefined;
     const taskId = open?.id ?? newId();
-    const made = { botId, title: "", ...chatOfRoutine(state, { person, allowed: null }) };
+    const made = { botId, title: "", ...chatOfRoutine(state, person) };
     const created = open ? [] : [{ kind: "task.created", taskId, payload: made }];
     const speaker = carriedRoutine(state, { person, allowed: "operate" });
     const from = {

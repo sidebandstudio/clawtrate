@@ -48,6 +48,7 @@ import {
   limitedQueryOptions,
   queryOptions,
   refusedOption,
+  startedKept,
   startedLimited,
   ticketHookOutput,
   TOOL_SERVER_NAME,
@@ -71,8 +72,6 @@ export const CHANGE_DEADLINE_MS = 30_000;
 export const REFUSAL_SETTLE_MS = 200;
 /** The model Claude Code names on a message it made itself, such as its own error's. */
 const OWN_MESSAGE_MODEL = "<synthetic>";
-/** Why a limited session gives no answer when its program doesn't say it started as one. */
-const NOT_LIMITED = "Claude Code did not say it started with nothing to act with.";
 /** What a limited session's answer says in place of the account's address. */
 const ADDRESS_LEFT_OUT = "(address left out)";
 /** An address by its usual characters. Each part is bounded, so a long run of letters costs little. */
@@ -209,8 +208,11 @@ export class ClaudeSession implements AgentSession {
   readonly #engineToolsSaid = new Set<string>();
   /** The agent sessions whose model has been said: none is said again. */
   readonly #modelSaid = new Set<string>();
-  /** The program of an `answersOnly` session said it started as one: its answer may be given. */
-  #limited = false;
+  /**
+   * The program of an `answersOnly` session, or of one kept to the bot's folder, said it started as
+   * one: what it does may be taken.
+   */
+  #fits = false;
   /** The address of the account the program is signed in to, once it has said. */
   #address: string | undefined;
   /** The tasks this program said it runs and has not said ended, by Claude Code's own id. */
@@ -567,7 +569,7 @@ export class ClaudeSession implements AgentSession {
       turn.begun = true;
       if (turn.stopping) this.#interrupt();
     }
-    if (this.#input.answersOnly === true && this.#withholds(message)) return;
+    if (this.#withholds(message)) return;
     if (message.type === "system" && message.subtype === "init") {
       this.#resuming = false;
       const servers = toolServersOf(message.mcp_servers);
@@ -638,21 +640,29 @@ export class ClaudeSession implements AgentSession {
   /**
    * Of a limited session, takes the first frame itself: nothing in it is the bot's to show or the
    * engine's to resume. When that frame says the program has something to act with, or an answer
-   * comes before it, the turn ends with none and the program is ended.
+   * comes before it, the turn ends with none and the program is ended. So it is in a session kept to
+   * the bot's folder when that frame, of a later turn too, says it has a tool that isn't on its list
+   * nor the engine's own; one that fits goes on to the engine.
    */
   #withholds(message: SDKMessage): boolean {
+    const limited = this.#input.answersOnly === true;
+    if (!limited && this.#input.ownFolderOnly !== true) return false;
     if (message.type === "system" && message.subtype === "init") {
-      this.#limited = startedLimited(message, this.#offers.rows ?? []);
-      if (this.#limited) return true;
+      this.#fits = limited
+        ? startedLimited(message, this.#offers.rows ?? [])
+        : startedKept(message, engineServer(this.#input)?.name);
+      if (this.#fits) return limited;
     } else {
       const answers =
         message.type === "assistant" ||
         message.type === "stream_event" ||
         (message.type === "result" && !message.is_error);
-      if (this.#limited || !answers) return false;
+      if (this.#fits || !answers) return false;
     }
     if (this.#turn) {
-      const failure = { kind: "other", message: NOT_LIMITED } as const;
+      const failure = limited
+        ? ({ kind: "other", notLimited: true } as const)
+        : ({ kind: "other", notKept: true } as const);
       this.#endTurn(this.#turn, { outcome: "failed", failure });
     }
     void this.close();

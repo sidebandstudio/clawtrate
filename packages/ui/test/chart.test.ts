@@ -26,7 +26,9 @@ import {
   firstChoice,
   hasValues,
   inspectKey,
+  isGap,
   lineXColumns,
+  MIN_BAR,
   numberOf,
   numberTicks,
   shortLabel,
@@ -35,6 +37,8 @@ import {
   valueWords,
 } from "../src/work/chart.ts";
 import { ChartDrawing, TableChart } from "../src/work/TableChart.tsx";
+import { Select } from "../src/bots/parts.tsx";
+import { act, create, type Renderer } from "./rail-harness.ts";
 
 const LOG = [
   ["leg", "stop", "km", "climb_m", "surface"],
@@ -285,6 +289,115 @@ describe("#1370 F-640: what the review held", () => {
     expect(finiteGeometry({ xs: [1, 2], words: "Infinite trail" })).toBe(true);
   });
 
+  it("#1584: a label, a column or a value that says Infinity or NaN never refuses the chart", () => {
+    const rows = [
+      ["Infinity", "3"],
+      ["NaN", "5"],
+      ["Mount Infinity trail", "NaN"],
+    ];
+    const kinds = columnKinds([...rows, ["Ridge", "1"]], 2);
+    const data = chartData(["Trail", "Infinity km"], [...rows, ["Ridge", "1"]], kinds, {
+      kind: "bars",
+      x: 0,
+      values: [1],
+    });
+    const geometry = chartLayout(data, 900, measure);
+    expect(geometry?.bars).toHaveLength(3);
+    expect(geometry?.xTicks.map((tick) => tick.words)).toContain("Infinity");
+    expect(finiteGeometry({ paths: ["M0 0LNaN 1"], words: "NaN" })).toBe(false);
+  });
+
+  it("#1584: bars too many for the width keep a width that tells them apart, in a wider chart; fewer stay in it", () => {
+    const values = [1, 2, 3, 4];
+    const rows = Array.from({ length: MAX_CHART_ROWS }, (_, row) => [
+      `r${row}`,
+      ...values.map((each) => String(row + each)),
+    ]);
+    const columns = ["name", "a", "b", "c", "d"];
+    const kinds = columnKinds(rows, columns.length);
+    for (const chosen of [values, [1]]) {
+      const data = chartData(columns, rows, kinds, { kind: "bars", x: 0, values: chosen });
+      const geometry = chartLayout(data, 600, measure)!;
+      expect(geometry.width).toBeGreaterThan(600);
+      expect(geometry.bars).toHaveLength(data.rows.length * chosen.length);
+      let end = geometry.left;
+      for (const bar of geometry.bars) {
+        expect(bar.width).toBeGreaterThanOrEqual(MIN_BAR - 0.01);
+        expect(bar.x).toBeGreaterThanOrEqual(end);
+        end = bar.x + bar.width;
+      }
+      expect(end).toBeLessThanOrEqual(geometry.width);
+    }
+    const few = chartData(columns, rows.slice(0, 12), kinds, { kind: "bars", x: 0, values: [1] });
+    expect(chartLayout(few, 600, measure)!.width).toBe(600);
+    // A line is drawn in the width it has, however many its points.
+    const line = chartData(columns, rows, kinds, { kind: "line", x: 1, values: [2] });
+    expect(chartLayout(line, 600, measure)!.width).toBe(600);
+  });
+
+  it("#1584: the first and last labels under a chart that scrolls are whole, and no label meets the next", () => {
+    const trails = ["Ridge over the old quarry", "Lake car park", "Fern gully", "Summit"];
+    const rows = Array.from({ length: 200 }, (_, row) => [
+      trails[row % trails.length]!,
+      String(row),
+    ]);
+    const kinds = columnKinds(rows, 2);
+    const data = chartData(["trail", "km"], rows, kinds, { kind: "bars", x: 0, values: [1] });
+    for (const width of [350, 540]) {
+      const geometry = chartLayout(data, width, measure)!;
+      expect(geometry.width).toBeGreaterThan(width);
+      const ends = geometry.xTicks.map((tick) => {
+        expect(tick.words.length).toBeGreaterThan(6);
+        const half = measure(tick.words) / 2;
+        return [tick.x - half, tick.x + half] as const;
+      });
+      expect(ends[0]![0]).toBeGreaterThanOrEqual(0);
+      expect(ends.at(-1)![1]).toBeLessThanOrEqual(geometry.width);
+      ends.slice(1).forEach(([start], at) => expect(start).toBeGreaterThan(ends[at]![1]));
+    }
+  });
+
+  it("#1584: large ticks close together are told apart; a number too small to hold is a gap, never zero", () => {
+    const near = numberTicks(4_200_000_000, 4_210_000_000);
+    const said = near.ticks.map((tick) => tickWords(tick, near.step));
+    expect(new Set(said).size).toBe(said.length);
+    expect(said).toContain("4.202B");
+    expect(numberOf("1e-400")).toBeNull();
+    expect(isGap("1e-400")).toBe(true);
+    expect(numberOf("0e5")).toBe(0);
+    expect(numberOf("-0.00")).toBe(-0);
+  });
+
+  it("#1584: an empty first column gives bars by the rows' numbers, and the only column of numbers isn't offered to go by", async () => {
+    expect(firstChoice(["empty", "number"])).toEqual({ kind: "bars", x: ROW_NUMBER, values: [1] });
+    expect(firstChoice(["empty", "number", "text"])).toEqual({ kind: "bars", x: 2, values: [1] });
+    const offered = async (kinds: ReturnType<typeof columnKinds>) => {
+      let tree: Renderer;
+      await act(() => {
+        tree = create(
+          createElement(TableChart, {
+            head: ["trail", "km", "climb"].slice(0, kinds.length),
+            rows: [["Ridge", "3", "120"]],
+            kinds,
+            choice: firstChoice(kinds),
+            onChoice: () => {},
+            name: "log.csv",
+          }),
+        );
+      });
+      const { choices } = tree!.root.findAll((node) => node.type === Select)[0]!.props;
+      await act(() => tree.unmount());
+      return (choices as { label: string }[]).map(({ label }) => label);
+    };
+    expect(await offered(["text", "number"])).toEqual(["trail", "Row number"]);
+    expect(await offered(["text", "number", "number"])).toEqual([
+      "trail",
+      "km",
+      "climb",
+      "Row number",
+    ]);
+  });
+
   it("F-640: choosing Line keeps a column of numbers to draw, a one-column table has bars by its rows' numbers, and Line is off where it has nothing to go along", () => {
     const kinds = columnKinds(
       [
@@ -398,11 +511,13 @@ describe("#1370 F-640: what the chart's choices are called", () => {
         }),
       );
     const bars = choices(firstChoice(kinds));
-    expect(bars).toMatch(/<span>By<\/span><select aria-label="By category"/);
+    expect(bars).toMatch(
+      /<label for="([^"]+)">By<\/label><button id="\1"[^>]* aria-label="By category: leg"/,
+    );
     expect(bars).toContain('role="group" aria-label="Values drawn"');
     expect(bars).toMatch(/aria-pressed="true" aria-label="km values">km<\/button>/);
     expect(bars).toMatch(/aria-pressed="false" aria-label="climb_m values">climb_m<\/button>/);
     const line = choices(choiceForKind(kinds, firstChoice(kinds)!, "line"));
-    expect(line).toMatch(/<span>Along<\/span><select aria-label="Along the horizontal axis"/);
+    expect(line).toMatch(/>Along<\/label><button [^>]*aria-label="Along the horizontal axis: /);
   });
 });

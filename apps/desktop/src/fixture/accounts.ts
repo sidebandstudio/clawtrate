@@ -33,8 +33,6 @@
 //   create=pending   the gateway refuses the bot: one of the same id is still being removed
 //                    (#1648); Finish removing ends it, and Create then makes the bot
 //   finish=release|release-failed   New bot's Finish answers, or is refused, on releaseFinish()
-//   admin=grant               a request for admin access is approved after a moment, or on
-//                             release if a test holds answers
 //   defacct=1                 the gateway's default model names an account (openai:work)
 //   catalog=slow|fail|unsupported|big|latepicker|pickercut|partial|trimmed|xaimore
 //                             how "View more" and the picker load (bots.md section 9): the full
@@ -60,13 +58,6 @@
 //   allowlist=1               the gateway's config names the models bots may use
 //   version=<version>         the OpenClaw version the gateway runs (default 2026.10.6), such as
 //                             2026.11.10, which changes a bot's account order only while stopped
-//   models=<state>            Settings › Models (gateway-settings.md section 4.1): held (a change
-//                             that waits for Save and restart, with the gateway's reload off) or
-//                             since (the read-back found another device's value), or refused
-//                             (a change is refused before it is sent, as for another gateway),
-//                             long (17 backups), cut (a saved change whose earlier value was
-//                             too long to keep) or indirect (the backups come from a file the
-//                             config includes; indirectlong: one with an 80-character name)
 //   found=1                   the gateway's finder answers a moment after it is asked: an
 //                             Anthropic key in its environment, Codex with a credential saved
 //                             and Ollama running (made up); found=slow: it answers on
@@ -79,8 +70,6 @@
 //                             and another device set GPT-5.5 mini before the read after; dropped:
 //                             the connection closed after the switch was sent; hostlost: the
 //                             host's reply to it was lost with the link
-//   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
-//                             fail: it fails before it is sent, and the change stays held
 
 import { isUpdateRunScene, type UpdateRunScene } from "./openclaw-update.ts";
 import { GATEWAY_ID } from "./bridge-fixture.ts";
@@ -100,7 +89,6 @@ import {
   labelChangedElsewhere,
   renamedElsewhere,
   runTag,
-  type DefaultsValues,
   sameStamp,
   type AccountsState,
   type FoundAccount,
@@ -165,7 +153,6 @@ export type AccountParams = {
   passkey: boolean;
   /** `nosignins=1`: the gateway offers no sign-in and takes no key. */
   nosignins: boolean;
-  admin: string | null;
   bot: string | null;
   /** The gateway's default model names an account. */
   defacct: boolean;
@@ -237,12 +224,6 @@ export type AccountParams = {
   openclawRun: UpdateRunScene | null;
   /** The OpenClaw version the gateway runs, when the address names one. */
   version: string | null;
-  /** Settings › Models' last change, when the address names one: held or since. */
-  models: "held" | "since" | "refused" | "long" | "cut" | "indirect" | "indirectlong" | null;
-  /** A Models save is never answered. */
-  modelsHold: boolean;
-  /** A Models save fails before it is sent, as when the connection changes. */
-  modelsFail: boolean;
   /** What the gateway's finder answers, and when. */
   found: "1" | "slow" | null;
   /** The finder lists Claude Code, and how switching a bot to it ends. */
@@ -286,7 +267,6 @@ export function accountParams(params: URLSearchParams): AccountParams {
     claudelate: params.get("claudelate") === "1",
     passkey: params.get("passkey") === "1",
     nosignins: params.get("nosignins") === "1",
-    admin: params.get("admin"),
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
     keyfails: params.get("keyfails") === "1",
@@ -337,13 +317,6 @@ export function accountParams(params: URLSearchParams): AccountParams {
     version: /^\d{4}\.\d{1,2}\.\d{1,3}$/.test(params.get("version") ?? "")
       ? params.get("version")
       : null,
-    models: ["held", "since", "refused", "long", "cut", "indirect", "indirectlong"].includes(
-      params.get("models") ?? "",
-    )
-      ? (params.get("models") as AccountParams["models"])
-      : null,
-    modelsHold: params.get("modelsave") === "hold",
-    modelsFail: params.get("modelsave") === "fail",
     found:
       params.get("found") === "1" || params.get("found") === "slow"
         ? (params.get("found") as "1" | "slow")
@@ -401,7 +374,6 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   claudelate: false,
   nosignins: false,
   passkey: false,
-  admin: null,
   bot: null,
   defacct: false,
   labels: null,
@@ -422,9 +394,6 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   allowlist: false,
   openclawRun: null,
   version: null,
-  models: null,
-  modelsHold: false,
-  modelsFail: false,
   found: null,
   claudeCode: null,
   modellist: null,
@@ -510,10 +479,6 @@ const bound = (
 };
 
 /** The accounts and bindings every fixture scene has, read at `now`. */
-/** The accounts every bot sees: not one a single bot keeps. */
-const sharedAccountIds = (accounts: AccountsState["accounts"]) =>
-  accounts.filter((account) => !account.keptBy).map((account) => account.id);
-
 export function fixtureAccounts(now: number, params: AccountParams): AccountsState {
   if (params.accounts === "loading") return { ...initialAccountsState, status: "loading" };
   if (params.accounts === "error")
@@ -584,52 +549,10 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
     readAt: now - READ_AGO,
     labels: params.access === "admin",
     defaultModel: params.defacct ? "openai/gpt-5.5@openai:work" : "openai/gpt-5.5",
-    // Settings › Models (gateway-settings.md section 4.1): the same default, with one backup.
-    defaults: {
-      primary: params.defacct ? "openai/gpt-5.5@openai:work" : "openai/gpt-5.5",
-      fallbacks:
-        params.models === "long"
-          ? Array.from({ length: 17 }, (_, i) => `openai/backup-${i + 1}`)
-          : ["openai/gpt-5.5-mini@openai:home"],
-      thinking: null,
-      reloadOff: params.models === "held",
-      ...(params.models === "indirect"
-        ? { backupsFrom: { kind: "file" as const, from: "backups.json5" } }
-        : params.models === "indirectlong"
-          ? { backupsFrom: { kind: "file" as const, from: `${"b".repeat(74)}.json5` } }
-          : {}),
-    },
-    defaultsChange:
-      params.models === null ||
-      params.models === "refused" ||
-      params.models === "long" ||
-      params.models === "indirect" ||
-      params.models === "indirectlong"
-        ? null
-        : {
-            id: "fixture-models-change",
-            status:
-              params.models === "held"
-                ? "held"
-                : params.models === "cut"
-                  ? "saved"
-                  : "changedSince",
-            before: { primary: "openai/gpt-5.5" },
-            after: { primary: "openai/gpt-5.5-mini@openai:home" },
-            current: params.models === "since" ? { primary: "openai/gpt-5.5@openai:work" } : null,
-            // What it replaced was longer than Clawtrate keeps: no Put back.
-            ...(params.models === "cut" ? { canPutBack: true, cut: ["before.primary"] } : {}),
-            restart: params.models === "held",
-            putBack: false,
-            error: null,
-            at: now,
-            gatewayId: null,
-          },
     modelAllowlist: params.allowlist
       ? { whole: [], wildcards: false, prefixWildcards: false }
       : null,
     mainShared: !params.kept,
-    defaultModelAccounts: sharedAccountIds(accounts),
     accounts,
     methods: [
       {
@@ -1438,8 +1361,6 @@ export function withAccess(state: ClawtrateState, params: AccountParams): Clawtr
   };
 }
 
-const REQUEST = "3f9a2c71-5b0e-4d6a-9c18-7e2f0a4b6d93";
-
 /** Each bot's instruction files in this fixture, made on first read: made-up text (the one too long to edit without Clawtrate's section). */
 const instructionFiles = new Map<string, Record<InstructionFile, string | null>>();
 /** Bots whose save landed with its answer lost; their next read waits (`instructions=unknownlanded`). */
@@ -1492,17 +1413,8 @@ export function accountCommand(
   deferred: (run: () => void, ms: number) => void,
 ): Promise<unknown> | undefined {
   const accounts = () => get().accounts;
-  // As the host does on each read: Models offers the shared accounts there are now.
-  const put = (change: (a: AccountsState) => AccountsState) => {
-    const next = change(accounts());
-    set({
-      ...get(),
-      accounts:
-        next.accounts === accounts().accounts
-          ? next
-          : { ...next, defaultModelAccounts: sharedAccountIds(next.accounts) },
-    });
-  };
+  const put = (change: (a: AccountsState) => AccountsState) =>
+    set({ ...get(), accounts: change(accounts()) });
   const later = (ms: number, run: () => void) => setTimeout(run, ms);
   const signIn = (patch: Partial<SignInState>) =>
     put((a) => (a.signIn ? { ...a, signIn: { ...a.signIn, ...patch } } : a));
@@ -1518,42 +1430,6 @@ export function accountCommand(
     model: null,
   });
   switch (command.type) {
-    case "requestAccess": {
-      if (command.tier !== "admin") return undefined;
-      const upgrade = (patch: Partial<ClawtrateState["connection"]["upgrade"]>) =>
-        set({
-          ...get(),
-          connection: { ...get().connection, upgrade: { ...get().connection.upgrade, ...patch } },
-        });
-      upgrade({
-        status: "requesting",
-        scopes: [...ADMIN_SCOPES],
-        requestId: null,
-        approveCommand: null,
-        error: null,
-      });
-      // Only a request still being made goes to pending: an approval released first stands.
-      later(400, () => {
-        if (get().connection.upgrade.status === "requesting")
-          upgrade({
-            status: "pending",
-            requestId: REQUEST,
-            approveCommand: `openclaw devices approve ${REQUEST}`,
-          });
-      });
-      // The owner's approval is an answer a test can hold, to look at the pending state first.
-      if (params.admin === "grant")
-        deferred(() => {
-          upgrade({ status: "approved" });
-          set(
-            withAccess(
-              { ...get(), accounts: { ...accounts(), labels: true } },
-              { ...params, access: "admin" },
-            ),
-          );
-        }, 1000);
-      return Promise.resolve();
-    }
     case "loadModelCatalog":
       if (params.catalog === "latepicker")
         (globalThis as unknown as { releasePicker: () => void }).releasePicker = () =>
@@ -1585,23 +1461,6 @@ export function accountCommand(
       if (params.catalog === "latepicker")
         (globalThis as unknown as { releasePicker: () => void }).releasePicker = () =>
           put((a) => ({ ...a, models: fixtureAccounts(Date.now(), NO_ACCOUNT_PARAMS).models }));
-      return Promise.resolve();
-    case "checkLock":
-      put((a) => ({
-        ...a,
-        bindings: a.bindings.map((b) =>
-          b.botId === command.botId && !["failed", "unavailable"].includes(b.evidence.status)
-            ? {
-                ...b,
-                evidence: {
-                  ...b.evidence,
-                  checkedAt: Date.now(),
-                  ...(b.evidence.status === "matched" ? { lastMatchAt: Date.now() } : {}),
-                },
-              }
-            : b,
-        ),
-      }));
       return Promise.resolve();
     case "startSignIn": {
       const method = accounts().methods.find((m) => m.id === command.methodId)!;
@@ -2611,80 +2470,6 @@ export function accountCommand(
         return { label, confirmed: true };
       });
     }
-    case "setModelDefaults": {
-      // As the host does when another gateway is here (`requireSameGateway`): nothing is sent.
-      if (params.models === "refused")
-        return Promise.reject(
-          new Error("This change was made for another gateway, so nothing was sent."),
-        );
-      if (params.modelsHold) return new Promise(() => {});
-      if (params.modelsFail)
-        return Promise.reject(new Error("The connection changed before saving."));
-      // Applied and read back as written: the fixture's gateway is the only writer.
-      const current = accounts();
-      const held = current.defaultsChange;
-      if (command.changeId && (held?.id !== command.changeId || held.status !== "held"))
-        return Promise.reject(new Error("This change is no longer waiting to save."));
-      const list = current.defaults?.fallbacks ?? [];
-      const values: DefaultsValues = command.edit
-        ? {
-            fallbacks:
-              command.edit.operation === "add"
-                ? [...list, command.edit.model]
-                : list.filter((ref) => ref !== command.edit?.model),
-          }
-        : command.changeId && held
-          ? held.after
-          : command.values;
-      const before: DefaultsValues = {};
-      for (const key of Object.keys(values) as Array<keyof DefaultsValues>)
-        before[key] = (accounts().defaults?.[key] ?? null) as never;
-      put((a) => ({
-        ...a,
-        defaultModel: values.primary ?? a.defaultModel,
-        defaults: a.defaults ? { ...a.defaults, ...values } : a.defaults,
-        defaultsChange: {
-          id: `fixture-models-${Date.now()}`,
-          status: "saved",
-          before,
-          after: values,
-          current: null,
-          restart: false,
-          putBack: false,
-          error: null,
-          at: Date.now(),
-          gatewayId: null,
-        },
-      }));
-      return Promise.resolve();
-    }
-    case "putBackModelDefaults": {
-      const last = accounts().defaultsChange;
-      if (!last || last.status !== "saved" || last.id !== command.changeId)
-        return Promise.reject(new Error("This change is no longer available to put back."));
-      put((a) => ({
-        ...a,
-        defaultModel: last.before.primary ?? a.defaultModel,
-        defaults: a.defaults ? { ...a.defaults, ...last.before } : a.defaults,
-        defaultsChange: {
-          ...last,
-          id: `fixture-models-${Date.now()}`,
-          before: last.after,
-          after: last.before,
-          putBack: true,
-          at: Date.now(),
-        },
-      }));
-      return Promise.resolve();
-    }
-    case "removeBotFallbacks":
-      put((a) => ({
-        ...a,
-        bindings: a.bindings.map((b) =>
-          b.botId === command.botId ? { ...b, fallbacks: [], fallbacksUnwritten: false } : b,
-        ),
-      }));
-      return Promise.resolve();
     default:
       return undefined;
   }

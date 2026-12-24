@@ -174,6 +174,65 @@ describe("F-790: the engine's update card", () => {
     ).toMatchObject({ line: "The engine hasn't come back after 5 minutes." });
   });
 
+  it("#5144: says an update was cut off only when it was, with Try again beside it", () => {
+    const failed: EngineUpdateState = { phase: "failed", reason: "failed", asked: true };
+    const actions = [{ label: "Try again", send: "update", filled: true }];
+    expect(engineCard(behind, at({ ...failed, cutOff: true }))).toEqual({
+      title: "Couldn't update the engine.",
+      line: "The update on Devbox was cut off. Try again to finish it.",
+      actions,
+    });
+    expect(engineCard(behind, at(failed))).toEqual({
+      title: "Couldn't update the engine.",
+      line: "A file of the engine's on Devbox couldn't be changed.",
+      actions,
+    });
+  });
+
+  it("#5164: says what was really wrong, and that the engine runs on where that is known", () => {
+    const failed = { phase: "failed", reason: "failed", asked: true } as const;
+    const noRoom =
+      "There isn't enough free space on Devbox to back up your data before the update.";
+    const still = "Devbox still runs the version it had.";
+    for (const [update, line, under] of [
+      [{ ...failed, detail: "no-room" }, `${noRoom} Make some room, then try again.`, still],
+      [
+        { ...failed, detail: "disk-full" },
+        "There isn't enough free space on Devbox for the update. Make some room, then try again.",
+        still,
+      ],
+      [
+        { ...failed, reason: "not-running", detail: "unfinished" },
+        "An earlier update on Devbox isn't finished. Try again in a minute.",
+        undefined,
+      ],
+      [
+        { ...failed, detail: "unexpected" },
+        "Something went wrong while updating Devbox. Try again in a minute.",
+        undefined,
+      ],
+    ] satisfies [EngineUpdateState, string, string | undefined][])
+      expect(engineCard(behind, at(update)), line).toEqual({
+        title: "Couldn't update the engine.",
+        line,
+        actions: [{ label: "Try again", send: "update", filled: true }],
+        ...(under !== undefined && { still: under }),
+      });
+    // The number is rounded up, so that freeing so much is enough.
+    for (const [missing, room] of [
+      [1, "100 MB"],
+      [300_000_000, "300 MB"],
+      [300_000_001, "400 MB"],
+      [900_000_000, "900 MB"],
+      [900_000_001, "1 GB"],
+      [1_600_000_000, "2 GB"],
+    ] as const)
+      expect(engineCard(behind, at({ ...failed, detail: "no-room", missing }))).toMatchObject({
+        line: `${noRoom} Free up about ${room}, then try again.`,
+        still,
+      });
+  });
+
   it("is not there while the engine isn't behind and nothing is under way", () => {
     expect(engineCard(null, at())).toBeNull();
     expect(engineCard(null, at({ phase: "current", current: "0.1.0" }))).toBeNull();

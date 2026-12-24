@@ -28,11 +28,12 @@ import {
 import { WHY } from "./files.ts";
 import { withDatabase, type GaveUp } from "./database.ts";
 import { MAX_CHAT_EVENTS, MAX_ROW_BYTES } from "./limits.ts";
-import { toMessage } from "./message.ts";
+import { toMessage, type SaidMessage } from "./message.ts";
 import { storeKey } from "./session-key.ts";
 import { ReadFailed, Refused, failedRead, whyOf } from "./streams.ts";
 import { activeIndexes, scanTree, treeRecordOf, type TreeRecord } from "./transcript-tree.ts";
-import type { OpenClawChat, OpenClawMessage, Skipped } from "./types.ts";
+import type { OpenClawChat, Skipped } from "./types.ts";
+import { withWriters } from "./writers.ts";
 
 const PAGE = 200;
 
@@ -327,7 +328,11 @@ function listChats(
       ...(startedAt === undefined ? {} : { startedAt }),
       ...(updatedAt === undefined ? {} : { updatedAt }),
       messages: () =>
-        readMessages({ ...store, key, windows, owner, failed, skipped: chat.skipped }),
+        withWriters(
+          key,
+          entry.chatType,
+          readMessages({ ...store, key, windows, owner, failed, skipped: chat.skipped }),
+        ),
       skipped,
     };
     return [chat];
@@ -537,7 +542,7 @@ type Window = { session: string; archive: Archive | undefined; open: Open; pass:
  * The chat's messages. A database read that fails part way ends it (`failedRead`): cut short when
  * the database is mid-write or busy, else counted, with what was read kept.
  */
-async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> {
+async function* readMessages(reading: Reading): AsyncGenerator<SaidMessage> {
   try {
     yield* readWindows(reading);
   } catch (error) {
@@ -550,7 +555,7 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
  * The chat's messages, window by window in order. Each window is navigated first, newest first,
  * so that the budget keeps the newest events; its messages are then read in order.
  */
-async function* readWindows(reading: Reading): AsyncGenerator<OpenClawMessage> {
+async function* readWindows(reading: Reading): AsyncGenerator<SaidMessage> {
   const { root, rel, key } = reading;
   const where = `${root}/${rel} (${key})`;
   const budget = newBudget();
@@ -593,7 +598,7 @@ async function* readWindow(
   reading: Reading,
   where: string,
   { session, archive, open, pass }: Window,
-): AsyncGenerator<OpenClawMessage> {
+): AsyncGenerator<SaidMessage> {
   const { root, rel, key } = reading;
   const { seqs, isMessage } = pass;
   const selected = shownPath(pass.records, isMessage, reading.skipped, where);

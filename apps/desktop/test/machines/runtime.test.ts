@@ -53,6 +53,7 @@ import {
   PHONE_HOST,
   PKG,
   seedBox,
+  showingNoKey,
   stampOf,
   tellsOfWait,
   until,
@@ -130,7 +131,7 @@ async function app(
     revokeWaitMs: 2_000,
     retryFirstMs,
     quietRetryMs: QUIET_MS,
-    ...(open ? { open } : {}),
+    open: showingNoKey(open),
     ...(restartRetryMs === undefined ? {} : { restartRetryMs }),
     ...(joinWaitMs === undefined ? {} : { joinWaitMs }),
     ...(giveUpMs === undefined ? {} : { giveUpMs }),
@@ -318,7 +319,7 @@ describe("a machine whose engine has this app wait for a yes", () => {
     return { ...made, tablet };
   }
 
-  it("#4124: an Add goes on past the join's own wait, no other starts meanwhile, and a yes there finishes it", async () => {
+  it("#4124: an Add goes on past the join's own wait, no other starts meanwhile, and a yes there lists it without going to it", async () => {
     const { fake, runtime, tablet } = await waiting();
     expect(runOf(runtime.client.state)).toMatchObject({ step: "connect", status: "running" });
     expect(runtime.client.state.connection.machine?.setup).toEqual({
@@ -335,8 +336,9 @@ describe("a machine whose engine has this app wait for a yes", () => {
     });
     expect(count(fake.calls, "close")).toBe(0);
     await tablet.says(true);
-    expect((await ended(runtime)).status).toBe("done");
-    await onMachine(runtime);
+    expect(await ended(runtime)).toMatchObject({ status: "done", opened: false });
+    await until(runtime.client.store, ({ botHomes }) => botHomes?.some((home) => home.connected));
+    expect(runtime.client.state.connection.machine?.kept?.current).not.toBe(true);
     // One code and one forward for all of it.
     expect(fake.codes).toHaveLength(1);
     expect(count(fake.calls, "forward")).toBe(1);
@@ -1694,6 +1696,16 @@ describe("a machine reached over SSH", () => {
       });
       fake.say.phone = { code: 1, stdout: '{"refused":"key-gone"}\n' };
       expect(await ask(runtime)).toEqual({ kind: "no-key", why: "gone" });
+    });
+
+    it("#3617: says that the phone will wait to be marked, and why there is no code where none can be", async () => {
+      const { fake, runtime } = await inUse();
+      fake.say.phone = {
+        stdout: `${JSON.stringify({ code: PHONE_CODE, host: PHONE_HOST, expiresAt: "2026-12-10T12:05:00.000Z", waitsForMark: true })}\n`,
+      };
+      expect(await ask(runtime)).toMatchObject({ kind: "made", waitsForMark: true });
+      fake.say.phone = { code: 1, stdout: '{"refused":"mark-unconfirmable"}\n' };
+      expect(await ask(runtime)).toEqual({ kind: "no-mark", why: "unconfirmable" });
     });
 
     it("keeps the engine running first on Try again, which makes its Tailscale entry, then asks again", async () => {

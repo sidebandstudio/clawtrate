@@ -101,6 +101,7 @@ const CAPABILITIES: AgentCapabilities = {
   answersOnly: true,
   ownFolderOnly: true,
   askFirst: true,
+  asksShellAndWeb: true,
 };
 
 export class ClaudeAdapter implements AgentAdapter {

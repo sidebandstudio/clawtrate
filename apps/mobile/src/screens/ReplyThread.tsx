@@ -17,6 +17,7 @@ import {
 } from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
+import { quotedAs } from "../../../../packages/ui/src/whose.ts";
 import { CloseIcon } from "../components/icons.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { Button, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
@@ -150,7 +151,9 @@ export function ReplyThread({
   const busy = useSyncExternalStore(threadReads.subscribe, () =>
     threadReads.get().includes(taskReadKey),
   );
-  const author = (row: ThreadRow) => (row.item.role === "user" ? "You" : redact(botName));
+  // With a team, someone else's message names them where one's own says You.
+  const author = (row: ThreadRow) =>
+    row.item.role === "user" ? redact(quotedAs(row.item)) : redact(botName);
   const [expanded, setExpanded] = useState<{
     key: string;
     read: WholeRead;
@@ -288,7 +291,7 @@ export function ReplyThread({
               <Message
                 key={message.id}
                 testID="thread-outgoing"
-                author="You"
+                author={redact(quotedAs(message))}
                 role="user"
                 text={shownSource(row.text, redact)}
                 files={row.files.map((file) => redactExcerpt(file.fileName))}
@@ -304,7 +307,12 @@ export function ReplyThread({
               testID="thread-write"
               onPress={() => {
                 const { text, files } = threadRowWords(parent, redact, redactExcerpt);
-                onReply({ messageId, sender: author(parent), text: text || files.join(", ") });
+                onReply({
+                  messageId,
+                  sender: author(parent),
+                  text: text || files.join(", "),
+                  writerUnknown: parent.item.writerUnknown,
+                });
               }}
             />
           </View>

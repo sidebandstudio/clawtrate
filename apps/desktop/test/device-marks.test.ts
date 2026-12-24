@@ -1,7 +1,8 @@
-// Each other device marked as the owner's own, said once (`host/device-marks.ts`), on stand-in clients.
-import type { DeviceMarked, EngineClient } from "@clawtrate/engine-client";
+// Each other device marked as the owner's own, and each that joined as this person, said once
+// (`host/device-marks.ts`), on stand-in clients.
+import type { DeviceJoined, DeviceMarked, EngineClient } from "@clawtrate/engine-client";
 import { expect, it } from "vitest";
-import { deviceMarks } from "../src/host/device-marks.ts";
+import { deviceJoins, deviceMarks } from "../src/host/device-marks.ts";
 
 function engine(gatewayId: string) {
   const listeners = new Set<(marked: DeviceMarked) => void>();
@@ -60,4 +61,67 @@ it("#4146: a computer no longer followed is heard no more, nor any after the sto
   expect([was.heard(), is.heard()]).toEqual([0, 1]);
   marks.stop();
   expect(is.heard()).toBe(0);
+});
+
+it("#3617: each device that joined as this person is said once, and is known a while after for its Remove", () => {
+  let tell: (joined: DeviceJoined) => void = () => {};
+  const client = {
+    state: { connection: { gatewayId: "engine-1" } },
+    onDeviceJoined: (listener: typeof tell) => ((tell = listener), () => {}),
+  } as unknown as EngineClient;
+  const joins = deviceJoins(() => {});
+  joins.follow(new Map([["home-1", client]]));
+  const by = { name: "Noor" };
+  tell({ deviceId: "phone", name: "Phone", by, missed: false });
+  const phone = joins.next()!;
+  expect(phone).toMatchObject({ client, gatewayId: "engine-1", deviceId: "phone", by });
+  expect(joins.find(phone.id)).toBe(phone);
+  joins.said(phone.id);
+  expect(joins.next()).toBeNull();
+  tell({ deviceId: "phone", name: "Phone", by, missed: true });
+  expect(joins.next()).toBeNull();
+  // More than wait at once come meanwhile: the one that was said is still known.
+  for (let at = 0; at < 20; at++) tell({ deviceId: `d${at}`, name: "Tablet", by, missed: false });
+  expect(joins.next()).toMatchObject({ deviceId: "d12" });
+  expect(joins.find(phone.id)).toBe(phone);
+  while (joins.next() !== null) joins.said(joins.next()!.id);
+  expect(joins.find(phone.id)).toBeNull();
+  expect(joins.find("another")).toBeNull();
+});
+
+it("#3617: one that is gone from its engine is said no more, and the ones after it still are", () => {
+  const engineOf = (gatewayId: string) => {
+    let tell: (joined: DeviceJoined) => void = () => {};
+    let others: (deviceIds: ReadonlySet<string>) => void = () => {};
+    const client = {
+      state: { connection: { gatewayId } },
+      onDeviceJoined: (listener: typeof tell, here: typeof others) => (
+        ([tell, others] = [listener, here]),
+        () => {}
+      ),
+    } as unknown as EngineClient;
+    const joined = (deviceId: string) =>
+      tell({ deviceId, name: deviceId, by: { name: "Noor" }, missed: false });
+    return { client, joined, here: (...ids: string[]) => others(new Set(ids)) };
+  };
+  const [studio, attic] = [engineOf("engine-1"), engineOf("engine-2")];
+  let changes = 0;
+  const joins = deviceJoins(() => changes++);
+  joins.follow(
+    new Map([
+      ["home-1", studio.client],
+      ["home-2", attic.client],
+    ]),
+  );
+  studio.joined("phone");
+  attic.joined("laptop");
+  studio.joined("tablet");
+  studio.here("phone", "tablet", "watch");
+  expect([joins.next()?.deviceId, changes]).toEqual(["phone", 3]);
+  studio.here("tablet");
+  expect([joins.next()?.deviceId, changes]).toEqual(["laptop", 4]);
+  joins.said(joins.next()!.id);
+  expect(joins.next()?.deviceId).toBe("tablet");
+  studio.here();
+  expect(joins.next()).toBeNull();
 });

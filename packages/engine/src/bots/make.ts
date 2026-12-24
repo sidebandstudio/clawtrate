@@ -13,11 +13,14 @@ import type {
   StateView,
   StoredEvent,
 } from "../types.ts";
+import { settingWritten } from "../setting-written.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { chatOfTurn } from "../turns/speaker.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
+import { deletedBy } from "./deleted.ts";
 import { BOT_DECIDERS, stoppingRemoval, type BotRow } from "./record.ts";
+import { ownSkillKey } from "./skill-changes.ts";
 
 /**
  * A bot a person made is at depth 0, and a bot made by a bot is one deeper than its maker. A bot
@@ -305,16 +308,26 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (state.usedByPerson(row.id)) return { refused: usedRefusal(row.name) };
     if (row.pending > 0 || state.botWorkWaiting(row.id)) return { refused: BUSY };
     // A turn another bot's message or its own check-in started is stopped.
-    return stoppingRemoval(state, row, command.at, { makeId: make.id });
+    const by = deletedBy(state, command);
+    return stoppingRemoval(state, row, command.at, { makeId: make.id, ...by });
   },
 
-  /** The engine's, after a client wrote one of the bot's files: a bot a bot made notes it. */
+  /**
+   * The engine's, after a client wrote one of the bot's files: a bot a bot made notes it. `skill`: the
+   * one added, changed or put back from the bot's archive, whose lines lose their Undo.
+   */
   "bot.file.written"(state, command) {
-    const { botId } = command.payload;
-    if (typeof botId !== "string" || state.madeDepth(botId) === 0) {
-      return { events: [], effects: [] };
-    }
-    return { events: [{ kind: "bot.touched", payload: { botId } }], effects: [] };
+    const { botId, skill } = command.payload;
+    if (typeof botId !== "string") return { events: [], effects: [] };
+    return {
+      events: [
+        ...(typeof skill === "string"
+          ? settingWritten(state, ownSkillKey(botId, skill), command.id)
+          : []),
+        ...(state.madeDepth(botId) === 0 ? [] : [{ kind: "bot.touched", payload: { botId } }]),
+      ],
+      effects: [],
+    };
   },
 };
 

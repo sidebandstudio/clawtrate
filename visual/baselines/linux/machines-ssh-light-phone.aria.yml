@@ -6,7 +6,7 @@
   - group "Where your bots live":
     - heading "Where your bots live" [level=4]
     - button "homelabYour bots SSH · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands Connected"
-    - button "This Mac Bots here work while this Mac is on."
+    - button "This Mac Bots here work while Clawtrate is open and this Mac is awake."
   - group "Paired with homelab":
     - heading "Paired with homelab" [level=4]
     - button "Phones and other apps Paired": Phones and other apps iPhone Paired

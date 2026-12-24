@@ -1,7 +1,7 @@
 import { deliverChatLink, type Bot, type BotHome } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { chatLinkUnready, chatLinkWaits, chatLinkWaitsFor } from "../src/chat-link-ready.ts";
-import { LINK_WORDS, type ChatDelivery } from "../src/chat-links.ts";
+import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "../src/chat-links.ts";
 
 const HERE = "11111111-1111-4111-8111-111111111111";
 const STUDIO = "22222222-2222-4222-8222-222222222222";
@@ -115,7 +115,7 @@ describe("When a chat link waits for a machine", () => {
       chatLinkWaitsFor(linkTo(STUDIO), at([here(), coldStudio], true)),
       "it may be Studio, or not",
     ).toBeNull();
-    expect(chatLinkWaitsFor(linkTo(HERE), at([here(), studio()], false))).toBe("This PC");
+    expect(chatLinkWaitsFor(linkTo(HERE), at([here(), studio()], false))).toBe("this PC");
     expect(
       chatLinkWaitsFor(linkTo(STUDIO), at([here({ connected: false }), studio()], false)),
       "Studio is there, whatever the one on screen does",
@@ -140,8 +140,8 @@ describe("When a chat link waits for a machine", () => {
     expect(why(STUDIO, [here(), studio({ bots: [] })])).toBe(LINK_WORDS.unread("Studio"));
     expect(why(HERE, [here(), studio()], false)).toBe(LINK_WORDS.unread("This PC"));
     // One machine, with no list of them.
-    expect(why(HERE, undefined, false, offline)).toBe(LINK_WORDS.offline("This machine"));
-    expect(why(HERE, undefined, false)).toBe(LINK_WORDS.unread("This machine"));
+    expect(why(HERE, undefined, false, offline)).toBe(LINK_WORDS.offline("This computer"));
+    expect(why(HERE, undefined, false)).toBe(LINK_WORDS.unread("This computer"));
     expect(why(HERE, undefined, false, { status: "reconnecting", gatewayId: null })).toBe(
       LINK_WORDS.unknown,
     );
@@ -151,5 +151,41 @@ describe("When a chat link waits for a machine", () => {
     expect(why(STUDIO, [here(), studio({ connected: false })])).toBeNull();
     expect(why(OTHER, [here(), studio()])).toBeNull();
     expect(why(HERE, undefined)).toBeNull();
+  });
+
+  it("#5163: a line that begins with this computer gives it a capital, and one with it inside gives it none", () => {
+    const mac = here({ kind: "here", name: "this Mac" });
+    const unread = { botHomes: [mac, studio()], connection: online, read: false };
+    expect(chatLinkUnready(linkTo(HERE), unread)).toBe(LINK_WORDS.unread("This Mac"));
+    const target = (home: BotHome) =>
+      chatLinkTarget(
+        linkTo(HERE),
+        [home, studio()],
+        HERE,
+        () => [],
+        () => [],
+      );
+    expect(target({ ...mac, connected: false })).toEqual({
+      refusal: LINK_WORDS.offline("This Mac"),
+    });
+    expect(target(mac)).toEqual({ refusal: LINK_WORDS.noBot("this Mac") });
+    // Beside this Mac's background engine, both sides are this Mac inside a sentence.
+    for (const name of ["This Mac", "This Mac, while Clawtrate is open"]) {
+      expect(target({ ...mac, name })).toEqual({ refusal: LINK_WORDS.noBot("this Mac") });
+      expect(chatLinkWaitsFor(linkTo(HERE), { ...unread, botHomes: [{ ...mac, name }] })).toBe(
+        "this Mac",
+      );
+    }
+    // A name the person gave stays as it is, on the background engine too.
+    const given = { ...mac, name: "this old Mac" };
+    expect(target(given)).toEqual({ refusal: LINK_WORDS.noBot("this old Mac") });
+    expect(target({ ...given, connected: false })).toEqual({
+      refusal: LINK_WORDS.offline("this old Mac"),
+    });
+    expect(chatLinkUnready(linkTo(HERE), { ...unread, botHomes: [given] })).toBe(
+      LINK_WORDS.unread("this old Mac"),
+    );
+    const called = { ...studio({ gatewayId: HERE }), name: "This Mac", called: "This Mac" };
+    expect(target(called)).toEqual({ refusal: LINK_WORDS.noBot("This Mac") });
   });
 });

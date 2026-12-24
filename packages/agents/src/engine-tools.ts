@@ -130,11 +130,25 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "remember",
   "forget",
   "replace_memory",
+  // Looks at why a bot may not answer, as Get help does; it changes nothing.
+  "check_bot",
   // Read the subscriptions and their models as Settings shows them, or read the models again.
   "list_subscriptions",
   "refresh_models",
   // Reads the person's other computers as their Mac app lists them; it changes nothing.
   "list_computers",
+  // Reads the settings of the app the person writes from, or changes one, with a line in the task
+  // they can undo.
+  "read_app_settings",
+  "change_app_setting",
+  // Looks for an update of the app the person writes from, or has it download one, with a line in
+  // the task; the restart is only ever theirs.
+  "check_app_update",
+  // Shows the person the way to the page for a speech service's key, and what came of it, never the
+  // key: only they add one.
+  "open_voice_settings",
+  // Lists the devices paired with the bot's computer as Settings does; it changes nothing.
+  "list_devices",
   // Asks the update feed whether a newer Clawtrate is out; it changes nothing.
   "check_for_update",
   // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
@@ -145,8 +159,13 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "set_instructions",
   // Turns the bot's own asking on; it never turns it off.
   "set_asking",
-  // Takes the bot's own control of its Mac down to looking, with a line the person can undo. Up, it
-  // puts a card of its own to the person, and only their press gives it.
+  // Moves a skill of the bot's own to its archive or back, with a line the person can undo; the engine
+  // puts up its own card for it where the bot asks first.
+  "remove_skill",
+  // Makes the bot ask before it uses its Mac, or takes its control there down to looking, each with a
+  // line the person can undo. The other way it puts a card of its own to the person, and only their
+  // press gives it.
+  "set_mac_access",
   "set_mac_level",
   // Has the person's Mac app add a computer it finds. The engine puts up its own card for it, with the
   // computer's address, which the call doesn't have, wherever one is needed.
@@ -303,9 +322,12 @@ const readable = (tool: string) => {
  * the bot whose effort `set_effort` changes; without it the bot is named as typed, or as "it".
  * `known.routineName`: the current name of the routine a change is for, which the input gives only
  * by id. `known.subscriptionName`: what Settings calls the subscription a bot moves to, which the
- * input gives only by id. `known.taskTitle`: the current title of the task `message_task` sends
+ * input gives only by id. `known.moves`: the bot isn't on that one yet; without it only the bot's
+ * model changes. `known.program`: the program that picks where the call leaves the
+ * model to it. `known.taskTitle`: the current title of the task `message_task` sends
  * to, as the engine has it.
  * `known.timeZone`: the engine's own time zone, for a card the engine itself makes (`when`).
+ * `known.from`: the other computer a file `send_file` sends is on.
  * `known.asks`: whether a bot `make_bot` makes will ask before changes; it will when not given.
  */
 export function engineToolPrompt(
@@ -315,9 +337,12 @@ export function engineToolPrompt(
     readonly botName?: string;
     readonly routineName?: string;
     readonly subscriptionName?: string;
+    readonly moves?: boolean;
+    readonly program?: string;
     readonly taskTitle?: string;
     readonly timeZone?: string;
     readonly asks?: boolean;
+    readonly from?: string;
   } = {},
 ): string {
   const kept = quoted(known.routineName);
@@ -347,16 +372,36 @@ export function engineToolPrompt(
       return joined(`${bot}${asks}`, firstWords(input.job));
     }
     case "set_bot_model": {
-      const who = quoted(input.bot) ?? "it";
-      const model = named(input.model) ?? "a model";
+      // The program's own choice, which the call gives as "default" (`OWN_CHOICE` in the engine).
+      const picked = input.model === "default";
+      const model = picked
+        ? `the model ${known.program ?? "its program"} picks`
+        : (named(input.model) ?? "a model");
       const on = known.subscriptionName ?? named(input.subscription);
-      return `Change what ${who} runs on: ${model}${on === undefined ? "" : ` on ${on}`}`;
+      const who = quoted(known.botName ?? input.bot) ?? "it";
+      if (known.moves === true && on !== undefined) return `Move ${who} to ${on}, with ${model}`;
+      const where = picked || on === undefined ? "" : ` on ${on}`;
+      return `Change what ${who} runs on: ${model}${where}`;
     }
     case "sign_in_agent":
       // The engine says whose (`EngineServer.card`): the input's word for it is shown to no one.
       return "Open an agent's sign-in page on the bot's computer";
+    case "remove_skill": {
+      const skill = quoted(input.skill) ?? "it names";
+      return input.restore === true ? `Put back its skill ${skill}` : `Remove its skill ${skill}`;
+    }
     case "list_computers":
       return "List your computers";
+    case "read_app_settings":
+      return "Read the app's settings";
+    case "change_app_setting":
+      return "Change one of the app's settings";
+    case "check_app_update":
+      return "Look for an update of the app";
+    case "open_voice_settings":
+      return "Offer to open Voice settings";
+    case "list_devices":
+      return "List your paired devices";
     case "check_for_update":
       return "Look for an update of Clawtrate";
     case "connect_computer_again":
@@ -371,6 +416,7 @@ export function engineToolPrompt(
       // As connect_computer_again: the engine says which.
       return "Remove one of your computers";
     case "list_t3_threads":
+      if (input.project === undefined) return "Check whether T3 Code is on";
       return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;
     case "read_t3_thread":
       return `Read the T3 Code thread ${quoted(input.thread) ?? "it names"}`;
@@ -408,11 +454,13 @@ export function engineToolPrompt(
         who === undefined ? "Change how hard it thinks" : `Change how hard ${who} thinks`;
       return joined(head, level === undefined ? undefined : levelName(level));
     }
-    case "send_file":
+    case "send_file": {
+      const from = named(known.from);
       return joined(
-        `Send you the file ${quoted(input.path) ?? "it names"}`,
+        `Send you the file ${quoted(input.path) ?? "it names"}${from ? ` from ${from}` : ""}`,
         firstWords(input.caption),
       );
+    }
     case "pause_routine":
       return `Pause ${routine}`;
     case "remove_routine":
@@ -423,6 +471,9 @@ export function engineToolPrompt(
       return joined(`Change when ${routine} runs`, newTimes(input));
     case "change_routine_message":
       return joined(`Change the message of ${routine}`, firstWords(input.message));
+    // Never its words: the engine's own card shows the whole draft (`tools/asking.ts`).
+    case "save_gmail_draft":
+      return joined(readable(tool), firstWords(input.account));
     // Asked about only in real work from a private chat: elsewhere these run with no card.
     case "remember":
       return joined("Save a note", firstWords(input.text));
@@ -477,6 +528,8 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return input.message;
     case "change_routine_message":
       return input.message;
+    case "save_gmail_draft":
+      return input.account;
     case "make_bot":
       return input.job;
     case "send_file":

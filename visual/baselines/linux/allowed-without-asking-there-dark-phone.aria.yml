@@ -1,0 +1,15 @@
+- status
+- region "Allowed without asking":
+  - button "Back to settings"
+  - heading "Allowed without asking" [level=3]
+  - paragraph: Answered with Always allow. Remove one and that bot asks again.
+  - heading "Otto" [level=4]
+  - list "Otto":
+    - listitem:
+      - text: Run a command git status Only on this Mac Nov 8
+      - 'button "Remove from Otto: Run a command: git status (Only on this Mac)"': Remove
+    - listitem:
+      - text: Run a command git status Only on studio Nov 15
+      - 'button "Remove from Otto: Run a command: git status (Only on studio)"': Remove
+  - status
+- status

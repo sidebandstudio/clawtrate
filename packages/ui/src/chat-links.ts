@@ -9,6 +9,8 @@ import {
   type Task,
 } from "@clawtrate/core";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
+import { homeInside } from "./computer-title.ts";
+import { homeLabel } from "./format.ts";
 
 /** A link that opens a chat, or can't. */
 export type ChatDelivery = Exclude<
@@ -20,18 +22,18 @@ export type ChatDelivery = Exclude<
 export const LINK_WORDS = {
   added: "Link text added to your draft. Nothing was sent.",
   invalid: "That link can't be opened. It isn't a whole Clawtrate chat link.",
-  notPaired: "That chat is on a machine this Mac isn't paired with.",
+  notPaired: "That chat is on a computer you haven't added to this app.",
   offline: (machine: string) => `${machine} isn't connected, so that chat can't open.`,
-  here: "this machine",
+  here: "this computer",
   noBot: (machine: string) => `That bot isn't on ${machine} any more.`,
   noTask: (machine: string) => `That task isn't on ${machine} any more.`,
   /** While it waits (`useChatLinkWait`); `machine` is null until it is known which one it is for. */
-  waiting: (machine: string | null) => `A link is waiting for ${machine ?? "its machine"}.`,
+  waiting: (machine: string | null) => `A link is waiting for ${machine ?? "its computer"}.`,
   /** Offered: nothing opens until the person presses Open. */
   ready: (machine: string | null) => `Open your link's chat${machine ? ` on ${machine}` : ""}?`,
   open: "Open",
   unread: (machine: string) => `${machine} hasn't listed its chats, so that one can't open.`,
-  unknown: "That chat's machine isn't connected, or isn't paired here.",
+  unknown: "That chat's computer isn't connected, or you haven't added it to this app.",
 } as const;
 
 /**
@@ -50,8 +52,8 @@ export function chatLinkTarget(
   const { link } = delivery;
   const home = botHomes?.find((each) => each.gatewayId === link.gateway);
   if (botHomes ? !home : gatewayId !== link.gateway) return { refusal: LINK_WORDS.notPaired };
-  if (home && !home.connected) return { refusal: LINK_WORDS.offline(home.name) };
-  const where = home?.name ?? LINK_WORDS.here;
+  if (home && !home.connected) return { refusal: LINK_WORDS.offline(homeLabel(home)) };
+  const where = home ? homeInside(home) : LINK_WORDS.here;
   const bot = botsOn(home).find((each) => each.id === link.bot);
   if (!bot) return { refusal: LINK_WORDS.noBot(where) };
   const tasks = tasksOf(bot);

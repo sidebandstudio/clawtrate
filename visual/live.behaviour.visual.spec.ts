@@ -14,6 +14,7 @@ import {
   settingsPage,
   settle,
   SIZES,
+  unevenShortcuts,
 } from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
@@ -770,7 +771,6 @@ test.describe("the status line", () => {
           ...state,
           connection: {
             ...state.connection,
-            fullPairing: true,
             scopes: ["operator.read", "operator.questions"],
             canOperate: false,
             canApprove: false,
@@ -1063,6 +1063,31 @@ test.describe("the status line", () => {
 });
 
 test.describe("Stop", () => {
+  test("#103: Cmd/Ctrl+. still stops while an input method composes, unless the input method took it", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+    await field(page).focus();
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    const press = (windowsVirtualKeyCode: number) =>
+      cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: ".",
+        code: "Period",
+        windowsVirtualKeyCode,
+        modifiers: mac ? 4 : 2,
+      });
+    await press(229);
+    await settle(page);
+    expect(await stopsSent(page)).toBe(0);
+    await press(190);
+    await expect.poll(() => stopsSent(page)).toBe(1);
+    await expect(field(page)).toHaveValue("に");
+  });
+
   test("F-097: Stop sits beside Send; Cmd/Ctrl+. stops; Stopping… replaces it, then the run ends as stopped", async ({
     page,
   }) => {
@@ -1609,6 +1634,22 @@ test.describe("steering, queueing and holding", () => {
     await expect(announcer(page)).toHaveText("Sends when it's done");
   });
 
+  test("F-061: the shortcuts in the Send menu end on one line, with the tick's column free beside them", async ({
+    page,
+  }) => {
+    await open(page, "run-working", "&gateway=on");
+    await field(page).fill("Then send me a summary");
+    await page.getByRole("button", { name: "How to send: Now" }).click();
+    const menu = page.getByRole("menu", { name: "How to send" });
+    await expect(menu.locator(".menu-hint")).toHaveText(["↵", "⌥↵", "⇧⌘↵"]);
+    expect(await unevenShortcuts(page)).toEqual([]);
+    const tick = (await menu.locator('[aria-checked="true"] .glyph').boundingBox())!;
+    for (const hint of await menu.locator(".menu-hint").all()) {
+      const box = (await hint.boundingBox())!;
+      expect(box.x + box.width).toBeLessThan(tick.x);
+    }
+  });
+
   test("F-061: Alt+Enter queues one message without changing the mode", async ({ page }) => {
     // The gateway's choice: on the engine a turn that takes steers offers no queue.
     await open(page, "run-working", "&gateway=on");
@@ -1936,65 +1977,7 @@ test("F-467: Cmd/Ctrl+/ shows every keyboard shortcut; Escape closes the list an
 });
 
 test.describe("access", () => {
-  test("F-456: Request access asks once, shows the host's command and request id, and is never made silently", async ({
-    page,
-  }) => {
-    await open(page, "main", "&gateway=on");
-    const bar = page.getByRole("region", { name: "Access" });
-    await expect(bar).toContainText(
-      "Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.",
-    );
-    await expect(page.getByTestId("composer-input")).toHaveCount(0);
-    await bar.getByRole("button", { name: "Request access" }).click();
-    await expect(bar).toContainText("Waiting for the gateway's owner.");
-    await expect(bar.locator(".command code")).toHaveText(
-      "openclaw devices approve 7c41d09e-52b3-4e8a-9f10-3d6b2a7e9c41",
-    );
-    await expect(bar).toContainText("Request 7c41d09e");
-    // The gateway's answer is waited for continuously: no countdown, Check now or Cancel.
-    await expect(bar.getByTestId("access-wait")).toHaveText(
-      "This changes by itself as soon as the owner approves or denies the request, or it expires.",
-    );
-    await expect(bar.getByRole("button", { name: /Check now|Cancel request/ })).toHaveCount(0);
-    await expect(bar.getByRole("button", { name: "Copy approve command" })).toBeVisible();
-    await expect(bar.getByRole("button", { name: "Copy request id" })).toBeVisible();
-    await expect(announcer(page)).toHaveText("Access requested");
-  });
-
-  test("F-456: denied and expired requests keep the read tier and offer to ask again", async ({
-    page,
-  }) => {
-    await open(page, "access-denied");
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "The request was denied. Nothing changed. This device can still read.",
-    );
-    await expect(page.getByRole("button", { name: "Request again" })).toBeVisible();
-    await open(page, "access-expired");
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "The request expired before it was approved.",
-    );
-    await expect(page.getByRole("button", { name: "Request again" })).toBeVisible();
-  });
-
-  test("F-456: when access arrives the composer takes the bar's place and the strip says Access granted", async ({
-    page,
-  }) => {
-    await open(page, "access-granted");
-    // The scene grants access 300 ms after it opens, and the request's controls go with
-    // it. Focus one if it is still there; on a loaded machine it may already be gone.
-    await page
-      .getByRole("button", { name: "Copy request id" })
-      .focus({ timeout: 200 })
-      .catch(() => {});
-    await expect(page.getByTestId("status-strip")).toContainText(
-      "Access granted· you can send, stop and answer",
-    );
-    await expect(page.getByRole("region", { name: "Access" })).toHaveCount(0);
-    await expect(field(page)).toBeVisible();
-    await expect(announcer(page)).toHaveText("You can now send, stop and answer");
-  });
-
-  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for; Request access is the strip's", async ({
+  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for", async ({
     page,
   }) => {
     await open(page, "read-wait", "&gateway=on");
@@ -2009,15 +1992,8 @@ test.describe("access", () => {
       return note.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING;
     });
     expect(order).toBeTruthy();
-    // The note asks for nothing itself: the read-only strip under the chat carries Request access.
+    // The note asks for nothing.
     await expect(note.getByRole("button")).toHaveCount(0);
-    await page
-      .getByRole("region", { name: "Access" })
-      .getByRole("button", { name: "Request access" })
-      .click();
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "Waiting for the gateway's owner.",
-    );
   });
 
   test("#4212: on the engine, a read-only device is told it can read a bot's approvals and questions but not answer them", async ({

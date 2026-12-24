@@ -1,0 +1,16 @@
+- status
+- region "MacBook Pro":
+  - button "Back to Computers"
+  - heading "MacBook Pro" [level=3]
+  - text: Two computers have connected as MacBook Pro. That can happen after a Mac is copied to a new one. Remove MacBook Pro here, then connect the one you want to keep.
+  - heading "Bots that work here" [level=4]
+  - text: Marlow Pip
+  - button "Remove MacBook Pro from this Mac…"
+  - alertdialog "Remove MacBook Pro from this Mac?":
+    - heading "Remove MacBook Pro from this Mac?" [level=2]
+    - paragraph: Marlow and Pip need a subscription on this Mac before they can work there. Their working folders stay on both computers, and each may hold work the other doesn't. Check both before you erase one.
+    - text: Marlow No subscription chosen Pip No subscription chosen
+    - button "Cancel"
+    - button "Remove"
+  - status
+- status

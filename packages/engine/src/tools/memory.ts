@@ -1,13 +1,14 @@
 import { z } from "zod";
 import {
   forget,
+  isLeftOut,
   MEMORY_ITEM_MAX_CHARS,
   placeChange,
   remember,
   replace,
   type MemoryPlace,
 } from "../memory/index.ts";
-import { wordsCount, wordsMayManage, wordsMayUseProfile } from "../turns/speaker.ts";
+import { readIn, wordsCount, wordsMayManage, wordsMayUseProfile } from "../turns/speaker.ts";
 import type { MemoryScope, MemorySource } from "../wire/frames.ts";
 import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
 
@@ -35,27 +36,65 @@ const NOT_THEIR_PROFILE =
 const NO_TURN = "This task has no turn running, so you may not change what is remembered here.";
 
 /**
- * Where the bot's memory is; the profile only for a bot that uses it, in a turn whose words may.
- * A turn with a word said with only `operate` changes no more than the task's own notes. Where it
- * counts who wrote what (`wordsCount`), a call with no turn running changes nothing: there are no
- * words to go by.
+ * Why a turn may not change the scope's memory; undefined when it may. A turn with a word said with
+ * only `operate`, or that read one in another chat, changes no more than the task's own notes, and
+ * one that read anyone else's leaves the profile as it is. Where it counts who wrote what
+ * (`wordsCount`), a call with no turn running changes nothing: there are no words to go by.
  */
+function whyNot(context: ToolContext, scope: MemoryScope): string | undefined {
+  const { record, botId, turnId } = context;
+  if (turnId === undefined && record.view(wordsCount)) return NO_TURN;
+  const read = record.view((state) => readIn(state, turnId));
+  if (scope === "personal") {
+    if (context.elsewhere) return "On another computer, a bot keeps only its own memory.";
+    if (!record.view((state) => state.bot(botId)?.usesProfile === true))
+      return "You don't use the person's profile: the person turned it off for you.";
+    if (!mayUseProfile(context)) return NOT_THEIR_PROFILE;
+  }
+  const manages = read !== "operate" && record.view((state) => wordsMayManage(state, turnId));
+  return scope === "task" || manages ? undefined : NOT_THEIR_MEMORY;
+}
+
+/** Whether nobody else's words are in the turn, and so the profile may be used in it. */
+const mayUseProfile = ({ record, turnId }: ToolContext): boolean =>
+  record.view((state) => readIn(state, turnId) === undefined && wordsMayUseProfile(state, turnId));
+
+/** Where the bot's memory is; the profile only for a bot that uses it, in a turn whose words may. */
 function placeFor(context: ToolContext, scope: MemoryScope): MemoryPlace {
-  const { record, botsRoot, botId, turnId, profile, saving } = context;
-  if (turnId === undefined && record.view(wordsCount)) refuse(NO_TURN);
-  const manages = record.view((state) => wordsMayManage(state, turnId));
-  if (context.elsewhere) {
-    if (scope === "personal") refuse("On another computer, a bot keeps only its own memory.");
-    if (scope === "bot" && !manages) refuse(NOT_THEIR_MEMORY);
-    return { record, botsRoot, ...(saving && { saving }) };
-  }
-  if (scope === "personal" && !record.view((state) => state.bot(botId)?.usesProfile === true)) {
-    refuse("You don't use the person's profile: the person turned it off for you.");
-  }
-  const theirs = record.view((state) => wordsMayUseProfile(state, turnId));
-  if (scope === "personal" && !theirs) refuse(NOT_THEIR_PROFILE);
-  if (scope !== "task" && !manages) refuse(NOT_THEIR_MEMORY);
+  const { record, botsRoot, profile, saving } = context;
+  const why = whyNot(context, scope);
+  if (why !== undefined) refuse(why);
+  const theirs = !context.elsewhere && mayUseProfile(context);
   return { record, botsRoot, ...(theirs && { profile }), ...(saving && { saving }) };
+}
+
+/**
+ * What a bot is told besides, when its next turn here isn't given the item `text` it saved or found
+ * there: its memory is too long. It shortens its own where it may change that, but not the person's
+ * profile, where the person writes too.
+ */
+function leftOut(context: ToolContext, scope: MemoryScope, text: string): string {
+  const { record, botsRoot, botId, taskId, profile } = context;
+  if (!isLeftOut({ record, botsRoot, profile }, botId, taskId, scope, text)) return "";
+  const what = scope === "personal" ? WHERE.personal : WHERE.bot;
+  const then =
+    scope === "personal"
+      ? "Tell the person that it's too long, and suggest what to shorten."
+      : whyNot(context, "bot") !== undefined
+        ? "Tell the person that it's too long."
+        : "Shorten your memory now: put notes that belong together into one with replace_memory, " +
+          "and forget what is no longer true. Forgotten notes go to the archive, and the person " +
+          "can put them back. Ask the person before you drop something they told you to keep.";
+  return (
+    ` But ${what} is too long. At the start of a turn you get only its first part, so you won't ` +
+    `see this note next time. ${then}`
+  );
+}
+
+/** `text`, a tool's answer about the item `item`, with what `leftOut` says after it as its own sentence. */
+function answered(context: ToolContext, scope: MemoryScope, text: string, item: string): string {
+  const after = leftOut(context, scope, item);
+  return after === "" ? text : `${text}${/[.!?]$/.test(text) ? "" : "."}${after}`;
 }
 
 const sourceOf = ({ botId, taskId, turnId }: ToolContext): MemorySource => ({
@@ -85,12 +124,18 @@ export const rememberTool = defineTool({
     const saved = remember(place, botId, taskId, scope, text, sourceOf(context), Date.now());
     if (saved.existed) {
       return {
-        text: `Already remembered in ${WHERE[scope]}: ${saved.text}`,
+        text: answered(
+          context,
+          scope,
+          `Already remembered in ${WHERE[scope]}: ${saved.text}`,
+          saved.text,
+        ),
         title: saved.text,
         existed: true,
       };
     }
-    return { text: `Remembered in ${WHERE[scope]}: ${saved.text}`, title: saved.text };
+    const said = `Remembered in ${WHERE[scope]}: ${saved.text}`;
+    return { text: answered(context, scope, said, saved.text), title: saved.text };
   },
 });
 
@@ -149,16 +194,23 @@ export const replaceMemoryTool = defineTool({
     // Only a call that wrote nothing already says it.
     if (id === undefined) {
       return {
-        text: `Already says that in ${WHERE[scope]}: ${done.text}`,
+        text: answered(
+          context,
+          scope,
+          `Already says that in ${WHERE[scope]}: ${done.text}`,
+          done.text,
+        ),
         title: done.text,
         existed: true,
       };
     }
+    const said =
+      done.reads === undefined
+        ? `Replaced in ${WHERE[scope]}: “${done.was}” is now “${done.text}”`
+        : `Replaced in ${WHERE[scope]}: “${done.was}” now reads “${done.reads}”`;
     return {
-      text:
-        done.reads === undefined
-          ? `Replaced in ${WHERE[scope]}: “${done.was}” is now “${done.text}”`
-          : `Replaced in ${WHERE[scope]}: “${done.was}” now reads “${done.reads}”`,
+      // Its plain text, as a turn's memory is compared, whatever the answer shows of its source.
+      text: answered(context, scope, said, done.text),
       title: done.text,
       // Its receipt finds this change by the call's work item, never by its words.
       placed: (row: string) => placeChange(place, botId, id, row),

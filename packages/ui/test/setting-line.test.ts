@@ -1,6 +1,6 @@
 // Undo on a bot's change to its own settings, pressed on the real line over a stand-in bridge: it
 // stays after a failure that may pass, and goes after a refusal that won't. A skill's line does too.
-import type { ClawtrateBridge, EngineLine, LimitLowered } from "@clawtrate/core";
+import type { ClawtrateBridge, EngineLine, LimitLowered, TranscriptItem } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -167,8 +167,9 @@ describe("#4279: Undo of how hard a bot thinks, on a level its model doesn't off
 describe("#3873: Undo on a bot's change to one of the person's settings", () => {
   const SAID = "New Codex bots now use Codex\u00a0·\u00a0Work.";
   const BACK = "New Codex bots use Codex again.";
-  const change = { changeId: "c3", undone: false, replaced: false };
-  const draw = (more: Partial<typeof change> = {}, text = SAID) =>
+  type Change = NonNullable<TranscriptItem["settingChange"]>;
+  const change = { changeId: "c3", setting: "new-bots-start", undone: false, replaced: false };
+  const draw = (more: Partial<Change> = {}, text = SAID) =>
     act(() => {
       const element = createElement(SettingChangeLine, { change: { ...change, ...more }, text });
       if (tree === null) tree = create(element);
@@ -190,6 +191,33 @@ describe("#3873: Undo on a bot's change to one of the person's settings", () => 
     await act(async () => sent[0]!.answer());
     await draw({ undone: true }, BACK);
     expect(said()).toBe(BACK);
+    expect(button()).toBeUndefined();
+  });
+
+  it("#3873: on another device the line about using the Mac names that computer, and so does its Undo", async () => {
+    const free = "Ada may use this Mac without asking.";
+    const uses = { setting: "uses-mac" };
+    Object.assign(state.connection, { scopes: ["read", "manage"], computer: "Studio" });
+    await draw(uses, free);
+    expect(said()).toBe("Ada may use Studio without asking.");
+    expect(button()!.props["aria-label"]).toBe("Undo: Ada may use Studio without asking.");
+    // Another setting's words are never touched, nor these on the bot's own computer.
+    await draw({}, free);
+    expect(said()).toBe(free);
+    Object.assign(state.connection, { scopes: ["owner"], computer: "this Mac" });
+    await draw(uses, free);
+    expect(said()).toBe(free);
+  });
+
+  it("#3873: Undo of an app's own setting goes by whose device it is on, not by who may change bots", async () => {
+    const own = { setting: "app-setting" };
+    await draw({ ...own, yours: false });
+    expect(said()).toBe(SAID);
+    expect(button()).toBeUndefined();
+    state.connection.canManage = false;
+    await draw({ ...own, yours: true });
+    expect(button()).toBeDefined();
+    await draw({ ...own, yours: true, replaced: true });
     expect(button()).toBeUndefined();
   });
 
@@ -233,6 +261,16 @@ describe("#3873: Undo on a bot's change to one of the person's settings", () => 
       sent[0]!.refuse("Open Clawtrate on Studio to change this.", "undo-unfinished"),
     );
     expect(said()).toBe(`${SAID} Undo didn't go through: Open Clawtrate on Studio to change this.`);
+    await press();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("#3873: an Undo that may have gone through says so in its own words, and can be pressed again", async () => {
+    const unknown = "Clawtrate on Studio closed before it answered. Open it there, then try again.";
+    await draw();
+    await press();
+    await act(async () => sent[0]!.refuse(unknown, "undo-unknown"));
+    expect(said()).toBe(`${SAID} ${unknown}`);
     await press();
     expect(sent).toHaveLength(2);
   });
