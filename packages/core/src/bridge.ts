@@ -239,14 +239,6 @@ import {
 import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
-  holdsSecret,
-  MAX_SETTING_LABEL_CHARS,
-  settingPathProblem,
-  type ReadValue,
-  type SettingsStamp,
-  type SettingValue,
-} from "./gateway-settings.ts";
-import {
   MAX_ROUTINE_NAME_CHARS,
   validTimeZone,
   type BudgetChange,
@@ -495,19 +487,6 @@ export type BridgeCommand =
    * task's kept view (`ConnectionState.saved`); every other host takes it and does nothing.
    */
   | { type: "keepPlace"; key: string; item: string | null; offset: number }
-  /** Ask the gateway's owner for the interactive scopes; shown in `connection.upgrade`. */
-  /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
-  | { type: "requestAccess"; tier?: "admin" | "pairing"; stamp?: GatewayStamp }
-  /**
-   * The one-time offer of full control (setup-effortless.md §6), for the gateway and device
-   * it was shown for: accept it (one request for the six).
-   */
-  | {
-      type: "requestFullControl";
-      gatewayUrl: string;
-      deviceId: string;
-      stamp: GatewayStamp;
-    }
   /**
    * Send to a task this viewer has open. Files are not carried in the command:
    * they are added first (web upload path or Electron IPC) and named by id.
@@ -1269,18 +1248,6 @@ export type BridgeCommand =
       changeId?: string;
     }
   | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId: string; restart?: boolean }
-  /** Save and restart: every waiting edit, in one write, on the connection the screen showed. */
-  | { type: "saveGatewaySettings"; stamp: SettingsStamp }
-  | { type: "discardGatewaySettings" }
-  /** Keep one value of the conflict the screen showed: the other device's and the edit's own. */
-  | {
-      type: "settleGatewaySetting";
-      path: string;
-      keep: "mine" | "theirs";
-      since: ReadValue;
-      value: SettingValue;
-      stamp: SettingsStamp;
-    }
   /**
    * Put back the model a setup sign-in gave a bot (#932): `before` again, only while the bot still
    * has `after`.
@@ -2062,8 +2029,6 @@ export type BridgeResultByType = {
   reloadSession: void;
   loadEarlier: void;
   keepPlace: void;
-  requestAccess: void;
-  requestFullControl: void;
   sendMessage: { messageId: string };
   answerLateQuestion: { messageId: string };
   setReaction: void;
@@ -2235,9 +2200,6 @@ export type BridgeResultByType = {
   moveBot: void;
   setModelDefaults: void;
   putBackModelDefaults: void;
-  saveGatewaySettings: void;
-  discardGatewaySettings: void;
-  settleGatewaySetting: void;
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
@@ -3028,28 +2990,6 @@ function configuredModel(provider: string, value: unknown): string {
   if (typeof value !== "string" || allowRefProblem({ provider, model: value }) !== null)
     throw new Error("invalid model");
   return value;
-}
-
-/** A config key a command names (`settingPathProblem`). */
-function settingPath(value: unknown): string {
-  if (typeof value !== "string" || settingPathProblem(value) !== null)
-    throw new Error("invalid setting");
-  return value;
-}
-
-/** A setting's value: JSON of at most `MAX_SETTING_VALUE_CHARS`, never the redaction marker. */
-/**
- * A setting's value as these commands take it: a switch's `true` or `false`, or one plain value of
- * a choice (a short text or a number). No object, list or free text crosses for a setting.
- */
-function settingValueOf(value: unknown): SettingValue {
-  if (
-    typeof value === "boolean" ||
-    (typeof value === "number" && Number.isFinite(value)) ||
-    (typeof value === "string" && value.length <= MAX_SETTING_LABEL_CHARS && !holdsSecret(value))
-  )
-    return value;
-  throw new Error("invalid setting value");
 }
 
 /** A Get help subject: a bot's id, a run's task and id or a routine's id, and the desktop flag. */
@@ -3915,18 +3855,6 @@ function startRefOf(value: unknown): string {
   return value;
 }
 
-/** A setting's value as a screen showed it, and whether the config held it. */
-function readValueOf(value: unknown): ReadValue {
-  const shown = record(value, "shown value");
-  if (typeof shown.set !== "boolean") throw new Error("invalid shown value");
-  // A setting the config doesn't hold reads as null; "holds something else" carries no value.
-  if (shown.other === true) {
-    if (!shown.set) throw new Error("invalid shown value");
-    return { value: null, set: true, other: true };
-  }
-  return { value: shown.set ? settingValueOf(shown.value) : null, set: shown.set };
-}
-
 /** A brief's reads as a command gives them: each kind once, at least one, and nothing else. */
 function briefReads(value: unknown): BriefRead[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > BRIEF_READS.length)
@@ -4056,12 +3984,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       }
       return { type: "connect", url: command.url, token: token ?? null };
     }
-    case "requestAccess":
-      return {
-        type: "requestAccess",
-        ...(command.tier === "admin" || command.tier === "pairing" ? { tier: command.tier } : {}),
-        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
-      };
     case "refreshRoutines":
       return { type: command.type };
     case "readCalendarRuns":
@@ -4457,20 +4379,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
-    case "saveGatewaySettings":
-      return { type: "saveGatewaySettings", stamp: phoneStampOf(command.stamp) };
-    case "discardGatewaySettings":
-      return { type: "discardGatewaySettings" };
-    case "settleGatewaySetting":
-      if (command.keep !== "mine" && command.keep !== "theirs") throw new Error("invalid choice");
-      return {
-        type: "settleGatewaySetting",
-        path: settingPath(command.path),
-        keep: command.keep,
-        since: readValueOf(command.since),
-        value: settingValueOf(command.value),
-        stamp: phoneStampOf(command.stamp),
-      };
     case "putBackModelDefaults":
       return {
         type: "putBackModelDefaults",
@@ -5095,18 +5003,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.name !== "string" || command.name.length > 1000)
         throw new Error("invalid name");
       return { type: "nameGateway", gatewayUrl: command.gatewayUrl, name: command.name };
-    case "requestFullControl":
-      if (
-        typeof command.gatewayUrl !== "string" ||
-        command.gatewayUrl.length > MAX_GATEWAY_URL_CHARS
-      )
-        throw new Error("invalid url");
-      return {
-        type: command.type,
-        gatewayUrl: command.gatewayUrl,
-        deviceId: id(command.deviceId, "device id"),
-        stamp: gatewayStampOf(command.stamp),
-      };
     case "helpReadAgain":
       return { type: "helpReadAgain" };
     case "helpCheck":

@@ -57,7 +57,6 @@ import { accountParams } from "./accounts.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
 import { skillsParam } from "./skills.ts";
-import { settingsParam } from "./gateway-settings.ts";
 import { FIXTURE_SHORT_BETA, fixtureUpdates } from "./updates.ts";
 import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
@@ -205,7 +204,6 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   routines: routineParams(params),
   usage: usageParams(params),
   skills: skillsParam(params),
-  settings: settingsParam(params),
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
   search: searchParams(params),

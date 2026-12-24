@@ -88,7 +88,6 @@ export const QUESTION_WORDS = {
   sendOwn: "Send this answer",
   dismiss: "Dismiss",
   readOnly: "You can read this question but not answer it from this device.",
-  requestAccess: "Request access",
   couldNotSend: "Couldn't send.",
   nothingSent: "State: pending. Nothing is sent for it from here.",
 } as const;

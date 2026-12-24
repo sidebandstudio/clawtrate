@@ -69,7 +69,6 @@ export * from "./main-conversation.ts";
 export * from "./routine-runs.ts";
 export * from "./usage.ts";
 export * from "./usage-history.ts";
-export * from "./gateway-settings.ts";
 export { SESSIONS_LIMIT, type UsageBusy, type UsageReport } from "./usage-engine.ts";
 export * from "./task-actions.ts";
 export { REGENERATE_FAILED, type TaskNameOutcome } from "./task-names.ts";

@@ -73,8 +73,6 @@ export type ComputerTabProps = {
   onShowInChat: ((stepId: string) => void) | null;
   /** Bring that question's card into view in the chat. */
   onShowQuestion: (questionId?: string) => void;
-  /** Absent on a host pinned to the read tier: it never asks for more access. */
-  onRequestAccess: (() => void) | null;
 };
 
 export function ComputerTab(props: ComputerTabProps) {
@@ -320,12 +318,7 @@ export function ComputerTab(props: ComputerTabProps) {
   return (
     <div className="computer" data-testid="computer">
       {thisMac ? (
-        <ThisMacRow
-          bridge={bridge}
-          name={computerTitle(connection)}
-          pane={computer!.thisMac}
-          connection={connection}
-        />
+        <ThisMacRow bridge={bridge} name={computerTitle(connection)} pane={computer!.thisMac} />
       ) : (
         desktop && (
           <DesktopRow
@@ -373,7 +366,6 @@ export function ComputerTab(props: ComputerTabProps) {
             onRelease={() => send({ type: "computerRelease", answer: null })}
             onCheck={() => send({ type: "computerCheck" })}
             onRetry={() => send({ type: "computerTabs" })}
-            onRequestAccess={props.onRequestAccess}
           />
         </section>
       )}
@@ -705,8 +697,6 @@ type ScreenProps = {
   onRelease: () => void;
   onCheck: () => void;
   onRetry: () => void;
-  /** Absent on a host pinned to the read tier: it never asks for more access. */
-  onRequestAccess: (() => void) | null;
 };
 
 function Empty({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
@@ -793,16 +783,6 @@ function ScreenSection(props: ScreenProps) {
           <div className="screen-blank">
             <EyeIcon />
             <p>{words.readOnlyLine}</p>
-            {props.onRequestAccess && pane?.route !== "native" && (
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                onClick={props.onRequestAccess}
-              >
-                Request access
-              </button>
-            )}
           </div>
         </div>
         {elsewhere && (

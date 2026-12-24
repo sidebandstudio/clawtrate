@@ -28,7 +28,6 @@ import type { OpenQuestion } from "./open-questions.ts";
 import type { ComputerState } from "./computer.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
-import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
@@ -280,13 +279,6 @@ export type ConnectionState = {
    * narrower grant is kept, said, and never asked again by itself.
    */
   fullPairing: boolean;
-  /**
-   * The one-time offer of full control to a pairing made with less, at a protected address
-   * on a host with secure storage (setup-effortless.md §6): `offer` until the person answers
-   * it, `settings` once they have (it stays in Settings, Gateway, Access), null where it
-   * doesn't apply. Read again at each hello.
-   */
-  fullOffer: "offer" | "settings" | null;
   upgrade: ScopeUpgradeState;
   deviceId: string | null;
   pairing: PairingRequest | null;
@@ -2394,11 +2386,6 @@ export type ClawtrateState = {
    */
   usage?: UsageState;
   /**
-   * OpenClaw's own settings (`gateway-settings.ts`): the edits waiting for one Save and restart,
-   * each with its baseline, and the last write's outcome. Absent until the first edit.
-   */
-  gatewaySettings?: GatewaySettingsState;
-  /**
    * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
    * what happened and Undo. Absent until the first.
    */
@@ -2571,7 +2558,6 @@ export const initialConnectionState: ConnectionState = {
   canApprove: false,
   canManage: false,
   fullPairing: false,
-  fullOffer: null,
   upgrade: initialScopeUpgrade,
   deviceId: null,
   pairing: null,

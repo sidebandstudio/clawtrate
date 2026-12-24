@@ -1011,7 +1011,6 @@ export function Shell({
     !settingsShown &&
     !drawerOpen &&
     !routinesOpen &&
-    state.connection.fullOffer !== "offer" &&
     state.accounts.status === "ready" &&
     state.accounts.modelsStatus === "ready" &&
     accountRead?.gatewayId === firstGateway &&
@@ -2917,11 +2916,6 @@ export function Shell({
                   interactive={interactive}
                   onShowStep={commandsShown ? showStep : null}
                   onShowQuestion={showQuestion}
-                  onRequestAccess={
-                    state.connection.fullPairing
-                      ? null
-                      : () => void send({ type: "requestAccess" }).catch(() => {})
-                  }
                   onDeleteBot={askDelete}
                   onDuplicateBot={
                     makesHere

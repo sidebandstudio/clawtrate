@@ -183,14 +183,6 @@ test.describe("update openclaw behaviour", () => {
     const confirm = page.getByRole("alertdialog", { name: "Update OpenClaw?" });
     await expect(confirm.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
     expect(await sent(page)).toEqual([]);
-    // This gateway path has no access request: nothing at all asks for access.
-    const requests = await page.evaluate(
-      () =>
-        (window as unknown as Fixture).clawtrateFixture.sent.filter(
-          (command) => command.type === "requestAccess",
-        ).length,
-    );
-    expect(requests).toBe(0);
   });
 
   test("F-589: a held press offers Check again and Stop waiting, and Stop waiting is the only thing sent", async ({

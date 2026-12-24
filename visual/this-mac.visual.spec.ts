@@ -26,11 +26,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       test(`the row on the gateway's own computer, ${state}`, async ({ page }) => {
         await openFixture(page, `${ROW}&thismac=${state}`, "dark");
         await expect(row(page).getByTestId("desktop-word")).toHaveText(word);
-        // Every state that needs the person has its one action.
-        if (state === "needsadmin")
-          await expect(
-            row(page).getByRole("button", { name: "Give this device full control" }),
-          ).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`this-mac-${state}-dark-${size.name}.png`);
       });

@@ -525,9 +525,6 @@ describe("parseBridgeCommand for the live conversation", () => {
   const key = "agent:otto:disk-space";
 
   it("accepts the conversation commands and normalizes their fields", () => {
-    expect(parseBridgeCommand({ type: "requestAccess", scopes: ["operator.admin"] })).toEqual({
-      type: "requestAccess",
-    });
     expect(parseBridgeCommand({ type: "sendMessage", key, text: "hi", mode: "steer" })).toEqual({
       type: "sendMessage",
       key,

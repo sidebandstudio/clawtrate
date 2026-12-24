@@ -1,6 +1,6 @@
 // The main window and a task on the engine: what only a gateway answers is not drawn (the Computer
-// tab, Request access, the full-control offer, the rail button's "Open the gateway menu."), and on a
-// gateway everything is as it was.
+// tab, Request access, the rail button's "Open the gateway menu."), and on a gateway everything is
+// as it was.
 import {
   emptyActivity,
   initialState,
@@ -61,8 +61,6 @@ function stateOn(engine: boolean, may: { write: boolean }): ClawtrateState {
       canAnswer: may.write,
       canApprove: may.write,
       canManage: may.write,
-      // A gateway's one-time offer; the engine never makes one, and its screen doesn't draw it.
-      fullOffer: "offer",
       ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
     },
     discovery: { ...initialState.discovery, status: "ready", partial: false },
@@ -255,10 +253,6 @@ describe("the main window and a task on the engine", () => {
     expect(text(draw(false))).toContain('aria-label="Change Ada\'s picture"');
   });
 
-  it("draws no full-control offer", () => {
-    expect(draw(true)).not.toContain("full control");
-  });
-
   it("offers no Request access on a connection that only reads", () => {
     const html = draw(true, { write: false });
     expect(html).toContain('data-testid="access-bar"');
@@ -309,10 +303,9 @@ describe("the same on a gateway", () => {
     expect(html).toContain('id="work-tabpanel-computer"');
   });
 
-  it("keeps the rail's gateway menu and Request access", () => {
+  it("keeps the rail's gateway menu", () => {
     expect(draw(false)).toContain('aria-label="127.0.0.1:1, connected. Open the gateway menu."');
     expect(draw(false)).toContain("<strong>127.0.0.1:1</strong><span>Connected</span>");
-    expect(draw(false, { write: false })).toContain("Request access");
   });
 });
 
@@ -366,7 +359,6 @@ describe("a task's turn errors and file changes on the engine", () => {
       expect(html).not.toContain("Request admin access");
     }
     expect(notRunCard(false, true)).toContain("Turn off Computer Use on this gateway");
-    expect(notRunCard(false, false)).toContain("Request admin access");
   });
 
   it("says the engine's words for a turn its agent wouldn't run on its model, once", () => {

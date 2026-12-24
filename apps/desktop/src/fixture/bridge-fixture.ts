@@ -27,7 +27,6 @@ import {
   endReadback,
   defaultApprovalInstructions,
   deliverChatLink,
-  FULL_SCOPES,
   SETUP_TOKEN_METHOD,
   initialState,
   MAX_RAW_ENTRY_CHARS,
@@ -153,11 +152,6 @@ import {
   usageCommand,
   type UsageParams,
 } from "./usage.ts";
-import {
-  fixtureGatewaySettings,
-  gatewaySettingsCommand,
-  type SettingsParam,
-} from "./gateway-settings.ts";
 import {
   NO_SEARCH_PARAMS,
   searchCommands,
@@ -704,8 +698,6 @@ export function createFixtureBridge(
     usage?: UsageParams;
     /** An engine that keeps the skills bots share (`skills.ts`). */
     skills?: SkillsParam | null;
-    /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
-    settings?: SettingsParam;
     botDelete?: BotDeleteParams;
     botCopy?: BotCopyParams;
     computer?: ComputerParams;
@@ -1013,12 +1005,6 @@ export function createFixtureBridge(
       ...state,
       connection: { ...state.connection, library: true, libraryOwn: true },
     };
-  const gatewaySettings = fixtureGatewaySettings(
-    options.settings ?? null,
-    now,
-    state.connection.gatewayId,
-  );
-  if (gatewaySettings) state = { ...state, gatewaySettings };
   if (options.gatewayName && state.connection.gatewayUrl)
     state = withConnection(state, { gatewayName: cleanGatewayName(options.gatewayName) || null });
   // The Computer scenes: a connection that may send and answer (unless read-only is asked for),
@@ -1206,7 +1192,6 @@ export function createFixtureBridge(
     Date.now,
     (botId) => memoryItems({ type: "listMemoryItems", botId }) as Promise<MemoryItems>,
   );
-  let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
     const searched = searchCommand(command, () => state);
     if (searched) {
@@ -1402,19 +1387,6 @@ export function createFixtureBridge(
       sent.push(command);
       return usage;
     }
-    const settings = gatewaySettingsCommand(command, () => state, set, options.settings ?? null);
-    if (settings) {
-      sent.push(command);
-      return settings;
-    }
-    // Every access tier shares one upgrade. A delayed answer belongs to the request that started it.
-    let setAnswer = set;
-    if (command.type === "requestAccess") {
-      const request = ++latestAccessRequest;
-      setAnswer = (next) => {
-        if (request === latestAccessRequest) set(next);
-      };
-    }
     const botDelete = botDeleteCommand(command, () => state, set, deferred);
     if (botDelete) {
       sent.push(command);
@@ -1432,7 +1404,7 @@ export function createFixtureBridge(
       if (command.type === "cancelSignIn" && command.setupToken) return { cancelled: false };
       if (command.type === "putBackModel") return;
     }
-    const account = accountCommand(command, () => state, setAnswer, accountParams, deferred);
+    const account = accountCommand(command, () => state, set, accountParams, deferred);
     if (account) {
       if (command.type === "answerSignIn") sent.push({ ...command, value: "" });
       else if (command.type === "saveApiKey") sent.push({ ...command, key: "" });
@@ -1482,7 +1454,7 @@ export function createFixtureBridge(
       sent.push(command);
       return engineUpdated;
     }
-    const live = liveCommand(command, () => state, setAnswer, files, deferred);
+    const live = liveCommand(command, () => state, set, files, deferred);
     sent.push(command);
     if (live) return live;
     // What there is to bring over: no homes, as an engine with no OpenClaw or Hermes answers. A
@@ -1870,25 +1842,6 @@ export function createFixtureBridge(
         // Answered as a delayed answer, so a test can hold a close while the page moves on.
         return new Promise<void>((resolve) => deferred(resolve, 0));
       }
-      case "requestAccess":
-        return;
-      // The offer's one request waits for the owner; `clawtrateFixture.setState` decides it.
-      case "requestFullControl":
-        // It replaces any access request under way: that one's held answer no longer lands.
-        latestAccessRequest += 1;
-        set(
-          withConnection(state, {
-            fullOffer: "settings",
-            upgrade: {
-              ...initialState.connection.upgrade,
-              status: "pending",
-              scopes: [...FULL_SCOPES],
-              requestId: "up-full-0001",
-              approveCommand: "openclaw devices approve up-full-0001",
-            },
-          }),
-        );
-        return;
       case "resolveApproval": {
         const { key, approvalId, decision } = command;
         const card = approval(key, approvalId);

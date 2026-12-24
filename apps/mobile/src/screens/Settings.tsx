@@ -832,13 +832,7 @@ function GatewayDetails({
       {marking?.row && <OwnMarkRow row={marking.row} onPress={press} />}
       <Hosted>
         <View style={{ gap: S["space-5"] }}>
-          <Access
-            connection={connection}
-            testID="settings-access"
-            cleartextShown
-            stamp={stamp}
-            briefReadOnly
-          />
+          <Access connection={connection} testID="settings-access" briefReadOnly />
           {engineSession && <ForgetComputer computer={machine!} destructive />}
           {marking?.sheet && (
             <OwnMarkSheet sheet={marking.sheet} onPress={press} onClose={() => press("close")} />

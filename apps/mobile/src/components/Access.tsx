@@ -1,10 +1,9 @@
-// The read-only line and its one request for more (`presentation/access.ts`): where the composer
-// goes in a chat, and in Settings. Nothing is shown once the connection writes. In a question card
-// this connection can't answer, the same line asks for answering (`need`). Asking is a person's
-// tap, beside the Connect screen's notice when the address is ws:// off this device, and nothing
-// here carries a credential this host holds.
+// The read-only line (`presentation/access.ts`): where the composer goes in a chat, and in
+// Settings. Nothing is shown once the connection writes. In a question card this connection can't
+// answer, the same line says so for answering (`need`). Nothing here carries a credential this
+// host holds.
 
-import type { ConnectionState, GatewayStamp } from "@clawtrate/core";
+import type { ConnectionState } from "@clawtrate/core";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import {
   ACCESS_WORDS as W,
@@ -15,7 +14,6 @@ import {
   shownCommand,
   type Need,
 } from "../presentation/access.ts";
-import { CLEARTEXT_WORDS, isCleartext } from "../presentation/connect-words.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, useTheme } from "../theme/index.ts";
 import { ApprovalNote } from "./ApprovalNote.tsx";
@@ -33,11 +31,8 @@ export function Access({
   need = "write",
   testID,
   style,
-  cleartextShown = false,
   compact = false,
   adminFor,
-  stamp,
-  disabled = false,
   briefReadOnly = false,
   adminSummary,
 }: {
@@ -46,19 +41,15 @@ export function Access({
   need?: Need;
   testID: string;
   style?: StyleProp<ViewStyle>;
-  /** The screen shows the cleartext notice already (Settings' connection card). */
-  cleartextShown?: boolean;
   /** A nearby state word already says why access is needed. */
   compact?: boolean;
   /** The action this screen asks for admin to perform. */
   adminFor?: string;
-  stamp?: GatewayStamp;
-  disabled?: boolean;
   briefReadOnly?: boolean;
   adminSummary?: string;
 }) {
   const { c } = useTheme();
-  const { send, redact, engine } = useRuntime();
+  const { redact, engine } = useRuntime();
   // On an engine nothing is asked for: the line shows only while its scopes are read only.
   const described = engine
     ? need !== "admin" && engineReadOnly(connection)
@@ -136,42 +127,6 @@ export function Access({
         redact(upgrade.requestId) === upgrade.requestId && (
           <Button label="Copy request id" onPress={() => void copyAccess(upgrade.requestId!)} />
         )}
-      {words.action && !cleartextShown && isCleartext(connection.gatewayUrl) && (
-        <View
-          testID={`${testID}-cleartext`}
-          accessible
-          accessibilityLabel={`${CLEARTEXT_WORDS.title}. ${CLEARTEXT_WORDS.body}`}
-          style={{
-            backgroundColor: c["warn-soft"],
-            borderRadius: S["radius-md"],
-            padding: S["space-3"],
-          }}
-        >
-          <Txt weight="medium" size={S["text-sm"]}>
-            {CLEARTEXT_WORDS.title}
-          </Txt>
-          <Txt size={S["text-sm"]}>{CLEARTEXT_WORDS.body}</Txt>
-        </View>
-      )}
-      {words.action && (
-        <Button
-          label={words.action}
-          disabled={disabled}
-          variant={
-            words.action === W.request || words.action === "Request admin access"
-              ? "primary"
-              : "default"
-          }
-          onPress={() =>
-            void send({
-              type: "requestAccess",
-              ...(need === "admin" ? { tier: "admin" } : {}),
-              ...(stamp ? { stamp } : {}),
-            }).catch(() => {})
-          }
-          testID={`${testID}-ask`}
-        />
-      )}
     </View>
   );
 }

@@ -112,8 +112,6 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - status
-  - region "Access":
-    - text: The request was denied. Nothing changed. This device can still read.
-    - button "Request again"
+  - region "Access": The request was denied. Nothing changed. This device can still read.
   - status
 - status

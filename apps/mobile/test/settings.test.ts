@@ -55,7 +55,6 @@ import { USAGE_PLAN } from "../simulator/usage-plan.ts";
 import { PLAN_SECTION } from "../../../packages/ui/src/usage/words.ts";
 import { Bar } from "../src/screens/Usage.tsx";
 import { Access } from "../src/components/Access.tsx";
-import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { themeFor, ThemeContext, useAppearance } from "../src/theme/index.ts";
@@ -949,7 +948,7 @@ describe("Settings' access on iPhone", () => {
     paired: true,
   };
 
-  it("on a connection that reads, says so and asks for access only when Request access is tapped", () => {
+  it("on a connection that reads, says so and asks for nothing", () => {
     const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
     const { renderer } = settings(send, {
       ...connected,
@@ -960,11 +959,6 @@ describe("Settings' access on iPhone", () => {
     const [line] = drawn(renderer, "settings-access");
     expect(line!.props.accessibilityLabel).toBe("Read-only");
     expect(send).not.toHaveBeenCalled();
-    press(renderer, "settings-access-ask");
-    expect(send).toHaveBeenCalledExactlyOnceWith({
-      type: "requestAccess",
-      stamp: gatewayStamp(connected),
-    });
   });
 
   it("on a connection that writes, shows no access line and nothing to ask", () => {
@@ -977,7 +971,6 @@ describe("Settings' access on iPhone", () => {
     });
     press(renderer, "gateway-details-open");
     expect(drawn(renderer, "settings-access")).toEqual([]);
-    expect(drawn(renderer, "settings-access-ask")).toEqual([]);
   });
 });
 
@@ -990,20 +983,6 @@ describe("the access line, rendered", () => {
     scopes: ["operator.read"],
     gatewayRequestedScopes: ["operator.read"],
   });
-  function line(connection: typeof initialState.connection, cleartextShown = false) {
-    const runtime = { send: () => Promise.resolve(), redact: (text: string) => text };
-    let renderer!: ReactTestRenderer;
-    act(() => {
-      renderer = create(
-        createElement(
-          RuntimeContext.Provider,
-          { value: runtime as unknown as Runtime },
-          createElement(Access, { connection, testID: "read-only", cleartextShown }),
-        ),
-      );
-    });
-    return drawn(renderer, "read-only-cleartext");
-  }
   const drawn = (renderer: ReactTestRenderer, testID: string) =>
     renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === testID);
 
@@ -1036,18 +1015,6 @@ describe("the access line, rendered", () => {
     };
     expect(waiting("connected")).toEqual({ wait: 1, command: 1 });
     expect(waiting("reconnecting")).toEqual({ wait: 0, command: 0 });
-  });
-
-  it("has the Connect screen's notice beside Request access, off this device only, and only where the screen shows none", () => {
-    const [notice] = line(reads("ws://gateway.local:18789"));
-    expect(notice!.props.accessibilityLabel).toBe(
-      `${CLEARTEXT_WORDS.title}. ${CLEARTEXT_WORDS.body}`,
-    );
-    expect(line(reads("ws://gateway.local:18789"), true)).toEqual([]);
-    expect(line(reads("ws://127.0.0.1:18789"))).toEqual([]);
-    expect(line(reads("wss://gateway.example"))).toEqual([]);
-    // Offline there is nothing to ask, so nothing to warn about.
-    expect(line(reads("ws://gateway.local:18789", "reconnecting"))).toEqual([]);
   });
 });
 
@@ -2140,10 +2107,9 @@ describe("iPhone Settings on the engine", () => {
   function accessLine(
     connection: typeof initialState.connection,
     need?: "write" | "answer" | "admin",
-    engine = true,
   ) {
     const runtime = {
-      ...(engine && { engine: true }),
+      engine: true,
       send: vi.fn(() => Promise.resolve()),
       redact: (text: string) => text,
     };
@@ -2181,13 +2147,6 @@ describe("iPhone Settings on the engine", () => {
       upgrade: { ...initialState.connection.upgrade, status: "pending" as const },
     };
     expect(textOf(accessLine(waiting).root)).toBe(textOf(renderer.root));
-    // A gateway still offers its request.
-    const gateway = accessLine(
-      { ...connected, scopes: ["operator.read"], gatewayRequestedScopes: ["operator.read"] },
-      "write",
-      false,
-    );
-    expect(gateway.root.findAll((node) => node.props.testID === "read-only-ask")).not.toEqual([]);
   });
 
   it("Usage reads only the limits, with no period or counts; a gateway still reads and shows its counts", async () => {

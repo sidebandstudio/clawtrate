@@ -18,8 +18,6 @@
     - paragraph: OpenClaw updated to 2026.11.10
     - group: Message text
     - status
-  - region "Access":
-    - text: Read-only. You can follow main's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow main's work here. Approvals and questions aren't shown on this connection.
   - status
 - status
