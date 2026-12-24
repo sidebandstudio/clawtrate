@@ -49,7 +49,7 @@ import { itemText } from "../message-words.ts";
 import { awayWords } from "../background-engine.ts";
 import { missedRunWords } from "../routines/schedule.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
-import { writtenBy } from "../whose.ts";
+import { quotedAs } from "../whose.ts";
 import { AT_ATTRIBUTE, indexBrief, keepStoredWords } from "./quote.ts";
 import { RepeatBrief } from "./Repeat.tsx";
 import { readLine } from "./words.ts";
@@ -252,7 +252,7 @@ export function quoteOf(
         note: "This message is further back in its task.",
       };
     return {
-      head: item.role === "user" ? (writtenBy(item) ?? "You") : bot,
+      head: item.role === "user" ? quotedAs(item) : bot,
       when: rowTime(item.timestamp),
       words: itemText(item),
       note: null,

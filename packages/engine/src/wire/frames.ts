@@ -321,6 +321,17 @@ export interface Message {
    * it again.
    */
   from?: PersonShown;
+  /**
+   * On a message brought over in the person's place: it isn't known who wrote it, so no app calls it
+   * the person's own. Also on one with no `from`, where the label over the message before it stands
+   * for it too. An app from before this leaves it alone.
+   */
+  writerUnknown?: true;
+  /**
+   * On a message in the person's place of a chat brought over from another app: how its run ended
+   * wasn't kept.
+   */
+  broughtOver?: true;
   /** With a team, to a Member: it isn't theirs to cancel, take back, send now, delete or unlink. */
   cantChange?: true;
   /**

@@ -1408,6 +1408,8 @@ const item = flagged<TranscriptItem>()({
   routineId: ID,
   via: ENUM,
   from: person,
+  writerUnknown: FLAG,
+  broughtOver: FLAG,
   cantChange: FLAG,
   engineLine,
   missedRun,

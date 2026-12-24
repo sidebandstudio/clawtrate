@@ -2121,6 +2121,40 @@ describe("a turn's reply's place", () => {
     expect(replyRow(older.runs[0]!, older.items)).toBeNull();
   });
 
+  it("a message brought over with no reply after it has no line that says the bot finished; one sent here has", () => {
+    const people = [
+      { id: "m1", writerUnknown: true, broughtOver: true },
+      { id: "m2", broughtOver: true },
+      { id: "m3" },
+    ] as const;
+    const at = (index: number) => ({ taskId: "t1", createdAt: index, ordinal: index });
+    const record = fromSnapshot({
+      ...{ t: "task.snapshot", taskId: "t1", sequence: 1, task: null, earlier: false },
+      ...{ items: [], requests: [] },
+      messages: people.map((each, index) => ({
+        ...{ role: "person", text: "Hello?", status: "sent", turnId: null, fromBot: null },
+        ...{ file: null, files: [], links: [], checkInId: null, line: null, reactions: [] },
+        ...{ commandId: null, ...at(index), ...each },
+      })),
+      turns: people.map(({ id }, index) => ({
+        ...{ id: `t-${id}`, messageId: id, status: "finished", canSteer: false, handed: true },
+        ...{ stopRequested: false, startedAt: index, endedAt: index, failureKind: null },
+        ...{ failureMessage: null, resetsAt: null, stopReason: null, ...at(index) },
+      })),
+    });
+    const transcript = transcriptOf("t1", record, 5);
+    expect(transcript.runs.map((run) => unansweredMessage(run, transcript))).toEqual([
+      null,
+      null,
+      "m3",
+    ]);
+    expect(transcript.items.map((each) => [each.writerUnknown, each.broughtOver])).toEqual([
+      [true, true],
+      [undefined, true],
+      [undefined, undefined],
+    ]);
+  });
+
   it("keeps where a steer came into its turn, and forgets it once the steer gets a turn of its own", () => {
     const steered = applyEvents(empty, [
       event("message.sent", {

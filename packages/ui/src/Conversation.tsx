@@ -226,7 +226,7 @@ import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
 import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
-import { NO_BOTS_WORDS, takesChats, writtenBy } from "./whose.ts";
+import { NO_BOTS_WORDS, quotedAs, takesChats, writtenBy } from "./whose.ts";
 import { citedAnswers } from "./work/cited-answers.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
 import { keptApart, MessageBoundary, MessageWords } from "./MessageBoundary.tsx";
@@ -360,6 +360,7 @@ const Turn = memo(function Turn({
                   cut: userCut(item),
                   from: item.from,
                   via: item.via,
+                  writerUnknown: item.writerUnknown,
                 }
               : null
           }
@@ -392,7 +393,7 @@ const Turn = memo(function Turn({
                       className="msg"
                       data-role={role}
                       role="group"
-                      aria-label={by ?? "You"}
+                      aria-label={quotedAs(item)}
                       tabIndex={-1}
                     >
                       <div className="bubble" title={time}>

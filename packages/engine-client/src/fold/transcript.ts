@@ -343,14 +343,18 @@ export const viaOf = ({ via }: Pick<Message, "via">): Pick<TranscriptItem, "via"
   via !== undefined && CHAT_SERVICES.includes(via) ? { via } : {};
 
 /**
- * Who sent a person's message, the service it came through, and whether it isn't this person's to
- * change, as the engine says.
+ * Who sent a person's message, the service it came through, whether it was brought over and its
+ * writer isn't known, and whether it isn't this person's to change, as the engine says.
  */
-function whoseOf(message: Message): Pick<TranscriptItem, "from" | "via" | "cantChange"> {
-  const { from, cantChange } = message;
+function whoseOf(
+  message: Message,
+): Pick<TranscriptItem, "from" | "via" | "writerUnknown" | "broughtOver" | "cantChange"> {
+  const { from, writerUnknown, broughtOver, cantChange } = message;
   return {
     ...(from && { from: personOf(from) }),
     ...viaOf(message),
+    ...(writerUnknown === true && { writerUnknown }),
+    ...(broughtOver === true && { broughtOver }),
     ...(cantChange === true && { cantChange }),
   };
 }
