@@ -425,6 +425,44 @@ for (const key of ["Enter", "Space"])
         .toEqual(key === "Enter" ? ["Mine", LINKED] : [`Mine\n\n${LINKED}`]);
     });
 
+for (const by of ["mouse", "touch", "screen reader"] as const)
+  test(`#5002: a mouse press on Send from before a link's words came sends nothing; a new one by ${by} sends`, async ({
+    page,
+  }) => {
+    await onStudio(page);
+    await input(page).fill("Mine");
+    const send = page.getByTestId("send");
+    const box = (await send.boundingBox())!;
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await link(page);
+    await expect(input(page)).toHaveValue(`Mine\n\n${LINKED}`);
+    await page.mouse.up();
+    await settle(page);
+    expect(await sent(page)).toEqual([]);
+    if (by === "mouse") await send.click();
+    else if (by === "touch") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [middle] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    // A screen reader presses with a click alone: no pointer goes down before it.
+    else await send.dispatchEvent("click");
+    await expect.poll(() => sent(page)).toEqual([`Mine\n\n${LINKED}`]);
+  });
+
+test("#5002: a click on Send that counts as one, with no pointer down before it, sends a link's words", async ({
+  page,
+}) => {
+  await onStudio(page);
+  await link(page);
+  await expect(input(page)).toHaveValue(LINKED);
+  // As some screen readers click: a click of one, with no press here before it.
+  await page.getByTestId("send").dispatchEvent("click", { detail: 1 });
+  await expect.poll(() => sent(page)).toEqual([LINKED]);
+});
+
 test("#103: Enter held on How to send opens its menu and sends nothing", async ({ page }) => {
   await openFixture(page, `scene=run-working&${OTTO_DISK}&panel=closed&engine=on`);
   await input(page).fill("Mine");

@@ -819,6 +819,10 @@ export function Composer({
   // Touch and hold on Send opens the same menu, as a sheet from the foot of the screen.
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressed = useRef(false);
+  // Link words put in the field, and how many were there as the pointer went down on Send: a press
+  // that began before some came lets go of Send without sending them. That takes a new press.
+  const linkWordsIn = useRef(0);
+  const pressedAt = useRef<number | null>(null);
   const endPress = () => {
     if (pressTimer.current) clearTimeout(pressTimer.current);
     pressTimer.current = null;
@@ -1117,6 +1121,8 @@ export function Composer({
     if (!words) return;
     if (textAlone && (text === "" || words.over?.includes(text))) putDraft(words.text);
     else if (!words.onlyEmpty) appendDraft(words.text, []);
+    else return;
+    linkWordsIn.current += 1;
   }, [linkArrivals, gatewayId, taskKey, text, putDraft, appendDraft, textAlone]);
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
@@ -3291,15 +3297,21 @@ export function Composer({
               title={refusalReason ?? sendLabel}
               disabled={!canSend || themeCommand.asking}
               data-testid="send"
-              onClick={() => {
+              onClick={(event) => {
+                // Each press is judged once. A click from the keyboard or a screen reader has no press
+                // before it, and most have no detail either.
+                const from = pressedAt.current;
+                pressedAt.current = null;
                 // The release that ends a long press is not a send.
                 if (longPressed.current) {
                   longPressed.current = false;
                   return;
                 }
+                if (event.detail > 0 && from !== null && from !== linkWordsIn.current) return;
                 void sendAs(view.mode);
               }}
               onPointerDown={(event) => {
+                pressedAt.current = linkWordsIn.current;
                 if (event.pointerType !== "touch") return;
                 longPressed.current = false;
                 endPress();
