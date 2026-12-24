@@ -9673,11 +9673,13 @@ describe("the iOS app", () => {
       await steps("engine-bot-messages-left-out", [
         // The flow's first tap, which on a hosted runner has at times changed nothing. The switch
         // shows off once the engine keeps the change, so the press is made again only when it
-        // hasn't; until then a press lands on a held switch.
+        // hasn't; until then a press lands on a held switch. Each wait is 10 s, so the three wait
+        // as long for the engine as the single 30 s wait before them did.
         ...tapUntilShown(
           await switchPoint(chicorySwitch.id),
           { ...chicorySwitch, checked: false },
           "Leave out Chicory",
+          { ms: 10_000 },
         ),
         waitFor({ ...chicorySwitch, checked: false, enabled: true }, 30_000),
         still,
