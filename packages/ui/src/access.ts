@@ -10,6 +10,9 @@ export const runsComputer = (
   connection: Pick<ConnectionState, "cantRunComputer" | "onlyReads">,
 ): boolean => connection.cantRunComputer !== true && connection.onlyReads !== true;
 
+/** Said in place of updates to a person the engine keeps from its computer (`cantRunComputer`). */
+export const OWNER_UPDATES = "Only the owner can install updates.";
+
 /**
  * May this person make a code for a phone? With several people on the engine such a code is for its
  * original owner's own devices (`ownersAlone`): another Owner adds theirs beside their name.
