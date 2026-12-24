@@ -14,6 +14,7 @@ import {
   LOOK_AT_ENDS_MS,
   notificationFileText,
   readNotificationFile,
+  SAY_WAITING_MS,
   serveNotifications,
   startNotifications,
 } from "../src/main/notifications.ts";
@@ -252,7 +253,8 @@ describe("#5081: notifications off for a while on the desktop host", () => {
     refuse = true;
     await run.later(at(18, 40));
     expect(run.changes.at(-1)!.forAWhile).toBeUndefined();
-    expect(run.armed()).toEqual([]);
+    // No more looks: only the moment in which what waits is said.
+    expect(run.armed().map((each) => each.ms)).toEqual([SAY_WAITING_MS]);
   });
 
   it("#5081: an app from before it reads the same file as everything on, with the rest kept", async () => {

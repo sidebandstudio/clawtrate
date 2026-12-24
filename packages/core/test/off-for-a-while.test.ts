@@ -9,6 +9,7 @@ import {
   OFF_FOR_A_WHILE,
   offUntil,
   QUIET_HOURS_DEFAULT,
+  quietEnds,
   stillOff,
   type QuietHours,
 } from "../src/index.ts";
@@ -97,6 +98,22 @@ describe("#5081: when notifications off for a while end", () => {
     expect(stillOff(now + MAX_OFF_MS + 1, now)).toBe(false);
     // No choice makes one that far: the longest is from 4 AM to noon the next day.
     expect(offUntil("morning", at(4), quiet(22, 11))).toBeLessThan(at(4).getTime() + MAX_OFF_MS);
+  });
+});
+
+describe("#95: when quiet hours end", () => {
+  it("#95: the last end is the one before now, the very minute included, and the next one a day on", () => {
+    const night = quiet(22, 7);
+    const ends = (now: Date) => quietEnds(night, now);
+    expect(ends(at(7, 29))).toEqual({ last: at(7, 30, 22).getTime(), next: at(7, 30).getTime() });
+    for (const now of [at(7, 30), at(23)])
+      expect(ends(now)).toEqual({ last: at(7, 30).getTime(), next: at(7, 30, 24).getTime() });
+  });
+
+  it("#95: none that are off, or that start as they end, ever end", () => {
+    expect(quietEnds(quiet(22, 7, false), at(12))).toBeNull();
+    const same = { hour: 22, minute: 0 };
+    expect(quietEnds({ on: true, from: same, to: same }, at(12))).toBeNull();
   });
 });
 

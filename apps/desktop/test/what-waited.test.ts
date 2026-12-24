@@ -1,0 +1,457 @@
+// What still waits for the person when a pause ends (#5081) or quiet hours do (#95), on the desktop
+// host: with a stand-in for the system's notifications, a clock the test sets and timers it runs.
+
+import type { NoticeState, Task } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import {
+  SAY_WAITING_BY_MS,
+  SAY_WAITING_MS,
+  startNotifications,
+} from "../src/main/notifications.ts";
+
+const HOME = "a".repeat(32);
+const OTHER = "b".repeat(32);
+/** Wednesday 23 December 2026, or a later day, by this device's clock. */
+const at = (hour: number, minute = 0, day = 23) => new Date(2026, 11, day, hour, minute).getTime();
+const NIGHT = { on: true, from: { hour: 22, minute: 0 }, to: { hour: 8, minute: 0 } };
+
+const task = (key: string, more: Partial<Task> = {}): Task =>
+  ({
+    ...{ key, botId: key.split(":")[1]!, sessionId: `s-${key}`, title: "Disk almost full" },
+    ...{ preview: null, updatedAt: 1, unread: false, status: "idle" },
+    ...more,
+  }) as Task;
+/** Waits on an approval since `createdAt`, the request named after its task. */
+const asks = (key: string, createdAt = 1) =>
+  task(key, {
+    ...{ status: "waiting", waitingFor: "approval" },
+    asking: { requestId: `r-${key}`, kind: "approval", prompt: "Delete it?", createdAt },
+  });
+
+type State = NoticeState & { botHomeId: string };
+const state = (home: string, tasks: Task[], read = true) => {
+  const gatewayId = `g-${home[0]}`;
+  const tasksByBot: Record<string, Task[]> = {};
+  for (const each of tasks) (tasksByBot[each.botId] ??= []).push(each);
+  const stamp = read ? { gatewayId, target: 1, connectedAt: 1 } : null;
+  return {
+    connection: { status: "connected", gatewayId, target: 1, connectedAt: 1 },
+    discovery: { tasksRead: stamp, botsRead: stamp },
+    bots: ["otto", "pip"].map((id) => ({ id, name: id === "otto" ? "Otto" : "Pip" })),
+    tasksByBot,
+    botHomeId: home,
+  } as unknown as State;
+};
+
+type Timer = { run(): void; at: number; done: boolean };
+type Shown = { text: string; press(): void; swipe(): void; up: boolean };
+
+async function host({
+  file = null as string | null,
+  now = at(17, 40),
+  focused = false,
+  startedAway = false,
+  computers = [HOME],
+  read = true,
+  readFile = async () => file,
+} = {}) {
+  const app = { now, focused, home: HOME, file, opened: [] as string[], changed: () => {} };
+  const timers: Timer[] = [];
+  const shown: Shown[] = [];
+  const homes = new Map(
+    computers.map((id) => [id, { state: state(id, [], read), handlingEvent: () => true }]),
+  );
+  const notifications = startNotifications({
+    system: {
+      show({ title, body }, events) {
+        const one = {
+          text: `${title}: ${body}`,
+          press: events.chosen,
+          swipe: events.closed,
+          up: true,
+        };
+        shown.push(one);
+        events.shown();
+        return { close: () => void (one.up = false) };
+      },
+    },
+    file: { read: readFile, write: async (text) => void (app.file = text) },
+    platform: "darwin",
+    focused: () => app.focused,
+    current: () => homes.get(app.home)!.state,
+    homes: {
+      homeClients: () => homes,
+      useBotHome(id) {
+        app.home = id;
+        return true;
+      },
+    },
+    startedAway,
+    now: () => app.now,
+    setTimer(run, ms) {
+      const timer = { run, at: app.now + ms, done: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimer: (timer) => void ((timer as Timer).done = true),
+    changed: () => app.changed(),
+    chosen: () => void app.opened.push(`task on ${app.home[0]}`),
+    showWaiting: () => void app.opened.push(`list on ${app.home[0]}`),
+  });
+  /** The settings' own line, up to here: with no press, which looks at the clock itself. */
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  /** The clock moves to `to`, each timer due on the way run at its own moment. */
+  const until = async (to: number) => {
+    for (;;) {
+      const next = timers
+        .filter((each) => !each.done && each.at <= to)
+        .sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      app.now = Math.max(app.now, next.at);
+      next.done = true;
+      next.run();
+      await settled();
+    }
+    app.now = to;
+    await settled();
+  };
+  const has = (tasks: Task[], home = HOME) => {
+    homes.get(home)!.state = state(home, tasks);
+    notifications.update(homes.get(app.home)!.state, true);
+  };
+  /** It doesn't answer any more: offline, or not read yet. */
+  const away = (home = HOME) => void (homes.get(home)!.state = state(home, [], false));
+  await settled();
+  has([]);
+  if (!read) away();
+  return {
+    ...{ app, notifications, has, away, shown, until },
+    said: () => shown.map((each) => each.text),
+    /** Asleep until `to`: no timer runs on the way, and those due run on waking. */
+    async sleep(to: number) {
+      app.now = to;
+      for (const timer of timers) timer.at = Math.min(timer.at, to);
+      await until(to);
+    },
+  };
+}
+
+const OTTO = "agent:otto:disk";
+const PIP = "agent:pip:plan";
+const LATER = SAY_WAITING_MS;
+
+describe("what still waits when notifications come on again by the clock", () => {
+  it("#5081: one thing that waits is said once by its own notification, which opens its card", async () => {
+    const run = await host();
+    await run.notifications.setOffFor("device", "hour");
+    run.has([task(OTTO, { status: "running" })]);
+    run.has([asks(OTTO)]);
+    await run.until(at(18, 39));
+    expect(run.said()).toEqual([]);
+    await run.until(at(20));
+    expect(run.said()).toEqual(["Otto: Disk almost full\nNeeds your approval."]);
+    run.shown[0]!.press();
+    expect(run.app.opened).toEqual(["task on a"]);
+    expect(run.notifications.take()).toMatchObject({ card: "approval", requestId: `r-${OTTO}` });
+    // The same request is told of no more, however its task moves.
+    run.has([task(OTTO, { status: "running", openRequests: [`r-${OTTO}`] })]);
+    run.has([asks(OTTO)]);
+    expect(run.shown).toHaveLength(1);
+  });
+
+  it("#5081: several are one notification with their number, which opens the list and goes once none waits", async () => {
+    const run = await host();
+    // One from before it counts too. A run that ended or failed doesn't.
+    run.has([asks("agent:otto:old")]);
+    await run.notifications.setOffFor("device", "hour");
+    const slack = { serviceWaits: [{ seq: 4, stands: "post", at: 3 }] } as unknown as Partial<Task>;
+    const over = [
+      task("agent:pip:a", { status: "failed" }),
+      task("agent:pip:b", { status: "done" }),
+    ];
+    run.has([asks("agent:otto:old"), asks(PIP), task("agent:pip:c", slack), ...over]);
+    await run.until(at(20));
+    expect(run.said()).toEqual(["Clawtrate: 3 things need you."]);
+    run.shown[0]!.press();
+    expect(run.app.opened).toEqual(["list on a"]);
+
+    const again = await host();
+    await again.notifications.setOffFor("device", "hour");
+    again.has([asks(OTTO), asks(PIP)]);
+    await again.until(at(20));
+    again.has([task(OTTO), asks(PIP)]);
+    expect(again.shown[0]!.up).toBe(true);
+    again.has([task(OTTO), task(PIP)]);
+    expect(again.shown[0]!.up).toBe(false);
+  });
+
+  it("#95: quiet hours end with one notification for what waits, each day once", async () => {
+    const run = await host({ now: at(21, 59) });
+    await run.notifications.setQuiet(NIGHT);
+    await run.until(at(23));
+    run.has([asks(OTTO), asks(PIP)]);
+    await run.until(at(7, 59, 24));
+    expect(run.said()).toEqual([]);
+    await run.until(at(21, 0, 24));
+    expect(run.said()).toEqual(["Clawtrate: 2 things need you."]);
+    run.has([task(OTTO), asks(PIP)]);
+    await run.until(at(9, 0, 25));
+    expect(run.said().slice(1)).toEqual(["Pip: Disk almost full\nNeeds your approval."]);
+  });
+
+  it("#5081: nothing that waits says nothing", async () => {
+    const run = await host();
+    await run.notifications.setQuiet(NIGHT);
+    await run.notifications.setOffFor("device", "hour");
+    run.has([task(OTTO, { status: "running" }), task(PIP, { status: "failed" })]);
+    await run.until(at(12, 0, 24));
+    expect(run.said()).toEqual([]);
+    // The next night one asks beside them, and is all that is said.
+    await run.until(at(23, 0, 24));
+    run.has([asks(OTTO), task(PIP, { status: "failed" })]);
+    await run.until(at(12, 0, 25));
+    expect(run.said()).toEqual(["Otto: Disk almost full\nNeeds your approval."]);
+  });
+
+  it("#5081: a bot's end says what waits from it alone, and a task's from that task", async () => {
+    const run = await host();
+    run.has([asks(OTTO), asks("agent:otto:b"), asks(PIP)]);
+    const own = { gatewayId: "g-a", taskKey: "agent:otto:b", sessionId: "s-agent:otto:b" };
+    // Set to On, that task was never quiet.
+    await run.notifications.setTask(own, "on");
+    await run.notifications.setOffFor({ botId: "otto" }, "hour", HOME);
+    await run.until(at(20));
+    expect(run.said()).toEqual(["Otto: Disk almost full\nNeeds your approval."]);
+    const pip = { gatewayId: "g-a", taskKey: PIP, sessionId: `s-${PIP}` };
+    await run.notifications.setOffFor({ task: pip }, "hour");
+    await run.until(at(22));
+    expect(run.said().slice(1)).toEqual(["Pip: Disk almost full\nNeeds your approval."]);
+  });
+
+  it("#5081: one that is off for itself makes none, and the number is of all the list then shows", async () => {
+    const run = await host();
+    await run.notifications.setBot("pip", false, HOME);
+    await run.notifications.setOffFor("device", "hour");
+    run.has([asks(PIP)]);
+    await run.until(at(20));
+    expect(run.said()).toEqual([]);
+    await run.notifications.setOffFor("device", "hour");
+    run.has([asks(PIP), asks(OTTO), asks("agent:otto:b")]);
+    await run.until(at(22));
+    expect(run.said()).toEqual(["Clawtrate: 3 things need you."]);
+  });
+
+  it("#5081: ends that come together, or inside what still keeps it quiet, are said once, at the last", async () => {
+    const run = await host({ now: at(21) });
+    await run.notifications.setQuiet(NIGHT);
+    await run.notifications.setOffFor({ botId: "otto" }, { hour: 23, minute: 0 }, HOME);
+    await run.notifications.setOffFor({ botId: "pip" }, "morning", HOME);
+    await run.notifications.setOffFor("device", { hour: 9, minute: 0 });
+    run.has([asks(OTTO), asks(PIP)]);
+    await run.until(at(9, 0, 24));
+    expect(run.said()).toEqual([]);
+    await run.until(at(20, 0, 24));
+    expect(run.said()).toEqual(["Clawtrate: 2 things need you."]);
+  });
+
+  it("#5081: turned on by hand, or with Clawtrate in front, nothing is said", async () => {
+    const run = await host({ now: at(23) });
+    await run.notifications.setQuiet(NIGHT);
+    await run.notifications.setOffFor({ botId: "otto" }, "hour", HOME);
+    run.has([asks(OTTO), asks(PIP)]);
+    // Otto's end waits for the end of quiet hours, and goes with it.
+    await run.until(at(1, 0, 24));
+    await run.notifications.setQuiet({ ...NIGHT, on: false });
+    await run.notifications.setOffFor("device", "hour");
+    await run.notifications.setEnabled(true);
+    await run.until(at(12, 0, 24));
+    expect(run.said()).toEqual([]);
+    await run.notifications.setOffFor("device", "hour");
+    run.app.focused = true;
+    await run.until(at(14, 0, 24));
+    run.app.focused = false;
+    await run.until(at(16, 0, 24));
+    expect(run.said()).toEqual([]);
+    // The same two are said at an end nobody is there for.
+    await run.notifications.setOffFor("device", "hour");
+    await run.until(at(18, 0, 24));
+    expect(run.said()).toEqual(["Clawtrate: 2 things need you."]);
+  });
+
+  it("#5081: a press on something else in the moment after an end doesn't take it out unsaid", async () => {
+    const run = await host();
+    await run.notifications.setOffFor({ botId: "otto" }, "hour", HOME);
+    run.has([asks(OTTO)]);
+    run.app.now = at(18, 40);
+    await run.notifications.setBot("pip", false, HOME);
+    await run.until(at(20));
+    expect(run.said()).toEqual(["Otto: Disk almost full\nNeeds your approval."]);
+  });
+
+  it("#5081: one that came after the end had its own, and isn't said again, also once it is swiped away", async () => {
+    const run = await host();
+    await run.notifications.setOffFor("device", "hour");
+    run.has([task(OTTO, { status: "running" }), asks(PIP)]);
+    // The end is over, and the app hasn't looked at the clock yet.
+    run.app.now = at(18, 40) + 500;
+    run.has([asks(OTTO), asks(PIP)]);
+    expect(run.said()).toEqual(["Otto: Disk almost full\nNeeds your approval."]);
+    run.shown[0]!.swipe();
+    await run.until(at(20));
+    expect(run.said().slice(1)).toEqual(["Pip: Disk almost full\nNeeds your approval."]);
+  });
+
+  it("#5081: a computer that hasn't answered is waited for, and it is said once, for all of them", async () => {
+    const run = await host({ computers: [HOME, OTHER] });
+    await run.notifications.setOffFor("device", "hour");
+    run.has([asks(OTTO)]);
+    run.away(OTHER);
+    await run.until(at(18, 41));
+    expect(run.said()).toEqual([]);
+    run.has([asks(PIP)], OTHER);
+    expect(run.said()).toEqual(["Clawtrate: 2 things need you on 2 computers."]);
+    await run.until(at(20));
+    expect(run.shown).toHaveLength(1);
+  });
+
+  it("#5081: a computer that is off is left out two minutes after the end, and isn't told of later", async () => {
+    const run = await host({ computers: [HOME, OTHER] });
+    await run.notifications.setOffFor("device", "hour");
+    run.has([asks(OTTO, 5), asks(PIP, 6)]);
+    run.away(OTHER);
+    await run.until(at(18, 40) + SAY_WAITING_BY_MS - 1);
+    expect(run.said()).toEqual([]);
+    await run.until(at(18, 40) + SAY_WAITING_BY_MS);
+    expect(run.said()).toEqual(["Clawtrate: 2 things need you."]);
+    run.has([asks(OTTO, 1)], OTHER);
+    await run.until(at(20));
+    expect(run.shown).toHaveLength(1);
+    // It opens where it counted, whatever waits elsewhere or longer.
+    run.app.home = OTHER;
+    run.shown[0]!.press();
+    expect(run.app.opened).toEqual(["list on a"]);
+  });
+
+  it("#5081: a later end takes the place of an earlier notification only when it covers what still waits of it", async () => {
+    const run = await host({ computers: [HOME, OTHER] });
+    const rest = (hours: number) => run.until(at(17 + hours, 50));
+    await run.notifications.setOffFor("device", "hour");
+    run.has([asks(OTTO), asks(PIP)]);
+    run.has([asks(OTTO)], OTHER);
+    await rest(1);
+    expect(run.said()).toEqual(["Clawtrate: 3 things need you on 2 computers."]);
+    // Otto's own end on this computer: what waits on the other isn't in it.
+    await run.notifications.setOffFor({ botId: "otto" }, "hour", HOME);
+    run.has([asks(OTTO), asks("agent:otto:b"), asks(PIP)]);
+    await rest(3);
+    expect(run.said().slice(1)).toEqual(["Clawtrate: 3 things need you."]);
+    expect(run.shown.map((each) => each.up)).toEqual([true, true]);
+    // Answered there, and the end after that covers them both.
+    run.has([task(OTTO)], OTHER);
+    await run.notifications.setOffFor({ botId: "otto" }, "hour", HOME);
+    await rest(5);
+    expect(run.shown.map((each) => each.up)).toEqual([false, false, true]);
+  });
+
+  it("#5081: something that goes wrong at an end doesn't keep the next press from being taken", async () => {
+    const run = await host();
+    await run.notifications.setOffFor("device", "hour");
+    run.app.changed = () => {
+      run.app.changed = () => {};
+      throw new Error("no window");
+    };
+    await run.until(at(18, 45));
+    await expect(run.notifications.setBot("pip", false, HOME)).resolves.toMatchObject({
+      off: ["pip"],
+    });
+    // And the clock is looked at as before.
+    await run.notifications.setOffFor("device", "hour");
+    run.has([asks(OTTO)]);
+    await run.until(at(20));
+    expect(run.shown).toHaveLength(1);
+  });
+
+  it("#5081: over several computers it says on how many, and opens the one in the window or the one that waits the longest", async () => {
+    const run = await host({ computers: [HOME, OTHER] });
+    await run.notifications.setOffFor("device", "hour");
+    run.has([asks(OTTO, 9), asks(PIP, 5)]);
+    run.has([asks(OTTO, 2)], OTHER);
+    await run.until(at(20));
+    expect(run.said()).toEqual(["Clawtrate: 3 things need you on 2 computers."]);
+    run.shown[0]!.press();
+    // Answered there since: the other computer has what is left.
+    run.has([task(OTTO), task(PIP)]);
+    await run.notifications.setOffFor("device", "hour");
+    run.has([asks(OTTO, 2), asks(PIP, 3)], OTHER);
+    await run.until(at(22));
+    expect(run.said().slice(1)).toEqual(["Clawtrate: 2 things need you."]);
+    run.shown[1]!.press();
+    expect(run.app.opened).toEqual(["list on a", "list on b"]);
+  });
+
+  it("#5081: a Mac that slept through the end says it once a computer has answered", async () => {
+    const run = await host({ now: at(21) });
+    await run.notifications.setQuiet(NIGHT);
+    await run.notifications.setOffFor("device", "morning");
+    run.has([asks(OTTO), asks(PIP)]);
+    run.away();
+    await run.sleep(at(9, 30, 24));
+    await run.until(at(9, 40, 24));
+    expect(run.said()).toEqual([]);
+    // One of them was answered on another device meanwhile.
+    run.has([task(OTTO), asks(PIP)]);
+    expect(run.said()).toEqual(["Pip: Disk almost full\nNeeds your approval."]);
+  });
+
+  it("#5081: what ended while the app was closed is said once at a start with no window, and not with one", async () => {
+    const first = await host({ now: at(21) });
+    await first.notifications.setQuiet(NIGHT);
+    await first.notifications.setOffFor({ botId: "otto" }, "hour", HOME);
+    const start = async (startedAway: boolean, file = first.app.file, now = at(9, 0, 24)) => {
+      const run = await host({ file, startedAway, now });
+      run.has([asks(OTTO), asks(PIP)]);
+      await run.until(now + 2 * LATER);
+      return run;
+    };
+    expect((await start(false)).said()).toEqual([]);
+    const away = await start(true);
+    expect(away.said()).toEqual(["Clawtrate: 2 things need you."]);
+    // The same end isn't said at the next start.
+    expect((await start(true, away.app.file, at(12, 0, 24))).said()).toEqual([]);
+    // With the app open from the start on, the file says so too.
+    expect((await start(true, (await start(false)).app.file, at(12, 0, 24))).said()).toEqual([]);
+  });
+
+  it("#95: quiet hours from an app before this say what waited from the first start on", async () => {
+    const saved = JSON.stringify({ enabled: true, off: [], quiet: NIGHT, tasks: [] });
+    const first = await host({ file: saved, now: at(21) });
+    const run = await host({ file: first.app.file, startedAway: true, now: at(9, 0, 24) });
+    run.has([asks(OTTO)]);
+    await run.until(at(10, 0, 24));
+    expect(run.shown).toHaveLength(1);
+  });
+
+  it("#5081: an end found in a file that was read late is kept as over", async () => {
+    const before = await host();
+    await before.notifications.setOffFor("device", "hour");
+    let read = (_: string | null) => {};
+    const late = new Promise<string | null>((resolve) => (read = resolve));
+    const run = await host({ now: at(20), readFile: () => late });
+    await run.until(at(20, 1));
+    read(before.app.file);
+    await run.until(at(20, 2));
+    expect(JSON.parse(run.app.file!)).toEqual({
+      ...{ enabled: true, off: [], tasks: [] },
+      quiet: { ...NIGHT, on: false },
+    });
+  });
+
+  it("#95: a clock set back after a wrong date still says the next end of quiet hours", async () => {
+    const run = await host({ now: at(12) + 300 * 86_400_000 });
+    await run.notifications.setQuiet(NIGHT);
+    await run.sleep(at(23));
+    run.has([asks(OTTO)]);
+    await run.until(at(9, 0, 24));
+    expect(run.shown).toHaveLength(1);
+  });
+});

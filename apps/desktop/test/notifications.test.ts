@@ -28,6 +28,7 @@ import {
   followEngine,
   LATE_LOOK_MS,
   LATE_LOOKS,
+  LOOK_AT_ENDS_MS,
   MAX_CHOICE_WAIT_MS,
   MAX_REQUESTS_KEPT,
   NO_SYSTEM_NOTIFICATIONS,
@@ -108,6 +109,12 @@ type Timer = { run: () => void; ms: number; cleared: boolean };
 /** The file's text for `off` and whatever else it keeps, as the host writes it. */
 const fileOf = (off: string[], rest: Partial<NotificationSettings> = {}) =>
   notificationFileText({ enabled: true, off, quiet: QUIET_HOURS_DEFAULT, tasks: [], ...rest });
+
+/** What the file keeps of the person's choices: all but until when quiet hours are dealt with. */
+const choicesIn = (text: string | null) => {
+  const { quietSaid: _, ...choices } = readNotificationFile(text);
+  return choices;
+};
 
 type Shown = {
   text: { title: string; body: string };
@@ -272,7 +279,7 @@ async function host(
     clock,
     /** Every timer set, cleared or not. */
     timers,
-    /** The timers set and not cleared: none is ever set for quiet hours. */
+    /** The timers set and not cleared: while quiet hours are on, one looks at the clock. */
     armed: () => timers.filter((each) => !each.cleared),
   };
 }
@@ -897,6 +904,37 @@ describe("the desktop host's notifications", () => {
     expect(run.notifications.take()).toMatchObject({ taskKey: keys[2 * MAX_NOTICES_SHOWN] });
   });
 
+  it("#5081: on Windows one that waits its turn isn't shown once its bot or its task is off, for a while or until it is turned on", async () => {
+    const own = { gatewayId: GATEWAY, taskKey: "agent:pip:a", sessionId: "s-agent:pip:a" };
+    type Host = Awaited<ReturnType<typeof host>>["notifications"];
+    const presses: [turnOff: (host: Host) => Promise<unknown>, came: string[]][] = [
+      [async () => {}, ["Pip", "Pip"]],
+      [(host) => host.setBot("pip", false), []],
+      [(host) => host.setOffFor({ botId: "pip" }, "hour"), []],
+      [(host) => host.setTask(own, "off"), ["Pip"]],
+      [(host) => host.setOffFor({ task: own }, "hour"), ["Pip"]],
+    ];
+    for (const [turnOff, came] of presses) {
+      const windows = windowsToasts();
+      const titles: string[] = [];
+      const system: SystemNotifier = {
+        show(text, events) {
+          titles.push(text.title);
+          return windows.system.show(text, events);
+        },
+      };
+      const run = await host({ platform: "win32", system });
+      const keys = Array.from({ length: MAX_NOTICES_SHOWN }, (_, at) => `agent:marlow:${at}`);
+      keys.push("agent:pip:a", "agent:pip:b");
+      run.notifications.update(state(keys.map((key) => task(key))), true);
+      run.notifications.update(state(keys.map((key) => asking(key))), true);
+      expect(titles).toHaveLength(MAX_NOTICES_SHOWN);
+      await turnOff(run.notifications);
+      windows.make();
+      expect(titles.slice(MAX_NOTICES_SHOWN)).toEqual(came);
+    }
+  });
+
   it("F-204 a system that shows nothing keeps nothing: every notice is still handed to it, none waits", async () => {
     let asked = 0;
     const run = await host({
@@ -1299,6 +1337,9 @@ describe("#1414: the saved notification choices after a read of them failed", ()
     quiet: NIGHT,
     tasks: [{ ...TARGET_A, on: false }],
   };
+  /** Such a file once this app has kept it: with until when quiet hours are dealt with. */
+  const kept = (saved: NotificationSettings) =>
+    notificationFileText({ ...saved, quietSaid: CLOCK });
   type Host = Awaited<ReturnType<typeof host>>["notifications"];
 
   /**
@@ -1363,12 +1404,12 @@ describe("#1414: the saved notification choices after a read of them failed", ()
   it.each(presses)(
     "#1414: the next press on %s reads the file again and is kept with the saved choices",
     async (_name, press, change, saved) => {
-      const run = await afterFailedRead(notificationFileText(saved));
+      const run = await afterFailedRead(kept(saved));
       const expected = { ...saved, ...change };
       expect(await press(run.notifications)).toMatchObject(expected);
       expect(await run.notifications.get()).toMatchObject(expected);
       expect(run.changes.at(-1)).toMatchObject(expected);
-      expect(readNotificationFile(run.disk.text)).toEqual(expected);
+      expect(choicesIn(run.disk.text)).toEqual(expected);
       expect(run.log).toEqual([...READ, ...WRITE]);
       // Read once: the press after it goes by what is known.
       await run.notifications.setBot("robin", false);
@@ -1379,7 +1420,7 @@ describe("#1414: the saved notification choices after a read of them failed", ()
   it.each(presses)(
     "#1414: a press on %s is refused while the file still can't be read, writes nothing, and a later one tries again",
     async (_name, press, change, saved) => {
-      const text = notificationFileText(saved);
+      const text = kept(saved);
       const run = await afterFailedRead(text, 3);
       for (let refused = 0; refused < 2; refused += 1) {
         await expect(press(run.notifications)).rejects.toThrow(UNREAD);
@@ -1388,7 +1429,7 @@ describe("#1414: the saved notification choices after a read of them failed", ()
         expect(run.changes).toEqual([]);
       }
       expect(await press(run.notifications)).toMatchObject({ ...saved, ...change });
-      expect(readNotificationFile(run.disk.text)).toEqual({ ...saved, ...change });
+      expect(choicesIn(run.disk.text)).toEqual({ ...saved, ...change });
       expect(run.log).toEqual([...READ, ...WRITE]);
     },
   );
@@ -1421,7 +1462,7 @@ describe("#1414: the saved notification choices after a read of them failed", ()
   it.each(alreadySo)(
     "#1414: a press on %s that changes nothing still shows the choices just read",
     async (_name, press) => {
-      const run = await afterFailedRead(notificationFileText(SAVED));
+      const run = await afterFailedRead(kept(SAVED));
       expect(await press(run.notifications)).toMatchObject(SAVED);
       expect(run.changes).toHaveLength(1);
       expect(run.changes[0]).toMatchObject(SAVED);
@@ -1524,7 +1565,7 @@ describe("#1414: the saved notification choices after a read of them failed", ()
     expect((await run.notifications.setQuiet(await turned(run.notifications))).quiet).toEqual(
       NIGHT,
     );
-    expect(readNotificationFile(run.disk.text)).toEqual({ ...SAVED, quiet: NIGHT });
+    expect(choicesIn(run.disk.text)).toEqual({ ...SAVED, quiet: NIGHT });
     expect(run.log).toEqual([...READ, ...WRITE]);
   });
 
@@ -1543,7 +1584,7 @@ describe("#1414: the saved notification choices after a read of them failed", ()
     expect((await run.notifications.setQuiet(await turned(run.notifications))).quiet).toEqual(
       NIGHT,
     );
-    expect(run.written).toEqual([fileOf([], { quiet: NIGHT })]);
+    expect(run.written).toEqual([fileOf([], { quiet: NIGHT, quietSaid: CLOCK })]);
   });
 
   it("#1414: two quick presses on the quiet hours switch, on then off, both count", async () => {
@@ -1553,7 +1594,10 @@ describe("#1414: the saved notification choices after a read of them failed", ()
     const off = run.notifications.setQuiet({ ...shown, on: false });
     expect((await on).quiet).toEqual(NIGHT);
     expect((await off).quiet).toEqual(NIGHT_OFF);
-    expect(run.written).toEqual([fileOf([], { quiet: NIGHT }), fileOf([], { quiet: NIGHT_OFF })]);
+    expect(run.written).toEqual([
+      fileOf([], { quiet: NIGHT, quietSaid: CLOCK }),
+      fileOf([], { quiet: NIGHT_OFF }),
+    ]);
   });
 
   it("#1414: two quick quiet hours presses after a failed read both count when the read finds the times shown", async () => {
@@ -1716,13 +1760,15 @@ describe("#1414: the saved notification choices after a read of them failed", ()
     expect(await readFile(path, "utf8")).toBe(notificationFileText(SAVED));
     const expected = { ...SAVED, off: ["marlow", "pip"] };
     expect(await notifications.setBot("pip", false)).toMatchObject(expected);
-    expect(await readFile(path, "utf8")).toBe(notificationFileText(expected));
+    expect(choicesIn(await readFile(path, "utf8"))).toEqual(expected);
   });
 });
 
 describe("quiet hours on the desktop host (docs/design/notifications.md, section 7)", () => {
   const NIGHT = { on: true, from: { hour: 22, minute: 0 }, to: { hour: 8, minute: 0 } };
   const night = fileOf([], { quiet: NIGHT });
+  /** The one timer quiet hours have: the look at the clock (`what-waited.test.ts`). */
+  const look = [expect.objectContaining({ ms: LOOK_AT_ENDS_MS })];
   // Marlow's `a` asks while Pip's `b` runs; then `b` is answered (running again), and `c` ends.
   const tasks = () => [task("agent:marlow:a"), task("agent:pip:b"), task("agent:pip:c")];
   const asked = () => [
@@ -1748,7 +1794,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
   it("F-203 turned on, they are kept in the file first, then taken, with the times as chosen", async () => {
     const run = await host();
     const after = await run.notifications.setQuiet(NIGHT);
-    expect(run.written).toEqual([night]);
+    expect(run.written).toEqual([fileOf([], { quiet: NIGHT, quietSaid: CLOCK })]);
     expect(after.quiet).toEqual(NIGHT);
     expect(run.changes.at(-1)?.quiet).toEqual(NIGHT);
     // Nothing but switches, times and ids.
@@ -1756,6 +1802,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
       enabled: true,
       off: [],
       quiet: NIGHT,
+      quietSaid: CLOCK,
       tasks: [],
     });
   });
@@ -1792,31 +1839,31 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     expect(run.shown.map((each) => each.text.title).sort()).toEqual(["Marlow", "Pip"]);
   });
 
-  it("F-368 nothing is said when they end: no timer is set for them, and a task that asked during them notifies at its next move", async () => {
+  it("F-368 a state that moves nothing says nothing after their end, and a task that asked during them notifies at its next move", async () => {
     const run = await host({ file: night, at: at(23) });
-    expect(run.armed()).toEqual([]);
+    expect(run.armed()).toEqual(look);
     run.notifications.update(state(tasks()), true);
     run.notifications.update(state(asked()), true);
     run.engineNow(state(asked()));
-    expect(run.armed()).toEqual([]);
+    expect(run.armed()).toEqual(look);
     // Past their end, still waiting: a state that doesn't move it says nothing.
     run.clock.at = at(8, 0, 31);
     run.notifications.update(state(asked()), true);
     expect(run.shown).toEqual([]);
-    expect(run.armed()).toEqual([]);
+    expect(run.armed()).toEqual(look);
     // Answered, then asking again: that notifies as ever.
     run.notifications.update(state(tasks()), true);
     run.notifications.update(state(asked()), true);
     expect(run.shown).toHaveLength(2);
   });
 
-  it("F-368 they begin at the start's exact minute, with no timer of their own", async () => {
+  it("F-368 they begin at the start's exact minute, with no timer for it", async () => {
     const run = await host({ file: night, at: at(21, 59) });
     run.notifications.update(state(tasks()), true);
     run.clock.at = at(22);
     run.notifications.update(state(asked()), true);
     expect(run.shown).toEqual([]);
-    expect(run.armed()).toEqual([]);
+    expect(run.armed()).toEqual(look);
   });
 
   it("F-368 a clock set forward or back: in force or not is what the clock says at that moment", async () => {
@@ -1833,7 +1880,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     run.notifications.update(state(tasks()), true);
     run.notifications.update(state(asked()), true);
     expect(run.shown).toHaveLength(2);
-    expect(run.armed()).toEqual([]);
+    expect(run.armed()).toEqual(look);
   });
 
   it("F-368 the app started inside them shows nothing until their end", async () => {
@@ -1939,9 +1986,9 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
 
   it("F-202 a bot's switch keeps quiet hours and the tasks' own settings in the file", async () => {
     const own = [{ ...TARGET_A, on: true }];
-    const run = await host({ file: fileOf([], { quiet: NIGHT, tasks: own }) });
+    const run = await host({ file: fileOf([], { quiet: NIGHT, quietSaid: CLOCK, tasks: own }) });
     await run.notifications.setBot("pip", false);
-    expect(run.written).toEqual([fileOf(["pip"], { quiet: NIGHT, tasks: own })]);
+    expect(run.written).toEqual([fileOf(["pip"], { quiet: NIGHT, quietSaid: CLOCK, tasks: own })]);
   });
 
   it("F-203 F-367 F-788 the most the file can hold, at every bound at once, fits MAX_NOTIFICATION_FILE_BYTES", () => {
