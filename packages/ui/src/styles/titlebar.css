@@ -326,6 +326,10 @@ button.brand {
   text-align: center;
 }
 
+.update-panel .engine-update[data-scene]:only-child .b-disclosure > summary {
+  margin-inline: auto;
+}
+
 .update-panel .engine-update[data-scene]:only-child .settings-actions {
   justify-content: center;
 }

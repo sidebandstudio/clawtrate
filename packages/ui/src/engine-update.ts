@@ -32,23 +32,23 @@ export const waitsForBots = (update: EngineUpdateState | undefined): boolean =>
 /** `engineBehind`'s answer: the engine's computer and version, and the app's. */
 type Behind = { computer: string; version: string; app: string };
 
-/** A card's one grey sentence; a pair has `clawtrate-engine update` between its halves. */
-export type EngineLine = string | readonly [string, string];
-
 export type EngineCard = {
   title: string;
-  line?: EngineLine;
+  /** Its one grey sentence. */
+  line?: string;
   /** What holds all the same, under it. */
   still?: string;
+  /** The computer to run `clawtrate-engine update` on, under Other ways. */
+  otherWays?: string;
   /** `update` waits for the bots at work, `now` stops them, `dismiss` puts the state away. */
   actions: Array<{ label: string; send: "update" | "now" | "dismiss"; filled?: true }>;
   busy?: true;
 };
 
-/** Each reason's grey sentence, and whether Try again can help. */
+/** Each reason's grey sentence, whether Try again can help, and whether the command there can. */
 const FAILURES: Record<
   EngineUpdateFailure,
-  { why: (on: string, On: string) => EngineLine; retry: boolean }
+  { why: (on: string, On: string) => string; retry: boolean; otherWays?: true }
 > = {
   "no-feed": { why: () => UPDATE_REASONS["no-feed"], retry: true },
   "bad-signature": { why: () => UPDATE_REASONS["bad-signature"], retry: true },
@@ -66,12 +66,14 @@ const FAILURES: Record<
     retry: false,
   },
   "not-supported": {
-    why: (_, On) => [`${On} can't update its engine from the app, so run `, " there."],
+    why: (_, On) => `${On} can't update its engine from the app.`,
     retry: false,
+    otherWays: true,
   },
   "not-available": {
-    why: (on) => ["This engine is too old to update from the app, so run ", ` on ${on} once.`],
+    why: () => "This engine is too old to update from here.",
     retry: false,
+    otherWays: true,
   },
   "not-allowed": { why: () => "This device isn't allowed to update the engine.", retry: false },
   "not-connected": { why: () => "The engine isn't connected.", retry: true },
@@ -105,6 +107,11 @@ export const NO_ANSWER: readonly EngineUpdateFailure[] = [
   "not-connected",
 ];
 
+/** Nothing is known of its update: it wasn't asked, or the connection went before it answered. */
+const unasked = (update: EngineUpdateState | undefined): boolean =>
+  update === undefined ||
+  (update.phase === "failed" && update.reason === "not-connected" && !update.asked);
+
 /**
  * Whether the card asks the engine first: it is behind and nothing is known of its update. Update
  * engine is offered only once the engine answered the check. Never for a person who may not update it.
@@ -112,7 +119,7 @@ export const NO_ANSWER: readonly EngineUpdateFailure[] = [
 export const engineCheckDue = (
   behind: Behind | null | undefined,
   state: Pick<ClawtrateState, "engineUpdate" | "connection">,
-): boolean => !!behind && state.engineUpdate === undefined && runsComputer(state.connection);
+): boolean => !!behind && unasked(state.engineUpdate) && runsComputer(state.connection);
 
 /**
  * The bots a restart now would stop, by the engine client's own rule: a task of theirs running,
@@ -190,7 +197,7 @@ export function engineCard(
           actions: [TRY_AGAIN],
         };
       case "failed": {
-        const { why, retry } = FAILURES[update.reason];
+        const { why, retry, otherWays } = FAILURES[update.reason];
         const { detail, missing } = update;
         return {
           title: "Couldn't update the engine.",
@@ -203,6 +210,7 @@ export function engineCard(
           ...((detail === "no-room" || detail === "disk-full") && {
             still: `${On} still runs the version it had.`,
           }),
+          ...(otherWays && { otherWays: on }),
           actions: retry ? [TRY_AGAIN] : [],
         };
       }
@@ -210,8 +218,10 @@ export function engineCard(
   if (!behind) return null;
   const title = `Engine ${behind.version} is behind Clawtrate ${behind.app}`;
   // The check is out: nothing is offered until the engine answers it.
-  if (update === undefined || update.phase === "checking") return { title, actions: [] };
-  if (unanswered) return { title, line: ["Run ", ` on ${behind.computer}.`], actions: [] };
+  if (update === undefined || unasked(update) || update.phase === "checking")
+    return { title, actions: [] };
+  if (unanswered)
+    return { title, line: FAILURES[update.reason].why(on, On), otherWays: on, actions: [] };
   if (update.phase === "current")
     return {
       title: `The engine is on ${update.current}, the newest release.`,
