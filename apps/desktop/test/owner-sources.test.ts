@@ -259,6 +259,10 @@ const ALLOWED: Record<string, string> = {
     "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
   "apps/desktop/src/main/speech-request.ts:TOO_FAST":
     "static, the services' codes for a pace that is too fast",
+  "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.bots":
+    "static, an empty list copied on write",
+  "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.tasks":
+    "static, an empty list copied on write",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
