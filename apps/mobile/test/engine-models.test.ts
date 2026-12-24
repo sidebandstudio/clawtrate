@@ -14,6 +14,7 @@ import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import * as Haptics from "expo-haptics";
 import { afterEach, expect, it, vi } from "vitest";
+import { BOT_MODEL_NOTE } from "../../../packages/ui/src/bots/words.ts";
 import { modelChanges, taskModelSummary } from "../src/presentation/task-model.ts";
 import { BotModel, TaskModel } from "../src/screens/TaskModel.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -161,6 +162,10 @@ const checked = (node: ReactTestInstance) =>
     "isSelected",
   );
 const choices = () => byId("task-model-choice").map(label);
+const choicesIn = (node: ReactTestInstance) =>
+  node.findAll(
+    (each) => typeof each.type === "string" && each.props.testID === "task-model-choice",
+  );
 
 it("#3775: lists the agent's models by name, Codex picks first with what it runs today, and How hard it thinks", async () => {
   await picker(own);
@@ -413,4 +418,25 @@ it("#5230: a bot's Model page holds every model for someone who may not change b
   ]);
   await choose("Garden Small");
   expect(send).not.toHaveBeenCalled();
+});
+
+it("#5230: under a bot's models, one grey note says which chats run on its model; a chat's Model page has none", async () => {
+  await botPage({});
+  const [note, ...more] = byId("model-choices-note");
+  expect(more).toHaveLength(0);
+  expect(textOf(note!)).toBe("For new chats, and for chats without a model of their own.");
+  expect(textOf(note!)).toBe(BOT_MODEL_NOTE);
+  expect(modifierOf(note!.findByType("Text" as never).props, "foregroundStyle")).toBe(
+    themeFor("dark").c["text-muted"],
+  );
+  // The footer of the models' section: under them, not one of them.
+  const sections = view!.root
+    .findAllByType("Section" as never)
+    .filter((each) => each.findAll((inner) => inner === note).length > 0);
+  expect(sections).toHaveLength(1);
+  expect(choicesIn(sections[0]!)).toHaveLength(3);
+  await act(async () => view?.unmount());
+  await picker(own);
+  expect(byId("model-choices-note")).toHaveLength(0);
+  expect(words()).not.toContain(BOT_MODEL_NOTE);
 });

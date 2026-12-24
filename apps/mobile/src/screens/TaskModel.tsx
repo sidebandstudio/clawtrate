@@ -49,6 +49,7 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, TextInput, View } from "react-native";
 import {
+  BOT_MODEL_NOTE,
   EFFORT_LABEL,
   EFFORT_SAVED,
   effortFor,
@@ -419,14 +420,15 @@ export function BotModel({
       saving={saving ? "Saving…" : null}
       failure={failure && { reason: failure.reason, retry: () => void choose(failure.model) }}
       onChoose={(model) => void choose(model)}
+      footer={BOT_MODEL_NOTE}
     />
   );
 }
 
 /**
  * A model list, a chat's or a bot's: a filter once it is long, what a choice is doing or why it
- * failed, the chosen model first where the list doesn't have it, then a row a model. `children`
- * go under the rows.
+ * failed, the chosen model first where the list doesn't have it, then a row a model. `footer` is a
+ * grey note under the rows, and `children` go under that.
  */
 function ModelChoices({
   models,
@@ -437,6 +439,7 @@ function ModelChoices({
   saving,
   failure,
   onChoose,
+  footer,
   children,
 }: {
   models: readonly CatalogModel[];
@@ -447,6 +450,7 @@ function ModelChoices({
   saving: string | null;
   failure: { reason: string; retry: () => void } | null;
   onChoose: (model: CatalogModel) => void;
+  footer?: string;
   children?: ReactNode;
 }) {
   const { c } = useTheme();
@@ -519,9 +523,20 @@ function ModelChoices({
             )}
           </Section>
         )}
-        {[...groups].map(([provider, models]) => (
+        {[...groups].map(([provider, models], index) => (
           // On the engine every model is the bot's agent's: its default row names it.
-          <Section key={provider} {...(!engine && { title: providerName(redact(provider)) })}>
+          <Section
+            key={provider}
+            {...(!engine && { title: providerName(redact(provider)) })}
+            {...(footer &&
+              index === groups.size - 1 && {
+                footer: (
+                  <Words testID="model-choices-note" color="text-muted">
+                    {footer}
+                  </Words>
+                ),
+              })}
+          >
             {models.map((model) => (
               <ChoiceRow
                 key={model.id}

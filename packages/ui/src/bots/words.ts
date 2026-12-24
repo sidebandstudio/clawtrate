@@ -553,6 +553,9 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
 /** Under "Codex picks" in a model menu, the model it runs now: "GPT A today". */
 export const todayNote = (name: string): string => `${name} today`;
 
+/** Under a bot's own model menu: which chats run on its model. */
+export const BOT_MODEL_NOTE = "For new chats, and for chats without a model of their own.";
+
 /** What a model's effort is called wherever a person sees it; its levels are `levelWord`'s. */
 export const EFFORT_LABEL = "How hard it thinks";
 export const EFFORT_SAVED = "Saved how hard it thinks";
