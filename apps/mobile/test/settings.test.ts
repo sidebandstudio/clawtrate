@@ -2987,6 +2987,36 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => older.renderer.unmount());
   });
 
+  it("#113: search finds Quiet hours by its name or Until, and turns it on in place with From and Until", async () => {
+    const { renderer, setQuiet } = open("granted");
+    for (const query of ["quiet", "Quiet hours", "until"]) {
+      searchSettings(renderer, query);
+      expect(host(renderer, "quiet-hours"), query).toHaveLength(1);
+    }
+    searchSettings(renderer, "quiet hours");
+    expect(host(renderer, "notifications-approval")).toEqual([]);
+    await flip(renderer, "Quiet hours", true);
+    expect(setQuiet).toHaveBeenLastCalledWith({ ...QUIET_HOURS_DEFAULT, on: true });
+    expect(
+      ["from", "to"].map((which) => host(renderer, `quiet-hours-${which}`)[0]!.props.title),
+    ).toEqual(["From", "Until"]);
+    act(() => renderer.unmount());
+  });
+
+  it("#113: a search for another setting shows no Quiet hours, and before iOS allows notifications a search for it offers Turn on notifications", () => {
+    const { renderer } = open("granted");
+    searchSettings(renderer, "approvals");
+    expect(host(renderer, "notifications-approval")).toHaveLength(1);
+    expect(host(renderer, "quiet-hours")).toEqual([]);
+    act(() => renderer.unmount());
+
+    const asking = open("undetermined").renderer;
+    searchSettings(asking, "quiet hours");
+    expect(byRole(asking, "button", "Turn on notifications")).toHaveLength(1);
+    expect(host(asking, "quiet-hours")).toEqual([]);
+    act(() => asking.unmount());
+  });
+
   it("F-789: their page has a switch for each kind, all on, in the engine's order, and a switch sends the change", () => {
     const { renderer, setKind } = open("granted");
     press(renderer, "notifications");
