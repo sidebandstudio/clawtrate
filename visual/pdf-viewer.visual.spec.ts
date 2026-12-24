@@ -584,6 +584,69 @@ test.describe("pdf viewer behaviour", () => {
     await expect(reader(page).getByRole("button", { name: "Find in this file" })).toBeFocused();
   });
 
+  test("#1530: a phrase over a line's end is marked where Find counts it, on the page Next goes to", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    const field = reader(page).getByRole("textbox", { name: "Find in this file" });
+    await field.fill("trailhead. carry");
+    const count = reader(page).locator(".find-count");
+    await expect(count).toHaveText(/^1 of \d+$/, { timeout: 20_000 });
+    const marks = () =>
+      page.evaluate(() => {
+        const registry = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights;
+        const current = [...(registry.get("clawtrate-reader-find-current") ?? [])][0];
+        const item = current?.startContainer.parentElement?.closest<HTMLElement>(".pdf-page");
+        const page = item?.dataset.page;
+        const before = [...(registry.get("clawtrate-reader-find") ?? [])].filter(
+          (range) =>
+            range.startContainer.parentElement?.closest<HTMLElement>(".pdf-page")?.dataset.page ===
+            page,
+        );
+        return {
+          words: current?.toString().replace(/\s+/g, "") ?? null,
+          at: before.findIndex(
+            (range) => current && range.compareBoundaryPoints(Range.START_TO_START, current) === 0,
+          ),
+        };
+      });
+    // The first page has it twice, ten lines apart: the first, then the second.
+    await expect.poll(marks, { timeout: 20_000 }).toEqual({ words: "trailhead.Carry", at: 0 });
+    await field.press("Enter");
+    await expect(count).toHaveText(/^2 of \d+$/);
+    await expect.poll(marks, { timeout: 20_000 }).toEqual({ words: "trailhead.Carry", at: 1 });
+  });
+
+  test("#1546: select all in a PDF beside the chat selects nothing around its pages", async ({
+    page,
+  }) => {
+    const ends = () =>
+      page.evaluate(() => {
+        const range = getSelection()!.getRangeAt(0);
+        const pageOf = (node: Node) =>
+          (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".pdf-page")
+            ?.dataset.page;
+        return [pageOf(range.startContainer), pageOf(range.endContainer)];
+      });
+    await openGuide(page);
+    await expect(reader(page).locator(".pdf-text").first()).toContainText("trailhead");
+    // As it opens, with nothing pressed in it yet.
+    await expect(reader(page).locator(".reader-body")).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    expect(await ends()).toEqual(["0", "39"]);
+    expect(await page.evaluate(() => getSelection()!.toString())).toContain("trailhead");
+    // From a control over the pages, and from the pages.
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    await reader(page).getByRole("button", { name: "Zoom in" }).click();
+    await page.keyboard.press("ControlOrMeta+a");
+    expect(await ends()).toEqual(["0", "39"]);
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    await reader(page).getByTestId("pdf-scroll").focus();
+    await page.keyboard.press("ControlOrMeta+a");
+    expect(await ends()).toEqual(["0", "39"]);
+  });
+
   test("F-307: the view stays where it is put while Find is still reading pages", async ({
     page,
   }) => {

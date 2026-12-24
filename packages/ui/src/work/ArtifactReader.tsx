@@ -706,8 +706,18 @@ export function ArtifactReader({
               return;
             }
             if (tools.onKeyDown(event)) return;
-            // The reading view's keys: the previous and next file; select-all takes the page's
-            // text, never the bar's words (rule 7).
+            // Select-all takes the file's text, never the words around it (rule 7): in the reading
+            // view, and in a PDF beside the chat.
+            if (
+              (wide || content?.body === "pdf") &&
+              selectAllKey(event) &&
+              !editable(event.target)
+            ) {
+              event.preventDefault();
+              selectPageText(bodyRef.current);
+              return;
+            }
+            // The reading view's own keys: the previous and next file.
             if (wide) {
               const step = stepKey(event);
               const off =
@@ -717,11 +727,6 @@ export function ArtifactReader({
               if (step && stepper && !off) {
                 event.preventDefault();
                 stepper.onStep(step);
-                return;
-              }
-              if (selectAllKey(event) && !editable(event.target)) {
-                event.preventDefault();
-                selectPageText(bodyRef.current);
                 return;
               }
             }

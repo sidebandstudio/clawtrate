@@ -43,6 +43,24 @@ test("F-784: a PDF the task changed opens in the PDF viewer with its pages drawn
   await expect(row(page, "quarterly.pdf")).toBeFocused();
 });
 
+test("#1546: select all in a PDF opened from the Library selects nothing around its pages", async ({
+  page,
+}) => {
+  await openFixture(page, ENGINE);
+  await row(page, "quarterly.pdf").click();
+  await expect(reader(page).locator(".pdf-text").first()).toContainText("Quarterly", {
+    timeout: 20_000,
+  });
+  await reader(page).getByRole("button", { name: "Zoom in" }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  const around = await page.evaluate(() => {
+    const inside = getSelection()!.getRangeAt(0).commonAncestorContainer;
+    return (inside instanceof Element ? inside : inside.parentElement)!.closest(".pdf-viewer");
+  });
+  expect(around).not.toBeNull();
+  expect(await page.evaluate(() => getSelection()!.toString())).toContain("Quarterly");
+});
+
 test("F-784: a PDF that won't parse has no preview, with Save, as a handed-over one", async ({
   page,
 }) => {

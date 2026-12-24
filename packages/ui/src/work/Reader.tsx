@@ -41,6 +41,7 @@ import {
 } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
+import { editable, selectAllKey, selectPageText } from "./ReadingBar.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import { drawnKind, drawnPdf, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
 import { ArtifactBodyView } from "./ArtifactReader.tsx";
@@ -407,7 +408,12 @@ export function Reader({
           setZoom((now) => zoomAfter(now, scale, key));
           return;
         }
-        tools.onKeyDown(event);
+        if (tools.onKeyDown(event)) return;
+        // Select-all takes a PDF's own text, as in one handed over.
+        if (pdfShown && selectAllKey(event) && !editable(event.target)) {
+          event.preventDefault();
+          selectPageText(bodyRef.current);
+        }
       }}
     >
       <div className="files-head">
