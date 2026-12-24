@@ -614,6 +614,8 @@ const isRulesNotHeld = (failure: Failure | undefined): boolean =>
 function failureLine(agent: string, failure: Failure | undefined): string | undefined {
   // Only of a session opened for real work.
   if (failure?.kind === "other" && failure.notKept === true) return CANT_WORK;
+  // Only of one opened for an answer alone.
+  if (failure?.kind === "other" && failure.notLimited === true) return CANT_ONLY_ANSWER;
   if (failure?.kind === "busy") return `${agentNames[agent] ?? "The agent"} is busy right now`;
   if (failure?.kind !== "auth_required" || !isKnown(agent) || signedInBy(agent) !== "person")
     return undefined;
