@@ -940,6 +940,8 @@ export interface Caller {
   role?: Standing;
   /** Who it is, as a command's messages keep them; undefined for one that may send none. */
   from?: From;
+  /** With a team, why it can't write in the chat, nor change its notes; undefined where it can. */
+  cantWrite?: (taskId: string) => string | undefined;
   /** The name from this authenticated pairing, never from the call's payload. */
   deviceName?: string;
   /** Whether its device session has ended since the call came, for a call that was held. */

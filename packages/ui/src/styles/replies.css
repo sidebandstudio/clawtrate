@@ -98,6 +98,13 @@
   font: inherit;
 }
 
+/* A message's own words, not a block of code in it. */
+.bubble .md-plain {
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
 /* A bot's drawing and the app's controls have separate surfaces. */
 .md .reply-code[data-page] {
   max-width: 100%;

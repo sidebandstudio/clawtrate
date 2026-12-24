@@ -38,6 +38,7 @@ import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
+import { OWN_MARK_ROW } from "./setup/own-mark-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
 import { NotificationsPage } from "./settings/NotificationsPage.tsx";
@@ -717,6 +718,7 @@ export function Settings({
     onClose,
     announce,
     initialMachine,
+    initialOwnMark: initialRow === OWN_MARK_ROW,
     phoneAsk,
     onPhone: () => setSection("gateway", true),
     machineAsk,

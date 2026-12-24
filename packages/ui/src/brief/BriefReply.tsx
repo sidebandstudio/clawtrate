@@ -508,9 +508,15 @@ function BriefQuestion({
       each.turnId === answer.turnId &&
       each.requestId === answer.requestId,
   );
-  const botId = source && "botId" in source ? source.botId : askingRow(state, answer)?.botId;
+  const asker = askingRow(state, answer);
+  const botId = source && "botId" in source ? source.botId : asker?.botId;
   const asking: CardEnv = {
     ...env,
+    // Another person's question, beside one of one's own, is only read.
+    ...(asker?.cantWrite && {
+      othersChat: true,
+      connection: { ...env.connection, canOperate: false, canAnswer: false },
+    }),
     taskKey: answer.taskId,
     bot: botId === undefined ? undefined : botOf(state, botId),
     transcript: asked.transcript,
@@ -556,9 +562,15 @@ function NeedsYouCard({
   const elsewhere = waiting
     ? undefined
     : questions.map(({ asked }) => asked).find((asked) => asked.state === "elsewhere")?.row;
+  // Every question it waits on is in another person's chat, where they alone answer: it is read there.
+  const theirs = questions
+    .filter((question) => question.waiting)
+    .map((question) => askingRow(state, question.answer));
+  const others = theirs.every((asker) => asker?.cantWrite) ? theirs[0] : undefined;
+  const opened = elsewhere ?? others;
   const readOnly = env !== null && readsOnly(env.connected, env.connection.canAnswer);
-  const opens = elsewhere
-    ? { botId: elsewhere.botId, taskId: elsewhere.key, several: cardTask(row)?.several }
+  const opens = opened
+    ? { botId: opened.botId, taskId: opened.key, several: cardTask(row)?.several }
     : questions.length === 0
       ? cardTask(row)
       : null;
@@ -567,7 +579,7 @@ function NeedsYouCard({
     opens?.several === true
       ? sourceLabel(state, { kind: "task", taskId: opens.taskId, botId: opens.botId })
       : undefined;
-  const answers = waiting && env !== null;
+  const answers = waiting && env !== null && others === undefined;
   // Nothing to press: no row of buttons, its sources beside the sentence's first line.
   const bare = !answers && !(opens && openTask);
   return (

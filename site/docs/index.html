@@ -1589,10 +1589,25 @@
                 <b>Phones and other apps</b> and choose <b>Make a code</b>.
               </li>
               <li>
+                Pick a way for your iPhone to reach your Mac. <b>On the same Wi-Fi</b> connects your
+                iPhone when it is on the same Wi-Fi as your Mac. <b>With Tailscale</b> connects your
+                iPhone from anywhere if you have Tailscale installed and signed in on your Mac and
+                your iPhone. For the way you pick, choose <b>Turn on</b> the first time, or
+                <b>Make a code</b> once it is on.
+              </li>
+              <li>
                 In Clawtrate on your iPhone, tap <b>Scan a setup code</b> and point the camera at
                 the setup code on your Mac.
               </li>
             </ol>
+            <p>
+              Turning on <b>With Tailscale</b> adds one secure address for your Mac to Tailscale.
+              Only devices on your Tailscale network can reach that address, and each still needs a
+              setup code. Under <b>Sharing</b> on the same page, <b>Turn off Tailscale…</b> stops
+              phones that connect with Tailscale from reaching your Mac until you turn Tailscale on
+              again. Turning Tailscale off does not remove them. <b>Turn off sharing…</b> removes
+              every phone and computer paired with your Mac.
+            </p>
           </section>
           <section class="sec" id="update-mac" aria-labelledby="update-mac-title">
             <h3 id="update-mac-title">
@@ -1850,6 +1865,11 @@
               <b>Computer use</b>. For a Mac you added, the switch has that Mac’s name.
             </p>
             <p>
+              You can also tell the bot in your own words, for example “You don’t have to ask before
+              you use my Mac.” It shows a card, and the switch turns on only when you choose
+              <b>Allow</b>.
+            </p>
+            <p>
               To let a bot look at the screen but not click or type, choose <b>View only</b> for it
               in either place. The default is <b>View and control</b>. If you choose
               <b>View and control</b> again later, the bot asks before it controls the Mac.
@@ -1923,7 +1943,8 @@
               To stop a bot, choose <b>Stop computer use</b> from the Clawtrate menu bar icon on the
               bot’s Mac. It can’t use the Mac again in that run. To make a bot ask again, turn off
               <b>Can use this Mac</b> on the bot’s page, or turn the bot off in <b>Settings</b> →
-              <b>Computer use</b>.
+              <b>Computer use</b>. Or tell it in chat, for example “Stop using my Mac.” It stops
+              computer use in all its chats and asks before it uses the Mac again.
             </p>
             <p>
               While a bot uses This Mac, <b>Settings</b> → <b>Computer use</b> shows which one and
@@ -2306,13 +2327,20 @@
                   <tr>
                     <td>
                       Have the bot stop taking messages from your other bots, stop reading
-                      <b>About you</b>, or ask again before something you always allowed
+                      <b>About you</b> in <b>Settings</b> → <b>General</b>, ask again before
+                      computer use on its Mac, or ask again before actions you set to
+                      <b>Always allow</b>
                     </td>
                     <td>Only in a routine</td>
                     <td>Yes</td>
                   </tr>
                   <tr>
                     <td>Let the bot take messages or read <b>About you</b> again</td>
+                    <td>Always</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>Let the bot start computer use on its Mac without asking</td>
                     <td>Always</td>
                     <td>Yes</td>
                   </tr>

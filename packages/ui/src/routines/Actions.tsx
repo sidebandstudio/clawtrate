@@ -255,7 +255,7 @@ export function routineEntries(
         void actions.setEnabled(routine, !routine.enabled);
       },
     });
-  if (want("run"))
+  if (want("run") && !routine.cantReword)
     entries.push({
       kind: "item",
       label: routine.enabled ? "Run now" : "Run once now",

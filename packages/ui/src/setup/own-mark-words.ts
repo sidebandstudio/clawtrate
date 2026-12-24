@@ -3,6 +3,9 @@
 // administrator's Terminal says is the engine's own.
 import type { OwnMarkEnd } from "@clawtrate/core";
 
+/** This device's own row on its computer's page: its test id, and what Settings opens at. */
+export const OWN_MARK_ROW = "own-mark";
+
 const first = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** A computer at the head of a sentence: a name of its own stays as it is written. */

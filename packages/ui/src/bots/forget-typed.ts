@@ -1,6 +1,6 @@
 // What was typed for a bot or a computer and not sent or saved goes with it: the message drafts of its
 // tasks, its answers and notes, and what was typed on the pages of its Settings.
-import type { Bot, BotHome } from "@clawtrate/core";
+import { mainTaskKey, type Bot, type BotHome } from "@clawtrate/core";
 import { draftKeys, forgetWords, readDraft, unkeptDrafts, writeDraft } from "../kept-drafts.ts";
 import { forgetInstructions, forgetInstructionsOf } from "./Instructions.tsx";
 import { botsTypedFor, forgetPageDrafts } from "./page-drafts.ts";
@@ -13,7 +13,8 @@ export function forgetBot(
 ): void {
   forgetInstructions(engineId, botId);
   forgetPageDrafts(engineId, botId);
-  for (const key of taskKeys) forgetWords(engineId, key);
+  // With what was typed before its main conversation had arrived.
+  for (const key of [mainTaskKey(botId), ...taskKeys]) forgetWords(engineId, key);
 }
 
 const goneAt = (engineId: string) => `engine:${engineId}|gone:`;

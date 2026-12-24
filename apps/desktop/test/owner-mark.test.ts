@@ -1,14 +1,18 @@
 // This device marked as the owner's own, on the desktop host (`host/owner-mark.ts`): on a real
 // engine in this process, with a stand-in for `sudo`'s answer there and for this Mac's Terminal.
-import { parseBridgeCommand } from "@clawtrate/core";
+import { parseBridgeCommand, type ClawtrateState } from "@clawtrate/core";
 import { createEngineClient, type EngineSocket, type PairedDevice } from "@clawtrate/engine-client";
 import { markLine } from "@clawtrate/machines";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { CODE_LASTS_MS, ownMarkHost, type OwnMarkOptions } from "../src/host/owner-mark.ts";
 import type { DevicesOn } from "../src/host/paired-devices.ts";
 import { answerOwnMarkCommand, isOwnMarkCommand } from "../src/main/own-mark-commands.ts";
-import { engineBox, until } from "./machines/engine-box.ts";
+import { machineName } from "../../../packages/ui/src/format.ts";
+import { othersChatWords } from "../../../packages/ui/src/others-chat-words.ts";
+import { engineBox, seedBox, until } from "./machines/engine-box.ts";
 
 const PROGRAM = "/opt/clawtrate/bin/clawtrate-engine";
 const page = () => true;
@@ -282,6 +286,48 @@ describe("#4146: this device's own mark on the host", () => {
       return value;
     };
     expect(await host.code(page)).toEqual({ kind: "failed" });
+  });
+});
+
+describe("#3617: a device nobody marked, once the owner is alone again", () => {
+  it("#3617: its chat says where to mark it and the mark is offered, and once marked it writes there again", async () => {
+    const { box, host, client, code, use, reconnected } = await setup();
+    await seedBox(box.owner);
+    const taskOf = ({ bots, tasksByBot }: ClawtrateState) => tasksByBot[bots[0]?.id ?? ""]?.[0];
+    const { key } = await until(client.store, taskOf);
+    expect(taskOf(client.state)).not.toHaveProperty("cantWrite");
+    // Someone joined since, and was removed. A running engine keeps its record to itself.
+    await box.restart(() => {
+      const db = new DatabaseSync(join(box.home, "record.sqlite"));
+      const joined = Date.now();
+      db.prepare(
+        "INSERT INTO people (id, name, role, added_at, removed_at) VALUES ('sam', 'Sam', 'member', ?, ?)",
+      ).run(joined, joined + 1);
+      db.close();
+    });
+    await until(box.owner.store, (state) => state.connection.status === "connected");
+    await reconnected();
+    const task = await until(client.store, (state) => {
+      const now = taskOf(state);
+      return now?.cantWrite && now;
+    });
+    const message = { taskId: key, text: "Hello" };
+    await expect(client.command("message.send", message)).rejects.toThrow("isn't marked as yours");
+
+    // What the bar there draws its sentence and its button from (`OthersChat`).
+    const { connection } = client.state;
+    const at = machineName(connection);
+    expect(othersChatWords(task.whose, connection)).toBe(
+      `This device isn't marked as yours, so it can't write here. Mark it in Settings › Computers on ${at}.`,
+    );
+    expect((await host.read(page)).kind).toBe("offered");
+
+    const made = await code();
+    const end = host.ended(made.id);
+    await use(made.code);
+    expect(await end).toBe("marked");
+    await until(client.store, (state) => taskOf(state) && !taskOf(state)!.cantWrite);
+    await client.command("message.send", message);
   });
 });
 

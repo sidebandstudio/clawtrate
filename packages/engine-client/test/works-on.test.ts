@@ -237,6 +237,18 @@ describe("where a bot works", () => {
     expect(foldShell(held, waits, read).tasksByBot.pip?.[0]).not.toHaveProperty("personAtMac");
   });
 
+  it("#3617: a task says it is another person's, and whose, only as long as the shell does", () => {
+    const theirs = shell();
+    const task = theirs.tasks[0]!;
+    theirs.tasks = [{ ...task, cantWrite: true, whose: { name: "Sam" } }] as never;
+    const held = foldShell(initialState, theirs, read);
+    expect(held.tasksByBot.pip?.[0]).toMatchObject({ cantWrite: true, whose: { name: "Sam" } });
+    theirs.tasks = [task] as never;
+    const own = foldShell(held, theirs, read).tasksByBot.pip?.[0];
+    expect(own).not.toHaveProperty("cantWrite");
+    expect(own).not.toHaveProperty("whose");
+  });
+
   it("F-046: a task whose next run waits for a machine says which, from the shell", () => {
     const waits = shell();
     waits.tasks = [

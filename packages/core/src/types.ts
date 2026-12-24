@@ -355,6 +355,11 @@ export type ConnectionState = {
   ownersDevice?: true;
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
+  /**
+   * On an engine with a team, while this device isn't marked as anyone's: it reads, marks as read and
+   * stops runs, and changes nothing else. `canManage` is false with it.
+   */
+  onlyReads?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
   /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */
@@ -843,6 +848,10 @@ export type Task = {
   cantChange?: true;
   /** On the engine, with a team, to a Member: they can't delete the chat, their own either. */
   cantDelete?: true;
+  /** On an engine several people share, it is another person's chat: read here, never written in. */
+  cantWrite?: true;
+  /** Whose chat it is, with `cantWrite`; absent on a device that isn't marked as anyone's. */
+  whose?: { name?: string; owner?: true };
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };

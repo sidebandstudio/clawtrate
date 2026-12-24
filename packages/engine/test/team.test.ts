@@ -8,10 +8,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { hashText } from "../src/bots/files.ts";
 import { createBot } from "../src/bots/index.ts";
 import { macControlRequest } from "../src/bots/mac-level.ts";
 import { stopAskingRequest } from "../src/bots/stop-asking.ts";
 import { botCallers, botReaders, createBotResolver } from "../src/bots/work.ts";
+import { unmarkedChanges, unmarkedWrites } from "../src/devices/writes.ts";
 import { createDevices, DEVICE_SESSION_TTL_MS } from "../src/devices/devices.ts";
 import { mayAllow, roleRefusal } from "../src/devices/roles.ts";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
@@ -308,27 +310,28 @@ describe("#3617: the people of a shared engine", () => {
 
   it("#3617: a call is its person's on each of their devices, and devices that are nobody's are each on their own", async () => {
     const e = engine();
-    addPerson(e.db);
-    addPerson(e.db, "kit", "manager");
     const tokens = ["sam", "sam", "kit", null, null].map((who) => deviceOf(e, who, DEVICES));
     const server = await serve(e.record);
-    const taskId = e.chat(e.ada);
     const peers: Peer[] = [];
     for (const credential of tokens) peers.push((await welcomed(server.port, { credential })).peer);
     const [phone, laptop, kits, nobodys, others] = peers as [Peer, Peer, Peer, Peer, Peer];
-    const called = async (peer: Peer) => {
+    const called = async (peer: Peer, from: From) => {
+      const taskId = e.chat(e.ada, from);
       const made = await request(peer, "command", "call.start", { taskId, speech: "local" });
       return (made.made as string[])[0]!;
     };
     const end = async (peer: Peer, callId: string) =>
       (await request(peer, "command", "call.end", { callId })).ok;
-    const sams = await called(phone);
+    // Begun before the team: a device that is nobody's starts none with one.
+    const unknown = await called(nobodys, PHONES);
+    addPerson(e.db);
+    addPerson(e.db, "kit", "manager");
+    expect(await end(others, unknown)).toBe(false);
+    expect(await end(nobodys, unknown)).toBe(true);
+    const sams = await called(phone, MEMBERS);
     for (const peer of [kits, nobodys, await owner(server.port)])
       expect(await end(peer, sams)).toBe(false);
     expect(await end(laptop, sams)).toBe(true);
-    const unknown = await called(nobodys);
-    expect(await end(others, unknown)).toBe(false);
-    expect(await end(nobodys, unknown)).toBe(true);
   });
 });
 
@@ -337,6 +340,7 @@ describe("#3617: what each role may ask for", () => {
   const ANSWER = "Only a Manager or the owner can answer this.";
   const DELETE = "Only a Manager or the owner can delete a chat.";
   const OWNER_ALLOWS = "Only the owner can allow this.";
+  const chatOf = (name: string) => `This is ${name}'s chat. Only ${name} can write here.`;
   const YES = { optionId: "allow_once" };
   const NO = { optionId: "decline" };
 
@@ -380,7 +384,7 @@ describe("#3617: what each role may ask for", () => {
     expect(await change()).toMatchObject({ ok: false, reason: "not allowed" });
     // What they write from now on is kept with what they may do now.
     const sent = await request(kit.peer, "command", "message.send", {
-      taskId: e.chat(e.ada),
+      taskId: e.chat(e.ada, MANAGERS),
       text: "Hello",
     });
     expect(e.said((sent.made as string[])[0]!)).toEqual({ person: "kit", allowed: "operate" });
@@ -438,9 +442,11 @@ describe("#3617: what each role may ask for", () => {
       expect(await answer(sam, requestId, YES)).toMatchObject({ ok: false, reason: ALLOW });
       expect(await answer(sam, requestId, NO)).toMatchObject({ ok: true });
     }
-    // Also once a Manager answered there.
-    expect(await answer(kit, ask("question"), { text: "Friday" })).toMatchObject({ ok: true });
-    expect(await answer(sam, ask("question"), { text: "Friday" })).toMatchObject({ ok: true });
+    // A question is the chat's own person's: not a Manager's in it.
+    expect(await answer(kit, ask("question"), { text: "Friday" })).toMatchObject({
+      ok: false,
+      reason: chatOf("sam"),
+    });
   });
 
   it("#3617: a Member answers, skips and declines nothing in a turn someone else's words started, another Member's too", async () => {
@@ -453,19 +459,26 @@ describe("#3617: what each role may ask for", () => {
     const [sam, kit] = await Promise.all(
       tokens.map(async (credential) => (await welcomed(server.port, { credential })).peer),
     );
-    const refused = { ok: false, reason: ANSWER };
     const lees: From = { ...MEMBERS, person: "lee" };
-    for (const from of [OWNERS, MANAGERS, PHONES, lees]) {
+    for (const [from, asked] of [
+      [OWNERS, chatOf("the owner")],
+      [MANAGERS, chatOf("kit")],
+      [PHONES, chatOf("the owner")],
+      [lees, chatOf("lee")],
+    ] as const) {
       const { ask, answer, skip, status } = asking(e, from);
       const [question, change] = [ask("question"), ask("approval")];
+      const refused = { ok: false, reason: asked };
       expect(await answer(sam!, question, { text: "Friday" })).toMatchObject(refused);
-      expect(await answer(sam!, change, NO)).toMatchObject(refused);
+      expect(await answer(sam!, change, NO)).toMatchObject({ ok: false, reason: ANSWER });
       expect(await answer(sam!, change, YES)).toMatchObject({ ok: false, reason: ALLOW });
       for (const requestId of [question, change]) {
-        expect(await skip(sam!, requestId)).toMatchObject(refused);
+        expect(await skip(sam!, requestId)).toMatchObject(
+          requestId === question ? refused : { ok: false, reason: ANSWER },
+        );
         expect(status(requestId)).toBe("open");
       }
-      expect(await skip(kit!, question)).toMatchObject({ ok: true });
+      expect(await skip(kit!, question)).toMatchObject({ ok: from === MANAGERS });
       expect(await answer(kit!, change, NO)).toMatchObject({ ok: true });
     }
     // One from when they were a Manager is theirs too: it asks first now, as a Member's does.
@@ -514,14 +527,14 @@ describe("#3617: what each role may ask for", () => {
     ] as const;
     const mail = { to: [], cc: [], bcc: [], subject: "", body: "", from: "", digest: "" };
     const who = (asked: Frame) => every.filter((role) => mayAllow(role, asked as never));
-    const all = [undefined, "original", "owner", "manager", "unassigned"];
+    const all = [undefined, "original", "owner", "manager"];
     expect(who({})).toEqual(all);
     expect(who({ action: { kind: "command", command: "ls" } })).toEqual(all);
     // Another Owner's yes is refused for these, so they aren't told of them either.
     expect(who({ action: { kind: "access", mail } })).toEqual([undefined, "original"]);
     expect(who({ ownerOnly: true })).toEqual([undefined, "original"]);
     expect(who({ byOwner: true })).toEqual([undefined, "original"]);
-    const noManager = [undefined, "original", "owner", "unassigned"];
+    const noManager = [undefined, "original", "owner"];
     expect(who({ action: { kind: "access", computer: "consent" } })).toEqual(noManager);
     expect(who({ action: { kind: "access", installClawtrate: true } })).toEqual(noManager);
     // So is a bot's level there: to look, and to look and control.
@@ -652,7 +665,7 @@ describe("#3617: what each role may ask for", () => {
     expect(Object.fromEntries(away)).toEqual({ [own!]: undefined, [owners!]: true });
   });
 
-  it("#3617: a Member's chat stays theirs until someone else sends a message there, and then counts as the owner's", async () => {
+  it("#3617: a Member's chat stays theirs, also with someone else's answers and messages in it", async () => {
     const e = engine();
     const { sam } = await apps(e);
     const taskId = e.chat(e.ada, MEMBERS);
@@ -680,7 +693,7 @@ describe("#3617: what each role may ask for", () => {
     expect(await theirs()).toBe(true);
     e.end(turn.turnId);
     e.end(e.send(taskId, MANAGERS).turnId);
-    expect(await theirs()).toBe(false);
+    expect(await theirs()).toBe(true);
   });
 
   it("#3617: a message handed to another bot counts as one sent in the chat it is handed from, and the chat it begins is its sender's", async () => {
@@ -705,33 +718,34 @@ describe("#3617: what each role may ask for", () => {
     ]);
     const kits = handTo(MANAGERS);
     expect([await rename(own), await rename(kits)]).toEqual([
-      [false, ["sam", "kit"]],
+      [true, ["sam", "kit"]],
       [false, ["kit"]],
     ]);
   });
 
-  it("#3617: a Member's open list marks a chat once someone else's message is in it, and no more once it is taken back", async () => {
+  it("#3617: a Member's open list marks each chat that isn't theirs as it is made", async () => {
     const e = engine();
     const { sam } = await apps(e);
-    const taskId = e.chat(e.ada, MEMBERS);
-    const first = e.commit("message.send", { taskId, text: "Hello" }, MEMBERS).receipt.made[0]!;
-    const { id: turnId } = e.record.view((state) => state.turnOfMessage(first))!;
-    // This one takes no more messages while it runs, so the next one waits.
-    e.commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+    const own = e.chat(e.ada, MEMBERS);
     sam.send({ t: "follow", stream: "shell" });
     const marks = async () => {
       const { tasks } = await until(sam, (frame) => frame.t === "shell");
       return Object.fromEntries(
-        (tasks as Frame[]).map(({ id, cantChange }) => [id, cantChange === true]),
+        (tasks as Frame[]).map(({ id, cantChange, cantWrite }) => [
+          id,
+          [cantChange === true, cantWrite === true],
+        ]),
       );
     };
-    expect(await marks()).toEqual({ [taskId]: false });
-    const { made } = e.commit("message.send", { taskId, text: "Later" }, MANAGERS).receipt;
-    expect(await marks()).toEqual({ [taskId]: true });
-    e.commit("queued.cancel", { messageId: made[0] }, MANAGERS);
-    expect(await marks()).toEqual({ [taskId]: false });
+    const [free, held] = [
+      [false, false],
+      [true, true],
+    ];
+    expect(await marks()).toEqual({ [own]: free });
+    const kits = e.chat(e.ada, MANAGERS);
+    expect(await marks()).toEqual({ [own]: free, [kits]: held });
     const another = e.chat(e.ada, MEMBERS);
-    expect(await marks()).toEqual({ [taskId]: false, [another]: false });
+    expect(await marks()).toEqual({ [own]: free, [kits]: held, [another]: free });
   });
 
   it("#3617: a Member can't start a new main chat, and is told so on each bot", async () => {
@@ -758,9 +772,12 @@ describe("#3617: what each role may ask for", () => {
     e.commit("turn.begin", { turnId: running, subscriptionId: "codex", canSteer: false });
     const REFUSED = only("change this message");
     const others = [queued(OWNERS), queued(MANAGERS)];
+    const NOT_THEIRS = { ok: false, reason: chatOf("the owner") };
     for (const messageId of others) {
-      for (const kind of ["queued.cancel", "queued.take-back", "queued.send-now"])
-        expect(await request(sam, "command", kind, { messageId })).toMatchObject(REFUSED);
+      expect(await request(sam, "command", "queued.cancel", { messageId })).toMatchObject(REFUSED);
+      // These two put words there, or take them to be written anew.
+      for (const kind of ["queued.take-back", "queued.send-now"])
+        expect(await request(sam, "command", kind, { messageId })).toMatchObject(NOT_THEIRS);
       for (const kind of ["message.delete", "message.unlink"])
         expect(
           await request(sam, "command", kind, { messageId, taskId: e.chat(e.ada, MEMBERS) }),
@@ -770,17 +787,16 @@ describe("#3617: what each role may ask for", () => {
         await request(sam, "command", "turn.stop", { turnId: turnOf(messageId) }),
       ).toMatchObject(REFUSED);
     }
-    const own = [1, 2, 3].map(() => queued(MEMBERS));
+    const own = [1, 2].map(() => queued(MEMBERS));
     const marked = (await snapshotOf(sam, taskId)).messages.filter((each) => each.cantChange);
     expect(marked.map(({ id }) => id).slice(1)).toEqual(others);
     expect((await snapshotOf(kit, taskId)).messages.some((each) => "cantChange" in each)).toBe(
       false,
     );
-    const [first, second, third] = own;
+    const [first, second] = own;
     for (const [kind, payload] of [
       ["queued.cancel", { messageId: first }],
-      ["queued.take-back", { messageId: second }],
-      ["turn.stop", { turnId: turnOf(third!) }],
+      ["turn.stop", { turnId: turnOf(second!) }],
     ] as const)
       expect(await request(sam, "command", kind, payload)).toMatchObject({ ok: true });
     for (const messageId of others)
@@ -803,17 +819,40 @@ describe("#3617: what each role may ask for", () => {
     });
     onTestFinished(() => uploads.close());
     const taskId = e.chat(e.ada, OWNERS);
+    const people = await apps(e, team, uploads.callers, {
+      "task.file": taskFileReader(e.record, files),
+    });
+    /**
+     * What `peer` asks while the chat is theirs, as only its own person writes in one: files of
+     * several people wait in a chat only from before that. A device that is nobody's asks as before
+     * the team began.
+     */
+    const theirs = async <T>(peer: Peer, ask: () => Promise<T>): Promise<T> => {
+      const set = (person: string | null) =>
+        e.db.prepare("UPDATE tasks SET person_id = ? WHERE id = ?").run(person, taskId);
+      const alone = team && peer === people.nobody;
+      if (alone)
+        e.db.exec(`PRAGMA foreign_keys = OFF; CREATE TEMP TABLE aside AS SELECT * FROM people;
+          DELETE FROM people`);
+      set(peer === people.sam ? "sam" : peer === people.kit ? "kit" : null);
+      const answer = await ask();
+      if (alone) e.db.exec("INSERT INTO people SELECT * FROM aside; DROP TABLE aside");
+      set(null);
+      return answer;
+    };
     const put = async (peer: Peer) => {
       const call = async (kind: string, payload: Frame) =>
-        (await request(peer, "call", kind, payload)).value as Record<string, string>;
+        (await theirs(peer, () => request(peer, "call", kind, payload))).value as Record<
+          string,
+          string
+        >;
       const bytes = Buffer.from("plan").toString("base64");
       const { uploadId } = await call("file.put.begin", { taskId, name: "plan.txt", size: 4 });
       await call("file.put.piece", { uploadId, offset: 0, bytes });
       return (await call("file.put.end", { uploadId })).fileId!;
     };
     const drop = (peer: Peer, fileId: string) => request(peer, "call", "file.drop", { fileId });
-    const readers = { "task.file": taskFileReader(e.record, files) };
-    return { e, taskId, put, drop, ...(await apps(e, team, uploads.callers, readers)) };
+    return { e, taskId, put, drop, theirs, ...people };
   }
 
   it("#3617: a Member removes only a file they put there themselves before it is sent, and a Manager and the owner any", async () => {
@@ -831,14 +870,14 @@ describe("#3617: what each role may ask for", () => {
   });
 
   it("#3617: the files of a message taken back are theirs who took it back, and only theirs to keep", async () => {
-    const { e, taskId, put, drop, sam, kit } = await sharing();
+    const { e, taskId, put, drop, theirs, sam, kit } = await sharing();
     const queued = async (fileId: string) => {
       const payload = { taskId, text: "Here", files: [fileId] };
-      const { made } = await request(sam, "command", "message.send", payload);
+      const { made } = await theirs(sam, () => request(sam, "command", "message.send", payload));
       return (made as string[])[0]!;
     };
     const back = (peer: Peer, messageId: string) =>
-      request(peer, "command", "queued.take-back", { messageId });
+      theirs(peer, () => request(peer, "command", "queued.take-back", { messageId }));
     const keep = (peer: Peer, fileId: string) =>
       request(peer, "call", "file.keep", { taskId, fileIds: [fileId] });
     const NOT_HERE = { ok: false, reason: "That file is not in this task." };
@@ -860,9 +899,11 @@ describe("#3617: what each role may ask for", () => {
   });
 
   it("#3617: nobody's message carries a file someone else is about to send, and that file stays theirs to send", async () => {
-    const { e, taskId, put, sam, kit, me, nobody } = await sharing();
+    const { e, taskId, put, theirs, sam, kit, me, nobody } = await sharing();
     const send = (peer: Peer, ids: string[]) =>
-      request(peer, "command", "message.send", { taskId, text: "Here", files: ids });
+      theirs(peer, () =>
+        request(peer, "command", "message.send", { taskId, text: "Here", files: ids }),
+      );
     const messages = () => e.record.view((state) => state.messages(taskId)).length;
     const waits = (id: string) => e.record.view((state) => state.storedFile(id)?.messageId);
     const sams = await put(sam);
@@ -872,7 +913,6 @@ describe("#3617: what each role may ask for", () => {
       [sam, sams, [kits, mine, nobodys]],
       [kit, kits, [sams, mine]],
       [me, mine, [sams, kits]],
-      [nobody, nobodys, [sams, kits, mine]],
     ] as const)
       for (const id of others) {
         // Beside a file of their own too: nothing of the message is kept.
@@ -928,8 +968,7 @@ describe("#3617: what each role may ask for", () => {
         peer.send({ t: "follow", stream: "task", taskId, after });
         await tell(caught, who, peer);
       }
-      expect(caught).toEqual(told);
-      return { fileId, told, opened: await open(fileId) };
+      return { fileId, told, caught, opened: await open(fileId) };
     };
     return { of, open };
   }
@@ -937,15 +976,17 @@ describe("#3617: what each role may ask for", () => {
   it("#3617: a file that waits to be sent is told of and opened on its person's devices alone, and one of nobody's by everyone but Members", async () => {
     const s = await sharing();
     const { of, open } = await waiting(s);
-    const { sam, kit, me, nobody, taskId } = s;
+    const { sam, kit, me, nobody, taskId, theirs } = s;
     for (const [by, who] of [
       [sam, ["sam"]],
       [kit, ["kit"]],
       [me, ["me"]],
       [nobody, ["kit", "nobody", "me"]],
     ] as const) {
-      const { told, opened } = await of(by);
-      expect([told, opened]).toEqual([who, who]);
+      const { told, caught, opened } = await of(by);
+      expect([caught, opened]).toEqual([who, who]);
+      // Nobody's is there from before the team, when each device was told of it as it came.
+      expect(told).toEqual(by === nobody ? ["sam", "kit", "nobody", "me"] : who);
     }
     const { fileId } = await of(sam);
     // No chat read whole names it.
@@ -953,12 +994,12 @@ describe("#3617: what each role may ask for", () => {
       expect(JSON.stringify(await snapshotOf(peer, taskId))).not.toContain("plan.txt");
     // Sent, it is everyone's to open; taken back by Kit, it is Kit's alone again.
     const sent = { taskId, text: "Here", files: [fileId] };
-    const { made } = await request(sam, "command", "message.send", sent);
+    const { made } = await theirs(sam, () => request(sam, "command", "message.send", sent));
     expect(await open(fileId)).toEqual(["sam", "kit", "nobody", "me"]);
     const messageId = (made as string[])[0];
     me.send({ t: "follow", stream: "task", taskId });
     await until(me, (frame) => frame.t === "task.snapshot");
-    await request(kit, "command", "queued.take-back", { messageId });
+    await theirs(kit, () => request(kit, "command", "queued.take-back", { messageId }));
     const returned = (frame: Frame) =>
       ((frame.events as Frame[] | undefined) ?? []).filter(({ kind }) => kind === "files.returned");
     const back = returned(await until(me, (frame) => returned(frame).length > 0));
@@ -1357,25 +1398,19 @@ describe("#3617: what each role may ask for", () => {
     expect(turn(lead.messageId)?.stopRequested).toBe(true);
   });
 
-  it("#3617: a message that came through Slack or Discord is nobody's own in the app, and its chat no Member's", async () => {
+  it("#3617: a message that came through Slack or Discord is nobody's own in the app", async () => {
     const e = engine();
     const { sam, me } = await apps(e);
     const { taskId, messageId } = e.send(e.chat(e.ada, MEMBERS), MEMBERS);
     const shown = async (peer: Peer) => {
-      const { task, messages } = await snapshotOf(peer, taskId);
+      const { messages } = await snapshotOf(peer, taskId);
       const { from, cantChange } = messages.find(({ id }) => id === messageId)!;
-      return { from, message: cantChange, chat: task.cantChange };
+      return { from, message: cantChange };
     };
     expect(await shown(sam)).toMatchObject({ from: { you: true }, message: undefined });
     e.db.prepare("UPDATE messages SET via = 'slack' WHERE id = ?").run(messageId);
-    // Whose each chat is is looked up again once a message comes.
-    e.chat(e.ada, OWNERS);
-    expect(await shown(sam)).toEqual({ from: undefined, message: true, chat: true });
-    expect(await shown(me)).toEqual({ from: undefined, message: undefined, chat: undefined });
-    const rename = { taskId, title: "Mine" };
-    expect(await request(sam, "command", "task.rename", rename)).toMatchObject(
-      only("rename this chat"),
-    );
+    expect(await shown(sam)).toEqual({ from: undefined, message: true });
+    expect(await shown(me)).toEqual({ from: undefined, message: undefined });
     expect(await request(sam, "command", "message.delete", { messageId })).toMatchObject(
       only("change this message"),
     );
@@ -1461,7 +1496,7 @@ describe("#3617: what each role may ask for", () => {
     }
   });
 
-  it("#3617: with a team, devices and codes are the owner's, and so are this computer, its programs and subscriptions, but for a device nobody was given; imports are the original owner's alone", async () => {
+  it("#3617: with a team, devices and codes are the owner's, and so are this computer, its programs, subscriptions and settings; imports are the original owner's alone", async () => {
     const people = [
       ["call", "device.code.create"],
       ["call", "device.revoke"],
@@ -1526,7 +1561,12 @@ describe("#3617: what each role may ask for", () => {
         const { reason } = await request(peer, t, kind, {});
         // In words of their own, but for the kinds released apps know by these two.
         const bare = /^(device\.re|engine\.update)/.test(kind);
-        if (reason === (bare ? "not allowed" : "Only the owner can do this.")) kinds.push(kind);
+        const words = [
+          "Only the owner can do this.",
+          unmarkedChanges(undefined),
+          unmarkedWrites(undefined),
+        ];
+        if (bare ? reason === "not allowed" : words.includes(String(reason))) kinds.push(kind);
         else expect(reason, kind).not.toBe("not allowed");
       }
       return kinds;
@@ -1545,7 +1585,14 @@ describe("#3617: what each role may ask for", () => {
     expect(await refused(peers.manager)).toEqual(kinds([...people, ...imports, ...computer]));
     // Another Owner may add a subscription, but not bring bots over.
     expect(await refused(peers.second)).toEqual(kinds(imports));
-    expect(await refused(peers.nobody)).toEqual(kinds([...people, ...imports]));
+    // A device that is nobody's changes no bot and no routine either.
+    const changes = open.filter(([t]) => t === "command");
+    expect(await refused(peers.nobody)).toEqual(
+      kinds([...people, ...imports, ...computer, ...changes]),
+    );
+    expect(await request(peers.nobody, "command", "settings.set", {})).toMatchObject({
+      reason: unmarkedChanges(undefined),
+    });
     expect(await refused(peers.marked)).toEqual([]);
     expect(await refused(await owner(server.port))).toEqual([]);
     // Only an app that may use this Mac is told it can.
@@ -1555,11 +1602,11 @@ describe("#3617: what each role may ask for", () => {
       return (await peer.next()).macComputer;
     };
     expect(await told(tokens.manager)).toBeUndefined();
-    expect(await told(tokens.nobody)).toBe(true);
+    expect(await told(tokens.nobody)).toBeUndefined();
     expect(await told(tokens.marked)).toBe(true);
   });
 
-  it("#3617: with a team only the owner sets how long a reply may take, and every other app is told that it can't", async () => {
+  it("#3617: with a team only the owner sets how long a reply may take, and everyone else's app is told that it can't", async () => {
     const e = engine();
     const tokens = {
       manager: deviceOf(e, "kit", DEVICES),
@@ -1584,7 +1631,8 @@ describe("#3617: what each role may ask for", () => {
         expect(shell.settings, who).toEqual({ turnLimitMinutes: before });
         const asked = { turnLimitMinutes: ++minutes };
         const { ok } = await request(peer, "command", "settings.set", asked);
-        expect(shell.cantSetTurnLimit, who).toBe(ok === true ? undefined : true);
+        // A device that is nobody's is told how to be marked as it asks.
+        expect(shell.cantSetTurnLimit, who).toBe(ok || who === "nobody" ? undefined : true);
         expect(e.record.view((state) => state.settings().turnLimitMinutes)).toBe(
           ok === true ? minutes : before,
         );
@@ -1597,10 +1645,10 @@ describe("#3617: what each role may ask for", () => {
     addPerson(e.db, "kit", "manager");
     addPerson(e.db, "sam");
     addPerson(e.db, "noor", "owner");
-    expect(await setBy()).toEqual(["owner", "second", "nobody", "marked"]);
+    expect(await setBy()).toEqual(["owner", "second", "marked"]);
     // A new role counts on a connection already open.
     e.db.exec("UPDATE people SET role = 'owner' WHERE id = 'kit'");
-    expect(await setBy()).toEqual(["owner", "manager", "second", "nobody", "marked"]);
+    expect(await setBy()).toEqual(["owner", "manager", "second", "marked"]);
   });
 
   it("#3617: only an app that may watch this Mac is told which chat's bot has it, and a Manager's isn't", async () => {
@@ -1790,7 +1838,7 @@ describe("#3617: what each role may ask for", () => {
     expect(await skip(me, requestId)).toMatchObject({ ok: true });
   });
 
-  it("#3617: the use of this Mac in someone else's turn is the owner's to allow, not a device's nobody was given", async () => {
+  it("#3617: the use of this Mac is the owner's to allow, never a device's nobody was given", async () => {
     const e = engine();
     const credentials = [deviceOf(e, null, DEVICES), deviceOf(e, null, DEVICES, true)];
     const mine = asking(e);
@@ -1801,15 +1849,14 @@ describe("#3617: what each role may ask for", () => {
       credentials.map(async (credential) => (await welcomed(server.port, { credential })).peer),
     );
     const consent = { action: { kind: "access", computer: "consent" } };
-    expect(await mine.answer(nobody!, mine.ask("approval", consent), YES)).toMatchObject({
-      ok: true,
-    });
-    const requestId = theirs.ask("approval", consent);
-    expect(await theirs.answer(nobody!, requestId, YES)).toMatchObject({
-      ok: false,
-      reason: OWNER_ALLOWS,
-    });
-    expect(await theirs.answer(marked!, requestId, YES)).toMatchObject({ ok: true });
+    for (const { ask, answer } of [mine, theirs]) {
+      const requestId = ask("approval", consent);
+      expect(await answer(nobody!, requestId, YES)).toMatchObject({
+        ok: false,
+        reason: unmarkedChanges(undefined),
+      });
+      expect(await answer(marked!, requestId, YES)).toMatchObject({ ok: true });
+    }
   });
 
   it("#3617: control of this Mac for a bot that may only look is the owner's to allow, and anyone's who may answer to decline", async () => {
@@ -1878,7 +1925,7 @@ describe("#3617: what each role may ask for", () => {
     expect(confirmed(lasting)).toEqual(["computer.changed", "request.changed"]);
   });
 
-  it("#3617: a Member can't run a routine now, and a Manager can", async () => {
+  it("#3617: a Member can't run a routine now, and a Manager can one of their own", async () => {
     const e = engine();
     const sams = deviceOf(e, "sam", DEVICES);
     const kits = deviceOf(e, "kit", DEVICES);
@@ -1888,7 +1935,8 @@ describe("#3617: what each role may ask for", () => {
     const server = await serve(e.record);
     const sam = await welcomed(server.port, { credential: sams });
     const kit = await welcomed(server.port, { credential: kits });
-    const run = (peer: Peer) => request(peer, "command", "checkin.run", { checkInId });
+    const run = (peer: Peer, of = checkInId) =>
+      request(peer, "command", "checkin.run", { checkInId: of });
     // With no team, any device may.
     expect(await run(sam.peer)).toMatchObject({ ok: true });
     addPerson(e.db);
@@ -1897,7 +1945,8 @@ describe("#3617: what each role may ask for", () => {
       ok: false,
       reason: "Only a Manager or the owner can run a routine.",
     });
-    expect(await run(kit.peer)).toMatchObject({ ok: true });
+    const own = e.commit("checkin.create", { ...routine, name: "Noon" }, MANAGERS).receipt.made[0]!;
+    expect(await run(kit.peer, own)).toMatchObject({ ok: true });
   });
 
   it("#3617: with a team, Usage over time and a bot's use this week are a Manager's and the owner's to see, not a Member's", async () => {
@@ -2607,7 +2656,11 @@ describe("#3617: a Member's question on a bot that has moved", () => {
         "This bot can't ask before it makes changes, so only Managers and the owner can use it.",
     });
     expect(await told()).toMatchObject({ status: "open" });
-    expect(await answer(kit)).toMatchObject({ ok: true });
+    // It is Sam's chat, so nobody else answers there.
+    expect(await answer(kit)).toMatchObject({
+      ok: false,
+      reason: "This is sam's chat. Only sam can write here.",
+    });
   });
 
   it("#3617: a Member's late question doesn't show that they can answer it while their bot's program needs an update to ask first", async () => {
@@ -2732,14 +2785,14 @@ describe("#3617: the tasks a bot lists in a shared chat", () => {
     expect(await listed(e, mine)).toMatchObject({ ids: [mine.taskId], left_out: 0 });
   });
 
-  it("#3617: a chat that names nobody as who made it gives no more than its words do", async () => {
+  it("#3617: a chat several people's words started gives no more than its words do, whoever's it is", async () => {
     const e = engine();
     addPerson(e.db);
     const both = e.working(e.ada, MEMBERS);
     e.joins(both, OWNERS);
-    // Two people's words started it, so it keeps nobody, as a chat of the owner's does.
+    // Two people's words started it, from Sam's chat.
     const child = e.ask(both, e.ada, "start_task");
-    expect(e.madeBy(child.taskId)).toBeNull();
+    expect(e.madeBy(child.taskId)).toBe("sam");
     expect(await listed(e, child)).toMatchObject({ ids: [child.taskId], note: NOTE });
     expect(e.mayUse(child.turnId)).toBe(false);
   });
@@ -2759,7 +2812,7 @@ describe("#3617: who made a chat", () => {
     expect(e.madeBy(main(OWNERS, "Dee"))).toBeNull();
   });
 
-  it("#3617: a chat a bot starts is the person's whose words started it, and nobody's when they are several people's", () => {
+  it("#3617: a chat a bot starts is the person's whose words started it, and with several people's, whose chat it came from", () => {
     const e = engine();
     const theirs = e.working(e.ada, MEMBERS);
     expect(e.madeBy(e.ask(theirs, e.bo).taskId)).toBe("sam");
@@ -3353,7 +3406,7 @@ describe("#3617: who answered a card, and who can", () => {
   }
 
   it("#3617: an answered card says who answered it, and to that person that it was them", async () => {
-    const { e, ask, peers, told, answer, name } = await cards();
+    const { e, turnId, ask, peers, told, answer, name } = await cards();
     const { me, marked, kit, phone, sam } = peers;
     addPerson(e.db);
     addPerson(e.db, "kit", "manager");
@@ -3375,8 +3428,13 @@ describe("#3617: who answered a card, and who can", () => {
     // Still by name once they are gone, and by nobody's for a device nobody was given.
     e.db.exec("UPDATE people SET removed_at = 5 WHERE id = 'kit'");
     expect(await told(me, kits)).toEqual({ answeredBy: { name: "kit" } });
+    // One answered on such a device before the team began.
     const phones = ask();
-    expect(await answer(phone, phones)).toMatchObject({ ok: true });
+    e.commit(
+      "request.answer",
+      { turnId, requestId: phones, answer: YES },
+      { allowed: "manage", owner: false },
+    );
     expect(await told(me, phones)).toEqual({});
   });
 
@@ -3394,16 +3452,19 @@ describe("#3617: who answered a card, and who can", () => {
     const theo = { name: "Theo", owner: true };
     const change = ask();
     const theirs = { you: MAY_NOT, canAnswer: [theo, { name: "kit" }] };
-    expect(await told(sam, change)).toEqual(theirs);
-    for (const peer of [me, marked, kit, phone]) expect(await told(peer, change)).toEqual(MAY);
+    for (const peer of [sam, phone]) expect(await told(peer, change)).toEqual(theirs);
+    for (const peer of [me, marked, kit]) expect(await told(peer, change)).toEqual(MAY);
     const computer = ask("approval", { action: { kind: "access", computer: "consent" } });
     expect(await told(sam, computer)).toEqual({ you: MAY_NOT, canAnswer: [theo] });
     const no = { answer: false, decline: true };
     expect(await told(kit, computer)).toEqual({ you: no, canAnswer: [theo] });
+    // A question only the person whose chat it is.
     const asks = ask("question");
-    expect(await told(sam, asks)).toEqual(theirs);
+    for (const peer of [sam, kit, phone])
+      expect(await told(peer, asks)).toEqual({ you: MAY_NOT, canAnswer: [theo] });
+    for (const peer of [me, marked]) expect(await told(peer, asks)).toEqual(MAY);
     e.db.exec("UPDATE people SET role = 'member' WHERE id = 'kit'");
-    expect(await told(sam, asks)).toEqual({ you: MAY_NOT, canAnswer: [theo] });
+    expect(await told(sam, change)).toEqual({ you: MAY_NOT, canAnswer: [theo] });
   });
 
   it("#3617: a question in a Member's own turn is theirs to answer, and says so to another Member", async () => {
@@ -3422,7 +3483,7 @@ describe("#3617: who answered a card, and who can", () => {
     };
     const theo = { owner: true };
     expect(await told(sams, asks)).toEqual(MAY);
-    expect(await told(lees, asks)).toEqual({ you: MAY_NOT, canAnswer: [theo, { name: "sam" }] });
+    expect(await told(lees, asks)).toEqual({ you: MAY_NOT, canAnswer: [{ name: "sam" }] });
     expect(await told(sams, change)).toEqual({
       you: { answer: false, decline: true },
       canAnswer: [theo],
@@ -3618,10 +3679,11 @@ describe("#3617: who answered a card, and who can", () => {
     const no = { answer: false, decline: true };
     const canAnswer = [{ name: "noor" }];
     expect(await told(noor)).toEqual([MAY, MAY]);
+    // The question is in Noor's chat, so nobody else skips it either.
     for (const peer of [me, kit])
       expect(await told(peer)).toEqual([
         { you: no, canAnswer },
-        { you: no, canAnswer },
+        { you: MAY_NOT, canAnswer },
       ]);
     expect(await told(sam)).toEqual([
       { you: MAY_NOT, canAnswer },
@@ -3741,7 +3803,7 @@ describe("#3617: who answered a card, and who can", () => {
       expect(await send(peer)).toBe("Only Theo can send this email.");
     }
     // A device nobody was given may be its owner's own, so it is told how to make it so.
-    expect(await told(phone, id)).toEqual({ you: { answer: false, decline: true } });
+    expect(await told(phone, id)).toEqual({ you: MAY_NOT });
     expect(await send(phone)).toBe(
       "Only the person who connected desk@example.com can send this email. If that's you, use " +
         "Clawtrate on this bot's computer, or mark this device as yours there.",
@@ -4034,11 +4096,11 @@ describe("#3617: the owner's profile on a shared engine", () => {
     addPerson(e.db, "sam", "member", Date.now() + 1);
     expect(await shown(phone.peer)).toEqual([]);
     expect(await shown(me)).toEqual([TEA]);
-    expect(await add(phone.peer, "personal", "Likes coffee.")).toMatchObject({
-      ok: false,
-      reason: "Only the owner can change their profile.",
-    });
-    expect(await add(phone.peer, "bot", "Is Ada.")).toMatchObject({ ok: true });
+    for (const scope of ["personal", "bot"])
+      expect(await add(phone.peer, scope, "Likes coffee.")).toMatchObject({
+        ok: false,
+        reason: unmarkedChanges(undefined),
+      });
     expect(e.aboutOwner()).toBe(`- ${TEA}\n`);
 
     // The phone the owner marks as theirs shows it again.
@@ -4052,6 +4114,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     const { record, botsRoot, profile } = e;
     writeFileSync(join(profile, "USER.md"), `- ${TEA}\n- Likes jazz.\n- Likes chess.\n`);
     const options = { record, botsRoot, profile };
+    const token = deviceOf(e, "kit", ["read", "operate", "manage"]);
     const server = await serve(record, {
       readers: botReaders(options),
       callers: botCallers(options),
@@ -4080,6 +4143,9 @@ describe("#3617: the owner's profile on a shared engine", () => {
     addPerson(e.db, "sam", "member", Date.now() + 1);
     const before = e.aboutOwner();
     const { turnId } = mine;
+    // On a Manager's: a device that is nobody's is refused every change.
+    addPerson(e.db, "kit", "manager", Date.now() + 1);
+    const kits = (await welcomed(server.port, { credential: token })).peer;
     const shut = { ok: false, reason: "Only the owner can change their profile." };
     for (const [kind, payload] of [
       ["bot.memory.add", { scope: "personal", text: "Likes tennis." }],
@@ -4087,20 +4153,142 @@ describe("#3617: the owner's profile on a shared engine", () => {
       ["bot.memory.restore", { turnId, text: TEA }],
       ["bot.memory.revert", { turnId, text: "Likes folk." }],
     ] as const)
-      expect(await request(peer, "call", kind, { botId: e.ada, ...payload }), kind).toMatchObject(
+      expect(await request(kits, "call", kind, { botId: e.ada, ...payload }), kind).toMatchObject(
         shut,
       );
     expect(e.aboutOwner()).toBe(before);
     // The answer is the same whatever words a device guesses.
     const guess = { botId: e.ada, turnId, text: "Likes golf." };
-    expect(await request(peer, "call", "bot.memory.restore", guess)).toMatchObject(shut);
+    expect(await request(kits, "call", "bot.memory.restore", guess)).toMatchObject(shut);
     // The bot's own memory still says when an item changed.
     writeFileSync(join(botsRoot, e.ada, "MEMORY.md"), "- Keeps no plan.\n");
     const stale = { botId: e.ada, id: plan, text: null };
-    expect(await request(peer, "call", "bot.memory.item", stale)).toMatchObject({
+    expect(await request(kits, "call", "bot.memory.item", stale)).toMatchObject({
       ok: false,
       reason: "That memory changed since it was listed.",
     });
+  });
+});
+
+describe("#3617: a chat's notes on a shared engine", () => {
+  it("#3617: only the person whose chat it is changes its notes, and everyone who sees the bot's memory reads them", async () => {
+    const e = engine();
+    const { record, botsRoot, profile } = e;
+    const options = { record, botsRoot, profile };
+    const token = deviceOf(e, "kit", ["read", "operate", "manage"]);
+    const server = await serve(record, {
+      readers: botReaders(options),
+      callers: botCallers(options),
+    });
+    const me = await owner(server.port);
+    const kits = (await welcomed(server.port, { credential: token })).peer;
+    addPerson(e.db, "kit", "manager", Date.now() + 1);
+    const task = { scope: "task" };
+    for (const [peer, other, whose, from] of [
+      [me, kits, "the owner", OWNERS],
+      [kits, me, "kit", MANAGERS],
+    ] as const) {
+      const { taskId, turnId } = e.working(e.ada, from);
+      await e.call({ taskId, turnId }, rememberTool, { ...task, text: "Leave at nine." });
+      await e.call({ taskId, turnId }, rememberTool, { ...task, text: "Pack light." });
+      await e.call({ taskId, turnId }, rememberTool, { ...task, text: "Call Bo." });
+      await e.call({ taskId, turnId }, forgetTool, { ...task, item: "Call Bo." });
+      const later = { ...task, item: "Pack light.", text: "Pack for rain." };
+      await e.call({ taskId, turnId }, replaceMemoryTool, later);
+      e.end(turnId);
+      const path = join(botsRoot, e.ada, "memory", "tasks", `${taskId}.md`);
+      const notes = () => readFileSync(path, "utf8");
+      const listed = async (by: Peer) => {
+        const answer = await request(by, "read", "bot.memory", { botId: e.ada });
+        return (answer.value as { items: MemoryEntry[] }).items.filter(
+          (item) => item.taskId === taskId,
+        );
+      };
+      const items = await listed(other);
+      expect(items.map((item) => item.text)).toEqual(["Leave at nine.", "Pack for rain."]);
+      const marked = async (by: Peer) => (await listed(by)).map((item) => item.cantChange);
+      expect([await marked(other), await marked(peer)]).toEqual([
+        [true, true],
+        [undefined, undefined],
+      ]);
+      // So does what the bot's references list of a note saved from one.
+      const passage = { ...task, taskId, text: "The gate opens at six." };
+      const saved = { botId: e.ada, ...passage, from: { kind: "passage" } };
+      expect(await request(peer, "call", "bot.memory.add", saved)).toMatchObject({ ok: true });
+      for (const [by, cantChange] of [
+        [other, true],
+        [peer, undefined],
+      ] as const) {
+        const { value } = await request(by, "read", "bot.references", { botId: e.ada });
+        const { memory } = value as { memory: { taskId?: string; cantChange?: true }[] };
+        expect(memory.find((each) => each.taskId === taskId)!.cantChange).toBe(cantChange);
+      }
+      const before = notes();
+      const hash = hashText(before);
+      const changes: [kind: string, payload: Frame][] = [
+        ["bot.memory.add", { ...task, taskId, text: "Bring snacks." }],
+        ["bot.memory.item", { id: items[0]!.id, text: "Leave at ten." }],
+        ["bot.memory.item", { id: items[0]!.id, text: null }],
+        ["bot.memory.restore", { turnId, text: "Call Bo." }],
+        ["bot.memory.revert", { turnId, text: "Pack for rain." }],
+        ["bot.file.write", { name: `memory/tasks/${taskId}.md`, text: "- Leave at noon.\n", hash }],
+      ];
+      for (const [kind, payload] of changes)
+        expect(
+          await request(other, "call", kind, { botId: e.ada, ...payload }),
+          `${kind} in ${whose}'s`,
+        ).toMatchObject({
+          ok: false,
+          reason: `This is ${whose}'s chat. Only ${whose} can write here.`,
+        });
+      expect(notes()).toBe(before);
+      // The bot's own memory is not one chat's.
+      const own = { botId: e.ada, scope: "bot", text: `Is ${whose}'s too.` };
+      expect(await request(other, "call", "bot.memory.add", own)).toMatchObject({ ok: true });
+      for (const [kind, payload] of changes.filter(([, { text }]) => text !== null)) {
+        const given = kind === "bot.file.write" ? { ...payload, hash: hashText(notes()) } : payload;
+        expect(
+          await request(peer, "call", kind, { botId: e.ada, ...given }),
+          `${kind} by ${whose}`,
+        ).toMatchObject({ ok: true });
+      }
+      expect(notes()).toBe("- Leave at noon.\n");
+    }
+  });
+
+  it("#3617: the notes of a removed person's chat are the original owner's to change, as writing there is", async () => {
+    const e = engine();
+    const { record, botsRoot, profile } = e;
+    const options = { record, botsRoot, profile };
+    const token = deviceOf(e, "kit", ["read", "operate", "manage"]);
+    const server = await serve(record, { callers: botCallers(options) });
+    const me = await owner(server.port);
+    const kits = (await welcomed(server.port, { credential: token })).peer;
+    addPerson(e.db, "kit", "manager", Date.now() + 1);
+    addPerson(e.db, "theo", "manager", Date.now() + 1);
+    const { taskId } = e.working(e.ada, { ...MANAGERS, person: "theo" });
+    const add = (peer: Peer, text: string) =>
+      request(peer, "call", "bot.memory.add", { botId: e.ada, scope: "task", taskId, text });
+    expect(await add(me, "Leave at nine.")).toMatchObject({
+      reason: "This is theo's chat. Only theo can write here.",
+    });
+    e.db.exec("UPDATE people SET removed_at = 5 WHERE id = 'theo'");
+    expect(await add(kits, "Leave at nine.")).toMatchObject({
+      reason: "This is the owner's chat. Only the owner can write here.",
+    });
+    expect(await add(me, "Leave at nine.")).toMatchObject({ ok: true });
+  });
+
+  it("#3617: with one person on the engine any device that may change a bot's memory changes a chat's notes", async () => {
+    const e = engine();
+    const { record, botsRoot, profile } = e;
+    const options = { record, botsRoot, profile };
+    const token = deviceOf(e, "kit", ["read", "operate", "manage"]);
+    const server = await serve(record, { callers: botCallers(options) });
+    const { peer } = await welcomed(server.port, { credential: token });
+    const { taskId } = e.working(e.ada, OWNERS);
+    const note = { botId: e.ada, scope: "task", taskId, text: "Leave at nine." };
+    expect(await request(peer, "call", "bot.memory.add", note)).toMatchObject({ ok: true });
   });
 });
 
@@ -4110,6 +4298,7 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     const e = engine();
     const { record, botsRoot, profile } = e;
     const options = { record, botsRoot, profile };
+    const kit = deviceOf(e, "kit", ["read", "operate", "manage"]);
     const server = await serve(record, {
       readers: botReaders(options),
       callers: botCallers(options),
@@ -4121,7 +4310,7 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     type List = { items: MemoryEntry[]; unread: unknown[] };
     const list = async (peer: Peer) =>
       (await request(peer, "read", "profile.memory", {})).value as List;
-    return { ...e, me, phone, list };
+    return { ...e, me, phone, kit, port: server.port, list };
   }
 
   it("#4658: a device that isn't the owner's is refused the list, each change and each addition, and told nothing of what is kept", async () => {
@@ -4132,7 +4321,13 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     expect(tea).toMatchObject({ scope: "personal", text: TEA });
     addPerson(e.db, "sam", "member", Date.now() + 1);
     const before = e.aboutOwner();
-    const read = await request(peer, "read", "profile.memory", {});
+    expect(await request(peer, "call", "profile.memory.add", { text: TEA })).toMatchObject({
+      ok: false,
+      reason: unmarkedChanges(undefined),
+    });
+    addPerson(e.db, "kit", "manager", Date.now() + 1);
+    const kits = (await welcomed(e.port, { credential: e.kit })).peer;
+    const read = await request(kits, "read", "profile.memory", {});
     expect(read).toMatchObject({ ok: false, reason: "Only the owner can see their profile." });
     expect(read).not.toHaveProperty("value");
     const shut = { ok: false, reason: "Only the owner can change their profile." };
@@ -4143,7 +4338,7 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
       ["profile.memory.item", { id: "guess", text: null }],
       ["profile.memory.add", { text: TEA }],
     ] as const)
-      expect(await request(peer, "call", kind, payload), kind).toMatchObject(shut);
+      expect(await request(kits, "call", kind, payload), kind).toMatchObject(shut);
     expect(e.aboutOwner()).toBe(before);
     expect((await e.list(e.me)).items).toHaveLength(1);
 

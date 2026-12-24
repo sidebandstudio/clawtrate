@@ -250,8 +250,8 @@ test("#3784: words and a file typed in a new bot's stand-in chat stay across a l
 });
 
 // A draft can be kept for the listed conversation already, as on opening the chat again before its
-// conversation arrives: it stays its own, and what was typed in the stand-in stays apart.
-test("#3784: a draft kept for the listed conversation already is never overwritten by the stand-in's", async ({
+// conversation arrives: it stays first, and what was typed in the stand-in goes under it.
+test("#3784: a draft kept for the listed conversation already is never overwritten by the stand-in's, which goes under it", async ({
   page,
 }) => {
   const { bridge, standIn } = await openStandIn(page, "Stonecrop");
@@ -274,15 +274,18 @@ test("#3784: a draft kept for the listed conversation already is never overwritt
   );
   bridge.arrive();
   await expect.poll(() => bridge.opened()).toContain(listed);
-  // The listed conversation shows its own draft, and a keypress adds to it.
-  await expect(field(page)).toHaveValue(kept);
-  await field(page).press("End");
-  await page.keyboard.type("!");
+  // Both are one draft, and a keypress adds to it.
+  const both = `${kept}\n\n${WORDS}`;
+  await expect(field(page)).toHaveValue(both);
+  await field(page).evaluate((box: HTMLTextAreaElement) =>
+    box.setSelectionRange(box.value.length, box.value.length),
+  );
+  await field(page).press("!");
   await expect
     .poll(() => page.evaluate((name) => localStorage.getItem(name), target))
-    .toBe(`${kept}!`);
-  // What was typed in the stand-in stays with the stand-in, apart.
-  expect(await page.evaluate((name) => localStorage.getItem(name), own)).toBe(WORDS);
+    .toBe(`${both}!`);
+  // Nothing is left at the stand-in to come a second time.
+  expect(await page.evaluate((name) => localStorage.getItem(name), own)).toBeNull();
   expect(bridge.sent.filter((each) => each.type.startsWith("send"))).toEqual([]);
 });
 
@@ -509,4 +512,118 @@ test("#3815 review: a send whose link check answers after its conversation arriv
     .toBe(true);
   await expect.poll(() => bridge.sendAnswers).toEqual([false]);
   await expect(field(page)).toHaveValue("Original words and new words");
+});
+
+/** A second window over the same storage, its bridge held back as the first one's. */
+async function secondWindow(page: Page, bot: string) {
+  const other = await page.context().newPage();
+  const bridge = await holdMain(other);
+  bridge.hold(bot);
+  await other.goto(URL);
+  await botRow(other, bot).click();
+  await expect(field(other)).toBeEditable();
+  return { other, bridge };
+}
+
+/** What the browser keeps of the words at the task `key`. */
+const keptWordsAt = (page: Page, key: string) =>
+  page.evaluate((task) => {
+    const name = Object.keys(localStorage).find(
+      (each) => each.startsWith("clawtrate.draft.") && each.endsWith(`|${task}`),
+    );
+    return name === undefined ? null : localStorage.getItem(name);
+  }, key);
+
+test("#3877: words dictated in one window's stand-in go under a draft typed for the chat in a second window, never into it", async ({
+  page,
+}) => {
+  await page.addInitScript(() => Object.assign(window, { clawtrateScriptedCall: "on" }));
+  const { bridge, standIn } = await openStandIn(page, "Goosefoot");
+  const { other, bridge: second } = await secondWindow(page, "Goosefoot");
+  second.arrive();
+  await arrived(second, standIn);
+  await field(other).fill("Pick the beans");
+  const listed = second.listed("Goosefoot")!;
+  await expect.poll(() => keptWordsAt(other, listed)).toBe("Pick the beans");
+
+  await page.bringToFront();
+  const composer = page.getByTestId("composer");
+  await composer.getByRole("button", { name: "Dictate", exact: true }).click();
+  type Scripted = {
+    clawtrateScriptedCall: { speech: { microphoneOn: boolean; say(text: string): boolean } };
+  };
+  const listening = () =>
+    page.evaluate(() => (window as unknown as Scripted).clawtrateScriptedCall.speech.microphoneOn);
+  await expect.poll(listening).toBe(true);
+  await page.evaluate(() =>
+    (window as unknown as Scripted).clawtrateScriptedCall.speech.say("and the pots"),
+  );
+  await expect(page.getByTestId("dictation-words")).toContainText("and the pots");
+
+  bridge.arrive();
+  await arrived(bridge, standIn);
+  await expect(field(page)).toHaveValue(/^Pick the beans\n\nand the pots/i);
+  await expect.poll(() => keptWordsAt(page, listed)).toMatch(/^Pick the beans\n\nand the pots/i);
+  expect(await keptWordsAt(page, standIn)).toBeNull();
+  await expect(field(other)).toHaveValue("Pick the beans");
+});
+
+test("#3877: words typed for a new bot in two windows are one draft, and clearing it brings neither back", async ({
+  page,
+}) => {
+  await seedBot(URL, "Selfheal");
+  const { bridge, standIn } = await openStandIn(page, "Butterbur");
+  const { other, bridge: second } = await secondWindow(page, "Butterbur");
+  await field(page).fill("Water the beds");
+  await field(other).fill("Pick the beans");
+  await expect.poll(() => keptWordsAt(other, standIn)).toBe("Pick the beans");
+  bridge.arrive();
+  await arrived(bridge, standIn);
+  await expect(field(page)).toHaveValue("Water the beds\n\nPick the beans");
+  second.arrive();
+  await arrived(second, standIn);
+  await expect(field(other)).toHaveValue("Water the beds\n\nPick the beans");
+
+  // Cleared, left and opened again, and after a reload: the box stays empty.
+  await field(other).fill("");
+  await botRow(other, "Selfheal").click();
+  await expect(field(other)).toHaveAccessibleName(/Selfheal/);
+  await botRow(other, "Butterbur").click();
+  await expect(field(other)).toHaveAccessibleName(/Butterbur/);
+  await expect(field(other)).toHaveValue("");
+  await other.reload();
+  await botRow(other, "Butterbur").click();
+  await expect(field(other)).toBeEditable();
+  await expect(field(other)).toHaveValue("");
+});
+
+test("#3877: with the browser's storage full as a new bot's chat arrives, its draft is there, also after a reload", async ({
+  page,
+}) => {
+  const { bridge, standIn } = await openStandIn(page, "Hawkbit");
+  await field(page).fill(WORDS);
+  await expect.poll(() => keptWordsAt(page, standIn)).toBe(WORDS);
+  // Filled to the last character it takes.
+  await page.evaluate(() => {
+    let text = "";
+    for (let size = 1 << 23; size >= 1; size >>= 1)
+      try {
+        localStorage.setItem("filler", text + "x".repeat(size));
+        text += "x".repeat(size);
+      } catch {
+        // No room for that much more: half of it next.
+      }
+  });
+  bridge.arrive();
+  await arrived(bridge, standIn);
+  await expect(field(page)).toHaveValue(WORDS);
+  await page.reload();
+  await botRow(page, "Hawkbit").click();
+  await expect(field(page)).toHaveValue(WORDS);
+  // Typed on, sent or cleared there, it is that chat's: cleared, it stays so.
+  await field(page).fill("");
+  await page.reload();
+  await botRow(page, "Hawkbit").click();
+  await expect(field(page)).toBeEditable();
+  await expect(field(page)).toHaveValue("");
 });

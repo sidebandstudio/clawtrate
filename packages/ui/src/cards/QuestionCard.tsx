@@ -533,7 +533,7 @@ function PendingQuestion({
           </div>
         );
       })}
-      {readOnly && (
+      {readOnly && !env.othersChat && (
         <>
           <p className="request-ended">{QUESTION_WORDS.readOnly}</p>
           {!env.connection.fullPairing && !env.connection.engine && (

@@ -584,15 +584,17 @@ function listedOf({ listed }: Payload): ListedReference | undefined {
 const seesProfile = (record: EngineRecord, caller: Caller | undefined): boolean =>
   caller === undefined || caller.owner === true || !record.view((state) => state.team());
 
-/** Where the bot's memory is for `caller`: shut from the profile for one who may not see it. */
+/**
+ * Where the bot's memory is for `caller`: shut from the profile for one who may not see it, and with
+ * a chat's notes changed only by the person whose chat it is.
+ */
 function placeFor(
   { record, botsRoot, profile }: { record: EngineRecord; botsRoot: string; profile?: string },
   caller: Caller | undefined,
 ): MemoryPlace {
-  if (profile === undefined) return { record, botsRoot };
-  return seesProfile(record, caller)
-    ? { record, botsRoot, profile }
-    : { record, botsRoot, shutProfile: profile };
+  const place = { record, botsRoot, ...(caller?.cantWrite && { cantNote: caller.cantWrite }) };
+  if (profile === undefined) return place;
+  return seesProfile(record, caller) ? { ...place, profile } : { ...place, shutProfile: profile };
 }
 
 /** A request about the person's profile alone; whoever may not see it is refused with `shut`. */
@@ -992,6 +994,7 @@ function botReferences(
         id: item.id,
         scope: item.scope,
         ...(item.taskId === undefined ? {} : { taskId: item.taskId }),
+        ...(item.cantChange && { cantChange: item.cantChange }),
         text: item.text,
         from: source.from,
         updatedAt: item.updatedAt,
@@ -1042,7 +1045,7 @@ export function botCallers(options: {
 }): Record<string, DirectRequest> {
   const { record, botsRoot, shared } = options;
   const callers: Record<string, DirectRequest> = {
-    "bot.file.write": aboutReadyBot(record, (botId, payload) => {
+    "bot.file.write": aboutReadyBot(record, (botId, payload, caller) => {
       // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
@@ -1053,7 +1056,8 @@ export function botCallers(options: {
       }
       const name = payloadText(payload, "name");
       const text = payloadText(payload, "text");
-      const written = writtenByPerson(options, botId, name, text, Date.now(), () =>
+      const place = placeFor(options, caller);
+      const written = writtenByPerson(place, botId, name, text, Date.now(), () =>
         writeBotFile(botsRoot, botId, name, text, hash),
       );
       // A bot a bot made can no longer be undone once a client has written to it.

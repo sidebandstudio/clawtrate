@@ -478,10 +478,7 @@ const SQL_NOT_FROM = `SELECT 1 FROM messages
            WHERE id = ?1 AND title_person IS NOT NULL AND title_person IS NOT ?2
            LIMIT 1`;
 const SQL_TITLE = "SELECT title_person, title_source FROM tasks WHERE id = ?";
-const SQL_OWN_CHATS = `SELECT id FROM tasks WHERE person_id = ?1 AND NOT EXISTS (
-             SELECT 1 FROM messages WHERE messages.task_id = tasks.id AND role = 'person'
-               AND from_bot IS NULL AND source IS NULL AND answers_json IS NULL
-               AND ${WHOSE} IS NOT ?1)`;
+const SQL_CHATS_FROM = "SELECT id, person_id FROM tasks WHERE person_id IS NOT NULL";
 const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, ${PERSON_WROTE} AS wrote,
              ${UNKNOWN_WORDS} AS unknown
            FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
@@ -692,11 +689,11 @@ export function stateView(
       const person = stmt(db, "SELECT person_id FROM tasks WHERE id = ?").get(taskId)?.person_id;
       return person == null ? null : String(person);
     },
-    ownChats: (person) =>
-      new Set(
-        stmt(db, SQL_OWN_CHATS)
-          .all(person)
-          .map((row) => String(row.id)),
+    chatsFrom: () =>
+      new Map(
+        stmt(db, SQL_CHATS_FROM)
+          .all()
+          .map((row) => [String(row.id), String(row.person_id)]),
       ),
     writersOf(messageIds) {
       const owner = readMeta(db, LOCAL_PERSON) ?? null;

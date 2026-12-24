@@ -425,6 +425,44 @@ for (const key of ["Enter", "Space"])
         .toEqual(key === "Enter" ? ["Mine", LINKED] : [`Mine\n\n${LINKED}`]);
     });
 
+for (const by of ["mouse", "touch", "screen reader"] as const)
+  test(`#5002: a mouse press on Send from before a link's words came sends nothing; a new one by ${by} sends`, async ({
+    page,
+  }) => {
+    await onStudio(page);
+    await input(page).fill("Mine");
+    const send = page.getByTestId("send");
+    const box = (await send.boundingBox())!;
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await link(page);
+    await expect(input(page)).toHaveValue(`Mine\n\n${LINKED}`);
+    await page.mouse.up();
+    await settle(page);
+    expect(await sent(page)).toEqual([]);
+    if (by === "mouse") await send.click();
+    else if (by === "touch") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [middle] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    // A screen reader presses with a click alone: no pointer goes down before it.
+    else await send.dispatchEvent("click");
+    await expect.poll(() => sent(page)).toEqual([`Mine\n\n${LINKED}`]);
+  });
+
+test("#5002: a click on Send that counts as one, with no pointer down before it, sends a link's words", async ({
+  page,
+}) => {
+  await onStudio(page);
+  await link(page);
+  await expect(input(page)).toHaveValue(LINKED);
+  // As some screen readers click: a click of one, with no press here before it.
+  await page.getByTestId("send").dispatchEvent("click", { detail: 1 });
+  await expect.poll(() => sent(page)).toEqual([LINKED]);
+});
+
 test("#103: Enter held on How to send opens its menu and sends nothing", async ({ page }) => {
   await openFixture(page, `scene=run-working&${OTTO_DISK}&panel=closed&engine=on`);
   await input(page).fill("Mine");
@@ -791,5 +829,55 @@ test.describe("In one pane", () => {
     await openIt(page).click();
     await expect(input(page)).toHaveValue("Check the backups");
     expect(await asked(page)).toEqual(["studio"]);
+  });
+
+  test("#4977: over a chat, a link's wait is said once, and its offer once as Work closes", async ({
+    page,
+  }) => {
+    await cold(page);
+    await showList(page);
+    await row(page, "Pip", "This Mac").click();
+    await expect(input(page)).toBeVisible();
+    await watchLiveRegions(page);
+    // Whenever the page changes, a shadow over the chat that holds no notice, as while a held link
+    // turns from its wait into its offer.
+    await page.evaluate(() => {
+      const at = window as unknown as { emptyShadows: number };
+      at.emptyShadows = 0;
+      const NOTICE = '[data-testid="rail-notice"]';
+      new MutationObserver(() => {
+        for (const float of document.querySelectorAll("body > div"))
+          if (getComputedStyle(float).position === "fixed")
+            for (const box of [float, ...float.querySelectorAll("*")])
+              if (
+                getComputedStyle(box).boxShadow !== "none" &&
+                !box.closest(NOTICE) &&
+                !box.querySelector(NOTICE)
+              )
+                at.emptyShadows += 1;
+      }).observe(document.body, { subtree: true, childList: true });
+    });
+    await link(page);
+    await expect(notice(page)).toHaveText(WAITS);
+    await expect.poll(() => timesSaid(page, WAITS)).toBe(1);
+    await page.getByRole("button", { name: "Show work panel" }).first().click();
+    const work = page.getByRole("dialog", { name: "Work" });
+    await expect(work).toBeVisible();
+    await connects(page, "studio");
+    await expect(notice(page)).toContainText(READY);
+    await settle(page);
+    expect(await timesSaid(page, READY), "not under Work").toBe(0);
+    await work.getByRole("button", { name: "Close work panel" }).click();
+    await expect(work).toBeHidden();
+    // Somewhere a screen reader reaches: not in the sidebar, which isn't drawn beside a chat.
+    await expect(page.getByRole("status").filter({ hasText: READY })).toHaveCount(1);
+    await expect.poll(() => timesSaid(page, READY)).toBe(1);
+    await settle(page);
+    expect(await timesSaid(page, WAITS)).toBe(1);
+    expect(await timesSaid(page, READY)).toBe(1);
+    expect(await asked(page)).toEqual([]);
+    expect(
+      await page.evaluate(() => (window as unknown as { emptyShadows: number }).emptyShadows),
+    ).toBe(0);
   });
 });

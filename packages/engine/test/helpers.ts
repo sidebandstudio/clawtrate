@@ -9,11 +9,13 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** No record kept whose a routine of several people's words is before `KEPT_FOR_MIGRATION`. */
+export const BEFORE_KEPT_FOR = "ALTER TABLE check_ins DROP COLUMN kept_for;";
 /**
  * No record kept the bots others deleted, or which device a bot was changed from, before its
  * migration (`DELETED_BOTS_MIGRATION`).
  */
-export const BEFORE_DELETED_BOTS = `DROP TABLE deleted_bots;
+export const BEFORE_DELETED_BOTS = `${BEFORE_KEPT_FOR} DROP TABLE deleted_bots;
   ALTER TABLE bot_changes DROP COLUMN device_id;
   ALTER TABLE bot_changes DROP COLUMN device_name;
   ALTER TABLE bot_changes DROP COLUMN devices_differ;`;
@@ -243,7 +245,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_DELETED_BOTS;
+export const BEFORE_LAST_MIGRATION = BEFORE_KEPT_FOR;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
