@@ -276,6 +276,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
     ...(task.cantWrite === true && { cantWrite: true as const }),
+    ...(task.waitsForOthers === true && { waitsForOthers: true as const }),
     ...(task.cantWrite === true && task.whose && { whose: task.whose }),
   };
 }

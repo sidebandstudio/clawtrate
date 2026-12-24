@@ -33,6 +33,7 @@ import type {
   Message,
   Payload,
   RefusalKind,
+  ShellAsking,
   StoredEvent,
   TargetEnd,
   Task,
@@ -312,6 +313,11 @@ export interface StateView
   chatFrom(taskId: string): string | null;
   /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */
   chatsFrom(): ReadonlyMap<string, string>;
+  /** The first open request of the task that `takes` says yes to, as the list carries it. */
+  askingFrom(
+    taskId: string,
+    takes: (turnId: string, requestId: string) => boolean,
+  ): ShellAsking | undefined;
   /**
    * Of each of these messages, by its id, whose words it holds (`speakerOf`) and who sent it: null
    * for nobody's device, undefined for a message no person sent. One with no person from before

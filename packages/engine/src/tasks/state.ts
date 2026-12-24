@@ -215,38 +215,59 @@ function openRequests(db: DatabaseSync): {
     if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
   }
   const asks = new Map<string, ShellAsking>();
-  for (const [taskId, { row, running }] of picked) {
-    const kept =
-      row.action_json == null
-        ? undefined
-        : (JSON.parse(String(row.action_json)) as RequestAction & {
-            ownerOnly?: true;
-            byOwner?: true;
-            stopAsking?: string;
-          });
-    const action = askedAction(kept);
-    const approval = row.kind === "approval";
-    const prompt = String(row.prompt);
-    asks.set(taskId, {
-      requestId: String(row.id),
-      turnId: String(row.turn_id),
-      kind: approval ? "approval" : "question",
-      // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
-      prompt: asksInLines(String(row.id), kept, prompt)
-        ? ownersQuestion(prompt)
-        : approval
-          ? askedPrompt(prompt, action)
-          : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
-      ...(!approval && { inWords: true }),
-      createdAt: Number(row.created_at),
-      ...(action === undefined ? {} : { action }),
-      ...(kept?.ownerOnly === true && { ownerOnly: true }),
-      ...(kept?.byOwner === true && { byOwner: true }),
-      ...(running && { live: true }),
-      ...(kept?.stopAsking !== undefined && { stopAsking: true }),
-    });
-  }
+  for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
   return { asks, open };
+}
+
+/** An open request as the list carries it, from its row; `running` while its turn still is. */
+function askingOf(row: Row, running: boolean): ShellAsking {
+  const kept =
+    row.action_json == null
+      ? undefined
+      : (JSON.parse(String(row.action_json)) as RequestAction & {
+          ownerOnly?: true;
+          byOwner?: true;
+          stopAsking?: string;
+        });
+  const action = askedAction(kept);
+  const approval = row.kind === "approval";
+  const prompt = String(row.prompt);
+  return {
+    requestId: String(row.id),
+    turnId: String(row.turn_id),
+    kind: approval ? "approval" : "question",
+    // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
+    prompt: asksInLines(String(row.id), kept, prompt)
+      ? ownersQuestion(prompt)
+      : approval
+        ? askedPrompt(prompt, action)
+        : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
+    ...(!approval && { inWords: true }),
+    createdAt: Number(row.created_at),
+    ...(action === undefined ? {} : { action }),
+    ...(kept?.ownerOnly === true && { ownerOnly: true }),
+    ...(kept?.byOwner === true && { byOwner: true }),
+    ...(running && { live: true }),
+    ...(kept?.stopAsking !== undefined && { stopAsking: true }),
+  };
+}
+
+/** The first open request of the task that `takes` says yes to, its running turn's before others'. */
+export function askingFrom(
+  db: DatabaseSync,
+  taskId: string,
+  takes: (turnId: string, requestId: string) => boolean,
+): ShellAsking | undefined {
+  const rows = db
+    .prepare(
+      `SELECT requests.*, turns.status = 'running' AS running
+       FROM requests JOIN turns ON turns.id = requests.turn_id
+       WHERE requests.task_id = ? AND requests.status = 'open'
+       ORDER BY running DESC, requests.rowid`,
+    )
+    .all(taskId);
+  const row = rows.find((each) => takes(String(each.turn_id), String(each.id)));
+  return row && askingOf(row, row.running === 1);
 }
 
 /**

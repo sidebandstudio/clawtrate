@@ -31,7 +31,7 @@ import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { chainOf } from "./tasks/chain.ts";
-import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
+import { askingFrom, markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import {
@@ -690,6 +690,7 @@ export function stateView(
       const person = stmt(db, "SELECT person_id FROM tasks WHERE id = ?").get(taskId)?.person_id;
       return person == null ? null : String(person);
     },
+    askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     chatsFrom: () =>
       new Map(
         stmt(db, SQL_CHATS_FROM)
