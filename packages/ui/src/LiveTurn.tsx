@@ -7,6 +7,7 @@
 import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
+import { canOperate } from "./access.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
 import { modelsOf } from "./bots/words.ts";
@@ -16,6 +17,7 @@ import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./help-context.tsx";
 import {
+  chatsOwnModel,
   echoesRunError,
   gatewayStamp,
   type ComputerUseChange,
@@ -970,7 +972,17 @@ function RunEndingCard({
   const also =
     ending.kind === "turn-limit" ? stoppedWithLines(run, (key) => botOfSession(bots, key)) : [];
   // A refused model: the menu of the model the run went by, as a model the gateway couldn't run offers it.
-  const ways = run.retryGatewayChanged ? [] : refused ? (["model"] as const) : (notRun?.ways ?? []);
+  // On the engine, each only where the menu it leads to can be used: a chat's own model by who may
+  // change that chat, and what is the bot's by who may change bots.
+  const usable = (way: "model" | "account") => {
+    if (connection?.engine !== true) return true;
+    const state = bridge.getState();
+    if (way !== "model" || !chatsOwnModel(state, bot.id, taskKey)) return connection.canManage;
+    const task = state.tasksByBot[bot.id]?.find((each) => each.key === taskKey);
+    return canOperate(connection) && !task?.cantChange;
+  };
+  const offered = refused ? (["model"] as const) : (notRun?.ways ?? []);
+  const ways = run.retryGatewayChanged ? [] : offered.filter(usable);
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const helpable =

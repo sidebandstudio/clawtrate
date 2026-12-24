@@ -55,6 +55,7 @@ export function InPlaceField({
   multiline = false,
   className,
   testId,
+  saves = true,
   onSave,
   onDone,
 }: {
@@ -72,6 +73,8 @@ export function InPlaceField({
   multiline?: boolean;
   className: string;
   testId: string;
+  /** False while the value can't be changed here: the field keeps its text and sends nothing. */
+  saves?: boolean;
   /** Throws to keep the field open with the error's words under it. */
   onSave: (text: string) => Promise<void>;
   /** `saved` is false when nothing was sent. */
@@ -92,7 +95,7 @@ export function InPlaceField({
   }, []);
 
   const commit = async () => {
-    if (busy || settled.current) return;
+    if (busy || settled.current || !saves) return;
     if (!allowEmpty && emptyWords && !plain(text)) {
       setRefused(true);
       setError(emptyWords);
@@ -173,7 +176,7 @@ export function InPlaceField({
             className="button"
             data-variant="primary"
             data-size="sm"
-            disabled={busy}
+            disabled={busy || !saves}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void commit()}
           >
