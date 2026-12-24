@@ -17,6 +17,7 @@ import {
 import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
+import { sleep } from "./fixtures/waits.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { engine, peer, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
@@ -28,7 +29,6 @@ import { createProfileReader } from "../src/profile-read.ts";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
-import { sleep } from "./fixtures/waits.ts";
 
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("react-native", async () => ({
