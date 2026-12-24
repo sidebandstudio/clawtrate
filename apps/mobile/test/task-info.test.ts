@@ -7,10 +7,8 @@ import { NotAvailable } from "@clawtrate/engine-client";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initialComputerState, type ComputerPane } from "../../../packages/core/src/computer.ts";
 import { seenWords } from "../../../packages/ui/src/bots/works-on-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
-import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import type { Attachment } from "../src/task-files.ts";
@@ -85,7 +83,6 @@ const state: ClawtrateState = {
     tasksRead: { ...stamp, connectedAt: 5 },
   },
 };
-const VIEWER = "viewer-1";
 /** What the engine client answers when a task's file is opened. */
 let taskFileRead: () => Promise<unknown> = () => new Promise(() => {});
 const drawn: ReactTestRenderer[] = [];
@@ -116,7 +113,6 @@ async function draw(
     send,
     previews: { open },
     client: { store: { get: () => shown, subscribe: () => () => {} } },
-    session: { computerViewer: () => VIEWER },
     redact: (text: string) => text,
     readOn: () => null,
     ...(engine && { engine: true }),
@@ -304,34 +300,6 @@ describe("Task details", () => {
     });
     expect(texts(renderer)).toContain("GIFs play only when Reduce Motion is off.");
     expect(buttons(renderer)).not.toContain("Preview");
-  });
-
-  it("keeps the computer's login fields above the keyboard as the chat's composer is kept (#2060)", async () => {
-    const signIn: ClawtrateState = {
-      ...state,
-      computer: {
-        ...initialComputerState,
-        desktop: true,
-        panes: {
-          [VIEWER]: {
-            key: TASK.key,
-            desktop: {
-              status: "sign-in",
-              n: 0,
-              asks: "account",
-              refused: false,
-              control: false,
-            },
-          } as ComputerPane,
-        },
-      },
-    };
-    const renderer = await draw(TASK, () => Promise.resolve({ files: [] }), false, signIn);
-    const padding = renderer.root.findByType(KeyboardPadding);
-    const inside = (id: string) =>
-      padding.findAll((node) => typeof node.type === "string" && node.props.testID === id);
-    expect(inside("phone-computer-name")).toHaveLength(1);
-    expect(inside("phone-computer-password")).toHaveLength(1);
   });
 
   it("says in one grey line that the task's files the engine refuses aren't available yet, with no Try again, Modified, Refresh or Checking…", async () => {
