@@ -75,10 +75,8 @@ export const SERVICE_WORDS = {
   filesDirectLine: (service: ChatServiceName) =>
     `Up to ${CHAT_FILE_MAX_BYTES[service] / 1024 / 1024} MB each, both ways, in your direct messages.`,
   faceName: "Use its own name",
-  faceLine: {
-    slack: "Answers in Slack carry the bot's name.",
-    discord: "Answers in Discord come from Clawtrate and say the bot's name.",
-  },
+  /** Slack alone: Discord shows every answer as Clawtrate's. */
+  faceLine: "Answers in Slack carry the bot's name.",
   /** From the person's own conversation in Slack: it waits for a mention in the channel. */
   linkChannel: "Link a channel",
   linkChannelAsking: "Asking Slack…",
@@ -397,6 +395,10 @@ export function movedWords(
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The engine's refusals that say no more than the note, the row or the card of an ended linking. */
+const OVER = ["Nothing was linked.", "This can't be finished any more. Start again."];
+export const onlySaysOver = (refusal: string): boolean => OVER.includes(refusal);
 
 /** The note a row keeps once linking ended with nothing linked. */
 export function endedNote(linking: ServiceLinking | null, service: ChatServiceName): string | null {

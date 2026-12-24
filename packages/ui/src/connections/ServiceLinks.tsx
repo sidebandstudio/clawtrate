@@ -63,6 +63,7 @@ import {
   movedWords,
   needsWords,
   noBotsLine,
+  onlySaysOver,
   placeName,
   placeTitle,
   placeWords,
@@ -188,10 +189,6 @@ const stoppedBy = ({ trouble }: ServiceLink, links: readonly ServiceLink[]) =>
     ? "ended"
     : trouble;
 
-/** Linking that ended because its time ran out. */
-const ranOut = (linking: ServiceLinking | null | undefined) =>
-  linking?.step === "ended" && linking.why === "expired";
-
 export function useServiceLinks({
   bots,
   first,
@@ -213,8 +210,11 @@ export function useServiceLinks({
   /** On the list, a row for each of `places`. */
   rows: ReactNode;
   places: readonly ServicePlace[];
-  /** Under the list, what a press on a card was refused with. */
-  refused: ReactNode;
+  /**
+   * Under the list, what a press on a card was refused with, or that nothing could be linked where no
+   * row says it. `listed`: the list shows `rows`.
+   */
+  refused: (listed: boolean) => ReactNode;
   /** Over the list, the step of linking that asks something, or how it ended. */
   card: ReactNode;
   apps: readonly ServiceApp[];
@@ -375,11 +375,18 @@ export function useServiceLinks({
     endSaid.current = words;
   });
 
-  // A Link pressed too late is refused as its time runs out: the card says it, whichever comes first.
-  const late = saw && ranOut(linking);
+  // Its time ran out: the card says it, whatever it was refused before.
+  const ended = saw && linking?.step === "ended" ? linking : null;
+  const late = ended?.why === "expired";
   useEffect(() => {
     if (late) setAnswer(null);
   }, [late]);
+  // A refusal that only says it is over goes once its end is shown, whichever comes first. One that
+  // says why stays.
+  const doubled = ended !== null && answer !== null && onlySaysOver(answer);
+  useEffect(() => {
+    if (doubled) setAnswer(null);
+  }, [doubled]);
 
   // The button that opened a card may have gone with it: the keyboard goes to the page's title.
   useEffect(() => {
@@ -392,7 +399,7 @@ export function useServiceLinks({
   }, [turnOnAt]);
 
   if (!links || offered.length === 0)
-    return { rows: null, places: [], refused: null, card: null, apps: [], page: null };
+    return { rows: null, places: [], refused: () => null, card: null, apps: [], page: null };
 
   const go = (next: ServicePage | null) => {
     const from = page && !next ? `[data-page="${CSS.escape(connectionPage(rowKey(page)))}"]` : null;
@@ -505,9 +512,7 @@ export function useServiceLinks({
               stamp,
             }),
           null,
-        ).then((made) => {
-          if (!made && ranOut(bridge.getState().serviceLinks?.linking)) setAnswer(null);
-        });
+        );
       }}
       onAgain={() => {
         const from = links.links.find((each) => each.id === channelFrom && ownChat(each));
@@ -582,13 +587,19 @@ export function useServiceLinks({
   });
 
   // A card over the page says itself what it was refused with.
-  const answerLine = answer && !dialog && (
+  const answerLine = answer && !doubled && !dialog && (
     <p className="cx-line cx-answer" role="alert">
       {answer}
     </p>
   );
 
-  if (!shownService) return { rows, places, refused: answerLine, card: dialog, apps, page: null };
+  const refused = (listed: boolean) => {
+    const onRow = listed && groups.some((group) => group.service === ended?.service);
+    if (answerLine || ended?.why !== "refused" || !endedWords || onRow) return answerLine;
+    return <p className="cx-line cx-answer">{endedWords}</p>;
+  };
+
+  if (!shownService) return { rows, places, refused, card: dialog, apps, page: null };
 
   const { service } = shownService;
   // A page opened before anything was linked shows the first link made there.
@@ -666,7 +677,7 @@ export function useServiceLinks({
     return {
       rows,
       places,
-      refused: null,
+      refused: () => null,
       card: null,
       apps,
       page: {
@@ -984,6 +995,8 @@ export function useServiceLinks({
       answered();
       // The button pressed went with its row.
       if (past) landOnTitle();
+      // How a linking ended before this is no news any more.
+      if (done && step === null) setSawOn(null);
       if (!done || !last) return;
       if (!elsewhere && !past) setUnlinked(service);
       // Only from the page it was asked on: to the offer to link again, or, with another
@@ -995,7 +1008,7 @@ export function useServiceLinks({
   return {
     rows,
     places,
-    refused: null,
+    refused: () => null,
     card: null,
     apps,
     page: {
@@ -1074,11 +1087,13 @@ export function useServiceLinks({
                   line={SERVICE_WORDS.askLine[service]}
                 />
                 <SettingsRow icon={<DownloadIcon />} title={files.name} line={files.line} />
-                <SettingsRow
-                  icon={<PersonIcon />}
-                  title={SERVICE_WORDS.faceName}
-                  line={SERVICE_WORDS.faceLine[service]}
-                />
+                {service === "slack" && (
+                  <SettingsRow
+                    icon={<PersonIcon />}
+                    title={SERVICE_WORDS.faceName}
+                    line={SERVICE_WORDS.faceLine}
+                  />
+                )}
                 {live.some((each) => !each.direct) && (
                   <SettingsRow
                     icon={<EyeIcon />}

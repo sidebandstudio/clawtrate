@@ -251,14 +251,22 @@ export const hasAccess = (account: GoogleAccount, botId: string): boolean =>
 export const holds = (account: GoogleAccount, botId: string): boolean =>
   accessOf(account, botId)?.stored === true;
 
+/** What the desktop app puts before an error's words: Electron's own, then the error's name and code. */
+const OVER_IPC = /^Error invoking remote method '[^']*': (?:(\w+)(?: \[\w+\])?: )?/;
+
 /**
  * What a change that failed says: the refusal's own words, or that no answer came. The desktop app
- * passes only an error's words, after Electron's own, so the words decide too.
+ * passes only an error's words, after Electron's own, so the words decide too. A fault of the
+ * program's own says nothing a person can use, and the engine calls one of its own only `failed`:
+ * both are told as no answer.
  */
 export function changeFailed(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
-  const lost = error instanceof Error && error.name === "OutcomeUnknownError";
-  return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : text;
+  const name = OVER_IPC.exec(text)?.[1] ?? (error instanceof Error ? error.name : "");
+  const words = text.replace(OVER_IPC, "");
+  const lost =
+    words === "failed" || /^(?:OutcomeUnknown|Type|Range|Reference|Syntax)Error$/.test(name);
+  return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : words;
 }
 
 /** What an attempt was, as its row names it. */
