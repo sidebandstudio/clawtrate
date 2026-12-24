@@ -1244,7 +1244,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     try {
       endAbandoned(folder, version, options.programRoot);
     } catch {
-      log?.(SWITCH_NOT_ENDED_LINE);
+      try {
+        log?.(SWITCH_NOT_ENDED_LINE);
+      } catch {
+        // Nor does a log that fails.
+      }
     }
     // No agent program is looked at until a client follows the shell.
   } catch (error) {
