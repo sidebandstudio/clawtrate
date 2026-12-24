@@ -27,11 +27,13 @@ describe("the address of a person's own conversation with the app", () => {
     );
   });
 
-  it("#4187: is the page of the person's own messages in Discord, with no id in it", () => {
-    for (const workspaceId of ["@me", "880000000000000001"])
-      expect(chatDirectAddress({ service: "discord", workspaceId })).toBe(
-        "https://discord.com/channels/@me",
-      );
+  it("#5450: is the app's profile in Discord, or without an id of Discord's the person's own messages", () => {
+    const at = { service: "discord", workspaceId: "@me" } as const;
+    expect(chatDirectAddress({ ...at, appId: "900000000000000001" })).toBe(
+      "https://discord.com/users/900000000000000001",
+    );
+    for (const appId of [undefined, "", "@me", "A0CLAWTRATE", "9000000000000001/../1", "1\n"])
+      expect(chatDirectAddress({ ...at, appId }), appId).toBe("https://discord.com/channels/@me");
   });
 
   it("#4187: is none in Slack without the app's id, or for an id that isn't Slack's", () => {
