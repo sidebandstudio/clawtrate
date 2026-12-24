@@ -166,7 +166,7 @@ test("F-231: downloading an offered update enables restart for that version", as
   await expect(restart).toBeVisible();
   await restart.click();
   const confirmation = page.getByRole("alertdialog");
-  await expect(confirmation).toContainText("install version 0.2.0 and reopen");
+  await expect(confirmation).toContainText("installs version 0.2.0 and opens again");
   await confirmation.getByRole("button", { name: "Restart", exact: true }).click();
   await expect(page.getByRole("group", { name: "Update status" })).toContainText(
     "Preparing Clawtrate 0.2.0 for restart",

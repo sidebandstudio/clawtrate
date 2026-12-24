@@ -858,7 +858,7 @@ export function Updates({
           fallbackFocus={result}
           title="Restart to update?"
           action="Restart"
-          text={`Restart asks Clawtrate to install version ${versionLabel(state.version, s.selectedTrack)} and reopen.${capability.completesOnQuit ? " If macOS stages the update, it can install the next time Clawtrate quits." : ""}`}
+          text={`Clawtrate closes, installs version ${versionLabel(state.version, s.selectedTrack)} and opens again.${capability.completesOnQuit ? " If that doesn't finish, it may install the next time you quit." : ""}`}
           details={waitingMessages}
           onCancel={() => setConfirmId(null)}
           onAction={() => {
