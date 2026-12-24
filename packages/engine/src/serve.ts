@@ -43,6 +43,7 @@ import { KEY_GONE, KEY_UNREADABLE } from "./key-words.ts";
 import type { ComputerHost } from "./computer.ts";
 import { logTo, startEngine, SYSTEM_CLOCK, type Engine } from "./start.ts";
 import type { StartUpdate } from "./update-calls.ts";
+import { lastUpdateJson, lastUpdateLine, type UpdateSaid } from "./update-status.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
 import { TUNNEL_NOT_AVAILABLE, type TunnelStarter } from "./tunnel/tunnel.ts";
 
@@ -1023,18 +1024,28 @@ async function pairHere(
 /**
  * Prints the engine's port and id, and whether sharing is on. With `--json`, one object: `running`
  * and `home`, and for a running engine its port, id, version, sharing, devices and tunnel; with
- * none running, `{ running: false, home }` and the exit code 1, as the sentence has. Gives the
- * exit code.
+ * none running, `{ running: false, home }` and the exit code 1, as the sentence has. Each has
+ * `lastUpdate`, and the sentences end with it, but for an engine not open to apps, whose own line
+ * says what its update came to. Gives the exit code.
  */
 export async function runStatus(
   options: ControlCommandOptions & {
     /** How the service that runs a home is, when no engine answers there (`serviceStateOf`). */
     serviceState?: (home: string) => Promise<ServiceState | undefined>;
+    /** How the last update of this program ended (`lastUpdateOf`); none for one not from a release. */
+    lastUpdate?: (home: string) => UpdateSaid | undefined;
   },
 ): Promise<number> {
   const values = parseControlArgs(options.argv, false, true);
   const home = homeOf(values.home, options.personHome);
   const json = values.json === true;
+  const updated = options.lastUpdate?.(home);
+  const lastUpdate = lastUpdateJson(updated);
+  /** Its line after `said`, of an engine on `version`. */
+  const withUpdate = (said: string, version?: string): string => {
+    const command = `${options.program ?? PROGRAM_NAME} update${homeFlag(values.home)}`;
+    return updated === undefined ? said : `${said}\n${lastUpdateLine(updated, command, version)}`;
+  };
   // An engine not open to apps answers its status with why (`ClosedControl`), never `ok`.
   const closed = await askControl(home, { request: "status" }, options.platform).catch(
     () => undefined,
@@ -1042,7 +1053,7 @@ export async function runStatus(
   if (closed?.ok === false && (closed.reason === "settling" || closed.reason === "held")) {
     options.stdout.write(
       json
-        ? `${JSON.stringify(closedStatus(home, closed))}\n`
+        ? `${JSON.stringify({ ...closedStatus(home, closed), lastUpdate })}\n`
         : closedLine(closed, options.program),
     );
     return 1;
@@ -1058,20 +1069,20 @@ export async function runStatus(
     const down = service === "unloaded" || service === "stopped" ? service : undefined;
     if (json) {
       options.stdout.write(
-        `${JSON.stringify({ running: false, home, ...(down && { service: down }) })}\n`,
+        `${JSON.stringify({ running: false, home, ...(down && { service: down }), lastUpdate })}\n`,
       );
       return 1;
     }
-    if (down === undefined) throw error;
-    options.stdout.write(
-      `No engine is running in ${home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`${options.program ?? PROGRAM_NAME} service install${homeFlag(values.home)}\`.\n`,
-    );
+    if (down === undefined)
+      throw new Refusal(withUpdate(error.message), error.reason, { cause: error });
+    const said = `No engine is running in ${home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`${options.program ?? PROGRAM_NAME} service install${homeFlag(values.home)}\`.`;
+    options.stdout.write(`${withUpdate(said)}\n`);
     return 1;
   }
   if (json) {
     const { port, engineId, version, sharing, devices, tunnel, lan } = status;
     const shown = { running: true, home, port, engineId, version, sharing, devices, tunnel, lan };
-    options.stdout.write(`${JSON.stringify(shown)}\n`);
+    options.stdout.write(`${JSON.stringify({ ...shown, lastUpdate })}\n`);
     return 0;
   }
   const devices = status.devices as number;
@@ -1079,8 +1090,9 @@ export async function runStatus(
     status.sharing === true
       ? `Sharing is on, with ${devices} ${devices === 1 ? "device" : "devices"}.`
       : "Sharing is off.";
+  const listens = `The engine ${String(status.engineId)} listens on 127.0.0.1:${String(status.port)}.`;
   options.stdout.write(
-    `The engine ${String(status.engineId)} listens on 127.0.0.1:${String(status.port)}.\n${sharing}\n`,
+    `${withUpdate(`${listens}\n${sharing}`, status.version as string | undefined)}\n`,
   );
   return 0;
 }

@@ -221,6 +221,15 @@ export const readBack = (home: string): PendingSwitch | undefined =>
 export const writeBack = (pending: PendingSwitch): void =>
   writeWhole(join(pending.home, BACK_FILE), pending);
 
+/** When the switch in `home`, or its being sent back, was written; undefined for neither. */
+export function switchedAt(home: string): number | undefined {
+  for (const name of [SWITCH_FILE, BACK_FILE]) {
+    const found = statSync(join(home, name), { throwIfNoEntry: false });
+    if (found !== undefined) return Math.floor(found.mtimeMs);
+  }
+  return undefined;
+}
+
 /** Removes the switch sent back in `home` only when it is the one named. Under the update lock alone. */
 export function retireBack(home: string, named: { from: string; to: string }): void {
   const found = readBack(home);

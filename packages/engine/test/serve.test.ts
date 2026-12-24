@@ -2217,6 +2217,14 @@ describe("pair", () => {
     expect(status.text).toBe(
       `The engine ${serving.engine.engineId} listens on 127.0.0.1:${serving.engine.port}.\nSharing is on, with 0 devices.\n`,
     );
+    // #5167: with the last update known, its line comes last.
+    const updated = output();
+    await runStatus({
+      ...{ argv: ["--home", home], personHome, platform: process.platform },
+      stdout: updated.stream,
+      lastUpdate: () => ({ result: "running" }),
+    });
+    expect(updated.text).toBe(`${status.text}An update is running now.\n`);
     const off = output();
     await runSharingOff({
       argv: ["--home", home],
@@ -2247,13 +2255,18 @@ describe("--json", () => {
       });
       return { code, said: JSON.parse(out.text) as unknown, lines: out.text.split("\n").length };
     };
-    expect(await status()).toEqual({ code: 1, said: { running: false, home }, lines: 2 });
+    expect(await status()).toEqual({
+      code: 1,
+      said: { running: false, home, lastUpdate: null },
+      lines: 2,
+    });
     const serving = await serveHere(personHome, home);
     const { engineId, port } = serving.engine;
     const running = { running: true, home, port, engineId, version: ENGINE_VERSION };
+    const lastUpdate = null;
     expect(await status()).toEqual({
       code: 0,
-      said: { ...running, sharing: false, devices: 0, tunnel: null, lan: null },
+      said: { ...running, sharing: false, devices: 0, tunnel: null, lan: null, lastUpdate },
       lines: 2,
     });
     await pairIn(personHome, ["--home", home, "--host", HOST]);
@@ -2263,9 +2276,10 @@ describe("--json", () => {
       devices: 0,
       tunnel: null,
       lan: null,
+      lastUpdate,
     });
     await serving.stop();
-    expect((await status()).said).toEqual({ running: false, home });
+    expect((await status()).said).toEqual({ running: false, home, lastUpdate });
   });
 
   it("pair gives the code, its host and when it ends, and the code lets a device in", async () => {
@@ -2405,7 +2419,7 @@ describe("status with no engine answering", () => {
       expect(
         await runStatus({ ...asked, argv: [...asked.argv, "--json"], stdout: json.stream }),
       ).toBe(1);
-      expect(JSON.parse(json.text)).toEqual({ running: false, home, service });
+      expect(JSON.parse(json.text)).toEqual({ running: false, home, service, lastUpdate: null });
     }
     // With no service of its own, or one running, as before: the refusal that says how to serve.
     await expect(
