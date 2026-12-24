@@ -86,6 +86,11 @@ export const updateFirst = (name?: string): string =>
 /** The home's refusal of one more bot than a person there allowed. */
 export const MOVE_TOO_MANY =
   "The engine this computer joined allowed fewer bots than that. Allow more there, then move them again.";
+/** The most one allowing takes in all, each part counted by its size as JSON, refused or not. */
+export const MOVE_BYTES_MAX = 1024 * 1024 * 1024;
+/** The home's refusal of a part past `MOVE_BYTES_MAX`. */
+export const MOVE_TOO_LARGE =
+  "The engine this computer joined takes at most 1 GB in one move, so the move stopped. If you moved several bots, move fewer at once.";
 /** Why a bot stayed here: it changed after the move read it, so the home lacks the change. */
 export const MOVE_CHANGED =
   "That bot changed while it moved, so it stayed here. Move it again to finish.";
@@ -105,6 +110,8 @@ export const MESSAGE_FILES =
   "That bot's chats have files sent with messages, which can't move yet.";
 export const MESSAGE_TOO_LONG = "That bot's chats have a message too long to move.";
 export const PICTURE_TOO_LARGE = "That bot's picture is too large to move.";
+/** One bot alone is past `MOVE_BYTES_MAX`. */
+export const BOT_TOO_LARGE = "That bot has more than 1 GB to move, so it can't move.";
 /** The home's line for a part it can't take, whatever the cause. */
 export const MOVE_NOT_TAKEN = "The engine this computer joined didn't take that.";
 /**
@@ -521,11 +528,23 @@ export function ownBots(options: {
       const each = record.view((state) => state.checkIn(id));
       return each === undefined ? [] : [routineOf(each)];
     });
-    const digest = createHash("sha256").update(JSON.stringify({ bot, tasks, routines }));
+    const digest = createHash("sha256");
+    /** What goes, without the little each part has around it. */
+    let bytes = 0;
+    const goes = (text: string): void => {
+      bytes += Buffer.byteLength(text);
+      digest.update(text);
+    };
+    goes(JSON.stringify({ bot, tasks, routines }));
     for (const task of tasks) {
       const entries = entriesOf(record, task.from);
       if (typeof entries === "string") return entries;
-      digest.update(JSON.stringify(entries));
+      for (const entry of entries) {
+        goes(JSON.stringify(entry));
+        if (bytes > MOVE_BYTES_MAX) return BOT_TOO_LARGE;
+      }
+      // Where one chat ends and the next begins.
+      digest.update("\n");
     }
     const folder = join(botsRoot, botId);
     const given = here ? record.referencesGiven(botId) : [];
@@ -534,7 +553,7 @@ export function ownBots(options: {
       referenceFiles(folder, given).flatMap((file) => (file.missing ? [] : [file.name])),
     );
     const references = given.filter((each) => has.has(each.name));
-    let files: { name: string; hash: string | null }[] = [];
+    let files: { name: string; size: number; hash: string | null }[] = [];
     if (here) {
       try {
         // Its own files, never one its agent's program keeps in a folder of its own.
@@ -548,6 +567,10 @@ export function ownBots(options: {
       const large = files.find((file) => file.hash === null);
       if (large !== undefined) return fileTooLarge(large.name);
     }
+    // A file goes as base64, and one a person gave as its text.
+    for (const { size } of files) bytes += 4 * Math.ceil(size / 3);
+    for (const { size } of references) bytes += size;
+    if (bytes > MOVE_BYTES_MAX) return BOT_TOO_LARGE;
     digest.update(
       JSON.stringify([files, references.map(({ name, hash, imported }) => [name, hash, imported])]),
     );

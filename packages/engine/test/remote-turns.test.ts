@@ -20,6 +20,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   AcpAdapter,
+  ASK_LABEL_MAX_CHARS,
+  ASK_PROMPT_MAX_CHARS,
   CantAskEveryTimeError,
   CodexAdapter,
   ENGINE_TICKET,
@@ -3934,6 +3936,26 @@ describe("the home's remote adapter", () => {
     expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
   });
 
+  it("#2531: an approval's reason that was cut ends with …, and one that fits shows as it came", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const options = [{ id: "allow", label: "Allow" }];
+    const request = { type: "request", turnId: "t1", kind: "approval", options, status: "open" };
+    const whole = "w".repeat(LINE_CHARS);
+    // The last of these takes two units, so it stands across the cut.
+    const paired = `${"w".repeat(LINE_CHARS - 2)}😀 and more`;
+    for (const [n, reason] of [whole, `${whole}w`, paired].entries()) {
+      const action = { kind: "command", command: "ls", reason };
+      at.event({ ...request, id: `r${n}`, prompt: "Run ls?", action });
+    }
+    const said = at.seen.flatMap((each) => (each.type === "request" ? [each.action?.reason] : []));
+    expect(said).toEqual([
+      whole,
+      `${"w".repeat(LINE_CHARS - 1)}…`,
+      `${"w".repeat(LINE_CHARS - 2)}…`,
+    ]);
+  });
+
   it("#2531: a question that can't be shown ends its turn and closes its session, there as here", async () => {
     const many = Array.from({ length: 17 }, (_, each) => ({ id: `o${each}`, label: "Choose" }));
     for (const options of [
@@ -4768,6 +4790,198 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
     expect(agent.opened[0]!.engineToolCard!("set_effort", { effort: "high" })).toBeUndefined();
   });
+
+  it('#2531: a message and a question name the bot\'s folder there as ".", also while a message streams, and an approval stays exact', async () => {
+    // Said by a program that knows its folder by the name it was given and by its real one.
+    const steps: ScriptStep[] = [];
+    const agent = new ScriptedAgent({ turns: [steps] });
+    const openSession = agent.openSession.bind(agent);
+    const answers: unknown[] = [];
+    vi.spyOn(agent, "openSession").mockImplementation(async (input) => {
+      const session = await openSession(input);
+      const respond = session.respond.bind(session);
+      vi.spyOn(session, "respond").mockImplementation((answer) => {
+        answers.push(answer);
+        return respond(answer);
+      });
+      return session;
+    });
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const given = agent.opened[0]!.cwd;
+    const real = realpathSync(given);
+    const cut = Math.floor(real.length / 2);
+    const command = `cat ${given}/notes.md`;
+    steps.push(
+      {
+        type: "say",
+        id: "m1",
+        pieces: ["It is in ", real.slice(0, cut), real.slice(cut), `/a.md and ${given}/b.md.`],
+      },
+      { type: "say", id: "m2", pieces: ["Either ", "/", " or not."] },
+      // Another bot's folder there, whose name goes on from this one's.
+      { type: "say", id: "m3", pieces: ["Not in ", given, `-2/a.md, but in ${given}`] },
+      {
+        type: "work",
+        id: "w2",
+        kind: "command",
+        title: "ls",
+        status: "completed",
+        detail: `${given}-2/a.md\n${given}/a.md\n${given}`,
+      },
+      {
+        type: "work",
+        id: "w1",
+        kind: "thinking",
+        title: "Thinking",
+        status: "running",
+        detail: `Look in ${given.slice(0, cut)}`,
+      },
+      {
+        type: "ask",
+        id: "a1",
+        kind: "approval",
+        prompt: `Run ${command}?`,
+        action: { kind: "command", command },
+      },
+      {
+        type: "ask",
+        id: "q1",
+        kind: "question",
+        prompt: `Keep ${real}/notes.md?`,
+        text: `Keep ${real}/notes.md, or ${given}/b.md?`,
+        options: [{ id: `${given}/notes.md`, label: `Only ${given}/notes.md` }],
+      },
+    );
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    const events = () => at.heard.flatMap((body) => (body.event ? [body.event as AgentEvent] : []));
+    const asked = (id: string) =>
+      settle(() => {
+        const found = events().find((event) => event.type === "request" && event.id === id);
+        expect(found).toBeDefined();
+        return found;
+      });
+    expect(await asked("a1")).toMatchObject({ prompt: `Run ${command}?`, action: { command } });
+    const answer = { optionId: "allow" };
+    expect(await at.call("s1", "respond", { requestId: "a1", answer })).toMatchObject({ ok: true });
+    expect(await asked("q1")).toMatchObject({
+      prompt: "Keep ./notes.md?",
+      text: "Keep ./notes.md, or ./b.md?",
+      // The answer names the option by its id, as the program gave it.
+      options: [{ id: `${given}/notes.md`, label: "Only ./notes.md" }],
+    });
+    const texts = (id: string) =>
+      events().flatMap((event) =>
+        event.type === "message" && event.id === id ? [event.text] : [],
+      );
+    expect(texts("m1")).toEqual([
+      "It is in ",
+      "It is in ",
+      // All of the folder, which can still be the start of another bot's.
+      "It is in ",
+      "It is in ./a.md and ./b.md.",
+    ]);
+    expect(texts("m2")).toEqual(["Either ", "Either ", "Either / or not."]);
+    expect(texts("m3")).toEqual(["Not in ", "Not in ", `Not in ${given}-2/a.md, but in .`]);
+    expect(events()).toContainEqual(expect.objectContaining({ id: "w1", detail: "Look in " }));
+    expect(events()).toContainEqual(
+      expect.objectContaining({ id: "w2", detail: `${given}-2/a.md\n./a.md\n.` }),
+    );
+
+    const picked = { requestId: "q1", answer: { optionId: `${given}/notes.md` } };
+    expect(await at.call("s1", "respond", picked)).toMatchObject({ ok: true });
+    expect(answers.at(-1)).toMatchObject(picked);
+  });
+
+  it("#2531: a question its program's adapter cut inside the bot's folder there names no part of it, and a short one stays as it is", async () => {
+    const steps: ScriptStep[] = [];
+    const agent = new ScriptedAgent({ turns: [steps] });
+    const at = await machineAndFakeHome(agent);
+    // The longest name a bot's folder has, so a label can be cut before the folder ends.
+    expect(await at.open("s1", { botId: "p".repeat(40) })()).toMatchObject({ ok: true });
+    const folder = agent.opened[0]!.cwd;
+    /** As an adapter leaves a text of more than `max` that reaches into the folder. */
+    const cut = (max: number, into: number) => {
+      const words = "w".repeat(max - into - 1);
+      return { given: `${words} ${folder.slice(0, into)}`, shown: `${words} ` };
+    };
+    const [prompt, label] = [cut(ASK_PROMPT_MAX_CHARS, 60), cut(ASK_LABEL_MAX_CHARS, 30)];
+    steps.push({
+      type: "ask",
+      id: "q1",
+      kind: "question",
+      prompt: prompt.given,
+      options: [
+        { id: "1", label: label.given },
+        { id: "2", label: folder.slice(0, ASK_LABEL_MAX_CHARS) },
+        // Not cut: each is a place of its own the person can choose.
+        { id: "3", label: "/" },
+        { id: "4", label: folder.slice(0, 20) },
+      ],
+    });
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    await settle(() =>
+      expect(at.heard).toContainEqual(
+        expect.objectContaining({
+          event: expect.objectContaining({
+            type: "request",
+            prompt: prompt.shown,
+            options: [
+              { id: "1", label: label.shown },
+              { id: "2", label: "." },
+              { id: "3", label: "/" },
+              { id: "4", label: folder.slice(0, 20) },
+            ],
+          }),
+        }),
+      ),
+    );
+  });
+
+  it.each<
+    [string, ScriptStep, string, (at: Awaited<ReturnType<typeof machineAndFakeHome>>) => unknown]
+  >([
+    [
+      "stopped at home sends that end once its program closes the message",
+      { type: "ask", id: "q1", kind: "question", prompt: "Which day?" },
+      "It is in .",
+      (at) => at.call("s1", "interrupt"),
+    ],
+    [
+      "that computer ends itself goes without that end",
+      { type: "ask", id: "a1", kind: "approval", prompt: "Edit?", action: { kind: "file_change" } },
+      "It is in ",
+      () => {},
+    ],
+  ])(
+    "#2531: a run stopped while a message's end is held back: one %s",
+    async (_which, ask, last, stop) => {
+      const steps: ScriptStep[] = [];
+      const agent = new ScriptedAgent({ turns: [steps] });
+      const at = await machineAndFakeHome(agent);
+      expect(await at.open("s1")()).toMatchObject({ ok: true });
+      const folder = agent.opened[0]!.cwd;
+      steps.push({ type: "say", id: "m1", pieces: ["It is in ", folder], unfinished: true }, ask);
+      expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+        ok: true,
+      });
+      const events = () =>
+        at.heard.flatMap((body) => (body.event ? [body.event as AgentEvent] : []));
+      const texts = () =>
+        events().flatMap((event) => (event.type === "message" ? [event.text] : []));
+      await settle(() => expect(texts()).toEqual(["It is in ", "It is in "]));
+      await stop(at);
+      await settle(() =>
+        expect(events()).toContainEqual(expect.objectContaining({ type: "turn_ended" })),
+      );
+      expect(texts().at(-1)).toBe(last);
+      expect(JSON.stringify(at.heard)).not.toContain(folder);
+    },
+  );
 
   it("#2531: offers and runs only the agents this build offers", async () => {
     const unreleased = scripted();

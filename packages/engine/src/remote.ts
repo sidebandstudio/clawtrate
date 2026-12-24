@@ -38,7 +38,13 @@ import {
   notCarriedOf,
   sendParts,
 } from "./carry.ts";
-import { MOVE_NOT_ALLOWED, MOVE_NOT_TAKEN, MoveRefused } from "./move.ts";
+import {
+  MOVE_BYTES_MAX,
+  MOVE_NOT_ALLOWED,
+  MOVE_NOT_TAKEN,
+  MOVE_TOO_LARGE,
+  MoveRefused,
+} from "./move.ts";
 import {
   dailyCount,
   NotTakenError,
@@ -456,6 +462,12 @@ function fitsEvent(event: Members): boolean {
   }
 }
 
+/** `text` within `LINE_CHARS`: a longer one is cut between whole characters and ends with "…". */
+const shortened = (text: string): string =>
+  text.length <= LINE_CHARS
+    ? text
+    : `${text.slice(0, LINE_CHARS - 1).replace(/\p{Surrogate}$/u, "")}…`;
+
 const ACTION_KINDS = new Set(["command", "file_change", "tool", "access"]);
 
 /**
@@ -481,7 +493,7 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(command !== undefined && { command: command as string }),
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
-    ...(reason !== undefined && { reason: (reason as string).slice(0, LINE_CHARS) }),
+    ...(reason !== undefined && { reason: shortened(reason as string) }),
     ...(exact === true && { exact: true }),
   };
 }
@@ -681,7 +693,7 @@ interface Link {
   closed: boolean;
   /**
    * Until when a person here lets the machine bring bots on this link, the latest that can be,
-   * how many bots, and the bots and parts taken since.
+   * how many bots, and the bots, parts and bytes taken since.
    */
   moves?: {
     until: number;
@@ -689,6 +701,7 @@ interface Link {
     bots: number;
     sources: Set<string>;
     parts: Set<string>;
+    bytes: number;
     /** A part has landed in it: the machine brings bots now. */
     landed?: true;
     /** Says `bringing` changed once it runs out. */
@@ -801,6 +814,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     if (land === undefined || allowed === undefined || allowed.until < Date.now()) {
       return answer({ reason: MOVE_NOT_ALLOWED });
     }
+    allowed.bytes += Buffer.byteLength(JSON.stringify(body));
+    if (allowed.bytes > MOVE_BYTES_MAX) return answer({ reason: MOVE_TOO_LARGE });
     const mayBring = (source: string): boolean => {
       // A part under way when the link closed lands nothing more.
       if (link.closed) return false;
@@ -1449,7 +1464,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const now = Date.now();
       const ends = now + MOVE_ALLOW_MAX_MS;
       endMoves(link);
-      link.moves = { until: now + MOVE_ALLOW_MS, ends, bots, sources: new Set(), parts: new Set() };
+      const until = now + MOVE_ALLOW_MS;
+      link.moves = { until, ends, bots, sources: new Set(), parts: new Set(), bytes: 0 };
       return true;
     },
     bringing: (machineId) => bringing(links.get(machineId)),

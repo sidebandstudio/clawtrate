@@ -20,6 +20,7 @@ import {
   MOVE_NO_LIMITS,
   MOVE_NO_WEEK_LIMIT,
   MOVE_OTHER_JOIN,
+  MOVE_TOO_LARGE,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
   MOVE_UNKNOWN_JOIN,
@@ -91,6 +92,10 @@ export function moveWords(here = "the engine's computer", there = `the computer 
     [
       MOVE_TOO_MANY,
       `${at(there)} allowed fewer bots than that. Allow more there, then move them again.`,
+    ],
+    [
+      MOVE_TOO_LARGE,
+      `${at(there)} takes at most 1 GB in one move, so the move stopped. If you moved several bots, move fewer at once.`,
     ],
     [MOVE_NOT_TAKEN, `${at(there)} didn't take that.`],
     [
