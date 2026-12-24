@@ -13,6 +13,7 @@ import {
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
 import {
   accountGroups,
   accountLine,
@@ -47,6 +48,7 @@ import {
   botAccounts,
   useRefreshAccounts,
   drawBotPicture,
+  engineCreate,
   firstLook,
   newBotFoot,
   newBotSetup,
@@ -310,17 +312,29 @@ function NewBot({
         ? retainedSubmission
         : { text: cleanJob(draft.job), gatewayId: stamp.gatewayId, name, botId: null };
       if (!resuming) setDraft({ submittedJob: submission });
+      const job = submission?.text ?? cleanJob(draft.job);
+      const made =
+        !finish && engine && plan?.account
+          ? engineCreate(
+              draft.tried,
+              { ...plan, account: plan.account, name: draft.name.trim(), job, avatar, permissions },
+              picture,
+              stamp,
+            )
+          : null;
+      if (made) setDraft({ tried: made.tried });
       const result = finish
         ? await send({ type: "finishBot", botId: finish, stamp })
-        : await send({
-            type: "createBot",
-            name: draft.name.trim(),
-            job: submission?.text ?? cleanJob(draft.job),
-            avatar,
-            ...plan!,
-            ...(engine && { permissions }),
-            stamp,
-          });
+        : await send(
+            made?.command ?? {
+              type: "createBot",
+              name: draft.name.trim(),
+              job,
+              avatar,
+              ...plan!,
+              stamp,
+            },
+          );
       const now = client.store.get().connection;
       if (active.current && sameStamp(stamp, now)) {
         if (result.missing.length === 0)
@@ -332,7 +346,9 @@ function NewBot({
           );
         else if (submission) setDraft({ submittedJob: { ...submission, botId: result.botId } });
       }
-    } catch {
+    } catch (error) {
+      // Refused: the next press is a new Create.
+      if (createOutcome(error) === "refused") setDraft({ tried: null });
       if (live()) {
         setProblem("create");
         announce("Could not create the bot");
