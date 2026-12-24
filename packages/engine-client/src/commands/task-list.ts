@@ -78,7 +78,8 @@ export const TASK_LIST_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("task.rename", { taskId: command.key, title: taskLabel(command.label) });
   },
-  // The engine sends the shell of its commit before this answer: a new name is listed by now.
+  // The engine sends the shell of its commit before this answer, unless an earlier one is still on
+  // its way: a new name is listed by now, or by the shell after that one.
   async regenerateTaskName(command, { client }): Promise<TaskNameOutcome> {
     heldTo(client, command.stamp);
     const answer = (await client.call("task.name.again", { taskId: command.key })) as NameAgain;
