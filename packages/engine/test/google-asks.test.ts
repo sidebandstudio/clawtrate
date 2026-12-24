@@ -769,7 +769,7 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["check_for_update", "update_clawtrate", "cancel_update"],
     ...["list_computers", "connect_computer_again", "rename_computer", "add_computer"],
     "remove_computer",
-    ...["read_app_settings", "change_app_setting"],
+    ...["read_app_settings", "change_app_setting", "check_app_update"],
     // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
     ...["list_bot_teams", "propose_bot_team"],
   ];

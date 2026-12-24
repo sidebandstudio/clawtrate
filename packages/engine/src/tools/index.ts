@@ -96,7 +96,8 @@ export const SETTINGS_RULES = settingsRules(
     "change_app_setting changes one there, only when they ask for it in the chat: light or dark, " +
     "the theme, how their messages and the sidebar's pictures look, whether the chat shows your " +
     "commands and thinking, and the notifications there: all of them, a bot's, this chat's and " +
-    "quiet hours.",
+    "quiet hours, and whether that app is offered Stable or Beta builds; check_app_update looks " +
+    "for an update of that app, and downloads it when they ask, but never restarts it.",
 );
 
 /**

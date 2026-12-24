@@ -67,6 +67,10 @@ describe("#3873: a bot's change to the app's own settings, as the app carries it
     expect(askOf({ requestId, do: "read", of: "t-1" })).toEqual({ do: "read", of: "t-1" });
     const back = { ...DARK, do: "put-back", was: "light" };
     expect(askOf({ requestId, ...back })).toEqual(back);
+    for (const act of ["check", "download"]) {
+      expect(askOf({ requestId, do: act })).toEqual({ do: act });
+      expect(askOf({ requestId, do: act, setting: "theme" })).toBeUndefined();
+    }
     for (const bad of [
       null,
       "read",
@@ -97,6 +101,8 @@ describe("#3873: a bot's change to the app's own settings, as the app carries it
     expect(await ask({ requestId: "r-2", ...DARK, force: true })).toEqual({
       refused: "not-allowed",
     });
+    // Nothing here keeps the app's updates.
+    expect(await ask({ requestId: "r-4", do: "check" })).toEqual({ refused: "not-allowed" });
     expect(asked).toEqual([]);
     expect(await ask({ requestId: "r-3", ...DARK })).toEqual(DONE);
     expect(asked).toEqual([DARK]);

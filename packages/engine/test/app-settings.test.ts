@@ -10,6 +10,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { z } from "zod";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   APP_SETTING_WORDS,
@@ -21,7 +22,7 @@ import {
   type AppCarrier,
 } from "../src/app-settings.ts";
 import { ENGINE_PROTOCOL, startEngine, type EngineRecord } from "../src/index.ts";
-import { APP_SETTINGS_TOOL_WORDS as W } from "../src/tools/app-settings.ts";
+import { APP_SETTINGS_TOOL_WORDS as W, APP_SETTINGS_TOOLS } from "../src/tools/app-settings.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
 import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -696,6 +697,153 @@ describe("#3873: a bot changes the notifications of the app the person writes fr
     expect(await e.said(1)).toBe(
       `${W.read("Studio")}\n- notifications: On\n- bot_notifications: Off for some bots (off for Otto)\nIts clock shows Wednesday, 17:05.`,
     );
+  });
+});
+
+describe("#3873: a bot sets and looks for updates of the app the person writes from", () => {
+  const STABLE = { value: "stable", name: "Stable" };
+  const BETA = { value: "beta", name: "Beta" };
+  const update = (input: Frame = {}) => [tool("update", "check_app_update", input)];
+
+  it("#3873: its channel has its own words and Undo, and back on Stable the bot says which Beta keeps running", async () => {
+    const e = await engineWith({ [DARK]: [] });
+    await carries(e.app);
+    const beta = "Beta \u00b7 1.4.0";
+    type Case = [Frame, { from: Frame; to: Frame; stays?: string }, string, string];
+    const cases: Case[] = [
+      [
+        { setting: "update_channel", value: "beta" },
+        { from: STABLE, to: BETA },
+        "Ada set updates to Beta on Studio.",
+        "Updates are set to Stable again on Studio.",
+      ],
+      [
+        { setting: "update_channel", value: "stable" },
+        { from: BETA, to: STABLE, stays: beta },
+        "Ada set updates to Stable on Studio.",
+        "Updates are set to Beta again on Studio.",
+      ],
+    ];
+    for (const [n, [input, { stays, ...change }, said, undone]] of cases.entries()) {
+      e.plays[DARK] = [tool("change", "change_app_setting", input)];
+      await e.say(DARK);
+      await answers(e.app, { set: { ...change, ...(stays && { stays }) } });
+      const more = stays === undefined ? "" : ` ${W.staysBeta(stays, "Studio")}`;
+      expect(await e.said(n + 1)).toBe(`${W.done(said)}${more}`);
+      const line = (await e.lines()).at(-1)!;
+      expect(line.text).toBe(said);
+      const { result } = await undoWith(e.app, e.app, line, {
+        set: { from: change.to, to: change.from },
+      });
+      expect(result).toMatchObject({ ok: true });
+      expect(changeOf((await e.lines()).at(-1)!).undoneText).toBe(undone);
+    }
+  });
+
+  it("#3873: downloading in the background and installing while idle are no settings of the tool, and it says whose they are", async () => {
+    const [, change] = APP_SETTINGS_TOOLS;
+    expect(change.description).toContain(
+      '"Only the person changes this, in Settings › Updates there."',
+    );
+    const taken = z.object(change.input);
+    expect(taken.safeParse({ setting: "update_channel", value: "beta" }).success).toBe(true);
+    for (const setting of ["background_download", "idle_install"]) {
+      expect(taken.safeParse({ setting, value: "off" }).success, setting).toBe(false);
+      expect(Object.keys(APP_SETTINGS)).not.toContain(setting);
+    }
+    // And a copy that offers one channel says it doesn't show the choice.
+    const e = await engineWith({
+      [DARK]: [tool("beta", "change_app_setting", { setting: "update_channel", value: "beta" })],
+    });
+    await carries(e.app);
+    await e.say(DARK);
+    await answers(e.app, { refused: "not-here" });
+    expect(await e.said(1)).toBe(W.notHere("Studio"));
+    expect(await e.lines()).toEqual([]);
+  });
+
+  it("#3873: a check only tells the bot what there is, and a ready one is the person's to restart to", async () => {
+    const e = await engineWith({ [READ]: update() });
+    await carries(e.app);
+    const [version, d] = ["1.4.0", "Studio"];
+    const ends: [Frame, string][] = [
+      [{ state: "none", version }, W.newest(version, d)],
+      [{ state: "offered", version }, W.offered(version, d)],
+      [{ state: "downloading", version }, W.downloading(version, d)],
+      [{ state: "ready", version }, W.ready(version, d)],
+      [
+        { state: "ready", version, byItself: true },
+        "Clawtrate 1.4.0 is ready on Studio. It installs by itself once that Mac is idle. " +
+          "The person can also restart sooner in Settings › Updates there.",
+      ],
+      [{ state: "failed" }, W.updateFailed(d)],
+      [{ state: "busy" }, W.updateBusy(d)],
+    ];
+    for (const [n, [answer, said]] of ends.entries()) {
+      await e.say(READ);
+      const request = await answers(e.app, { update: answer });
+      expect(request).toEqual({
+        ...{ t: "app-settings.request", requestId: expect.any(String), do: "check" },
+      });
+      expect(await e.said(n + 1)).toBe(said);
+    }
+    const { messages } = await e.shownTo(e.app);
+    expect((messages as Frame[]).filter(({ role }) => role === "system")).toEqual([]);
+  });
+
+  it("#3873: a download it began has its line, with no Undo, and one that was going already has none", async () => {
+    const e = await engineWith({ [DARK]: update({ download: true }) });
+    await carries(e.app);
+    const lines = async () =>
+      ((await e.shownTo(e.app)).messages as Frame[]).filter(({ role }) => role === "system");
+    await e.say(DARK);
+    const going = { state: "downloading", version: "1.4.0" };
+    expect(await answers(e.app, { update: going })).toMatchObject({ do: "download" });
+    expect(await e.said(1)).toBe(W.downloading("1.4.0", "Studio"));
+    expect(await lines()).toEqual([]);
+    await e.say(DARK);
+    await answers(e.app, { update: { ...going, started: true } });
+    const said = "Ada started downloading Clawtrate 1.4.0 on Studio.";
+    expect(await e.said(2)).toBe(W.started(said));
+    expect((await lines()).map(({ text, change }) => [text, change])).toEqual([[said, undefined]]);
+    await e.say(DARK);
+    await answers(e.app, { update: { ...going, started: true, byItself: true } });
+    expect(await e.said(3)).toBe(
+      `${said} The task shows a line saying so. Once it is downloaded, it installs by itself once ` +
+        "that Mac is idle. The person can also restart sooner in Settings › Updates there. " +
+        "Nothing tells you when it is ready.",
+    );
+    await e.say(DARK);
+    await answers(e.app, { update: { state: "offered", version: "1.4.0" } });
+    expect(await e.said(4)).toBe(W.cantDownload("1.4.0", "Studio"));
+  });
+
+  it("#3873: an app that doesn't carry its updates is an older one, and is asked nothing", async () => {
+    const e = await engineWith({ [READ]: update() });
+    await carries(e.app, ["appearance"]);
+    await e.say(READ);
+    expect(await e.said(1)).toBe(W.older("Studio", "Settings › Updates"));
+    expect(askedEver(e.app)).toBe(false);
+  });
+
+  it("#3873: an answer about an update is taken only whole, and a check never says it began a download", () => {
+    const check = { do: "check" } as const;
+    const update = { state: "downloading", version: "1.4.0", started: true };
+    expect(checkedAppAnswer({ do: "download" }, { update })).toEqual({ update });
+    expect(checkedAppAnswer(check, { update })).toEqual({
+      update: { state: "downloading", version: "1.4.0" },
+    });
+    const ready = { state: "ready", version: "1.4.0", byItself: true };
+    expect(checkedAppAnswer(check, { update: ready })).toEqual({ update: ready });
+    for (const bad of [
+      { update: { state: "ready" } },
+      { update: { state: "installed", version: "1.4.0" } },
+      { update: { state: "busy", why: "x" } },
+      { update, more: 1 },
+      { settings: [] },
+      {},
+    ])
+      expect(checkedAppAnswer(check, bad), JSON.stringify(bad)).toBeUndefined();
   });
 });
 
