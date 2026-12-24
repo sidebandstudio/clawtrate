@@ -453,9 +453,8 @@ export function LinkingDialog({
   // where the service gave no name.
   const facts: [string, ReactNode][] = [];
   if (confirm && !confirm.direct) {
-    if (confirm.workspace !== null)
-      facts.push([SERVICE_WORDS.workspace[service], confirm.workspace]);
-    if (opensInSlack(confirm)) facts.push([SERVICE_WORDS.place, <OpenInSlack at={confirm} />]);
+    if (confirm.workspace !== null) facts.push([SERVICE_WORDS.workspace, confirm.workspace]);
+    if (opensPlace(confirm)) facts.push([SERVICE_WORDS.place, <OpenPlace at={confirm} />]);
   }
   if (confirm)
     facts.push([
@@ -515,17 +514,17 @@ export function LinkingDialog({
   );
 }
 
-/** A channel in Slack with no name here, which only Slack can show the person. */
-const opensInSlack = (at: ServiceLink | ServiceLinkPlace) =>
-  at.service === "slack" && at.place === null && chatPlaceAddress(at) !== null;
+/** A channel only its service can show the person: one with no name, or in a server with none. */
+const opensPlace = (at: ServiceLink | ServiceLinkPlace) =>
+  (at.place === null || at.service === "discord") && chatPlaceAddress(at) !== null;
 
-/** That channel in Slack, by its ids alone, as Slack documents it; nothing for any other place. */
-export function OpenInSlack({ at }: { at: ServiceLink | ServiceLinkPlace }) {
-  const address = opensInSlack(at) && chatPlaceAddress(at);
+/** That channel at its service, by its ids alone; nothing for any other place. */
+export function OpenPlace({ at }: { at: ServiceLink | ServiceLinkPlace }) {
+  const address = opensPlace(at) && chatPlaceAddress(at);
   if (!address) return null;
   return (
     <a className="cx-open" href={address} target="_blank" rel="noreferrer noopener">
-      {SERVICE_WORDS.openInSlack}
+      {SERVICE_WORDS.openIn(at.service)}
     </a>
   );
 }
@@ -590,7 +589,7 @@ export function PickBot({
         note={(bot) => (bot.id === link.botId ? SERVICE_WORDS.answersNow : undefined)}
         onChoose={onPick}
       />
-      <OpenInSlack at={link} />
+      <OpenPlace at={link} />
     </Card>
   );
 }
@@ -644,7 +643,7 @@ export function MoveConfirm({
         </>
       }
     >
-      <OpenInSlack at={link} />
+      <OpenPlace at={link} />
     </Card>
   );
 }
@@ -695,7 +694,7 @@ export function TurnOnConfirm({
         </>
       }
     >
-      <OpenInSlack at={link} />
+      <OpenPlace at={link} />
     </Card>
   );
 }
