@@ -92,6 +92,7 @@ export const KNOWN = [
   "visual",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
+  "vitest.two-engines.config.ts",
 ];
 
 // The lists below are git pathspecs, read with :(glob).
@@ -363,6 +364,7 @@ const OTHER_WORKFLOW_PATHS = [
   ".github/workflows/release-candidate.yml",
   ".github/workflows/site.yml",
   ".github/workflows/stale-drafts.yml",
+  ".github/workflows/two-engines.yml",
   ".coderabbit.yaml",
   ".gitattributes",
   ".gitignore",
@@ -401,6 +403,7 @@ const NO_BROWSER_PATHS = [
   "playwright.updates.config.ts",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
+  "vitest.two-engines.config.ts",
   PACKAGE_TESTS,
 ];
 
@@ -1077,6 +1080,7 @@ export const PR_WORKFLOWS = {
   "engine-proofs.yml": "Engine proofs",
   "engine-real-update.yml": "Engine real update",
   "mark-proof.yml": "Mark proof",
+  "two-engines.yml": "Two engines",
 };
 
 function workflowMatch(name: string, files: string[] | null, committed: boolean): string {
