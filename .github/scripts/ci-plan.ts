@@ -228,6 +228,7 @@ export const WINDOWS_PATHS = [
   "packages/engine-client/test/engine.ts",
   "packages/engine/test/files.test.ts",
   "packages/engine/test/held-start.test.ts",
+  "packages/engine/test/held-start-kill.ts",
   "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
   "packages/engine/test/socket.ts",
