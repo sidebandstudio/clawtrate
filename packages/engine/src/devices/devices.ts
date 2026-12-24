@@ -899,6 +899,8 @@ export function createDevices(options: DevicesOptions): Devices {
           lastSeenAt: Math.max(session.lastSeenAt, session.lastUse),
           connected: connected(session.id),
           ...personOn(session, whose),
+          ...(view === "machines" &&
+            rows.twoConnected(session.id) && { twoConnected: true as const }),
           ...(view !== "machines" &&
             session.activeAt !== undefined && { activeAt: session.activeAt }),
           ...(view === "owner" &&

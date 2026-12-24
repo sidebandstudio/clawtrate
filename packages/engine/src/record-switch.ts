@@ -328,10 +328,11 @@ export interface HomeLock {
  * holds its lock for this process until it is let go of, or the process ends however it ends.
  * Another start, or a restore, in this process or another, is refused `HomeInUseError` meanwhile.
  * Every start takes it before it looks at the record, and keeps it while it runs; every restore
- * happens under it, from its checks to the record's replacement.
+ * happens under it, from its checks to the record's replacement. `file` names another lock taken
+ * the same way (`LINK_LOCK_FILE` in `work.ts`).
  */
-export function takeHomeLock(home: string): HomeLock {
-  const path = join(home, HOME_LOCK);
+export function takeHomeLock(home: string, file = HOME_LOCK): HomeLock {
+  const path = join(home, file);
   if (!existsSync(path)) {
     try {
       writeFileSync(path, "", { flag: "wx", mode: 0o600 });

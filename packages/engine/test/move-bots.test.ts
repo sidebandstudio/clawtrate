@@ -1670,6 +1670,80 @@ describe("moving this computer's bots to the engine it joined", () => {
     ]);
   });
 
+  /**
+   * A move of Wren as a second computer connects on this one's join, whose link then ends just
+   * before this computer drops Wren.
+   */
+  async function stoppedAsTwoConnect(at: At) {
+    const own = at.mac.running.own!;
+    const other = join(tempDir("move-other-"), "work");
+    cpSync(at.work, other, { recursive: true });
+    const second = new AbortController();
+    let done: Promise<void> | undefined;
+    let stop = (): void => {};
+    const link = at.startLink({
+      ...own,
+      async drop() {
+        const agents = new Map([["codex", answering("On the other.")]]);
+        done = startWork({ home: other, agents, env: {}, signal: second.signal }).done;
+        await settle(async () =>
+          expect((await ask(at.home.me, "read", "machines.list")).value).toMatchObject([
+            { twoConnected: true },
+          ]),
+        );
+        stop();
+        return "Stopped.";
+      },
+    });
+    stop = link.stop;
+    await at.allowed();
+    await expect(link.running.move([at.wren])).rejects.toThrow("Stopped.");
+    await link.running.done;
+    onTestFinished(async () => {
+      second.abort();
+      await done;
+    });
+    const [landing] = await wrenAtHome(at);
+    expect(landing).toMatchObject({ arriving: true });
+    const chosen = { botId: landing!.id, subscription: "codex" };
+    expect(await command(at.home.me, "bot.update", chosen)).toMatchObject({
+      ok: false,
+      reason:
+        "Two computers have connected as This Mac, so Wren can't finish moving. To go on with " +
+        "what has arrived, remove This Mac in Settings › Computers, then choose a subscription " +
+        "for Wren. The rest stays on the computer Wren came from.",
+    });
+    return landing!.id;
+  }
+
+  it("#2531: a bot still arriving from a join two computers are on says so, and once it is deleted at home its computer brings it whole on a join of its own", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const botId = await stoppedAsTwoConnect(at);
+    const { machineId, allow } = await removedAndBack(at);
+    const link = at.startLink();
+    await allow();
+    await expect(link.running.move([at.wren])).rejects.toThrow(thereAlready("Wren"));
+    expect(await command(at.home.me, "bot.remove", { botId })).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await wrenAtHome(at)).toMatchObject([{ id: botId, status: "removed" }]),
+    );
+    await allow();
+    const [moved] = await link.running.move([at.wren]);
+    const id = moved!.botId;
+    const wren = (await wrenAtHome(at)).find((bot) => bot.id === id);
+    expect(wren).toMatchObject({ status: "ready", worksOn: machineId });
+    expect((await tasksAtHome(at, id)).map(({ title }) => title)).toContain("Launch");
+    expect((await messagesOf(at.home.me, (await mainOf(at, id)).id)).slice(0, 2)).toEqual([
+      { role: "person", text: "Remember the plan." },
+      { role: "bot", text: "Noted." },
+    ]);
+    const memory = await ask(at.home.me, "read", "bot.file", { botId: id, name: "MEMORY.md" });
+    expect((memory.value as Frame).text).toContain("The launch is on Friday.");
+    expect(await routinesOf(at.home.me, id)).toEqual([{ name: "Morning", enabled: true }]);
+    const folder = join(at.work, "bots", at.home.running.engineId, id);
+    expect(readFileSync(join(folder, "notes.txt"), "utf8")).toBe("Draft.");
+  });
+
   /** Wren on this computer as its engine has it now. */
   const wrenHere = async (at: At) =>
     (await shellNow(at.mac.me)).bots.find((bot) => bot.id === at.wren);

@@ -820,6 +820,12 @@ export const MACHINE_GONE_LINE = "That machine no longer works for this engine."
 /** Why a move is refused to a machine that isn't connected: it can't confirm its sign-ins. */
 export const notConnectedLine = (machine = "That machine", bot: string): string =>
   `${machine} isn't connected, so ${bot} stayed where it was.`;
+/** Why a move is refused to a machine once two computers have connected on its join. */
+const twoConnectedLine = (machine = "That machine", bot: string): string =>
+  `Two computers have connected as ${machine}, so ${bot} stayed where it was.`;
+/** Why none may be brought from it either. */
+export const moveFromTwoLine = (machine = "that machine"): string =>
+  `Two computers have connected as ${machine}. Remove it here, then connect the one you want to keep.`;
 /** Why a move is refused on a subscription not signed in there as the move was made. */
 export const signedOutThereLine = (agent: string, machine: string | undefined, bot: string) =>
   `${agent} isn't signed in ${machine === undefined ? "here" : `on ${machine}`} now, so ${bot} stayed where it was.`;
@@ -1589,6 +1595,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         known?: boolean;
         name?: string;
         runs?: boolean;
+        two?: boolean;
         connected?: boolean;
         reported?: boolean;
         ready?: string[];
@@ -1609,6 +1616,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (worksOn !== null) {
         if (there.known !== true) return { refused: MACHINE_GONE_LINE };
         if (there.runs !== true) return { refused: REMOTE_TURNS_OFF };
+        if (there.two === true) return { refused: twoConnectedLine(there.name, row.name) };
         if (there.connected !== true) return { refused: notConnectedLine(there.name, row.name) };
         if (there.reported !== true) return { refused: notReportedLine(there.name, row.name) };
         if (found.id !== found.agent)

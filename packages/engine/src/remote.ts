@@ -67,6 +67,8 @@ import type { AgentState } from "./wire/frames.ts";
 /** A machine's socket, as the server holds it: what it says, and its end. */
 export interface MachineLink {
   receive(body: Payload): void;
+  /** Its socket answered a ping, with the value that one had. */
+  answered(value: string): void;
   close(): void;
 }
 
@@ -78,13 +80,21 @@ export interface RemoteFor {
 }
 
 export interface MachineHub {
-  /** The server's: a machine's session said hello on a socket, which `send` writes to. */
-  link(machineId: string, send: (body: Payload) => void): MachineLink;
+  /**
+   * The server's: a machine's session said hello on a socket, which `send` writes to and `ping`
+   * pings with a value.
+   */
+  link(
+    machineId: string,
+    send: (body: Payload) => void,
+    ping?: (value: string) => void,
+  ): MachineLink;
   /**
    * The runner's: the machine's agent, once the machine is linked and has said what its agents
    * can do; undefined until then.
    */
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
+  /** Never while two computers have connected on its join, nor is it `connected` then. */
   linked(machineId: string): boolean;
   /** A session of the machine's is open, whether or not it has said what its agents can do yet. */
   connected(machineId: string): boolean;
@@ -670,6 +680,9 @@ interface Remote {
 interface Link {
   readonly machineId: string;
   readonly send: (body: Payload) => void;
+  readonly ping: ((value: string) => void) | undefined;
+  /** The value it was pinged with once a newer link was ready (`askOlder`). */
+  asked?: string;
   /** What its agents can do, as the machine said once linked. */
   agents: Record<string, AgentCapabilities>;
   /** Each of those agents' own sign-in there, once the machine has looked; an older one never says. */
@@ -684,6 +697,8 @@ interface Link {
   ready: boolean;
   /** It said there that it takes the files of a message; one from before doesn't. */
   takesFiles: boolean;
+  /** And that it closes one link before it dials the next. */
+  oneLink: boolean;
   /** Settles once no files wait to go or come on it: one message's, or one file from there, at a time. */
   carrying: Promise<unknown>;
   /** Aborts once the machine links again: no file comes on this socket from then. */
@@ -731,6 +746,10 @@ export interface MachineHubOptions {
   back?(machineId: string): void;
   /** The machine's newest link closed. */
   lost?(machineId: string): void;
+  /** Whether two computers have connected on this join: nothing new starts there then. */
+  twoConnected?(machineId: string): boolean;
+  /** Keeps that they have. */
+  foundTwo?(machineId: string): void;
   /** The bot's own name now, for a card of its own settings: sent with each turn that has tools. */
   name?(botId: string): string | undefined;
   /** What a person here calls the machine. */
@@ -775,12 +794,28 @@ const looked = (link: Link): Promise<boolean> =>
 export function createMachineHub(options: MachineHubOptions): MachineHub {
   /** Each machine's newest socket: the only one sessions open on. */
   const links = new Map<string, Link>();
+  /** Each machine's open sockets, the oldest first. */
+  const sockets = new Map<string, Set<Link>>();
   const listeners = new Set<() => void>();
   const changed = (): void => {
     for (const listener of [...listeners]) listener();
   };
   const bringing = (link: Link | undefined): boolean =>
     link?.moves?.landed === true && link.moves.until >= Date.now();
+  const twoConnected = (machineId: string): boolean => options.twoConnected?.(machineId) === true;
+  /**
+   * Each computer joins with a code of its own, and its `work` closes one link before it dials the
+   * next. So an older link that answers a ping sent once a newer one is ready is another computer's.
+   * Only links that listed their agents count, which a Join's or a Leave's own connection never
+   * does, and only one whose computer says it has one at a time (`holdLink` in `work.ts`).
+   */
+  const askOlder = (machineId: string): void => {
+    if (twoConnected(machineId)) return;
+    const ready = [...(sockets.get(machineId) ?? [])].filter((each) => each.ready && each.oneLink);
+    for (const older of ready.slice(0, -1)) {
+      if (older.asked === undefined) older.ping?.((older.asked = randomUUID()));
+    }
+  };
   /** Ends an allowing, and says so when the machine was bringing bots in it. */
   const endMoves = (link: Link): void => {
     const was = bringing(link);
@@ -1298,16 +1333,18 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   };
 
   return {
-    link(machineId, send) {
+    link(machineId, send, ping) {
       const link: Link = {
         machineId,
         send,
+        ping,
         agents: {},
         signIns: undefined,
         looks: new Set(),
         lookedAt: Number.NEGATIVE_INFINITY,
         ready: false,
         takesFiles: false,
+        oneLink: false,
         replaced: new AbortController(),
         carrying: Promise.resolve(),
         sessions: new Map(),
@@ -1325,9 +1362,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       };
       const previous = links.get(machineId);
       links.set(machineId, link);
+      sockets.set(machineId, (sockets.get(machineId) ?? new Set()).add(link));
       previous?.replaced.abort();
       if (previous) for (const remote of previous.sessions.values()) remote.retire();
       return {
+        answered(value) {
+          if (link.closed || value !== link.asked || twoConnected(machineId)) return;
+          options.foundTwo?.(machineId);
+          changed();
+        },
         receive(body) {
           if (link.closed) return;
           switch (body.kind) {
@@ -1335,6 +1378,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               // Counted as a list is: what it says goes to every app that follows the shell.
               if (link.ready && !heardNow()) return;
               link.takesFiles = body.takesFiles === true;
+              link.oneLink = body.oneLink === true;
               if (links.get(machineId) === link) {
                 sending.set(machineId, body.sendsFiles === true);
               }
@@ -1362,7 +1406,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               // What waits for it is started once a link is ready: another list only says it again.
               if (link.ready) return;
               link.ready = true;
-              options.back?.(machineId);
+              askOlder(machineId);
+              if (!twoConnected(machineId)) options.back?.(machineId);
               return;
             }
             case "answer": {
@@ -1423,6 +1468,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         close() {
           if (link.closed) return;
           link.closed = true;
+          sockets.get(machineId)?.delete(link);
           for (const settle of link.looks) settle(false);
           endMoves(link);
           if (links.get(machineId) === link) {
@@ -1437,8 +1483,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         },
       };
     },
-    linked: (machineId) => links.get(machineId)?.ready === true,
-    connected: (machineId) => links.has(machineId),
+    linked: (machineId) => links.get(machineId)?.ready === true && !twoConnected(machineId),
+    connected: (machineId) => links.has(machineId) && !twoConnected(machineId),
     sendsFiles: (machineId) => sending.get(machineId),
     offered: (word) => offers.get(word),
     signIns(machineId) {
@@ -1460,7 +1506,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     },
     allowMoves(machineId, bots) {
       const link = links.get(machineId);
-      if (link?.ready !== true) return false;
+      if (link?.ready !== true || twoConnected(machineId)) return false;
       const now = Date.now();
       const ends = now + MOVE_ALLOW_MAX_MS;
       endMoves(link);
@@ -1479,12 +1525,12 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       opened.get(session)?.carry(files, signal) ?? Promise.reject(new MachineGoneError()),
     adapter(machineId, asked) {
       const link = links.get(machineId);
-      if (link?.ready !== true) return undefined;
+      if (link?.ready !== true || twoConnected(machineId)) return undefined;
       return {
         kind: asked.agent,
         capabilities: () => link.agents[asked.agent] ?? NO_CAPABILITIES,
         openSession: (input) =>
-          links.get(machineId) === link
+          links.get(machineId) === link && !twoConnected(machineId)
             ? open(link, asked, input)
             : Promise.reject(new MachineGoneError()),
       };
