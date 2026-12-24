@@ -259,11 +259,13 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
-  // Only on a Mac, `haptic` asks for a tap on the trackpad, `setUnsent` says whether the window
+  // Only on a Mac, `haptic` asks for a tap on the trackpad, `chatOnScreen` says which chat is on
+  // screen, by its id, or none, `setUnsent` says whether the window
   // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
   // screen, and opens the page of each in System Settings. Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
+    ...(process.platform === "darwin" ? ["chatOnScreen"] : []),
     "chooseFolder",
     "computerKeys",
     "desktopUpdates",

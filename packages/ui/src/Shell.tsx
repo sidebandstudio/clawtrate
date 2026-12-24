@@ -79,6 +79,7 @@ import {
 import { useShowCommands } from "./preferences.ts";
 import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
+import { useChatCovered } from "./open-over-window.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
@@ -2459,6 +2460,15 @@ export function Shell({
   );
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
+  // And which chat, so the host can say whether somebody is at it (#5276): none behind the Work
+  // pane as a drawer, a file in the whole window, or a dialog, also one a message opened.
+  const { chatOnScreen } = useBridge();
+  const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
+  const shownKey = showingBot === null || chatCovered ? null : taskKey;
+  useEffect(() => {
+    chatOnScreen?.(shownKey);
+    return () => chatOnScreen?.(null);
+  }, [chatOnScreen, shownKey]);
   const reading = readerOpen && workTab === "files";
   // CSS fits a kept width to the available space. A reader without one follows half
   // of the main pane as it changes. Only the separator needs the exact pixels.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 /** Anything that lies over the window while it is open; a popover counts only while open. */
 export const OPEN_OVER_WINDOW = [
@@ -6,6 +6,9 @@ export const OPEN_OVER_WINDOW = [
   ':is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]):not([popover])',
   "[data-covers-window]",
 ].join(", ");
+
+/** What covers the chat: a dialog, also one a message opens, as a picture in the viewer. Never a menu. */
+const OVER_CHAT = 'dialog[open], [aria-modal="true"]';
 
 // A removed popover may already be closed when the observer runs.
 const COVER = `${OPEN_OVER_WINDOW}, [popover]`;
@@ -40,6 +43,7 @@ export function watchOpenOverWindow(
   const root = doc.documentElement;
   const update = () => {
     root.toggleAttribute("data-covered", anythingOpen(doc));
+    root.toggleAttribute("data-chat-covered", doc.querySelector(OVER_CHAT) !== null);
     if (onSetup) {
       const page = doc.querySelector<HTMLDialogElement>('.b-dialog[data-kind="page"]:modal');
       // A confirmation over setup keeps the usual modal controls and takes away every drag band.
@@ -48,12 +52,14 @@ export function watchOpenOverWindow(
   };
   const observer = new MutationObserver((changes) => {
     // Ordinary message and document inserts should cost only the new nodes.
-    // While covered, only a removal or attribute change can uncover the window.
+    // Only what is covered can be uncovered by a removal, and only what isn't yet, covered by more.
     const covered = root.hasAttribute("data-covered");
+    const chatCovered = root.hasAttribute("data-chat-covered");
     for (const change of changes) {
       if (
         change.type === "attributes" ||
-        includesCover(covered ? change.removedNodes : change.addedNodes)
+        (covered && includesCover(change.removedNodes)) ||
+        (!chatCovered && includesCover(change.addedNodes))
       ) {
         update();
         return;
@@ -77,6 +83,7 @@ export function watchOpenOverWindow(
     doc.removeEventListener("beforetoggle", soon, true);
     doc.removeEventListener("toggle", update, true);
     root.removeAttribute("data-covered");
+    root.removeAttribute("data-chat-covered");
   };
 }
 
@@ -88,3 +95,17 @@ export function useOpenOverWindow(withWindowMenu = false) {
   );
   return withWindowMenu ? setup : null;
 }
+
+function watchChatCovered(changed: () => void): () => void {
+  const observer = new MutationObserver(changed);
+  observer.observe(document.documentElement, { attributeFilter: ["data-chat-covered"] });
+  return () => observer.disconnect();
+}
+
+/** Whether a dialog lies over the chat, as `watchOpenOverWindow` marks it. */
+export const useChatCovered = () =>
+  useSyncExternalStore(
+    watchChatCovered,
+    () => document.documentElement.hasAttribute("data-chat-covered"),
+    () => false,
+  );

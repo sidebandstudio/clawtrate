@@ -2636,6 +2636,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           held.away = on;
           held.inner.away?.(on);
         },
+        present: (key) => held.inner.present?.(key),
         dispose() {
           sessions.delete(held);
           held.inner.dispose();

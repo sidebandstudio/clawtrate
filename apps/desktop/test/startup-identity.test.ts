@@ -1635,6 +1635,31 @@ describe("Mac computer use at launch", () => {
     quit();
   });
 
+  it("#5276: who is at a chat hears it as a bot or a paired device takes the Mac and gives it back", async () => {
+    const atChat = await import("../src/main/at-chat.ts");
+    const looks = vi.fn();
+    const follow = vi.spyOn(atChat, "followAtChat").mockReturnValue({ show: vi.fn(), look: looks });
+    const host = await launch({ hidden: false });
+    host.ready();
+    await vi.waitFor(() => expect(follow).toHaveBeenCalledOnce());
+    const { driven } = follow.mock.calls[0]![0];
+    expect(driven()).toBe(0);
+    // Its own engine's bot, then a device that only watches, then nobody.
+    recorded.computer!.activity!({ kind: "bot", name: "Pip", stop: vi.fn() });
+    expect([driven(), looks.mock.calls.length]).toEqual([Infinity, 1]);
+    recorded.computer!.activity!({ kind: "watching", name: "Phone", stop: vi.fn() });
+    expect(driven()).toBe(Infinity);
+    const before = Date.now();
+    recorded.computer!.activity!(null);
+    const gaveBack = driven();
+    expect(gaveBack).toBeGreaterThanOrEqual(before);
+    expect(gaveBack).toBeLessThanOrEqual(Date.now());
+    // A background engine's bot has it through the installed app.
+    await host.connect();
+    expect(driven()).toBe(Infinity);
+    quit();
+  });
+
   it("#3348: a background request leaves a running Mac window minimized with Stop available", async () => {
     const host = await launch({ hidden: false });
     await host.connect();

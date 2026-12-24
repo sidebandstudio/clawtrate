@@ -490,6 +490,9 @@ export type OwnerCall =
 const UNDERSTANDS = "connection.understands";
 /** The call by which a connection says no one reads a task it follows, or reads it again. */
 const UNSEEN = "task.unseen";
+const PRESENT = "task.present";
+/** How long somebody counts as at a chat after the connection last said so (`task.present`). */
+const PRESENT_MS = 45_000;
 /** The call by which a carrier says what it did with a request the engine sent it (#3873). */
 const COMPUTERS_ANSWER = "computers.answer";
 /** The same, for a request about the app's own settings. */
@@ -525,6 +528,8 @@ interface Connection {
    * follow of one leaves a reply in it unread.
    */
   unseen: Set<string>;
+  /** The task whose chat it said somebody is at (`task.present`), and until when that holds. */
+  present: { taskId: string; until: number } | undefined;
   /** The size of the last frame sent while nothing was waiting: it may still be going out. */
   inFlight: number;
   /** A shell is on its way out, and whether something changed since: then the newest goes next. */
@@ -2755,6 +2760,43 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return { t: "answer", id, ok: true, value: null };
   };
 
+  /**
+   * `task.present { taskId }`: that somebody is at this task's chat on this connection's device, for
+   * `PRESENT_MS` unless it is said again; a null `taskId` ends it. In memory only, told to nobody.
+   */
+  const present = (
+    connection: Connection,
+    scopes: readonly Scope[],
+    frame: ClientFrame & { t: "call" },
+  ): ServerFrame => {
+    const { id, payload } = frame;
+    if (!scopes.includes(callScope(PRESENT)!)) {
+      return { t: "answer", id, ok: false, reason: "not allowed" };
+    }
+    const { taskId } = payload;
+    if (taskId === null) connection.present = undefined;
+    else if (typeof taskId !== "string") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    } else if (!connection.tasks.has(taskId)) {
+      return { t: "answer", id, ok: false, reason: "not followed" };
+    } else {
+      connection.present = { taskId, until: clock.now() + PRESENT_MS };
+    }
+    return { t: "answer", id, ok: true, value: null };
+  };
+  /**
+   * Whether the person whose device this is is at the task's chat now, on another of their devices.
+   * An engine with no team is one person's, and so is every device of it.
+   */
+  const isAtChat = (taskId: string, scopes: readonly Scope[], deviceId: string): boolean =>
+    [...connections].some(
+      (each) =>
+        each.present?.taskId === taskId &&
+        clock.now() < each.present.until &&
+        (standing(scopes, deviceId) === undefined ||
+          isTheirCall(each.deviceId ?? null, scopes, deviceId)),
+    );
+
   // One live.follow subscription per followed task, stringifying each streaming piece once across
   // all connections watching that task.
   const liveChannels = new Map<string, { followers: Set<Connection>; unfollow: () => void }>();
@@ -2878,6 +2920,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unfollowTask = (connection: Connection, taskId: string): void => {
     connection.tasks.delete(taskId);
     connection.unseen.delete(taskId);
+    if (connection.present?.taskId === taskId) connection.present = undefined;
     connection.live.get(taskId)?.();
     connection.live.delete(taskId);
   };
@@ -3445,6 +3488,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (frame.t === "call" && frame.kind === UNSEEN) {
           return send(connection, unseen(connection, scopes, frame));
         }
+        if (frame.t === "call" && frame.kind === PRESENT) {
+          return send(connection, present(connection, scopes, frame));
+        }
         // A page of a task's history is a task sent, in the connection's view.
         const history = frame.t === "read" && frame.kind === "task.history";
         // So is what a bot team's chat reads of its bots' tasks.
@@ -3581,6 +3627,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tasks: new Map(),
       live: new Map(),
       unseen: new Set(),
+      present: undefined,
       inFlight: 0,
       shellOut: "no",
       gone: new AbortController(),
@@ -3885,6 +3932,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           request ? tells(state, request, viewer) : mayWrite(state, role, taskId, person),
         );
         if (!theirs) return false;
+        // An answer they are at in the app isn't also one for their phone.
+        const answers = moment.kind === "finished" || moment.kind === "routine";
+        if (answers && isAtChat(taskId, scopes, id)) return false;
         return pushAllowed(choices, moment.kind, moment.botId, taskId, now);
       });
       const base = { ...shared, engineId: record.engineId, taskId };
