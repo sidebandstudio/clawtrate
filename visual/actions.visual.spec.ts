@@ -63,8 +63,8 @@ const line = (locator: Locator) => locator.locator(":scope > summary");
  * The boxes of two elements, read in one step. What a check opens makes the transcript follow its
  * end a frame later, and two reads can fall on either side of that scroll: only the second moves.
  */
-const boxesAtOnce = async (first: Locator, second: Locator) =>
-  first.evaluate(
+async function boxesAtOnce(first: Locator, second: Locator) {
+  const boxes = await first.evaluate(
     (a, b) => {
       const box = (each: Element) => {
         const { y, height } = each.getBoundingClientRect();
@@ -74,6 +74,10 @@ const boxesAtOnce = async (first: Locator, second: Locator) =>
     },
     await second.elementHandle(),
   );
+  // A hidden element measures as an empty box at the top: it is above or under nothing.
+  for (const box of boxes) expect(box.height).toBeGreaterThan(0);
+  return boxes;
+}
 const names = (page: Page) =>
   cards(page).evaluateAll((nodes) =>
     nodes.map((node) => node.querySelector(":scope > summary")!.getAttribute("aria-label")!),
