@@ -84,9 +84,16 @@ const DIALOGS = [
 ];
 const ROOTS = [...SCREENS, ...DIALOGS];
 // Other screens' own files, which the two reach only through shared parts (a link in a message, a
-// task's Details, the task list): their commands are those screens', and nothing past them is
-// followed. A file left off here is read, so a wrong guess shows up as an action to sort.
-const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "ThreadLink.tsx"];
+// task's Details, the task list, the reader a file opens in): their commands are those screens', and
+// nothing past them is followed. A file left off here is read, so a wrong guess shows up as an
+// action to sort.
+const OTHER_SCREENS = [
+  "Messages.tsx",
+  "TaskModel.tsx",
+  "RailActions.tsx",
+  "ThreadLink.tsx",
+  "work/Reader.tsx",
+];
 
 // How many actions still wait for a tool: none. A new one is given its tool, or sorted, as it is added.
 const NOT_YET = 0;

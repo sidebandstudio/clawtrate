@@ -775,7 +775,7 @@ describe("another person's chat on a shared engine", () => {
         info,
         getState: () => state,
         subscribe: () => () => {},
-        invoke: async () => ({ items: [note("a", more)], unread: [] }),
+        invoke: async () => ({ items: [note("a", more)], unread: [], files: [] }),
       } as unknown as ClawtrateBridge;
       let tree!: Renderer;
       await act(async () => {

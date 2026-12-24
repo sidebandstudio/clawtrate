@@ -474,6 +474,11 @@
   margin: 0 0 10px;
 }
 
+/* With no line of its own between them, as for a file of the bot's folder. */
+.reader-meta + .reader-views {
+  margin-top: var(--space-2);
+}
+
 .reader-banner {
   display: flex;
   align-items: center;

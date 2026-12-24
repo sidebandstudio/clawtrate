@@ -334,6 +334,8 @@ export function BotSettings({
   const [requestShown, setRequestShown] = useState(0);
   // The file the Knowledge page opens once it is drawn, from under an answer that read it (#3867).
   const [knowledgeFile, setKnowledgeFile] = useState<{ name: string } | null>(null);
+  // The Memory page asked for from outside opens afresh, not on a note or preview open in it.
+  const [memoryAsked, setMemoryAsked] = useState(0);
   // Another bot: a request still open for the bot left is applied again when its page is back.
   const [requestBot, setRequestBot] = useState(bot.id);
   if (requestBot !== bot.id) {
@@ -358,6 +360,7 @@ export function BotSettings({
     );
     const file = request.file ?? null;
     if (request.part === "skill") setSkill(file);
+    if (request.part === "memory") setMemoryAsked(request.seq);
     setKnowledgeFile(request.part === "knowledge" && file !== null ? { name: file } : null);
     setError(null);
     setPick(null);
@@ -400,7 +403,7 @@ export function BotSettings({
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <Memory
-          key={`${bot.id}\n${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}\n${memoryGateway ?? ""}\n${connection.target}`}
+          key={`${bot.id}\n${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}\n${memoryGateway ?? ""}\n${connection.target}\n${memoryAsked}`}
           botId={bot.id}
           missingFolder={folderWords(bot)}
           visible={visible}
