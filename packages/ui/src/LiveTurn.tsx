@@ -56,6 +56,7 @@ import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { WithLinkSites } from "./LinkSites.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { MessageWords } from "./MessageBoundary.tsx";
 import { MessageUnit, useMessageEnv, useMessageTranscript } from "./Messages.tsx";
 import { BriefReply } from "./brief/BriefReply.tsx";
 import { drawnBrief } from "./brief/words.ts";
@@ -84,6 +85,17 @@ export function OutgoingBubble({
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
   const hasText = message.text.trim() !== "";
+  const inBubble = (words: ReactNode) => (
+    <div
+      className="msg"
+      data-role="user"
+      data-pending={accepted ? undefined : "held"}
+      role="group"
+      aria-label="You"
+    >
+      <div className="bubble">{words}</div>
+    </div>
+  );
   let caption: ReactNode = null;
   switch (message.status) {
     case "sent":
@@ -156,20 +168,9 @@ export function OutgoingBubble({
       )}
       <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments}>
         {hasText && (
-          <PersonText
-            text={message.text}
-            bubble={(words) => (
-              <div
-                className="msg"
-                data-role="user"
-                data-pending={accepted ? undefined : "held"}
-                role="group"
-                aria-label="You"
-              >
-                <div className="bubble">{words}</div>
-              </div>
-            )}
-          />
+          <MessageWords text={message.text} person bubble={inBubble}>
+            <PersonText text={message.text} bubble={inBubble} />
+          </MessageWords>
         )}
       </SentFiles>
       {caption && (
@@ -203,35 +204,40 @@ export function RunReply({ run }: { run: Run }) {
   const messageId = item?.messageId;
   const message = messageId ? { messageId, role: "assistant" as const, text: run.text } : null;
   const brief = item && drawnBrief(item);
+  const inBubble = (words: ReactNode) => (
+    <div className="msg" data-role="assistant" role="group" aria-label={botName}>
+      <div className="bubble" data-live="true">
+        {words}
+      </div>
+    </div>
+  );
   if (item && brief)
     return (
       <WholeReply id={id}>
         <MessageUnit message={message}>
-          <BriefReply brief={brief} sentAt={item.timestamp} />
+          <MessageWords text={run.text} bubble={inBubble}>
+            <BriefReply brief={brief} sentAt={item.timestamp} />
+          </MessageWords>
         </MessageUnit>
       </WholeReply>
     );
   // Cut off only if the reply was not complete when the run stopped or failed.
   const cut = replyCutOff(run);
   const gatewayCut = run.cut?.includes("text") ?? false;
-  const bubble = (text: string) => (
-    <div className="msg" data-role="assistant" role="group" aria-label={botName}>
-      <div className="bubble" data-live="true">
-        <Markdown text={text} reply />
-      </div>
-    </div>
-  );
+  const bubble = (text: string) => inBubble(<Markdown text={text} reply />);
   return (
     <WholeReply id={id}>
       <MessageUnit message={gatewayCut ? null : message}>
         <WithLinkSites>
           {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
               gateway cut short is drawn as text, as its saved row is. */}
-          {gatewayCut ? (
-            bubble(run.text)
-          ) : (
-            <WithDrafts text={run.text} messageId={null} bubble={bubble} />
-          )}
+          <MessageWords text={run.text} bubble={inBubble}>
+            {gatewayCut ? (
+              bubble(run.text)
+            ) : (
+              <WithDrafts text={run.text} messageId={null} bubble={bubble} />
+            )}
+          </MessageWords>
           {gatewayCut && <LiveCutNotice />}
         </WithLinkSites>
       </MessageUnit>

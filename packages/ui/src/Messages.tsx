@@ -46,6 +46,7 @@ import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { MessageWords } from "./MessageBoundary.tsx";
 import { NewerNote } from "./search/found.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
 import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
@@ -1371,6 +1372,7 @@ export function ThreadView({
     key: string,
   ) => {
     const role = item.role === "user" ? "user" : "assistant";
+    const inBubble = (words: ReactNode) => <div className="bubble">{words}</div>;
     return (
       <div
         className="thread-msg"
@@ -1383,17 +1385,13 @@ export function ThreadView({
         <p className="thread-author">
           {item.author ?? (role === "user" ? (sentBy(item.from) ?? "You") : env.botName)}
         </p>
-        {role === "user" ? (
-          <PersonText
-            text={item.text}
-            cut={item.cut}
-            bubble={(words) => <div className="bubble">{words}</div>}
-          />
-        ) : (
-          <div className="bubble">
-            <CutMarkdown text={item.text} cut={item.cut} role={role} />
-          </div>
-        )}
+        <MessageWords text={item.text} person={role === "user"} bubble={inBubble}>
+          {role === "user" ? (
+            <PersonText text={item.text} cut={item.cut} bubble={inBubble} />
+          ) : (
+            inBubble(<CutMarkdown text={item.text} cut={item.cut} role={role} />)
+          )}
+        </MessageWords>
         <CutNotice text={item.text} cut={item.cut} role={role} />
       </div>
     );
