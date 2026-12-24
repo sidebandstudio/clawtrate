@@ -37,6 +37,7 @@ import {
 } from "../src/index.ts";
 import {
   BUSY,
+  JOIN_MEANS,
   JOINED_FILE,
   joinHome,
   LOCK_FILE,
@@ -69,6 +70,7 @@ import {
 } from "./socket.ts";
 
 const NAME = "Spare laptop";
+const PIN = `${"p".repeat(42)}A`;
 const DEVICE_SCOPES = ["read", "operate", "manage"];
 const REFUSED = { t: "refused", reason: "credential" };
 /** Ids and a token in the forms a home makes them, for what stands in for one. */
@@ -287,9 +289,10 @@ describe("a machine joins a home", () => {
     const { code } = made.value as { code: string };
     const engine = at.record.engineId;
     await run(["join", "--address", at.address, "--engine", engine, "--name", NAME], `${code}\n`);
-    expect(said.at(-1)).toBe(
+    expect(said.slice(-2)).toEqual([
+      JOIN_MEANS,
       "This computer joined the engine. Keep it connected with: clawtrate-engine work",
-    );
+    ]);
     const { home: place } = readWork(work);
     expect(place).toEqual({
       address: at.address,
@@ -440,6 +443,7 @@ describe("a machine joins a home", () => {
     const kept = run(quiet);
     await kept.ran;
     expect(kept.said).toEqual([
+      JOIN_MEANS,
       "The engine didn't confirm this computer joined it. clawtrate-engine work links it once the engine answers, or forgets it if the engine ended it.",
     ]);
     expect(readWork(kept.work).home).toEqual({
@@ -742,6 +746,44 @@ describe("either side ends it", () => {
     ]);
   });
 
+  it.each([
+    ["on the web", ["--address", "wss://studio.example", "--name", NAME]],
+    ["on another port", ["--address", "wss://studio.example:8443", "--name", NAME]],
+    ["on the local network", ["--address", "wss://studio.local:4791", "--pin", PIN]],
+    ["through a forward", ["--address", "ws://127.0.0.1:4790", "--name", NAME]],
+    ["through a forward by name", ["--address", "ws://localhost:4790"]],
+    ["through a forward over IPv6", ["--address", "ws://[::1]:4790"]],
+    ["with a home of its own", ["--address", "wss://studio.example", "--home"]],
+  ])(
+    "#2531: before it asks for the code, work join says what whoever controls the engine's computer can then do: %s",
+    async (_way, given) => {
+      const { said, stdout } = lines();
+      const code = new PassThrough();
+      const stop = new AbortController();
+      const argv = ["join", ...given, "--engine", FAKE_ENGINE];
+      const at = argv.indexOf("--home");
+      if (at !== -1) argv.splice(at + 1, 0, join(tempDir("engine-work-"), "work"));
+      const joining = runWorkCommand({
+        argv,
+        personHome: tempDir("engine-person-"),
+        agents: new Map(),
+        env: {},
+        stdin: code,
+        stdout,
+        signal: stop.signal,
+      });
+      // No code was given yet.
+      await vi.waitFor(() =>
+        expect(said).toEqual([
+          "Whoever controls that computer can then do anything on this one that you can.",
+        ]),
+      );
+      stop.abort();
+      await expect(joining).rejects.toThrow("aborted");
+      expect(said).toHaveLength(1);
+    },
+  );
+
   it("F-710 Ctrl-C ends a join or a Leave still waiting, and a join it ends keeps nothing", async () => {
     // A home that never answers.
     const fake = await fakeHome(() => {});
@@ -788,6 +830,7 @@ describe("either side ends it", () => {
     stop.abort();
     await leaving;
     expect(said).toEqual([
+      ...[JOIN_MEANS, JOIN_MEANS],
       "This computer works for that engine no more, but couldn't tell it yet. clawtrate-engine work tells it once it can be reached.",
     ]);
     expect(readWork(work).home).toMatchObject({ ...SESSION, leaving: true });

@@ -1932,6 +1932,10 @@ export function startWork(options: WorkOptions): Work {
   return work;
 }
 
+/** What joining means for this computer, said before its code is asked for. */
+export const JOIN_MEANS =
+  "Whoever controls that computer can then do anything on this one that you can.";
+
 /** The first line of `stdin`, where a work code is given: never an argument, which others may see. */
 async function firstLine(stdin: Readable): Promise<string> {
   let text = "";
@@ -2015,6 +2019,7 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
     const { address, engine, pin, name = hostname() } = given;
     if (address === undefined || engine === undefined) throw new Refusal(USAGE, "usage");
     if (!isDeviceName(name)) throw new Refusal("Give this computer a name with --name.", "usage");
+    say(JOIN_MEANS);
     const code = await firstLine(addAbortSignal(options.signal, options.stdin));
     if (code === "") throw new Refusal("Give the work code on standard input.", "usage");
     const confirmed = await joinHome(
