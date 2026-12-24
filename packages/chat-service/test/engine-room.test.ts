@@ -1,6 +1,12 @@
 // An engine's room by itself, for what no real socket shows: an installation that can't be reached,
 // an answer that is lost, sockets nobody signs in on, and how often the store is read.
-import { CHAT_PROTOCOL, chatSignInText, type ChatDelivery } from "@clawtrate/core";
+import {
+  CHAT_GOT_MS,
+  CHAT_PROTOCOL,
+  chatSignInText,
+  type ChatDelivery,
+  type ChatSend,
+} from "@clawtrate/core";
 import { sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -325,6 +331,102 @@ describe("an engine's day", () => {
     const third = signed();
     await room.message(third.made, got);
     expect(third.closed).toEqual([]);
+  });
+});
+
+describe("a question its person read won't run", () => {
+  const link: [string, unknown] = ["link:link-1", { installationId: "slack:T0" }];
+  const question = {
+    t: "event",
+    kind: "message",
+    linkId: "link-1",
+    eventId: "e1",
+    threadId: "1",
+    text: "hello",
+    files: [],
+  };
+  /** The engine says nothing to this one in time. */
+  const givenUp = async (delivery: object, id?: string) => {
+    vi.useFakeTimers();
+    const { room, signed, values } = createRoom([link], {}, id);
+    signed();
+    const result = room.deliver(delivery as ChatDelivery);
+    await vi.advanceTimersByTimeAsync(CHAT_GOT_MS);
+    expect(await result).toBe("silent");
+    return [...values];
+  };
+
+  it("#5338: is kept, so a room that rested refuses all that would show there and uses up no id", async () => {
+    const sent: ChatSend["what"][] = [];
+    const { room, signed, values } = createRoom(await givenUp(question), {
+      send: async (_, { what }) => (sent.push(what), { outcome: "posted" }),
+    });
+    const { made, frames } = signed();
+    const send = async (what: object, more: object = {}) => {
+      const sendId = `send-${frames.length}`;
+      const call = { t: "call", id: "c1", kind: "send", sendId, linkId: "link-1", threadId: "1" };
+      const given = { ...call, eventId: "e1", at: Date.now(), what, ...more };
+      await room.message(made, JSON.stringify(given));
+      return (frames.at(-1) as unknown as { value: object }).value;
+    };
+    const kept = [...values];
+    for (const what of [
+      { as: "post", text: "the answer" },
+      { as: "files", files: ["F1"] },
+      { as: "card", card: "card-1", text: "the answer" },
+      { as: "offer", card: "card-2", text: "a new chat" },
+      { as: "status", status: "working" },
+      { as: "status", status: "waiting" },
+    ])
+      expect(await send(what)).toEqual({ outcome: "failed", why: "too-late" });
+    expect([...values]).toEqual(kept);
+    expect(sent).toEqual([]);
+
+    // What takes a sign away goes through, and says nothing else.
+    const gone = { as: "card-gone", card: "card-1" };
+    const done = { as: "status", status: "done" };
+    for (const what of [{ as: "status", status: "failed", why: "kept" }, done, gone])
+      expect(await send(what)).toEqual({ outcome: "posted" });
+    expect(sent).toEqual([done, done, gone]);
+    // At an address of its own the line that it won't run is all there is, and stays.
+    expect(await send(done, { reply: "token" })).toEqual({ outcome: "posted" });
+    expect(await send({ ...done, alone: "e1" })).toEqual({ outcome: "posted" });
+    expect(sent).toHaveLength(3);
+
+    // Any other question of that thread is answered.
+    expect(await send({ as: "post", text: "another" }, { eventId: "e2" })).toEqual({
+      outcome: "posted",
+    });
+  });
+
+  it("#5338: is told to its engine after each sign-in, for a day", async () => {
+    const own = engineKey();
+    let entries = await givenUp(question, own.id);
+    const told = async () => {
+      const { room, socket, values } = createRoom(entries, {}, own.id);
+      const { made, frames } = socket();
+      room.opened(made);
+      await room.message(made, signedIn(own, frames[0]));
+      entries = [...values];
+      return frames.slice(1);
+    };
+    const late = { t: "late", linkId: "link-1", eventId: "e1" };
+    for (const _ of ["first", "second"]) expect(await told()).toMatchObject([{ t: "ready" }, late]);
+    vi.advanceTimersByTime(KEEP_MS);
+    const { room, values } = createRoom(entries, {}, own.id);
+    await room.wake();
+    entries = [...values];
+    expect(about(values, "e1")).toEqual([]);
+    expect(await told()).toMatchObject([{ t: "ready" }]);
+  });
+
+  it.each([
+    ["a stop", { kind: "stop" }],
+    ["a press on Post", { kind: "press", card: "card-1", press: "post" }],
+  ])("#5338: is kept only where it begins something, and not for %s", async (_, what) => {
+    const { files: _files, text: _text, ...event } = question;
+    const kept = await givenUp({ ...event, ...what });
+    expect(kept.filter(([name]) => name.startsWith("late:"))).toEqual([]);
   });
 });
 

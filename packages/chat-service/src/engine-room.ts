@@ -95,6 +95,7 @@ const KEEPS = {
   "ended:": KEEP_MS,
   "left:": KEEP_MS,
   "stop:": KEEP_MS,
+  "late:": KEEP_MS,
   away: KEEP_MS,
 };
 /** How long an engine may be gone while something runs before its person reads that. */
@@ -163,6 +164,12 @@ interface Stopped {
   at: number;
   linkId: string;
   threadId: string;
+}
+/** A question whose person read that it won't run, as no word of the engine's came in time. */
+interface Late {
+  at: number;
+  linkId: string;
+  eventId: string;
 }
 /** What ran when the engine went, for as long as it is gone. */
 interface Away {
@@ -369,6 +376,9 @@ export class EngineRoom implements EnginePort {
       if (request.shared) this.#sendPlace(name.slice("request:".length), request.shared);
     for (const [, { now, service, workspaceId }] of kept.list<Left>("left:"))
       if (now !== "revoking") this.#frame(socket, { t: now, service, workspaceId });
+    // It may have begun them, with its word lost on the connection before.
+    for (const [, { eventId, linkId }] of kept.list<Late>("late:"))
+      this.#frame(socket, { t: "late", linkId, eventId });
   }
 
   // --- What runs -------------------------------------------------------------------------------
@@ -524,7 +534,13 @@ export class EngineRoom implements EnginePort {
 
   async deliver(delivery: ChatDelivery): Promise<Delivered> {
     const result = await this.#hand(delivery);
-    const { kind, linkId, threadId } = delivery;
+    const { eventId, kind, linkId, threadId } = delivery;
+    // It may run there all the same, so its answer has to be known from any other.
+    if (result === "silent" && begins(delivery)) {
+      const at = this.#parts.now();
+      this.#host.kept.put(`late:${linkId} ${eventId}`, { at, linkId, eventId } satisfies Late);
+      this.#wake(at + KEEP_MS);
+    }
     // The engine alone knows all that runs there, so it hears of the Stop first once it is back. One
     // that is there and said nothing has to come back too: until then nothing of it is taken.
     if (kind === "stop" && (result === "away" || result === "silent")) {
@@ -1158,6 +1174,7 @@ export class EngineRoom implements EnginePort {
   // --- Out -----------------------------------------------------------------------------------
 
   #send(frame: Record<string, unknown>): ChatSendOutcome | Promise<ChatSendOutcome> {
+    const { kept } = this.#host;
     const { sendId, linkId, threadId, at, eventId } = frame;
     if (
       !token(sendId) ||
@@ -1180,12 +1197,20 @@ export class EngineRoom implements EnginePort {
       this.#change((runs) =>
         runs.filter((run) => run.linkId !== linkId || run.eventId !== eventId),
       );
+    let send = frame as unknown as ChatSend;
+    if (keep && typeof eventId === "string" && kept.get(`late:${linkId} ${eventId}`)) {
+      if (!ends) return { outcome: "failed", why: "too-late" };
+      // The line at an address of its own already says that it won't run. Elsewhere a sign may still
+      // stand, and goes with no other word.
+      if (send.reply !== undefined || "alone" in send.what) return { outcome: "posted" };
+      send = { ...send, what: { as: "status", status: "done" } };
+    }
     const most = CALLS_A_DAY + (ends ? ENDS_PAST : 0);
     const link = this.#consume({ sendId, at }, linkId, keep, most);
     if ("outcome" in link) return link;
     const work = this.#parts
       .installation(link.installationId)
-      .send(this.#id, frame as unknown as ChatSend)
+      .send(this.#id, send)
       .catch((): ChatSendOutcome => ({ outcome: "uncertain" }))
       .then((outcome) => {
         if (keep) this.#settle(sendId, outcome);

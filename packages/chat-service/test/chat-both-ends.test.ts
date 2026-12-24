@@ -475,6 +475,84 @@ describe.each(WAYS)("$name", (way) => {
     },
   );
 
+  describe("a question whose person read that it won't run", () => {
+    const WONT =
+      "Maple's computer can't be reached right now, so this won't run. Try again when it's awake.";
+    const wont = (where: "own" | "channel"): string =>
+      where === "own"
+        ? own(WONT)
+        : way.name === "a message at Discord"
+          ? "Clawtrate couldn't answer this."
+          : `(only you) ${WONT}`;
+    /** The engine begins it, and nothing it says of that arrives in time. */
+    const givesUp = async (where: "own" | "channel", said: Said) => {
+      const begun = await begins();
+      const { ends, person, sees } = begun;
+      const release = ends.holds(said);
+      await ends.link(person, where);
+      const before = person.sees(where);
+      const arrives = ends.sticks("out");
+      const thread = await person.types("Is the light on?", where);
+      const lines = [...before, wont(where)];
+      await sees(lines, where);
+      await soon(() => expect(ends.given).toHaveLength(1));
+      await ends.world.host.settled();
+      /** Nothing of it comes any more, and the next question there is answered. */
+      const stays = async () => {
+        await ends.quiet();
+        expect(person.sees(where).toSorted()).toEqual(lines.toSorted());
+        if (where === "own") {
+          ends.answer = () => "The blue one.";
+          await person.types("Which one?", where, { thread });
+          lines.push(own("The blue one."));
+          await sees(lines, where);
+          await ends.quiet();
+        }
+        await ends.passes(5 * MINUTE);
+        expect(person.sees(where).toSorted()).toEqual(lines.toSorted());
+      };
+      return { ...begun, arrives, release, stays };
+    };
+
+    it.each(["own", "channel"] as const)(
+      "#5338: reads no answer to it, though the bot had one right behind the engine's late word (%s)",
+      async (where) => {
+        const { arrives, ends, release, stays } = await givesUp(where, ANSWER);
+        release();
+        await answered(ends);
+        await ends.engine.waiting();
+        arrives();
+        await stays();
+      },
+    );
+
+    it.each(["", ", and the service started again meanwhile"])(
+      "#5338: reads no answer to it when that is ready as the computer is back, with its word lost%s",
+      async (again) => {
+        const { ends, release, stays } = await givesUp("own", ANSWER);
+        await ends.offline();
+        release();
+        await answered(ends);
+        if (again) await ends.world.restart();
+        await ends.online();
+        await stays();
+      },
+    );
+
+    it("#5338: has no run of it go on once the computer is back, with its word lost", async () => {
+      const { ends, release, stays } = await givesUp("own", LONG_RUN);
+      release();
+      await begun(ends);
+      await ends.offline();
+      await ends.online();
+      const { id } = ends.engine.tasks()[0]!;
+      await soon(async () =>
+        expect((await ends.engine.snapshot(id)).turns).toMatchObject([{ status: "stopped" }]),
+      );
+      await stays();
+    });
+  });
+
   it("#4187: its person unlinks it while its computer is gone, and no line there promises an answer any more", async () => {
     const { ends, linkId, person, sees } = await goes("own", 2 * MINUTE);
     expect(person.sees()).toEqual(away.own);

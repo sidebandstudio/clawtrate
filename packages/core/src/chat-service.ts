@@ -431,6 +431,10 @@ export interface ChatGot {
  * service started again meanwhile: the person was told this won't run. The engine doesn't start it
  * by itself, and stops it if it did. Never sent for a `duplicate`, for `removed` or for a second
  * `got` of something the service has as running. The engine sends one `got` for each delivery.
+ *
+ * Also sent after each `ready`, for a day, for each question given up so: the `got` may be lost. The
+ * service answers a post, a file, a card and a line about one with `too-late`, and takes its sign
+ * away without a word.
  */
 export interface ChatLate {
   t: "late";
