@@ -209,6 +209,16 @@ describe("#5004: what a bot asks about first, on iPhone", () => {
     ]);
   });
 
+  it("#5004: Rules says it has no rules only when nothing is turned off and nothing is asked about first", async () => {
+    await rules(PIP);
+    expect(found("profile-rules-none")).toEqual([]);
+    await act(async () => view?.unmount());
+    await rules({ ...PIP, askFirst: [] });
+    expect(found("profile-rules-none").map(textOf)).toEqual([
+      "No rules. Pip works as it always has.",
+    ]);
+  });
+
   it("#5004: turning a tool off takes it off the Ask first list in the same change; on an engine that can't ask first, Rules stays as it was", async () => {
     await rules(PIP);
     // All of mail takes in its send, which the bot asks about.
