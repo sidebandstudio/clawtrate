@@ -147,6 +147,7 @@ beforeEach(async () => {
     ENGINES: engines.stub,
     INSTALLATIONS: installations.stub,
     LISTENER: listeners.stub,
+    SOCKETS: { limit: async () => ({ success: true }) },
   };
   vi.stubGlobal("fetch", slack.fetch);
   vi.stubGlobal("WebSocketPair", function (this: Record<number, Socket>) {
@@ -316,6 +317,48 @@ describe("the service on Cloudflare", () => {
     expect(engines.objects.size).toBe(SOCKETS_A_MINUTE + 1);
     for (const { values, alarm } of engines.objects.values())
       expect([values.size, alarm]).toEqual([0, null]);
+  });
+
+  it("#5324: the sockets of one address count together in every instance, and one too many reaches no room", async () => {
+    const asked = new Map<string, number>();
+    env.SOCKETS = {
+      limit: async ({ key }) => {
+        asked.set(key, (asked.get(key) ?? 0) + 1);
+        return { success: asked.get(key)! <= SOCKETS_A_MINUTE };
+      },
+    };
+    const open = (client: string) =>
+      ask(chatEnginePath(engineKey().id), {
+        headers: { upgrade: "websocket", "cf-connecting-ip": client },
+      });
+    for (let i = 0; i < SOCKETS_A_MINUTE; i += 1)
+      expect((await open(`2001:db8:1:2:${i}::1`)).status).not.toBe(429);
+    // Another instance of the Worker, with nothing in its own memory.
+    vi.resetModules();
+    started = await import("../src/worker.ts");
+    expect((await open("2001:db8:1:2:ffff::1")).status).toBe(429);
+    expect((await open("2001:db8:1:3::1")).status).not.toBe(429);
+    expect([...asked.keys()]).toEqual(["2001:db8:1:2", "2001:db8:1:3"]);
+    expect(engines.objects.size).toBe(SOCKETS_A_MINUTE + 1);
+  });
+
+  it("#5324: the settings Cloudflare gets name the same limit, and the page in front hands on what came as it came", async () => {
+    const at = (name: string) => new URL(`../${name}`, import.meta.url);
+    const settings = readFileSync(at("wrangler.jsonc"), "utf8");
+    expect(/"name": "SOCKETS",.+"limit": (\d+), "period": 60 /.exec(settings)?.[1]).toBe(
+      String(SOCKETS_A_MINUTE),
+    );
+    const name = /"name": "([\w-]+)"/.exec(settings)![1]!;
+    expect(readFileSync(at("page/wrangler.jsonc"), "utf8")).toContain(`"service": "${name}"`);
+    const { default: page } = (await import(at("page/public/_worker.js").href)) as {
+      default: { fetch(request: Request, env: object): Response };
+    };
+    const request = new Request(`${ORIGIN}/slack/events`, { method: "POST", body: "as sent" });
+    const said = new Response("as answered");
+    const heard: Request[] = [];
+    const service = { fetch: (given: Request) => (heard.push(given), said) };
+    expect(page.fetch(request, { SERVICE: service })).toBe(said);
+    expect(heard[0]).toBe(request);
   });
 
   it("#4187: a command on Discord from someone with no link is answered and leaves nothing", async () => {

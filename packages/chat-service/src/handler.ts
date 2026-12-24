@@ -63,17 +63,14 @@ export function engineIdOf(pathname: string): string | null {
 /** Sockets one address may open: enough for an engine that keeps losing its connection. */
 export const SOCKETS_A_MINUTE = 10;
 export const SOCKETS_A_DAY = 500;
+/** The last half of an IPv6 address is its network's to choose, so all of them count as one. */
+export const networkOf = (client: string): string =>
+  client.includes(":") ? client.split("::")[0]!.split(":").slice(0, 4).join(":") : client;
 /** Asked before a socket reaches a room, so an invented engine costs nothing but this. */
-export function createSocketLimit(now: () => number): (client: string) => boolean {
+export function createSocketLimit(now: () => number): (network: string) => boolean {
   const minute = minuteLimit(SOCKETS_A_MINUTE, now);
   const day = minuteLimit(SOCKETS_A_DAY, now, DAY);
-  return (client) => {
-    // The last half of an IPv6 address is its network's to choose, so all of them count as one.
-    const known = client.includes(":")
-      ? client.split("::")[0]!.split(":").slice(0, 4).join(":")
-      : client;
-    return minute(known) && day(known);
-  };
+  return (network) => minute(network) && day(network);
 }
 
 async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {

@@ -24,6 +24,10 @@
       "new_sqlite_classes": ["DayObject", "EngineObject", "InstallationObject", "ListenerObject"],
     },
   ],
+  // Connections one address may open in a minute, as in `SOCKETS_A_MINUTE`.
+  "ratelimits": [
+    { "name": "SOCKETS", "namespace_id": "1", "simple": { "limit": 10, "period": 60 } },
+  ],
   // An invocation log would hold addresses with one-use codes in them.
   "observability": { "enabled": false },
 }
