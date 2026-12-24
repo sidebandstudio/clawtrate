@@ -522,7 +522,7 @@ function NotificationSwitches({
 }: {
   push: Push;
   pushKinds: boolean;
-  results?: { kinds: typeof NOTIFICATION_KINDS; showWords: boolean };
+  results?: { kinds: typeof NOTIFICATION_KINDS; showWords: boolean; quiet: boolean };
 }) {
   const { offKinds } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
   const kinds = results?.kinds ?? NOTIFICATION_KINDS;
@@ -555,6 +555,7 @@ function NotificationSwitches({
           ))}
         </Group>
       )}
+      {(!results || results.quiet) && <QuietHoursGroup push={push} pushKinds={pushKinds} />}
     </>
   );
 }
@@ -1218,6 +1219,7 @@ export function Settings({
     matches(`${alertTerms} ${label} ${kind === "approval" ? "approvals" : ""}`),
   );
   const showWords = !!push?.showWords && matches(`${alertTerms} show what bots say previews`);
+  const quiet = matches(`${alertTerms} ${N.quiet} ${N.from} ${N.until}`);
   const chats =
     !sample && !engine
       ? DEVICE_SWITCHES.filter(({ label, note }) => matches(`${W.conversation} ${label} ${note}`))
@@ -1371,13 +1373,13 @@ export function Settings({
     ),
     push &&
       permission &&
-      (kinds.length > 0 || showWords) &&
+      (kinds.length > 0 || showWords || quiet) &&
       (searching && permission === "granted" ? (
         <NotificationSwitches
           key="alerts"
           push={push}
           pushKinds={connection.pushKinds === true}
-          results={{ kinds, showWords }}
+          results={{ kinds, showWords, quiet }}
         />
       ) : (
         <NotificationsGroup key="alerts" push={push} permission={permission} />
@@ -1633,7 +1635,6 @@ export function Settings({
         titles.notifications,
         <Form testID="notifications-settings" modifiers={look}>
           <NotificationSwitches push={push} pushKinds={connection.pushKinds === true} />
-          <QuietHoursGroup push={push} pushKinds={connection.pushKinds === true} />
         </Form>,
       ),
     conversation: () =>
