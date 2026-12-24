@@ -2114,7 +2114,7 @@ it("#5392: both calendar reads ask Google's own server, and a bot gets the same 
       id: "ev1",
       summary: "Harbour lunch",
       start: { dateTime: "2026-12-21T12:00:00-05:00", timeZone: "America/New_York" },
-      end: { dateTime: "2026-12-21T13:00:00-05:00" },
+      end: { dateTime: "2026-12-21T13:00:00-05:00", timeZone: "America/New_York" },
       location: "Pier 4",
       description: "Bring the charts.",
       attendees: [{ email: "ferry@example.com", displayName: "Ferry" }, { displayName: "No one" }],
@@ -2168,6 +2168,37 @@ it("#5392: both calendar reads ask Google's own server, and a bot gets the same 
     { ...asked, pageSize: 7, fullText: "Harbour pier" },
     { eventId: "ev1" },
     { ...asked, pageSize: MAX_EVENTS },
+  ]);
+});
+
+it("#5392: a single event's times come with the offset of the zone it was made in", async () => {
+  const { s, read } = await calendars();
+  const times = async (start: object, end: object) => {
+    s.fake.calendarAnswer = { body: { result: { structuredContent: { id: "ev1", start, end } } } };
+    const { event } = JSON.parse((await read({ event_id: "ev1" })).text) as {
+      event: { start: string; end: string };
+    };
+    return [event.start, event.end];
+  };
+  const at = (dateTime: string, timeZone?: string) => ({ dateTime, ...(timeZone && { timeZone }) });
+  // The day the clocks change there, around the hour that comes twice, and over midnight.
+  expect(
+    await times(
+      at("2026-11-01T05:30:00Z", "America/New_York"),
+      at("2026-11-01T06:30:00Z", "America/New_York"),
+    ),
+  ).toEqual(["2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"]);
+  expect(
+    await times(at("2026-12-31T18:29:59Z", "Asia/Kolkata"), at("2026-12-31T18:30:00Z", "UTC")),
+  ).toEqual(["2026-12-31T23:59:59+05:30", "2026-12-31T18:30:00+00:00"]);
+  expect(await times({ date: "2026-12-29" }, { date: "2026-12-30" })).toEqual([
+    "2026-12-29",
+    "2026-12-30",
+  ]);
+  // What says no zone, or none that is one, stays as Google gave it.
+  expect(await times(at("2026-12-29T15:00:00Z"), at("2026-12-29T16:00:00Z", "Pier 4"))).toEqual([
+    "2026-12-29T15:00:00Z",
+    "2026-12-29T16:00:00Z",
   ]);
 });
 

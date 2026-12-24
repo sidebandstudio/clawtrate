@@ -116,6 +116,27 @@ const when = (value: unknown) => {
   const { dateTime, date } = record(value);
   return cut(dateTime, 64) || cut(date, 32);
 };
+/**
+ * The same of a single event, which Google gives in UTC with the time zone it was made in beside it:
+ * as that zone's clock shows it, with its offset, like the times of a list.
+ */
+const whenThere = (value: unknown) => {
+  const { dateTime, timeZone } = record(value);
+  if (typeof dateTime !== "string" || typeof timeZone !== "string") return when(value);
+  try {
+    const at = new Date(dateTime);
+    const zone = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" })
+      .formatToParts(at)
+      .find(({ type }) => type === "timeZoneName")!.value;
+    // This locale writes them as 2026-12-31 09:00:00.
+    const clock = { timeZone, dateStyle: "short", timeStyle: "medium" } as const;
+    const [day, time] = new Intl.DateTimeFormat("sv-SE", clock).format(at).split(" ");
+    return `${day}T${time}${zone.slice("GMT".length) || "+00:00"}`;
+  } catch {
+    // A time or a zone that isn't one.
+    return when(value);
+  }
+};
 
 const header = (headers: unknown, name: string) =>
   list(headers)
@@ -557,7 +578,7 @@ export function googleApi(testOrigin?: string) {
       const words = list(result.content)
         .map((part) => record(part).text)
         .join("\n");
-      if (tool === "get_event" && /not found/i.test(words)) throw new GoogleRefused(404);
+      if (tool === "get_event" && /not (?:be )?found/i.test(words)) throw new GoogleRefused(404);
       throw new GoogleRefused(/permission|insufficient/i.test(words) ? 403 : 0);
     }
     const { structuredContent } = result;
@@ -568,11 +589,12 @@ export function googleApi(testOrigin?: string) {
 
   const event = (item: unknown, full: boolean): CalendarEvent => {
     const each = record(item);
+    const time = full ? whenThere : when;
     return {
       id: cut(each.id, 1024),
       title: cut(each.summary, FIELD_CHARS),
-      start: when(each.start),
-      end: when(each.end),
+      start: time(each.start),
+      end: time(each.end),
       location: cut(each.location, FIELD_CHARS),
       ...(full && {
         description: cut(each.description, BODY_CHARS),

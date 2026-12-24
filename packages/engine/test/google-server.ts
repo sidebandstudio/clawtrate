@@ -166,7 +166,17 @@ export async function googleServer() {
         return given({ summary: fake.address, timeZone: "UTC", events: fake.events });
       if (params.name !== "get_event") return failed("Unknown tool");
       const found = fake.events.find((each) => each.id === params.arguments.eventId);
-      return found ? given(found) : failed("Requested entity was not found.");
+      if (!found) return failed("The requested event could not be found or has been deleted.");
+      // As Google gives one event alone: its times in UTC, with the zone it was made in beside them.
+      const inUtc = (time: unknown) => {
+        const { dateTime } = (time ?? {}) as { dateTime?: string };
+        if (dateTime === undefined) return time;
+        return {
+          ...(time as object),
+          dateTime: new Date(dateTime).toISOString().replace(".000", ""),
+        };
+      };
+      return given({ ...found, start: inUtc(found.start), end: inUtc(found.end) });
     }
     if (/^\/(?:gmail|upload\/gmail)\//.test(url.pathname)) {
       fake.api.push(`${req.method} ${url.pathname}`);
