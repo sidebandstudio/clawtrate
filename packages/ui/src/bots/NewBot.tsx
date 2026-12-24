@@ -136,6 +136,8 @@ type Draft = {
   account: string | null;
   model: string | null;
   effort: string | null;
+  /** The model and effort the person last chose, for a subscription chosen again that lists it. */
+  picked?: { provider: string; model: string; effort: string | null } | undefined;
   /** Unset: it asks before changes. */
   permissions?: "full" | "ask";
   /** New bot's optional first request, kept as typed: sent only by Create and ask. */
@@ -146,7 +148,7 @@ type Draft = {
 const STARTER: PictureDraft = { choice: firstChoice("clawling", "blue"), upload: null };
 const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 
-const unchosen = { chosenOn: null, account: null, model: null, effort: null };
+const unchosen = { chosenOn: null, account: null, model: null, effort: null, picked: undefined };
 const freshDraft = (homeId: string | undefined): Draft => ({
   homeId,
   name: "",
@@ -672,13 +674,20 @@ export function NewBot({
     setDraft((was) => {
       const keepModel =
         nextProvider && providerOf(was.account) === nextProvider && !modelGone ? was.model : null;
-      const model = keepModel ?? (nextProvider ? firstModel(next, nextProvider) : null);
+      const { picked } = was;
+      const back =
+        picked?.provider === nextProvider && rowFor(next, nextProvider, picked.model)?.available
+          ? picked
+          : null;
+      const model =
+        back?.model ?? keepModel ?? (nextProvider ? firstModel(next, nextProvider) : null);
+      const effort = back?.effort ?? was.effort;
       return {
         ...was,
         account: value,
         chosenOn: homeId ? accounts.readOn : null,
         model,
-        effort: nextProvider ? firstEffort(next, nextProvider, model, was.effort) : null,
+        effort: nextProvider ? firstEffort(next, nextProvider, model, effort) : null,
       };
     });
   }
@@ -1564,9 +1573,22 @@ export function NewBot({
               effort={shownEffort}
               disabled={!admin || holding}
               onModel={(model, row) =>
-                setDraft((was) => ({ ...was, model, effort: effortFor(row, was.effort) }))
+                setDraft((was) => {
+                  const effort = effortFor(row, was.effort);
+                  return { ...was, model, effort, picked: { provider, model, effort } };
+                })
               }
-              onEffort={(effort) => setDraft((was) => ({ ...was, effort }))}
+              onEffort={(effort) =>
+                setDraft((was) => {
+                  const { model, picked } = was;
+                  // Under another model, as where this subscription doesn't list the one picked.
+                  const other =
+                    picked !== undefined &&
+                    (picked.provider !== provider || picked.model !== model);
+                  if (!model || other) return { ...was, effort };
+                  return { ...was, effort, picked: { provider, model, effort } };
+                })
+              }
             />
           </>
         )}
