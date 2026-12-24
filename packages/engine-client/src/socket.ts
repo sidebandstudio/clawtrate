@@ -108,6 +108,9 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
       (each) => each === undefined || typeof each === "string",
     ) &&
     [f.name, f.was].every((each) => each == null || typeof each === "string"),
+  "app-settings.request": (f) =>
+    strings(f, ["requestId", "do"]) &&
+    [f.setting, f.value, f.was].every((each) => each === undefined || typeof each === "string"),
   pong: () => true,
 };
 

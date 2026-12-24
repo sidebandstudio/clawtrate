@@ -177,6 +177,7 @@ import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/ot
 import { dialSameComputer, runsBeside } from "../host/same-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
 import { computerAsking } from "../host/computer-asks.ts";
+import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
@@ -409,6 +410,14 @@ function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">):
     documentUrl(frame.url) === APP_DOCUMENT
   );
 }
+
+/** The settings the app's page keeps, asked of the page the window shows now. */
+const pageSettingsHere = pageSettings((id, ask) => {
+  if (!window || window.isDestroyed() || committedPage?.contents !== window.webContents)
+    return false;
+  window.webContents.send("clawtrate:app-setting", id, ask);
+  return true;
+});
 
 /**
  * Whether the app's page that made this call is still that page: `fromAppPage`, and no document
@@ -1127,6 +1136,8 @@ async function startOnEngine(): Promise<boolean> {
   // A change to the person's computers a bot asked an engine for, carried out by this app itself.
   asking.follow((asks) => engine!.showComputerAsks(asks));
   carryComputers(engine, asking);
+  // And what one asks of the app's own settings here.
+  carryAppSettings(engine, [pageSettingsHere]);
   if (here) {
     here.attach({
       restart: restartForThisMac,
@@ -1749,6 +1760,9 @@ async function startInterface(): Promise<void> {
       },
       count,
     );
+  });
+  ipcMain.on("clawtrate:app-setting:answer", (event, id: unknown, answer: unknown) => {
+    if (fromAppPage(event)) pageSettingsHere.answered(id, answer);
   });
   ipcMain.on("clawtrate:unsent", (event, unsent: unknown) => {
     if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;

@@ -8,6 +8,7 @@
 import {
   gatewayStamp,
   refusedUndoUnfinished,
+  refusedUndoUnknown,
   type EngineLine,
   type LimitLowered,
   type TranscriptItem,
@@ -338,7 +339,10 @@ export function SettingChangeLine({
   const shows = skillLineShows(
     { kind: "setting", undone: change.undone },
     pressed?.changeId === change.changeId ? pressed : null,
-    canChangeBots(connection) && !change.replaced,
+    // A setting of one device's app is undone by that device's person, whatever else they may change.
+    (change.yours === undefined
+      ? canChangeBots(connection)
+      : change.yours && connection.status === "connected") && !change.replaced,
   );
   const undo = () => {
     const { changeId } = change;
@@ -350,6 +354,7 @@ export function SettingChangeLine({
           changeId,
           refused: error instanceof Error ? error.message : String(error),
           again: refusedUndoUnfinished(error),
+          whole: refusedUndoUnknown(error),
         }),
     );
   };
@@ -362,7 +367,8 @@ export function SettingChangeLine({
     >
       <p className="name-line-words" role="status">
         {text}
-        {shows.refused !== null && ` ${UNDO_REFUSED} ${shows.refused}`}
+        {shows.refused !== null &&
+          (pressed?.whole ? ` ${shows.refused}` : ` ${UNDO_REFUSED} ${shows.refused}`)}
       </p>
       {shows.undo && (
         <div className="name-line-actions">

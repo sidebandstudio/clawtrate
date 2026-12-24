@@ -1470,6 +1470,7 @@ const item = flagged<TranscriptItem>()({
     setting: ENUM,
     undone: FLAG,
     replaced: FLAG,
+    yours: FLAG,
   }),
   followsCall: ID,
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),

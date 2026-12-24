@@ -27,6 +27,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { connectionsAsked } from "./chat-links.ts";
+import { answerAppSetting } from "./app-settings.ts";
 import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
@@ -190,6 +191,8 @@ export function App({
   useUndoShortcut();
   // The chosen theme painted over the page, following the system where that is chosen.
   useLayoutEffect(() => appearanceStore().start(), []);
+  // What a bot the person asked from here changes of what this page keeps (#3873).
+  useEffect(() => bridge.onAppSetting?.((ask) => answerAppSetting(bridge, ask)), [bridge]);
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
   // takes the rail's list and the chat's place; on the connection screen, the whole window. Each
   // time it is asked for it opens afresh, on the section asked for.

@@ -366,6 +366,8 @@ export async function startAccountsEngine(
         owned.push(runtime);
         return serve(page, runtime);
       },
+      /** The owner's host, once `openAsOwner` started it. */
+      ownerHost: () => ownerHost!,
 
       /** Where this engine listens, for the owner's host of another check engine to attach to. */
       address,

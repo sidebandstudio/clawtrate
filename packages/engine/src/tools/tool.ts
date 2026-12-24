@@ -4,6 +4,7 @@ import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
 import type { AskedUpdates } from "../asked-update.ts";
 import { readBotBytes } from "../bots/index.ts";
+import type { AppRequests } from "../app-settings.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import type { PairedDevices } from "../device-changes.ts";
 import type { EngineRecord } from "../record.ts";
@@ -16,6 +17,7 @@ import type {
   StoredEvent,
   Turn,
 } from "../types.ts";
+import type { OwnWords } from "../turns/speaker.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 import type { OutgoingFile } from "./outgoing.ts";
@@ -44,6 +46,8 @@ export interface ToolContext {
    * one, and that app decides. Absent where the engine has none.
    */
   readonly computers?: ComputerRequests;
+  /** The app a person's message came from, for the settings it keeps on its device (#3873). */
+  readonly appSettings?: AppRequests;
   /** The devices paired with the engine and its sharing (#3873), as `places` is found. */
   readonly devices?: PairedDevices | undefined;
   /** The engine's own update (#3873); absent where it has none to make. */
@@ -163,6 +167,11 @@ export interface ToolContext {
    * (`turns/speaker.ts`). Absent, or not known, they did not.
    */
   ownersWords?(turnId: string): readonly string[] | undefined;
+  /**
+   * The same when a person, whoever they are, sent every one from an app, and whether anyone else's
+   * words count beside them (`turns/speaker.ts`). Absent, or not known, they did not.
+   */
+  ownWords?(turnId: string): OwnWords | undefined;
   /** The bot asks first, and this call had no card as `Tool.allowed` said it needs none. */
   readonly unasked?: true;
   /** Whether the run still asks before changes after a card turned that off for the next one. */

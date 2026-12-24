@@ -246,7 +246,15 @@
     "forget"
   ],
   "device": {
-    "about": "What Settings changes on the device itself, with no bridge command, as test/settings-parity.test.ts finds it in each host's and store's own type: each member is sorted as the bridge's actions are. notYet may only shrink.",
+    "about": "What Settings changes on the device itself, with no bridge command, as test/settings-parity.test.ts finds it in each host's and store's own type: each member is sorted as the bridge's actions are, and tools names the bot tool that has the app make it. notYet may only shrink.",
+    "tools": {
+      "appearance.chooseBubbles": "change_app_setting",
+      "appearance.chooseMode": "change_app_setting",
+      "appearance.chooseSidebarPictures": "change_app_setting",
+      "appearance.chooseTheme": "change_app_setting",
+      "preference.commands": "change_app_setting",
+      "preference.thinking": "change_app_setting"
+    },
     "notYet": [
       "appUpdates.check",
       "appUpdates.chooseTrack",
@@ -254,16 +262,10 @@
       "appUpdates.restart",
       "appUpdates.setBackgroundDownload",
       "appUpdates.setIdleInstall",
-      "appearance.chooseBubbles",
-      "appearance.chooseMode",
-      "appearance.chooseSidebarPictures",
-      "appearance.chooseTheme",
       "notifications.setBot",
       "notifications.setEnabled",
       "notifications.setQuiet",
-      "notifications.setTask",
-      "preference.commands",
-      "preference.thinking"
+      "notifications.setTask"
     ],
     "reads": [
       "appUpdates.get",

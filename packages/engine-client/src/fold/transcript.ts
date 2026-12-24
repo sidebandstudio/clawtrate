@@ -608,12 +608,14 @@ const settingChangeOf = ({
   setting,
   undone,
   replacedBy,
+  yours,
 }: NonNullable<Message["change"]>) => ({
   settingChange: {
     changeId,
     setting: settingId(setting),
     undone,
     replaced: replacedBy !== undefined,
+    ...(yours !== undefined && { yours }),
   },
 });
 

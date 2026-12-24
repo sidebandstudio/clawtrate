@@ -317,6 +317,35 @@ export function ownersWords(state: StateView, turnId: string): string[] | undefi
 }
 
 /**
+ * The words that started and joined the running turn (`startedBy`), when a person sent every one
+ * from an app; for what is each person's own. `others`: they aren't that person's alone to go by,
+ * as someone else, or someone in Slack or Discord, wrote in the chat (`here`), or the turn read
+ * such words in another one (`read`). It counts with no team too.
+ */
+export interface OwnWords {
+  /** The messages' ids, newest first. */
+  readonly ids: readonly string[];
+  readonly others?: "here" | "read";
+}
+
+/** `OwnWords` of the turn; undefined for a routine's run, another bot's message and none running. */
+export function ownWords(state: StateView, turnId: string): OwnWords | undefined {
+  const turn = state.turn(turnId);
+  const words = startedBy(state, turnId);
+  if (turn === undefined || words.length === 0 || words.some((each) => !each.byClient))
+    return undefined;
+  const ids = words.map((each) => each.id).reverse();
+  const owner = state.ownerPerson();
+  const person = personOf([
+    ...wordsOf(state, turn).map((each) => each.person ?? (each.unknown ? null : owner)),
+    ...state.peopleIn(turn.taskId),
+  ]);
+  if (person === SEVERAL || (person === null && state.team())) return { ids, others: "here" };
+  const read = readService(state, turn) || readOthers(state, turn) !== undefined;
+  return read ? { ids, others: "read" } : { ids };
+}
+
+/**
  * Whether a device the owner hasn't marked as theirs is why the running turn's words aren't theirs
  * (`ownersWords`): a person's own message began the run, and one that began or joined it came from
  * such a device, or from someone else. Never for a run that words the engine carries began.

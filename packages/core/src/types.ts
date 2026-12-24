@@ -1232,7 +1232,17 @@ export type TranscriptItem = {
    * blocks, what Undo put back once `undone`. `undoSetting` naming `changeId` puts back what was
    * there, until a newer change of the setting (`replaced`). `setting`: its id.
    */
-  settingChange?: { changeId: string; setting?: string; undone: boolean; replaced: boolean };
+  settingChange?: {
+    changeId: string;
+    setting?: string;
+    undone: boolean;
+    replaced: boolean;
+    /**
+     * Only on a change of a setting Clawtrate keeps on one device (#3873): whether that device is
+     * this person's. Then it alone decides whether Undo is offered, not what else they may change.
+     */
+    yours?: boolean;
+  };
   /**
    * On the engine, a bot's message, a person's answer to its question, or a person's steer, that
    * came after some of its turn's calls: the last of them, by its call id. History draws the calls
