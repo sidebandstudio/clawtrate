@@ -5811,6 +5811,7 @@ button.settings-card-open:hover {
 .help-instead {
   color: var(--text-muted);
   font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 /* Studio can offer both Open and Undo. Give a long theme name its own line. */

@@ -109,9 +109,17 @@ const STATES: {
   },
   {
     state: "folder",
-    title: "a missing folder has no repair",
+    title: "a missing folder says where to put it back, as the chat does",
     row: "folder",
     line: "This bot's folder is missing.",
+    instead: "Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.",
+  },
+  {
+    state: "model",
+    title: "a run its model stopped offers another model",
+    row: "attempt",
+    line: "Claude Code wouldn't run this bot's model.",
+    fix: "Change model",
   },
   {
     state: "away",
@@ -439,5 +447,13 @@ test.describe("behaviour", () => {
     await panel.getByTestId("help-subscription-fix").click();
     await expect(panel).toHaveCount(0);
     await expect(page.getByTestId("runs-on")).toBeVisible();
+  });
+
+  test("#1649: Change model in Get help opens the bot's model menu", async ({ page }) => {
+    const panel = await openHelp(page, { state: "model" });
+    await panel.getByTestId("help-attempt-fix").click();
+    await expect(panel).toHaveCount(0);
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitemradio").first()).toBeVisible();
   });
 });
