@@ -66,8 +66,10 @@ const settingsRules = (tools: string) =>
   "of these tools checks its change afterwards: tell the person what it found.";
 
 export const SETTINGS_RULES = settingsRules(
-  "list_subscriptions shows each subscription, whether it is signed in, its models and the bots " +
-    "on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
+  "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
+    "it: repair once, then check again; " +
+    "list_subscriptions shows each subscription, whether it is signed in or at its usage limit, its " +
+    "models and the bots on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
     "reads a subscription's models again; add_subscription adds a named one of Claude Code or " +
     "Codex, such as Work, and its answer says whether sign_in_agent opens its sign-in page in " +
     "the same turn; " +

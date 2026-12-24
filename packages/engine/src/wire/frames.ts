@@ -4360,6 +4360,8 @@ export type ServerFrame =
       routineRestore?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
+      /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
+      checksBots?: true;
       /**
        * A call can be started here (`call.start`) and said in (`call` on `message.send`). An app
        * offers a call only after this welcome. An engine with calls off leaves it out, refuses a

@@ -2347,6 +2347,7 @@ describe("#3617: what each role may ask for", () => {
         "start_brief",
         "publish_brief",
         "propose_brief",
+        "check_bot",
         "list_subscriptions",
         "refresh_models",
         "list_bot_teams",

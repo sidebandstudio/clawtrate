@@ -766,7 +766,7 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     "remove_skill",
     ...["set_effort", "set_fast_mode", "set_run_limit", "set_week_limit"],
     ...["set_messages_from", "set_reads_about_you", "ask_again", "ask_before_each_use"],
-    ...["list_subscriptions", "set_bot_model"],
+    ...["check_bot", "list_subscriptions", "set_bot_model"],
     ...["add_subscription", "refresh_models", "install_agent", "sign_in_agent"],
     ...["set_new_bots_start", "rename_subscription", "remove_subscription", "set_run_time_limit"],
     "copy_bot",

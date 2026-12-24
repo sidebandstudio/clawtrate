@@ -108,6 +108,7 @@ import { createKeyWay, KEY_PATH } from "./key-way.ts";
 import { noKeyOf, type EngineKey } from "./lan/key.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { readHelp, type HelpThere } from "./help.ts";
+import type { HelpReach } from "./tools/check-bot.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import { MOVED_LIMITS } from "./move.ts";
 import type { EngineRecord } from "./record.ts";
@@ -420,6 +421,8 @@ export interface EngineServer {
   notifyPerson(personId: string, taskId: string, kind: PushKind): void;
   /** The devices paired with the engine and its sharing, for the tools that change them. */
   readonly pairedDevices: PairedDevices;
+  /** What a bot's `check_bot` looks at besides the programs, as `help.check` does. */
+  readonly help: HelpReach;
   /** The last error a command threw; a client is told only that it failed. */
   readonly lastError: unknown;
   /** The calls the owner makes on devices and the tunnel, and what the shell says of both. */
@@ -3052,6 +3055,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefs: true,
       briefRoutines: true,
       routineGuards: true,
+      checksBots: true,
       proposalReceipts: true,
       pageRevisions: true,
       botEdits: true,
@@ -3852,6 +3856,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     port: address.port,
     notifyPerson,
     pairedDevices,
+    help: {
+      there: helpThere,
+      ...(machines && { lookThere: (id: string) => machines.look(id) }),
+      ...(options.lowOnSpace && { lowOnSpace: options.lowOnSpace }),
+    },
     close: () => (closing ??= shutDown()),
     get lastError() {
       return lastError;

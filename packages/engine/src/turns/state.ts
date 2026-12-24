@@ -382,6 +382,7 @@ type TurnView = Pick<
   | "request"
   | "answeredBy"
   | "personSpokeIn"
+  | "newestFailed"
   | "openRequests"
   | "requestsOf"
   | "stopAskingCard"
@@ -557,6 +558,29 @@ export function turnView(db: DatabaseSync): TurnView {
                AND COALESCE(requests.answered_at, 0) > ?))`,
         )
         .get(turnId, after, after) !== undefined,
+    newestFailed(botId) {
+      const failed = db
+        .prepare(
+          `SELECT turns.id, turns.ended_at FROM tasks JOIN turns ON turns.task_id = tasks.id
+             AND turns.status = 'failed'
+           WHERE tasks.bot_id = ? ORDER BY turns.ended_at DESC, turns.rowid DESC LIMIT 1`,
+        )
+        .get(botId);
+      if (failed === undefined) return undefined;
+      // Asked for that one alone, never for each run of the bot's that failed.
+      const later = db
+        .prepare(
+          `SELECT EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
+               AND turns.status = 'finished'
+             WHERE tasks.bot_id = ?1 AND turns.started_at > ?2) AS since,
+             (SELECT json_group_array(turns.id) FROM tasks JOIN turns ON turns.task_id = tasks.id
+               AND turns.status = 'running'
+             WHERE tasks.bot_id = ?1 AND turns.started_at >= ?2) AS going`,
+        )
+        .get(botId, Number(failed.ended_at))!;
+      const going = JSON.parse(String(later.going)) as string[];
+      return { id: String(failed.id), since: later.since === 1, going };
+    },
     stopAskingCard(botId) {
       const row = db
         .prepare(

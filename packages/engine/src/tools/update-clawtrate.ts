@@ -92,7 +92,7 @@ export const updateClawtrate = defineTool({
     if (typeof found === "string") return found;
     const { from, to, computer } = found;
     heldToRun(context);
-    if (now || runAsks(context, callScope(UPDATE_CALL))) {
+    if (now || context.checks?.asks(turnId) || runAsks(context, callScope(UPDATE_CALL))) {
       await ask(context, UPDATE_KEY, { card: UPDATE_WORDS.card(computer, to, now) });
       // Allow does what the card showed: one that came out meanwhile is another version.
       const still = await newer(context, updates);
@@ -110,6 +110,7 @@ export const updateClawtrate = defineTool({
     });
     if (receipt.status === "refused") return refuse(receipt.error ?? UPDATE_TOOL_WORDS.notHere);
     updates.begin(turnId, now);
+    context.checks?.repaired(turnId, () => true);
     const said = String(events.find((event) => event.kind === "message.sent")!.payload.text);
     return (
       `${said} The task shows a line saying so, and one that says how it went after the restart. ` +
