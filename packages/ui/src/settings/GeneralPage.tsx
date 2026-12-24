@@ -68,6 +68,9 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const engine = state.connection.engine === true;
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // With a team it is the owner's to change: anyone else is shown it, and whose it is.
+  const fixed = state.connection.cantSetTurnLimit === true;
+  const title = "Stop a reply that runs longer than";
   const commit = () => {
     if (draft === null) return;
     const next = Number(draft);
@@ -88,49 +91,59 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
       <SettingsRow
         icon={<TimerIcon />}
         title={
-          <label htmlFor="turn-limit-input" id="turn-limit-label">
-            Stop a reply that runs longer than
-          </label>
+          fixed ? (
+            title
+          ) : (
+            <label htmlFor="turn-limit-input" id="turn-limit-label">
+              {title}
+            </label>
+          )
         }
         info={<InfoTip id="turn-limit-note" about="stopping a long reply" />}
         line={
-          engine
-            ? "For every bot, whichever device started the reply."
-            : "For replies started on this device."
+          fixed
+            ? "Only the owner can change this."
+            : engine
+              ? "For every bot, whichever device started the reply."
+              : "For replies started on this device."
         }
         testId="turn-limit-row"
       >
-        <span className="turn-limit-field">
-          <input
-            id="turn-limit-input"
-            className="input"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={1440}
-            step={1}
-            value={draft ?? String(minutes)}
-            data-testid="turn-limit"
-            // Its unit is part of its name: "minutes" beside it is hidden from a screen reader.
-            aria-labelledby="turn-limit-label turn-limit-unit"
-            aria-describedby="turn-limit-note"
-            aria-invalid={error ? true : undefined}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={commit}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") commit();
-              // An edit Escape drops puts the saved value back, and Settings stays open.
-              if (event.key === "Escape" && draft !== null) {
-                event.preventDefault();
-                setDraft(null);
-                setError(null);
-              }
-            }}
-          />
-          <span aria-hidden="true" id="turn-limit-unit">
-            minutes
+        {fixed ? (
+          <span>{`${minutes} ${minutes === 1 ? "minute" : "minutes"}`}</span>
+        ) : (
+          <span className="turn-limit-field">
+            <input
+              id="turn-limit-input"
+              className="input"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={1440}
+              step={1}
+              value={draft ?? String(minutes)}
+              data-testid="turn-limit"
+              // Its unit is part of its name: "minutes" beside it is hidden from a screen reader.
+              aria-labelledby="turn-limit-label turn-limit-unit"
+              aria-describedby="turn-limit-note"
+              aria-invalid={error ? true : undefined}
+              onChange={(event) => setDraft(event.target.value)}
+              onBlur={commit}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") commit();
+                // An edit Escape drops puts the saved value back, and Settings stays open.
+                if (event.key === "Escape" && draft !== null) {
+                  event.preventDefault();
+                  setDraft(null);
+                  setError(null);
+                }
+              }}
+            />
+            <span aria-hidden="true" id="turn-limit-unit">
+              minutes
+            </span>
           </span>
-        </span>
+        )}
       </SettingsRow>
       <InfoCard id="turn-limit-note">
         {engine

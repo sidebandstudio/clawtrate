@@ -51,6 +51,7 @@ import {
   READ_MEMBERS,
   READ_OTHERS,
   SEVERAL,
+  allowedNow,
   speakerColumns,
   speakerFrom,
   titlePerson,
@@ -402,12 +403,13 @@ const SQL_WORK_OF = `SELECT messages.via, messages.person_id, EXISTS (
                  OR EXISTS (SELECT 1 FROM people WHERE people.id = l.person_id
                    AND role = 'owner' AND removed_at IS NULL))) AS holds
            FROM messages WHERE id = ? AND work IS NOT NULL`;
-const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
+const SQL_SPEAKER = `SELECT person_id, ${allowedNow("messages")} AS allowed FROM messages WHERE id = ?`;
 // The turn's own message, every person's message in the turns given, and all its bot was given late:
 // with its message, by the mark they share (`SQL_LATE_REPLIES`); an answer that came back to a call
 // of these turns and was given to a retry's call (`handoff.take`); and one a call waited for. Oldest
 // first, each reply a call waited for at the end, under the id of the task that gave it.
-const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id, allowed, by_client,
+const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id,
+             ${allowedNow("messages")} AS allowed, by_client,
              id <> ?2 AND turn_id IS NULL AS late, ${PRESSED} AS pressed, ordinal,
              ${UNKNOWN_WORDS} AS unknown,
              CASE WHEN ${isChatNote("messages")} THEN json_extract(line_json, '$.said') END AS said
@@ -418,7 +420,7 @@ const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id, allowed, by_c
                AND (handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
                  OR from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
                    AND source_turn_id IN (SELECT value FROM json_each(?3))))))
-           UNION ALL SELECT task_id, person_id, allowed, 0, 1, 0, NULL,
+           UNION ALL SELECT task_id, person_id, ${allowedNow("handoffs")}, 0, 1, 0, NULL,
              ${UNKNOWN_REPLY}, NULL FROM handoffs
            WHERE reply_back = ${REPLY_GIVEN} AND source_turn_id IN (SELECT value FROM json_each(?3))
            ORDER BY ordinal NULLS LAST`;
@@ -430,6 +432,7 @@ const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM m
            ORDER BY id = ?2, ordinal DESC LIMIT 1`;
 const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
 const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
+const SQL_TEAM_SINCE = "SELECT added_at AS at FROM people ORDER BY rowid LIMIT 1";
 const SQL_SEVERAL = "SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1";
 const SQL_PERSON = "SELECT name, role, removed_at FROM people WHERE id = ?";
 const SQL_PEOPLE =
@@ -619,6 +622,10 @@ export function stateView(
       return readMeta(db, LOCAL_PERSON) ?? null;
     },
     team: () => stmt(db, SQL_TEAM).get() !== undefined,
+    teamSince: () => {
+      const at = stmt(db, SQL_TEAM_SINCE).get()?.at;
+      return at == null ? undefined : Number(at);
+    },
     severalPeople: () => stmt(db, SQL_SEVERAL).get() !== undefined,
     person(id) {
       const row = stmt(db, SQL_PERSON).get(id);

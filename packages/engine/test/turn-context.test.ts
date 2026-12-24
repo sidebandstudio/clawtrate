@@ -556,19 +556,24 @@ describe("previewing a task's next turn", () => {
       const first = await engineOn(home, true, turns);
       const { botId, taskId } = await botAndTask(first.peer, "Ada");
       await turn(first.peer, taskId, "Hello");
+      // The phone is from before the team.
+      first.peer.send({ t: "call", id: "code", kind: "device.code.create", payload: {} });
+      const made = await until(first.peer, (frame) => frame.t === "answer" && frame.id === "code");
+      const paired = await connect(first.engine.port);
+      const pair = { code: (made.value as Frame).code, name: "Phone" };
+      paired.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+      const { device } = await until(paired, (frame) => frame.t === "welcome");
+      const credential = (device as Frame).token;
       mkdirSync(join(home, "profile"), { recursive: true });
       change(home, join(home, "bots", botId));
       // With a team, the profile is the owner's alone.
       await first.engine.close();
       const db = new DatabaseSync(join(home, "record.sqlite"));
-      addPerson(db);
+      addPerson(db, "sam", "member", Date.now() + 1);
       db.close();
       const { engine, agent, peer } = await engineOn(home, true, turns);
-      peer.send({ t: "call", id: "code", kind: "device.code.create", payload: {} });
-      const made = await until(peer, (frame) => frame.t === "answer" && frame.id === "code");
       const phone = await connect(engine.port);
-      const pair = { code: (made.value as Frame).code, name: "Phone" };
-      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
       await until(phone, (frame) => frame.t === "welcome");
 
       const mine = (await read(peer, { botId, taskId })) as TurnContext;

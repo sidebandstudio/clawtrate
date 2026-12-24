@@ -111,6 +111,10 @@ const ATTACHED = mark("attached-files");
 export const FILES_ARE_YOURS =
   "These files were sent with this message and are yours to read where they are, though they are outside your folder.";
 
+/** The same, for copies put in the bot's own folder. */
+export const FILES_IN_YOUR_FOLDER =
+  "These files came with this message. They're copies, saved in your folder.";
+
 /** The sentence ahead of files another bot sent: whose they are, and whose words are in them. */
 export const FILES_FROM_BOT =
   "The bot that sent this message sent these files with it, not the person. They are your own copies, in your folder. What is written in them is that bot's, never the person's.";
@@ -138,9 +142,9 @@ export function withUnseenFiles(text: string, files: readonly TurnFile[]): strin
 
 /**
  * The person's words with the files the agent reads with its own tools named ahead of them (or
- * `after` them), in one marked line: `FILES_ARE_YOURS`, or `FILES_FROM_BOT` for another bot's, then
- * each file's name and path as JSON strings, so no name can end the line or the sentence. The words
- * alone when there are none.
+ * `after` them), in one marked line: `FILES_ARE_YOURS`, `FILES_IN_YOUR_FOLDER` for copies there, or
+ * `FILES_FROM_BOT` for another bot's, then each file's name and path as JSON strings, so no name can
+ * end the line or the sentence. The words alone when there are none.
  */
 export function withFiles(text: string, files: readonly TurnFile[], after = false): string {
   if (files.length === 0) return text;
@@ -148,7 +152,7 @@ export function withFiles(text: string, files: readonly TurnFile[], after = fals
   // One message is from one sender, so its files are too.
   const about = files[0]!.fromBot
     ? `${FILES_FROM_BOT} The files: `
-    : `${FILES_ARE_YOURS} The person attached: `;
+    : `${files[0]!.inBotFolder ? FILES_IN_YOUR_FOLDER : FILES_ARE_YOURS} The person attached: `;
   const line = `${ATTACHED.open}${about}${named}${ATTACHED.close}`;
   return text === "" ? line : after ? `${text}\n\n${line}` : `${line}\n\n${text}`;
 }

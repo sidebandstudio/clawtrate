@@ -1,7 +1,7 @@
 // People on a shared engine (#3617): who the record keeps, whose each chat is, how a reply's words
 // count, what of the original owner's stays theirs once the engine has a team, and what each role
-// may ask for. No command adds a person yet, so each one here is a stand-in written into the row.
-// No agent runs.
+// may ask for. Each person here is a stand-in written into the row; `people.test.ts` has how someone
+// joins, is given another role and is removed. No agent runs.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,7 +29,7 @@ import {
   rememberTool,
   replaceMemoryTool,
 } from "../src/tools/memory.ts";
-import { MANAGING, TOOLS } from "../src/tools/server.ts";
+import { MANAGING, OWNERS_CHANGES, TOOLS } from "../src/tools/server.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import { createUploads } from "../src/tools/uploads.ts";
@@ -372,9 +372,9 @@ describe("#3617: what each role may ask for", () => {
     const credential = deviceOf(e, "kit", DEVICES);
     const server = await serve(e.record);
     const kit = await welcomed(server.port, { credential });
-    let minutes = 60;
+    let runs = 0;
     const change = () =>
-      request(kit.peer, "command", "settings.set", { turnLimitMinutes: ++minutes });
+      request(kit.peer, "command", "bot.update", { botId: e.ada, runsADay: ++runs });
     expect(await change()).toMatchObject({ ok: true });
     e.db.exec("UPDATE people SET role = 'member'");
     expect(await change()).toMatchObject({ ok: false, reason: "not allowed" });
@@ -391,10 +391,11 @@ describe("#3617: what each role may ask for", () => {
     expect(await until(kit.peer, (frame) => frame.t !== "pong")).toEqual({
       t: "refused",
       reason: "revoked",
+      removed: true,
     });
     const again = await connect(server.port);
     again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
-    expect(await again.next()).toEqual({ t: "refused", reason: "credential" });
+    expect(await again.next()).toEqual({ t: "refused", reason: "revoked", removed: true });
   });
 
   it("#3617: in a turn their own words started a Member may decline a bot's change and answer its question, and only a Manager or the owner may allow it", async () => {
@@ -453,10 +454,8 @@ describe("#3617: what each role may ask for", () => {
       tokens.map(async (credential) => (await welcomed(server.port, { credential })).peer),
     );
     const refused = { ok: false, reason: ANSWER };
-    // Not in one they started as a Manager either, which makes changes as its bot is set.
-    const before: From = { ...MEMBERS, allowed: "manage" };
     const lees: From = { ...MEMBERS, person: "lee" };
-    for (const from of [OWNERS, MANAGERS, PHONES, lees, before]) {
+    for (const from of [OWNERS, MANAGERS, PHONES, lees]) {
       const { ask, answer, skip, status } = asking(e, from);
       const [question, change] = [ask("question"), ask("approval")];
       expect(await answer(sam!, question, { text: "Friday" })).toMatchObject(refused);
@@ -469,6 +468,11 @@ describe("#3617: what each role may ask for", () => {
       expect(await skip(kit!, question)).toMatchObject({ ok: true });
       expect(await answer(kit!, change, NO)).toMatchObject({ ok: true });
     }
+    // One from when they were a Manager is theirs too: it asks first now, as a Member's does.
+    const before = asking(e, { ...MEMBERS, allowed: "manage" });
+    const change = before.ask("approval");
+    expect(await before.answer(sam!, change, YES)).toMatchObject({ ok: false, reason: ALLOW });
+    expect(await before.answer(sam!, change, NO)).toMatchObject({ ok: true });
     // One a bot started from their words is theirs.
     const theirs = asking(e, MEMBERS, true);
     expect(await theirs.answer(sam!, theirs.ask("question"), { text: "Friday" })).toMatchObject({
@@ -1497,12 +1501,12 @@ describe("#3617: what each role may ask for", () => {
       ["call", "computer.view"],
       ["call", "computer.control"],
       ["call", "computer.input"],
+      ["command", "settings.set"],
     ] as const;
     // A bot, its routines and the lists stay a Manager's.
     const open = [
       ["read", "devices.list"],
       ["read", "machines.list"],
-      ["command", "settings.set"],
       ["command", "bot.update"],
       ["command", "checkin.create"],
       // Whether the asking device itself is marked as the owner's.
@@ -1553,6 +1557,50 @@ describe("#3617: what each role may ask for", () => {
     expect(await told(tokens.manager)).toBeUndefined();
     expect(await told(tokens.nobody)).toBe(true);
     expect(await told(tokens.marked)).toBe(true);
+  });
+
+  it("#3617: with a team only the owner sets how long a reply may take, and every other app is told that it can't", async () => {
+    const e = engine();
+    const tokens = {
+      manager: deviceOf(e, "kit", DEVICES),
+      member: deviceOf(e, "sam", DEVICES),
+      second: deviceOf(e, "noor", DEVICES),
+      nobody: deviceOf(e, null, DEVICES),
+      marked: deviceOf(e, null, DEVICES, true),
+    };
+    const server = await serve(e.record);
+    const peers: Record<string, Peer> = { owner: await owner(server.port) };
+    for (const [who, credential] of Object.entries(tokens))
+      peers[who] = (await welcomed(server.port, { credential })).peer;
+    let minutes = 60;
+    /** Who the limit is set for, each held to what their app was told and to what the record has. */
+    const setBy = async () => {
+      const able: string[] = [];
+      for (const [who, peer] of Object.entries(peers)) {
+        peer.send({ t: "follow", stream: "shell" });
+        const shell = await until(peer, (frame) => frame.t === "shell");
+        peer.send({ t: "unfollow", stream: "shell" });
+        const before = e.record.view((state) => state.settings().turnLimitMinutes);
+        expect(shell.settings, who).toEqual({ turnLimitMinutes: before });
+        const asked = { turnLimitMinutes: ++minutes };
+        const { ok } = await request(peer, "command", "settings.set", asked);
+        expect(shell.cantSetTurnLimit, who).toBe(ok === true ? undefined : true);
+        expect(e.record.view((state) => state.settings().turnLimitMinutes)).toBe(
+          ok === true ? minutes : before,
+        );
+        if (ok === true) able.push(who);
+      }
+      return able;
+    };
+    // With no team, any device that may change settings sets it.
+    expect(await setBy()).toEqual(["owner", "manager", "member", "second", "nobody", "marked"]);
+    addPerson(e.db, "kit", "manager");
+    addPerson(e.db, "sam");
+    addPerson(e.db, "noor", "owner");
+    expect(await setBy()).toEqual(["owner", "second", "nobody", "marked"]);
+    // A new role counts on a connection already open.
+    e.db.exec("UPDATE people SET role = 'owner' WHERE id = 'kit'");
+    expect(await setBy()).toEqual(["owner", "manager", "second", "nobody", "marked"]);
   });
 
   it("#3617: only an app that may watch this Mac is told which chat's bot has it, and a Manager's isn't", async () => {
@@ -1939,6 +1987,11 @@ describe("#3617: what each role may ask for", () => {
     // A new command, read or call fails here until it is named: below when anyone in the team, a
     // Member or a Manager may ask for it, else in `devices/roles.ts` as refused to them.
     const managers = [
+      // For Members alone, which each asks beside its scope (`people.test.ts`).
+      "people.list",
+      "person.invite",
+      "person.invite.cancel",
+      "person.device.code",
       "bot.create",
       "bot.duplicate",
       "bot.rename",
@@ -1959,7 +2012,6 @@ describe("#3617: what each role may ask for", () => {
       "checkin.restore",
       "checkin.line.undo",
       "checkin.created",
-      "settings.set",
       "devices.list",
       "machines.list",
       "bot.file.write",
@@ -2122,7 +2174,7 @@ describe("#3617: what each role may ask for", () => {
   it("#3617: every tool a bot can call is named by whose words in the turn may lead to it", () => {
     // A new tool fails here until it is named. Each check of the words has tests of its own.
     const whose = {
-      // The original owner's alone.
+      // The original owner's alone, and what each changes goes by what the run read as well.
       owner: [
         "add_subscription",
         "install_agent",
@@ -2132,11 +2184,9 @@ describe("#3617: what each role may ask for", () => {
         "set_run_time_limit",
         "copy_bot",
         "delete_bot",
-        "list_devices",
         "rename_device",
         "remove_device",
         "turn_sharing_off",
-        "check_for_update",
         "update_clawtrate",
         "cancel_update",
         "set_messages_from",
@@ -2148,12 +2198,17 @@ describe("#3617: what each role may ask for", () => {
         "rename_computer",
         "add_computer",
         "remove_computer",
-        "list_computers",
         "sign_in_agent",
-        "list_t3_threads",
-        "read_t3_thread",
         "send_to_t3_thread",
         "start_t3_thread",
+      ],
+      // The original owner's alone too, and changes nothing.
+      ownersReads: [
+        "check_for_update",
+        "list_computers",
+        "list_devices",
+        "list_t3_threads",
+        "read_t3_thread",
       ],
       // Theirs who connected the account.
       connected: ["read_calendar", "read_gmail", "save_gmail_draft", "send_gmail"],
@@ -2210,10 +2265,13 @@ describe("#3617: what each role may ask for", () => {
     ];
     const every = [...TOOLS, ...others].map((tool) => tool.name);
     expect(Object.values(whose).flat().sort()).toEqual(every.sort());
-    const managing = new Set([...MANAGING].map((tool) => tool.name));
+    // Each that changes something is held to its side, by the words said in the turn and those it read.
+    const names = (tools: ReadonlySet<Tool>) =>
+      [...new Set([...tools].map((tool) => tool.name))].sort();
+    expect(names(OWNERS_CHANGES)).toEqual(whose.owner.sort());
     // The use of this Mac is held to the owner's words besides.
-    expect([...whose.managers, setMacAccess.name, setMacLevel.name].sort()).toEqual(
-      [...managing].sort(),
+    expect(names(MANAGING)).toEqual(
+      [...whose.managers, setMacAccess.name, setMacLevel.name].sort(),
     );
   });
 
@@ -2271,6 +2329,72 @@ describe("#3617: what each role may ask for", () => {
     });
     expect(devices()).toEqual([]);
     expect(e.record.view((state) => state.person("sam"))).toMatchObject({ removed: false });
+  });
+
+  it("#3617: with a team, only the original owner removes or renames a device marked as theirs, not another Owner", async () => {
+    const e = engine();
+    addPerson(e.db, "noor", "owner");
+    const marked = deviceOf(e, null, DEVICES, true);
+    const [phone] = e.record.deviceRows().all();
+    deviceOf(e, null, DEVICES);
+    const unmarked = e.record
+      .deviceRows()
+      .all()
+      .find(({ id }) => id !== phone!.id)!.id;
+    const noors = deviceOf(e, "noor", DEVICES);
+    const server = await serve(e.record);
+    const noor = (await welcomed(server.port, { credential: noors })).peer;
+    const own = (await welcomed(server.port, { credential: marked })).peer;
+    const rename = (peer: Peer, deviceId: string) =>
+      request(peer, "call", "device.rename", { deviceId, name: "Kitchen" });
+    const revoke = (peer: Peer, deviceId: string) =>
+      request(peer, "call", "device.revoke", { deviceId });
+    for (const change of [rename, revoke])
+      expect(await change(noor, phone!.id)).toMatchObject({ ok: false, reason: "not allowed" });
+    expect(e.record.deviceRows().all()).toContainEqual(expect.objectContaining({ id: phone!.id }));
+    // Any other device is an Owner's to change, and the marked one its own person's.
+    for (const change of [rename, revoke])
+      expect(await change(noor, unmarked)).toMatchObject({ ok: true });
+    for (const change of [rename, revoke])
+      expect(await change(own, phone!.id)).toMatchObject({ ok: true });
+  });
+
+  it("#3617: with no team, a device that may change settings removes and renames any device", async () => {
+    const e = engine();
+    deviceOf(e, null, DEVICES, true);
+    const [phone] = e.record.deviceRows().all();
+    const other = deviceOf(e, null, DEVICES);
+    const server = await serve(e.record);
+    const { peer } = await welcomed(server.port, { credential: other });
+    const deviceId = phone!.id;
+    const named = await request(peer, "call", "device.rename", { deviceId, name: "Kitchen" });
+    expect(named).toMatchObject({ ok: true });
+    expect(await request(peer, "call", "device.revoke", { deviceId })).toMatchObject({ ok: true });
+  });
+
+  it("#3617: with a team, what one person has read is read for everyone, and a message's reactions are one set", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const { taskId, messageId, turnId } = e.working(e.ada, OWNERS);
+    e.end(turnId);
+    const credential = deviceOf(e, "sam", DEVICES);
+    const server = await serve(e.record);
+    const sam = (await welcomed(server.port, { credential })).peer;
+    const me = await owner(server.port);
+    const seen = () => {
+      const task = e.record.shell().tasks.find(({ id }) => id === taskId)!;
+      const message = e.record.snapshot(taskId).messages.find(({ id }) => id === messageId)!;
+      return [task.unread, message.reactions];
+    };
+    const send = async (peer: Peer, kind: string, payload: Frame) =>
+      expect(await request(peer, "command", kind, payload)).toMatchObject({ ok: true });
+    await send(me, "task.mark", { taskId, unread: true });
+    await send(me, "message.react", { messageId, emoji: "👍" });
+    expect(seen()).toEqual([true, ["👍"]]);
+    await send(sam, "task.mark", { taskId, unread: false });
+    await send(sam, "message.react", { messageId, emoji: "🎉" });
+    await send(sam, "message.react", { messageId, emoji: "👍", remove: true });
+    expect(seen()).toEqual([false, ["🎉"]]);
   });
 
   it("#3617: a Manager may add a bot from a Clawtrate file, and a Member may not", async () => {
@@ -3905,7 +4029,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     // With no team, every device that may see a bot's memory sees the profile.
     expect(await shown(phone.peer)).toEqual([TEA]);
 
-    addPerson(e.db);
+    addPerson(e.db, "sam", "member", Date.now() + 1);
     expect(await shown(phone.peer)).toEqual([]);
     expect(await shown(me)).toEqual([TEA]);
     expect(await add(phone.peer, "personal", "Likes coffee.")).toMatchObject({
@@ -3951,7 +4075,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     const listed = await list();
     const chess = listed.find((item) => item.text === "Likes chess.")!.id;
     const plan = listed.find((item) => item.text === PLAN)!.id;
-    addPerson(e.db);
+    addPerson(e.db, "sam", "member", Date.now() + 1);
     const before = e.aboutOwner();
     const { turnId } = mine;
     const shut = { ok: false, reason: "Only the owner can change their profile." };
@@ -4004,7 +4128,7 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     // This phone may see it so far, as it may a bot's memory.
     const [tea] = (await e.list(peer)).items;
     expect(tea).toMatchObject({ scope: "personal", text: TEA });
-    addPerson(e.db);
+    addPerson(e.db, "sam", "member", Date.now() + 1);
     const before = e.aboutOwner();
     const read = await request(peer, "read", "profile.memory", {});
     expect(read).toMatchObject({ ok: false, reason: "Only the owner can see their profile." });

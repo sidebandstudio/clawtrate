@@ -19,7 +19,7 @@ import {
   writeSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
@@ -45,11 +45,21 @@ import type {
   RequestAnswer,
   SteerInput,
   TurnChoice,
+  TurnFile,
   TurnInput,
   TurnLink,
 } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
-import { isDeviceName as isWindowsDevice, walk } from "./bots/files.ts";
+import { hashText, isDeviceName as isWindowsDevice, readSteadyBytes, walk } from "./bots/files.ts";
+import { RECEIVED_FOLDER, receiveFiles } from "./bots/received.ts";
+import {
+  type CarriedFile,
+  carriedFilesOf,
+  NotCarriedError,
+  receiveParts,
+  type Receiving,
+  writeFailed,
+} from "./carry.ts";
 import { CANT_ASK_REFUSED } from "./devices/roles.ts";
 import { prepareHome } from "./home.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
@@ -185,6 +195,15 @@ export const TOO_MANY_SESSIONS = `The machine this bot works on runs at most ${M
 export const CONVERSATIONS_FILE = "conversations.json";
 /** Each bot's newest this many are kept. */
 const CONVERSATIONS_KEPT = 64;
+/**
+ * The name each file sent with a message was given in its bot's `received/` here, by bot and file,
+ * so one whose message is sent again finds its copy.
+ */
+export const PLACED_FILE = "placed.json";
+/** Each bot's newest this many are kept: those of ten messages with the most files. */
+const PLACED_KEPT = 100;
+/** The folder of this home files come into from the home, a folder of its own for each message. */
+export const INCOMING_FOLDER = "incoming";
 /** How a value the agent's program was told to hide shows in what goes home. */
 const HIDDEN = "[hidden]";
 
@@ -213,6 +232,9 @@ interface Serving {
   mode?: PermissionMode | undefined;
   /** Its bot's name, as the home sent it with its last turn; none from a home before that. */
   botName?: string;
+  readonly botId: string;
+  /** The bot's copies of the next turn's files, by the home's id for each. */
+  files?: ReadonlyMap<string, TurnFile>;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -251,6 +273,40 @@ function keepConversation(home: string, botId: string, id: string): void {
   }
 }
 
+/** The names kept for the files each bot was sent, as `[file, name]`; none when unreadable. */
+function placedNames(home: string): Record<string, [string, string][]> {
+  const isPlaced = (each: unknown) =>
+    Array.isArray(each) &&
+    each.length === 2 &&
+    isText(each[0]) &&
+    isText(each[1]) &&
+    basename(each[1]) === each[1];
+  try {
+    return (
+      readKept<Record<string, [string, string][]>>(join(home, PLACED_FILE), (kept) =>
+        Object.values(kept).every((files) => Array.isArray(files) && files.every(isPlaced)),
+      ) ?? {}
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** Keeps `name` as the one the file `fileId` is given in the folder of the bot `whose`. */
+function keepPlaced(home: string, whose: string, fileId: string, name: string): void {
+  try {
+    locked(home, () => {
+      const kept = placedNames(home);
+      const files = (kept[whose] ?? []).filter(([id]) => id !== fileId);
+      files.push([fileId, name]);
+      writeKept(join(home, PLACED_FILE), { ...kept, [whose]: files.slice(-PLACED_KEPT) });
+    });
+  } catch {
+    // Busy or unwritable: the message still goes. Sent again after a cut link, the file gets a
+    // second copy.
+  }
+}
+
 const linksOf = (value: unknown): TurnLink[] => {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new Said(REFUSED);
@@ -273,12 +329,18 @@ const choiceOf = (value: unknown): TurnChoice => {
 };
 
 /**
- * A turn as the home sends it, taken field by field. It carries no file: a path the home names is
- * never one here.
+ * A turn as the home sends it, taken field by field. It names each of its files by the home's id
+ * alone, one of `placed`, which this computer put in the bot's folder: a path is never the home's
+ * to name.
  */
-function turnInputOf(value: unknown): TurnInput {
+function turnInputOf(value: unknown, placed?: ReadonlyMap<string, TurnFile>): TurnInput {
   if (!isObject(value) || !isText(value.turnId) || !isText(value.text)) throw new Said(REFUSED);
-  if (!Array.isArray(value.files) || value.files.length > 0) throw new Said(REFUSED);
+  if (!Array.isArray(value.files)) throw new Said(REFUSED);
+  const files = value.files.map((file: unknown) => {
+    const found = isObject(file) && isText(file.id) ? placed?.get(file.id) : undefined;
+    if (found === undefined) throw new Said(REFUSED);
+    return found;
+  });
   const { context, history, command, choice } = value;
   if (!(context === undefined || isText(context))) throw new Said(REFUSED);
   if (!(history === undefined || isText(history))) throw new Said(REFUSED);
@@ -287,7 +349,7 @@ function turnInputOf(value: unknown): TurnInput {
   return {
     turnId: value.turnId,
     text: value.text,
-    files: [],
+    files,
     ...(links.length > 0 && { links }),
     ...(context !== undefined && { context }),
     ...(history !== undefined && { history }),
@@ -945,11 +1007,17 @@ export function startWork(options: WorkOptions): Work {
   const { botsRoot } = prepareHome(home);
   const workFiles = [
     home,
-    ...[WORK_FILE, JOINED_FILE, LOCK_FILE, HOLDER_FILE, CONVERSATIONS_FILE].map((name) =>
-      join(home, name),
+    ...[WORK_FILE, JOINED_FILE, LOCK_FILE, HOLDER_FILE, CONVERSATIONS_FILE, PLACED_FILE].map(
+      (name) => join(home, name),
     ),
   ];
   const letGo = holdLink(home);
+  try {
+    // What an earlier process was sent and didn't finish: the home sends it again from the start.
+    rmSync(join(home, INCOMING_FOLDER), { recursive: true, force: true });
+  } catch {
+    // Tried again at the next start: each message's files come into a folder of their own.
+  }
   /** Every session open here, until it closes, with the mode it opened at. */
   const sessions = new Map<AgentSession, PermissionMode | undefined>();
   /** Sessions still opening, for any link: each holds its place among the most there may be. */
@@ -984,6 +1052,14 @@ export function startWork(options: WorkOptions): Work {
     const opened = new Map<string, Serving>();
     const toolCalls = new Map<string, { sid: string; resolve: (answer: ToolAnswer) => void }>();
     const moving = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
+    /** The files of a message coming in now, for the session its turn starts in: one at a time. */
+    let incoming: { held: Serving; files: readonly CarriedFile[]; parts: Receiving } | undefined;
+    /** Removes what has come of a message's files: `held`'s, or any. */
+    const dropIncoming = (held = incoming?.held): void => {
+      if (incoming === undefined || incoming.held !== held) return;
+      incoming.parts.drop();
+      incoming = undefined;
+    };
     let ended = false;
     /**
      * A session's own frames, either way, pass only while it may act: the switch on and its mode
@@ -1010,6 +1086,9 @@ export function startWork(options: WorkOptions): Work {
               error instanceof Said || error instanceof RulesNotHeldError
                 ? error.message
                 : otherwise,
+            ...(error instanceof NotCarriedError && {
+              notCarried: { why: error.why, fileId: error.fileId },
+            }),
             // Beside the same reason, which a home from before reads as it always did.
             ...(error instanceof RulesNotHeldError && {
               rulesNotHeld: true,
@@ -1026,9 +1105,14 @@ export function startWork(options: WorkOptions): Work {
         out({ kind: "tool", id, sid, ...request });
       });
 
+    /** Whether `held` is sent a message's files now, whose turn starts next. */
+    const takes = (held: Serving): boolean => incoming?.held === held;
     /** Makes room for another session: the oldest that runs no turn is closed. */
     const closeOldestIdle = async (): Promise<void> => {
-      const idle = [...opened].find(([, each]) => each.session && each.turnId === undefined);
+      const idle = [...opened].find(
+        ([, each]) =>
+          each.session && each.turnId === undefined && each.files === undefined && !takes(each),
+      );
       if (idle === undefined) return;
       const [sid, { session }] = idle;
       opened.delete(sid);
@@ -1075,7 +1159,7 @@ export function startWork(options: WorkOptions): Work {
         asked.askFirst = askFirst;
       }
       // Its id is taken before anything waits, so a second open with it is refused.
-      const held: Serving = { turnId: undefined, requests: new Map() };
+      const held: Serving = { turnId: undefined, requests: new Map(), botId };
       opened.set(sid, held);
       let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
       // Its program reached this proxy, and hasn't another server under the engine's name: until
@@ -1161,6 +1245,7 @@ export function startWork(options: WorkOptions): Work {
         }
         if (event.type === "session" && event.status === "closed") {
           proxy?.close();
+          dropIncoming(held);
           opened.delete(sid);
           // The home needs the close even when the session may no longer send its details.
           return send({ kind: "event", sid, event: { type: "session", status: "closed" } });
@@ -1208,21 +1293,104 @@ export function startWork(options: WorkOptions): Work {
       return true;
     };
 
+    /**
+     * The files that came, put in their bot's `received/` as copies of its own (`receiveFiles`):
+     * this computer names them. Each is read back, and its hash goes to the home.
+     */
+    const place = (): { id: string; hash: string }[] => {
+      const { held, files, parts } = incoming!;
+      /** The file being placed or read back: the one it is about when that fails. */
+      let about = files[0]!.id;
+      try {
+        const read = parts.whole();
+        const whose = `${joined.engineId}/${held.botId}`;
+        const names = new Map(placedNames(home)[whose]);
+        const coming = files.map((file) => ({
+          ...file,
+          from: () => read((about = file.id)),
+          placed: names.get(file.id),
+        }));
+        const within = [joined.engineId, held.botId];
+        const folder = walk(botsRoot, within, false)!.at(-1)!.path;
+        // Whole copies an earlier try put there stay: only this one's go when it fails.
+        const at = receiveFiles(folder, coming, true, ({ id }, name) =>
+          keepPlaced(home, whose, id, name),
+        );
+        const received = walk(botsRoot, [...within, RECEIVED_FOLDER], false)!;
+        const placed = files.map(({ id, size }, n) => {
+          about = id;
+          const bytes = readSteadyBytes(received, basename(at[n]!), size);
+          return { id, hash: bytes === undefined ? "" : hashText(bytes) };
+        });
+        held.files = new Map(
+          files.map(({ id, name, type }, n) => [
+            id,
+            { path: at[n]!, name, mimeType: type, inBotFolder: true as const },
+          ]),
+        );
+        return placed;
+      } catch (error) {
+        throw writeFailed(error, "not-placed", about);
+      }
+    };
+
+    /** A message's files, ahead of the turn they go with. Nothing here waits: each is in order. */
+    const takeFiles = (held: Serving, call: string, input: unknown): unknown => {
+      const said = isObject(input) ? input : {};
+      if (call === "files") {
+        const files = carriedFilesOf(said.files);
+        const free = held.turnId === undefined && (incoming === undefined || takes(held));
+        if (files === undefined || !free) throw new Said(REFUSED);
+        dropIncoming(held);
+        delete held.files;
+        try {
+          const folders = walk(home, [INCOMING_FOLDER, randomUUID()], true)!;
+          const parts = receiveParts(folders, files);
+          incoming = { held, files, parts };
+        } catch (error) {
+          throw writeFailed(error, "not-placed", files[0]!.id);
+        }
+        return undefined;
+      }
+      if (incoming === undefined || !takes(held)) throw new Said(REFUSED);
+      try {
+        if (call === "files.part") return incoming.parts.part(said.id, said.offset, said.bytes);
+        const placed = place();
+        dropIncoming(held);
+        return placed;
+      } catch (error) {
+        dropIncoming(held);
+        throw error;
+      }
+    };
+
     const callFor = async (held: Serving, call: unknown, input: unknown) => {
       const { session } = held;
       if (session === undefined) throw new Said(REFUSED);
       // A turn, a steer or an answer only while this computer lets the home run bots here.
-      const stopping = call === "interrupt" || call === "close";
+      const stopping = call === "interrupt" || call === "close" || call === "files.drop";
       const state = stopping ? undefined : now();
-      if (!stopping && state?.on !== true) throw new Said(SWITCH_OFF);
+      if (!stopping && state?.on !== true) {
+        dropIncoming(held);
+        throw new Said(SWITCH_OFF);
+      }
       // Read as each turn, steer or answer comes, whether or not the folder was watched.
       if (state !== undefined && pastLimit(held.mode, state.limit)) {
+        dropIncoming(held);
         void session.close().catch(() => {});
         throw new Said(LIMIT_LOWERED);
       }
       switch (call) {
+        case "files":
+        case "files.part":
+        case "files.end":
+          return takeFiles(held, call, input);
+        case "files.drop":
+          delete held.files;
+          return dropIncoming(held);
         case "start": {
-          const turn = turnInputOf(input);
+          const turn = turnInputOf(input, held.files);
+          delete held.files;
           held.turnId = turn.turnId;
           const { botName } = input as Record<string, unknown>;
           if (isText(botName)) held.botName = botName;
@@ -1245,6 +1413,7 @@ export function startWork(options: WorkOptions): Work {
           return session.respond(response);
         }
         case "close":
+          dropIncoming(held);
           return session.close();
         default:
           throw new Said(REFUSED);
@@ -1266,6 +1435,8 @@ export function startWork(options: WorkOptions): Work {
           out({ ...body, kind: "move", id });
         }),
       receive(body) {
+        // Nothing more is taken once the link has ended, whatever its socket still gives.
+        if (ended) return;
         const { kind, id, sid } = body;
         if (kind === "move.answer") {
           const waiting = isText(id) ? moving.get(id) : undefined;
@@ -1298,8 +1469,8 @@ export function startWork(options: WorkOptions): Work {
             id,
             async () => {
               if (held === undefined) throw new Said(REFUSED);
-              await callFor(held, body.call, body.input);
-              return undefined;
+              const value = await callFor(held, body.call, body.input);
+              return Array.isArray(value) ? value : undefined;
             },
             PROGRAM_REFUSED,
           );
@@ -1307,6 +1478,7 @@ export function startWork(options: WorkOptions): Work {
       },
       close() {
         ended = true;
+        dropIncoming();
         for (const { resolve } of toolCalls.values()) resolve({ status: 502, body: "" });
         toolCalls.clear();
         for (const { reject } of moving.values()) reject(new Said(MOVE_LOST));
@@ -1480,8 +1652,9 @@ export function startWork(options: WorkOptions): Work {
               .map(([kind, adapter]) => [kind, adapter.capabilities()]),
           );
         // This computer tells its program to ask when the home's `open` says so (`asksEveryTime`).
-        const asksWhenTold = true;
-        out({ kind: "agents", agents: offered(), asksWhenTold });
+        // And it takes the files of a message (`takeFiles`).
+        const does = { asksWhenTold: true, takesFiles: true };
+        out({ kind: "agents", agents: offered(), ...does });
         // Then what each one's own sign-in here is, once looked at, and again whenever the home
         // asks: it moves a bot here only onto one signed in (#2534). One look at a time.
         let looking = false;
@@ -1491,7 +1664,7 @@ export function startWork(options: WorkOptions): Work {
           void signInsHere(agents, env, home, signal).then((signIns) => {
             looking = false;
             if (link?.socket === socket && Object.keys(signIns).length > 0)
-              out({ kind: "agents", agents: offered(), asksWhenTold, signIns });
+              out({ kind: "agents", agents: offered(), ...does, signIns });
           });
         };
         look();

@@ -455,7 +455,10 @@ export function foldShell(
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
   const makesNone = shell.cantMakeBots === true;
-  const sameOwner = ownersDevice === (state.connection.ownersDevice === true);
+  const cantSetTurnLimit = shell.cantSetTurnLimit === true;
+  const sameOwner =
+    ownersDevice === (state.connection.ownersDevice === true) &&
+    cantSetTurnLimit === (state.connection.cantSetTurnLimit === true);
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
   const serviceLinks = serviceLinksOf(state, shell);
@@ -485,7 +488,13 @@ export function foldShell(
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
   const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...rest } = others;
-  const { lan: _gone, tunnel: _tunnel, ownersDevice: _was, ...connection } = state.connection;
+  const {
+    lan: _gone,
+    tunnel: _tunnel,
+    ownersDevice: _was,
+    cantSetTurnLimit: _limit,
+    ...connection
+  } = state.connection;
   return {
     ...rest,
     ...(connections && { connections }),
@@ -511,6 +520,7 @@ export function foldShell(
             ...(lan && { lan }),
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
+            ...(cantSetTurnLimit && { cantSetTurnLimit }),
           },
         }),
   };

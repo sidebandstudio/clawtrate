@@ -13,14 +13,17 @@ import {
   isDeviceName,
   type DeviceSummary,
   type JoinRequest,
+  type PersonShown,
   type ShellJoining,
   type Scope,
   type Sharing,
 } from "../wire/frames.ts";
 import { pushKeyFrom, type PushKey } from "./brief.ts";
 import { MARK_WORDS } from "./mark-words.ts";
+import type { PersonCode } from "./invites.ts";
 import type { MarkWays } from "./mark.ts";
 import { pushChoicesFrom, type PushChoices } from "./push.ts";
+import type { Standing } from "./roles.ts";
 import type { DeviceRows, Joined } from "./rows.ts";
 
 /**
@@ -32,8 +35,13 @@ const QUOTES =
 
 /** A code is good this long after it is made. */
 export const PAIR_CODE_TTL_MS = 5 * 60_000;
-/** At most this many codes are alive at once; making another drops the oldest. */
+/**
+ * At most this many codes are alive at once. Making another drops the oldest that names nobody; one
+ * made for a person never ends another, and none ends one of those.
+ */
 export const MAX_LIVE_CODES = 5;
+const COUNTED = ["No", "One", "Two", "Three", "Four", "Five"][MAX_LIVE_CODES] ?? MAX_LIVE_CODES;
+export const TOO_MANY_CODES = `${COUNTED} codes are open already. Wait until one runs out.`;
 /** A device session is refused this long after its last use. */
 export const DEVICE_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
 /**
@@ -91,7 +99,14 @@ interface Code {
   work: boolean;
   /** Made for the control socket: a device that joins with it may have to wait for a yes. */
   door: boolean;
+  /** Made for a person, whose the device then is; undefined for any other. */
+  person?: PersonCode | undefined;
+  /** Who made it: a person of the engine, or null for the original owner. */
+  by: string | null;
 }
+
+/** An open code made for a person, as it is told of: never the code. */
+export type Invite = PersonCode & { codeId: string; expiresAt: number };
 
 /** How a wait for a yes ended without one: a no (or sharing turned off), or its time ran out. */
 export type JoinEnd = "declined" | "expired";
@@ -122,7 +137,7 @@ export interface Asker {
 export type Redemption =
   | { session: Redeemed }
   | { waiting: JoinRequest }
-  | { refused: "protocol" | "nobody" };
+  | { refused: "protocol" | "nobody" | "credential" };
 
 /**
  * When a device that gives a code made for the control socket waits for a yes from a device already
@@ -180,9 +195,9 @@ export interface DevicesOptions {
   clock: DevicesClock;
   /**
    * The sessions given have ended, whatever ended them: their sockets are told and closed.
-   * `machines` are those of them that were machines'.
+   * `machines` are those of them that were machines'; `removed`: their person was removed.
    */
-  ended(ids: readonly string[], machines: readonly string[]): void;
+  ended(ids: readonly string[], machines: readonly string[], removed: boolean): void;
   /** What `sharing()` says has changed. */
   sharingChanged(): void;
   /** What `joins()` says has changed. */
@@ -193,6 +208,8 @@ export interface DevicesOptions {
   marked?(id: string, ownerDevice: boolean): void;
   /** A device goes by another name. */
   renamed?(): void;
+  /** What `invites()` says has changed. */
+  invitesChanged?(): void;
 }
 
 /** The host a socket came in by, and whether only a device session may use it. */
@@ -204,13 +221,30 @@ export interface Via {
 export interface Devices {
   /**
    * A new code, good once, for `PAIR_CODE_TTL_MS`, with its `codeId`, which `device.paired` names
-   * when it is redeemed. Sharing is on from now.
+   * when it is redeemed. Sharing is on from now. `by` is the person who asks for a machine's code,
+   * null for the original owner. Refused while `MAX_LIVE_CODES` are open and none may end.
    */
   makeCode(
     host: string | null,
     work?: boolean,
     door?: boolean,
-  ): { code: string; codeId: string; expiresAt: number };
+    person?: PersonCode,
+    by?: string | null,
+  ): { code: string; codeId: string; expiresAt: number } | { refused: string };
+  /** The open codes made for a person, oldest first. */
+  invites(): Invite[];
+  /** Ends each of those `which` is true for: nobody joins with it any more. */
+  dropInvites(which: (invite: Invite) => boolean): void;
+  /** Ends every code the person made, a machine's too, and every one made for them. */
+  dropCodesOf(person: string): void;
+  /** Ends every session of the person's devices. */
+  endPerson(person: string): void;
+  /** Whether `token` was a device's whose person was removed. */
+  wasRemoved(token: string): boolean;
+  /** The devices of a person of the team, or with null those marked as the original owner's. */
+  ownedBy(person: string | null): { id: string; name: string }[];
+  /** How many devices are nobody's, of those that joined before `since`: of all without one. */
+  unmarked(since?: number): number;
   /** The live code `given` is, of the kind asked for, when it may be redeemed through `via`. */
   findCode(given: string, via: Via, work?: boolean): Code | undefined;
   /**
@@ -220,7 +254,8 @@ export interface Devices {
    * opens it and calls `asker.letIn`, or until `asker.ended` (a no, `JOIN_WAIT_MS` past, sharing
    * turned off, or pushed out past `MAX_WAITING_JOINS`); or, when it can't show a wait, is refused
    * `protocol`, a version it doesn't share, or, when nobody can let it in (`asker.nobody`), is
-   * refused `nobody`, each with its code still good.
+   * refused `nobody`, each with its code still good. One whose person can't join any more, as when
+   * their name was taken meanwhile, is refused `credential`.
    */
   redeem(code: Code, name: string, asker?: Asker): Redemption;
   /** Whether a device that gives `code` now would wait for a yes. */
@@ -269,6 +304,8 @@ export interface Devices {
   name(id: string): string | undefined;
   /** The person of the team the device belongs to; null for the original owner's and nobody's. */
   person(id: string): string | null;
+  /** When the device joined; undefined for none, and 0 for a machine, which is nobody's device. */
+  joinedAt(id: string): number | undefined;
   /** Whether the person has a device here now. */
   has(person: string): boolean;
   rename(id: string, name: string): boolean;
@@ -310,12 +347,13 @@ export interface Devices {
   dropPush(id: string, address: string): void;
   /**
    * Only the local owner sees which devices they marked, and which they may mark, `team` with a
-   * team. Machines are listed separately.
+   * team. Machines are listed separately. `whose` names the person a device belongs to.
    */
   list(
     connected: (id: string) => boolean,
     view?: "devices" | "owner" | "machines",
     team?: boolean,
+    whose?: (person: string) => PersonShown | undefined,
   ): DeviceSummary[];
   /** Ends every session and drops every code. */
   off(): void;
@@ -345,6 +383,15 @@ export interface DeviceMark {
  */
 const isIPhone = ({ name, pushAddress }: Session): boolean =>
   pushAddress !== null || /^iPhone\b/.test(name);
+
+/** The person a listed device belongs to, for who may be told. */
+const personOn = (
+  { personId }: Session,
+  whose: ((person: string) => PersonShown | undefined) | undefined,
+): Pick<DeviceSummary, "person"> => {
+  const person = personId === null ? undefined : whose?.(personId);
+  return person === undefined ? {} : { person };
+};
 
 export const isMachine = (session: { scopes: readonly Scope[] }): boolean =>
   session.scopes.includes("work");
@@ -405,13 +452,14 @@ export function createDevices(options: DevicesOptions): Devices {
     session.scopes.includes("operate");
 
   /** The one way a session ends: its row goes, its sockets are closed, the shell is told. */
-  const end = (ids: readonly string[]): void => {
+  const end = (ids: readonly string[], removed = false): void => {
     const gone = ids.flatMap((id) => {
       const session = sessions.get(id);
       return session !== undefined && sessions.delete(id) ? [session] : [];
     });
     for (const session of gone) {
       if (isMachine(session)) rows.endMachine(session.id, session.hash.toString("hex"));
+      else if (removed) rows.endRemoved(session.id, session.hash.toString("hex"));
       else rows.remove(session.id);
     }
     const machines = gone.filter(isMachine).map(({ id }) => id);
@@ -419,6 +467,7 @@ export function createDevices(options: DevicesOptions): Devices {
       ended(
         gone.map(({ id }) => id),
         machines,
+        removed,
       );
     tell();
   };
@@ -527,8 +576,23 @@ export function createDevices(options: DevicesOptions): Devices {
     expiresAt,
   });
 
-  /** Opens a session for a device that gave `code`. */
-  const open = (code: Code, name: string, here: boolean | undefined): Redeemed => {
+  /** The codes made for a person are told again, once one ends too. */
+  let inviteEnds: (() => void) | undefined;
+  const invitesSaid = (): void => {
+    inviteEnds?.();
+    inviteEnds = undefined;
+    const ends = liveCodes().flatMap((code) => (code.person ? [code.expiresAt] : []));
+    if (ends.length > 0)
+      inviteEnds = clock.after(Math.max(Math.min(...ends) - now(), 0) + 1, invitesSaid);
+    options.invitesChanged?.();
+  };
+  const invites = (): Invite[] =>
+    liveCodes().flatMap(({ id, expiresAt, person }) =>
+      person === undefined ? [] : [{ ...person, codeId: id, expiresAt }],
+    );
+
+  /** Opens a session for a device that gave `code`; undefined when its person can't join. */
+  const open = (code: Code, name: string, here: boolean | undefined): Redeemed | undefined => {
     codes = codes.filter((each) => each !== code);
     const token = randomBytes(TOKEN_BYTES).toString("base64url");
     const at = now();
@@ -538,18 +602,20 @@ export function createDevices(options: DevicesOptions): Devices {
       scopes: [...(code.work ? WORK_SCOPES : DEVICE_SCOPES)],
       hash: digest(token),
       host: code.host,
-      createdAt: at,
+      createdAt: rows.joinsAt(at, code.person?.joins !== undefined),
       lastSeenAt: at,
       lastUse: at,
       claimed: false,
       ownerDevice: false,
       here,
-      personId: null,
+      personId: code.person?.personId ?? null,
       pushAddress: null,
       pushChoices: null,
       pushKey: null,
     };
-    rows.insert({ ...session, tokenHash: session.hash.toString("hex") });
+    if (code.person !== undefined) invitesSaid();
+    const row = { ...session, tokenHash: session.hash.toString("hex") };
+    if (!rows.insert(row, code.person?.joins)) return undefined;
     sessions.set(session.id, session);
     schedule();
     tell();
@@ -557,15 +623,21 @@ export function createDevices(options: DevicesOptions): Devices {
   };
 
   return {
-    makeCode(host, work = false, door = false) {
+    makeCode(host, work = false, door = false, person, by = null) {
+      const before = liveCodes();
+      const full = before.length >= MAX_LIVE_CODES;
+      const oldest = person ? undefined : before.find((each) => each.person === undefined);
+      if (full && oldest === undefined) return { refused: TOO_MANY_CODES };
       const bytes = randomBytes(CODE_CHARS);
       const code = [...bytes].map((byte) => CODE_ALPHABET[byte & 31]).join("");
       const expiresAt = now() + PAIR_CODE_TTL_MS;
       const codeId = randomUUID();
-      const made = { id: codeId, hash: digest(code), expiresAt, host, work, door };
-      codes = [...liveCodes(), made].slice(-MAX_LIVE_CODES);
+      const hash = digest(code);
+      const made: Code = { id: codeId, hash, expiresAt, host, work, door, person, by };
+      codes = [...(full ? before.filter((each) => each !== oldest) : before), made];
       if (!sharing) rows.setSharing((sharing = true));
       tell();
+      if (person !== undefined) invitesSaid();
       return { code, codeId, expiresAt };
     },
     findCode(given, via, work = false) {
@@ -576,7 +648,10 @@ export function createDevices(options: DevicesOptions): Devices {
       return found?.work === work && fits(found.host, via) ? found : undefined;
     },
     redeem(code, name, asker) {
-      if (!waits(code)) return { session: open(code, name, asker?.here) };
+      if (!waits(code)) {
+        const session = open(code, name, asker?.here);
+        return session === undefined ? { refused: "credential" } : { session };
+      }
       if (asker?.waits !== true) return { refused: "protocol" };
       if (asker.nobody?.() === true) return { refused: "nobody" };
       codes = codes.filter((each) => each !== code);
@@ -589,7 +664,8 @@ export function createDevices(options: DevicesOptions): Devices {
         expiresAt: askedAt + JOIN_WAIT_MS,
         ended: asker.ended,
         there: () => asker.there?.() ?? true,
-        letIn: () => asker.letIn(open(code, name, asker.here)),
+        // A code that waits is the control socket's, never one made for a person, so it opens.
+        letIn: () => asker.letIn(open(code, name, asker.here)!),
         cancel: clock.after(JOIN_WAIT_MS, () => endJoin(join, "expired")),
       };
       const oldest = waiting.size >= MAX_WAITING_JOINS ? [...waiting.values()][0] : undefined;
@@ -669,6 +745,47 @@ export function createDevices(options: DevicesOptions): Devices {
     machineEnded: (token) => rows.endedMachine(digest(token).toString("hex")),
     name: (id) => sessions.get(id)?.name,
     person: (id) => sessions.get(id)?.personId ?? null,
+    joinedAt(id) {
+      const session = sessions.get(id);
+      return session && isMachine(session) ? 0 : session?.createdAt;
+    },
+    invites,
+    dropInvites(which) {
+      const gone = new Set(invites().flatMap((each) => (which(each) ? [each.codeId] : [])));
+      if (gone.size === 0) return;
+      codes = codes.filter((code) => !gone.has(code.id));
+      invitesSaid();
+    },
+    dropCodesOf(person) {
+      const kept = liveCodes().filter(
+        (code) => code.by !== person && code.person?.personId !== person,
+      );
+      if (kept.length === codes.length) return;
+      codes = kept;
+      invitesSaid();
+    },
+    endPerson: (person) =>
+      end(
+        [...sessions.values()].flatMap((each) => (each.personId === person ? [each.id] : [])),
+        true,
+      ),
+    wasRemoved: (token) => rows.wasRemoved(digest(token).toString("hex")),
+    ownedBy: (person) =>
+      // Read while the record is, so it ends no session past its time.
+      [...sessions.values()]
+        .filter((each) =>
+          person === null ? holdsMark(each) : each.personId === person && !expired(each),
+        )
+        .map(({ id, name }) => ({ id, name })),
+    unmarked: (since = Infinity) =>
+      [...sessions.values()].filter(
+        (each) =>
+          !isMachine(each) &&
+          !each.ownerDevice &&
+          each.personId === null &&
+          each.createdAt < since &&
+          !expired(each),
+      ).length,
     has: (person) =>
       [...sessions.values()].some((each) => each.personId === person && !expired(each)),
     rename(id, name) {
@@ -760,7 +877,7 @@ export function createDevices(options: DevicesOptions): Devices {
       session.pushKey = null;
       rows.setPush(id, null, null, null);
     },
-    list: (connected, view = "devices", team = false) =>
+    list: (connected, view = "devices", team = false, whose) =>
       live()
         .filter((session) => isMachine(session) === (view === "machines"))
         .map((session) => ({
@@ -769,6 +886,7 @@ export function createDevices(options: DevicesOptions): Devices {
           createdAt: session.createdAt,
           lastSeenAt: Math.max(session.lastSeenAt, session.lastUse),
           connected: connected(session.id),
+          ...personOn(session, whose),
           ...(view !== "machines" &&
             session.activeAt !== undefined && { activeAt: session.activeAt }),
           ...(view === "owner" &&
@@ -786,7 +904,9 @@ export function createDevices(options: DevicesOptions): Devices {
     off() {
       offs += 1;
       const all = [...sessions.keys()];
+      const invited = codes.some((code) => code.person);
       codes = [];
+      if (invited) invitesSaid();
       rows.setSharing((sharing = false));
       end(all);
       for (const join of [...waiting.values()]) endJoin(join, "declined");
@@ -802,6 +922,7 @@ export function createDevices(options: DevicesOptions): Devices {
       waiting.clear();
       timer?.cancel();
       timer = undefined;
+      inviteEnds?.();
     },
   };
 }
@@ -815,6 +936,8 @@ export interface Caller {
   door?: true;
   /** The original owner: their credential, or a device they marked as theirs. */
   owner?: true;
+  /** With a team, whose its device is, as now. */
+  role?: Standing;
   /** Who it is, as a command's messages keep them; undefined for one that may send none. */
   from?: From;
   /** The name from this authenticated pairing, never from the call's payload. */
@@ -830,6 +953,9 @@ type Answered = ReturnType<DirectRequest>;
 export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
 const NO_SUCH_DEVICE = "No such device.";
+/** Why another Owner gets no code that doesn't say whose the device is. */
+const NAME_WHOSE =
+  "To add a device of yours, use Add a device next to your name in Settings › People.";
 const NO_SUCH_REQUEST = "That device isn't waiting any more.";
 const LET_IN_ELSEWHERE = "To let it in, answer on another device.";
 const NO_SUCH_MACHINE = "No such machine.";
@@ -847,6 +973,13 @@ export const isPushAddress = (value: unknown): value is string =>
   typeof value === "string" &&
   value.length <= PUSH_ADDRESS_MAX_CHARS &&
   /^[\x20-\x7e]+$/.test(value);
+
+/** How codes for people are made and taken back (`invites.ts`), read from the record as asked. */
+export interface PeopleWays {
+  invite(payload: Payload, caller: Caller): PersonCode | { refused: string };
+  device(payload: Payload, caller: Caller): PersonCode | { refused: string };
+  cancel(payload: Payload, caller: Caller): Answered;
+}
 
 /** The engine's listener on the local network, as the calls on devices see it. */
 export interface DevicesLan {
@@ -866,7 +999,8 @@ export interface DevicesLan {
  * what brings a client to its loopback, SSH among them, has told the computer already.
  * `phone: true`, from a device on this computer, asks for one a phone can use: made as the owner's
  * with no host, or refused with none. `mark` is how a device is marked as the owner's own: with
- * none, no device may ask. `nameOf` names a person of the team.
+ * none, no device may ask. `nameOf` names a person of the team. `people` is how a code is made for
+ * one, by the same rules for its host.
  */
 export function deviceCalls(
   devices: Devices,
@@ -877,12 +1011,16 @@ export function deviceCalls(
   key?: EngineKey,
   mark?: MarkWays,
   nameOf?: (person: string) => string | undefined,
+  people?: PeopleWays,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
   const createCode =
-    (work: boolean): DeviceCall =>
+    (work: boolean, whose?: () => PersonCode | { refused: string }): DeviceCall =>
     (payload, caller) => {
+      // A code that names nobody is for the original owner's own devices.
+      if (!work && whose === undefined && caller.deviceId !== undefined)
+        if (devices.person(caller.deviceId) !== null) return { refused: NAME_WHOSE };
       const names = Object.keys(payload);
       const phone = payload.phone === true && names.length === 1 && !work;
       if (!phone && names.some((name) => name !== "host" && name !== "lan")) {
@@ -899,7 +1037,21 @@ export function deviceCalls(
         const missing = found !== undefined && "refused" in found;
         if (missing && host !== null) return found;
         const shown = found === undefined || missing ? {} : { key: found.pin };
-        return { value: { ...devices.makeCode(host, work, door), ...said, ...shown, ...own } };
+        // Asked as it is made: a role may have changed while the tunnel's host was looked up.
+        const person = whose?.();
+        if (person !== undefined && "refused" in person) return person;
+        const by = caller.deviceId === undefined ? null : devices.person(caller.deviceId);
+        const made = devices.makeCode(host, work, door, person, by);
+        if ("refused" in made) return made;
+        return {
+          value: {
+            ...made,
+            ...said,
+            ...shown,
+            ...own,
+            ...(person && { personId: person.personId }),
+          },
+        };
       };
       const make = (host: string | null): Answered => madeFor(host, { host });
       /** A code for the local network, good by whichever of its addresses it is redeemed. */
@@ -952,8 +1104,29 @@ export function deviceCalls(
         return own === undefined ? lanOrNone() : make(own);
       });
     };
+  /**
+   * A code for a person, taking what `device.code.create` does beside what says who it is for.
+   * Refused at once for whoever may not, before any host is looked at.
+   */
+  const createFor =
+    (
+      names: readonly string[],
+      find: (given: Payload, caller: Caller) => PersonCode | { refused: string },
+    ): DeviceCall =>
+    (payload, caller) => {
+      const whose = (): PersonCode | { refused: string } => find(payload, caller);
+      const first = whose();
+      if ("refused" in first) return first;
+      const rest = Object.entries(payload).filter(([key]) => !names.includes(key));
+      return createCode(false, whose)(Object.fromEntries(rest), caller);
+    };
   return {
     "device.code.create": createCode(false),
+    ...(people && {
+      "person.invite": createFor(["name", "role"], people.invite),
+      "person.device.code": createFor(["personId"], people.device),
+      "person.invite.cancel": people.cancel,
+    }),
     "machine.code.create": createCode(true),
     "device.revoke"(payload) {
       const id = deviceId(payload);

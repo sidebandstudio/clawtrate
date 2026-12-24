@@ -165,7 +165,7 @@ describe("#4146: a device asks to be marked as the owner's own", () => {
     const record = testRecord(path);
     const db = new DatabaseSync(path);
     onTestFinished(() => db.close());
-    addPerson(db, "sam");
+    // Sam joins after the computer below is marked.
     const token = addDevice(record, db, "sam", ["read", "operate", "manage"]);
     const s = await server(undefined, record);
     expect(await ask(s.me, "call", "device.owner.ask")).toEqual({
@@ -179,6 +179,7 @@ describe("#4146: a device asks to be marked as the owner's own", () => {
     expect(await ask(mac.peer, "call", "device.owner.ask")).toEqual({
       refused: MARK_WORDS.notMarkable,
     });
+    addPerson(db, "sam");
     const sams = await connect(s.port);
     sams.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
     expect(await sams.next()).toMatchObject({ t: "welcome" });

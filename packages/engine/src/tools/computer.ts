@@ -19,7 +19,7 @@ import {
   type ComputerResult,
 } from "../computer.ts";
 import { defineTool, refuse, RuledOut, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
-import { askedBy, ownersTurn } from "../turns/speaker.ts";
+import { askedBy, ownersTurn, readIn } from "../turns/speaker.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { startedByOwn } from "./written.ts";
 
@@ -129,7 +129,12 @@ async function ask(
   level: MacLevel,
   once: boolean,
 ) {
-  const by = once ? context.record.view((state) => askedBy(state, turnId)) : undefined;
+  const by = once
+    ? context.record.view(
+        (state) =>
+          askedBy(state, turnId) ?? (readIn(state, turnId) && "a chat someone else wrote in"),
+      )
+    : undefined;
   const request = {
     turnId,
     requestId: `computer-${randomUUID()}`,
@@ -237,8 +242,8 @@ type Waiting = { turnId: string; requestId: string; open: boolean };
 /**
  * Whether the run may use the Mac now. A run that a message from the bot itself started asks in its
  * task even while that is allowed (`asks`), and the owner's yes there holds for the rest of the run.
- * "Always allow" covers it as any other. With a team, none of these counts once a word in the turn
- * isn't the owner's: the run asks, and the yes is for that turn alone (`yes`).
+ * "Always allow" covers it as any other. With a team, none of these counts once a word in the turn,
+ * or in a chat it read, isn't the owner's: the run asks, and the yes is for that turn alone (`yes`).
  */
 const mayUse = (
   { record }: Pick<ToolContext, "record">,
@@ -278,7 +283,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         turnId: string;
         /** The bot's own message started it, and the owner has said no yes in it yet (`mayUse`). */
         asks: boolean;
-        /** Set once a word in the turn isn't the owner's: whether they have said yes to it. */
+        /** Set once a word it was given isn't the owner's: whether they have said yes to it. */
         yes?: boolean;
         stop: AbortController;
         busy: boolean;
@@ -443,7 +448,10 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       if (run.stop.signal.aborted) return refuse(stopped);
       if (run.busy) return refuse(words.inUse);
       run.busy = true;
-      if (record.view((state) => state.team() && !ownersTurn(state, turn.id))) run.yes ??= false;
+      const others = record.view(
+        (state) => state.team() && (!ownersTurn(state, turn.id) || readIn(state, turn.id)),
+      );
+      if (others) run.yes ??= false;
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       try {
         const allowed = () => mayUse(context, run);

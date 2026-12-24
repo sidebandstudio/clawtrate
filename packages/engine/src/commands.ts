@@ -22,6 +22,7 @@ import { CHAT_DECIDERS } from "./chat/commands.ts";
 import { BOT_CHANGE_DECIDERS, LINE_UNDO_DECIDERS } from "./checkins/bot-changes.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { CONNECTION_DECIDERS } from "./connections/record.ts";
+import { PERSON_DECIDERS } from "./devices/people-commands.ts";
 import { PEOPLE_DECIDERS } from "./devices/people.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
 import { T3_HEARD_DECIDERS } from "./t3code/heard.ts";
@@ -197,6 +198,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...T3_DECIDERS,
   ...T3_HEARD_DECIDERS,
   ...PEOPLE_DECIDERS,
+  ...PERSON_DECIDERS,
   ...CHANGE_DECIDERS,
 };
 

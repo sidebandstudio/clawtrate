@@ -2190,6 +2190,44 @@ export interface PersonShown {
   unknown?: true;
 }
 
+/** Someone in `people.list`: the original owner has no `id`, and no name until they gave one. */
+export interface PersonListed {
+  id?: string;
+  name?: string;
+  /** The original owner, whose role never changes. */
+  owner?: true;
+  role: "owner" | "manager" | "member";
+  /** The person who asks. */
+  you?: true;
+  /** Their devices here, by when each joined: the owner's are those they marked. */
+  devices: { id: string; name: string }[];
+}
+
+/** An open code for a person: another device of someone here, or someone new. */
+export interface InviteListed {
+  codeId: string;
+  expiresAt: number;
+  /** Who it is for: someone new is in `people` by this id once they joined. */
+  personId: string;
+  /** For someone new alone. */
+  name?: string;
+  role?: PersonListed["role"];
+  /** Made by the person who asks. */
+  mine?: true;
+}
+
+/** What `people.list` answers. */
+export interface PeopleList {
+  /** The original owner first, then the others in the order they joined. */
+  people: PersonListed[];
+  /** A Manager is given those they made alone. */
+  invites: InviteListed[];
+  /** What the one who asks may do: whom they may invite, and whether they change the people here. */
+  may: { invites: readonly PersonListed["role"][]; change: boolean };
+  /** To the original owner: how many devices from before anyone joined aren't marked as theirs. */
+  unmarked?: number;
+}
+
 /** Why a message to another bot didn't go, when it was for the files it carries. */
 export interface FilesRefused {
   /**
@@ -3752,6 +3790,11 @@ export interface Shell {
   you?: PersonShown;
   /** With a team, to a Member: they can't make a bot, also where there is none yet to say so. */
   cantMakeBots?: true;
+  /**
+   * This connection may read `people.list`; absent from an engine that has the people of a shared
+   * engine off, and to anyone who may not. Another number says that the list may read otherwise now.
+   */
+  people?: number;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
   tunnel?: ShellTunnel | DeviceTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */
@@ -3779,6 +3822,11 @@ export interface Shell {
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
   ownersDevice?: true;
+  /**
+   * With a team, to a connection whose role may not set the turn limit (`settings.set`): its app
+   * shows the limit and who may change it. Absent for everyone else, and from an older engine.
+   */
+  cantSetTurnLimit?: true;
 }
 
 /** The devices waiting for a yes, as connected devices are shown them. Any of them may say no. */
@@ -3861,6 +3909,9 @@ export type LanReason = "port-taken" | "no-certificate" | "key-unreadable" | "fa
  */
 export const lanPortTaken = (port: number): string =>
   `Port ${port} is in use by another program; the engine keeps its local network port for its devices.`;
+
+/** Why no code for the local network is made while the engine doesn't listen there; told as above. */
+export const LAN_NO_ADDRESS = "This computer has no address on the local network now.";
 
 /**
  * The engine on the local network. `on` as a person last set it, kept across restarts; `listening`
@@ -3946,6 +3997,11 @@ export interface DeviceSummary {
   activeAt?: number;
   /** Only the owner on the engine's own computer sees which pairings they marked. */
   ownerDevice?: true;
+  /**
+   * With a team, whose it is, for someone else's than the owner's: by name, and `you` for the
+   * person who asks.
+   */
+  person?: PersonShown;
   /**
    * To that owner alone: they may say the device is theirs, as it is nobody's yet. `team` with a
    * team, where that lets it do more than approve their emails.
@@ -4282,6 +4338,8 @@ export type ServerFrame =
       reason: RefusedReason;
       /** To a machine whose session has ended: this engine, and that session. */
       ended?: { engineId: string; machineId: string };
+      /** With `revoked`, to a device whose person was removed: only a new invite lets them back in. */
+      removed?: true;
       /**
        * With `credential`, to a device whose code is right and still good: it needs a yes, no device
        * may give one, and the bots' account isn't an administrator, who could let it in with the
