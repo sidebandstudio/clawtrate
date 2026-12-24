@@ -1023,6 +1023,12 @@ button.status-line[data-tool]:hover > .status-meter {
   color: var(--text-muted);
 }
 
+/* The shortcut alone takes the row's free space, so in every row it ends beside the tick's column.
+   Touch shows no shortcut, and the tick keeps to the right by itself. */
+:root:not([data-input="touch"]) .menu-hint + .glyph {
+  margin-left: 0;
+}
+
 .composer-status {
   align-self: center;
   padding: 0 8px;
