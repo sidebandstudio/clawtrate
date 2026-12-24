@@ -59,6 +59,8 @@ export interface LastUpdate {
 
 const isCount = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) > 0;
+/** One a `Date` can hold: anything later can't be said. */
+const isTime = (value: unknown): boolean => isCount(value) && value <= 8.64e15;
 const isVersion = (value: unknown): boolean =>
   typeof value === "string" && VERSION_PATTERN.test(value);
 const oneOf =
@@ -66,7 +68,7 @@ const oneOf =
   (value: unknown): boolean =>
     words.includes(value as string);
 const FIELDS: Readonly<Record<keyof LastUpdate, (value: unknown) => boolean>> = {
-  ...{ from: isVersion, to: isVersion, begunAt: isCount, endedAt: isCount, missing: isCount },
+  ...{ from: isVersion, to: isVersion, begunAt: isTime, endedAt: isTime, missing: isCount },
   home: (value) => typeof value === "string" && value.startsWith("/"),
   ...{ result: oneOf(RESULTS), reason: oneOf(REASONS), step: oneOf(STEPS) },
 };
