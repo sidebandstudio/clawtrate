@@ -482,6 +482,8 @@ export interface StateView
   answeredBy(turnId: string, id: string): string | null;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
+  /** Every chat's open requests, one of a running turn before others, then oldest first. */
+  everyOpenRequest(): AgentRequest[];
   /** Every request of the turn, in the order they came. */
   requestsOf(turnId: string): AgentRequest[];
   /** The cards of the emails the turn's calls asked to send, oldest first. */

@@ -1292,9 +1292,9 @@ describe("notifications to a closed device", () => {
       };
       const end = (turnId: string, more: Frame = { status: "finished" }) =>
         commit("turn.end", { turnId, ...more });
-      const ask = (turnId: string, kind: "question" | "approval") => {
+      const ask = (turnId: string, kind: "question" | "approval", more: Frame = {}) => {
         const options = ["allow_once", "decline"].map((id) => ({ id, label: id }));
-        const card = { kind, prompt: "Which?", options, status: "open" };
+        const card = { kind, prompt: "Which?", options, status: "open", ...more };
         commit("turn.request", { turnId, requestId: `r-${++ids}`, ...card });
       };
       return { record, db, commit, chat, runs, told, end, ask };
@@ -1382,6 +1382,19 @@ describe("notifications to a closed device", () => {
         expect(await told(2, () => ask(turnId, kind))).toEqual([
           `${kind} marked`,
           `${kind} nobody`,
+        ]);
+      // Also of what only their own computer, or a device they marked, allows.
+      const mail = {
+        from: "ada@example.com",
+        to: ["robin@example.com"],
+        subject: "Hi",
+        body: "Hi",
+      };
+      const email = { kind: "tool", mail: { ...mail, digest: "d", state: "waiting" } };
+      for (const owners of [{ byOwner: true }, { action: email }])
+        expect(await told(2, () => ask(turnId, "approval", owners))).toEqual([
+          "approval marked",
+          "approval nobody",
         ]);
       expect(await told(2, () => end(turnId))).toEqual(["finished marked", "finished nobody"]);
     });
