@@ -437,6 +437,19 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     ]);
   });
 
+  it("#2531: the card of a bot whose move here hasn't ended says first that this may be its only full copy", async () => {
+    const e = await bots();
+    e.sql("UPDATE bots SET source = 'machine:studio:writer:1' WHERE id = 'writer'");
+    e.asked();
+    e.answers.push(DECLINE);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: DECLINED });
+    expect(e.cards[0]?.prompt).toBe(
+      "Delete Writer? This may be the only full copy of Writer. It leaves your sidebar with its " +
+        "tasks and routines. Its folder stays on this computer, and you can undo this from this " +
+        "chat on your computer.",
+    );
+  });
+
   it("#3873: the line's Undo brings the bot back with its tasks and folder, and says so only once it is back", async () => {
     const e = await deleted();
     const { receipt } = e.undo();

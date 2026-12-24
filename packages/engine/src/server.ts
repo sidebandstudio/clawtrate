@@ -119,7 +119,13 @@ import {
 import { CALLS, CALLS_OFF } from "./calls/on.ts";
 import { CALL_NOT_SETTLEABLE, CALL_NOT_YOURS, callNamed } from "./calls/record.ts";
 import { connectedAccounts } from "./connections/record.ts";
-import { answersInWords, DECLINE, MAIL_SEND } from "./turns/commands.ts";
+import {
+  answersInWords,
+  arrivingAwayLine,
+  DECLINE,
+  MAIL_SEND,
+  STILL_ARRIVING,
+} from "./turns/commands.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -1933,7 +1939,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }
       if (receipt.status === "refused") {
         const { refusedFor, refusedKind, refusedDetail } = receipt;
-        const reason = receipt.error ?? "refused";
+        const error = receipt.error ?? "refused";
+        const reason = error === STILL_ARRIVING ? stillArriving(payload.botId) : error;
         return {
           t: "result",
           id,
@@ -2612,6 +2619,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         state === "ready" ? [agent] : [],
       ),
     };
+  };
+  /** Why no subscription is chosen for a bot still arriving, by whether its computer is there now. */
+  const stillArriving = (botId: unknown): string => {
+    const id = String(botId);
+    const from = record.view((state) => state.arrivingFrom(id));
+    const name = record.view((state) => state.bot(id)?.name);
+    if (from === undefined || name === undefined) return STILL_ARRIVING;
+    const there = thereNow(from);
+    if (there.connected === true) return STILL_ARRIVING;
+    return arrivingAwayLine(name, typeof there.name === "string" ? there.name : undefined);
   };
   const pairedDevices: PairedDevices = {
     list: () =>

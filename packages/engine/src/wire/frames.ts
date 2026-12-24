@@ -2803,6 +2803,8 @@ export interface ShellBot {
    * until a `bot.update` or `bot.relocate` names one.
    */
   needsSubscription?: true;
+  /** There only for a bot whose move here from a machine hasn't ended, beside `needsSubscription`. */
+  arriving?: true;
 }
 
 /**
