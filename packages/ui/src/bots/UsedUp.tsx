@@ -98,6 +98,7 @@ export function UsedUp({
   binding,
   accounts,
   connection,
+  help,
   retry,
 }: {
   runId: string;
@@ -106,6 +107,8 @@ export function UsedUp({
   binding: BotBinding;
   accounts: AccountsState;
   connection: ConnectionState;
+  /** The card's Get help, while the subscription it names is still the bot's. */
+  help?: ReactNode;
   retry: Retry | null;
 }) {
   const bridge = useBridge();
@@ -203,6 +206,7 @@ export function UsedUp({
               {W.viewInProviders}
             </button>
           )}
+          {movedTo === undefined && help}
         </div>
       )}
     </div>

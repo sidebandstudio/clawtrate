@@ -811,6 +811,14 @@ function RunEndingCard({
       onOver={() => setAtLimit(null)}
     />
   );
+  // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
+  // like, and how the gateway ended this run, with the same repairs.
+  const askHelp = openHelp && (
+    <GetHelpButton
+      subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
+      quiet={false}
+    />
+  );
   // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
   // the first-run page at that agent's row. Once the record shows that agent ready, it says so,
   // with Try again. That page and record are the engine's computer's alone: of a turn on another
@@ -849,19 +857,23 @@ function RunEndingCard({
         {retries && refusedAtLimit}
         {(retries
           ? resend !== null && !refusing
-          : connection.canManage && runsComputer(connection)) && (
+          : (connection.canManage && runsComputer(connection)) || askHelp) && (
           <div className="fr-acts">
-            <button
-              ref={retryRef}
-              type="button"
-              className="button"
-              data-size="sm"
-              data-variant="primary"
-              disabled={retries && (retrying || behind)}
-              onClick={retries ? () => tryAgain() : () => requestAgentsPage(agent)}
-            >
-              {retries ? "Try again" : missing ? FR.setUp : FR.signIn}
-            </button>
+            {(retries || (connection.canManage && runsComputer(connection))) && (
+              <button
+                ref={retryRef}
+                type="button"
+                className="button"
+                data-size="sm"
+                data-variant="primary"
+                disabled={retries && (retrying || behind)}
+                onClick={retries ? () => tryAgain() : () => requestAgentsPage(agent)}
+              >
+                {retries ? "Try again" : missing ? FR.setUp : FR.signIn}
+              </button>
+            )}
+            {/* Also for someone who can't sign it in: Get help says who can. */}
+            {!retries && askHelp}
           </div>
         )}
       </div>
@@ -879,6 +891,7 @@ function RunEndingCard({
         binding={binding}
         accounts={accounts}
         connection={connection}
+        help={askHelp}
         retry={
           resend
             ? {
@@ -986,18 +999,11 @@ function RunEndingCard({
   };
   const offered = refused ? (["model"] as const) : (notRun?.ways ?? []);
   const ways = run.retryGatewayChanged ? [] : offered.filter(usable);
-  // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
-  // like, and how the gateway ended this run, with the same repairs.
   const helpable =
     Boolean(openHelp) &&
     !run.retryGatewayChanged &&
     (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout");
-  const helpButton = helpable && (
-    <GetHelpButton
-      subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
-      quiet={false}
-    />
-  );
+  const helpButton = helpable && askHelp;
   // A refused model leads with Change model: the same one sent again is refused again.
   const tryFirst =
     !refused && !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");

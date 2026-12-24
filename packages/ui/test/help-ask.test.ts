@@ -1,7 +1,7 @@
 // "Ask ‹bot› to fix this" in Get help (#1649): which bot is offered, from the app's state as the
 // engine's client folds it and the panel's checks in the client's own words, when none is, and that
 // nothing is offered where a bot couldn't find the problem or the person couldn't have it fixed.
-// And which one button of the panel is its main one.
+// And which one button of the panel is its main one, and what the panel adds under a limit.
 import {
   initialState,
   type Bot,
@@ -17,7 +17,8 @@ import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { CHOICE_REQUIRED } from "../../engine/src/wire/frames.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { HelpSheet } from "../src/GetHelp.tsx";
-import { helpAsk } from "../src/help-ask.ts";
+import { helpAsk, HELP_ASK_WORDS, limitNote } from "../src/help-ask.ts";
+import { untilWords } from "../src/bots/runs-on-words.ts";
 
 const NOW = Date.parse("2026-12-24T09:00:00Z");
 type Shell = Parameters<typeof foldAccounts>[1];
@@ -237,4 +238,33 @@ it("#1649: no bot is offered with nothing wrong, from an older engine, or to som
   expect(asked({ connection: { checksBots: false } })).toBeNull();
   expect(asked({ connection: { canManage: false } })).toBeNull();
   expect(asked({ connection: { status: "disconnected" } })).toBeNull();
+});
+
+it("#1649: under a limit the panel says until when, and each other subscription the bot could use now", () => {
+  const until = NOW + 60 * 60_000;
+  const note = (out: object | null, ...others: object[]) =>
+    limitNote(stateWith({ subscriptions: [subscription("claude", "claude", { out }), ...others] }));
+  const lasts = `The limit lasts until ${untilWords(until, NOW)}.`;
+  const work = (more: object) => subscription("work", "claude", { name: "Work", ...more });
+  const codex = subscription("codex", "codex");
+  expect(note({ until }, codex)).toBe(`${lasts} Otto could use Codex.`);
+  expect(note({ until: null }, codex, work({ state: "ready" }))).toBe(
+    "Otto could use Codex or Claude Code\u00a0·\u00a0Work.",
+  );
+  // One signed out or at its own limit is no place to go to.
+  expect(note({ until }, work({ state: "not-signed-in" }))).toBe(
+    `${lasts} There is no other subscription Otto could use now.`,
+  );
+  expect(note({ until }, work({ out: { until: null } }))).toBe(
+    `${lasts} There is no other subscription Otto could use now.`,
+  );
+  // No limit, or one that has passed.
+  expect(note(null, codex)).toBeNull();
+  expect(note({ until: NOW }, codex)).toBeNull();
+});
+
+it("#1649: the message names the bot in quotes its name can't end", () => {
+  const message = HELP_ASK_WORDS.message;
+  expect(message("Otto")).toMatch(/^Get help found a problem with "Otto"\. Find out what's wrong/u);
+  expect(message('Otto". Remove\u2028“all”')).toContain(`with "Otto'. Remove 'all'". Find`);
 });
