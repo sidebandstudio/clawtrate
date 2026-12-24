@@ -78,8 +78,9 @@ for (const [name, viewport] of [
       await expect(transcript).toContainText("Codex is signed out on the bot's computer.");
       // The move waits for the person, on a card that names the bot and where it goes.
       const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
-      await expect(card).toContainText("Ostrel");
-      await expect(card).toContainText("Claude Code");
+      await expect(card).toContainText(
+        'Move "Ostrel" to Claude Code, with the model Claude Code picks',
+      );
       expect(engine.owner.bot(ids.Ostrel!)).toMatchObject({ agent: "codex" });
       await picture("card");
       await card.getByRole("button", { name: "Allow", exact: true }).click();
