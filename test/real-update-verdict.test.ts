@@ -7,11 +7,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
+  lookForWindow,
   offerVerdict,
   remaining,
   summarize,
   summaryMarkdown,
+  updateVerdict,
+  WINDOW_MS,
   withinLimit,
+  type SeenWindow,
 } from "../e2e-packaged/real-update/verdict.ts";
 
 const system = "ProductName:\tmacOS\nProductVersion:\t26.7.2\n";
@@ -143,6 +147,128 @@ it("a call within its limit settles with its answer, and one past it is abandone
   expect(abandoned).toBe(true);
 });
 
+const APP = 41;
+const seen = (pid: number, layer: number, size: [number, number], owner = "Clawtrate") =>
+  ({ pid, owner, layer, bounds: { Width: size[0], Height: size[1] } }) satisfies SeenWindow;
+const appWindow = seen(APP, 0, [1200, 800]);
+const notTheWindow = [
+  seen(APP, 25, [30, 24]),
+  seen(APP, 8, [420, 320]),
+  seen(APP, 0, [320, 80]),
+  seen(12, 20, [1440, 70], "Dock"),
+  seen(77, 0, [900, 600], "Finder"),
+];
+
+/** A look at lists that follow one another, the last again and again, on a clock of its own. */
+async function look(lists: (SeenWindow[] | "unreadable")[], listing = 0) {
+  let clock = 0;
+  let asked = 0;
+  const found = await lookForWindow(
+    async () => {
+      clock += listing;
+      const list = lists[Math.min(asked++, lists.length - 1)]!;
+      if (list === "unreadable") throw new Error("no list");
+      return list;
+    },
+    APP,
+    0,
+    () => clock,
+    async (ms) => void (clock += ms),
+  );
+  return { ...found, asked };
+}
+
+it("#5137: the window of the updated app's own process is found as soon as it is there", async () => {
+  expect(await look([[appWindow]])).toEqual({
+    shown: true,
+    ms: 0,
+    windows: [appWindow],
+    asked: 1,
+  });
+  expect(await look(["unreadable", notTheWindow, [appWindow]])).toMatchObject({
+    shown: true,
+    ms: 1_000,
+    asked: 3,
+  });
+});
+
+it("#5137: a menu bar item, an alert, a small panel, the Dock or another app is no window", async () => {
+  const found = await look([notTheWindow]);
+  expect(found).toMatchObject({ shown: false, ms: WINDOW_MS, windows: notTheWindow });
+});
+
+it("#5137: a slow Mac's window counts when the last list, after the 30 s, has it", async () => {
+  // Each list takes 20 s: the second is asked for within the time and answered after it.
+  expect(await look([[], [], [appWindow]], 20_000)).toMatchObject({ shown: true, asked: 3 });
+  expect(await look([[], [], []], 20_000)).toMatchObject({ shown: false, asked: 3 });
+});
+
+it("#5137: a list that can't be read after the 30 s is asked for twice again", async () => {
+  const early = Array.from({ length: WINDOW_MS / 500 }, () => [] as SeenWindow[]);
+  expect(await look([...early, "unreadable", "unreadable", [appWindow]])).toMatchObject({
+    shown: true,
+  });
+  expect(await look([...early, "unreadable"])).toMatchObject({
+    shown: false,
+    windows: null,
+    asked: early.length + 3,
+  });
+});
+
+const shown = { shown: true, ms: 900, windows: [appWindow] };
+const missing = { shown: false, ms: WINDOW_MS, windows: notTheWindow };
+const unlisted = { shown: false, ms: WINDOW_MS, windows: null };
+const updated = { inPlace: true, pid: APP, before: shown, after: shown, sameData: true };
+
+it("#5137: an update passes only with its window back, and a failure says what was on screen", () => {
+  expect(updateVerdict(updated)).toEqual({ verdict: "passed", outcome: "updated in place" });
+  expect(updateVerdict({ ...updated, after: missing })).toEqual({
+    verdict: "failed",
+    outcome:
+      "updated in place, but process 41 showed no window within 30 s; on screen: Clawtrate (process 41, layer 25, 30x24), Clawtrate (process 41, layer 8, 420x320), Clawtrate (process 41, layer 0, 320x80), Finder (process 77, layer 0, 900x600)",
+  });
+  expect(updateVerdict({ ...updated, after: { ...missing, windows: [] } }).outcome).toMatch(
+    /on screen: none$/,
+  );
+  // In whichever data folder: a window that was open has to be back.
+  expect(updateVerdict({ ...updated, after: missing, sameData: false }).verdict).toBe("failed");
+});
+
+it("#5137: an update that isn't in place fails, whatever the windows say", () => {
+  const failure = { verdict: "failed", outcome: "not updated in place" };
+  expect(updateVerdict({ ...updated, inPlace: false })).toEqual(failure);
+  expect(updateVerdict({ ...updated, inPlace: false, before: unlisted })).toEqual(failure);
+  expect(updateVerdict({ ...updated, pid: null, after: null })).toEqual(failure);
+});
+
+it.each([
+  [
+    "the windows couldn't be listed after it",
+    { after: unlisted },
+    "the windows on screen couldn't be listed",
+  ],
+  [
+    "the windows couldn't be listed before it",
+    { before: unlisted },
+    "the windows on screen couldn't be listed",
+  ],
+  [
+    "no window was open before it",
+    { before: missing, after: missing },
+    "the previous version had no window open before it",
+  ],
+  [
+    "the new version is in another data folder",
+    { sameData: false },
+    "into another data folder than the previous version's",
+  ],
+])("#5137: an update is neither passed nor failed when %s", (_, change, why) => {
+  expect(updateVerdict({ ...updated, ...change })).toEqual({
+    verdict: "inconclusive",
+    outcome: `updated in place, but ${why}`,
+  });
+});
+
 it("a failure anywhere fails the run; an inconclusive image makes it inconclusive, not failed", () => {
   const all = (each: object | null) => ({
     "macos-15": passed,
@@ -255,10 +381,12 @@ it.each([
   expect(ran.status, ran.stderr).toBe(status);
   const summary = JSON.parse(readFileSync(join(dir, "real-update-summary.json"), "utf8"));
   expect(summary).toMatchObject({ previous: "1.0.0", candidate: "1.1.0", verdict });
-  // A green run that isn't a pass says so on the run's page.
-  expect(ran.stdout.includes("::warning title=Real update inconclusive::")).toBe(
-    verdict === "inconclusive",
-  );
+  // A green run that isn't a pass says so on the run's page, and why.
+  expect(
+    ran.stdout.includes(
+      `::warning title=Real update inconclusive::macos-26: ${inconclusive.outcome}.`,
+    ),
+  ).toBe(verdict === "inconclusive");
   expect(readFileSync(join(dir, "step-summary.md"), "utf8")).toContain(
     `Real update 1.0.0 to 1.1.0: ${verdict === "failed" ? "FAILED" : verdict}`,
   );

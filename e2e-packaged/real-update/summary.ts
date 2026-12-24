@@ -34,6 +34,9 @@ console.log(JSON.stringify(summary, null, 2));
 // A green run that isn't a pass says so on the run's page.
 if (summary.verdict === "inconclusive")
   console.log(
-    `::warning title=Real update inconclusive::The feed offered a newer release than ${summary.candidate}, so it was not tested. Read verdict in real-update-summary.json.`,
+    `::warning title=Real update inconclusive::${Object.entries(summary.images)
+      .filter(([, each]) => each.verdict === "inconclusive")
+      .map(([image, each]) => `${image}: ${each.outcome}`)
+      .join("; ")}. Read verdict in real-update-summary.json.`,
   );
 process.exitCode = summary.verdict === "failed" ? 1 : 0;

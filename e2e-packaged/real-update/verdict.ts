@@ -1,7 +1,7 @@
 // The real update check's decisions, apart from the Mac they run on, so unit tests can run them
 // (test/real-update-verdict.test.ts). check.ts and summary.ts use them on the hosted job.
 
-/** An image's answer. `inconclusive`: the run couldn't test the candidate it was given. */
+/** An image's answer. `inconclusive`: the run couldn't test the candidate, or couldn't tell. */
 export type Verdict = "passed" | "failed" | "inconclusive";
 
 /** A release version (`0.1.1-beta.20261123.7`, `0.1.1`) as numbers to compare; null otherwise. */
@@ -64,6 +64,96 @@ export async function withinLimit<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** A window as `first-run/window-server.js` lists it. */
+export interface SeenWindow {
+  pid: number;
+  owner: string | null;
+  layer: number;
+  bounds: { Width: number; Height: number };
+}
+
+/** How long the new version has to show its window, from when its process is first seen. */
+export const WINDOW_MS = 30_000;
+
+/**
+ * An ordinary window of process `pid`: at the ordinary level, where no alert, menu bar item or Dock
+ * icon is, and of a size a person can use.
+ */
+const isWindowOf = (pid: number) => (window: SeenWindow) =>
+  window.pid === pid &&
+  window.layer === 0 &&
+  window.bounds.Width >= 400 &&
+  window.bounds.Height >= 300;
+
+/** What a look saw; `windows` is null when the last lists couldn't be read. */
+export type WindowLook = { shown: boolean; ms: number; windows: SeenWindow[] | null };
+
+/**
+ * Looks for a window of process `pid`, first seen at `since`, until it is there or `WINDOW_MS` have
+ * passed. The windows are listed once more after that, so a slow Mac's window that came late is no
+ * missing one; a list that can't be read then is asked for twice again.
+ */
+export async function lookForWindow(
+  list: () => Promise<SeenWindow[]>,
+  pid: number,
+  since: number,
+  now: () => number = Date.now,
+  wait: (ms: number) => Promise<unknown> = (ms) => new Promise((done) => setTimeout(done, ms)),
+): Promise<WindowLook> {
+  for (let late = 0; ;) {
+    if (now() - since >= WINDOW_MS) late += 1;
+    const windows = await list().catch(() => null);
+    const shown = windows?.some(isWindowOf(pid)) ?? false;
+    if (shown || (late > 0 && windows !== null) || late === 3)
+      return { shown, ms: now() - since, windows };
+    await wait(500);
+  }
+}
+
+/** The windows in words: the process's own first, then the others at the ordinary level. */
+function seenWindows(windows: SeenWindow[], pid: number): string {
+  const listed = [
+    ...windows.filter((window) => window.pid === pid),
+    ...windows.filter((window) => window.pid !== pid && window.layer === 0),
+  ];
+  const words = listed.map(
+    ({ pid: of, owner, layer, bounds }) =>
+      `${owner ?? "unknown"} (process ${of}, layer ${layer}, ${bounds.Width}x${bounds.Height})`,
+  );
+  return words.length > 0 ? words.join(", ") : "none";
+}
+
+/**
+ * The image's answer, the update itself being `inPlace` or not. A window open `before` the restart
+ * has to be open `after` it, in process `pid`. Windows that couldn't be listed say nothing against
+ * the release, and neither does a new version without a window where the previous one had none. A
+ * window says nothing for it when the new version isn't in the data folder the previous one left
+ * (`sameData`): it can't have read there how that one was closed.
+ */
+export function updateVerdict(update: {
+  inPlace: boolean;
+  pid: number | null;
+  before: WindowLook;
+  after: WindowLook | null;
+  sameData: boolean;
+}): { verdict: Verdict; outcome: string } {
+  const { inPlace, pid, before, after, sameData } = update;
+  if (!inPlace || pid === null || after === null)
+    return { verdict: "failed", outcome: "not updated in place" };
+  const untold = (why: string) =>
+    ({ verdict: "inconclusive", outcome: `updated in place, but ${why}` }) as const;
+  if (before.windows === null || after.windows === null)
+    return untold("the windows on screen couldn't be listed");
+  if (!before.shown) return untold("the previous version had no window open before it");
+  if (!after.shown)
+    return {
+      verdict: "failed",
+      outcome: `updated in place, but process ${pid} showed no window within ${WINDOW_MS / 1000} s; on screen: ${seenWindows(after.windows, pid)}`,
+    };
+  if (!sameData) return untold("into another data folder than the previous version's");
+  return { verdict: "passed", outcome: "updated in place" };
 }
 
 /** What an image's result.json says, as far as the summary needs it. */
