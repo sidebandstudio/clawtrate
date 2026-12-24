@@ -10,7 +10,9 @@
 // acting where the chat was opened (`useShelf`). Jump to latest takes a
 // reader who is not at the end there. At the foot, above the keyboard, is the
 // composer where the connection writes, and until then the read-only
-// explanation with its request for access (`Access`). Nothing shown
+// explanation with its request for access (`Access`). In someone else's chat on an engine several
+// people share, or on a device nobody marked, whose it is stands there instead, with New chat or
+// Mark as yours and Stop (`OthersChat`), and nothing in the chat writes. Nothing shown
 // carries a credential the gateway sent back. When the chat changes width
 // (iPhone Duo folding, unfolding or turning), the reader stays at the same
 // message (presentation/reading-place.ts). A task whose reload or live updates failed says
@@ -145,6 +147,7 @@ import {
 } from "../components/MessageActions.tsx";
 import { SentFiles } from "../components/SentFiles.tsx";
 import { Access } from "../components/Access.tsx";
+import { OthersChat, useMarkOffered } from "../components/OthersChat.tsx";
 import {
   ActionCard,
   useActionCards,
@@ -188,7 +191,13 @@ import {
   type MessagedEnv,
   type MessagedView,
 } from "../presentation/messaged.ts";
-import { elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
+import {
+  chatHere,
+  composerView,
+  elsewhere,
+  refusalWords,
+  sendWait,
+} from "../presentation/composer.ts";
 import { draftParts } from "../presentation/draft-card.ts";
 import { createDrawn, createKept, createLast } from "../presentation/kept.ts";
 import {
@@ -223,7 +232,13 @@ import {
   wantsEarlier,
 } from "../transcript.ts";
 import { runUnfolds, withRunActivity, type ConversationRow } from "../presentation/run-activity.ts";
-import { withOutgoing, withTeam, type OutgoingRow, type ShownRow } from "../presentation/outbox.ts";
+import {
+  othersRows,
+  withOutgoing,
+  withTeam,
+  type OutgoingRow,
+  type ShownRow,
+} from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
 import { answerTarget, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
@@ -981,6 +996,8 @@ export function Chat({
   onInfo,
   onProfile,
   onRules,
+  onNewChat,
+  onOwnMark,
   arrive = null,
   covered = false,
   syncPhase: phase = "none",
@@ -1013,6 +1030,10 @@ export function Chat({
   onProfile?: (() => void) | undefined;
   /** Opens the bot's Rules page. */
   onRules?: (() => void) | undefined;
+  /** Starts this person's own chat with the bot, from someone else's. */
+  onNewChat?: (() => void) | undefined;
+  /** Opens this device's row in Settings, where it can be marked as the owner's. */
+  onOwnMark?: (() => void) | undefined;
   sidebar?: Sidebar | undefined;
   duo?: boolean;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
@@ -1059,7 +1080,13 @@ export function Chat({
   };
   const scroller = useRef<LegendListRef>(null);
   const writes = canOperate(state.connection);
-  const hasComposer = writes || runtime.sample !== undefined;
+  const marks = useMarkOffered(
+    (task.cantWrite === true || state.connection.onlyReads === true) && task.whose === undefined,
+    state.connection,
+  );
+  const may = chatHere(task, state.connection, marks && onOwnMark !== undefined);
+  const composes = writes || runtime.sample !== undefined;
+  const hasComposer = composes && may.writes;
   // The composer's notice, kept while it is gone with the connection.
   const [composerNotice, keepComposerNotice] = useState<ComposerNotice | null>(null);
   // A touch on the chat above the composer closes its "/" or "@" menu.
@@ -1296,11 +1323,12 @@ export function Chat({
     taskKey: task.key,
     transcript,
     botName: bot.name,
-    writes,
+    writes: writes && may.reacts,
     connection: state.connection,
     opened,
     covered,
-    replies,
+    replies: replies && may.writes,
+    composer: may.writes,
   });
   const targetId = previewId ?? answerMode?.card.id;
   const sendingAnswer = useSyncExternalStore(
@@ -1351,9 +1379,13 @@ export function Chat({
 
   const items = transcript?.items.length ?? 0;
   const here = answersHere(transcript, state.connection, opened);
-  // Try again and the shelf's buttons that send act only where the connection writes, on the
-  // gateway the chat was opened on.
-  const sends = canOperate(state.connection) && wait === null;
+  // Approvals act only where the connection writes, on the gateway the chat was opened on; Try
+  // again and the shelf's buttons that send only where this person writes too.
+  const decides = canOperate(state.connection) && wait === null;
+  const sends = decides && may.writes;
+  // Where the message box is away, its Stop stays: for whoever may stop what runs there.
+  const stoppable =
+    may.bar && decides && online ? composerView(transcript, bot.name, true).stoppable : null;
   const thinkingHere =
     files?.drawnOn != null &&
     !elsewhere(files.drawnOn, opened) &&
@@ -1392,7 +1424,7 @@ export function Chat({
   const expanded = (id: string) => readView(task.key, viewKeys.run(id)) === true;
   const rows = transcript
     ? withRunActivity(
-        shownRows,
+        may.writes ? shownRows : othersRows(shownRows),
         transcript,
         thinkingHere,
         (step, run) =>
@@ -2122,6 +2154,7 @@ export function Chat({
               onOwn={state.connection.engine ? () => switchAnswer(row.id, true) : undefined}
               messageOnly={extras || filesAttached}
               onFieldFocus={fieldFocused}
+              othersChat={!may.writes}
             />
           ) : row.kind === "late-question" ? (
             <LateQuestionCard
@@ -2133,6 +2166,7 @@ export function Chat({
               opened={opened}
               wait={wait}
               onFieldFocus={fieldFocused}
+              othersChat={!may.writes}
             />
           ) : row.kind === "asked" ? (
             <AskedLine row={row} connection={state.connection} />
@@ -2142,7 +2176,7 @@ export function Chat({
               bot={bot}
               taskKey={task.key}
               opened={opened}
-              enabled={sends && link.canApprove && fresh.current}
+              enabled={decides && link.canApprove && fresh.current}
               connection={state.connection}
               onRules={onRules}
             />
@@ -2803,20 +2837,36 @@ export function Chat({
           />
         )}
       </KeyboardStickyView>
-      {!hasComposer && (
-        <ScrollView
-          testID="read-only-scroll"
-          style={{ flexGrow: 0, maxHeight: "35%" }}
-          keyboardShouldPersistTaps="handled"
-        >
-          <Access
-            connection={state.connection}
-            botName={bot.name}
-            testID="read-only"
-            style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
+      {!hasComposer &&
+        (composes && may.bar ? (
+          <OthersChat
+            bar={may.bar}
+            stop={
+              stoppable && {
+                name: `Stop ${bot.name}`,
+                press: () =>
+                  void send({ type: "stopRun", key: task.key, runId: stoppable.id }).catch(
+                    () => {},
+                  ),
+              }
+            }
+            onNewChat={onNewChat}
+            onMark={onOwnMark}
           />
-        </ScrollView>
-      )}
+        ) : (
+          <ScrollView
+            testID="read-only-scroll"
+            style={{ flexGrow: 0, maxHeight: "35%" }}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Access
+              connection={state.connection}
+              botName={bot.name}
+              testID="read-only"
+              style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
+            />
+          </ScrollView>
+        ))}
       {actions.sheet}
       {actions.renderThread(shownRows)}
     </ScreenFrame>

@@ -317,6 +317,18 @@ it("F-351: a read-only, stale or moved routine cannot start and a late answer st
   expect(labels("Run now")).toHaveLength(1);
 });
 
+it("#3617: someone else's routine is read with why and no Run now, while its pause, Edit routine and Delete stay", async () => {
+  const state = fixture(true);
+  send.mockResolvedValue(EMPTY);
+  const theirs: Routine = { ...active, cantReword: true, whose: { name: "Sam" } };
+  await render({ ...state, routines: { ...state.routines, routines: [paused, theirs] } });
+  expect(labels("Run now")).toHaveLength(0);
+  expect(labels("Edit routine")).toHaveLength(1);
+  expect(labels("Delete")).toHaveLength(1);
+  expect(switchNode()).toBeDefined();
+  expect(tree()).toContain("Only Sam can change what this routine says or run it now.");
+});
+
 it("F-252: a read-only bot task list offers Routines at touch size", async () => {
   const onRoutines = vi.fn();
   const state = { ...fixture(), tasksByBot: {} };
