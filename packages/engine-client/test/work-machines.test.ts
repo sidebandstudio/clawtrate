@@ -107,3 +107,24 @@ describe("#4551: a work code while the engine's own key is missing", () => {
     expect(await ask({ type: "workCode" }, { client })).toEqual(answer);
   });
 });
+
+describe("#4551: the engine's key in a work code", () => {
+  const KEY = `${"A".repeat(42)}E`;
+  const made = { code: "MADEUPCODEABCDEFGHIJ", expiresAt: 1, host: null, engineId: "engine-1" };
+  it.each([
+    [{}, { kind: "made", ...made }],
+    [{ key: KEY }, { kind: "made", ...made, key: KEY }],
+    [{ key: "short" }, { kind: "failed" }],
+    [{ key: null }, { kind: "failed" }],
+  ])("#4551: goes on to the page as the engine writes one: %j", async (key, answer) => {
+    const client = {
+      state: { connection: { canManage: true } },
+      call: () => Promise.resolve({ ...made, ...key }),
+    };
+    const ask = WORK_MACHINE_COMMANDS.workCode as unknown as (
+      command: { type: "workCode" },
+      session: { client: unknown },
+    ) => Promise<unknown>;
+    expect(await ask({ type: "workCode" }, { client })).toEqual(answer);
+  });
+});

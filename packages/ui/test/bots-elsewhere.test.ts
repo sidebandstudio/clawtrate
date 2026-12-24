@@ -11,10 +11,11 @@ import {
   type ConnectionState,
   type HostInfo,
 } from "@clawtrate/core";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { foldShell } from "../../engine-client/src/fold/shell.ts";
 
@@ -120,6 +121,8 @@ let sent: BridgeCommand[] = [];
 let codeHost: string | null = null;
 /** How the host answers that this app forgets a computer. */
 let forgotten: "removed" | "not-found" = "removed";
+/** The pin and the key it comes with. */
+let codeKeys: { pin?: string; key?: string } = {};
 /** Gives what is mounted another state, as the host does when the engine says something new. */
 let become: (next: ClawtrateState) => Promise<void>;
 async function mount(first: ClawtrateState, child: React.ReactElement) {
@@ -146,7 +149,7 @@ async function mount(first: ClawtrateState, child: React.ReactElement) {
       if (command.type === "workCode")
         return Promise.resolve({
           ...{ kind: "made", code: "MADEUPCODEABCDEFGHIJ", expiresAt: 60_000 },
-          ...{ host: codeHost, engineId: "engine-made-up" },
+          ...{ host: codeHost, engineId: "engine-made-up", ...codeKeys },
         });
       return new Promise(() => {});
     },
@@ -267,6 +270,38 @@ describe("an engine that says its bots can work on another computer", () => {
           : `Whoever controls ${home} can then do anything on the other computer that you can.`,
       );
       if (host === null) await act(() => shown.unmount());
+    }
+  });
+
+  it("#4551: the command that joins carries the engine's key: with its address, or as the pin on the same Wi-Fi", async () => {
+    const [KEY, PIN] = [`${"A".repeat(42)}E`, `${"B".repeat(42)}E`];
+    const joins = "clawtrate-engine work on && clawtrate-engine work join --address ";
+    codeHost = "office.example.net";
+    onTestFinished(() => void ((codeHost = null), (codeKeys = {})));
+    for (const [keys, command] of [
+      [{}, "wss://office.example.net --engine engine-made-up"],
+      [{ key: KEY }, `'wss://office.example.net#key=${KEY}' --engine engine-made-up`],
+      [{ key: PIN, pin: PIN }, `wss://office.example.net --engine engine-made-up --pin ${PIN}`],
+    ] as const) {
+      codeKeys = keys;
+      await computers(stateOf(YES));
+      await press("Add computer");
+      await press("Make a code");
+      const shows = shown.root.findAll((node) => node.type === "code").map(textOf);
+      expect(shows).toContain(joins + command);
+      // Each shell here hands `--address` on as it is, also one that reads `#` as a pattern.
+      for (const shell of [["sh"], ["zsh", "-f", "-o", "extendedglob"]]) {
+        const line = `${joins}${command}`.replaceAll("clawtrate-engine", "told");
+        const args = ["-c", `told() { printf '%s\\n' "$@"; }; ${line}`];
+        const { error, stdout } = spawnSync(shell[0]!, [...shell.slice(1), ...args], {
+          encoding: "utf8",
+        });
+        // No such shell on this system.
+        if (error) continue;
+        const address = "key" in keys && !("pin" in keys) ? `#key=${KEY}` : "";
+        expect(stdout.split("\n")).toContain(`wss://office.example.net${address}`);
+      }
+      if (!("pin" in keys)) await act(() => shown.unmount());
     }
   });
 

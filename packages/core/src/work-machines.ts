@@ -6,7 +6,7 @@ import type { KeyMissing } from "./phone-wifi.ts";
 /**
  * A work code as `machine.code.create` made it, good once until `expiresAt`, with what the joining
  * computer needs to reach the engine: its host (null when it named none), the pin for one on the
- * local network, and the engine's id.
+ * local network, the engine's key, and the engine's id.
  */
 export type WorkCode =
   | {
@@ -15,6 +15,7 @@ export type WorkCode =
       expiresAt: number;
       host: string | null;
       pin?: string;
+      key?: string;
       engineId: string;
     }
   | KeyMissing
