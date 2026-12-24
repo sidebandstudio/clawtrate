@@ -1,0 +1,37 @@
+- status
+- region "Notifications":
+  - button "Back to settings"
+  - heading "Notifications" [level=3]
+  - group "This Mac":
+    - heading "This Mac" [level=4]
+    - text: Notifications on this Mac
+    - button "About Notifications on this Mac"
+    - text: Get an alert when a bot needs you or finishes.
+    - switch "Notifications on this Mac" [checked]
+    - text: Quiet hours
+    - button "About Quiet hours"
+    - text: Pause notifications during these hours.
+    - switch "Quiet hours"
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - text: Juniper Off until tomorrow, 8 AM
+    - 'button "Juniper: Off for a while"': Off for a while
+    - switch "Juniper"
+    - text: Marlow Off until 7 PM
+    - 'button "Marlow: Off for a while"': Off for a while
+    - switch "Marlow"
+    - group "Marlow":
+      - text: Until
+      - textbox "Until": 19:00
+    - text: Otto
+    - switch "Otto" [checked]
+    - text: Pip
+    - 'button "Pip: Off for a while"': Off for a while
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands
+    - switch "Quartermaster of the Family Calendar and Errands" [checked]
+  - group "Your iPhone":
+    - heading "Your iPhone" [level=4]
+    - text: Phone notifications Set on the iPhone, in Clawtrate's Settings.
+  - status: Notifications off for Marlow
+- status

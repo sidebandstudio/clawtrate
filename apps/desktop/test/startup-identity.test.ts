@@ -257,6 +257,7 @@ vi.mock("electron", () => {
       calls.push(`setAsDefaultProtocolClient ${scheme}`),
     getAppPath: () => "/app",
     getVersion: () => "1.0.0",
+    getSystemLocale: () => "en-US",
     getPath: () => dataDir,
     setPath: (_name: string, path: string) => recorded.userData.push(path),
     whenReady: () => recorded.ready,
@@ -306,6 +307,7 @@ vi.mock("electron", () => {
     // them: none is posted here.
     systemPreferences: {
       isTrustedAccessibilityClient: () => false,
+      getUserDefault: () => false,
       getColor: (name: string) => (name === "window" ? "#000000ff" : "#FFFF00ff"),
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},

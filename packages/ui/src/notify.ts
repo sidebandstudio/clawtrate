@@ -3,16 +3,19 @@
 // notification opens.
 
 import {
+  endWords,
   MAX_NOTIFY_GATEWAY_ID_CHARS,
   MAX_NOTIFY_TASK_ID_CHARS,
   MAX_TASK_NOTIFY_CHOICES,
   type ClawtrateState,
+  type ClockStyle,
   type ClockTime,
   type ConnectionState,
   type DesktopNotifications,
   type NoticeTarget,
   type NotificationsSnapshot,
   type NotifyTask,
+  type OffFor,
   type ReadStamp,
   type Task,
   type TaskNotify,
@@ -82,6 +85,33 @@ export function notificationsDeviceAnnouncement(
     ? `Notifications on for ${DEVICE_NAME[platform]}`
     : `Notifications off on ${DEVICE_NAME[platform]}`;
 }
+
+/** Whether notifications are off on this device as a whole, for a while or until turned on. */
+export const deviceNotifyOff = (snapshot: NotificationsSnapshot): boolean =>
+  !snapshot.enabled || (snapshot.forAWhile?.device ?? null) !== null;
+
+/** Until when a bot's are off for a while, or null. */
+export const botOffUntil = (snapshot: NotificationsSnapshot, botId: string): number | null =>
+  snapshot.forAWhile?.bots.find((each) => each.id === botId)?.until ?? null;
+
+/** Whether a bot's own switch is off, for a while or until turned on. */
+export const botNotifyOff = (snapshot: NotificationsSnapshot, botId: string): boolean =>
+  snapshot.off.includes(botId) || botOffUntil(snapshot, botId) !== null;
+
+/** Until when a task's own are off for a while, or null; the task by its `taskIdentity`. */
+export const taskOffUntil = (snapshot: NotificationsSnapshot, task: string): number | null =>
+  snapshot.forAWhile?.tasks.find((each) => taskIdentity(each) === task)?.until ?? null;
+
+/** What a screen reader hears of one turned off for a while: `whose` is "for Otto" or "on this Mac". */
+export const offUntilAnnouncement = (
+  whose: string,
+  until: number,
+  clock: ClockStyle | undefined,
+): string => `Notifications off ${whose} until ${endWords(until, new Date(), clock)}`;
+
+/** "on this Mac", for the announcement above. */
+export const onDevice = (platform: NotificationsSnapshot["platform"]): string =>
+  `on ${DEVICE_NAME[platform]}`;
 
 /** The grey line shown on quiet hours, bot switches and task choices while the device switch is off. */
 export function notificationsOffLine(platform: NotificationsSnapshot["platform"]): string {
@@ -173,12 +203,21 @@ export function taskNotifyChoice(
   return own === undefined ? "bot" : own.on ? "on" : "off";
 }
 
+/** What is chosen for a task: its own setting, or off for a while; `timed` by its time field. */
+export type TaskChoice = TaskNotify | { offFor: OffFor; timed: boolean };
+
 /** The end of the newest save of a task's own setting: kept, or refused with the words to say. */
-export type TaskSaveEnd = { task: string; choice: TaskNotify; refused: string | null };
+export type TaskSaveEnd = {
+  task: string;
+  choice: TaskChoice;
+  refused: string | null;
+  /** What the host has then, once kept. */
+  kept?: NotificationsSnapshot;
+};
 
 type TaskSaves = {
   /** The newest choice being kept for each task, by `taskIdentity`. */
-  pending: Map<string, { choice: TaskNotify; n: number }>;
+  pending: Map<string, { choice: TaskChoice; n: number }>;
   /** Told when a save starts (null) and when a task's newest save ends. */
   listeners: Set<(end: TaskSaveEnd | null) => void>;
   count: number;
@@ -203,7 +242,7 @@ export function taskIdentity(task: NotifyTask): string {
 }
 
 /** The newest choice being kept for `task`, or null while none is under way. */
-export function pendingTaskChoice(host: DesktopNotifications, task: NotifyTask): TaskNotify | null {
+export function pendingTaskChoice(host: DesktopNotifications, task: NotifyTask): TaskChoice | null {
   return savesOf(host).pending.get(taskIdentity(task))?.choice ?? null;
 }
 
@@ -223,7 +262,7 @@ export function taskRefusal(failure: unknown): string {
 export function saveTaskChoice(
   host: DesktopNotifications,
   task: NotifyTask,
-  choice: TaskNotify,
+  choice: TaskChoice,
 ): void {
   const saves = savesOf(host);
   const id = taskIdentity(task);
@@ -232,14 +271,18 @@ export function saveTaskChoice(
   const tell = (end: TaskSaveEnd | null) => {
     for (const listener of saves.listeners) listener(end);
   };
-  const ended = (refused: string | null) => {
+  const ended = (refused: string | null, kept?: NotificationsSnapshot) => {
     if (saves.pending.get(id)?.n !== n) return;
     saves.pending.delete(id);
-    tell({ task: id, choice, refused });
+    tell({ task: id, choice, refused, ...(kept && { kept }) });
   };
   tell(null);
-  void host.setTask(task, choice).then(
-    () => ended(null),
+  const saved =
+    typeof choice === "string"
+      ? host.setTask(task, choice)
+      : host.setOffFor({ task }, choice.offFor);
+  void saved.then(
+    (kept) => ended(null, kept),
     (failure: unknown) => ended(taskRefusal(failure)),
   );
 }

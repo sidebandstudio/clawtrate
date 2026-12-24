@@ -34,6 +34,7 @@
     - text: Notifications on this Mac
     - button "About Notifications on this Mac"
     - text: Get an alert when a bot needs you or finishes.
+    - 'button "Notifications on this Mac: Off for a while"': Off for a while
     - switch "Notifications on this Mac"
     - text: Quiet hours
     - button "About Quiet hours"
