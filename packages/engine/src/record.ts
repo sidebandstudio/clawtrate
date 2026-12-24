@@ -343,10 +343,30 @@ export class EngineRecord {
 
   /**
    * The device sessions and the sharing switch, which no command or event touches; a mark is
-   * written with what it turns off (`markDevice`).
+   * written with what it turns off (`markDevice`), and a person who joins with their first device.
    */
   deviceRows(): DeviceRows {
-    return { ...deviceRows(this.#db), setOwnerDevice: (id, mine) => this.markDevice(id, mine) };
+    const rows = deviceRows(this.#db);
+    return {
+      ...rows,
+      setOwnerDevice: (id, mine) => this.markDevice(id, mine),
+      insert: (row, joins) => {
+        if (joins === undefined) return rows.insert(row);
+        const refused = new Error("They can't join.");
+        const { id, personId, createdAt: at } = row;
+        const payload = { personId, ...joins };
+        try {
+          this.#commit({ id: `person-join:${id}`, kind: "person.join", payload, at }, (result) => {
+            if (result.receipt.status !== "accepted") throw refused;
+            rows.insert(row);
+          });
+        } catch (error) {
+          if (error === refused) return false;
+          throw error;
+        }
+        return true;
+      },
+    };
   }
 
   /**

@@ -6141,6 +6141,42 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect(limit()).toBe(8000);
   });
 
+  it("#3617: a Manager's run with an Owner's words goes on when they are made a Member, and its settings tools are refused from then", async () => {
+    const e = await engine({ asks: true, canSteer: true });
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    addPerson(db, "sam", "manager");
+    const { token } = await workingFrom(e, {
+      allowed: "manage",
+      owner: false,
+      person: "sam",
+    });
+    const { call } = await e.client(token);
+    // With a team another person's words come into a run as their answer to its question.
+    const up = until(e.record, (event) => event.kind === "request.changed");
+    const asking = call("ask_question", { question: "Which day?" });
+    const { turnId, requestId } = (await up).payload;
+    e.record.commit({
+      id: randomUUID(),
+      kind: "request.answer",
+      payload: { turnId, requestId, answer: { text: "Friday" } },
+      at: 5000,
+      from: { allowed: "owner", owner: true },
+    });
+    expect((await asking).text).toContain("Friday");
+    expect((await call("set_week_limit", { tokens: 9000 })).error).toBe(false);
+    e.commit("person.role.set", { personId: "sam", role: "member" });
+    expect(e.record.view((state) => state.turn(String(turnId)))).toMatchObject({
+      status: "running",
+      stopRequested: false,
+    });
+    expect(await call("set_week_limit", { tokens: 8000 })).toEqual({
+      text: NOT_MANAGING,
+      error: true,
+    });
+    expect(e.record.view((state) => state.bot("ada")?.weekLimit?.tokens)).toBe(9000);
+  });
+
   it("#3617: a yes on the card changes nothing once words said without manage joined while it waited", async () => {
     const e = await engine({ asks: true, canSteer: true });
     listLevels(e.path);
@@ -6162,6 +6198,33 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect(joined.events[0]?.payload).toMatchObject({ turnId, status: "steered" });
     e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
     expect(await changing).toEqual({ text: NOT_MANAGING, error: true });
+    expect(effort()).toBe(before);
+  });
+
+  it("#3617: a yes on the card changes nothing once the Manager whose run asked was made a Member while it waited", async () => {
+    const e = await engine({ asks: true, canSteer: true });
+    listLevels(e.path);
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    addPerson(db, "sam", "manager");
+    const effort = () => e.record.view((state) => state.bot("ada")?.effort);
+    const before = effort();
+    const sams: From = { allowed: "manage", owner: false, person: "sam" };
+    const { token } = await workingFrom(e, sams);
+    const { call } = await e.client(token);
+    const up = until(e.record, (event) => event.kind === "request.changed");
+    const changing = call("set_effort", { effort: "high" });
+    const { turnId, requestId } = (await up).payload;
+    e.commit("person.role.set", { personId: "sam", role: "member" });
+    // Their run is theirs alone, so it is stopping; a yes in that moment allows nothing.
+    e.record.commit({
+      id: randomUUID(),
+      kind: "request.answer",
+      payload: { turnId, requestId, answer: { optionId: "allow_once" } },
+      at: 5000,
+      from: { allowed: "owner", owner: true },
+    });
+    expect((await changing).error).toBe(true);
     expect(effort()).toBe(before);
   });
 

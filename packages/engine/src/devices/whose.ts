@@ -6,8 +6,11 @@
 import { takenBack } from "../bots/team-stop.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
+import { SEVERAL } from "../turns/speaker.ts";
+import type { ShownCheckIn } from "../checkins/state.ts";
 import type { Message, Payload, PersonShown, Task, TaskLine } from "../wire/frames.ts";
 import type { Devices } from "./devices.ts";
+import { REMOVED_WITH } from "./people-commands.ts";
 import { shown, type Viewer } from "./people.ts";
 
 type AccountsEnded = Extract<TaskLine, { kind: "accounts-ended" }>;
@@ -131,6 +134,26 @@ const isLine = <K extends TaskLine["kind"]>(
 /** Whether a message's line is told apart for whoever it is sent to (`lineFor`). */
 export const isToldApart = (line: unknown): line is AccountsEnded | RunStopped =>
   isLine(line, "accounts-ended") || isLine(line, "run-stopped");
+
+/**
+ * Whose a routine is, to someone who may change it: the person's of the team it is from, and to the
+ * owner, that it is nobody's the engine knows; and whose removal turned it off.
+ */
+export function whoseRoutine(
+  state: StateView,
+  { id, enabled, changeId }: Pick<ShownCheckIn, "id" | "enabled" | "changeId">,
+  viewer: Viewer,
+): Pick<ShownCheckIn, "person" | "nobodys" | "offWith"> {
+  const { person } = state.checkInSpeaker(id);
+  if (person === null || person === SEVERAL) return viewer.owner ? { nobodys: true } : {};
+  if (person === state.ownerPerson()) return {};
+  const theirs = shown(state, person, viewer);
+  const off = !enabled && changeId?.startsWith(REMOVED_WITH) === true;
+  return {
+    ...(theirs !== undefined && { person: theirs }),
+    ...(off && theirs?.name !== undefined && { offWith: theirs.name }),
+  };
+}
 
 /**
  * Such a line as the viewer is told it. Who stopped a run is told it was them (`you`), by whose the

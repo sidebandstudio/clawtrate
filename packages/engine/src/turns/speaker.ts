@@ -150,6 +150,15 @@ export function speakerColumns(
 export const titlePerson = (db: DatabaseSync, by: unknown): string | null =>
   by === undefined ? null : (speakerColumns(db, by)[0] ?? SEVERAL);
 
+/**
+ * What a row's words may still do, for SQL: once the person behind them is a Member, no more than a
+ * Member's, whatever they were said with. Neither way back up: words said as a Member stay so.
+ */
+export const allowedNow = (table: string): string =>
+  `CASE WHEN ${table}.allowed = 'manage' AND EXISTS (SELECT 1 FROM people
+     WHERE people.id = ${table}.person_id AND people.role = 'member') THEN 'operate'
+     ELSE ${table}.allowed END`;
+
 /** A row's `person_id` and `allowed`, and its `unproven` where it was read: not kept counts as 1. */
 export function speakerFrom(row: Record<string, unknown> | undefined): Speaker {
   const person = row?.person_id;
@@ -315,6 +324,24 @@ export function fromUnmarked(state: StateView, turnId: string): boolean {
     words.some((each) => each.id === began && each.byClient) &&
     words.some((each) => each.byClient && (owner === null || each.person !== owner))
   );
+}
+
+/**
+ * Whether the turn, running or waiting, ends with this person: their message or their routine began
+ * it, or a run that did started its task, and nobody else's words are in it. An option someone else
+ * tapped on its question is none.
+ */
+export function begunBy(state: StateView, turn: Turn, person: string): boolean {
+  const words = written(wordsOf(state, turn).filter((each) => !each.late));
+  const others = words.filter((each) => each.person !== person);
+  if (words.length > 0 && others.length === 0) return true;
+  // What a bot wrote to start a task counts as several people's once others wrote in its chat.
+  const handoff = state.handoffOf(turn.taskId);
+  if (handoff?.turnId !== turn.id) return false;
+  if (others.some((each) => each.byClient || each.id !== turn.messageId)) return false;
+  const { sourceTurnId } = handoff;
+  const source = sourceTurnId === null ? undefined : state.turn(sourceTurnId);
+  return source !== undefined && begunBy(state, source, person);
 }
 
 /** Those of a turn's words that were written, or all of them when none was. */

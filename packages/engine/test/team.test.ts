@@ -1,7 +1,7 @@
 // People on a shared engine (#3617): who the record keeps, whose each chat is, how a reply's words
 // count, what of the original owner's stays theirs once the engine has a team, and what each role
-// may ask for. No command adds a person yet, so each one here is a stand-in written into the row.
-// No agent runs.
+// may ask for. Each person here is a stand-in written into the row; `people.test.ts` has how someone
+// joins, is given another role and is removed. No agent runs.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -391,10 +391,11 @@ describe("#3617: what each role may ask for", () => {
     expect(await until(kit.peer, (frame) => frame.t !== "pong")).toEqual({
       t: "refused",
       reason: "revoked",
+      removed: true,
     });
     const again = await connect(server.port);
     again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
-    expect(await again.next()).toEqual({ t: "refused", reason: "credential" });
+    expect(await again.next()).toEqual({ t: "refused", reason: "revoked", removed: true });
   });
 
   it("#3617: in a turn their own words started a Member may decline a bot's change and answer its question, and only a Manager or the owner may allow it", async () => {
@@ -453,10 +454,8 @@ describe("#3617: what each role may ask for", () => {
       tokens.map(async (credential) => (await welcomed(server.port, { credential })).peer),
     );
     const refused = { ok: false, reason: ANSWER };
-    // Not in one they started as a Manager either, which makes changes as its bot is set.
-    const before: From = { ...MEMBERS, allowed: "manage" };
     const lees: From = { ...MEMBERS, person: "lee" };
-    for (const from of [OWNERS, MANAGERS, PHONES, lees, before]) {
+    for (const from of [OWNERS, MANAGERS, PHONES, lees]) {
       const { ask, answer, skip, status } = asking(e, from);
       const [question, change] = [ask("question"), ask("approval")];
       expect(await answer(sam!, question, { text: "Friday" })).toMatchObject(refused);
@@ -469,6 +468,11 @@ describe("#3617: what each role may ask for", () => {
       expect(await skip(kit!, question)).toMatchObject({ ok: true });
       expect(await answer(kit!, change, NO)).toMatchObject({ ok: true });
     }
+    // One from when they were a Manager is theirs too: it asks first now, as a Member's does.
+    const before = asking(e, { ...MEMBERS, allowed: "manage" });
+    const change = before.ask("approval");
+    expect(await before.answer(sam!, change, YES)).toMatchObject({ ok: false, reason: ALLOW });
+    expect(await before.answer(sam!, change, NO)).toMatchObject({ ok: true });
     // One a bot started from their words is theirs.
     const theirs = asking(e, MEMBERS, true);
     expect(await theirs.answer(sam!, theirs.ask("question"), { text: "Friday" })).toMatchObject({
@@ -1983,6 +1987,11 @@ describe("#3617: what each role may ask for", () => {
     // A new command, read or call fails here until it is named: below when anyone in the team, a
     // Member or a Manager may ask for it, else in `devices/roles.ts` as refused to them.
     const managers = [
+      // For Members alone, which each asks beside its scope (`people.test.ts`).
+      "people.list",
+      "person.invite",
+      "person.invite.cancel",
+      "person.device.code",
       "bot.create",
       "bot.duplicate",
       "bot.rename",
@@ -4020,7 +4029,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     // With no team, every device that may see a bot's memory sees the profile.
     expect(await shown(phone.peer)).toEqual([TEA]);
 
-    addPerson(e.db);
+    addPerson(e.db, "sam", "member", Date.now() + 1);
     expect(await shown(phone.peer)).toEqual([]);
     expect(await shown(me)).toEqual([TEA]);
     expect(await add(phone.peer, "personal", "Likes coffee.")).toMatchObject({
@@ -4066,7 +4075,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     const listed = await list();
     const chess = listed.find((item) => item.text === "Likes chess.")!.id;
     const plan = listed.find((item) => item.text === PLAN)!.id;
-    addPerson(e.db);
+    addPerson(e.db, "sam", "member", Date.now() + 1);
     const before = e.aboutOwner();
     const { turnId } = mine;
     const shut = { ok: false, reason: "Only the owner can change their profile." };
@@ -4119,7 +4128,7 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     // This phone may see it so far, as it may a bot's memory.
     const [tea] = (await e.list(peer)).items;
     expect(tea).toMatchObject({ scope: "personal", text: TEA });
-    addPerson(e.db);
+    addPerson(e.db, "sam", "member", Date.now() + 1);
     const before = e.aboutOwner();
     const read = await request(peer, "read", "profile.memory", {});
     expect(read).toMatchObject({ ok: false, reason: "Only the owner can see their profile." });

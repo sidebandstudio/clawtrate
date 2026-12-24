@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
-import type { BotCheckIns } from "../wire/frames.ts";
+import type { BotCheckIns, PersonShown } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 import { chainFrom, chainText } from "../tasks/chain.ts";
-import { speakerColumns, speakerFrom, type Speaker } from "../turns/speaker.ts";
+import { allowedNow, speakerColumns, speakerFrom, type Speaker } from "../turns/speaker.ts";
 
 export type CheckInTarget = "new-task" | "one-task";
 
@@ -126,6 +126,15 @@ export type ShownCheckIn = CheckIn & {
    * connected accounts, and an edit of its message, its purpose or what a brief reads ends that.
    */
   editEndsAccounts?: true;
+  /**
+   * To someone with `manage`, once the engine lets people be managed: whose the routine is, for
+   * someone else's (`person`), and to the owner, that it isn't known to be theirs (`nobodys`), so
+   * its runs don't use their connected accounts until it is (`checkin.claim`).
+   */
+  person?: PersonShown;
+  nobodys?: true;
+  /** Beside a routine that is off: the person whose removal turned it off, by their name. */
+  offWith?: string;
 };
 
 /** A check-in as `checkins.list` gives it: its text cut to a preview; `checkin.get` has it whole. */
@@ -191,6 +200,8 @@ export interface CheckInView {
   checkIn(id: string): CheckIn | undefined;
   /** Who made or last changed the routine, as recorded; nulls where nothing was (`turns/speaker.ts`). */
   checkInSpeaker(id: string): Speaker;
+  /** The routines from this person that are on, a deleted one that can still be put back among them. */
+  routinesOn(person: string): string[];
   /** A check-in the person deleted that is still kept to be put back (`checkin.restore`). */
   removedCheckIn(id: string): CheckIn | undefined;
   /** When a check-in the person deleted was deleted; undefined for one not deleted. */
@@ -246,8 +257,17 @@ export function checkInView(db: DatabaseSync): CheckInView {
   return {
     checkInSpeaker: (id) =>
       speakerFrom(
-        db.prepare("SELECT person_id, allowed, unproven FROM check_ins WHERE id = ?").get(id),
+        db
+          .prepare(
+            `SELECT person_id, ${allowedNow("check_ins")} AS allowed, unproven FROM check_ins WHERE id = ?`,
+          )
+          .get(id),
       ),
+    routinesOn: (person) =>
+      db
+        .prepare("SELECT id FROM check_ins WHERE person_id = ? AND enabled = 1 ORDER BY rowid")
+        .all(person)
+        .map((row) => String(row.id)),
     checkIn: (id) =>
       one(toCheckIn, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL", id),
     removedCheckIn: (id) =>

@@ -1109,13 +1109,13 @@ describe("notifications to a closed device", () => {
     expect(words.open(by.answers!.brief!)).toBe("Wants to run a command");
   });
 
-  it("#3617: on a team, an approval goes only to those who may allow it, and a question to everyone who may answer it", async () => {
+  it("#3617: on a team, an approval goes only to those who may allow it, a question to everyone who may answer it, and neither to a device the owner has yet to mark", async () => {
     const sender = await standInSender();
     const home = join(tempDir("engine-push-"), "home");
     const first = await engineWith([], { pushUrl: sender.url, home });
     const { botId } = await botAndTask(first.me);
     const devices: Record<string, string> = {};
-    for (const address of ["marked", "nobody", "manager", "member", "removed"]) {
+    for (const address of ["marked", "nobody", "unclaimed", "manager", "member", "removed"]) {
       const device = await closedDevice(first.engine.port, first.me, address, {
         key: phoneKey().key,
       });
@@ -1132,6 +1132,10 @@ describe("notifications to a closed device", () => {
     }
     db.prepare("UPDATE devices SET person_id = 'member' WHERE id = ?").run(other.id);
     db.exec("UPDATE people SET removed_at = 5 WHERE id = 'removed'");
+    // One that joined once there was a team, with a code that names nobody: it is told of nothing.
+    const joined = db.prepare("UPDATE devices SET created_at = ? WHERE id = ?");
+    for (const [address, id] of Object.entries(devices))
+      joined.run(address === "unclaimed" ? 2 : 0, id);
     db.close();
 
     const second = await engineWith([[ANSWERABLE], [CONSENT], [QUESTION], [QUESTION]], {

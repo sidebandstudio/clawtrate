@@ -363,6 +363,7 @@ type TurnView = Pick<
   | "turn"
   | "runningTurn"
   | "activeTurns"
+  | "tasksAtWork"
   | "turnsAt"
   | "turnOfMessage"
   | "lastTurn"
@@ -423,6 +424,14 @@ export function turnView(db: DatabaseSync): TurnView {
         .prepare(`${TURNS} WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid`)
         .all(taskId)
         .map(toTurn),
+    tasksAtWork: () =>
+      db
+        .prepare(
+          `SELECT task_id FROM turns WHERE status IN ('queued', 'running')
+           UNION SELECT task_id FROM retries WHERE state = 'scheduled' ORDER BY task_id`,
+        )
+        .all()
+        .map((row) => String(row.task_id)),
     turnsAt: (taskId, at) =>
       db
         .prepare(
