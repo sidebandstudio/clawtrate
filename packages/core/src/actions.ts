@@ -120,6 +120,8 @@ export type ActionCall = {
   engineTitle?: string;
   /** With `engineTool`: it found its item already there and made nothing (`Step.existed`). */
   existed?: true;
+  /** With `engineTool`: a failed draft that may be saved all the same (`Step.mayBeSaved`). */
+  mayBeSaved?: true;
   /** On the engine, what it sent to T3 Code, as its record says (`Step.t3`): the call has a card. */
   t3?: string;
 };
