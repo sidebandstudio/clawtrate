@@ -134,6 +134,7 @@ import { approvalView, questionName } from "./cards/model.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
   Composer,
+  draftHome,
   followDraft,
   onComposerSent,
   reachable,
@@ -2675,8 +2676,8 @@ export function Conversation({
   const shown = task ? `${draftScope ?? ""}|${task.key}` : null;
   const arrival = standIn !== null && standIn !== task!.key ? shown : null;
   // The key the composer was drawn for: the stand-in's composer stays as the conversation arrives,
-  // so its words, caret, focus, files and chips are as they were, but only when its draft moved. A
-  // draft kept for the listed conversation already stays its own, and the stand-in's stays apart.
+  // so its words, caret, focus, files and chips are as they were, but only when its draft moved as it
+  // is. Joined to one kept for the listed conversation already, both show in a composer drawn anew.
   const [drawn, setDrawn] = useState(() => {
     if (arrival !== null) followDraft(draftScope, connection.gatewayId, standIn!, task!.key);
     return { shown, composer: task?.key, carried: false };
@@ -2697,9 +2698,10 @@ export function Conversation({
     setDrawn({ shown, composer: carried ? drawn.composer : task?.key, carried });
   }
   // The stand-in's files no longer wait in its own composer once they moved: a restart counts them
-  // once. Files that stayed with the stand-in keep their warning.
+  // once. Files that stayed with the stand-in, or are kept there for want of room, keep their warning.
   useEffect(() => {
-    if (drawn.carried) holdFiles(`${draftScope ?? ""}|${standIn}`, 0);
+    const from = `${draftScope ?? ""}|${standIn}`;
+    if (drawn.carried && draftHome(from) !== from) holdFiles(from, 0);
   }, [drawn.carried, draftScope, standIn]);
   const homeName = useClawtrateSelector(
     (state) => state.botHomes?.find((home) => home.current)?.name,

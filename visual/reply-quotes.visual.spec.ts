@@ -216,6 +216,33 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await picture(page, "sent");
     });
 
+    test("#1564: a quoted send that didn't go is whole after a reload, its passages with its words", async ({
+      page,
+    }) => {
+      await open(page);
+      await select(page);
+      await quote(page).click();
+      await comment(page).fill("Go slower");
+      await comment(page).press("Enter");
+      const input = page.getByTestId("composer-input");
+      await input.fill("Try again");
+      await input.press("Enter");
+      await expect(page.getByText("The engine is offline.")).toBeVisible();
+      await expect(input).toHaveValue("Try again");
+      await expect(draft(page)).toContainText("Go slower");
+      await open(page);
+      await expect(input).toHaveValue("Try again");
+      await expect(draft(page)).toHaveCount(1);
+      await expect(draft(page)).toContainText("Go slower");
+      // Sent then, nothing of it waits after another reload.
+      await input.fill("Use this timing.");
+      await input.press("Enter");
+      await expect(page.locator(".sent-quotes .quoted-passage")).toHaveCount(1);
+      await open(page);
+      await expect(input).toHaveValue("");
+      await expect(draft(page)).toHaveCount(0);
+    });
+
     test("F-781: jump to the second occurrence only, go back and keep a deleted original readable", async ({
       page,
     }) => {

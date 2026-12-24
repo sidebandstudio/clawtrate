@@ -9,7 +9,7 @@ type Kept = {
   removeItem(key: string): void;
 };
 /** The browser's storage. The iPhone app reads a page's notes through here and has none: it throws. */
-const storage = () => (globalThis as { localStorage?: Kept }).localStorage!;
+export const storage = () => (globalThis as { localStorage?: Kept }).localStorage!;
 export function readDraft(key: string): string {
   if (drafts.has(key)) return drafts.get(key)!;
   try {
@@ -62,6 +62,96 @@ export function onUnkept(listener: () => void): () => void {
   unkeptReaders.add(listener);
   return () => void unkeptReaders.delete(listener);
 }
+/** What the browser keeps of a message's draft, each part under its own name. */
+const PARTS = ["", "-hand-to", "-chips", "-tasks", "-files", "-engine-files"] as const;
+const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
+const arrivedMark = (key: string) => `clawtrate.draft-arrived.${key}`;
+/** The marks the browser's storage didn't take: they hold in this window. */
+const arrivedHere = new Set<string>();
+
+/**
+ * Whether the draft of the stand-in `key` went to its conversation as that arrived, in this window or
+ * another: it never follows a second time.
+ */
+export function draftArrived(key: string): boolean {
+  if (arrivedHere.has(key)) return true;
+  try {
+    return storage().getItem(arrivedMark(key)) !== null;
+  } catch {
+    return false;
+  }
+}
+export function markArrived(key: string): void {
+  if (draftArrived(key)) return;
+  try {
+    storage().setItem(arrivedMark(key), "1");
+  } catch {
+    arrivedHere.add(key);
+  }
+}
+/** The person writes in the box of `key` again: a new draft, not decided yet. */
+export function draftAnew(key: string): void {
+  arrivedHere.delete(key);
+  try {
+    storage().removeItem(arrivedMark(key));
+  } catch {
+    // Storage may be unavailable: then no mark is kept there.
+  }
+}
+
+/** The words the browser keeps for `key`, another window's too, "" for none. */
+export function keptDraft(key: string): string {
+  try {
+    return storage().getItem(partAt("", key)) ?? "";
+  } catch {
+    return "";
+  }
+}
+/** Whether the words at `key` are for this page alone (`secret`). */
+export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
+/** This window holds no words of its own for `key` any more; what the browser keeps stays. */
+export function letGoTyped(key: string): void {
+  drafts.delete(key);
+  if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
+}
+
+/**
+ * Moves what the browser keeps of the draft `from` to `to` and marks it decided: all of it, or
+ * nothing when storage refuses any of that (false), the draft then still where it was. Never
+ * throws, also when storage doesn't take that back: a chat is drawn with it.
+ */
+export function moveKept(from: string, to: string): boolean {
+  let store: Kept;
+  let parts: (readonly [(typeof PARTS)[number], string])[];
+  try {
+    store = storage();
+    parts = PARTS.flatMap((part) => {
+      const value = store.getItem(partAt(part, from));
+      return value === null ? [] : [[part, value] as const];
+    });
+  } catch {
+    // Storage is unavailable: the draft is in this window's memory alone.
+    markArrived(from);
+    return true;
+  }
+  try {
+    // Taken away first: a full store has room for a draft once, not twice.
+    for (const [part] of parts) store.removeItem(partAt(part, from));
+    for (const [part, value] of parts) store.setItem(partAt(part, to), value);
+    store.setItem(arrivedMark(from), "1");
+    return true;
+  } catch {
+    for (const [part] of parts) store.removeItem(partAt(part, to));
+    for (const [part, value] of parts)
+      try {
+        store.setItem(partAt(part, from), value);
+      } catch {
+        // The caller still holds it.
+      }
+    return false;
+  }
+}
+
 /** Who is told which drafts were dropped: those that hold a copy of them. */
 const holders = new Set<(which: (key: string) => boolean) => void>();
 export function onDropped(listener: (which: (key: string) => boolean) => void): void {
