@@ -88,9 +88,8 @@ const ROOTS = [...SCREENS, ...DIALOGS];
 // followed. A file left off here is read, so a wrong guess shows up as an action to sort.
 const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "ThreadLink.tsx"];
 
-// How many actions still wait for a tool. A change that gives one its tool lowers this number in
-// the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 20;
+// How many actions still wait for a tool: none. A new one is given its tool, or sorted, as it is added.
+const NOT_YET = 0;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
@@ -472,9 +471,13 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     const computers = parity.person.filter(
       (action) => is(isMachineCommand)(action) || is(isOtherComputerCommand)(action),
     );
-    // Exactly these four: any other change to a computer needs a tool.
+    // Exactly these: any other change to a computer needs a tool. A setup code is only ever shown and
+    // pasted in the app, and Tailscale's check of who the person is opens in their browser (#3873).
     expect(sorted(computers)).toEqual([
       "machineUse",
+      "machineVerify",
+      "otherComputerConnect",
+      "otherComputerPhoneCode",
       "otherComputerUse",
       "retryBotHome",
       "useBotHome",
@@ -482,7 +485,14 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     // A new key for this computer's engine, and turning Tailscale on or off for it, which opens it
     // to the person's whole tailnet: a person there says yes to it, never a bot.
     const keys = parity.person.filter(is(isPhoneWifiCommand));
-    expect(keys).toEqual(["engineKeyRenew", "phoneTailscaleCode", "phoneTailscaleOff"]);
+    expect(keys).toEqual([
+      "engineKeyRenew",
+      "phoneAddressCode",
+      "phoneTailscaleCode",
+      "phoneTailscaleOff",
+      "phoneWifiCode",
+      "phoneWifiOn",
+    ]);
     // Which device is the owner's own: they say so themselves, never a bot.
     const marks = parity.person.filter(
       (action) => is(isPairedDeviceCommand)(action) || is(isOwnMarkCommand)(action),

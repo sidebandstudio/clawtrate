@@ -1,10 +1,14 @@
-// What a bot does to its own skills when the person asks it to in the chat (#3873), on the engine with
-// scripted agents (accounts-engine.ts): its card, its line and Undo move the skill's folder in the
-// bot's own. Nothing is signed in for real.
+// What a bot does to its own skills and to the person's computers when they ask it to in the chat
+// (#3873), on the engine with scripted agents (accounts-engine.ts). A skill's card, its line and Undo
+// move the skill's folder in the bot's own. The computers are a made-up list, carried by the desktop
+// app's own host code in this process: no computer is reached, and nothing is signed in for real.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { carryOn, type ComputersHere } from "../apps/desktop/src/host/computer-requests.ts";
+import type { BotHome } from "../packages/core/src/index.ts";
+import type { EngineClient } from "../packages/engine-client/src/index.ts";
 import { startAccountsEngine } from "./accounts-engine.ts";
 import { command } from "./seed.ts";
 
@@ -75,6 +79,90 @@ for (const width of [1440, 390]) {
       await expect(line.getByRole("status")).toHaveText("Pip has its skill tide-table again.");
       await expect(line.getByRole("button")).toHaveCount(0);
       expect(has()).toBe(true);
+    } finally {
+      await engine.remove();
+    }
+  });
+
+  test(`#3873: a bot takes a computer off the list alone when asked, only once removing it failed, after a card that says Clawtrate stays there, ${width} wide`, async ({
+    page,
+  }, testInfo) => {
+    const engine = await startAccountsEngine({ claude: true, codex: true });
+    try {
+      const { card, call } = await withPip(page, engine, width);
+      // Called something else than its own name, and the one the app shows now: the card says both.
+      const office: BotHome = {
+        ...{ id: "home-1", name: "Office", called: "Office", ownName: "mini-2" },
+        ...{ kind: "ssh", current: true, connected: false, bots: [], tasksByBot: {} },
+      };
+      let homes = [office];
+      let failed = false;
+      const refused = async () => ({ refused: "not-allowed" as const });
+      const here: ComputersHere = {
+        shown: () => homes,
+        found: async () => [],
+        address: async () => null,
+        wayBack: () => "retry",
+        ...{ connectAgain: refused, rename: refused, add: refused },
+        // It can't be reached, so nothing is taken off it.
+        async remove({ name }) {
+          failed = true;
+          return { outcome: "not-removed", name, stop: "reach" };
+        },
+        offersOnlyHere: () => failed,
+        async forget({ name }) {
+          homes = [];
+          return { removed: { name, kind: "ssh" } };
+        },
+        mayBeGone: () => false,
+        stoppedAt: () => "reach",
+      };
+      carryOn(engine.ownerHost().client as EngineClient, "this-mac", here);
+
+      const transcript = page.getByTestId("transcript");
+      const said = transcript.getByText(/Office \(id c[0-9a-f]{12}\)/u);
+      await call("list_computers", {});
+      await expect(said).toBeVisible();
+      const computer = /id (c[0-9a-f]{12})/u.exec((await said.textContent())!)![1]!;
+
+      await call("remove_computer", { computer, only_here: true });
+      // In the bot's reply; the action's card has the same words.
+      await expect(
+        transcript
+          .getByRole("paragraph")
+          .filter({ hasText: "only after removing Clawtrate from it has failed" }),
+      ).toBeVisible();
+      await expect(card).toHaveCount(0);
+
+      await call("remove_computer", { computer });
+      await expect(card).toContainText("Remove Clawtrate from Office");
+      await card.getByRole("button", { name: "Allow", exact: true }).click();
+      await expect(
+        transcript.getByText(
+          "Couldn't reach Office to remove Clawtrate. Try again in Settings › Computers.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+
+      await call("remove_computer", { computer, only_here: true });
+      await expect(card).toContainText("Only remove Office from studio");
+      await expect(card).toContainText(
+        "Clawtrate stays on Office. To remove it from there later, add Office again over SSH.",
+      );
+      await expect(card).toContainText("Its own name is mini-2.");
+      await expect(card).toContainText("Clawtrate on studio is showing Office now, and leaves it.");
+      await expect(card).toContainText("This can't be undone.");
+      expect(homes).toHaveLength(1);
+      await picture(page, testInfo, `only-remove card ${width}`);
+      await card.getByRole("button", { name: "Allow", exact: true }).click();
+
+      await expect(
+        transcript.getByText("Pip took Office off your computers. Clawtrate stays on it.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(transcript.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
+      expect(homes).toEqual([]);
     } finally {
       await engine.remove();
     }

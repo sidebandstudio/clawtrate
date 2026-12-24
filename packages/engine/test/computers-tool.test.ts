@@ -42,7 +42,10 @@ const AGAIN = "Connect mini-2 again";
 const RENAME = "Call mini-2 Office";
 const ADD = "Add my mini-2";
 /** What an app of this release says it carries. */
-const HERE_ACTIONS = ["list", "connect-again", "rename", "find", "add", "removal", "remove"];
+const HERE_ACTIONS = [
+  ...["list", "connect-again", "rename", "find", "add"],
+  ...["removal", "remove", "forget"],
+];
 /** What it says to an engine on another computer. */
 const ACTIONS = [...HERE_ACTIONS, "ask-add", "ask-remove"];
 const platform = process.platform;
@@ -1300,6 +1303,139 @@ describe("#3873: a bot removes one of the person's computers", () => {
     ]);
   });
 
+  const ONLY = "Take it off my list anyway";
+  const ONLY_HERE = "Ada took mini-2 off your computers. Clawtrate stays on it.";
+  const FAILED = { removal: { ...OVER_SSH.removal, failed: "reach" } };
+  /** The same, told to only take it off the list too. */
+  async function onlyHere(carries?: string[]) {
+    const e = await listed(carries);
+    const [step] = e.plays[REMOVE]!;
+    const input = { ...(step as { input: Frame }).input, only_here: true };
+    e.plays[ONLY] = [tool("only", "remove_computer", input)];
+    return e;
+  }
+
+  it("#3873: once a removal failed there, it is only taken off the list, after a card that says Clawtrate stays on it", async () => {
+    const e = await onlyHere();
+    await e.say(ONLY);
+    const looked = await answers(e.app, FAILED);
+    expect(looked).toEqual({
+      ...{ t: "computers.request", requestId: looked.requestId },
+      ...{ action: "removal", computer: "home-1", here: true },
+    });
+    const { card } = await e.answerCard("allow_once");
+    expect(card).toMatchObject({
+      ...{ kind: "approval", ownerOnly: true },
+      options: [{ id: "allow_once" }, { id: "decline" }],
+    });
+    expect(String(card.prompt).split("\n")).toEqual([
+      "Only remove mini-2 from Studio",
+      "Clawtrate stays on mini-2. To remove it from there later, add mini-2 again over SSH.",
+      "This can't be undone.",
+    ]);
+    const asked = await answers(e.app, REMOVED);
+    expect(asked).toEqual({
+      ...{ t: "computers.request", requestId: asked.requestId },
+      ...{ action: "forget", computer: "home-1" },
+    });
+    const shown = await e.ended(2);
+    expect(replies(shown).at(-1)).toBe(
+      `${ONLY_HERE} The task shows a line saying so. It can't be undone.`,
+    );
+    expect(lines(shown)).toEqual([ONLY_HERE]);
+    expect((shown.messages as Frame[]).some((each) => each.change !== undefined)).toBe(false);
+  });
+
+  it("#3873: when that removal got no answer, the card and the line say Clawtrate may still be on it", async () => {
+    const e = await onlyHere();
+    await e.say(ONLY);
+    await answers(e.app, { removal: { ...OVER_SSH.removal, failed: "unknown" } });
+    const { card } = await e.answerCard("allow_once");
+    expect(String(card.prompt).split("\n")).toEqual([
+      "Only remove mini-2 from Studio",
+      "Clawtrate may still be on mini-2. To remove it from there later, add mini-2 again over SSH.",
+      "This can't be undone.",
+    ]);
+    await answers(e.app, REMOVED);
+    expect(lines(await e.ended(2))).toEqual([
+      "Ada took mini-2 off your computers. Clawtrate may still be on it.",
+    ]);
+  });
+
+  it("#3873: with no removal that failed there it is refused with no card, whatever the bot says of it", async () => {
+    const e = await onlyHere();
+    await e.say(ONLY);
+    await answers(e.app, OVER_SSH);
+    const shown = await e.ended(2);
+    expect(replies(shown).at(-1)).toBe(
+      "mini-2 can be taken off the list alone only after removing Clawtrate from it has failed. " +
+        "Nothing was changed.",
+    );
+    expect(cards(shown)).toEqual([]);
+    expect(actions(e.app)).toEqual(["list", "removal"]);
+  });
+
+  it("#3873: one added with a code is taken off the list as its own removal does it", async () => {
+    const e = await onlyHere();
+    await e.say(ONLY);
+    await answers(e.app, WITH_CODE);
+    const { card } = await e.answerCard("allow_once");
+    expect(card.prompt).toBe(
+      COMPUTERS_WORDS.removeCard({ name: "mini-2", kind: "code" }, "Studio"),
+    );
+    expect(await answers(e.app, { removed: WITH_CODE.removal })).toMatchObject({
+      action: "remove",
+    });
+    expect(lines(await e.ended(2))).toEqual([
+      "Ada took mini-2 off your computers. Its bots keep working.",
+    ]);
+  });
+
+  it("#3873: declined, no longer offered or not saved, the list keeps it, and the bot isn't told to try that again", async () => {
+    const e = await onlyHere();
+    await e.say(ONLY);
+    await answers(e.app, FAILED);
+    await e.answerCard("decline");
+    expect(replies(await e.ended(2)).at(-1)).toBe(DECLINED);
+    const unsaved = COMPUTER_REMOVE_WORDS.notRemoved("mini-2", "code", "list");
+    for (const [n, [answer, said, left]] of (
+      [
+        [{ refused: "changed" }, CHANGED, []],
+        [{ outcome: "not-removed", name: "mini-2", stop: "list" }, unsaved, [unsaved]],
+      ] as const
+    ).entries()) {
+      await e.say(ONLY);
+      await answers(e.app, FAILED);
+      await e.answerCard("allow_once");
+      await answers(e.app, answer);
+      const shown = await e.ended(n + 3);
+      expect(replies(shown).at(-1)).toBe(said);
+      expect(lines(shown)).toEqual(left);
+    }
+  });
+
+  it("#3873: an app that can't take one off alone is an older one, and still removes one added with a code", async () => {
+    const e = await onlyHere(HERE_ACTIONS.filter((action) => action !== "forget"));
+    await e.say(ONLY);
+    // Asked as that app knows it.
+    const looked = await answers(e.app, OVER_SSH);
+    expect(looked).toEqual({
+      ...{ t: "computers.request", requestId: looked.requestId },
+      ...{ action: "removal", computer: "home-1" },
+    });
+    expect(replies(await e.ended(2)).at(-1)).toBe("Update Clawtrate on Studio to change this.");
+    await e.say(ONLY);
+    await answers(e.app, WITH_CODE);
+    await e.answerCard("allow_once");
+    expect(await answers(e.app, { removed: WITH_CODE.removal })).toMatchObject({
+      action: "remove",
+    });
+    expect(lines(await e.ended(3))).toEqual([
+      "Ada took mini-2 off your computers. Its bots keep working.",
+    ]);
+    expect(actions(e.app)).toEqual(["list", "removal", "removal", "remove"]);
+  });
+
   it("#3873: Don't allow removes nothing, and neither does a computer that is of the other kind by then", async () => {
     const e = await listed();
     await e.say(REMOVE);
@@ -1365,7 +1501,10 @@ describe("#3873: a bot removes one of the person's computers", () => {
       await e.answerCard("allow_once");
       await answers(e.app, { outcome: "not-removed", name: "mini-2", stop });
       const shown = await e.ended(n + 2);
-      expect(replies(shown).at(-1)).toBe(said);
+      // Its page then offers to only take it off the list, but where only that couldn't be saved.
+      expect(replies(shown).at(-1)).toBe(
+        stop === "list" ? said : COMPUTERS_WORDS.offersOnlyHere(said),
+      );
       expect(lines(shown).at(-1)).toBe(said);
     }
     expect(COMPUTER_REMOVE_WORDS.notRemoved("mini-2", "code", "list")).toBe(
@@ -1494,6 +1633,17 @@ describe("#3873: a change to the computers an app on another computer asks the p
       expect(shown.requests).toEqual([]);
     },
   );
+
+  it("#3873: taking one off the list alone is asked of no app elsewhere, and the bot says where the person does it", async () => {
+    const e = await told();
+    e.plays[REMOVE] = [tool("only", "remove_computer", { computer: "mini-2", only_here: true })];
+    await e.say(REMOVE, e.app);
+    expect(replies(await e.ended(1))).toEqual([
+      "The person does this in Clawtrate on their Mac: Settings › Computers, mini-2, Remove. " +
+        "If that fails, it offers to only remove it from that Mac.",
+    ]);
+    expect(requests(e.app)).toEqual([]);
+  });
 
   it("#3873: every other end is said in plain words, and only what was allowed leaves a line", async () => {
     const e = await told();
@@ -1858,11 +2008,18 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     expect(checkedAnswer("removal", { removal })).toEqual({ removal });
     const alike = { ...removal, alike: true };
     expect(checkedAnswer("removal", { removal: alike })).toEqual({ removal: alike });
+    const failed = { removal: { ...removal, failed: "unknown" } };
+    expect(checkedAnswer("removal", failed)).toEqual(failed);
     const removed = { removed: { name: "mini-2", kind: "code" } };
     expect(checkedAnswer("remove", removed)).toEqual(removed);
+    const unsaved = { outcome: "not-removed", name: "mini-2", stop: "list" };
+    for (const answer of [removed, unsaved, { refused: "changed" }, { refused: "elsewhere" }])
+      expect(checkedAnswer("forget", answer)).toEqual(answer);
     for (const [action, wrong] of [
       ["removal", { removal: { ...removal, shown: false } }],
       ["removal", { removal: { ...removal, alike: false } }],
+      ["removal", { removal: { ...removal, failed: true } }],
+      ["forget", { removal }],
       ["removal", { removal: { ...removal, kind: "here" } }],
       ["removal", { removal: { ...removal, ownName: "" } }],
       ["removal", { removal: { ...removal, address: "box.example" } }],

@@ -78,6 +78,10 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.may":
     "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.forget.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.forget.may":
+    "static, the fields a request may have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.fields":
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.may":

@@ -1531,6 +1531,25 @@ for (const theme of ["dark", "light"] as const) {
         });
         expect(gap).toBeGreaterThanOrEqual(8);
         await picture(page, name("remove-unconfirmed"));
+        // Without that answer, the "i" doesn't say Clawtrate is still there.
+        await sheet.getByRole("button", { name: "About Only remove it from this Mac" }).click();
+        const why = sheet.getByText(
+          "Clawtrate may still be on box. Add it again to remove it from there.",
+          { exact: true },
+        );
+        await expect(why).toBeVisible();
+        // Under the button and as wide as the one over it, not a narrow column beside it.
+        const only = sheet.getByRole("button", {
+          name: "Only remove it from this Mac",
+          exact: true,
+        });
+        const again = sheet.getByRole("button", { name: "Try again" });
+        const [card, button, wide] = await Promise.all(
+          [why, only, again].map(async (each) => (await each.boundingBox())!),
+        );
+        expect(card!.y).toBeGreaterThanOrEqual(button!.y + button!.height);
+        expect(card!.width).toBeCloseTo(wide!.width, 0);
+        await picture(page, name("remove-unconfirmed-info"));
         await sheet.getByRole("button", { name: "Try again" }).click();
         await expect(sheet).toHaveCount(0);
         expect((await calls(page)).map((call) => call.type)).toEqual([
