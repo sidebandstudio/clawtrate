@@ -417,7 +417,8 @@ function dropKilledInstallLock(root: string): void {
 function takeInstallLock(root: string): () => void {
   const lock = join(root, INSTALL_LOCK);
   const take = (): number => {
-    mkdirSync(lock);
+    mkdirSync(lock, { mode: UPDATE_MADE });
+    // The mode given is masked by the umask.
     chmodSync(lock, UPDATE_MADE);
     return lstatSync(lock).ino;
   };
@@ -435,7 +436,8 @@ function takeInstallLock(root: string): () => void {
   }
   return () => {
     try {
-      if (lstatSync(lock).ino === ino) rmdirSync(lock);
+      const found = lstatSync(lock);
+      if (found.ino === ino && (found.mode & 0o7777) === UPDATE_MADE) rmdirSync(lock);
     } catch {
       // Gone, or taken over as stale by an install.
     }
@@ -1072,8 +1074,14 @@ function tidy(root: string): void {
   }
 }
 
-/** A point between the two link changes that send an engine back, where a test stops the run. */
-export const switchSeam: { betweenLinks?: (() => void) | undefined } = {};
+/**
+ * Points where a test acts in a run: between the two link changes that send an engine back, where
+ * it stops the run; and just before the run takes the install lock at its start.
+ */
+export const switchSeam: {
+  betweenLinks?: (() => void) | undefined;
+  beforeInstallLock?: (() => void) | undefined;
+} = {};
 
 /** What the link `previous` names, or undefined when there is none. */
 function previousOf(root: string): string | undefined {
@@ -1571,20 +1579,35 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     if (values.check === true) return await check(options, waits, say, answer);
     letGo = takeLock(root);
     dropKilledInstallLock(root);
-    // A switch a killed run left is finished first, before tidying removes what it needs.
-    await finishSwitch(options, root, waits, say);
-    // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
-    const unresolved = serviceFor(options, root, undefined);
-    if (
-      unresolved !== undefined &&
-      (readSwitch(unresolved.home) ?? readBack(unresolved.home)) !== undefined
-    ) {
-      throw new Refusal(
-        `An earlier update of this engine is not finished; nothing is changed. To see why: ${options.program ?? PROGRAM_NAME} status`,
-        "not-running",
-      );
+    switchSeam.beforeInstallLock?.();
+    // Finishing and tidying move links and remove folders too: no install may run meanwhile.
+    const letInstallsIn = takeInstallLock(root);
+    try {
+      // A switch a killed run left is finished first, before tidying removes what it needs.
+      await finishSwitch(options, root, waits, say);
+      // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
+      const unresolved = serviceFor(options, root, undefined);
+      if (
+        unresolved !== undefined &&
+        (readSwitch(unresolved.home) ?? readBack(unresolved.home)) !== undefined
+      ) {
+        throw new Refusal(
+          `An earlier update of this engine is not finished; nothing is changed. To see why: ${options.program ?? PROGRAM_NAME} status`,
+          "not-running",
+        );
+      }
+      // Finishing may have put the version it finished in use, or an install another just before
+      // this run took the lock: this run's version is then not the one to update from.
+      if (!sameFolder(join(root, CURRENT_LINK), join(root, options.version))) {
+        throw refuse(
+          "busy",
+          `Another version of this engine is in use now than the one this update started from; nothing more is changed. To look for a newer version: ${options.program ?? PROGRAM_NAME} update`,
+        );
+      }
+      tidy(root);
+    } finally {
+      letInstallsIn();
     }
-    tidy(root);
     const home = serviceFor(options, root, undefined)?.home;
     if (home !== undefined) removeExpired(home, (options.clock ?? SYSTEM_CLOCK).now());
     if (values.back === true) await goBack(options, root, waits, say, answer);

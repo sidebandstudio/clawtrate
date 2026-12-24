@@ -2953,4 +2953,40 @@ describe("an install that adds this computer again while an update runs", () => 
     expect(existsSync(lock)).toBe(false);
     expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
   });
+
+  it("#5069: one that comes while a run waits for the version a killed update left is turned away as busy", async () => {
+    const { s } = await onFirst();
+    s.up = (version) => version !== "2.0.0";
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update();
+    await s.killed;
+    s.revive();
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    const ask = s.options().ask;
+    let tried: string | undefined;
+    const waiting: UpdateOptions["ask"] = (home) => {
+      tried ??= install(s, "3.0.0");
+      return ask(home);
+    };
+    expect(await s.update([], { version: "2.0.0", ask: waiting })).toBe("rolled-back");
+    expect(tried).toBe("busy");
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+    expect(existsSync(join(s.root, "3.0.0"))).toBe(false);
+    expect(existsSync(join(s.root, ".install-lock"))).toBe(false);
+  });
+
+  it("#5069: one put in use just before a run takes the lock stays in use, and its folder stays", async () => {
+    const { s } = await onFirst();
+    switchSeam.beforeInstallLock = () => void install(s, "3.0.0");
+    onTestFinished(() => (switchSeam.beforeInstallLock = undefined));
+    await expect(runUpdate(s.options())).rejects.toThrow(
+      new Refusal(
+        "Another version of this engine is in use now than the one this update started from; nothing more is changed. To look for a newer version: clawtrate-engine update",
+        "busy",
+      ),
+    );
+    expect(s.fetched).toEqual([]);
+    installKept(s);
+  });
 });

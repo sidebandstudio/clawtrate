@@ -74,7 +74,7 @@ const FAILURES: Record<
     line: () => "The download didn't pass its checks, so it wasn't installed.",
     then: "again",
   },
-  busy: { line: (on) => `Another update is already running on ${on}.`, then: "again" },
+  busy: { line: (on) => `Another install or update is already running on ${on}.`, then: "again" },
   root: {
     line: (on) => `Clawtrate runs as an administrator account on ${on}, so it can't update itself.`,
     then: null,
