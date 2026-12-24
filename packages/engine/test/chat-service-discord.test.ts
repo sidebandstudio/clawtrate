@@ -157,15 +157,17 @@ it("#5427: an answer at a command's own address keeps it while the press it was 
     service.deliver(linkId, { ...pressed, kind: "press", card, press: "post" });
     return pressed.eventId;
   };
-  const stands = () => engine.links()?.waiting?.map((each) => each.stands);
+  const [{ taskId }] = (await engine.waiting()) as [{ taskId: string }];
+  const stands = async (now: string) =>
+    expect(await engine.call("waiting", { taskId })).toMatchObject([{ stands: now }]);
   // The service gave it up while the line was cut, for longer than a post may wait.
   service.sending = ({ what }) =>
     what.as === "post" ? { outcome: "uncertain" } : { outcome: "failed", why: "too-late" };
   const first = press();
-  await soon(() => expect(stands()).toEqual(["uncertain"]));
+  await soon(() => stands("uncertain"));
   service.sending = () => ({ outcome: "posted" });
   service.frame({ t: "late", linkId, eventId: first });
-  await soon(() => expect(stands()).toEqual(["post"]));
+  await soon(() => stands("post"));
   expect(await service.got(press())).toBe("running");
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
   expect(service.posted.find(({ what }) => what.as === "post")).toMatchObject({
