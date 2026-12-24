@@ -16,7 +16,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { SWITCH_NOT_ENDED_LINE } from "../src/activation.ts";
@@ -37,6 +36,7 @@ import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.t
 import { startEngine, type Engine, type StartEngineOptions } from "../src/start.ts";
 import { UPDATE_LOCK } from "../src/update.ts";
 import type * as Update from "../src/update.ts";
+import { killedAt } from "./held-start-kill.ts";
 import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
 import { owner, SECRET } from "./socket.ts";
 
@@ -62,7 +62,6 @@ vi.mock("../src/update.ts", async (actual) => {
 });
 afterEach(() => (lock.taken = undefined));
 
-const CHILD = fileURLToPath(new URL("./held-start-child.ts", import.meta.url));
 const UPDATE = new URL("../src/update.ts", import.meta.url).href;
 const BEFORE = SCHEMA_VERSION - 1;
 
@@ -129,24 +128,6 @@ const status = (home: string): Promise<ControlAnswer> =>
     ok: false,
     reason: "none",
   }));
-
-/** 2.0.0's start in a process of its own, killed while still closed, or with its mark just written. */
-async function killed(home: string, at: "settling" | "marked"): Promise<void> {
-  const child = spawn(process.execPath, [CHILD, home, at], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const ended = new Promise((resolve) => child.once("exit", resolve));
-  let said = "";
-  child.stdout.on("data", (chunk: Buffer) => (said += chunk.toString("utf8")));
-  try {
-    if (at === "marked") await expect.poll(() => said, { timeout: 20_000 }).toContain("marked\n");
-    else await expect.poll(async () => (await status(home)).reason, { timeout: 20_000 }).toBe(at);
-  } finally {
-    // Also when the poll fails, which is then what the test reports.
-    child.kill("SIGKILL");
-    await ended;
-  }
-}
 
 /** A start of `version`, which opens as soon as its checks are done. */
 async function start(
@@ -218,13 +199,13 @@ const CUT_SHORT: [string, (home: string) => Promise<void>][] = [
     "SWITCH, 2.0.0 not committed",
     async (home) => {
       writeSwitch(pair(home, "1.0.0", "2.0.0"));
-      await killed(home, "settling");
+      await killedAt(home, "settling");
     },
   ],
   [
     "SWITCH and BACK, 2.0.0 committed",
     async (home) => {
-      await killed(home, "marked");
+      await killedAt(home, "marked");
       writeBack(pair(home, "1.0.0", "2.0.0"));
       writeSwitch(pair(home, "1.0.0", "2.0.0"));
     },
@@ -232,7 +213,7 @@ const CUT_SHORT: [string, (home: string) => Promise<void>][] = [
   [
     "BACK alone, 2.0.0 committed",
     async (home) => {
-      await killed(home, "marked");
+      await killedAt(home, "marked");
       writeBack(pair(home, "1.0.0", "2.0.0"));
     },
   ],
