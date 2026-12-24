@@ -1577,56 +1577,61 @@ for (const taken of [false, true])
     }
   });
 
-test("#4026: a Remove that answers after its account left the list says nothing, even once the account is back", async ({
-  page,
-}) => {
-  const wire = await heldBridge(page);
-  const desk = await crowdedDesk(page, 1);
-  let omitDesk = false;
-  // The stand-in refuses the Remove; the engine's list of accounts changes apart from it.
-  const proxy = await between(
-    desk.port,
-    (frame) => {
-      if (omitDesk && frame.t === "shell")
-        frame.connections = (frame.connections as { id: string }[]).filter(
-          (row) => row.id !== desk.desk,
-        );
-    },
-    { refuse: ["grant.remove"] },
-  );
-  try {
-    const { access, made, set, signIn, errors } = desk;
-    await signIn(CLUB);
-    await set(made[0]!, "read", "allow");
-    await goThrough(desk, proxy);
-    const address = access.getByTestId("access-address");
-    const { gmail, answer } = writing(access);
-    const { button, confirm } = removing(page, access);
-    await expect(access.getByRole("button", { name: `Switch, ${DESK}` })).toBeVisible();
-    await expect(gmail).toHaveAttribute("aria-checked", "true");
-    await wire.results();
-    await confirm();
-    await expect.poll(() => proxy.refused).toEqual(["grant.remove"]);
-    await expect.poll(wire.waiting).toBeGreaterThan(0);
-    // The account leaves the list before the answer reaches the page: the page shows the other.
-    omitDesk = true;
-    await set(made[0]!, "draft", "allow");
-    await expect(address).toHaveText(CLUB);
-    await wire.release();
-    await expect.poll(wire.waiting).toBe(0);
-    await expect(gmail).not.toHaveAttribute("aria-busy");
-    await expect(answer).toHaveCount(0);
-    // It comes back, and the page with it, its access as it was: still nothing from that Remove.
-    omitDesk = false;
-    await set(made[0]!, "draft", "off");
-    await expect(address).toHaveText(DESK);
-    await expect(button).toBeVisible();
-    await expect(gmail).toHaveAttribute("aria-checked", "true");
-    await expect(answer).toHaveCount(0);
-    expect(errors).toEqual([]);
-  } finally {
-    await wire.release().catch(() => {});
-    await desk.remove();
-    await proxy.close();
-  }
-});
+for (const alone of [false, true])
+  test(`#4026: a Remove that answers after its account${alone ? ", the only one," : ""} left the list says nothing, even once the account is back`, async ({
+    page,
+  }) => {
+    const wire = await heldBridge(page);
+    const desk = await crowdedDesk(page, 1);
+    let omitDesk = false;
+    // The stand-in refuses the Remove; the engine's list of accounts changes apart from it.
+    const proxy = await between(
+      desk.port,
+      (frame) => {
+        if (omitDesk && frame.t === "shell")
+          frame.connections = (frame.connections as { id: string }[]).filter(
+            (row) => row.id !== desk.desk,
+          );
+      },
+      { refuse: ["grant.remove"] },
+    );
+    try {
+      const { access, made, set, signIn, errors } = desk;
+      if (!alone) await signIn(CLUB);
+      await set(made[0]!, "read", "allow");
+      await goThrough(desk, proxy);
+      const address = access.getByTestId("access-address");
+      const { gmail, answer } = writing(access);
+      const { button, confirm } = removing(page, access);
+      if (!alone)
+        await expect(access.getByRole("button", { name: `Switch, ${DESK}` })).toBeVisible();
+      await expect(gmail).toHaveAttribute("aria-checked", "true");
+      await wire.results();
+      await confirm();
+      await expect.poll(() => proxy.refused).toEqual(["grant.remove"]);
+      await expect.poll(wire.waiting).toBeGreaterThan(0);
+      // The account leaves the list before the answer reaches the page: the page shows the other, or
+      // none.
+      omitDesk = true;
+      await set(made[0]!, "draft", "allow");
+      if (alone) await expect(address).toHaveCount(0);
+      else await expect(address).toHaveText(CLUB);
+      await wire.release();
+      await expect.poll(wire.waiting).toBe(0);
+      if (!alone) await expect(gmail).not.toHaveAttribute("aria-busy");
+      await expect(answer).toHaveCount(0);
+      // It comes back, and the page with it, its access as it was: still nothing from that Remove.
+      omitDesk = false;
+      await set(made[0]!, "draft", "off");
+      await expect(address).toHaveText(DESK);
+      await expect(button).toBeVisible();
+      await expect(gmail).toHaveAttribute("aria-checked", "true");
+      await expect(gmail).not.toHaveAttribute("aria-busy");
+      await expect(answer).toHaveCount(0);
+      expect(errors).toEqual([]);
+    } finally {
+      await wire.release().catch(() => {});
+      await desk.remove();
+      await proxy.close();
+    }
+  });

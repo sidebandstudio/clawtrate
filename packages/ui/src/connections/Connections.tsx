@@ -230,7 +230,7 @@ export function useConnectionsSection({
   const leaves = useRef(new Map<string, number>());
   const listed = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
-    // No list at all, as on a dropped connection, says of no account that it left.
+    // No list, as on a dropped connection, doesn't mean an account left.
     if (accounts === NO_ACCOUNTS) return;
     const now = new Set(accounts.map((each) => each.id));
     for (const was of listed.current)
@@ -240,7 +240,7 @@ export function useConnectionsSection({
       const kept = Object.entries(held).filter(([of, { botId: to, asked }]) => {
         if (!asked || to === undefined) return now.has(of);
         const on = accounts.find((each) => each.id === of);
-        if (!on) return accounts.length === 0;
+        if (!on) return false;
         const allowed = allowedFor(on, to);
         return asked.some((ability) => !allowed.includes(ability));
       });
