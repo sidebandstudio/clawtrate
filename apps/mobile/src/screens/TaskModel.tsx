@@ -26,7 +26,7 @@ import {
   Host,
   Image,
   List,
-  Section,
+  Section as ListSection,
   Spacer,
   Text as UIText,
   Toggle,
@@ -40,13 +40,14 @@ import {
   disabled,
   font,
   foregroundStyle,
+  listRowBackground,
   listStyle,
   scrollContentBackground,
   shapes,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { AccessibilityInfo, TextInput, View } from "react-native";
 import {
   BOT_MODEL_NOTE,
@@ -609,6 +610,15 @@ function Page({ children }: { children: ReactNode }) {
       </List>
     </Host>
   );
+}
+
+/**
+ * A group of rows on the app's card colour, as on the profile: iOS's own row colour is the page's
+ * white in light mode.
+ */
+function Section(props: ComponentProps<typeof ListSection>) {
+  const { c } = useTheme();
+  return <ListSection {...props} modifiers={[listRowBackground(c["bg-bubble"])]} />;
 }
 
 function Words({
