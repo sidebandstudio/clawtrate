@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import { writeView } from "../../../packages/ui/src/actions/view-state.ts";
+import { RUNS_ON_WORDS, untilWords } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { TurnError } from "../src/components/RunEnd.tsx";
 import { endingRows, type TurnErrorRow } from "../src/presentation/endings.ts";
 import type * as MobileRuntime from "../src/runtime.ts";
@@ -83,10 +84,15 @@ const TASK = {
 };
 
 /**
- * A task whose one message, with a file, started a turn that failed; `handed` as the engine says.
- * The phone is on the engine `on` now, which is the one the chat was opened on unless said.
+ * A task whose one message, with a file, started a turn that failed; `handed` as the engine says,
+ * and its other `fields`. The phone is on the engine `on` now, which is the one the chat was opened
+ * on unless said.
  */
-function stateWith(handed: boolean, on: typeof OPENED = OPENED): ClawtrateState {
+function stateWith(
+  handed: boolean,
+  on: typeof OPENED = OPENED,
+  fields: Partial<Turn> = {},
+): ClawtrateState {
   const turn: Turn = {
     id: "u1",
     taskId: KEY,
@@ -102,6 +108,7 @@ function stateWith(handed: boolean, on: typeof OPENED = OPENED): ClawtrateState 
     resetsAt: null,
     stopReason: null,
     handed,
+    ...fields,
   };
   const record = fromSnapshot({
     t: "task.snapshot",
@@ -156,8 +163,8 @@ afterEach(async () => {
 });
 
 /** The card drawn on the engine, and what its presses send. */
-async function drawn(handed: boolean, on?: typeof OPENED) {
-  const state = stateWith(handed, on);
+async function drawn(handed: boolean, on?: typeof OPENED, fields?: Partial<Turn>) {
+  const state = stateWith(handed, on, fields);
   const transcript = state.transcripts[KEY]!;
   const row = endingRows(transcript.runs[0]!, transcript, "Ada", true, [], "Garden Mac").find(
     (each): each is TurnErrorRow => each.kind === "turn-error",
@@ -234,5 +241,41 @@ describe("#1649: Get help on a failed turn's card, on iPhone", () => {
       );
     expect(card("Garden Mac")?.help).toBe(true);
     expect(card(undefined)?.help).toBe(false);
+  });
+});
+
+describe("#5236: a usage limit's reset on a failed turn's card, on iPhone", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("#5236: says the reported reset time while it is ahead, and nothing once it passed or with none", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const now = new Date(2026, 11, 24, 15, 0).getTime();
+    vi.setSystemTime(now);
+    const reset = () =>
+      view!.root
+        .findAll(
+          (node) => typeof node.type === "string" && node.props.testID === "turn-error-reset",
+        )
+        .map((node) => node.props.children as string);
+    const limited = (resetsAt: number | null) =>
+      drawn(true, undefined, { failureKind: "usage-limit", resetsAt });
+
+    const at = now + 80 * 60_000;
+    await limited(at);
+    expect(reset()).toEqual([RUNS_ON_WORDS.reportedReset(untilWords(at, now))]);
+    // The card wakes as the reset comes, and says it no more.
+    await act(async () => {
+      vi.advanceTimersByTime(80 * 60_000);
+    });
+    expect(reset()).toEqual([]);
+
+    await act(async () => view?.unmount());
+    await limited(now - 60_000);
+    expect(reset()).toEqual([]);
+    await act(async () => view?.unmount());
+    await limited(null);
+    expect(reset()).toEqual([]);
   });
 });
