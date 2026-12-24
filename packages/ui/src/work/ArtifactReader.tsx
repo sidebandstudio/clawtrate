@@ -1586,6 +1586,7 @@ export function ArtifactBodyView({
             table={phase.table}
             name={name}
             text={phase.text}
+            textKind={delimiterOf(name, phase.mimeType) === "\t" ? "TSV" : "CSV"}
             partial={phase.preview?.cut != null || phase.table.totalRows > phase.table.rows.length}
           />
         </>

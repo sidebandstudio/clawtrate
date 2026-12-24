@@ -28,6 +28,7 @@ import { Markdown } from "../Markdown.tsx";
 import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
+import { useExactCopy } from "./exact-copy.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
@@ -814,8 +815,14 @@ export function CodeView({
   lines?: Line[] | undefined;
 }) {
   const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
+  const viewRef = useExactCopy(text);
   return (
-    <pre className="code-view" data-wrap={wrap} data-highlighted={pieces ? true : undefined}>
+    <pre
+      ref={viewRef}
+      className="code-view"
+      data-wrap={wrap}
+      data-highlighted={pieces ? true : undefined}
+    >
       {lines.map((line, index) => (
         <span className="code-line" key={index}>
           <span className="ln" aria-hidden="true">
