@@ -1,4 +1,4 @@
-// Who wrote each message of a chat brought over from OpenClaw, from a made-up home: what the app is
+// Who wrote each message of a chat brought over, from made-up homes: what the app is
 // told, what the record keeps, and what a home's start makes of the chats it holds already.
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { addHermesChat, hermesDatabase } from "../../import/test/hermes/make-hermes-home.ts";
 import { makeHome, message, writeChat, writeEvents } from "../../import/test/make-home.ts";
 import {
   botEffectHandlers,
@@ -19,6 +20,7 @@ import { movedFor, whoseMessages } from "../src/devices/whose.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { taskHandoff } from "../src/turns/handoff.ts";
+import type { ImportFrom } from "../src/import/work.ts";
 import { WRITERS_LEFT_LINE } from "../src/import/writers.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { ROUTINE_SKIPPED_LINE } from "../src/turns/run-limit.ts";
@@ -94,6 +96,15 @@ async function broughtOver(
     );
   }
   source.close();
+  return importedFrom({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } }, prepare, heard);
+}
+
+/** An engine's home with every bot of the first home found brought over. */
+async function importedFrom(
+  from: ImportFrom,
+  prepare: (db: DatabaseSync) => void = () => {},
+  heard: (event: StoredEvent) => void = () => {},
+) {
   const home = tempDir("brought-");
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot, { recursive: true });
@@ -104,7 +115,6 @@ async function broughtOver(
   onTestFinished(() => void (db.isOpen && db.close()));
   prepare(db);
   checkBots({ record, botsRoot });
-  const from = { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } };
   const given = { record, botsRoot, importFrom: from, engineHome: home };
   const read = importReaders(given);
   const worker = record.startWorker({
@@ -393,4 +403,39 @@ it("a chat brought over from OpenClaw keeps its names when its bot moves on", as
   expect(kept("group")).toMatchObject(OTHERS);
   const { owner, ...app } = kept("app");
   expect(app).toMatchObject({ person: owner, all: true });
+});
+
+it("a chat brought over from Hermes says who wrote each message, where Hermes keeps it", async () => {
+  const root = tempDir("hermes-home-");
+  const source = hermesDatabase(join(root, ".hermes/state.db"), 35);
+  const key = "agent:main:telegram:group:-7";
+  const origin = { user_id: "9", user_name: "Robin\nOwner" };
+  addHermesChat(source, { source: "telegram", kind: "group", key, origin, text: "group" });
+  addHermesChat(source, { source: "telegram", kind: "dm", origin, text: "direct" });
+  addHermesChat(source, { source: "signal", kind: "dm", text: "quiet", more: ["m-2", "m-3"] });
+  addHermesChat(source, { source: "webhook", kind: "webhook", text: "webhook" });
+  addHermesChat(source, { source: "cli", text: "terminal" });
+  source.close();
+  const { labels, kept, record } = await importedFrom({ home: root, env: {} });
+  const nobody = "Hermes didn't keep the name";
+  const named = {
+    group: nobody,
+    direct: "Robin Owner, in Hermes",
+    quiet: nobody,
+    webhook: "A webhook, in Hermes",
+  };
+  expect(labels()).toEqual(named);
+  for (const text of [...Object.keys(named), "quiet 2", "quiet 3"])
+    expect(kept(text)).toMatchObject(OTHERS);
+  // Not said whose, and with no label.
+  expect(kept("terminal")).toMatchObject({ person: null, allowed: null, people: [], all: false });
+  // None of these is called the person's own, and how no message's run ended was kept.
+  const people = record
+    .shell()
+    .tasks.flatMap(({ id }) =>
+      record.snapshot(id).messages.filter(({ role }) => role === "person"),
+    );
+  const unknown = people.filter((each) => each.writerUnknown).map(({ text }) => text);
+  expect(unknown.sort()).toEqual(["group", "quiet", "quiet 2", "quiet 3", "terminal"]);
+  expect(people.every((each) => each.broughtOver)).toBe(true);
 });

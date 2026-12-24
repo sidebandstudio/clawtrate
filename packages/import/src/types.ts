@@ -138,12 +138,12 @@ export type OpenClawMessage = {
   toolResult?: { toolCallId: string; toolName?: string; isError: boolean };
   /** Parts not brought over, counted by kind (pictures, files, thinking). */
   skipped: { what: string; count: number }[];
-  /** Who wrote it, in the person's place, where OpenClaw's record shows it (`writers.ts`). */
+  /** Who wrote it, in the person's place, where the record shows it (`writers.ts`, `hermes/writers.ts`). */
   writer?: OpenClawWriter;
 };
 
 /**
- * `owner`: typed in OpenClaw's own app or in a Terminal. `name` is as OpenClaw gives it. `same`: in
+ * `owner`: typed in OpenClaw's own app or in a Terminal. `name` is as the record gives it. `same`: in
  * a one-to-one chat, not known who, like the person's message before it.
  */
 export type OpenClawWriter = { who: "owner" | "person" | "webhook"; name?: string; same?: true };
