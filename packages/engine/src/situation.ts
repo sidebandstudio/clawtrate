@@ -453,6 +453,19 @@ export const ROUTINE_REPLY_NOTE = [
   NOTE_CLOSE,
 ].join("\n");
 
+/**
+ * What a bot is told ahead of every run of a routine, named as the bot knows it: a question would
+ * hold the run, and the routine's next ones, until someone answers. Its own marked note. The
+ * conversation keeps it, so it says that it holds for this run alone. The words are the product's.
+ */
+export const routineRunNote = (what: "routine" | "check-in" | "brief"): string =>
+  [
+    NOTE_OPEN,
+    `This is only about the message below, a ${what}'s run.`,
+    "Nobody may be there to answer, so don't stop to ask a question. Finish what you can, then say what's missing and what you need to know. A step that needs approval still asks.",
+    NOTE_CLOSE,
+  ].join("\n");
+
 /** `zone` when this computer can tell the time in it, otherwise UTC. */
 export function usableTimeZone(zone: string | undefined): string {
   try {
