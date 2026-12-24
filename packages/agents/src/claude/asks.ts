@@ -37,11 +37,13 @@ import type {
   RequestOption,
 } from "../adapter.ts";
 import { isFileInside, isPathInside, systemPath } from "../paths.ts";
-import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
+import { ruleRefusal, WRITE_TOOLS, writeOnlyRule } from "../rule-check.ts";
 import {
   type Blocked,
   type BotRules,
+  deniedWords,
   denyingRule,
+  denyRule,
   refusalText,
   SOMETIMES_ONLINE,
 } from "../rules.ts";
@@ -87,6 +89,18 @@ const UNCHECKED_BLOCKED: Blocked = {
   what: "a call its rules could not be checked against",
   rule: "every call is checked against the rules",
 };
+
+/**
+ * What a row says of a call `rule` refused on another machine, in this engine's own words: `rule`
+ * names one of the bot's `rules`, as `ruleRefusal` does, or is one of the two above. Else none.
+ */
+export const blockedBy = (rules: BotRules | undefined, rule: unknown): Blocked | undefined =>
+  [
+    OWN_SETTINGS_BLOCKED,
+    UNCHECKED_BLOCKED,
+    ...(rules?.deny ?? []).map((each) => ({ what: deniedWords(each), rule: denyRule(each) })),
+    ...(rules?.writeOnly ? [{ what: "changing files", rule: writeOnlyRule(rules.writeOnly) }] : []),
+  ].find((each) => each.rule === rule);
 
 /** Tools whose rule "Always allow" may hand back when asking: they write no file. */
 const READING_TOOLS = new Set(["Read", "Glob", "Grep", "WebFetch", "WebSearch"]);

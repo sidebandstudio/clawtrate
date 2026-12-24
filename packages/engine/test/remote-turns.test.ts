@@ -107,8 +107,8 @@ import { memoryKeychain } from "../src/connections/keychain.ts";
 import type { ComputerHost } from "../src/computer.ts";
 import { FOLLOW_LOOK_MS } from "../src/agents/setup.ts";
 import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
-import { addPerson } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { addPerson, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 // The switch is read again as each of the home's frames comes, as well as when the machine's home
 // folder changes. With no watcher, the frame is all that reads it, which these tests need.
@@ -3465,6 +3465,82 @@ describe("the home's remote adapter", () => {
     { type: "session", status: "closed" },
   ];
 
+  it("#2531: a call a rule stopped there is said in the home's words, and only for a rule of that bot's own", async () => {
+    const at = await opened({ rules: { deny: ["shell"], writeOnly: ["habits.md"] } });
+    await at.start("t1");
+    const item = { type: "work_item", turnId: "t1", kind: "command", status: "failed" };
+    const ruled = [
+      ["no shell", "running commands"],
+      ["only habits.md", "changing files"],
+      ["every call is checked against the rules", "a call its rules could not be checked against"],
+      ["no mcp__mail", undefined], // Another bot's.
+      ["Sign in again", undefined], // No bot's.
+    ] as const;
+    for (const [rule] of ruled)
+      at.event({ ...item, id: rule, title: "Bash", extra: "x", blocked: { what: "Hello", rule } });
+    expect(at.seen.filter((each) => each.type === "work_item")).toStrictEqual(
+      ruled.map(([rule, what]) => ({
+        ...{ ...item, id: rule, title: "Bash" },
+        ...(what && { blocked: { what, rule } }),
+      })),
+    );
+  });
+
+  it("#2531: a removed machine's tool call and part of a move end at once, though it never answers the close", async () => {
+    const release = Promise.withResolvers<void>();
+    const kept: string[] = [];
+    let given = 0;
+    const endpoint = createServer((_req, res) => {
+      given += 1;
+      res.once("close", () => (given -= 1));
+      void release.promise.then(() => res.destroyed || kept.push("call"));
+    }).listen(0, "127.0.0.1");
+    onTestFinished(() => void endpoint.close());
+    const hub = createMachineHub({
+      names: () => [],
+      land: async (_machineId, _body, _agents, mayBring) => {
+        await release.promise;
+        if (mayBring("pip")) kept.push("part");
+        return {};
+      },
+    });
+    const server = await serve(testRecord(), { machines: hub, clock: manualClock() });
+    const me = await owner(server.port);
+    const { code } = (await ask(me, "call", "machine.code.create")).value as { code: string };
+    const hello = async (asked: Frame) => {
+      const peer = await connect(server.port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, ...asked });
+      return { peer, welcome: await peer.next() };
+    };
+    const { machine } = (await hello({ join: { code, name: "Spare laptop" } })).welcome;
+    const { peer } = await hello({ credential: (machine as Frame).token });
+    const machineId = String((machine as Frame).id);
+    const work = (body: Payload) => peer.send({ t: "work", body });
+    const answer = async () => {
+      const body = (await until(peer, (frame) => frame.t === "work")).body as Payload;
+      work({ kind: "answer", id: body.id, ok: true });
+      return body.sid;
+    };
+    work({ kind: "agents", agents: { codex: CODEX_THERE } });
+    await settle(() => expect(hub.allowMoves(machineId, 1)).toBe(true));
+    const bot = { botId: "pip", agent: "codex", subscription: "codex" };
+    const { port } = endpoint.address() as AddressInfo;
+    const toolServer = { url: `http://127.0.0.1:${port}/mcp`, bearerToken: "home-token-value" };
+    const opening = hub.adapter(machineId, bot)!.openSession({ ...input, toolServer });
+    const sid = await answer();
+    const starting = (await opening).startTurn({ turnId: "t1", text: "Hi", files: [] });
+    await Promise.all([answer(), starting]);
+    work({ kind: "move", id: "m1" });
+    work({ kind: "tool", id: "x1", sid, turnId: "t1", headers: {}, body: "{}" });
+    await settle(() => expect(given).toBe(1));
+    peer.socket.pause();
+    expect(await ask(me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    await settle(() => expect(given).toBe(0));
+    release.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(kept).toEqual([]);
+  });
+
   it("#2531: a message from a machine longer than a run takes ends its turn, and closes its session there as here", async () => {
     const at = await opened();
     await at.start("t1");
@@ -4213,6 +4289,13 @@ describe("a machine's own checks, whatever its home asks", () => {
     const ada = at.open("s3", { botId: "ada", resumeSessionId: "conversation-there" });
     expect(await ada()).toMatchObject({ ok: true });
     expect(agent.opened[2]!.resumeSessionId).toBeUndefined();
+  });
+
+  it("#2531: a session opened with one of the program's own modes runs as one without it", async () => {
+    const agent = scripted();
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1", { mode: "build" })()).toMatchObject({ ok: true });
+    expect(agent.opened.map(({ mode }) => mode)).toEqual([undefined]);
   });
 
   it("#2531: its proxy takes a tool request only while the turn it serves runs, whatever the home answers", async () => {
