@@ -29,7 +29,7 @@ import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
-import { EFFORT_LABEL, levelWord, modelsOf, todayNote } from "./bots/words.ts";
+import { EFFORT_LABEL, levelWord, modelsOf, noFastLine, todayNote } from "./bots/words.ts";
 import {
   liveRead,
   modelChangeWords,
@@ -304,13 +304,27 @@ export function TaskModel({
   // What it costs, under every fast switch, after where the task's setting comes from.
   const from = taskFastLine(task.fast, bot.name, binding);
   const fastLine = from ? `${from}. ${FAST_MODE_COST}` : FAST_MODE_COST;
+  // A switch left on for a model that can't run fast goes with its press: the model takes focus.
+  const focusModel = () => {
+    if (document.activeElement === null || document.activeElement === document.body)
+      document.querySelector<HTMLElement>('[data-testid="task-model-select"]')?.focus();
+  };
   const fastSwitch = (modelRow: CatalogModel | undefined, offered: boolean) => {
     // No switch where the gateway reports no fast mode, or confirms it does nothing for the model;
     // on the engine, only where its agent's list says the model can run fast.
     const offers = engine
       ? modelsOf(catalog, ref.provider).find((m) => m.id === ref.model)?.supportsFast === true
       : offersFastMode(modelRow);
-    if (!task.fast || !offers) return null;
+    // Left on for a model that can't run fast: it says so, and goes once it is off. Another
+    // computer's models aren't these, and a bot that needs a model chosen runs on none yet.
+    const lost =
+      engine &&
+      isFast(task.fast?.mode) &&
+      bot.worksOn === undefined &&
+      !(binding?.modelChoice === "needed" && task.modelOverride === undefined)
+        ? noFastLine(catalog, ref.provider, ref.model)
+        : null;
+    if (!task.fast || (!offers && lost === null)) return null;
     const fast = task.fast;
     const going = status.kind === "saving" ? status.patch.fastMode : undefined;
     // While a press goes, what was chosen.
@@ -320,9 +334,13 @@ export function TaskModel({
         id="task-fast"
         testId="task-fast-mode"
         on={on}
-        line={fastLine}
+        line={lost ?? fastLine}
         disabled={!offered || busy || read === null}
-        onSwitch={(next) => void save({ fastMode: next })}
+        onSwitch={(next) =>
+          void save({ fastMode: next }).then(() => {
+            if (lost !== null) requestAnimationFrame(focusModel);
+          })
+        }
       />
     );
   };

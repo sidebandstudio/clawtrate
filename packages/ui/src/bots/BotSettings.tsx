@@ -63,6 +63,7 @@ import {
   firstModel,
   kindWord,
   levelWord,
+  noFastLine,
   providerName,
   stateWord,
 } from "./words.ts";
@@ -801,6 +802,11 @@ export function BotSettings({
     // Its own subscription's models, where that lists its own.
     const offered = withModelsOf(accounts, binding.account);
     const row = rowFor(offered, provider, model);
+    // Fast mode left on for a model that can't run fast. Another computer's models aren't these.
+    const fastLost =
+      connection.engine && provider && model && binding.fast === true && bot.worksOn === undefined
+        ? noFastLine(offered, provider, model)
+        : null;
     // Changes with each run of the bot's that starts, waits or ends, and with each connection.
     const ranKey = [
       `${connection.gatewayId} ${connection.connectedAt}`,
@@ -966,14 +972,16 @@ export function BotSettings({
               )}
             </>
           )}
-          {/* Only a model whose list says it can run fast shows the switch. */}
-          {row?.supportsFast === true && (
+          {/* Only a model whose list says it can run fast shows the switch, or one it was left on for,
+              which goes once it is off. */}
+          {(row?.supportsFast === true || fastLost !== null) && (
             <BotFastMode
               key={`fast-mode-${bot.id}`}
               binding={binding}
               gatewayDefault={null}
               admin={admin}
-              model={row.name || model || ""}
+              model={row?.name || model || ""}
+              lost={fastLost}
               save={async (on) => {
                 await bridge.invoke({
                   type: "setBotFastMode",
@@ -982,6 +990,13 @@ export function BotSettings({
                   stamp: await screenStamp(bridge, shownOn),
                 });
                 announce(on ? "Fast mode on" : "Fast mode off");
+                // The switch goes with this press: the model takes the focus it had, and no other.
+                if (fastLost === null) return;
+                requestAnimationFrame(() => {
+                  const at = document.activeElement;
+                  if (drawnBot.current === bot.id && (at === null || at === document.body))
+                    focusIn("[data-testid='model-select']");
+                });
               }}
             />
           )}

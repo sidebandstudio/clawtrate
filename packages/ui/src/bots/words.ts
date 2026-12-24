@@ -4,6 +4,7 @@
 import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
+  DEFAULT_MODEL,
   labelKey,
   normalizeLabel,
   providerName,
@@ -409,6 +410,19 @@ export function defaultAccount(accounts: AccountsState): string | null {
 /** The models the gateway lists for a provider. */
 export function modelsOf(accounts: AccountsState, provider: string) {
   return accounts.models.filter((model) => model.provider === provider);
+}
+
+/**
+ * Under a fast mode switch left on for a model that can't run fast: the engine runs it at the usual
+ * speed. Null where the model runs fast, and where nothing is known against it: while its agent has
+ * listed no models, or doesn't say which one its own pick is today.
+ */
+export function noFastLine(accounts: AccountsState, provider: string, model: string) {
+  const models = modelsOf(accounts, provider);
+  const row = models.find((each) => each.id === model);
+  if (row?.supportsFast === true || models.every((each) => each.id === DEFAULT_MODEL)) return null;
+  const name = model === DEFAULT_MODEL ? row?.today : (row?.name ?? model);
+  return name === undefined ? null : `${name} has no fast mode, so runs go at the usual speed.`;
 }
 
 /**
