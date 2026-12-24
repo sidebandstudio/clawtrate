@@ -12,4 +12,4 @@
   - status: Handing Clawtrate 0.2.0 to the system updater…
   - group "Your computers":
     - heading "Your computers" [level=4]
-    - text: This Mac Engine 0.1.0
+    - button "This Mac": This Mac Engine 0.1.0

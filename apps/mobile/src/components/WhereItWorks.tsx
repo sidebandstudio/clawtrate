@@ -34,6 +34,7 @@ import * as Haptics from "expo-haptics";
 import { useState, type ComponentProps } from "react";
 import { AccessibilityInfo, Modal, View } from "react-native";
 import { computerLabel, machineName } from "../../../../packages/ui/src/format.ts";
+import { moveLine } from "../../../../packages/ui/src/bots/rule-words.ts";
 import { RUNS_ON_WORDS, subscriptionName } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import {
   agentWord,
@@ -56,7 +57,9 @@ const HOME = "";
 
 /**
  * Works on and Runs on, as a section of the profile's form: once a machine works for this engine,
- * and only to a connection that manages it. Its move sheet goes outside the form's host: a modal in
+ * and only to a connection that manages it. Where the engine doesn't say its bots can work on one
+ * (`botsElsewhere`), it lists only the machine this bot is set to work on, for the way back, and
+ * shows nothing for a bot at home. Its move sheet goes outside the form's host: a modal in
  * a row of the form opens only while that row is drawn, and the row under Runs on can be past the
  * screen's edge.
  */
@@ -68,7 +71,9 @@ export function useWhereItWorks(
 ) {
   const { c } = useTheme();
   const { redact } = useRuntime();
-  const machines = state.workMachines ?? [];
+  const machines = (state.workMachines ?? []).filter(
+    (each) => state.botsElsewhere || each.id === bot.worksOn,
+  );
   // The machine the sheet moves it to (null: this engine's computer); undefined with no sheet.
   const [moving, setMoving] = useState<string | null | undefined>(undefined);
   const [moved, setMoved] = useState<{ botId: string; machine: string } | null>(null);
@@ -224,6 +229,11 @@ export function MoveSheet({
   });
   const { chosen } = sheet;
   const canMove = sheet.canMove && !busy;
+  const provider = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+  const askOn = state.connection.askFirst?.on;
+  // Said before Move: the bot doesn't run where it can't ask first.
+  const cantAsk = (agent: string) =>
+    askOn && agent !== provider ? moveLine(shown, agent, askOn, shown.name) : null;
   const move = async () => {
     if (!canMove || chosen === null) return;
     setBusy(true);
@@ -304,13 +314,20 @@ export function MoveSheet({
               {sheet.choices.map((each) => {
                 const on = each.account === chosen;
                 const where = W.signedInOn(sheet.name);
+                const stops = cantAsk(each.agent);
                 return (
                   <UIButton
                     key={each.account}
                     testID={`move-bot-choice-${each.agent}`}
                     onPress={() => setPicked(each.account)}
                     modifiers={[
-                      accessibilityLabel(redact(`${each.name}, ${where}${on ? ", Selected" : ""}`)),
+                      accessibilityLabel(
+                        redact(
+                          [each.name, where, stops, on ? "Selected" : null]
+                            .filter(Boolean)
+                            .join(", "),
+                        ),
+                      ),
                     ]}
                   >
                     <HStack spacing={12}>
@@ -319,6 +336,11 @@ export function MoveSheet({
                         <Words color="text-muted" sub>
                           {redact(where)}
                         </Words>
+                        {stops !== null && (
+                          <Words color="danger" sub testID="move-bot-cant-ask">
+                            {redact(stops)}
+                          </Words>
+                        )}
                       </VStack>
                       <Spacer />
                       {on ? (

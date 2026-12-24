@@ -38,10 +38,11 @@
   - text: "To remove every phone and app at once, including this one, run this in Terminal:"
   - code: ~/.local/bin/clawtrate-engine sharing off
   - button "Copy command"
-  - status
+  - paragraph: This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.
   - region "Paired devices":
     - heading "Paired devices" [level=4]
-    - text: iPhone Connected
+    - paragraph: Remove any you don't know.
+    - text: iPhone Connected · Joined Nov 13, 5:40 PM
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
   - button "Details"

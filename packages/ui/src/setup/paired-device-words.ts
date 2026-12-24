@@ -5,6 +5,7 @@
 import type { DeviceRefusal } from "@clawtrate/core";
 import { MAX_DEVICE_NAME_CHARS } from "@clawtrate/core";
 import { MARK_WORDS } from "@clawtrate/engine/mark-words";
+import { PAIRED_LINES } from "@clawtrate/engine/paired-words";
 
 /** What a press on a device's row does: `mark` says it is the owner's own, `unmark` that it isn't. */
 export type DeviceAction = "remove" | "rename" | "mark" | "unmark";
@@ -25,11 +26,12 @@ const UNSURE: Record<DeviceAction, (name: string) => string> = {
 
 export const PAIRED_WORDS = {
   group: "Paired devices",
+  unfamiliar: "Remove any you don't know.",
   connected: "Connected",
   lastSeen: (when: string) => `Last seen ${when}`,
-  /** When it paired, and for a tie at the second the end of its id: devices of one name told apart. */
-  paired: (when: string, idEnd: string | null) =>
-    idEnd === null ? `Paired ${when}` : `Paired ${when} · ID ending ${idEnd}`,
+  /** When it joined, and for a tie at the second the end of its id: devices of one name told apart. */
+  joined: (when: string, idEnd: string | null) =>
+    idEnd === null ? `Joined ${when}` : `Joined ${when} · ID ending ${idEnd}`,
   /** A device as its row's buttons and the confirmation name it: its name, then that detail. */
   which: (name: string, detail: string | null) =>
     detail === null ? name : `${name}, ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`,
@@ -41,7 +43,7 @@ export const PAIRED_WORDS = {
   removing: "Removing…",
   saving: "Saving…",
   nameField: (which: string) => `New name for ${which}`,
-  empty: (machine: string) => `No phones or computers are paired with ${machine}.`,
+  empty: PAIRED_LINES.empty,
   readFailed: "Clawtrate couldn't read the paired devices.",
   tryAgain: "Try again",
   notAllowed: (machine: string) =>
@@ -66,12 +68,14 @@ export const PAIRED_WORDS = {
     `On ${name}, go to Settings › Computers, choose ${computer} and press Mark as yours. If the button isn't there, update Clawtrate on ${name}.`,
   markCodeForm: "Type the 8 letters and numbers it shows.",
   markCodeWrong: MARK_WORDS.wrongCode,
-  /** An unmarked iPhone's row, until its app can show a code. */
+  /** An unmarked iPhone's row, while its app can't show a code. */
   iPhoneNoCode: "This iPhone can't be marked as yours yet. It needs a newer version of the app.",
+  /** The same while it isn't connected and hasn't said whether it can. */
+  iPhoneClosed: "To mark this iPhone as yours, open Clawtrate on it first.",
   markYes: "Yes, it's mine",
-  removeTitle: (name: string) => `Remove ${name}?`,
-  removeLine: (which: string, machine: string) =>
-    `${which} will no longer open the bots on ${machine}. To use it again, pair it with a new code.`,
+  removeTitle: PAIRED_LINES.removeTitle,
+  removeLine: PAIRED_LINES.removeLine,
+  removeLastOther: PAIRED_LINES.removeLastOther,
   // The announcer, on a confirmed result only.
   removed: (name: string) => `Removed ${name}`,
   renamed: (name: string) => `Renamed to ${name}`,

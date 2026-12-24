@@ -154,6 +154,15 @@ describe("#4146: marking this device as yours", () => {
     expect(sent.every(({ type }) => type === "ownMark")).toBe(true);
   });
 
+  it("#4146: where the bots' account isn't an administrator, it says so with no button", async () => {
+    mark = { kind: "not-administrator" };
+    await mount();
+    expect(textOf(row()!)).toContain(
+      "Your bots' account on Studio isn't an administrator, so no device can be marked as yours there.",
+    );
+    expect(buttons(row()!)).toEqual([]);
+  });
+
   it("#4146: where the owner can't be confirmed, it says so with no button", async () => {
     mark = { kind: "unconfirmable" };
     await mount();
@@ -211,8 +220,11 @@ describe("#4146: marking this device as yours", () => {
     code = made("code-1", { by: "app", command: null, opens: false });
     await makeCode();
     const text = textOf(sheet()!);
-    expect(text).toContain("press This is mine for this Mac and type this code.");
+    expect(text).toContain(
+      "On Studio, open Clawtrate, go to Settings › Computers and open that computer's page. Under Paired devices, press This is mine for this Mac and type this code.",
+    );
     expect(text).not.toContain("Terminal");
+    expect(text).not.toContain("Or, in Clawtrate");
   });
 
   it("#4146: once marked the sheet says so, and the row says Yours with Not mine", async () => {
@@ -335,8 +347,34 @@ describe("#4146: marking this device as yours", () => {
   it("#4146: a code for the app there names this device as that computer lists it", async () => {
     code = made("code-1", { by: "app", name: "Travel Mac", command: null, opens: false });
     await makeCode();
-    expect(textOf(sheet()!)).toContain("press This is mine beside Travel Mac and type this code.");
+    expect(textOf(sheet()!)).toContain("press This is mine for Travel Mac and type this code.");
   });
+
+  it.each([
+    ["Terminal opens with", { command: { line: LINE, reaches: true }, opens: true }],
+    ["is only copied", { command: { line: LINE, reaches: false }, opens: false }],
+    ["it has none of", { command: null, opens: false }],
+  ])(
+    "#4146: where the app there takes the code too, the sheet says so last, with a line %s",
+    async (_what, more) => {
+      code = made("code-1", { ...more, app: true, name: "Travel Mac" });
+      await makeCode();
+      const text = () => textOf(sheet()!);
+      expect(text()).toContain("In Terminal, enter the password of Studio's administrator");
+      expect(text()).toMatch(
+        /Or, in Clawtrate on Studio: open that computer's page in Settings › Computers and press This is mine for Travel Mac\.$/,
+      );
+      // By what this Mac is, where that engine didn't say its name; and not at all without the app.
+      await end("code-1", "expired");
+      code = made("code-2", { ...more, app: true });
+      await press("Get a new code");
+      expect(text()).toMatch(/press This is mine for this Mac\.$/);
+      await end("code-2", "expired");
+      code = made("code-3", more);
+      await press("Get a new code");
+      expect(text()).not.toContain("Or, in Clawtrate");
+    },
+  );
 
   it("#4146: another device's mark is said with what takes it back there", () => {
     expect(OWN_MARK_WORDS.otherMarked("Laptop", "Studio", true)).toBe(

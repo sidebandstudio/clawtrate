@@ -315,6 +315,15 @@ button.b-job-text {
   cursor: text;
 }
 
+.b-job-changed {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  text-align: left;
+  color: var(--text-faint);
+}
+
 .b-job-text[data-empty] {
   color: var(--text-faint);
 }
@@ -1778,6 +1787,8 @@ button.b-open > .icon {
 
   .rail:not([data-width="pictures"]) > .rail-settings > .b-nav:has(> .b-nav-search) {
     padding-top: 0;
+    /* An entry scrolled into view stops below the title, not under it. */
+    scroll-padding-block-start: var(--header-height);
   }
 
   .rail:not([data-width="pictures"]) > .rail-settings .b-nav-head:has(+ .b-nav-search) {
@@ -2072,6 +2083,13 @@ button.b-open > .icon {
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+/* The name a device gives itself stands apart from the question's own words, whatever it says. */
+.join-question bdi {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+  color: var(--text);
 }
 
 .b-confirm .b-actions {
@@ -3706,9 +3724,37 @@ pre.instructions-text {
   gap: 4px;
 }
 
-.b-rule-pick {
+.b-rule-add > .b-select {
   flex: 1;
-  min-width: 0;
+  min-height: 48px;
+  padding-left: 18px;
+  border-radius: var(--radius-pill);
+}
+
+/* With a tool picked, its choice and Add stand on a line of their own under it. */
+.b-rule-add:has([data-testid="bot-rule-kind"]) > [data-testid="bot-rule-pick"] {
+  flex-basis: 100%;
+}
+
+/* As wide as its select: a long name wraps in it, over its line. */
+.b-rule-add [data-testid="bot-rule-pick"] + .b-menu {
+  width: min-content;
+  overflow-wrap: anywhere;
+}
+
+.b-rule-add .menu-item {
+  padding-block: 6px;
+}
+
+.b-rule-ask {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 18px 2px 8px;
+}
+
+.b-rule-ask .b-group {
+  margin: 0;
 }
 
 .b-rule-files label {
@@ -3732,6 +3778,16 @@ pre.instructions-text {
 
 .b-skill-removed .button {
   margin-left: 4px;
+}
+
+/* What is said of a skill wraps, and whose it is stays whole beside it. */
+.b-skills .b-row > dt {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.b-skills .b-row > dd {
+  flex: none;
 }
 
 .b-skills > .b-actions {

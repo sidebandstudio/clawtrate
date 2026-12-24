@@ -21,6 +21,8 @@ import {
   type ChatEnded,
   type ChatFileSend,
   type ChatGot,
+  type ChatRead,
+  type ChatReadCall,
   type ChatRevoked,
   type ChatSend,
   type ChatSendOutcome,
@@ -125,6 +127,8 @@ interface Request {
   finished?: true;
   /** The direct-message link it goes by, where nobody signed in for it. */
   through?: string;
+  /** The link whose channel a bot is to read, in place of a link being made. */
+  reads?: string;
   shared?: Later;
 }
 /** How the event of a link's end is named. */
@@ -174,9 +178,17 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     /** Whether Slack leaves the end of a sign-in open, and what became of it, told at each sign-in. */
     revoking: false,
     revoked: [] as (ChatRevoked | ChatUnrevoked)[],
+    /** How far its clock is ahead, for a test that moves the engine's. */
+    ahead: 0,
+    /** Whether a bot may read its linked Slack channel, the links that do, and what a read gives. */
+    canRead: false,
+    reading: new Set<string>(),
+    messages: (_call: ChatReadCall): ChatRead | Promise<ChatRead> => ({ messages: [] }),
     /** Gives up on each delivery at once, so that every word of one comes too late. */
     slow: false,
     calls: [] as ChatCall[],
+    /** The reads it was asked for, refused ones too. */
+    reads: () => s.calls.flatMap((call) => (call.kind === "read" ? [call] : [])),
     gots: [] as ChatGot[],
     /** What the engine took as running, by event, until it says what came of it. */
     running: new Set<string>(),
@@ -320,7 +332,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
 
   /** Why it takes a send no further, whatever Slack or Discord would do. */
   const failure = ({ at, linkId, reply, what }: ChatSend): string | undefined => {
-    if (!(Math.abs(Date.now() - at) <= CHAT_SEND_MAX_AGE_MS)) return "too-late";
+    if (!(Math.abs(Date.now() + s.ahead - at) <= CHAT_SEND_MAX_AGE_MS)) return "too-late";
     const place = s.links.get(linkId);
     if (place === undefined) return "not-linked";
     const slack = place.service === "slack";
@@ -379,6 +391,11 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         if (request === undefined) return refuse("expired");
         if (request.finished) return refuse("used");
         if (call.code !== "good") return refuse("refused");
+        if (request.reads !== undefined) {
+          asked.delete(call.request);
+          s.reading.add(request.reads);
+          return void say({ reading: request.reads, name: s.placeName });
+        }
         request.finished = true;
         // The person's own conversation alone, and no name of any place. Discord names the person.
         return void say(
@@ -419,6 +436,20 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       case "end":
         s.links.delete(call.linkId);
         return void say(s.revoking && s.links.size === 0 ? { revoking: true } : null);
+      case "read-on": {
+        const place = s.links.get(call.linkId);
+        if (!s.canRead || place?.service !== "slack" || place.audience !== "shared")
+          return refuse("refused");
+        const request = `${s.signedIn.at(-1)}.r${++requests}`;
+        asked.set(request, { service: "slack", reads: call.linkId });
+        return void say({ request, url: `${origin}/link/${request}`, until: Date.now() + 600_000 });
+      }
+      case "read-off":
+        s.reading.delete(call.linkId);
+        return void say(null);
+      case "read":
+        if (!s.reading.has(call.linkId)) return void say({ messages: null, why: "off" });
+        return void say(await s.messages(call));
       case "cancel":
         asked.delete(call.request);
         return void say(null);
@@ -491,7 +522,15 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         const ended = [...s.ended].map(([linkId, why]) => ({ linkId, why }));
         const links = [...s.links.keys()];
         socket.send(
-          JSON.stringify({ t: "ready", engineId, links, ended, stopped: [], ...s.ready }),
+          JSON.stringify({
+            t: "ready",
+            engineId,
+            links,
+            ended,
+            stopped: [],
+            ...(s.canRead && { reads: true, reading: [...s.reading] }),
+            ...s.ready,
+          }),
         );
         for (const [request, { shared }] of asked) if (shared) seen(request, shared);
         for (const word of s.revoked) s.frame(word);
@@ -590,6 +629,7 @@ export async function chatEngine(
     answer = () => "The light is on.",
     stoppable = true,
     can = () => ({}),
+    program,
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
@@ -603,6 +643,8 @@ export async function chatEngine(
     stoppable?: boolean;
     /** What its agent can, as its program was last looked at. */
     can?: () => Partial<AgentCapabilities>;
+    /** Opens its sessions in place of the scripted agent. */
+    program?: Pick<AgentAdapter, "openSession">;
   } = {},
 ) {
   const opened: OpenSessionInput[] = [];
@@ -615,6 +657,7 @@ export async function chatEngine(
     }),
     async openSession(input) {
       opened.push(input);
+      if (program !== undefined) return program.openSession(input);
       // Each turn's script is made as it starts, from what the turn is given.
       const turns: (readonly ScriptStep[])[] = [];
       const session = await new ScriptedAgent({

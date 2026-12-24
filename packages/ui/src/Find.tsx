@@ -238,6 +238,8 @@ export function FindBar({
   );
 
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    // Enter or Escape that ends a text composition belongs to the input method.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
       step(event.shiftKey ? -1 : 1);

@@ -9,8 +9,27 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** No bot could read its linked Slack channel before its migration (`CHANNEL_READ_MIGRATION`). */
+export const BEFORE_CHANNEL_READ = `ALTER TABLE chat_links DROP COLUMN reads;
+  ALTER TABLE chat_events DROP COLUMN read_of; ALTER TABLE chat_events DROP COLUMN read_at;
+  ALTER TABLE chat_events DROP COLUMN read_count; ALTER TABLE chat_events DROP COLUMN read_last;`;
+/** No record kept who changed what of a bot before its migration (`BOT_CHANGES_MIGRATION`). */
+export const BEFORE_BOT_CHANGES = `${BEFORE_CHANNEL_READ}
+  DROP TABLE bot_changes; ALTER TABLE turns DROP COLUMN files_before;`;
+/** No message kept a bot's change to a setting beside its sentence before `SETTING_LINES_MIGRATION`. */
+export const BEFORE_SETTING_LINES = `${BEFORE_BOT_CHANGES}
+  DROP INDEX messages_by_change; ALTER TABLE messages DROP COLUMN change_json;`;
+/** No bot had tools it asks about before each use before `ASK_FIRST_MIGRATION`. */
+export const BEFORE_ASK_FIRST = `${BEFORE_SETTING_LINES}
+  ALTER TABLE bots DROP COLUMN ask_first_json;`;
+/** Before its migration (`T3_WATCH_MIGRATION`), no record kept what became of a T3 Code thread. */
+export const BEFORE_T3_WATCH = `${BEFORE_ASK_FIRST} DROP INDEX t3_calls_watched;
+  ALTER TABLE t3_calls DROP COLUMN watch;
+  ALTER TABLE t3_calls DROP COLUMN told_waiting;`;
+/** Every one-time routine that didn't run came at the weekly limit before `DAY_SKIPPED_MIGRATION`. */
+export const BEFORE_DAY_SKIPPED = `${BEFORE_T3_WATCH} ALTER TABLE check_ins DROP COLUMN skipped_daily;`;
 /** Before theirs (`MAIL_HISTORY_MIGRATION`), no entry of an access log knew its email's card. */
-export const BEFORE_MAIL_HISTORY = `DROP INDEX connection_log_by_press;
+export const BEFORE_MAIL_HISTORY = `${BEFORE_DAY_SKIPPED} DROP INDEX connection_log_by_press;
   ALTER TABLE connection_log DROP COLUMN request_id;
   ALTER TABLE connection_log DROP COLUMN pressed_by;
   ALTER TABLE connection_log DROP COLUMN unconfirmed;`;
@@ -211,7 +230,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_MAIL_HISTORY;
+export const BEFORE_LAST_MIGRATION = BEFORE_CHANNEL_READ;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

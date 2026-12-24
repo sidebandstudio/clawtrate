@@ -49,6 +49,7 @@ const CARDS = [
   "long",
   "first",
   "closed",
+  "read",
   "late",
   "again",
   "part",

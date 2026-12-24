@@ -3,7 +3,7 @@
 // the bot, sent as a reply to the version on screen. Nothing starts until Apply.
 //
 // A page is all its versions: the first, and each the bot revised it into. The notes, and the one
-// still being written, belong to the page and are kept for this window, so they are there on
+// still being written, belong to the page and are kept as a message's draft is, so they are there on
 // whichever version is drawn: they go only when the person removes or sends them. Each remembers
 // the version it was written on, the only one its part can be pointed out in: on another, the same
 // part may be gone, or be something else.
@@ -20,6 +20,7 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
+import { keepWords, keptWords, onDropped, wordKeys } from "../kept-drafts.ts";
 
 /** What the person pointed at: the page's own element, its kind and its words, cut short. */
 export type PagePart = {
@@ -41,8 +42,8 @@ export type PartPlace = {
   same: number;
 };
 export type PageEdit = { part: PagePart; text: string };
-/** A note in this window: `on` is the version it was written on. */
-export type MarkedEdit = PageEdit & { id: number; on: string };
+/** A note: `on` is the version it was written on, `home` the engine and the task that version is in. */
+export type MarkedEdit = PageEdit & { id: number; on: string; home: string };
 
 /** Edits one page holds; past it, no part can be picked until one is applied or removed. */
 export const MAX_PAGE_EDITS = 12;
@@ -131,18 +132,91 @@ export function editRequest(title: string, edits: readonly PageEdit[]): string {
   ].join("\n");
 }
 
-// The notes listed, the notes being written, the page each version revises and the first version
-// of its page, as met here.
+// The notes listed, those being written and the requests on their way, kept by the engine and the
+// task they are in (`home`), so they are back after a restart; the page each version revises and
+// the first version of its page, as met here.
+const KEPT = "|page-edits";
+const isEdit = (value: unknown): value is MarkedEdit => {
+  const { id, on, part, text } = (value ?? {}) as Partial<MarkedEdit>;
+  return (
+    Number.isInteger(id) &&
+    typeof on === "string" &&
+    typeof text === "string" &&
+    typeof part?.label === "string" &&
+    Number.isInteger(part.id) &&
+    Object.hasOwn(KIND_WORDS, part.kind)
+  );
+};
+type KeptRun = Omit<EditRun, "notes" | "before"> & { notes: number[]; before: string[] };
+const isRun = (value: unknown): value is KeptRun => {
+  const { version, sendId, notes, before } = (value ?? {}) as Partial<KeptRun>;
+  return (
+    typeof version === "string" &&
+    typeof sendId === "string" &&
+    Array.isArray(notes) &&
+    Array.isArray(before)
+  );
+};
 let listed: readonly MarkedEdit[] = [];
 let drafts: readonly MarkedEdit[] = [];
+let runs: readonly EditRun[] = [];
+/** The places whose notes are kept. */
+const homes = new Set(
+  wordKeys().flatMap((key) => (key.endsWith(KEPT) ? [key.slice(0, -KEPT.length)] : [])),
+);
+for (const home of homes)
+  try {
+    const kept: unknown = JSON.parse(keptWords(home + KEPT));
+    const [notes, written, sent] = [0, 1, 2].map((at): unknown[] =>
+      Array.isArray(kept) && Array.isArray(kept[at]) ? kept[at] : [],
+    ) as [unknown[], unknown[], unknown[]];
+    listed = [...listed, ...notes.filter(isEdit)];
+    drafts = [...drafts, ...written.filter(isEdit)];
+    // One no answer came for is only followed, as one whose send was never confirmed is.
+    runs = [
+      ...runs,
+      ...sent.filter(isRun).map((run) => ({
+        ...run,
+        notes: new Set(run.notes),
+        before: new Set(run.before),
+        held: run.held && run.messageId !== null,
+      })),
+    ];
+  } catch {
+    // Not notes this page wrote.
+  }
 const revised = new Map<string, string>();
 const firsts = new Map<string, string>();
-let lastId = 0;
+// A request still on its way has the ids of notes taken off the list since too.
+let lastId = Math.max(
+  0,
+  ...[...listed, ...drafts].map(({ id }) => id),
+  ...runs.flatMap(({ notes }) => [...notes]),
+);
 
 const listeners = new Set<() => void>();
 const tell = () => {
+  const written = drafts.filter(({ text }) => text.trim() !== "");
+  for (const { home } of [...listed, ...written]) homes.add(home);
+  for (const home of homes) {
+    const [notes, open] = [listed, written].map((all) => all.filter((note) => note.home === home));
+    const sent = runs
+      .filter(({ notes: carried }) => notes!.some(({ id }) => carried.has(id)))
+      .map((run) => ({ ...run, notes: [...run.notes], before: [...run.before] }));
+    const any = notes!.length + open!.length > 0;
+    keepWords(home + KEPT, any ? JSON.stringify([notes, open, sent]) : "");
+    if (!any) homes.delete(home);
+  }
   for (const listener of [...listeners]) listener();
 };
+// Its task, its bot or its computer is gone.
+onDropped((which) => {
+  const stays = ({ home }: MarkedEdit) => !which(`kept/${home}${KEPT}`);
+  if ([...listed, ...drafts].every(stays)) return;
+  listed = listed.filter(stays);
+  drafts = drafts.filter(stays);
+  tell();
+});
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -187,11 +261,12 @@ export function addEdit(
   part: PagePart,
   text: string,
   id: number = ++lastId,
+  home = "",
 ): boolean {
   const note = text.trim().slice(0, MAX_PAGE_EDIT_CHARS);
   if (!note || editsOf(version).length >= MAX_PAGE_EDITS) return false;
   const label = partLabel(part.label);
-  listed = [...listed, { id, on: version, part: { ...part, label }, text: note }];
+  listed = [...listed, { id, on: version, home, part: { ...part, label }, text: note }];
   tell();
   return true;
 }
@@ -214,13 +289,13 @@ export const draftOf = (version: string): MarkedEdit | null =>
  * Opens the note field on a part just picked. A note with words in it stays as it is, and a page
  * that holds the most edits it can opens none.
  */
-export function pickPart(version: string, part: PagePart) {
+export function pickPart(version: string, part: PagePart, home = "") {
   const open = draftOf(version);
   if (open?.text.trim() || editsOf(version).length >= MAX_PAGE_EDITS) return;
   const label = partLabel(part.label);
   drafts = [
     ...drafts.filter((note) => note !== open),
-    { id: ++lastId, on: version, part: { ...part, label }, text: "" },
+    { id: ++lastId, on: version, home, part: { ...part, label }, text: "" },
   ];
   tell();
 }
@@ -235,7 +310,7 @@ export function writeDraft(version: string, text: string) {
 /** Adds the note being written to the list, as itself. One the list doesn't take stays in its field. */
 export function addDraft(version: string) {
   const open = draftOf(version);
-  if (open && addEdit(open.on, open.part, open.text, open.id)) dropDraft(version);
+  if (open && addEdit(open.on, open.part, open.text, open.id, open.home)) dropDraft(version);
 }
 
 export function dropDraft(version: string) {
@@ -312,7 +387,6 @@ export type EditRun = {
   seen: boolean;
 };
 
-let runs: readonly EditRun[] = [];
 /** What became of a request, by the page's latest version then. */
 export type EditOutcome = { kind: "applied" | "no-page"; count: number };
 const outcomes = new Map<string, EditOutcome>();
@@ -508,6 +582,15 @@ export function failVersion(version: string, mayStart = false) {
   if (mayStart) add(late, version);
   else late.delete(version);
   add(failed, version);
+  tell();
+}
+/**
+ * A version only past its time to start is tried again: drawn as before. One that stopped stays
+ * failed. The iPhone, which stops a late version, tries it again when its page is drawn anew.
+ */
+export function retryVersion(version: string) {
+  if (!late.delete(version)) return;
+  failed.delete(version);
   tell();
 }
 /**

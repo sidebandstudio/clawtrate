@@ -6,9 +6,10 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { expect, it } from "vitest";
 import { approvalCard } from "../../engine-client/src/fold/cards.ts";
-import type { AgentRequest } from "../../engine/src/wire/frames.ts";
+import { type AgentRequest, SETTING_CARD } from "../../engine/src/wire/frames.ts";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
+import { approvalView, resolvedView } from "../src/cards/model.ts";
 
 type Instance = {
   type: unknown;
@@ -65,6 +66,7 @@ async function shown(
       computer: computer ?? undefined,
       scopes,
       canApprove: scopes.includes("operate"),
+      canManage: scopes.includes("manage"),
     },
     connected,
     runOf: () => undefined,
@@ -96,6 +98,7 @@ async function shown(
       (card.props.onKeyDown as (event: unknown) => void)({
         key: "Enter",
         metaKey: true,
+        nativeEvent: { isComposing: false },
         preventDefault() {},
         stopPropagation() {},
       });
@@ -118,6 +121,85 @@ it("#4299: on another device a card only the owner can allow offers Deny alone, 
   await card.press("deny");
   expect(card.sent).toEqual(["deny"]);
   await card.close();
+});
+
+it("#3873: a card in lines asks on its first and says what a yes does under it, with nothing to open", () => {
+  const prompt =
+    "Add mini-2 to your computers\nClawtrate connects to it over SSH.\nAddress: box.example";
+  const view = (change: Partial<AgentRequest>) =>
+    approvalView(approvalCard(request(change), null), [], undefined);
+  expect(view({ ownerOnly: true, prompt })).toMatchObject({
+    title: "Add mini-2 to your computers",
+    reason: "Clawtrate connects to it over SSH.\nAddress: box.example",
+    saysAll: true,
+  });
+  // A setting's card, by its id, needs no owner's mark: with no team it has none.
+  const [asks, reach] = [
+    "Let Ada use this Mac without asking?",
+    "In all its chats and routines, until you turn it off.",
+  ];
+  expect(view({ id: `${SETTING_CARD}uses-mac:1`, prompt: `${asks}\n${reach}` })).toMatchObject({
+    title: asks,
+    reason: reach,
+    saysAll: true,
+  });
+  // One in a single line, and lines without the owner's mark, are shown as before.
+  expect(view({ ownerOnly: true }).saysAll).toBe(false);
+  expect(view({ prompt }).saysAll).toBe(false);
+});
+
+it.each(["Don't allow", "Decline"])(
+  "#3873: the no of every setting's card is Don't allow, and once given Not allowed, also from an engine that calls it %s",
+  (label) => {
+    const card = approvalCard(
+      request({
+        id: `${SETTING_CARD}new-bots-start:codex:1`,
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label },
+        ],
+        status: "answered",
+        answer: { optionId: "decline" },
+      }),
+      null,
+    );
+    expect(card.declineLabel).toBe("Don't allow");
+    expect(resolvedView(card, [], undefined, undefined)).toMatchObject({
+      tag: "Not allowed",
+      sentence: "Not allowed. Nothing was done.",
+    });
+  },
+);
+
+it("#3873: once a setting's card is allowed it says so, and never that the bot will ask again", () => {
+  const allowed = (id: string) =>
+    resolvedView(
+      approvalCard(
+        request({
+          id,
+          options: [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Don't allow" },
+          ],
+          status: "answered",
+          answer: { optionId: "allow_once" },
+        }),
+        null,
+      ),
+      [],
+      undefined,
+      undefined,
+    );
+  expect(allowed(`${SETTING_CARD}uses-mac:ada:1`)).toMatchObject({
+    tag: "Allowed",
+    tone: "accent",
+    sentence: "Allowed. It can go ahead now.",
+  });
+  // A single action's card was for that once.
+  expect(allowed("tool-1")).toMatchObject({
+    tag: "Allowed once",
+    sentence: expect.stringContaining("will ask again next time."),
+  });
 });
 
 it.each([["this computer"], [null]])(

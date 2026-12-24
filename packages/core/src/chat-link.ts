@@ -9,12 +9,13 @@
 // service's page in Settings and hold nothing else (#4187). `clawtrate://chat-link?…`, the way back
 // from linking a bot there, is the host's to take: the window gets the service it is for, never what
 // it holds, and of one nobody waits for only that it is late.
-// `clawtrate://open` only brings Clawtrate forward.
+// `clawtrate://open` brings Clawtrate forward and asks the window to show what waits for the person.
+// It names nothing and approves nothing: what waits is what the window's own list says.
 import type { ChatServiceName } from "./chat-service.ts";
 
 /** The scheme of Clawtrate's links. */
 export const CHAT_LINK_SCHEME = "clawtrate";
-/** Brings Clawtrate forward and does nothing else, so the window hears nothing of it. */
+/** Brings Clawtrate forward on what waits for the person: this address exactly, holding nothing. */
 export const OPEN_LINK = `${CHAT_LINK_SCHEME}://open`;
 /** The longest raw link accepted, in ASCII bytes. */
 export const MAX_CHAT_LINK_BYTES = 8192;
@@ -64,7 +65,9 @@ export type ChatLinkDelivery =
    * that came too late. `engine`: the engine a linking of this app's own is on, where this is its
    * way back.
    */
-  | { id: number; status: "connections"; service: ChatServiceName | null; engine?: string };
+  | { id: number; status: "connections"; service: ChatServiceName | null; engine?: string }
+  /** What waits for the person (`OPEN_LINK`): it names nothing, so the window's own list says what. */
+  | { id: number; status: "waiting" };
 
 /** The link's values, or null when any rule above fails. */
 export function parseChatLink(raw: string): ChatLink | null {
@@ -103,6 +106,7 @@ export function parseChatLink(raw: string): ChatLink | null {
 
 /** A link as the interface receives it, numbered by the host. */
 export function deliverChatLink(id: number, raw: string): ChatLinkDelivery {
+  if (raw === OPEN_LINK) return { id, status: "waiting" };
   if (Object.hasOwn(CONNECTIONS_LINKS, raw))
     return { id, status: "connections", service: CONNECTIONS_LINKS[raw]! };
   if (SERVICE_RETURN.test(raw)) return { id, status: "connections", service: null };

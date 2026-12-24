@@ -19,6 +19,7 @@ import {
   type MachineCheck,
   type MachineResult,
   type MachineRun,
+  type OtherComputerAnswer,
   type OtherComputerPhoneCode,
   type PhoneJoined,
   type PhoneRemoval,
@@ -43,6 +44,7 @@ import {
   handedForSave,
   parseEngineLink,
   type EngineClient,
+  type EngineLink,
   type EngineSocket,
   type PairedDevice,
   type StartRecovery,
@@ -55,6 +57,7 @@ import {
   isName,
   keepRunning,
   look,
+  placeOf,
   phoneCode,
   reach,
   remove,
@@ -65,6 +68,7 @@ import {
 } from "@clawtrate/machines";
 import { windowSession } from "./engine-runtime.ts";
 import { deviceMarks } from "./device-marks.ts";
+import { keyedSocket, keyUrl, showsKey } from "./key-way.ts";
 import { throughSocket } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import {
@@ -73,10 +77,14 @@ import {
   calledBy,
   codeBusy,
   homeHere,
+  isOnItself,
   JOIN_WAIT_MS,
+  leaveWait,
   LIST_WAIT_MS,
   listAtLaunch,
+  NAME_CHANGED,
   NOT_FOUND,
+  nameStands,
   REMOVED,
   RENAMED,
   REVOKE_WAIT_MS,
@@ -137,6 +145,14 @@ const NO_SESSION: MachineResult = { state: "no-session" };
 const STARTS_NEXT = new Set(["not-running", "no-session", "port-in-use", "keep-running-failed"]);
 /** The package's own words for a connection that didn't let this device in. */
 const CONNECT_FAILED: ConnectResult = { state: "connect-failed", at: "pair" };
+/** How a wait for a yes there ended without one, as the windows are told it. */
+const NOT_LET_IN = {
+  declined: { state: "join-declined" },
+  expired: { state: "join-expired" },
+  closed: { state: "join-closed" },
+  nobody: { state: "join-nobody" },
+  cancelled: { state: "join-cancelled" },
+} as const satisfies Record<string, MachineResult>;
 
 /** A phone's link to the engine at `phone`, its host written as the engine's tunnel writes it. */
 const phoneLink = ({ host, port }: PhoneAddress, code: string, key?: string) =>
@@ -154,6 +170,8 @@ export type KeptMachine = {
   device: PairedDevice;
   current: boolean;
   id?: string;
+  /** The engine it was last let in to: what is typed for its bots is kept by it. */
+  engineId?: string;
   /** Written before Clawtrate is removed there, until that failed or the machine is let in again. */
   removing?: boolean;
   /** Its session ended because another engine answers there now (`BotHome.replaced`). */
@@ -180,6 +198,7 @@ const isKept = (value: unknown): value is KeptMachine => {
     typeof kept.device.token === "string" &&
     typeof kept.current === "boolean" &&
     (kept.id === undefined || typeof kept.id === "string") &&
+    (kept.engineId === undefined || typeof kept.engineId === "string") &&
     (kept.removing === undefined || typeof kept.removing === "boolean") &&
     (kept.replaced === undefined || typeof kept.replaced === "boolean")
   );
@@ -192,6 +211,7 @@ const keptFields = ({
   device,
   current,
   id,
+  engineId,
   removing,
   replaced,
 }: KeptMachine): KeptMachine => ({
@@ -200,6 +220,7 @@ const keptFields = ({
   device: { id: device.id, token: device.token },
   current,
   ...(id === undefined ? {} : { id }),
+  ...(engineId === undefined ? {} : { engineId }),
   ...(removing ? { removing } : {}),
   ...(replaced ? { replaced } : {}),
 });
@@ -257,12 +278,25 @@ export type MachinesOptions = {
 export type MachinesRuntime = OtherComputerRuntime & {
   found(): ReturnType<typeof foundMachines>;
   /**
+   * Where `ssh` goes for a machine found, in one line: its host, with the user when it isn't this
+   * Mac's own and the port when it isn't 22. Read from the person's settings, with nothing dialled;
+   * null when `ssh` can't say.
+   */
+  addressOf(machine: { name: string; names: readonly string[] }): Promise<string | null>;
+  /**
    * Adds the machine named `name`, beside any others, or sets up again the one kept by that name,
    * then switches to it as Switch does; its progress is on `connection.machine.run`. `by`: the
    * window that pressed it. `busy`, with nothing done and nothing kept for later, while another
    * change runs; else `started`.
    */
   add(name: string, by?: string): MachineResult;
+  /**
+   * The same add for a caller that is no window, as a bot's request: the app stays on the computer it
+   * is on. Resolves once it has ended, with its run, or with null when it started none, as for a
+   * machine kept by that name already. `stop` ends it. Null, with nothing done, while another change
+   * runs.
+   */
+  addStaying(name: string, stop: AbortSignal): Promise<MachineRun | null> | null;
   /**
    * Connects the machine `homeId` names (as `remove` names it) again over SSH, pairing again when
    * that engine ended this device, as the change that runs: which computer is in use stays as it
@@ -289,6 +323,8 @@ export type MachinesRuntime = OtherComputerRuntime & {
   tries(homeId: string): MachineTries | null;
   /** Removes the phone that joined the machine in use with a code made there, and no other device. */
   phoneRemove(deviceId: string): Promise<PhoneRemoval>;
+  /** Shows every window what a bot on another computer asks for; undefined for nothing. */
+  showComputerAsks(asks: ClawtrateState["computerAsks"]): void;
   /** Set once `close` is called: after it every machine command is refused. */
   readonly closed: boolean;
   /** Ends what runs on each machine and closes its forward, for good: before the app quits. */
@@ -312,8 +348,9 @@ export type MachineTries = {
 };
 
 /**
- * The new client's state with the bots, tasks and their read its last client had, until its own
- * read lands. A chat it has read itself wins; one it is still loading shows the last one meanwhile.
+ * The new client's state with the bots, tasks, the devices waiting there and their read its last
+ * client had, until its own read lands. A chat it has read itself wins; one it is still loading
+ * shows the last one meanwhile.
  */
 export function withCarried(own: ClawtrateState, held: ClawtrateState): ClawtrateState {
   const transcripts = { ...held.transcripts };
@@ -322,6 +359,8 @@ export function withCarried(own: ClawtrateState, held: ClawtrateState): Clawtrat
       transcripts[taskId] = transcript;
   return {
     ...own,
+    ...(held.joining && { joining: held.joining }),
+    ...(held.cantMakeBots && { cantMakeBots: true }),
     bots: held.bots,
     tasksByBot: held.tasksByBot,
     transcripts,
@@ -385,8 +424,16 @@ export function withSaved(
   return { ...state, connection: { ...state.connection, saved } };
 }
 
-/** The forward a client dials through. */
-type Held = { close(): Promise<void> };
+/**
+ * The forward a client dials through. `dial`: a socket for `link`, which a computer made for itself:
+ * it opens only at an engine that shows the link's key (`keyedSocket`); null where the engine there
+ * listens at another address than the link's.
+ */
+type Held = { close(): Promise<void>; dial(link: EngineLink): EngineSocket | null };
+
+/** Such a link, whose code a connect uses; `sent`: once the code went. */
+type GivenLink = { link: EngineLink; sent?: true };
+const NOT_REACHED = { kind: "not-reached" } as const satisfies OtherComputerAnswer;
 
 /**
  * One machine reached over SSH, and everything of it that is its own: its client and forward, its
@@ -673,6 +720,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     ownName: machine.name,
     ownShown: shownComputer(machine.name, knownNames(machine.id)),
     ...(machine.kept?.called === undefined ? {} : { called: machine.kept.called }),
+    ...(state.connection.gatewayId === null &&
+      machine.kept?.engineId !== undefined && { engineId: machine.kept.engineId }),
   });
 
   /** What the windows see: the engine of the machine in use, else the other runtime's. */
@@ -709,6 +758,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
                   setup: {
                     ...(by === "" ? {} : { by }),
                     ...(computers.setup.removal ? { removal: true as const } : {}),
+                    ...(computers.setup.join === null ? {} : { join: computers.setup.join }),
                   },
                 }),
             ...(checking === null ? {} : { check: checkOf(checking)! }),
@@ -763,8 +813,16 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
                   ...(used.gaveUp === null ? {} : { gaveUp: used.gaveUp }),
                 },
               };
+    // One this app lets in by itself is never asked about.
+    const own = new Set(ownJoins(state.joining, used.phoneCodes, new Set()));
     return {
       ...state,
+      ...(own.size > 0 && {
+        joining: {
+          ...state.joining!,
+          requests: state.joining!.requests.filter((request) => !own.has(request)),
+        },
+      }),
       botHomes,
       botHomeId: used.id,
       connection: {
@@ -882,7 +940,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       saying = { id: mark.id, name: mark.name, computer, app: mark.app };
     return { ...state, deviceMarked: saying };
   };
-  const snapshot = () => withMarked(withHomes(withShownWork(shown())));
+  /** What a bot on another computer asks of the person (`computerAsking`), whichever is shown. */
+  let computerAsks: ClawtrateState["computerAsks"];
+  const snapshot = (): ClawtrateState => {
+    const state = withMarked(withHomes(withShownWork(shown())));
+    return computerAsks === undefined ? state : { ...state, computerAsks };
+  };
   const withHomes = (state: ClawtrateState): ClawtrateState => {
     const homes = state.botHomes;
     if (sidebars.size) {
@@ -939,10 +1002,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.current !== last.current ||
           home.connected !== last.connected ||
           home.gatewayId !== last.gatewayId ||
+          home.engineId !== last.engineId ||
+          home.tasksRead !== last.tasksRead ||
+          home.engineVersion !== last.engineVersion ||
+          home.engineUpdate !== last.engineUpdate ||
           home.ended !== last.ended ||
           home.replaced !== last.replaced ||
           home.connecting !== last.connecting ||
           home.bots !== last.bots ||
+          home.cantMakeBots !== last.cantMakeBots ||
           home.tasksByBot !== last.tasksByBot ||
           home.sidebar !== last.sidebar
         );
@@ -1259,39 +1327,47 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
       showsMailFiles: true,
+      showsT3Code: true,
       readsProgress: true,
       showsServiceWaits: true,
     });
 
   /**
    * Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. Once
-   * that engine says it waits for a yes, it goes on until the wait ends there or `signal` does here.
+   * that engine says it waits for a yes, it goes on until the wait ends there, or `signal` or a
+   * Cancel ends it here, and says how it ended.
    */
   const joined = (next: EngineClient, url: string, engineId: string, signal: AbortSignal) =>
-    new Promise<"in" | "ended" | "mismatch" | "failed">((resolve) => {
-      const end = (outcome: "in" | "ended" | "mismatch" | "failed") => {
+    new Promise<"in" | "ended" | "mismatch" | "failed" | keyof typeof NOT_LET_IN>((resolve) => {
+      const end = (outcome: "in" | "ended" | "mismatch" | "failed" | keyof typeof NOT_LET_IN) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", aborted);
         stop();
+        if (waited) computers.setup.waits(null);
         resolve(outcome);
       };
-      const aborted = () => end("failed");
       let waited = false;
+      const aborted = () => end(waited ? "cancelled" : "failed");
       const stop = next.store.subscribe(() => {
         const { status, error, gatewayId } = next.state.connection;
         if (!waited && waitsForYes(next)) {
           waited = true;
           clearTimeout(timer);
-          timer = setTimeout(aborted, YES_WAIT_MS);
+          timer = setTimeout(() => end("expired"), YES_WAIT_MS);
+          // A forward ends at that computer's own loopback.
+          const join = { ...next.state.connection.join!, way: "here" } as const;
+          computers.setup.waits({ join, cancel: aborted });
         }
         if (status === "connected") end(gatewayId === engineId ? "in" : "failed");
         else if (status === "error")
           end(
-            error?.code === DEVICE_SESSION_ENDED
-              ? "ended"
-              : error?.code === "PROTOCOL_MISMATCH"
-                ? "mismatch"
-                : "failed",
+            waited || next.state.connection.join !== undefined
+              ? (next.state.connection.join?.ended ?? "closed")
+              : error?.code === DEVICE_SESSION_ENDED
+                ? "ended"
+                : error?.code === "PROTOCOL_MISMATCH"
+                  ? "mismatch"
+                  : "failed",
           );
         else if (status === "reconnecting") end("failed");
       });
@@ -1330,9 +1406,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let endings: Promise<unknown> = Promise.resolve();
   /**
    * Lets go, once, of the session `pairing` made there, or is still making: its code may be used
-   * already, so its answer is waited for, within the revoke's wait. It holds nothing but a quit.
+   * already, so its answer is waited for, within the revoke's wait. One that waits for a yes there
+   * is left (`leaveWait`, by its `socket`). It holds nothing but a quit.
    */
-  const endMade = (pairing: EngineClient, device: () => PairedDevice | null, held: Held) => {
+  const endMade = (
+    pairing: EngineClient,
+    device: () => PairedDevice | null,
+    held: Held,
+    socket: EngineSocket | null = null,
+  ) => {
     const heard = new Promise<void>((resolve) => {
       const end = () => {
         clearTimeout(timer);
@@ -1340,7 +1422,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         resolve();
       };
       const check = () => {
-        // One that waits for a yes made no session: leaving ends the wait there.
         if (pairing.state.connection.status !== "connecting" || waitsForYes(pairing)) end();
       };
       const timer = setTimeout(end, revokeWaitMs);
@@ -1348,7 +1429,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       void quitWaited.promise.then(end);
       check();
     });
-    const over = heard.then(() => letGo(pairing, device()?.id ?? "", held));
+    const over = heard.then(async () => {
+      if (!waitsForYes(pairing)) return letGo(pairing, device()?.id ?? "", held);
+      await Promise.race([leaveWait(pairing, socket, device, revokeWaitMs), quitWaited.promise]);
+      await held.close();
+    });
     endings = Promise.all([endings, over]);
   };
 
@@ -1379,38 +1464,61 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     };
   };
 
+  /** The engine last let in to there, by its id. */
+  const engineOf = (machine: Machine): string | null =>
+    machine.client?.state.connection.gatewayId ?? sidebars.get(machine.id)?.engineId ?? null;
+
   /**
    * Connects to the machine's engine over SSH, holds the forward, and lets a client in through it:
    * with this device's session there, else (or when that engine ended it, when adding or connecting
    * again by a press) with the code made for this connection, redeemed at once and then dropped.
+   * With `given`, its code takes that one's place, and each dial of that client first has the engine
+   * show its key on the same connection (`Held.dial`).
    * Reconnecting by itself and removing never pair. The machine's client and forward are swapped
    * only once it is in; a machine first added is kept then, beside the others. Null when it is in;
    * else why not, in the package's words.
    */
-  const link = async (
+  const connectOver = async (
     machine: Machine,
     signal: AbortSignal,
     why: "add" | "again" | "auto" | "remove",
     // The prompt opens by itself once a key: tries by themselves share their wait's, a press (Add,
     // Connect again) has its own.
     key = why === "auto" ? machine.waitSince : Date.now(),
+    given?: GivenLink,
   ): Promise<MachineResult | null> => {
     if (closed) throw new Error("Closed.");
     const { name } = machine;
     const watching = watch(machine, key, signal);
     let made: ConnectResult;
     try {
-      made = await connect(transport, name, { signal, onCheck: watching.onCheck });
+      made = await connect(transport, name, {
+        signal,
+        onCheck: watching.onCheck,
+        ...(given && { code: false }),
+      });
     } finally {
       watching.end();
     }
     if (made.state !== "connected") return made;
     // Nothing kept refers to `made`, which holds the code: only these.
     const { socketPath, engineId, ended } = made;
-    const held: Held = { close: made.close };
     const url = engineUrl(`127.0.0.1:${made.enginePort}`);
+    const held: Held = {
+      close: made.close,
+      dial: (link) =>
+        // A URL leaves out the port its scheme has anyway.
+        Number(new URL(link.url).port || 80) === made.enginePort
+          ? keyedSocket(open(socketPath, keyUrl(url)), link.key!)
+          : null,
+    };
+    let keyed = given && held.dial(given.link);
+    if (keyed === null) {
+      await held.close();
+      return CONNECT_FAILED;
+    }
     const pairsOnPress = why === "add" || why === "again";
-    let device = machine.kept !== null && !machine.revoked ? machine.kept.device : null;
+    let device = !given && machine.kept !== null && !machine.revoked ? machine.kept.device : null;
     let next: EngineClient | null = null;
     let pairs = device === null && pairsOnPress;
     if (device !== null) {
@@ -1422,25 +1530,36 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         next = null;
         if (outcome === "ended") {
           // This engine's id was read over SSH: another than the one last let in to there.
-          const had =
-            machine.client?.state.connection.gatewayId ?? sidebars.get(machine.id)?.engineId;
-          endPairing(machine, had != null && had !== engineId);
+          const had = engineOf(machine);
+          endPairing(machine, had !== null && had !== engineId);
         }
         pairs = outcome === "ended" && pairsOnPress;
       }
     }
     if (pairs) {
       let paired: PairedDevice | null = null;
+      let socket: EngineSocket | null = null;
       const pairing = createEngineClient({
-        pair: { code: made.code, name: deviceName },
-        onPaired: (given) => (paired = given),
-        open: (address) => open(socketPath, address),
+        pair: { code: given?.link.code ?? made.code, name: deviceName },
+        onPaired: (session) => (paired = session),
+        open: (address) => {
+          // The first dial is the one made above. A connection that ended is never used again.
+          socket = given ? (keyed ?? held.dial(given.link)!) : open(socketPath, address);
+          keyed = undefined;
+          const send = socket.send.bind(socket);
+          socket.send = (data) => {
+            if (given) given.sent = true;
+            send(data);
+          };
+          return socket;
+        },
         here,
         waits: true,
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
         showsFiles: true,
         showsMailFiles: true,
+        showsT3Code: true,
         readsProgress: true,
         showsServiceWaits: true,
       });
@@ -1448,10 +1567,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (outcome === "in" && paired !== null) {
         next = pairing;
         device = paired;
-      } else if (outcome === "failed") {
-        endMade(pairing, () => paired, held);
+      } else if (outcome === "failed" || outcome in NOT_LET_IN) {
+        endMade(pairing, () => paired, held, socket);
         refresh();
-        return CONNECT_FAILED;
+        return outcome in NOT_LET_IN
+          ? NOT_LET_IN[outcome as keyof typeof NOT_LET_IN]
+          : CONNECT_FAILED;
       } else {
         if (outcome === "mismatch") machine.mismatch = pairing.state.connection.error;
         pairing.stop();
@@ -1488,8 +1609,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (changed) {
       const written = await (
         fresh
-          ? keep((list) => [...list, { name, device, current: false, id }])
-          : keepEntry(machine, (each) => ({ ...settledEntry(each), device, replaced: false }))
+          ? keep((list) => [...list, { name, device, current: false, id, engineId }])
+          : keepEntry(machine, (each) => ({
+              ...settledEntry(each),
+              ...{ device, engineId, replaced: false },
+            }))
       ).then(
         () => true,
         () => false,
@@ -1511,6 +1635,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         device,
         current: machine.kept?.current === true,
         id,
+        engineId,
       };
       if (!machines.includes(machine)) machines.push(machine);
     }
@@ -1536,7 +1661,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     before.client?.stop();
     void before.forward?.close();
     // The same session there, as it was: the list written again as the store holds it, after.
-    const writing = changed ? Promise.resolve() : keepEntry(machine, settledEntry);
+    const settled = (each: KeptMachine) => ({ ...settledEntry(each), engineId });
+    if (!changed) machine.kept = settled(machine.kept!);
+    const writing = changed ? Promise.resolve() : keepEntry(machine, settled);
     // The same machine's engine again, the one its last client or its kept view had (read now: the
     // view may have been read meanwhile).
     if (machine.kept?.current === true) {
@@ -1590,7 +1717,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       }
       const { name } = machine;
       const tried = fenced(machine, async (signal) => {
-        const failed = await link(machine, signal, "auto");
+        const failed = await connectOver(machine, signal, "auto");
         // `ssh` itself failed: why, when it is something no later try fixes by itself. Not after
         // Tailscale's check held the try unanswered: asking again would only hold another.
         const at = (failed as { at?: unknown } | null)?.at;
@@ -1718,9 +1845,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * An add's own switch, as the Switch button does it. A computer still shown as it was last read
    * can't be switched to until its bots are read: this waits for that first, within the join's wait.
-   * `signal`: ends the wait, with no switch.
+   * `signal`: ends the wait, with no switch. Nor is there one for an add that waited for a yes.
    */
   const openAdded = async (homeId: string, signal?: AbortSignal) => {
+    if (computers.setup.waited) return false;
     if (sidebars.has(homeId))
       await new Promise<void>((resolve) => {
         let stop = () => {};
@@ -1742,13 +1870,20 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   /**
    * Adds `name`, in the setup it holds. Once its one write landed, the machine is switched to as the
-   * Switch button does; one that couldn't be is still kept, its run saying so.
+   * Switch button does; one that couldn't be, or waited for a yes, is still kept, its run saying so.
+   * `staying`, which ends it: `addStaying`'s, with no switch. Says its run once that ended; null
+   * when it started none.
    */
-  const add = async (name: string, release?: () => void) => {
+  const add = async (
+    name: string,
+    release?: () => void,
+    staying?: AbortSignal,
+  ): Promise<MachineRun | null> => {
     // The kept list first: this machine may be in it.
     if (!atLaunch.here) await atLaunch.ready.catch(() => {});
-    if (!atLaunch.here) return;
-    if (closed || run?.status === "running") return;
+    if (!atLaunch.here) return null;
+    if (closed || staying?.aborted || run?.status === "running") return null;
+    if (staying !== undefined && machines.some((each) => each.name === name)) return null;
     // The machine kept by this name is set up again; any other name is a machine of its own.
     let machine = machines.find((each) => each.name === name) ?? null;
     if (machine === null) {
@@ -1756,6 +1891,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       adding = machine;
     }
     const added = machine;
+    const end = () => void endRun(added);
+    staying?.addEventListener("abort", end, { once: true });
     await setUp(added, () =>
       start(
         added,
@@ -1794,19 +1931,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             watching.end();
           }
           moveTo("connect");
-          const failed = await link(added, signal, "add", key);
+          const failed = await connectOver(added, signal, "add", key);
           if (failed !== null) {
             note("connect", failed);
             return false;
           }
-          if (!(await openAdded(added.id, signal)) && run !== null) run = { ...run, opened: false };
+          if (staying === undefined && !(await openAdded(added.id, signal)) && run !== null)
+            run = { ...run, opened: false };
           // Done once the switch's own write has landed too.
           await written();
           return true;
         },
         release,
       ),
-    );
+    ).finally(() => staying?.removeEventListener("abort", end));
+    return run;
   };
 
   /**
@@ -1840,7 +1979,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       }
       if (stopped !== null) return machine.check === null ? stopped : CHECK_ENDED;
     }
-    const failed = await link(machine, signal, "again", key);
+    const failed = await connectOver(machine, signal, "again", key);
     if (failed === null) return null;
     if (machine.check !== null) return CHECK_ENDED;
     if (machine.mismatch !== null) return OTHER_VERSION;
@@ -1874,7 +2013,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           machine.attempt = 0;
           if (failed === null) return true;
           // One that was stopped, by a press, a switch or a quit, has nothing to say.
-          if (!signal.aborted) {
+          if (!signal.aborted && failed.state !== NOT_LET_IN.cancelled.state) {
             machine.failed = failed;
             note("connect", failed);
           }
@@ -1884,6 +2023,74 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         true,
       ),
     );
+  };
+
+  /**
+   * Connects by `link`, which a computer made for itself (`isOnItself`), through the engine that
+   * shows its key: this computer's own background engine, as `here` adds it, else one over SSH, of
+   * the page it was pasted on (`homeId`), or connected, which needs no code, or the one an Add was
+   * for. Shown by none of them, the code goes nowhere.
+   */
+  const addByKey = async (
+    link: EngineLink,
+    homeId: string | undefined,
+    here: () => Promise<OtherComputerAnswer>,
+    release: () => void,
+  ): Promise<OtherComputerAnswer> => {
+    const page = homeId === undefined ? null : byId(homeId);
+    if (page === null && (await computers.madeHere(link))) return here();
+    if (page === null && homeId !== undefined) return NOT_REACHED;
+    for (const each of page ? [page] : [...machines]) {
+      if (each.client?.state.connection.status !== "connected") continue;
+      const socket = each.forward?.dial(link);
+      if (!socket || !(await showsKey(socket))) continue;
+      return (await openAdded(each.id))
+        ? { kind: "connected" }
+        : { kind: "added", name: shownName(each), homeId: each.id };
+    }
+    const machine = page ?? (adding?.kept === null && !adding.dropped ? adding : null);
+    if (machine === null) return NOT_REACHED;
+    const given: GivenLink = { link };
+    let failed: MachineResult | null = CONNECT_FAILED;
+    let opened = true;
+    let waited = false as boolean;
+    // Its card says only how this link's own try ends.
+    if (page !== null) page.failed = null;
+    const connects = async (signal: AbortSignal) => {
+      machine.mismatch = null;
+      failed = await connectOver(machine, signal, "add", Date.now(), given);
+      if (failed !== null) note("connect", failed);
+      else if (page === null) opened = await openAdded(machine.id, signal);
+      waited = computers.setup.waited;
+      if (!opened && run !== null) run = { ...run, opened };
+      await written();
+      return failed === null;
+    };
+    await setUp(machine, () => start(machine, "connect", connects, release, page !== null));
+    if (failed === null)
+      return opened
+        ? { kind: "connected" }
+        : {
+            kind: "added",
+            name: shownName(machine),
+            homeId: machine.id,
+            ...(waited && { waited: true }),
+          };
+    const { state } = failed as MachineResult;
+    if (state === "join-cancelled") return { kind: "cancelled" };
+    for (const ended of ["declined", "expired", "closed", "nobody"] as const) {
+      if (NOT_LET_IN[ended].state !== state) continue;
+      // Its page says so too: the sheet may be closed by now.
+      if (page !== null) {
+        page.failed = NOT_LET_IN[ended];
+        refresh();
+      }
+      return { kind: "not-let-in", ended };
+    }
+    if (!given.sent) return NOT_REACHED;
+    const reason = machine.mismatch?.message;
+    if (reason !== undefined) return { kind: "failed", name: shownName(machine), reason };
+    return { kind: computers.isPast(link) ? "expired" : "used" };
   };
 
   /**
@@ -2061,7 +2268,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       // Revoking needs this device let in there, with no pairing: skipped once it was let go.
       let unreached: MachineResult | null = null;
       if (!machine.revoked && machine.client?.state.connection.status !== "connected")
-        unreached = await link(machine, signal, "remove");
+        unreached = await connectOver(machine, signal, "remove");
       // Said in its entry before anything is taken off: if its last write fails, or the app quits
       // before it, the next launch knows that Clawtrate may be gone there. A write that fails here
       // stops nothing.
@@ -2311,18 +2518,27 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     // The other computers' commands. While a machine is in use they are about it: its cards' way
     // back, Forget and Try now work for it, and a phone's code comes from its engine.
     read: (text) => computers.read(text),
-    async connect(text, by, homeId) {
+    async connect(text, by, homeId, waits) {
       const link = parseEngineLink(text);
       if (link === null) return { kind: "invalid" };
       // One setup at a time across the app, of either kind: a press while one runs changes nothing.
       return (
-        computers.setup.run(by, async () => {
-          const answer = await computers.addCode(
-            text,
-            openAdded,
-            (id) => focusedId() === id,
-            homeId,
-          );
+        computers.setup.run(by, async (release) => {
+          // The page of a computer over SSH: a code for an address adds that one beside it, unless
+          // it is the same computer.
+          const page = homeId === undefined ? null : byId(homeId);
+          const add = () =>
+            computers.addCode(
+              text,
+              openAdded,
+              (id) => focusedId() === id,
+              page === null ? homeId : undefined,
+              waits,
+              page === null ? null : engineOf(page),
+            );
+          const answer = isOnItself(link)
+            ? await addByKey(link, homeId, add, release)
+            : await add();
           // The machines' part of the switch, written before it answers.
           await written();
           return answer.kind === "added" ||
@@ -2342,17 +2558,23 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (homeId !== undefined || used === null) return computers.forget(homeId);
       return removal(used.id, (machine, free) => forgetMachine(machine, true, free));
     },
-    async rename(homeId, name) {
+    async rename(homeId, name, was, replaced) {
       refuseClosed();
       const machine = byId(homeId);
-      if (machine === null) return computers.rename(homeId, name);
+      if (machine === null) return computers.rename(homeId, name, was, replaced);
       const change = (kept: KeptMachine) => calledBy(kept, name, machine.name);
+      let stands = true;
       try {
-        await keepEntry(machine, change);
+        await keepEntry(machine, (kept) => {
+          stands = nameStands(kept, name, was);
+          if (stands) replaced?.(kept.called ?? null);
+          return stands ? change(kept) : kept;
+        });
       } catch {
         return SAVE_FAILED;
       }
       if (machine.kept === null) return NOT_FOUND;
+      if (!stands) return NAME_CHANGED;
       machine.kept = change(machine.kept);
       refresh();
       return RENAMED;
@@ -2381,11 +2603,28 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       // This computer, by its host name, is This Mac's own row.
       return foundMachines(transport, { here: deviceName });
     },
+    async addressOf({ name, names }) {
+      refuseClosed();
+      const place = await placeOf(transport, name);
+      if (place === null) return null;
+      const { user, hostName, port } = place;
+      // Settings that give no host of its own say the name again: Tailscale's full one says more.
+      const full = names.find((each) => each.toLowerCase().startsWith(`${name.toLowerCase()}.`));
+      const host = hostName.toLowerCase() === name.toLowerCase() ? (full ?? hostName) : hostName;
+      const as = user === transport.localUser ? "" : `${user}@`;
+      const at = host.includes(":") && port !== 22 ? `[${host}]` : host;
+      return `${as}${at}${port === 22 ? "" : `:${port}`}`;
+    },
     add(name, by) {
       refuseClosed();
       // One change at a time: a press while one runs starts nothing, and the run shown stays.
       if (run?.status === "running") return BUSY;
       return computers.setup.run(by, (release) => add(name, release)) === null ? BUSY : STARTED;
+    },
+    addStaying(name, stop) {
+      refuseClosed();
+      if (run?.status === "running") return null;
+      return computers.setup.run(undefined, (release) => add(name, release, stop));
     },
     connectAgain(homeId, by) {
       refuseClosed();
@@ -2457,6 +2696,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     },
     local: computers.local,
     homeClients,
+    showComputerAsks(asks) {
+      computerAsks = asks;
+      store.set(snapshot());
+    },
     get closed() {
       return closed;
     },
@@ -2466,7 +2709,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       await Promise.all([computers.written(), written()]);
     },
     setup: computers.setup,
+    madeHere: computers.madeHere,
+    isPast: computers.isPast,
     addCode: computers.addCode,
+    addKept: computers.addKept,
     checkLink: (homeId) => {
       const machine = homeId === undefined ? checked() : byId(homeId);
       return machine !== null && checkShown(machine) ? (machine.check?.link ?? null) : null;

@@ -44,6 +44,7 @@ import {
 } from "../src/index.ts";
 import { openDatabase } from "../src/schema.ts";
 import { createSituation } from "../src/situation.ts";
+import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setMacLevel } from "../src/tools/mac-level.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import type { From } from "../src/turns/speaker.ts";
@@ -119,7 +120,12 @@ interface Before {
   remote: Awaited<ReturnType<typeof googleServer>>;
 }
 
-async function open({ team = false, before }: { team?: boolean; before?: Before } = {}) {
+/** `mac`: the engine has a Mac its bots could use. */
+async function open({
+  team = false,
+  mac = false,
+  before,
+}: { team?: boolean; mac?: boolean; before?: Before } = {}) {
   const remote = before?.remote ?? (await googleServer());
   if (before === undefined) onTestFinished(remote.close);
   const path = before?.path ?? recordPath();
@@ -139,6 +145,9 @@ async function open({ team = false, before }: { team?: boolean; before?: Before 
     botsRoot,
     home,
     google: accounts.use!,
+    ...(mac && {
+      computerHost: { perform: async () => ({ status: "sent" }) as const, close: () => {} },
+    }),
   });
   const http = createServer((request, response) => endpoint.handle(request, response));
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
@@ -180,9 +189,13 @@ async function open({ team = false, before }: { team?: boolean; before?: Before 
       ) as ScriptStep[][];
       const sessionId = `session-${f.opened.length}`;
       const capabilities = { canSteer: true };
-      const session = await new ScriptedAgent({ turns, sessionId, capabilities }).openSession(
-        input,
-      );
+      const session = await new ScriptedAgent({
+        turns,
+        sessionId,
+        capabilities,
+        // A pause lasts until its run is stopped.
+        clock: { sleep: () => new Promise(() => {}) },
+      }).openSession(input);
       const start = session.startTurn.bind(session);
       return Object.assign(session, {
         startTurn: (turn: Parameters<typeof start>[0]) => {
@@ -414,7 +427,7 @@ async function open({ team = false, before }: { team?: boolean; before?: Before 
 type Engine = Awaited<ReturnType<typeof open>>;
 
 /** As `open`, with the original owner's private chat at work, and its bot allowed their Calendar. */
-async function atWork(options: { team?: boolean } = {}) {
+async function atWork(options: { team?: boolean; mac?: boolean } = {}) {
   const f = await open(options);
   f.grant("calendar-read", "allow");
   return { f, linked: f.working() };
@@ -561,6 +574,26 @@ it("#4187: a message whose files come first is real work once it runs", async ()
   await f.over(turnId);
   expect(f.opened[0]).toMatchObject({ asksEveryTime: true, ownFolderOnly: true });
   expect(f.posts.map((each) => each.text)).toEqual(["Lunch."]);
+});
+
+it("#3617: with a team, real work is held to its own rules and the team's in one session, and a Member's message gets another", async () => {
+  const { f, linked } = await atWork({ team: true });
+  addPerson(f.db, "lee");
+  const LEE: From = { allowed: "operate", owner: false, person: "lee" };
+  const { turnId, taskId } = f.ask(linked, [...asks("ls", "command", "ls"), say("Done.")]);
+  const up = await f.card(turnId);
+  expect(up.options.map((each) => each.id)).toEqual(["allow_once", "decline"]);
+  for (const from of [SAM, LEE, NOBODY])
+    expect(f.answer(turnId, up.id, "allow_once", from)).toBe(ONLY_THEIRS);
+  expect(f.answer(turnId, up.id, "allow_once")).toBeNull();
+  expect(await f.over(turnId)).toBe("finished");
+  expect(f.opened).toHaveLength(1);
+  expect(f.opened[0]).toMatchObject({ asksEveryTime: true, ownFolderOnly: true });
+
+  await f.over(f.mine(taskId, [say("Hello.")], LEE));
+  expect(f.opened).toHaveLength(2);
+  expect(f.opened[1]).toMatchObject({ permissionMode: "ask", asksEveryTime: true });
+  expect(f.opened[1]!.ownFolderOnly).toBeUndefined();
 });
 
 it("#4187: a bot set to never ask still asks for each change, command and web address, and nothing can be allowed for good", async () => {
@@ -980,6 +1013,227 @@ it("#4187: the card of a command or a web page says that allowing it closes the 
   await f.over(none.turnId);
 });
 
+/** Puts up one more card beside those open in the turn, and gives its id. */
+const beside = (f: Engine, turnId: string, action?: Frame, requestId = "beside") => {
+  f.commit("turn.request", {
+    turnId,
+    requestId,
+    kind: "approval",
+    prompt: "Beside",
+    options: YES_NO,
+    status: "open",
+    ...(action && { action }),
+  });
+  return requestId;
+};
+const COMMAND = { kind: "command", command: "ls" };
+const WEB = { kind: "tool", tool: "WebFetch" };
+/** What the card says of the accounts, as the record sends it to a device that joins now. */
+const says = (f: Engine, taskId: string, requestId: string) => {
+  const { requests } = f.record.snapshot(taskId);
+  const { accountsClosed, action, status } = requests.find((each) => each.id === requestId)!;
+  return { status, closes: action?.closesAccounts, closed: accountsClosed };
+};
+const CLOSES = { status: "open", closes: true, closed: undefined };
+const QUIET = { status: "open", closes: undefined, closed: undefined };
+const SAYS_CLOSED = { status: "open", closes: undefined, closed: true };
+
+it("#4187: with two cards open, once one yes closes the accounts, the other says so before it can be allowed", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
+  const first = (await f.card(turnId)).id;
+  const others = [
+    beside(f, turnId, WEB, "page"),
+    beside(f, turnId, { kind: "file_change", paths: ["notes.md"] }, "file"),
+    beside(f, turnId, undefined, "tool-note"),
+  ];
+  expect(others.map((id) => says(f, taskId, id))).toEqual([CLOSES, QUIET, QUIET]);
+  const answer = { optionId: "allow_once" };
+  const { events } = f.commit("request.answer", { turnId, requestId: first, answer }, APP);
+  // One commit holds the yes and what each other card says from then on.
+  expect(events.map(({ kind, payload }) => [kind, payload.requestId])).toEqual([
+    ["request.answered", first],
+    ...others.map((id) => ["request.accounts-closed", id]),
+  ]);
+  expect(others.map((id) => says(f, taskId, id))).toEqual(others.map(() => SAYS_CLOSED));
+  // What each asks for stays as it was, and it can still be allowed.
+  expect(f.requests(turnId).find(({ id }) => id === "page")?.action).toMatchObject(WEB);
+  const next = f.commit("request.answer", { turnId, requestId: "page", answer }, APP);
+  expect(next.events.map(({ kind }) => kind)).toEqual(["request.answered"]);
+  await f.over(turnId);
+});
+
+it("#4187: with two cards open, a no to one leaves the other as it was", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, [...asks("run", "command", "ls"), calendar()]);
+  const first = (await f.card(turnId)).id;
+  const other = beside(f, turnId, WEB);
+  expect(f.answer(turnId, first, "decline")).toBeNull();
+  expect(says(f, taskId, other)).toEqual(CLOSES);
+  await vi.waitFor(() => expect(says(f, taskId, f.asked)).toEqual(QUIET), WAIT);
+  expect(f.answer(turnId, f.asked, "decline")).toBeNull();
+  await f.over(turnId);
+});
+
+it("#4187: a page read without asking while a card is open is said on that card too", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
+  const { id } = await f.card(turnId);
+  expect(says(f, taskId, id)).toEqual(CLOSES);
+  const item = { itemId: "side", kind: "tool_call", title: "WebFetch", status: "completed" };
+  const { events } = f.commit("turn.item", { turnId, ...item });
+  expect(events.map(({ kind }) => kind)).toContain("request.accounts-closed");
+  expect(says(f, taskId, id)).toEqual(SAYS_CLOSED);
+  expect(f.answer(turnId, id, "decline")).toBeNull();
+  await f.over(turnId);
+});
+
+it("#4187: with no account to close, or in another Owner's chat, a yes to one card adds nothing to the other", async () => {
+  for (const theirs of [false, true]) {
+    const f = await open({ team: true });
+    if (theirs) f.grant("calendar-read", "allow");
+    const from = theirs ? SAM : APP;
+    const { turnId, taskId } = f.ask(f.working(from), asks("run", "command", "ls"));
+    const first = (await f.card(turnId)).id;
+    const other = beside(f, turnId, WEB);
+    expect(f.answer(turnId, first, "allow_once", from)).toBeNull();
+    expect(f.record.view((state) => state.outside(taskId))).toBe("command");
+    expect(says(f, taskId, other)).toEqual(QUIET);
+    await f.over(turnId);
+  }
+});
+
+it("#4187: a card that speaks of the accounts says they are closed also when the bot may use none by then", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, [calendar()]);
+  await f.card(turnId);
+  const [first, other] = [beside(f, turnId, COMMAND, "first"), beside(f, turnId, WEB, "other")];
+  f.grant("calendar-read", "off");
+  expect(says(f, taskId, other)).toEqual(CLOSES);
+  expect(f.answer(turnId, first, "allow_once")).toBeNull();
+  expect(says(f, taskId, other)).toEqual(SAYS_CLOSED);
+  expect(says(f, taskId, f.asked)).toEqual({ ...SAYS_CLOSED, status: "closed" });
+  await f.over(turnId);
+});
+
+it("#4187: someone else's message that waits for its turn changes no card, as it can still be taken back", async () => {
+  const { f, linked } = await atWork({ team: true });
+  const { turnId, taskId } = f.ask(linked, [calendar()]);
+  await f.card(turnId);
+  const other = beside(f, turnId, COMMAND);
+  const { receipt } = f.commit("message.send", { taskId, text: "And mine?" }, SAM);
+  const waiting = f.record.view((state) => state.turnOfMessage(receipt.made[0]!))!;
+  expect(waiting.status).toBe("queued");
+  const asWere = () => {
+    expect(says(f, taskId, other)).toEqual(CLOSES);
+    expect(says(f, taskId, f.asked)).toEqual(QUIET);
+  };
+  asWere();
+  f.commit("queued.cancel", { messageId: receipt.made[0]! }, SAM);
+  asWere();
+  expect(f.answer(turnId, f.asked, "allow_request")).toBeNull();
+  await f.over(turnId);
+  expect(f.calls(turnId)[0]!.status).toBe("completed");
+});
+
+it("#4187: a yes that closes the accounts is said on the other cards also while such a message waits", async () => {
+  const { f, linked } = await atWork({ team: true });
+  const { turnId, taskId } = f.ask(linked, [calendar()]);
+  await f.card(turnId);
+  const [first, other] = [beside(f, turnId, COMMAND, "first"), beside(f, turnId, WEB, "other")];
+  const { receipt } = f.commit("message.send", { taskId, text: "And mine?" }, SAM);
+  expect(f.answer(turnId, first, "allow_once")).toBeNull();
+  f.commit("queued.cancel", { messageId: receipt.made[0]! }, SAM);
+  expect(says(f, taskId, other)).toEqual(SAYS_CLOSED);
+  expect(says(f, taskId, f.asked)).toEqual({ ...SAYS_CLOSED, status: "closed" });
+  await f.over(turnId);
+});
+
+it("#4187: once the card for an account closed with the accounts, the run's time counts on", async () => {
+  const { f, linked } = await atWork();
+  f.commit("settings.set", { turnLimitMinutes: 3 });
+  const { turnId } = f.ask(linked, [calendar(), { type: "pause", ms: 1 }]);
+  await f.card(turnId);
+  expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
+  await vi.waitFor(() => expect(f.calls(turnId)[0]!.status).toBe("failed"), WAIT);
+  f.clock.advance(4 * 60_000);
+  await f.over(turnId);
+  expect(f.record.view((state) => state.turn(turnId))).toMatchObject({ stopReason: "limit" });
+});
+
+it("#4187: an agent's program can't say on a card of its own that the accounts are closed", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
+  await f.card(turnId);
+  const other = beside(f, turnId, { ...COMMAND, accountsClosed: true });
+  expect(says(f, taskId, other)).toEqual(CLOSES);
+  await f.press(turnId, "decline").catch(() => f.answer(turnId, "card-run", "decline"));
+  await f.over(turnId);
+});
+
+it("#4187: an email's card stays as it is once the accounts are closed, and Send still sends that email", async () => {
+  const { f, linked } = await atWork();
+  f.grant("send", "ask");
+  const mail = { account: DESK, to: ["kit@example.com"], subject: "Hi", body: "Hello" };
+  const { turnId, taskId } = f.ask(linked, [tool("send_gmail", mail)]);
+  const up = await f.card(turnId);
+  const other = beside(f, turnId, COMMAND);
+  expect(f.answer(turnId, other, "allow_once")).toBeNull();
+  expect(says(f, taskId, up.id)).toEqual(QUIET);
+  const answer = { optionId: "send" };
+  const { digest } = up.action!.mail!;
+  f.record.pendingMail.get(up.id)!.approvedBy = "owner";
+  f.commit("request.answer", { turnId, requestId: up.id, answer, digest }, APP);
+  await f.over(turnId);
+  expect(f.fake.sent).toHaveLength(1);
+});
+
+it("#4187: an email whose file changes after the accounts closed sends nothing and its card ends, and no newer one opens", async () => {
+  const { f, linked } = await atWork();
+  f.grant("send", "ask");
+  const rota = join(f.before().botsRoot, "maple", "rota.txt");
+  writeFileSync(rota, "Monday: Kit\n");
+  const mail = { account: DESK, to: ["kit@example.com"], subject: "Rota", body: "Attached" };
+  const { turnId } = f.ask(linked, [
+    tool("send_gmail", { ...mail, files: ["rota.txt"] }),
+    tool("send_gmail", { ...mail, subject: "Newer" }, "newer"),
+  ]);
+  const up = await f.card(turnId);
+  expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
+  writeFileSync(rota, "Monday: Sam\n");
+  const answer = { optionId: "send" };
+  const { digest } = up.action!.mail!;
+  f.record.pendingMail.get(up.id)!.approvedBy = "owner";
+  f.commit("request.answer", { turnId, requestId: up.id, answer, digest }, APP);
+  await f.over(turnId);
+  expect(f.fake.sent).toEqual([]);
+  const mails = f.requests(turnId).flatMap((each) => each.action?.mail ?? []);
+  expect(mails).toMatchObject([{ subject: "Rota", state: "voided" }]);
+  const [first, newer] = f.calls(turnId);
+  expect(first).toMatchObject({ status: "failed", detail: expect.stringContaining("rota.txt") });
+  expect(newer).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining(CLOSED.command),
+  });
+});
+
+it("#4187: an email whose chat closes to the accounts while it is being made opens no card", async () => {
+  const { f, linked } = await atWork();
+  f.grant("send", "ask");
+  const mail = { account: DESK, to: ["kit@example.com"], subject: "Hi", body: "Hello" };
+  // A web page is allowed once the call was let through, and before its card.
+  const begin = f.record.beginConnectionAccess.bind(f.record);
+  vi.spyOn(f.record, "beginConnectionAccess").mockImplementationOnce((access) => {
+    expect(f.answer(turnId, beside(f, turnId, WEB), "allow_once")).toBeNull();
+    return begin(access);
+  });
+  const { turnId } = f.ask(linked, [tool("send_gmail", mail)]);
+  await f.over(turnId);
+  expect(f.requests(turnId).map((each) => each.id)).toEqual(["beside"]);
+  expect(f.calls(turnId).map((each) => each.status)).toEqual(["failed"]);
+  expect(f.fake.sent).toEqual([]);
+});
+
 it("#4187: another Owner's card says nothing of accounts that aren't theirs", async () => {
   const f = await open({ team: true });
   f.grant("calendar-read", "allow");
@@ -1196,23 +1450,17 @@ it("#4187: a page the person said no to closes nothing", async () => {
   expect(f.calls(turnId)[0]!.status).toBe("completed");
 });
 
-it("#4187: a page read while the accounts card waits closes them too", async () => {
+it("#4187: a page read while the accounts card waits closes them, and that card with them", async () => {
   const { f, linked } = await atWork();
-  const { turnId } = f.ask(linked, [calendar(), say("Nothing.")]);
+  const { turnId, taskId } = f.ask(linked, [calendar(), say("Nothing.")]);
   await f.card(turnId);
-  const id = "side-page";
-  f.commit("turn.request", {
-    turnId,
-    requestId: id,
-    kind: "approval",
-    prompt: "https://example.com",
-    options: YES_NO,
-    status: "open",
-    action: { kind: "tool", tool: "WebFetch" },
-  });
-  expect(f.answer(turnId, id, "allow_once")).toBeNull();
-  expect(f.answer(turnId, f.asked, "allow_request")).toBeNull();
+  expect(f.answer(turnId, beside(f, turnId, WEB), "allow_once")).toBeNull();
+  expect(says(f, taskId, f.asked)).toEqual({ ...SAYS_CLOSED, status: "closed" });
+  expect(f.answer(turnId, f.asked, "allow_request")).not.toBeNull();
   await f.over(turnId);
+  // The chat says why, once, and offers a new one.
+  expect(f.lines(taskId).filter((each) => each === CLOSED.page)).toHaveLength(1);
+  expect(f.offers).toEqual([[turnId, CLOSED.page]]);
   expect(f.calls(turnId)[0]).toMatchObject({
     status: "failed",
     detail: expect.stringContaining(CLOSED.page),
@@ -1234,6 +1482,71 @@ it("#4187: a command and another server's tool close the accounts too, each with
   }
 });
 
+/** A helper, as its adapter reports one that started with no card. */
+const helper = (name = "Agent"): ScriptStep[] => {
+  const shown = { type: "work", id: `help-${name}`, kind: "tool_call", title: name } as const;
+  return [shown, { ...shown, status: "completed" }];
+};
+
+it("#4187: a helper that started with no card closes nothing by itself", async () => {
+  for (const name of ["Agent", "Task"]) {
+    const { f, linked } = await atWork();
+    const { turnId, taskId } = f.ask(linked, [...helper(name), calendar(), say("Lunch.")]);
+    await f.press(turnId, "allow_request");
+    await f.over(turnId);
+    expect(f.calls(turnId)[0]!.status, name).toBe("completed");
+    expect(f.record.view((state) => state.outside(taskId))).toBeUndefined();
+    // The next message of the chat neither.
+    const next = f.ask(linked, [calendar()]);
+    await f.press(next.turnId, "allow_request");
+    await f.over(next.turnId);
+    expect(f.calls(next.turnId)[0]!.status, name).toBe("completed");
+  }
+});
+
+it("#4187: what a helper did counts as the bot's own does: a page, a command, another server's tool", async () => {
+  for (const [steps, how] of [
+    [page(), "page"],
+    [asks("run", "command", "curl https://example.com"), "command"],
+    [asks("mail", "tool", "mcp__mail__read"), "words"],
+  ] as const) {
+    const { f, linked } = await atWork();
+    const { turnId, taskId } = f.ask(linked, [...helper(), ...steps, calendar()]);
+    await f.press(turnId, "allow_once");
+    await f.over(turnId);
+    expect(f.calls(turnId)[0]!.status, how).toBe("failed");
+    expect(f.record.view((state) => state.outside(taskId))).toBe(how);
+    expect(f.lines(taskId)[0]).toBe(CLOSED[how]);
+  }
+});
+
+it("#4187: a helper the person was asked about closes the accounts once allowed, and not when they said no", async () => {
+  for (const [option, closed] of [
+    ["allow_once", true],
+    ["decline", false],
+  ] as const) {
+    const { f, linked } = await atWork();
+    const { turnId, taskId } = f.ask(linked, [...asks("help", "tool", "Agent"), calendar()]);
+    await f.press(turnId, option);
+    if (!closed) await f.press(turnId, "allow_request");
+    await f.over(turnId);
+    expect(f.calls(turnId)[0]!.status, option).toBe(closed ? "failed" : "completed");
+    expect(f.record.view((state) => state.outside(taskId))).toBe(closed ? "words" : undefined);
+  }
+});
+
+it("#4187: a helper of an ordinary run in the same chat counts, as not all it did is told of", async () => {
+  const { f, linked } = await atWork();
+  const first = f.ask(linked);
+  await f.over(first.turnId);
+  await f.over(f.mine(first.taskId, helper()));
+  const next = f.ask(linked, [calendar()]);
+  await f.over(next.turnId);
+  expect(next.taskId).toBe(first.taskId);
+  expect(f.requests(next.turnId)).toEqual([]);
+  expect(f.calls(next.turnId)[0]!.status).toBe("failed");
+});
+
 it("#4187: the engine's own tools that show something from outside the chat close the accounts, and so does one nobody named yet", async () => {
   for (const [name, closed] of [
     ["read_t3_thread", true],
@@ -1245,11 +1558,12 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     await f.card(turnId);
     const item = { itemId: "side", kind: "tool_call", title: name, status: "completed" };
     f.commit("turn.item", { turnId, ...item, engineTool: name });
-    expect(f.answer(turnId, f.asked, "allow_request")).toBeNull();
+    // Closed with the accounts, its card takes no yes any more.
+    expect(f.answer(turnId, f.asked, "allow_request") !== null, name).toBe(closed);
     await f.over(turnId);
     expect(f.calls(turnId)[0]!.status, name).toBe(closed ? "failed" : "completed");
   }
-  const offered = [...TOOLS, setMacLevel, ...T3_CODE_TOOLS].map((each) => each.name);
+  const offered = [...TOOLS, setMacAccess, setMacLevel, ...T3_CODE_TOOLS].map((each) => each.name);
   expect(offered.filter((name) => !ENGINE_INSIDE.includes(name))).toEqual([
     "start_task",
     "message_bot",
@@ -1310,6 +1624,9 @@ it("#4187: someone else who wrote in the chat closes the accounts there", async 
   await f.over(next.turnId);
   expect(f.requests(next.turnId)).toEqual([]);
   expect(f.lines(first.taskId)).toContain(CLOSED.words);
+  // Said by that line alone: the chat gets none of the kind an owner's own chat does.
+  const { messages } = f.record.snapshot(first.taskId);
+  expect(messages.map(({ line }) => line?.kind)).not.toContain("accounts-ended");
 });
 
 /** The person's message from the chat straight to Cedar, whose run does `steps`: that run. */
@@ -1349,7 +1666,7 @@ it("#4187: an answer of another bot that comes late closes them for the request 
   ]);
   const { id: requestId } = await f.card(cedar);
   const { turnId } = f.ask(linked, [calendar()]);
-  await f.card(turnId);
+  const { id: account } = await f.card(turnId);
   const answered = { turnId: cedar, requestId, answer: { text: "Go on" } };
   f.commit("request.answer", answered, APP);
   // It comes back while the request still waits for its card.
@@ -1360,7 +1677,7 @@ it("#4187: an answer of another bot that comes late closes them for the request 
       ),
     WAIT,
   );
-  await f.press(turnId, "allow_request");
+  expect(says(f, first.taskId, account)).toEqual({ ...SAYS_CLOSED, status: "closed" });
   await f.over(turnId);
   expect(f.calls(turnId)[0]).toMatchObject({
     status: "failed",
@@ -1415,6 +1732,22 @@ it("#4187: a page read in one thread closes the accounts in that chat alone, unt
   expect(await uses(one)).toBe("completed");
 });
 
+it("#3617: with a team, what someone else changed of the bot is said in the first chat that can use the accounts", async () => {
+  const { f, linked } = await atWork({ team: true });
+  const { turnId, taskId } = f.ask(linked, page());
+  await f.press(turnId, "allow_once");
+  await f.over(turnId);
+  f.commit("bot.update", { botId: "maple", rules: { deny: ["web"] } }, SAM);
+  const next = f.ask(linked);
+  await f.over(next.turnId);
+  expect(next.taskId).toBe(taskId);
+  expect(f.lines(taskId)).not.toContain("Maple was changed.");
+  f.chat.newChat(linked.id, null);
+  const fresh = f.ask(linked);
+  await f.over(fresh.turnId);
+  expect(f.lines(fresh.taskId)).toContain("Maple was changed.");
+});
+
 it("#4187: a new chat can use the accounts again", async () => {
   const { f, linked } = await atWork();
   const first = f.ask(linked, page());
@@ -1439,7 +1772,7 @@ it("#4187: an ordinary run in the chat uses no account, and a request there with
 });
 
 it("#4187: its tools are a list of its own, and any other is refused when called", async () => {
-  const { f, linked } = await atWork();
+  const { f, linked } = await atWork({ mac: true });
   const { turnId } = f.ask(linked, asks("ls", "command", "ls"));
   await f.card(turnId);
   const { bearerToken, url } = f.opened[0]!.toolServer!;
@@ -1486,6 +1819,8 @@ it("#4187: its tools are a list of its own, and any other is refused when called
     ["sign_in_agent", { agent: "claude" }],
     ["set_bot_model", { model: "x" }],
     ["computer", {}],
+    ["set_mac_access", { without_asking: true }],
+    ["set_mac_access", { without_asking: false }],
   ] as const)
     expect(await post("tools/call", { name, arguments: input }), name).not.toMatchObject({
       result: { content: expect.anything(), isError: undefined },

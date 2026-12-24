@@ -1,7 +1,7 @@
 // The dialog of bots.md section 2: New bot, Settings and confirmations. A
 // native modal <dialog>: what is behind it is inert and Tab stays inside.
 // Escape closes it, unless something inside it (a menu) handled Escape
-// first; focus returns to the control that opened it.
+// first; focus returns to the control that opened it, or to the chat once that control is gone.
 
 import {
   createContext,
@@ -13,6 +13,8 @@ import {
   type RefObject,
   type ReactNode,
 } from "react";
+import { focusChat } from "../chat-focus.ts";
+import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
 
 /**
  * Set while the dialogs inside wait out of sight: each stays as it was, closed, and opens again
@@ -20,9 +22,6 @@ import {
  * shown, so Settings comes first and the first run is never dismissed by it.
  */
 export const DialogsWait = createContext(false);
-
-/** The open dialogs, in the order they opened: the last is the one in use. */
-const opened: HTMLDialogElement[] = [];
 
 /**
  * Only the dialog in use shows: one it opened over stays open, as it was, out of sight, until it is
@@ -33,12 +32,14 @@ function markUnder() {
     if (dialog === opened.at(-1)) delete dialog.dataset.under;
     else dialog.dataset.under = "";
   }
+  noteTop();
 }
 
 function show(dialog: HTMLDialogElement) {
   if (!dialog.open) dialog.showModal();
   if (!opened.includes(dialog)) opened.push(dialog);
   markUnder();
+  if (dialog.tabIndex === -1 && dialog.hasAttribute("tabindex")) return dialog.focus();
   if (dialog.getClientRects().length > 0) return focusInside(dialog);
   // Opened in a pane that is shown just after it, as a Settings page is where one pane shows at a
   // time: nothing in it can take focus until that is drawn.
@@ -63,6 +64,7 @@ export function Dialog({
   children,
   testId,
   role,
+  focusSelf,
 }: {
   fallbackFocus?: RefObject<HTMLElement | null> | undefined;
   kind: "create" | "picture" | "settings" | "confirm" | "delete" | "copy" | "page";
@@ -72,6 +74,8 @@ export function Dialog({
   children: ReactNode;
   testId?: string;
   role?: "alertdialog" | undefined;
+  /** It opens by itself: the keyboard starts on the dialog, so no key answers it. */
+  focusSelf?: true;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
@@ -80,6 +84,7 @@ export function Dialog({
   });
   // The control that opened it, as it was when the dialog first rendered.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  const [since] = useState(() => () => onTopSince(ref.current));
   const waits = useContext(DialogsWait);
   const waitsNow = useRef(waits);
   useEffect(() => {
@@ -93,6 +98,8 @@ export function Dialog({
         // Behind a dialog still open, the browser does not let it take focus: nothing happens.
         if (opener?.isConnected && !opener.closest("[inert]")) opener.focus();
         else if (fallback?.isConnected) fallback.focus();
+        // It went while the dialog was open, as Work's controls do when Work closes.
+        else if (opener) focusChat();
       });
     };
   }, [opener, fallbackFocus]);
@@ -122,6 +129,7 @@ export function Dialog({
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       role={role}
+      tabIndex={focusSelf && -1}
       data-testid={testId}
       onBlur={(event) => {
         // Its ring said only that nothing inside could take focus as it opened.
@@ -160,7 +168,7 @@ export function Dialog({
         }
       }}
     >
-      {children}
+      <OnTopSince.Provider value={since}>{children}</OnTopSince.Provider>
     </dialog>
   );
 }

@@ -31,6 +31,9 @@ export const MOVE_WORDS = {
   waiting: "Waiting",
   didntMove: "Didn't move",
   removedThere: (name: string, to: string) => `${name} was removed on ${to}.`,
+  /** It was closed to some of the bots it left, and those aren't there. */
+  closedToAll: (name: string, to: string) =>
+    `${name} takes messages from no other bot on ${to}. You can change that in its settings.`,
   canClose: "You can close this. The move goes on.",
   waitingAllow: (to: string) =>
     `Allow it on ${to}, in its Settings › Computers. The move goes on once it does.`,

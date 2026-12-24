@@ -11,6 +11,7 @@ import {
   type Bot,
   type BridgeCommand,
   type ClawtrateState,
+  type Routine,
 } from "@clawtrate/core";
 import "./row-gestures.ts";
 import { createElement } from "react";
@@ -1151,6 +1152,107 @@ it("#3369: a scoped All bots list keeps the engine rows and explains omissions w
     "2 more routines than Clawtrate keeps. Choose a bot to see all of its routines.",
   );
   expect(send).not.toHaveBeenCalled();
+});
+
+/** Noon UTC, a one-time routine due at 9:00 that day, and its bot Otto, whose folder is missing. */
+function folderGone(missing = true) {
+  const state = fixture();
+  const due = Date.UTC(2026, 10, 29, 9);
+  const schedule = {
+    kind: "at" as const,
+    at: new Date(due).toISOString(),
+    expr: null,
+    tz: "UTC",
+    everyMs: null,
+    name: null,
+  };
+  const once: Routine = { ...active, schedule, nextRunAt: due };
+  state.bots = [{ ...bot, name: "Otto", ...(missing && { missingFolder: "/Volumes/Work/otto" }) }];
+  state.tasksByBot = { [bot.id]: [{ ...task, isMain: true }] } as ClawtrateState["tasksByBot"];
+  state.routines.routines = [once];
+  return { state, once };
+}
+const WAITS = "Was due today at 9:00 AM. It runs once Otto's folder is back.";
+/** What the screen says, with plain spaces where the time has a narrow one. */
+const said = () => tree().replaceAll("\u202f", " ");
+
+it("#5038: a one-time routine due while its bot's folder is missing says since when it waits, on its row and its page, and opens the bot's chat", async () => {
+  const { state, once } = folderGone();
+  send.mockResolvedValue(EMPTY);
+  await render(state, null, undefined, null);
+  expect(said()).toContain(WAITS);
+  expect(said()).not.toContain("Next today");
+  expect(spoken(row(`routine-${once.id}`))).toMatch(
+    /^Otto, Check notes, .+, Was due today at 9:00\sAM\. It runs once Otto's folder is back\.$/u,
+  );
+  const [open] = labels("Open chat");
+  expect(modifierOf(open!.props, "accessibilityLabel")).toBe("Open chat, Otto");
+  await press(open!);
+  expect(onTask).toHaveBeenLastCalledWith({ botId: bot.id, key: KEY });
+
+  await render(state, once.id);
+  expect(said()).toContain(WAITS);
+  expect(said()).not.toContain("Next run");
+  expect(said()).toContain("No runs yet.");
+  expect(labels("Open chat")).toHaveLength(1);
+  onTask.mockReset();
+  await press(labels("Open chat")[0]!);
+  expect(onTask).toHaveBeenCalledWith({ botId: bot.id, key: KEY });
+
+  // One due days ago says its date.
+  state.routines.routines = [{ ...once, nextRunAt: Date.UTC(2026, 10, 3, 9) }];
+  await render(state, null);
+  expect(said()).toContain("Was due Nov 3 at 9:00 AM.");
+});
+
+it("#5038: the line is gone once the routine ran, its time was moved, or it was paused or deleted", async () => {
+  const { state, once } = folderGone();
+  send.mockResolvedValue(EMPTY);
+  const ran = { enabled: false, nextRunAt: null, lastRunAt: NOW, lastStatus: "ok" as const };
+  const moved = { nextRunAt: Date.UTC(2026, 10, 30, 9) };
+  for (const change of [ran, moved, { enabled: false }]) {
+    const shown = {
+      ...state,
+      routines: { ...state.routines, routines: [{ ...once, ...change }] },
+    };
+    for (const id of [null, once.id]) {
+      await render(shown, id);
+      expect(said()).toContain("Check notes");
+      expect(said()).not.toMatch(/Was due|Open chat/u);
+    }
+  }
+  await render(state, once.id);
+  expect(said()).toContain(WAITS);
+  await render({
+    ...state,
+    routines: {
+      ...state.routines,
+      routines: [],
+      removed: { id: once.id, ranOnce: false, runAt: null },
+    },
+  });
+  expect(said()).toContain("This routine was deleted.");
+  expect(said()).not.toMatch(/Was due|Open chat/u);
+});
+
+it("#5038: a repeating routine, and one whose bot has its folder, are as they were", async () => {
+  send.mockResolvedValue(EMPTY);
+  for (const id of [null, active.id]) {
+    const [missing, present] = [true, false].map((each) => {
+      const { state } = folderGone(each);
+      state.routines.routines = [active];
+      return state;
+    });
+    await render(present!, id);
+    const before = tree();
+    await render(missing!, id);
+    expect(tree()).toBe(before);
+    const { state } = folderGone(false);
+    await render(state, id);
+    expect(said()).not.toMatch(/Was due|Open chat/u);
+  }
+  await render(folderGone(false).state, active.id);
+  expect(said()).toContain("Next run");
 });
 
 /** The page on a pushed screen: what it sets in the system's navigation bar. */

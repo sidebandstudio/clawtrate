@@ -7,32 +7,86 @@ import type {
   AllowedAction,
   Bot,
   BotRulesChange,
+  ClawtrateBridge,
   WorkspaceEntry,
   WorkspacePage,
 } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AllowedList } from "./AllowedList.tsx";
-import { StateDot } from "./parts.tsx";
+import { Select, StateDot } from "./parts.tsx";
 import {
   ALLOWED_LABEL,
   allowedLead,
+  ASK_FIRST_GROUP,
+  askFirstAround,
+  askFirstLead,
+  type AskOffer,
+  askRows,
+  cantAskNote,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
+  pageSummary,
+  RULE_KINDS,
+  type RuleChoiceKind,
+  RULES_AGENTS,
   RULES_APART,
   RULES_LABEL,
   ruleChoices,
   ruleRows,
   rulesLead,
-  rulesSummary,
+  stopsLine,
+  toolChoices,
+  takenIn,
   toolsLater,
   withOnlyFiles,
   withRule,
 } from "./rule-words.ts";
 
-export function RulesRow({ bot, onOpen }: { bot: Bot; onOpen: () => void }) {
+const folderStarts = new WeakMap<ClawtrateBridge, Set<(page: WorkspacePage) => void>>();
+
+/** Hear of each folder's first page this file reads on `bridge`, until the returned stop is called. */
+export function onFolderStart(
+  bridge: ClawtrateBridge,
+  heard: (page: WorkspacePage) => void,
+): () => void {
+  const set = folderStarts.get(bridge) ?? new Set();
+  folderStarts.set(bridge, set.add(heard));
+  return () => void set.delete(heard);
+}
+
+/**
+ * A folder's first page, read outside the Files tab. The engine client keeps one mark per page
+ * number for each window, so this read replaces the mark that the Files tab's Show more starts from
+ * when both first pages hold as many entries. The Files tab hears of the page, so its next Show
+ * more goes on from the names the mark now follows (`useWorkspaceFolder`).
+ */
+export function readFolderStart(
+  bridge: ClawtrateBridge,
+  botId: string,
+  path: string,
+): Promise<WorkspacePage> {
+  return bridge.invoke({ type: "listWorkspace", botId, path, offset: 0 }).then((page) => {
+    for (const heard of folderStarts.get(bridge) ?? []) heard(page);
+    return page;
+  });
+}
+
+export function RulesRow({
+  bot,
+  held,
+  changed,
+  onOpen,
+}: {
+  bot: Bot;
+  /** What its program can be asked about first (`AskOffer`). */
+  held: readonly string[] | undefined;
+  /** Who last changed a rule, or what it may do without asking. */
+  changed: string | null;
+  onOpen: () => void;
+}) {
   return (
     <dl className="facts b-solo">
       <div>
@@ -40,9 +94,10 @@ export function RulesRow({ bot, onOpen }: { bot: Bot; onOpen: () => void }) {
           <span className="b-open-body">
             <span className="b-row-main">
               <span>{RULES_LABEL}</span>
+              {changed && <small>{changed}</small>}
             </span>
             <span className="b-open-value" data-testid="bot-rules-summary">
-              <span>{rulesSummary(bot.rules)}</span>
+              <span>{pageSummary(bot, held)}</span>
             </span>
           </span>
           <ChevronIcon />
@@ -59,7 +114,9 @@ export function BotRules({
   name,
   agent,
   admin,
+  changed,
   save,
+  ask,
   remove,
   onBack,
 }: {
@@ -68,8 +125,23 @@ export function BotRules({
   /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
   agent: string | null;
   admin: boolean;
-  /** Writes the bot's rules whole, null for none; `said` is announced once they are. */
-  save: (rules: BotRulesChange | null, said: string) => Promise<void>;
+  /** Who last changed the rules, and what the bot may do without asking. */
+  changed: { rules: string | null; allowed: string | null };
+  /**
+   * Writes the bot's rules whole, null for none, and takes `unask` off what it asks about first;
+   * `said` is announced once they are.
+   */
+  save: (rules: BotRulesChange | null, said: string, unask?: string[]) => Promise<void>;
+  /** Where a tool can be asked about first; absent on an engine that can't, for the page without it. */
+  ask?: {
+    offer: AskOffer;
+    /** Whether T3 Code is on, whose tools are then offered. */
+    t3Code: boolean;
+    /** Adds to and takes off the bot's list; `said` is announced once it is. */
+    save: (change: { add: string[]; remove: string[] }, said: string) => Promise<void>;
+    /** Has the engine look at the agent programs on its computer again. */
+    look: () => Promise<void>;
+  };
   /** Takes an action off what the bot does without asking. */
   remove: (action: AllowedAction) => Promise<void>;
   onBack: () => void;
@@ -78,12 +150,13 @@ export function BotRules({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [choice, setChoice] = useState("");
+  const [picking, setKind] = useState<RuleChoiceKind>("deny");
   // shortcut: the folder's first page at its top level only; a deeper path waits for a tree picker.
   const [entries, setEntries] = useState<readonly WorkspaceEntry[] | null>(null);
   const [picked, setPicked] = useState<readonly string[] | null>(null);
   useEffect(() => {
     let live = true;
-    bridge.invoke({ type: "listWorkspace", botId: bot.id, path: "", offset: 0 }).then(
+    readFolderStart(bridge, bot.id, "").then(
       (page: WorkspacePage) => live && setEntries(page.entries),
       () => live && setEntries([]),
     );
@@ -92,7 +165,20 @@ export function BotRules({
     };
   }, [bridge, bot.id]);
 
-  const write = (rules: BotRulesChange | null, said: string) => run(() => save(rules, said));
+  // Its program may have been updated since the engine last looked: the bot's row then says so.
+  const [look] = useState(() =>
+    ask?.offer.connected === "needs-update" && bot.worksOn === undefined ? ask.look : null,
+  );
+  const looked = useRef(false);
+  useEffect(() => {
+    if (look === null || looked.current) return;
+    looked.current = true;
+    // Not looked: the page says what it said before.
+    look().catch(() => {});
+  }, [look]);
+
+  const write = (rules: BotRulesChange | null, said: string, unask?: string[]) =>
+    run(() => save(rules, said, unask));
   const run = (change: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -100,6 +186,7 @@ export function BotRules({
       () => {
         setBusy(false);
         setChoice("");
+        setKind("deny");
         setPicked(null);
       },
       (failure: unknown) => {
@@ -110,7 +197,36 @@ export function BotRules({
   };
 
   const rows = ruleRows(bot.rules, agent, name);
-  const choices = ruleChoices(bot);
+  const askFirst = bot.askFirst ?? [];
+  const asked = ask ? askRows(askFirst, bot.rules?.deny, ask.offer.held) : [];
+  const lines = ask ? toolChoices(bot, agent, ask.offer, ask.t3Code) : [];
+  const choices = ask
+    ? lines.map(({ key, title, detail }) => ({
+        value: key,
+        label: title,
+        ...(detail !== null && { note: detail }),
+      }))
+    : ruleChoices(bot).map((each) => ({
+        value: each.pattern,
+        label: each.title,
+        note: each.detail,
+      }));
+  const line = lines.find((each) => each.key === choice);
+  // What can be asked about may change while the page is open.
+  const kind = line?.asks ? picking : "deny";
+  // Neither shows for a program that can't be held to it, but files already set, to take off.
+  const ruled = agent !== null && RULES_AGENTS.includes(agent);
+  const filesShown = ruled || bot.rules?.writeOnly !== undefined;
+  const runs = bot.rules?.deny.includes("shell") !== true;
+  const cantAsk = ask ? cantAskNote(line, agent, bot, ask.offer, name) : null;
+  const add = () => {
+    if (!ask) return write(withRule(bot.rules, choice), "Rule added");
+    if (!line) return;
+    const taken = takenIn(line, askFirst);
+    if (kind === "ask")
+      return run(() => ask.save({ add: line.patterns, remove: taken }, "Rule added"));
+    write(withRule(bot.rules, ...line.patterns), "Rule added", taken);
+  };
   const files = picked ?? bot.rules?.writeOnly ?? [];
   const off = !admin || busy;
   return (
@@ -163,6 +279,50 @@ export function BotRules({
           ))}
         </ul>
       )}
+      {changed.rules && <p className="b-hint">{changed.rules}</p>}
+      {bot.allowed === undefined && changed.allowed && <p className="b-hint">{changed.allowed}</p>}
+      {ask && asked.length > 0 && (
+        <>
+          <div className="b-rule-ask">
+            <h4 className="b-group">{ASK_FIRST_GROUP}</h4>
+            {/* Only where the bot can run programs is there another way. */}
+            {runs && <InfoTip id="rule-ask-around" about={ASK_FIRST_GROUP} />}
+          </div>
+          {runs && <InfoCard id="rule-ask-around">{askFirstAround(name)}</InfoCard>}
+          <p className="b-hint">{askFirstLead(name)}</p>
+          <ul
+            className="facts b-rules"
+            aria-label={`What ${name} asks about first`}
+            data-testid="bot-ask-first-tools"
+          >
+            {asked.map((row) => {
+              const stops = stopsLine(row, agent, bot, ask.offer, name);
+              return (
+                <li key={row.key} className="b-row">
+                  <span className="b-row-main">
+                    <span>{row.title}</span>
+                    {row.detail && <small>{row.detail}</small>}
+                    {stops && <small>{stops}</small>}
+                  </span>
+                  <button
+                    type="button"
+                    className="button"
+                    data-variant="quiet"
+                    data-size="sm"
+                    aria-label={`Remove ${ASK_FIRST_GROUP}: ${row.title}`}
+                    disabled={off}
+                    onClick={() =>
+                      run(() => ask.save({ add: [], remove: row.patterns }, "Rule removed"))
+                    }
+                  >
+                    Remove
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
       {bot.allowed !== undefined && (
         <>
           <h4 className="b-group">{ALLOWED_LABEL}</h4>
@@ -175,89 +335,110 @@ export function BotRules({
             off={off}
             onRemove={(action) => run(() => remove(action))}
           />
+          {changed.allowed && <p className="b-hint">{changed.allowed}</p>}
         </>
       )}
       <h4 className="b-group">Add a rule</h4>
-      <div className="b-actions">
-        <select
-          className="input b-rule-pick"
-          aria-label="Rule to add"
+      <div className="b-actions b-rule-add">
+        <Select
+          label="Rule to add"
+          labelShown={false}
+          testId="bot-rule-pick"
+          roomy
           value={choice}
+          none="Choose…"
+          choices={choices}
           disabled={off}
-          onChange={(event) => setChoice(event.target.value)}
-        >
-          <option value="">Choose…</option>
-          {choices.map((each) => (
-            <option key={each.pattern} value={each.pattern}>
-              {`${each.title} — ${each.detail}`}
-            </option>
-          ))}
-        </select>
+          onChoose={(next) => {
+            setChoice(next);
+            setKind("deny");
+          }}
+        />
+        {ask && line && (
+          <Select
+            label="Rule"
+            labelShown={false}
+            testId="bot-rule-kind"
+            roomy
+            value={kind}
+            choices={(line.asks ? (["deny", "ask"] as const) : (["deny"] as const)).map((each) => ({
+              value: each,
+              ...RULE_KINDS[each],
+            }))}
+            disabled={off}
+            onChoose={(next) => setKind(next === "ask" ? "ask" : "deny")}
+          />
+        )}
         <button
           type="button"
           className="button"
           data-size="sm"
-          disabled={off || choice === ""}
-          onClick={() => write(withRule(bot.rules, choice), "Rule added")}
+          disabled={off || !choices.some((each) => each.value === choice)}
+          onClick={add}
         >
           Add
         </button>
       </div>
-      {bot.tools === undefined && <p className="b-hint">{toolsLater(name)}</p>}
-      <h4 className="b-group">{ONLY_FILES_LABEL}</h4>
-      <p className="b-hint">{ONLY_FILES_LINE}</p>
-      {entries !== null && entries.length > 0 && (
-        <ul className="facts b-rule-files" aria-label={`Files ${name} may change`}>
-          {entries.map((entry) => (
-            <li key={entry.path}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={files.includes(entry.path)}
-                  disabled={off}
-                  onChange={(event) =>
-                    setPicked(
-                      event.target.checked
-                        ? [...files, entry.path]
-                        : files.filter((each) => each !== entry.path),
-                    )
-                  }
-                />
-                <span>{entry.kind === "directory" ? `${entry.name}/` : entry.name}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
+      {cantAsk && <p className="b-hint">{cantAsk}</p>}
+      {ruled && bot.tools === undefined && <p className="b-hint">{toolsLater(name)}</p>}
+      {filesShown && (
+        <>
+          <h4 className="b-group">{ONLY_FILES_LABEL}</h4>
+          <p className="b-hint">{ONLY_FILES_LINE}</p>
+          {entries !== null && entries.length > 0 && (
+            <ul className="facts b-rule-files" aria-label={`Files ${name} may change`}>
+              {entries.map((entry) => (
+                <li key={entry.path}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={files.includes(entry.path)}
+                      disabled={off}
+                      onChange={(event) =>
+                        setPicked(
+                          event.target.checked
+                            ? [...files, entry.path]
+                            : files.filter((each) => each !== entry.path),
+                        )
+                      }
+                    />
+                    <span>{entry.kind === "directory" ? `${entry.name}/` : entry.name}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="b-actions" style={{ marginTop: 8 }}>
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="sm"
+              disabled={off || (picked === null && bot.rules?.writeOnly !== undefined)}
+              onClick={() => write(withOnlyFiles(bot.rules, files), "Files saved")}
+            >
+              {bot.rules?.writeOnly === undefined ? `Use ${ONLY_FILES_LABEL}` : "Save files"}
+            </button>
+            {bot.rules?.writeOnly !== undefined && (
+              <button
+                type="button"
+                className="button"
+                data-variant="quiet"
+                data-size="sm"
+                disabled={off}
+                onClick={() =>
+                  write(
+                    rows.find((row) => row.key === "write-only")?.without ?? null,
+                    "Any file allowed",
+                  )
+                }
+              >
+                Allow any file
+              </button>
+            )}
+          </div>
+        </>
       )}
-      <div className="b-actions" style={{ marginTop: 8 }}>
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          data-size="sm"
-          disabled={off || (picked === null && bot.rules?.writeOnly !== undefined)}
-          onClick={() => write(withOnlyFiles(bot.rules, files), "Files saved")}
-        >
-          {bot.rules?.writeOnly === undefined ? `Use ${ONLY_FILES_LABEL}` : "Save files"}
-        </button>
-        {bot.rules?.writeOnly !== undefined && (
-          <button
-            type="button"
-            className="button"
-            data-variant="quiet"
-            data-size="sm"
-            disabled={off}
-            onClick={() =>
-              write(
-                rows.find((row) => row.key === "write-only")?.without ?? null,
-                "Any file allowed",
-              )
-            }
-          >
-            Allow any file
-          </button>
-        )}
-      </div>
       {error && (
         <p className="b-field-error" role="alert">
           {error}

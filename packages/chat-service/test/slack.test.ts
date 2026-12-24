@@ -524,6 +524,10 @@ describe("a message from Slack", () => {
       ],
       [{ why: "look" }, "Otto couldn't answer this. You can see why in Clawtrate."],
       [{ why: "kept" }, "Otto's whole answer is in Clawtrate."],
+      [
+        { why: "changed" },
+        "This stopped because the bot's settings here changed in Clawtrate. Ask again.",
+      ],
     ] as const) {
       await ends(what);
       expect(texts("chat.postMessage").at(-1)).toBe(line);
@@ -1055,7 +1059,7 @@ describe("what leaves for Slack", () => {
       left += 1;
       return Response.json({ ok: true });
     }) as typeof fetch);
-    for (const method of ["conversations.history", "users.list", "constructor"])
+    for (const method of ["conversations.list", "users.list", "constructor"])
       await expect(slack(method as SlackMethod, {}, {})).rejects.toThrow("isn't on the list");
     expect(left).toBe(0);
   });

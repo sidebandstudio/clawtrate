@@ -35,6 +35,7 @@ import { notYetOf } from "./background-engine.ts";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
+import { useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
@@ -104,6 +105,7 @@ import {
   TEAMS_NAME,
   type SettingsSection,
 } from "./settings-meta.ts";
+import { runsBots } from "./whose.ts";
 export {
   sectionNameOn,
   SETTINGS_SECTIONS,
@@ -334,9 +336,13 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  // Connections: the engine's owner alone, with an account or a service there, or a way to add one.
-  const { connections: google, serviceLinks } = useClawtrateState();
-  const accessShown = connectionsListed(
+  // Connections: for the engine's owner, with an account or a service there, or a way to add one;
+  // for anyone, with T3 Code there.
+  const known = useClawtrateState();
+  const { connections: google, serviceLinks } = known;
+  const t3Code = useT3Code(known);
+  /** Something of Google's, Slack's or Discord's is there. */
+  const accessOwn = connectionsListed(
     engine,
     connection.google,
     google?.accounts,
@@ -347,36 +353,35 @@ export function Settings({
   const replies = useSpokenReplies(connection);
   // Asked for as Settings opens: Voice then has its Language row from the start.
   useLanguages(bridge.speech?.languages);
-  // On this Mac's background bots, a line in Connections says why it has nothing else.
+  // On this Mac's background bots, a line in Connections says why it has no accounts.
   const { botHomes } = useClawtrateState();
-  const accessNotYet = engine && !accessShown && notYetOf(connection, botHomes).google;
+  const accessNotYet = engine && !accessOwn && notYetOf(connection, botHomes).google;
   const shown = {
-    access: accessShown || accessNotYet,
+    access: accessOwn || t3Code.row !== null || accessNotYet,
     computerUse: computerUseShown(useClawtrateState(), bridge),
     teams: connection.botTeams === true,
     skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
     voice: bridge.speech?.choice !== undefined || replies,
+    runsBots: runsBots(known),
   };
-  const [section, setSectionState] = useState<Section>(
-    () => initialSection ?? (engine ? "usage" : "accounts"),
-  );
-  // Opened for that line, it goes with it, as when the engine started again and can use accounts.
+  const first: Section = !engine ? "accounts" : shown.runsBots ? "usage" : "general";
+  const [section, setSectionState] = useState<Section>(() => initialSection ?? first);
+  // Opened for that line or for T3 Code alone, it goes with it, as when the engine started again
+  // and can use accounts, or T3 Code is off and gone.
   const forLine = useRef(false);
   useLayoutEffect(() => {
-    if (section !== "access" || shown.access)
-      forLine.current = section === "access" && accessNotYet;
+    if (section !== "access" || shown.access) forLine.current = section === "access" && !accessOwn;
     else if (forLine.current) setSectionState("accounts");
-  }, [section, shown.access, accessNotYet]);
+  }, [section, shown.access, accessOwn]);
   // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
   const computerUseLeft = computerUseGone(useClawtrateState(), bridge);
-  if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
+  if (section === "computer-use" && computerUseLeft) setSectionState(first);
   // The bots now live on an engine that keeps no shared skills.
-  if (section === "skills" && skillsGone(connection))
-    setSectionState(engine ? "usage" : "accounts");
+  if (section === "skills" && skillsGone(connection)) setSectionState(first);
   // Or on one that keeps no bot teams, which each welcome says.
   if (section === "teams" && connection.status === "connected" && connection.botTeams !== true)
-    setSectionState(engine ? "usage" : "accounts");
+    setSectionState(first);
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -399,7 +404,14 @@ export function Settings({
   const [phoneAsk, setPhoneAsk] = useState(0);
   // The subscription whose page Usage opened in Providers: its way back is to Usage.
   const [fromUsage, setFromUsage] = useState<{ account: string } | null>(null);
-  const setSection = (next: Section, phone = false, fromUsage: string | null = null) => {
+  // Updates' rows of computers: each opens Computers at that computer's page.
+  const [machineAsk, setMachineAsk] = useState<Pick<Machine, "kind" | "homeId"> | null>(null);
+  const setSection = (
+    next: Section,
+    phone = false,
+    fromUsage: string | null = null,
+    machine?: Pick<Machine, "kind" | "homeId">,
+  ) => {
     // Focus the mounted heading during navigation, before the next key can reach a control.
     flushSync(() => {
       setSectionState(next);
@@ -407,6 +419,7 @@ export function Settings({
       setPageState(null);
       setPane("section");
       if (phone) setPhoneAsk((n) => n + 1);
+      if (machine) setMachineAsk({ ...machine });
     });
     find("#b-section-title")?.focus();
   };
@@ -628,7 +641,7 @@ export function Settings({
       find(`[data-plan="${row}"], [data-page="usage-${row}"]`)?.focus();
     },
     onClose,
-    onUsage: () => setSection("usage"),
+    ...(shown.runsBots && { onUsage: () => setSection("usage") }),
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
   const openClawPages = useOpenClawPages({
@@ -666,6 +679,7 @@ export function Settings({
     asked: initialService,
     onServiceShown,
     notYet: accessNotYet,
+    t3Code,
   });
   const skillsSection = useSkillsSection({
     bots,
@@ -705,6 +719,7 @@ export function Settings({
     initialMachine,
     phoneAsk,
     onPhone: () => setSection("gateway", true),
+    machineAsk,
   });
 
   // This copy's version, beside Updates in the list and on its page. A Beta build numbered with
@@ -829,7 +844,13 @@ export function Settings({
           title: "Updates",
           back: toNav,
           foot: null,
-          body: <UpdatesPage waitingMessages={waitingMessages} {...updateReading} />,
+          body: (
+            <UpdatesPage
+              waitingMessages={waitingMessages}
+              onOpenComputer={(machine) => setSection("gateway", false, null, machine)}
+              {...updateReading}
+            />
+          ),
         };
       case "gateway":
         return engine ? enginePane : { title: "Gateway", back: toNav, body: null, foot: null };
@@ -881,6 +902,13 @@ export function Settings({
       )}
     </div>
   );
+
+  // The entry of the page that opened shows whole, also where the list is longer than the window.
+  // Only as a page opens: a list the person scrolled stays where it is.
+  useLayoutEffect(() => {
+    const current = navRef.current?.querySelector('.b-nav-item[aria-current="page"]');
+    current?.scrollIntoView?.({ block: "nearest" });
+  }, [section]);
 
   // A one-pane window shows the list or the section: the shell is told which.
   const onPane = slots?.onPane;

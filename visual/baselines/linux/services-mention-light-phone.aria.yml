@@ -17,7 +17,7 @@
     - button "Discord, Riverside Rowing Pip has access":
       - text: Discord, Riverside Rowing Riverside Rowing
       - img "Pip has access"
-    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - 'dialog "Let Otto answer in #desk?"':
     - 'heading "Let Otto answer in #desk?" [level=2]'
     - text: Otto

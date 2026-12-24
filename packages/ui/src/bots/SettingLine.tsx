@@ -10,11 +10,13 @@ import {
   refusedUndoUnfinished,
   type EngineLine,
   type LimitLowered,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { askingTurnedOffWords } from "../cards/stop-asking-words.ts";
-import { availableMac } from "../format.ts";
+import { allowedOn, availableMac } from "../format.ts";
+import { aboutItsMac, macAsk } from "../needs-you/words.ts";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import {
   addedLineWords,
@@ -305,6 +307,70 @@ export function SettingLine({
             className="button"
             data-size="sm"
             aria-label={`${UNDO}: ${words}`}
+            onClick={undo}
+          >
+            {UNDO}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * A bot's change to one of the person's settings (#3873): one line and one Undo for every such
+ * setting, in the engine's own words, `text`, with the bot's Mac named as this device knows it. Undo, while this connection may change settings, puts
+ * back what was there; once the record says so, the engine's words say it, on every device. A newer
+ * change of the setting takes Undo away. A refusal is said after the line, and Undo goes, unless
+ * pressing it again may work, as with a computer's name while its app isn't open.
+ */
+export function SettingChangeLine({
+  change,
+  text: said,
+}: {
+  change: NonNullable<TranscriptItem["settingChange"]>;
+  text: string;
+}) {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const text = aboutItsMac(change) ? macAsk(said, allowedOn(connection)) : said;
+  const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
+  const shows = skillLineShows(
+    { kind: "setting", undone: change.undone },
+    pressed?.changeId === change.changeId ? pressed : null,
+    canChangeBots(connection) && !change.replaced,
+  );
+  const undo = () => {
+    const { changeId } = change;
+    setPressed({ changeId, refused: null });
+    bridge.invoke({ type: "undoSetting", changeId, stamp: gatewayStamp(connection) }).then(
+      () => setPressed(null),
+      (error: unknown) =>
+        setPressed({
+          changeId,
+          refused: error instanceof Error ? error.message : String(error),
+          again: refusedUndoUnfinished(error),
+        }),
+    );
+  };
+  return (
+    <section
+      className="c-composer-note name-line engine-note"
+      data-tone="neutral"
+      aria-label="Settings"
+      data-testid="engine-line"
+    >
+      <p className="name-line-words" role="status">
+        {text}
+        {shows.refused !== null && ` ${UNDO_REFUSED} ${shows.refused}`}
+      </p>
+      {shows.undo && (
+        <div className="name-line-actions">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-label={`${UNDO}: ${text}`}
             onClick={undo}
           >
             {UNDO}

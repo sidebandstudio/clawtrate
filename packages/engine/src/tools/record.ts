@@ -10,6 +10,7 @@ import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
+import { LAST_SHOWN } from "../tasks/shown.ts";
 import { personBegan, startPastLimit } from "../turns/run-limit.ts";
 import { startPastWeek } from "../turns/week-limit.ts";
 import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
@@ -19,6 +20,7 @@ import {
   nextOrdinal,
   replyRun,
   sendToTask,
+  unfinishedBack,
   whyCommandRefused,
   whyNotRunnable,
 } from "../turns/commands.ts";
@@ -38,7 +40,7 @@ import type {
 import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES, reachesComputer } from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
-import { macLevelOf } from "../bots/mac-level.ts";
+import { macAccessWritten, macLevelOf, macPermission } from "../bots/mac-access.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
@@ -206,7 +208,13 @@ export function toolView(
   db: DatabaseSync,
 ): Pick<
   StateView,
-  "taskFileBytes" | "handedFile" | "handedAtPath" | "filesHandedIn" | "canUseMac" | "ownTasks"
+  | "taskFileBytes"
+  | "handedFile"
+  | "handedAtPath"
+  | "filesHandedIn"
+  | "canUseMac"
+  | "macYes"
+  | "ownTasks"
 > {
   return {
     ownTasks(botId, before, limit, from) {
@@ -220,7 +228,7 @@ export function toolView(
           SELECT tasks.id AS id, tasks.rowid AS row_id, last.created_at AS last_at,
             COALESCE(last.created_at, tasks.created_at) AS sort_at
           FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
-            AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
+            AND last.ordinal = ${LAST_SHOWN}
           WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL
             ${from === undefined ? "" : reached})`;
       const after = before === undefined ? "" : "WHERE sort_at < ? OR (sort_at = ? AND row_id < ?)";
@@ -250,6 +258,16 @@ export function toolView(
           )
           .get(botId, taskId) !== undefined
       );
+    },
+    macYes(botId) {
+      const own = db.prepare("SELECT can_use_mac FROM bots WHERE id = ?").get(botId);
+      const chats = db
+        .prepare("SELECT id, can_use_mac FROM tasks WHERE bot_id = ? AND can_use_mac > 0")
+        .all(botId);
+      return {
+        bot: Number(own?.can_use_mac ?? 0),
+        chats: Object.fromEntries(chats.map((row) => [String(row.id), Number(row.can_use_mac)])),
+      };
     },
     taskFileBytes(taskId) {
       const row = db
@@ -424,7 +442,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   // A person can answer before an installation or a final Mac check fails.
   // Use the recorded choice to grant access and confirm that same card atomically.
   // Not verified, a card with no check of its own closes too: the bot's rules refused its call.
-  "computer.confirm"(state, { payload }) {
+  "computer.confirm"(state, { id, payload }) {
     const { turnId, requestId, verified } = payload;
     if (typeof turnId !== "string" || typeof requestId !== "string") return NONE;
     const request = state.request(turnId, requestId);
@@ -457,11 +475,15 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
         effects: [],
       };
     const events: NewEvent[] = [];
-    if (!reinstall)
-      events.push({
-        kind: "computer.changed",
-        payload: { botId: bot.id, on: true, ...(option === "allow_once" && { taskId }) },
-      });
+    // A yes to a card that offered no more is for its turn alone (`tools/computer.ts`).
+    if (!reinstall && request.options.some((each) => each.id === "always_allow"))
+      events.push(
+        {
+          kind: "computer.changed",
+          payload: { botId: bot.id, on: true, ...(option === "allow_once" && { taskId }) },
+        },
+        ...macAccessWritten(state, bot.id, id),
+      );
     events.push({
       kind: "request.changed",
       taskId,
@@ -475,35 +497,14 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     return { events, effects: [] };
   },
 
-  "computer.permission"(state, { payload }) {
-    const { botId, taskId, on, level } = payload;
-    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
-    // A yes to a card covers what the card asked for (`level`), so none once that changed.
-    if (level !== undefined && bot && level !== macLevelOf(bot))
-      return { refused: "That bot's level changed." };
-    if (bot?.status !== "ready" || bot.worksOn !== null || typeof on !== "boolean")
-      return { refused: "This bot can't use this Mac." };
-    if (
-      taskId !== undefined &&
-      (typeof taskId !== "string" || state.task(taskId)?.botId !== bot.id)
-    )
-      return { refused: "That task is not this bot's." };
-    return {
-      events: [
-        {
-          kind: "computer.changed",
-          payload: { botId, on, ...(taskId !== undefined && { taskId }) },
-        },
-      ],
-      effects: [],
-    };
-  },
+  "computer.permission": macPermission,
   /**
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
    * task the call was made in when it comes, with no turn of its own. With `back`, its program gave
    * the call up while its run went on, and the reply starts a turn there, as one not waited for
    * does, unless that run then ends without finishing. One that came already, its task's first turn
-   * finished, comes back now, unless it is back there already.
+   * finished, comes back now, unless it is back there already. In a bot team's chat, one that ended
+   * without finishing before the call heard is told now, as its end tells a call that waits no more.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
@@ -511,12 +512,22 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
     const back = command.payload.back === true;
     const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+    const late: NewEvent = {
+      kind: "handoff.late",
+      taskId: handoff.sourceTaskId,
+      payload: { taskId, ...(back && { back }) },
+    };
     if (first?.status === "queued" || first?.status === "running") {
-      const payload = { taskId, ...(back && { back }) };
-      return {
-        events: [{ kind: "handoff.late", taskId: handoff.sourceTaskId, payload }],
-        effects: [],
-      };
+      return { events: [late], effects: [] };
+    }
+    if (
+      first !== undefined &&
+      first.status !== "finished" &&
+      state.botTeamChat(handoff.sourceTaskId)
+    ) {
+      const now = back ? { ...handoff, gaveUp: true } : { ...handoff, replyLate: true };
+      const told = unfinishedBack(state, now, first, newId, first.failureKind);
+      return told.events.length === 0 ? NONE : { ...told, events: [late, ...told.events] };
     }
     if (first?.status !== "finished" || cameBack(state, handoff) !== undefined) return NONE;
     if (back) return replyRun(state, { ...handoff, gaveUp: true }, first, newId);
@@ -712,6 +723,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
               ...{ source: parent, target, taskId },
               ordinal: Number(message.payload.ordinal) + 1,
               chatOrdinal: nextOrdinal(state, parent.id),
+              request: message.payload.speaker as Payload | undefined,
             },
             newId,
           );

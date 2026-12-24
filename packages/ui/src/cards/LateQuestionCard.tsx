@@ -13,12 +13,13 @@ import {
   type LateQuestion,
 } from "@clawtrate/core";
 import { severalSentences } from "@clawtrate/engine/question-words";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
 import { QuestionText } from "../Markdown.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useCardEnv } from "./context.tsx";
+import { keptAnswers, recordOf } from "./kept-answers.ts";
 import { LETTERS } from "./model.ts";
 import { ArrowUpIcon, CloseIcon, focusField, Glyph } from "./parts.tsx";
 import { QUESTION_WORDS, wordsShown } from "./question-draft.ts";
@@ -26,11 +27,19 @@ import { QUESTION_WORDS, wordsShown } from "./question-draft.ts";
 type Given = { option: number } | { text: string };
 type Answers = { given: Record<number, Given>; own: Record<number, string> };
 
-/**
- * A late question's unsent answers, by connection, task and question, kept while its card is away,
- * as a question's own are (`QuestionCard.tsx`). In memory only; they go once one is sent from here.
- */
-const keptAnswers = new Map<string, Answers>();
+const isGiven = (value: unknown): value is Given => {
+  const { option, text } = (value ?? {}) as { option?: unknown; text?: unknown };
+  return Number.isInteger(option) || typeof text === "string";
+};
+const isText = (value: unknown): value is string => typeof value === "string";
+const kept = keptAnswers<Answers>(
+  "late-question",
+  ({ given, own }) => Object.keys(given).length > 0 || Object.values(own).some(Boolean),
+  (value): value is Answers => {
+    const { given, own } = (value ?? {}) as Partial<Answers>;
+    return recordOf(given, isGiven) && recordOf(own, isText);
+  },
+);
 
 export function LateQuestionCard({
   card,
@@ -48,18 +57,22 @@ export function LateQuestionCard({
   const [shown] = useState(() => shownStamp(env.connection));
   const answersKey = `${draftScopeOf(env.connection) ?? ""}|${env.taskKey}|${card.id}`;
   const [{ given, own }, setAnswers] = useState<Answers>(
-    () => keptAnswers.get(answersKey) ?? { given: {}, own: {} },
+    () => kept.get(answersKey) ?? { given: {}, own: {} },
   );
   const keep = (next: Answers) => {
-    keptAnswers.set(answersKey, next);
+    kept.set(answersKey, next);
     setAnswers(next);
   };
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const writable = env.connected && env.connection.canOperate && sessionId !== null;
   const several = card.questions.length > 1;
+  const closed = card.state === "closed";
+  useEffect(() => {
+    if (closed) kept.delete(answersKey);
+  }, [closed, answersKey]);
 
-  if (card.state === "closed") {
+  if (closed) {
     const { who, question } = lateQuestionAsked(card, name);
     return (
       <p className="late-closed" id={domId} data-testid="late-question-card" data-late="closed">
@@ -85,7 +98,7 @@ export function LateQuestionCard({
           choice,
           stamp: await screenStamp(bridge, shown),
         });
-        keptAnswers.delete(answersKey);
+        kept.delete(answersKey);
       } catch (error) {
         setFailure(error instanceof Error ? error.message : String(error));
       } finally {
@@ -164,7 +177,7 @@ export function LateQuestionCard({
               })}
             </ul>
             {writable && (
-              <div className="own-answer" onMouseDown={focusField}>
+              <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
                 <textarea
                   rows={1}
                   aria-label={QUESTION_WORDS.ownAnswer}

@@ -18,6 +18,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
+  AddedNote,
   addedNote,
   connectProblem,
   ConnectOtherBody,
@@ -153,6 +154,15 @@ describe("Connect to another computer", () => {
     expect(read).toContain("It leads to studio.example.net, over an encrypted connection.");
     expect(connectButton(read)).not.toContain("aria-disabled");
     expect(read).not.toContain(">Paste<");
+    // One a computer made for itself names no other address to say.
+    const there = sheet(
+      { kind: "read", host: "127.0.0.1:4790", here: false, there: true },
+      false,
+      link,
+    );
+    expect(there).toContain("It leads to the computer that made it.");
+    expect(there).not.toContain("127.0.0.1");
+    expect(connectButton(there)).not.toContain("aria-disabled");
 
     const invalid = sheet({ kind: "invalid" }, false, "ws://studio.example.net/ws");
     expect(invalid).toContain("That isn't a setup code Clawtrate can use.");
@@ -171,7 +181,9 @@ describe("Connect to another computer", () => {
   it("calls where the bots live a computer", () => {
     const empty = sheet(null);
     expect(empty).toContain(">Connect to another computer</h2>");
-    expect(empty).toContain("<p>Paste the setup code from the computer your bots run on.</p>");
+    expect(empty).toContain(
+      "<p>Paste the setup code or link from the computer your bots run on.</p>",
+    );
     expect(empty).not.toMatch(/machine/i);
     const wayIn = unescape(
       renderToStaticMarkup(
@@ -254,6 +266,12 @@ describe("Connect to another computer", () => {
       line: "studio isn't on this list anymore.",
     });
     expect(addedNote(home({ connected: true }), "studio")).toBeNull();
+    // After a wait for a yes nothing was switched to: it says so once they are here.
+    const said = (each: BotHome, waited?: true) =>
+      renderToStaticMarkup(createElement(AddedNote, { home: each, name: "studio", waited }));
+    expect(said(home({ connected: true }), true)).toContain("Those bots are now beside yours.");
+    expect(said(home({ connected: true }))).not.toContain("beside");
+    expect(said(home({ connecting: true }), true)).toContain("Its bots are still loading.");
   });
 
   it("#4082: says why a code pasted on a computer's page changed nothing: another change runs, or that computer isn't listed", () => {

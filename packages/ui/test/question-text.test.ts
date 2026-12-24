@@ -62,6 +62,11 @@ const text = (question: string): string =>
   renderToStaticMarkup(createElement(QuestionText, { text: question }));
 
 describe("a question's text on its card", () => {
+  it("#4124: a question the engine marks secret is one on its card, and no other is", () => {
+    expect(card({ secret: true }).questions[0]!.secret).toBe(true);
+    expect(card().questions[0]).not.toHaveProperty("secret");
+  });
+
   it("#4731: its link and bold are drawn as in the chat, more than one sentence isn't all bold, and its name has only words", () => {
     const html = shown(card());
     expect(html).toContain(

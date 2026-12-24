@@ -21,6 +21,7 @@ import {
   type ExchangeRequest,
   type HeldExchange,
 } from "../cards/exchange.ts";
+import { MessageWords } from "../cards/MessagedCard.tsx";
 import { MessageFiles } from "../cards/MessageFiles.tsx";
 import { botFor } from "../cards/model.ts";
 import { stampTime } from "../format.ts";
@@ -293,7 +294,11 @@ export function ExchangePage({
                               {stampTime(message.at)}
                             </time>
                           </p>
-                          {message.text !== "" && <p className="exchange-words">{message.text}</p>}
+                          {message.text !== "" && (
+                            <div className="exchange-words">
+                              <MessageWords text={message.text} />
+                            </div>
+                          )}
                           {message.cut && <p className="exchange-cut">{CUT_WORDS.notice}</p>}
                           <MessageFiles
                             taskKey={message.taskKey}

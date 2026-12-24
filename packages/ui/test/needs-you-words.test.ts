@@ -99,6 +99,21 @@ describe("#3783: a row of what needs you", () => {
     expect(change()).toBe("Fern waits until you allow or decline it.");
   });
 
+  it("#3873: a card in lines for the owner leads with its first, then says the rest, or where it can be allowed", () => {
+    const prompt = "Add mini-2 to your computers\nClawtrate connects to it over SSH.";
+    const words = (more = {}, on?: string) =>
+      needsYouWords(row(asking("a", "approval", prompt, more)), false, on);
+    expect(words({ ownerOnly: true })).toMatchObject({
+      decision: "Add mini-2 to your computers",
+      change: "Clawtrate connects to it over SSH.",
+    });
+    expect(words({ ownerOnly: true }, "Studio").change).toBe(
+      "Fern waits until you allow it on Studio.",
+    );
+    // A setting's card has no owner's mark without a team.
+    expect(words({ setting: "uses-mac" }).change).toBe("Clawtrate connects to it over SSH.");
+  });
+
   it("#4657: a View only bot's request says it would see the Mac, and one for more that it would control it", () => {
     const words = (action: Partial<ApprovalAction>, on?: string) =>
       needsYouWords(
@@ -139,6 +154,143 @@ describe("#3783: a row of what needs you", () => {
     expect(change({}, "studio")).toBe(both);
   });
 
+  const web = (prompt: string, tool = "WebFetch") =>
+    row(asking("a", "approval", prompt, { action: { kind: "tool", tool } }));
+
+  it("#4904: a request to open a web page leads with its address and names its site", () => {
+    expect(needsYouWords(web("WebFetch: https://example.com@example.org/beds"))).toEqual({
+      kind: "Approval",
+      whole: true,
+      decision: "https://example.com@example.org/beds",
+      change: "Allowing lets Fern open example.org.",
+      from: "Fern · Water the beds",
+      label:
+        "Approval: https://example.com@example.org/beds Allowing lets Fern open example.org. From Fern · Water the beds. Opens the task to answer.",
+    });
+    const site = `${"beds.".repeat(30)}example.com`;
+    const long = web(`WebFetch: https://${site}/${"a".repeat(80)}/end`);
+    for (const settled of [false, true]) {
+      const { decision } = needsYouWords(long, settled);
+      expect(decision).toContain(`https://${site}/a`);
+      expect(decision).toMatch(/…a+\/end$/u);
+    }
+    const usual = web(`WebFetch: https://example.com/${"a".repeat(180)}/end`);
+    expect(needsYouWords(usual).decision).toHaveLength(100);
+    expect(needsYouWords(usual, true).decision).toHaveLength(40);
+  });
+
+  it("#4904: an address an engine from before cut in its site names no site", () => {
+    expect(needsYouWords(web("WebFetch: https://example.com…"))).toMatchObject({
+      decision: "https://example.com…",
+      change: "Allowing lets Fern open a web page.",
+    });
+    expect(needsYouWords(web("WebFetch: https://example.com/beds?ro…"))).toMatchObject({
+      decision: "https://example.com/beds?ro…",
+      change: "Allowing lets Fern open example.com.",
+    });
+  });
+
+  it("#4904: a search leads with its words, a file change with its file, a helper in plain words", () => {
+    const decision = (prompt: string, action: ApprovalAction) =>
+      needsYouWords(row(asking("a", "approval", prompt, { action })));
+    expect(decision("WebSearch: tall beans", { kind: "tool", tool: "WebSearch" })).toMatchObject({
+      decision: "tall beans",
+      change: "Allowing lets Fern search the web.",
+    });
+    const path = "/garden/plans/shopping.txt";
+    expect(decision(`Write: ${path}`, { kind: "file_change", paths: [path] })).toMatchObject({
+      decision: "Change shopping.txt",
+      change: "Allowing changes shopping.txt.",
+    });
+    expect(decision("Agent", { kind: "tool", tool: "Agent" })).toMatchObject({
+      decision: "Start a helper",
+      change: "Allowing lets Fern start a helper.",
+    });
+    // A command, an email and any other tool's request keep their own words.
+    for (const [prompt, action] of [
+      ["sprinkler --zone back", { kind: "command", command: "sprinkler --zone back" }],
+      ["Send this email?", { kind: "access" }],
+      ["Skill: water", { kind: "tool", tool: "Skill" }],
+    ] satisfies [string, ApprovalAction][]) {
+      const words = decision(prompt, action);
+      expect(words.decision).toBe(prompt);
+      expect(words).not.toHaveProperty("whole");
+    }
+  });
+
+  describe("#4904: the card", () => {
+    const drawn = (prompt: string, tool: string, answered = false) => {
+      const request: AgentRequest = {
+        id: "a",
+        turnId: "t1",
+        taskId: "task-a",
+        kind: "approval",
+        prompt,
+        action: { kind: "tool", tool },
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Decline" },
+        ],
+        status: answered ? "answered" : "open",
+        answer: answered ? { optionId: "allow_once" } : null,
+        createdAt: 1,
+      };
+      const connection = {
+        ...initialState.connection,
+        status: "connected" as const,
+        engine: true as const,
+      };
+      const env = {
+        taskKey: "task-a",
+        bot: { id: "fern", name: "Fern" },
+        bots: [],
+        connection,
+        connected: true,
+        runOf: () => undefined,
+      };
+      return renderToStaticMarkup(
+        createElement(
+          CardEnvContext.Provider,
+          { value: env as unknown as CardEnv },
+          createElement(ApprovalCardView, { card: approvalCard(request, null), domId: "card" }),
+        ),
+      );
+    };
+    const face = (html: string) => /<p class="request-asked"[^>]*>(.*?)<\/p>/u.exec(html)?.[1];
+
+    it("#4904: names the site, with the whole address under it, as text that opens nothing", () => {
+      const html = drawn("WebFetch: https://example.com/beds?row=2", "WebFetch");
+      expect(html).toContain(">Fern wants to open example.com</h2>");
+      expect(face(html)).toBe("<code>https://example.com/beds?row=2</code>");
+      expect(html).not.toContain("<a ");
+      expect(html).not.toContain("WebFetch: ");
+    });
+
+    it("#4904: a long address is cut on the card and whole in Details", () => {
+      const address = `https://example.com/${"a".repeat(400)}/end`;
+      const html = drawn(`WebFetch: ${address}`, "WebFetch");
+      expect(face(html)).toMatch(/^<code>https:\/\/example\.com\/a+…a+\/end<\/code>$/u);
+      expect(html).toContain(`<code>${address}</code>`);
+    });
+
+    it("#4904: a search shows its words, and any other tool's call stays behind Details", () => {
+      const search = drawn("WebSearch: tall beans", "WebSearch");
+      expect(search).toContain(">Fern wants to search the web</h2>");
+      expect(face(search)).toBe("<code>tall beans</code>");
+      const skill = drawn("Skill: water", "Skill");
+      expect(face(skill)).toBeUndefined();
+      expect(skill).toContain("<code>Skill: water</code>");
+    });
+
+    it("#4904: once answered, its line is the address, cut in its middle", () => {
+      const html = drawn(`WebFetch: https://example.com/${"a".repeat(400)}/end`, "WebFetch", true);
+      const line = /<span class="request-line" data-whole="true"[^>]*>(.*?)<\/span>/u.exec(html);
+      expect(line?.[1]).toMatch(/^https:\/\/example\.com\/a+…a+\/end$/u);
+      expect(line?.[1]).toHaveLength(72);
+      expect(drawn("Skill: water", "Skill", true)).not.toContain("data-whole");
+    });
+  });
+
   const MAC = "Fern wants to use this Mac";
   const consent = { kind: "access", computer: "consent" } as const;
 
@@ -164,6 +316,26 @@ describe("#3783: a row of what needs you", () => {
     // Another request's own words are never touched.
     const said = asking("a", "approval", "Move it to this Mac", { action: { kind: "access" } });
     expect(needsYouWords(row(said), false, "studio").decision).toBe("Move it to this Mac");
+    // With a team its words go on after the Mac.
+    const forSam = asking("a", "approval", `${MAC} for Sam's message`, { action: consent });
+    expect(needsYouWords(row(forSam), false, "studio").decision).toBe(
+      "Fern wants to use studio for Sam's message",
+    );
+  });
+
+  it("#3873: on another device a card about using the Mac without asking names that computer, and on its own it says this Mac", () => {
+    const words = (prompt: string, setting: string, on?: string) =>
+      needsYouWords(row(asking("a", "approval", prompt, { setting })), false, on).decision;
+    const free = "Let Fern use this Mac without asking?\nIn all its chats and routines.";
+    expect(words(free, "uses-mac", "Studio")).toBe("Let Fern use Studio without asking?");
+    expect(words(free, "uses-mac", allowedOn({ scopes: ["read"] }))).toBe(
+      "Let Fern use the computer it runs on without asking?",
+    );
+    expect(words(free, "uses-mac")).toBe("Let Fern use this Mac without asking?");
+    const asks = "Make Fern ask before it uses this Mac?";
+    expect(words(asks, "uses-mac", "Studio")).toBe("Make Fern ask before it uses Studio?");
+    // Another setting's words are never touched.
+    expect(words("Use this Mac?", "new-bots-start", "Studio")).toBe("Use this Mac?");
   });
 
   it.each([

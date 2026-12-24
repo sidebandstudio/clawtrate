@@ -1,6 +1,6 @@
-import type { ApprovalCard, Bot } from "@clawtrate/core";
+import type { ApprovalCard, Bot, QuestionCard } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { approvalView } from "../src/cards/model.ts";
+import { approvalView, questionNote } from "../src/cards/model.ts";
 
 const card = (prompt: string, action?: ApprovalCard["action"]) =>
   ({
@@ -61,6 +61,28 @@ describe("F-721: the desktop's approval card on the engine", () => {
     expect(ends(undefined)).toBeNull();
   });
 
+  it("#4187: says that the chat can't use the accounts once they were closed under the card", () => {
+    const line = "This chat can't use your accounts any more.";
+    const closed = (action: ApprovalCard["action"]) => ({
+      ...card("ls", action),
+      accountsClosed: true as const,
+    });
+    const command = { kind: "command", command: "ls" } as const;
+    // Also where an engine left the sentence it replaces.
+    for (const action of [command, { ...command, closesAccounts: true } as const, undefined])
+      expect(approvalView(closed(action), [], ada, "this Mac").ends).toBe(line);
+  });
+
+  it("#4187: says the same on the card that asked for an account, closed with the accounts", () => {
+    const note = (raw: unknown, state: "running" | "completed") =>
+      questionNote({ status: "closed", raw } as QuestionCard, { state });
+    for (const state of ["running", "completed"] as const)
+      expect(note({ kind: "approval", accountsClosed: true }, state)).toBe(
+        "This chat can't use your accounts any more.",
+      );
+    expect(note({ kind: "approval" }, "completed")).toBe("Closed: the run ended");
+  });
+
   it("reads a request without an action as before", () => {
     const view = approvalView(card("rm -rf ~/Downloads/old-receipts"), [], ada, "this Mac");
     expect(view.title).toBe("Ada asks for approval");
@@ -98,5 +120,74 @@ describe("#4168: an engine tool's card opens on its whole text", () => {
       label: "Cut",
       value: "Only its first 20,000 characters are shown.",
     });
+  });
+});
+
+describe("#4918: a command that waits for an answer stands on the card", () => {
+  const view = (command: string, change: Partial<ApprovalCard> = {}, reason?: string) =>
+    approvalView(
+      { ...card(command, { kind: "command", command, ...(reason && { reason }) }), ...change },
+      [],
+      ada,
+      "this Mac",
+    );
+  const face = (command: string) => view(command).asked?.text;
+
+  it("#4918: a short one is whole, over the bot's description, and with none it stands alone", () => {
+    expect(view("df -h", {}, "Looks at the disks.")).toMatchObject({
+      asked: { text: "df -h", address: false, command: true },
+      reason: "Looks at the disks.",
+      exact: { label: "Command", text: "df -h" },
+    });
+    expect(view("df -h")).toMatchObject({ asked: { text: "df -h" }, reason: null });
+  });
+
+  it("#4918: a long one is a bounded piece from its beginning, marked where it is cut, and whole in Details", () => {
+    const long = `sort -u ${"beds.csv ".repeat(5000)}end`;
+    const shown = face(long)!;
+    expect(shown.length).toBeLessThanOrEqual(480);
+    expect(shown.endsWith("…")).toBe(true);
+    expect(long.startsWith(shown.slice(0, -1))).toBe(true);
+    expect(view(long).exact?.text).toBe(long);
+  });
+
+  it("#4918: one of many lines keeps its first three as they are, marked at the break", () => {
+    expect(face("cd beds\n  sort a\n\nwc a")).toBe("cd beds\n  sort a\n…");
+    expect(face("cd beds\r\nsort a\r\nwc a\r\n")).toBe("cd beds\nsort a\nwc a");
+  });
+
+  it("#4918: blank lines before it don't push it out of sight", () => {
+    const command = "\n  \n\n\nrm beds.csv";
+    expect(face(command)).toBe("rm beds.csv");
+    expect(view(command).exact?.text).toBe(command);
+  });
+
+  it("#4918: a character that doesn't show is its code on the card and in Details", () => {
+    const seen = view("rm \u202Ebeds.csv\u200B");
+    expect(seen.asked?.text).toBe("rm [U+202E]beds.csv[U+200B]");
+    expect(seen.exact?.text).toBe("rm [U+202E]beds.csv[U+200B]");
+  });
+
+  it("#4918: a credential hidden in Details is hidden the same way on the card", () => {
+    const seen = view("curl -H 'Key: [hidden]' https://example.com");
+    expect(seen.asked?.text).toBe(seen.exact?.text);
+    expect(seen.asked?.text).toContain("[hidden]");
+  });
+
+  it("#4918: an answered one reads as it did", () => {
+    for (const status of ["allowed", "denied", "closed"] as const) {
+      const seen = view("rm \u202Ebeds.csv", { status });
+      expect(seen.asked).toBeNull();
+      expect(seen.exact?.text).toBe("rm \u202Ebeds.csv");
+    }
+  });
+
+  it("#4918: a file change, more access, and a command that is the card's own words have no box", () => {
+    const asked = (action?: ApprovalCard["action"]) =>
+      approvalView(card("rm beds.csv", action), [], ada, "this Mac").asked;
+    expect(asked({ kind: "file_change", paths: ["/work/a.md"] })).toBeNull();
+    expect(asked({ kind: "access" })).toBeNull();
+    expect(asked({ kind: "command" })).toBeNull();
+    expect(asked()).toBeNull();
   });
 });

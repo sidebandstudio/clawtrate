@@ -51,6 +51,8 @@ import { addLinkWords } from "../link-words.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { CoveredBot } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { holdWords } from "../unsent-here.ts";
+import { takesChats } from "../whose.ts";
 import homes from "../assets/team-homes.webp";
 import outreach from "../assets/team-outreach.webp";
 import release from "../assets/team-release.webp";
@@ -175,21 +177,35 @@ export function BotTeamsSection({
 
   const save = async (of: BotTeam | null, settings: BotTeamSettings) => {
     const at = await stamp();
-    if (of === null) {
-      const { teamId } = await bridge.invoke({
-        type: "createBotTeam",
-        team: settings,
-        stamp: at,
-      });
-      setChosen(teamId);
-    } else {
-      await bridge.invoke({
-        type: "updateBotTeam",
-        teamId: of.id,
-        revision: of.revision,
-        team: settings,
-        stamp: at,
-      });
+    try {
+      if (of === null) {
+        const { teamId } = await bridge.invoke({
+          type: "createBotTeam",
+          team: settings,
+          stamp: at,
+        });
+        setChosen(teamId);
+      } else {
+        await bridge.invoke({
+          type: "updateBotTeam",
+          teamId: of.id,
+          revision: of.revision,
+          team: settings,
+          stamp: at,
+        });
+      }
+    } catch (failure) {
+      // Refused, or its answer was lost: the team as it is now says whether this save was kept,
+      // maybe by an earlier press, and else what changed since, which the next save goes over.
+      const now = bridge.getState().botTeams ?? [];
+      const kept = now.find((each) => (of === null || each.id === of.id) && keptAs(each, settings));
+      if (kept === undefined) {
+        const changed =
+          of && now.find((each) => each.id === of.id && each.revision !== of.revision);
+        if (changed) setSheet((open) => open && { ...open, team: changed });
+        throw failure;
+      }
+      setChosen(kept.id);
     }
     setSheet(null);
     notices.show({ text: `${of === null ? "Created" : "Updated"} ${settings.name}`, tone: "info" });
@@ -248,7 +264,8 @@ export function BotTeamsSection({
     addLinkWords({ gatewayId: gatewayId!, taskKey, text, onlyEmpty: true, over });
     onOpenBot!(asked!.id);
   };
-  const chats = onOpenTask !== null && connection.canOperate;
+  const chats =
+    onOpenTask !== null && connection.canOperate && (!lead?.bot || takesChats(lead.bot));
   const removeTeam = canManage && team !== null && (
     <button
       type="button"
@@ -570,6 +587,44 @@ function RouteChoice({
 /** A role is one line: a new line typed or pasted becomes a space. */
 const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ");
 
+/** Whether the engine keeps the team as `settings` give it, as New team and Edit team send them. */
+const keptAs = (
+  team: BotTeam,
+  { name, goal, example, leadBotId, route, members }: BotTeamSettings,
+) =>
+  team.name === name &&
+  (team.goal ?? "") === goal &&
+  (team.example ?? "") === example &&
+  team.leadBotId === leadBotId &&
+  team.route === route &&
+  team.members.length === members.length &&
+  team.members.every(
+    ({ botId, role }, at) => botId === members[at]!.botId && role === members[at]!.role,
+  );
+
+/** What changed in a team since `was`, a line for each field, in the sheet's order and words. */
+function changesOf(was: BotTeam, now: BotTeam, bots: readonly Bot[]): string[] {
+  const rows = botTeamRows(now, bots);
+  const ids = (team: BotTeam) =>
+    team.members
+      .map(({ botId }) => botId)
+      .toSorted()
+      .join();
+  const lead = rows.find((row) => row.lead && row.bot !== null);
+  return [
+    now.name !== was.name && `Team name: ${now.name}`,
+    now.goal !== was.goal && `Shared goal: ${now.goal ?? "none"}`,
+    ids(now) !== ids(was) && `Bots: ${rows.map((row) => row.name).join(", ")}`,
+    now.example !== was.example && `Example task: ${now.example ?? "none"}`,
+    now.leadBotId !== was.leadBotId && `Lead bot: ${lead?.name ?? BOT_TEAM_WORDS.leadGone}`,
+    now.route !== was.route && `Messages: ${TEAM_PAGE_WORDS.routes[now.route]}`,
+    ...rows.map((row) => {
+      const before = was.members.find(({ botId }) => botId === row.botId);
+      return (before?.role ?? "") !== row.role && `${row.name}: ${row.role || "none"}`;
+    }),
+  ].filter((line) => line !== false);
+}
+
 /** What a bot suggested a team be, for `BotTeamSheet` to review. */
 export type SuggestedTeam = {
   team: ProposedBotTeam;
@@ -643,7 +698,50 @@ export function BotTeamSheet({
   const mayBeOpen = useClawtrateSelector((state) => state.connection.botTeamOpen === true);
   const [route, setRoute] = useState<TeamChat["route"]>(team?.route ?? "lead");
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
+  // A save refused after the team changed makes `team` the team as it is now: the refusal says
+  // what changed since the sheet opened, and what the person left as it was moves on with the team,
+  // so the next save changes only what they changed.
+  const [opened] = useState(team);
+  const base = useRef(team);
+  useEffect(() => {
+    const was = base.current;
+    base.current = team;
+    if (team === null || was === null || team.revision === was.revision) return;
+    const ids = (of: BotTeam) => of.members.map(({ botId }) => botId);
+    const roleIn = (of: BotTeam, botId: string) =>
+      of.members.find((member) => member.botId === botId)?.role ?? "";
+    setName((mine) => (mine === was.name ? team.name : mine));
+    setGoal((mine) => (mine === (was.goal ?? "") ? (team.goal ?? "") : mine));
+    setExample((mine) => (mine === (was.example ?? "") ? (team.example ?? "") : mine));
+    setLeadId((mine) => (mine === was.leadBotId ? team.leadBotId : mine));
+    setRoute((mine) => (mine === was.route ? team.route : mine));
+    setPicked((mine) => (mine.join() === ids(was).join() ? ids(team) : mine));
+    setRoles((mine) => ({
+      ...mine,
+      ...Object.fromEntries(
+        team.members
+          .filter(({ botId }) => (mine[botId] ?? "") === roleIn(was, botId))
+          .map(({ botId, role }) => [botId, role]),
+      ),
+    }));
+  }, [team]);
+  const since =
+    error?.at === "save" && team !== null && opened !== null && team.revision !== opened.revision
+      ? changesOf(opened, team, bots)
+      : [];
   const [busy, setBusy] = useState(false);
+  // What was typed on a step that isn't drawn now.
+  const was = [start?.name, start?.goal, start?.example].map((text) => text ?? "");
+  const typed =
+    [name, goal, example].some((text, at) => text !== was[at]) ||
+    Object.entries(roles).some(
+      ([botId, role]) =>
+        role !== (start?.members.find((member) => member.botId === botId)?.role ?? ""),
+    );
+  useEffect(() => {
+    holdWords("bot-team", typed);
+    return () => holdWords("bot-team", false);
+  }, [typed]);
   const gone = suggested?.gone ?? null;
   const sheet = useRef<HTMLFormElement>(null);
   // The step's first field takes the keyboard, once it is drawn. Back on Review team it is the
@@ -712,6 +810,12 @@ export function BotTeamSheet({
     error?.at === at && (
       <p className="b-field-error" role="alert" id={`${id}-${at}-error`}>
         {error.text}
+        {at === "save" &&
+          since.map((line) => (
+            <span className="sp-team-since" key={line}>
+              {line}
+            </span>
+          ))}
       </p>
     );
   const nameAndGoal = (

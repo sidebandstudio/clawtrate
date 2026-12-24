@@ -209,6 +209,62 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     expect(second.stands()).toBe("waiting");
   });
 
+  it("#4187: Read channel goes on over Slack's page and off at once, and says why it stayed off", async () => {
+    const { ada, channel, confirm, links, me, opened, service } = await linking();
+    service.canRead = true;
+    service.placeName = "general";
+    const linkChannel = await channel();
+    await linkChannel();
+    await until(me.client, () => links().linking?.step === "command");
+    service.mention(`${service.signedIn.at(-1)}.r2`, CHANNEL);
+    const { id: linkId } = await confirm(CHANNEL.placeId, ada);
+    const link = () => links().links.find(({ id }) => id === linkId)!;
+    await until(me.client, () => link().read === "off");
+    expect(link().offers).toEqual(["read"]);
+
+    const pages = opened.length;
+    const set = (on: boolean, back = 0) =>
+      me.apply({
+        type: "setServiceLinkRead",
+        linkId,
+        on,
+        reviewed: links().reviewed - back,
+        stamp: stampOf(me),
+      });
+    await expect(set(true, 1)).rejects.toThrow("has changed");
+    expect(opened).toHaveLength(pages);
+
+    await set(true);
+    const first = opened.at(-1)!;
+    expect(first.url).toBe(`${service.origin}/link/${first.request}`);
+    await until(me.client, () => link().read === "asking");
+    expect(first.stands()).toBe("waiting");
+    await set(false);
+    await until(me.client, () => link().read === "off");
+    expect(first.stands()).toBe("over");
+
+    await set(true);
+    await until(me.client, () => link().read === "asking");
+    await expect(opened.at(-1)!.finish("bad")).rejects.toThrow("still off");
+    await until(me.client, () => link().readEnded === "refused");
+
+    await set(true);
+    const last = opened.at(-1)!;
+    await until(me.client, () => link().read === "asking");
+    await last.finish("good");
+    await until(me.client, () => link().read === "on");
+    expect(link()).not.toHaveProperty("readEnded");
+    expect(link().place).toBe("#general");
+    expect(last.stands()).toBe("on");
+    // Nothing is opened for one that is on already.
+    const now = opened.length;
+    await set(true);
+    expect(opened).toHaveLength(now);
+    await set(false);
+    await until(me.client, () => link().read === "off");
+    expect(service.reading.size).toBe(0);
+  });
+
   it("#4187: a page is over once its linking was refused or the other service is being linked", async () => {
     const { at, links, me, opened, start } = await linking({ both: true });
     const refused = await start();
@@ -305,6 +361,16 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     await at("command");
     service.mention(request, CHANNEL);
     expect(await confirm(CHANNEL.placeId, bea)).toMatchObject({ botId: bea, direct: false });
+  });
+
+  it("#4726: Delete bot… says a link ends for the bot that has it, and not for another", async () => {
+    const { ada, bea, confirm, me, start } = await linking();
+    const { finish } = await start();
+    await finish("good");
+    await confirm(DIRECT.placeId, ada);
+    const ends = async (botId: string) => (await me.apply({ type: "readBotDelete", botId })).ends;
+    expect(await ends(ada)).toEqual({ accounts: false, links: true });
+    expect(await ends(bea)).toEqual({ accounts: false, links: false });
   });
 
   it("#4187: starts nothing where the host can't open a browser, and leaves with the connection", async () => {

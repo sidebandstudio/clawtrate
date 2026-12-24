@@ -15,6 +15,7 @@ import {
   type Person,
   type Where,
 } from "./chat-ends.ts";
+import { BOT } from "./stand-ins.ts";
 
 const ANSWER = "The light is on.";
 const PERSON = "<@800000000000000001>";
@@ -24,6 +25,7 @@ const UNLINKED = "No bot is linked here anymore. Link one in Clawtrate › Setti
 const AWAY = "Maple's computer can't be reached right now. The answer comes when it's back.";
 const AWAY_ALONE =
   "Maple's computer can't be reached right now. The answer comes when it's back, here or in Clawtrate.";
+const CHANGED = "This stopped because the bot's settings here changed in Clawtrate. Ask again.";
 const RESTARTED = "Maple couldn't finish this because Clawtrate restarted. Ask again.";
 /** Each way to talk to the app, with how the same thing looks there. */
 const WAYS: {
@@ -41,6 +43,8 @@ const WAYS: {
   restarted: Record<"own" | "channel", string[]>;
   /** After a run whose agent program is signed out. */
   failed: Record<"own" | "channel", string[]>;
+  /** After another bot was chosen for the place in Clawtrate while the first one worked. */
+  changed: Record<"own" | "channel", string[]>;
   /** Once its engine has been gone for two minutes. */
   away: Record<"own" | "channel", string[]>;
   /** Of those, what still stands there once an answer or its card came. */
@@ -68,6 +72,7 @@ const WAYS: {
     ],
     restarted: { own: [RESTARTED], channel: [`(only you) ${RESTARTED}`] },
     failed: { own: [SIGNED_OUT], channel: [`(only you) ${SIGNED_OUT}`] },
+    changed: { own: [CHANGED], channel: [`(only you) ${CHANGED}`] },
     away: { own: [AWAY], channel: [`(only you) ${AWAY}`] },
     // Slack lets nobody take away what one person alone sees.
     stays: { own: [], channel: [`(only you) ${AWAY}`] },
@@ -86,6 +91,7 @@ const WAYS: {
     card: (text, note) => [`(only you) ${text}${note ? `\n-# ${note}` : ""} [Post] [Don't post]`],
     restarted: { own: [`(only you) ${RESTARTED}`], channel: [`(only you) ${RESTARTED}`] },
     failed: { own: [`(only you) ${SIGNED_OUT}`], channel: [`(only you) ${SIGNED_OUT}`] },
+    changed: { own: [`(only you) ${CHANGED}`], channel: [`(only you) ${CHANGED}`] },
     away: { own: [`(only you) ${AWAY_ALONE}`], channel: [`(only you) ${AWAY_ALONE}`] },
     stays: { own: [], channel: [] },
     // Discord takes nothing more for a command by then.
@@ -113,6 +119,7 @@ const WAYS: {
       own: [SIGNED_OUT],
       channel: [`Clawtrate couldn't answer this. ${PERSON} can see why in Clawtrate.`],
     },
+    changed: { own: [CHANGED], channel: ["No answer was posted."] },
     away: {
       own: [AWAY],
       channel: ["Clawtrate can't answer this right now. The answer comes later."],
@@ -141,7 +148,7 @@ const begun = (ends: Ends) =>
 
 describe.each(WAYS)("$name", (way) => {
   const { at, own, working, card, ready, posted, dont, failed, restarted, unlinked } = way;
-  const { away, gone, late, stays } = way;
+  const { away, changed, gone, late, stays } = way;
   const begins = async () => {
     const ends = await bothEnds();
     const person = at(ends);
@@ -374,6 +381,27 @@ describe.each(WAYS)("$name", (way) => {
       ends.answer = () => ANSWER;
       await person.types("Is the light on now?", where, { thread });
       await sees([...before, ...failed[where], own(ANSWER)], where);
+    },
+  );
+
+  it.each(["own", "channel"] as const)(
+    "#4187: a run that ends as its person chooses another bot says so there, and that one answers (%s)",
+    async (where) => {
+      const { ends, person, sees } = await begins();
+      ends.answer = () => LONG_RUN;
+      const linkId = await ends.link(person, where);
+      const before = person.sees(where);
+      const thread = await person.types("Is the light on?", where);
+      await sees([...before, ...working[where]], where);
+      await begun(ends);
+      await ends.engine.call("bot", { linkId, was: "maple", botId: "cedar" });
+      await sees([...before, ...changed[where]], where);
+      await ends.world.host.settled();
+      expect(person.sees(where).toSorted()).toEqual([...before, ...changed[where]].toSorted());
+      if (where === "channel") return;
+      ends.answer = () => ANSWER;
+      await person.types("Is the light on now?", where, { thread });
+      await sees([...before, ...changed[where], own(ANSWER)], where);
     },
   );
 
@@ -801,4 +829,127 @@ describe("a working line at Discord that the service never heard back about", ()
       await answers();
     },
   );
+});
+
+describe("a bot that may read its linked Slack channel", () => {
+  const ASKS = { channel: "[clawtrate: read channel]", thread: "[clawtrate: read thread]" };
+  const HELD = "The lamp on the pier is violet.";
+  const card = (text: string, note?: string) =>
+    `(only you) ${text} [Only you can see this.${note ? ` ${note}` : ""}] [Post] [Don't post]`;
+
+  const begins = async () => {
+    const ends = await bothEnds({ reads: true });
+    const { slack } = ends.world;
+    slack.channels.set("C0GENERAL", { name: "general" });
+    const person = atSlack(ends);
+    const linkId = await ends.link(person, "channel");
+    const { request, url } = await ends.engine.call<{ request: string; url: string }>("read", {
+      linkId,
+      on: true,
+    });
+    await ends.engine.call("finish", { request, code: await person.opens!(url) });
+    await soon(() => expect(ends.engine.links()?.links[0]).toMatchObject({ read: "on" }));
+    const before = person.sees("channel");
+    /** Exactly these stand in the channel since. */
+    const sees = (...lines: string[]) =>
+      soon(() =>
+        expect(person.sees("channel").toSorted()).toEqual([...before, ...lines].toSorted()),
+      );
+    /** Someone else writes there, a second after the last. */
+    let count = 0;
+    const began = ends.world.now() / 1000 - 1_000;
+    const writes = (text: string, thread?: string): string => {
+      const ts = (began + (count += 1)).toFixed(6);
+      const all = slack.written.get("C0GENERAL") ?? [];
+      const more = thread !== undefined && { thread_ts: thread };
+      slack.written.set("C0GENERAL", [...all, { ts, user: "U0BEN", text, ...more }]);
+      return ts;
+    };
+    const looked = () =>
+      slack.calls.filter(({ method }) => /^conversations.(history|replies)/.test(method));
+    /** The bot asks with this line until it is given messages. */
+    const needs = (of: keyof typeof ASKS, text: string) => {
+      ends.answer = (given) => (given.includes("<channel-messages>") ? text : ASKS[of]);
+    };
+    return { ends, looked, needs, person, sees, writes };
+  };
+
+  it("#4187: a question that needs the channel is answered from its last messages, and Slack is asked once", async () => {
+    const { ends, looked, needs, person, sees, writes } = await begins();
+    writes(HELD);
+    needs("channel", "Violet.");
+    await person.types("Which lamp?", "channel");
+    await sees(card("Violet.", "Written after reading #general."));
+    expect(looked().map(({ method }) => method)).toEqual(["conversations.history"]);
+    expect(ends.given).toHaveLength(2);
+    expect(ends.given[1]).toContain(HELD);
+    expect(await ends.chats()).toEqual([["person: Which lamp?", "bot: Violet."]]);
+    // Another one within the minute gets none of them, and an answer all the same.
+    ends.answer = (given) =>
+      given.includes("Again?") && ends.given.length < 4 ? ASKS.channel : "Later.";
+    await person.types("Again?", "channel");
+    await sees(card("Violet.", "Written after reading #general."), card("Later."));
+    expect(looked()).toHaveLength(1);
+    expect(ends.world.host.everything()).not.toContain(HELD);
+    expect(ends.world.lines.join()).not.toContain(HELD);
+  });
+
+  it("#4187: a question that doesn't need the channel reads nothing", async () => {
+    const { ends, looked, person, sees, writes } = await begins();
+    writes(HELD);
+    await person.types("Is the light on?", "channel");
+    await sees(card(ANSWER));
+    expect(looked()).toEqual([]);
+    expect(ends.given).toHaveLength(1);
+    expect(ends.given[0]).not.toContain(HELD);
+  });
+
+  it("#4187: only a question of the person who linked the channel has it read: nobody else's starts anything there", async () => {
+    const { ends, looked, needs, person, sees, writes } = await begins();
+    writes(HELD);
+    needs("channel", "Violet.");
+    const { post, event, mention } = ends.world;
+    const asks = `<@${BOT}> Which lamp?`;
+    expect((await post(event(mention(asks, {}, "U0BEN")))).status).toBe(200);
+    const notTheirs =
+      "(only you) No bot of yours is linked here. You can link one in Clawtrate, in Settings.";
+    await sees(notTheirs);
+    expect(ends.world.slack.of("chat.postEphemeral").at(-1)!.body).toMatchObject({ user: "U0BEN" });
+    await ends.quiet();
+    expect(ends.given).toEqual([]);
+    expect(looked()).toEqual([]);
+
+    await person.types("Which lamp?", "channel");
+    await sees(notTheirs, card("Violet.", "Written after reading #general."));
+    expect(looked()).toHaveLength(1);
+  });
+
+  it("#4187: a long thread is read from its beginning, and a later question there gets the newer part", async () => {
+    const { ends, looked, needs, person, sees, writes } = await begins();
+    const NOTE = "Written after reading this thread in #general.";
+    writes("Elsewhere in the channel.");
+    const thread = writes("Note 1.");
+    for (let n = 2; n <= 17; n += 1) writes(`Note ${n}.`, thread);
+    needs("thread", "Fifteen notes so far.");
+    await person.types("What is this about?", "channel", { thread });
+    await sees(card("Fifteen notes so far.", NOTE));
+    const first = ends.given[1]!;
+    expect(first.match(/Note \d+\./g)).toEqual(
+      Array.from({ length: 15 }, (_, n) => `Note ${n + 1}.`),
+    );
+    expect(first).toContain("The thread goes on after these");
+    expect(first).not.toContain("Elsewhere");
+
+    await ends.passes(MINUTE + 1_000);
+    await ends.quiet();
+    needs("thread", "Two more.");
+    await person.types("And the rest?", "channel", { thread });
+    await sees(card("Fifteen notes so far.", NOTE), card("Two more.", NOTE));
+    const second = ends.given[3]!;
+    expect(second.match(/Note \d+\./g)).toEqual(["Note 16.", "Note 17."]);
+    expect(second).not.toContain("The thread goes on");
+    expect(new Set(looked().map(({ method }) => method))).toEqual(
+      new Set(["conversations.replies"]),
+    );
+  });
 });

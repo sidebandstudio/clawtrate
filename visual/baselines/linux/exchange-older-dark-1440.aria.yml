@@ -70,7 +70,9 @@
     - group:
       - text: Messaged Marlow · The nightly backup failed twice this week. How much room is left on the build server's disks? Replied
       - list:
-        - listitem: Otto sent The nightly backup failed twice this week. How much room is left on the build server's disks?
+        - listitem:
+          - text: Otto sent
+          - paragraph: The nightly backup failed twice this week. How much room is left on the build server's disks?
         - listitem:
           - text: Marlow
           - paragraph: The conversation is in Marlow's task.
@@ -116,7 +118,8 @@
         - paragraph:
           - text: Marlow
           - time: Today 5:15 PM
-        - paragraph: "Done. I removed 214 old build caches, which freed 41 GB on the data disk. Tonight's backup has room: 59 GB free, and it needs about 25 GB."
+        - paragraph: Done. I removed 214 old build caches, which freed 41 GB on the data disk.
+        - paragraph: "Tonight's backup has room: 59 GB free, and it needs about 25 GB."
       - listitem:
         - paragraph:
           - text: Otto

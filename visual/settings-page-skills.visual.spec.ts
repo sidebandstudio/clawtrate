@@ -11,6 +11,7 @@ import {
   picture,
   settingsPage,
   SIZES,
+  THEMES,
   type Theme,
 } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
@@ -58,6 +59,40 @@ const botRow = (page: Page, name: string) =>
   page.getByTestId("skill-bots").locator(".sp-row", { hasText: name });
 /** The title row's heading: the page's, or the open skill's. */
 const heading = (page: Page) => page.locator("#b-section-title");
+
+for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
+  for (const theme of THEMES)
+    test.describe(`a skill that didn't reach a bot ${theme} ${size.name}`, () => {
+      test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
+
+      test("#4860: the bot's row says why a skill didn't reach it, whole, also with a long name", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme, "left");
+        await page.evaluate(() => {
+          (window as unknown as Shown).clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) =>
+              bot.id === "quartermaster"
+                ? { ...bot, name: "Quartermaster of the Family Calendar and the Errands" }
+                : bot,
+            ),
+          }));
+        });
+        await skills.getByRole("button", { name: /^tide-table/u }).click();
+        for (const name of ["Otto", "Quartermaster of the Family Calendar"]) {
+          const line = botRow(page, name).locator(".sp-line");
+          await expect(line).toContainText("The next run tries again.");
+          await expect(line).not.toContainText("From its next run");
+          const cut = await line.evaluate(
+            (each) =>
+              each.scrollWidth > each.clientWidth || each.scrollHeight > each.clientHeight + 1,
+          );
+          expect(cut, "the sentence is whole").toBe(false);
+        }
+        await picture(page, `settings-page-skills-left-${theme}-${size.name}.png`);
+      });
+    });
 
 /** Tall enough for a whole page. */
 const WIDE = { ...SIZES[0]!, height: 1300 };

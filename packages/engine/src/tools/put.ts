@@ -1,6 +1,7 @@
 // A person's files, put with the `file.put` calls before a message carries them. These kinds are
 // not in the scope table: the engine commits them for the calls that take the bytes in.
 import type { DatabaseSync } from "node:sqlite";
+import { speakerColumns, type From } from "../turns/speaker.ts";
 import type { Decider, NewEvent, Projector, StateView, StoredEvent, TaskFile } from "../types.ts";
 import {
   MAX_FILE_NAME_BYTES,
@@ -30,6 +31,8 @@ export interface StoredFile extends TaskFile {
   messageId: string | null;
   /** The email card it is kept for: no message carries it, and it is no upload. */
   requestId: string | null;
+  /** Who put it, or was given it back since: null for nobody the engine knows. */
+  person: string | null;
   createdAt: number;
 }
 
@@ -57,6 +60,7 @@ export const toStored = (row: Record<string, unknown>): StoredFile => ({
   name: String(row.name),
   type: String(row.type),
   size: Number(row.size),
+  person: row.person_id == null ? null : String(row.person_id),
   createdAt: Number(row.created_at),
 });
 
@@ -117,6 +121,18 @@ export function putView(
 export const FILE_NOT_HERE = "That file is not in this task.";
 const NO_ROOM = "This task has no room for more files.";
 
+/**
+ * With a team, whether a file that waits to be sent, put by `person` or given back to them, is
+ * `who`'s to see and to send. Someone's is theirs alone, whatever the other's role; nobody's is for
+ * all but Members.
+ */
+export const waitsFor = (
+  state: StateView,
+  person: string | null,
+  who: { member: boolean; owner: boolean; person: string | null },
+): boolean =>
+  person === null ? !who.member : person === (who.owner ? state.ownerPerson() : who.person);
+
 /** A file a message carries as its own copy of a held file: its new id and the file it copies. */
 export interface FileCopy {
   id: string;
@@ -128,14 +144,16 @@ export type NamedFile = TaskFile & { from?: string };
 
 /**
  * The files a message sent to the task names, from their ids, or why they are refused. With
- * `holds` (`message.send`'s), an id may also name a held file (`StateView.heldFile`), which counts
- * against the task's room and the files waiting as a file of its size put now does.
+ * `sending` (`message.send`'s), an id may also name a held file (`StateView.heldFile`), which counts
+ * against the task's room and the files waiting as a file of its size put now does; with `keeping`
+ * (`file.keep`'s) none may. Every waiting file a message takes is named here, so here alone, with a
+ * team, it takes none of someone else's.
  */
 export function messageFiles(
   state: StateView,
   taskId: string,
   ids: unknown,
-  holds = false,
+  sending?: { from: From | undefined; keeping?: true },
 ): { files: NamedFile[] } | { refused: string } {
   if (ids === undefined) return { files: [] };
   if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
@@ -145,13 +163,20 @@ export function messageFiles(
     return { refused: `A message carries at most ${MAX_MESSAGE_FILES} files.` };
   }
   if (new Set(ids).size !== ids.length) return { refused: "A file is named twice." };
+  const from = sending?.from;
+  const person = from?.person ?? null;
+  const member = person !== null && state.person(person)?.role === "member";
+  const who = from && state.team() ? { member, owner: from.owner, person } : undefined;
   const files: NamedFile[] = [];
   let copied = 0;
   for (const id of ids as string[]) {
     const stored = state.storedFile(id);
     const unsent = stored?.messageId === null && stored.requestId === null;
-    const put = unsent && stored.taskId === taskId ? stored : undefined;
-    const held = put === undefined && holds ? state.heldFile(taskId, id) : undefined;
+    const waits = unsent && stored.taskId === taskId;
+    const theirs = waits && (who === undefined || waitsFor(state, stored.person, who));
+    const put = theirs ? stored : undefined;
+    const held =
+      put === undefined && sending && !sending.keeping ? state.heldFile(taskId, id) : undefined;
     const found = put ?? held;
     if (found === undefined) return { refused: FILE_NOT_HERE };
     const file = { id: found.id, name: found.name, type: found.type, size: found.size };
@@ -318,11 +343,11 @@ export const PUT_DECIDERS: Record<string, Decider> = {
    * The files of a message that was refused, put and not sent: kept with its words from now, as a
    * taken-back message's are.
    */
-  "file.keep"(state, command) {
-    const { taskId, fileIds } = command.payload;
+  "file.keep"(state, { payload: given, from }) {
+    const { taskId, fileIds } = given;
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
     if (task === undefined) return { refused: "That task does not exist." };
-    const named = messageFiles(state, task.id, fileIds);
+    const named = messageFiles(state, task.id, fileIds, { from, keeping: true });
     if ("refused" in named) return named;
     if (named.files.length === 0) return { events: [], effects: [] };
     const payload = { fileIds: named.files.map((file) => file.id) };
@@ -349,8 +374,9 @@ export const PUT_PROJECTORS: Record<string, Projector> = {
       requestId?: string;
     };
     db.prepare(
-      `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at, request_id)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO files
+         (id, task_id, message_id, name, type, size, hash, created_at, request_id, person_id)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       file.id,
       event.taskId,
@@ -360,13 +386,22 @@ export const PUT_PROJECTORS: Record<string, Projector> = {
       hash,
       event.occurredAt,
       requestId ?? null,
+      speakerColumns(db, event.payload.speaker)[0],
     );
   },
-  /** A taken-back message's files, put and not sent again under the same ids, kept from now. */
+  /**
+   * A taken-back message's files, put and not sent again under the same ids, kept from now, and
+   * theirs who took it back.
+   */
   "files.returned"(db, event) {
     db.prepare(
-      "UPDATE files SET message_id = NULL, created_at = ?1, kept_at = ?1 WHERE message_id = ?2",
-    ).run(event.occurredAt, String(event.payload.messageId));
+      `UPDATE files SET message_id = NULL, created_at = ?1, kept_at = ?1, person_id = ?2
+       WHERE message_id = ?3`,
+    ).run(
+      event.occurredAt,
+      speakerColumns(db, event.payload.speaker)[0],
+      String(event.payload.messageId),
+    );
   },
   "files.kept"(db, event) {
     const keep = db.prepare("UPDATE files SET kept_at = ? WHERE id = ? AND message_id IS NULL");

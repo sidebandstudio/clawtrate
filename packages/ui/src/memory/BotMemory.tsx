@@ -23,14 +23,28 @@ import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { PartArt } from "../work/art/PartArt.tsx";
 
-export function MemoryRow({ onOpen }: { onOpen: () => void }) {
+export function MemoryRow({
+  changed = null,
+  onOpen,
+}: {
+  /** Who last changed it. */
+  changed?: string | null;
+  onOpen: () => void;
+}) {
   return (
     <>
       {/* One row that carries the card's name: no label above it (rule 14). */}
       <dl className="facts b-solo">
         <div>
           <button type="button" className="b-open" data-bs="memory" onClick={onOpen}>
-            <span>Memory</span>
+            {changed === null ? (
+              <span>Memory</span>
+            ) : (
+              <span className="b-row-main">
+                <span>Memory</span>
+                <small>{changed}</small>
+              </span>
+            )}
             <ChevronIcon />
           </button>
         </div>

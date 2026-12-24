@@ -1,5 +1,5 @@
 // A bot's own lines in its task on the engine: "<Maker> made <New bot>." with Open and Undo, and its
-// own rename with Undo, drawn in place from the record. Against a real engine in this process with
+// own rename with Undo, drawn in place from the record, and Undo of a bot it deleted. Against a real engine in this process with
 // the scripted agent, whose turn calls the engine's tool as the bot's agent would.
 import type { ScriptStep } from "@clawtrate/agents";
 import {
@@ -11,6 +11,8 @@ import {
   type ClawtrateState,
   type EngineLine as Line,
 } from "@clawtrate/core";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -258,5 +260,53 @@ describe("a bot's own rename on the engine", () => {
     });
     await until(me.client, (state) => state.bots.find((each) => each.name === "Cleo"));
     expect(drawn(me.client.state, line).buttons).toEqual([]);
+  });
+});
+
+describe("a bot a bot deleted, on the engine", () => {
+  it("#3873: Undo resolves once the bot is back, and says why while its folder can't be", async () => {
+    const { started, me, adaId, key, turnCalling } = await ada();
+    const scout = await bot(me, "Scout");
+    const called = turnCalling("delete_bot", { bot: "Scout" });
+    const card = await until(me.client, (state) =>
+      state.transcripts[key]?.approvals.find((each) => each.status === "pending"),
+    );
+    await me.apply({
+      type: "resolveApproval",
+      key,
+      approvalId: card.id,
+      decision: "allow-once",
+      expiresInDays: null,
+    });
+    await called;
+    const names = () => me.client.state.bots.map((each) => each.name);
+    const line = () =>
+      me.client.state.transcripts[key]!.items.find((each) => each.settingChange !== undefined)!;
+    expect(names()).toEqual(["Ada"]);
+    expect(line().blocks).toMatchObject([{ kind: "text", text: "Ada deleted Scout." }]);
+    const { changeId } = line().settingChange!;
+    const undo = () => me.apply({ type: "undoSetting", changeId, stamp: stamp(me.client) });
+
+    const place = join(started.home, "bots", scout);
+    mkdirSync(place);
+    await expect(undo()).rejects.toMatchObject({
+      message: "Another folder is in its place.",
+      kind: "undo-unfinished",
+    });
+    expect(names()).toEqual(["Ada"]);
+    expect(line().settingChange).toMatchObject({ undone: false, replaced: false });
+    rmSync(place, { recursive: true });
+    await me.client.command("bot.rename", { botId: adaId, name: "Scout" });
+    await until(me.client, () => names()[0] === "Scout");
+    await expect(undo()).rejects.toMatchObject({
+      message: "Another bot is called Scout now. Rename it first, then press Undo.",
+      kind: "undo-unfinished",
+    });
+    await me.client.command("bot.rename", { botId: adaId, name: "Ada" });
+    await until(me.client, () => names()[0] === "Ada");
+    await undo();
+    expect(names()).toEqual(["Ada", "Scout"]);
+    await until(me.client, () => line().settingChange!.undone);
+    expect(line().blocks).toMatchObject([{ kind: "text", text: "Scout is back." }]);
   });
 });

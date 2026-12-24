@@ -8,12 +8,14 @@ import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { OWN_MARK } from "../menu-rows.ts";
+import { SKILLS_WORDS } from "../settings/skills-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { usePageDraft, type DraftKind } from "./page-drafts.ts";
 import { SKILLS_GROUP } from "./settings-sections.ts";
+import type { ShownChanges } from "./use-changes.ts";
 
-/** A skill Remove archived, and the name Undo puts it back by. */
-export type RemovedSkill = { name: string; archived: string };
+/** A skill Remove archived, and the name Undo puts it back by, of the bot on its engine `on`. */
+export type RemovedSkill = { name: string; archived: string; botId: string; on: string | null };
 
 const message = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);
@@ -27,11 +29,14 @@ export function SkillsSection({
   name,
   agent,
   commandsRev,
+  runs,
   admin,
   connection,
   removed,
+  changes,
   onOpen,
   onAdd,
+  onUndo,
   onUndone,
   announce,
 }: {
@@ -41,11 +46,16 @@ export function SkillsSection({
   agent: string;
   /** The bot's `commandsRev`: the list is read again when its agent reports a new one. */
   commandsRev: number;
+  /** The bot's running tasks: read again as one starts or ends, which is when shared skills come. */
+  runs: string;
   admin: boolean;
   connection: ConnectionState;
   removed: RemovedSkill | null;
+  changes: ShownChanges;
   onOpen: (skill: string) => void;
   onAdd: () => void;
+  /** Undo was pressed. */
+  onUndo: () => void;
   onUndone: () => void;
   announce: (text: string) => void;
 }) {
@@ -63,10 +73,11 @@ export function SkillsSection({
     return () => {
       live = false;
     };
-  }, [bridge, botId, commandsRev, removed, reads]);
+  }, [bridge, botId, commandsRev, runs, removed, reads]);
 
   const undo = async (skill: RemovedSkill) => {
     setUndoing(true);
+    onUndo();
     setError(null);
     try {
       await bridge.invoke({
@@ -86,6 +97,9 @@ export function SkillsSection({
 
   const own = skills?.own ?? [];
   const theirs = skills?.agent ?? [];
+  const left = skills?.left ?? [];
+  const whyOf = (skill: string) => left.find((each) => each.name === skill)?.why;
+  const missing = left.filter((each) => !own.some((skill) => skill.name === each.name));
   return (
     // A heading and its rows, as More and Manage are: not one of the six sections.
     <div className="b-skills" data-testid="bot-skills">
@@ -93,7 +107,7 @@ export function SkillsSection({
         {SKILLS_GROUP}
       </h3>
       {skills === null && !error && <p role="status">Loading skills…</p>}
-      {skills !== null && own.length + theirs.length > 0 && (
+      {skills !== null && own.length + theirs.length + missing.length > 0 && (
         <dl className="facts">
           {own.map((skill) => (
             <div key={`own-${skill.name}`}>
@@ -106,13 +120,26 @@ export function SkillsSection({
                 <span className="b-open-body">
                   <span className="b-row-main">
                     <span>{skill.name}</span>
+                    {whyOf(skill.name) && <small>{whyOf(skill.name)}</small>}
+                    {changes.by("skill", skill.name) && (
+                      <small>{changes.by("skill", skill.name)}</small>
+                    )}
                   </span>
                   <span className="b-open-value">
-                    <span>{`${name}${OWN_MARK}`}</span>
+                    <span>{skill.shared ? SKILLS_WORDS.shared : `${name}${OWN_MARK}`}</span>
                   </span>
                 </span>
                 <ChevronIcon />
               </button>
+            </div>
+          ))}
+          {missing.map((skill) => (
+            <div key={`left-${skill.name}`} className="b-row" data-skill-source="shared">
+              <dt className="b-row-main">
+                <span>{skill.name}</span>
+                <small>{skill.why}</small>
+              </dt>
+              <dd>{SKILLS_WORDS.shared}</dd>
             </div>
           ))}
           {theirs.map((skill) => (
@@ -126,12 +153,19 @@ export function SkillsSection({
           ))}
         </dl>
       )}
-      {skills !== null && own.length === 0 && theirs.length === 0 && (
+      {skills !== null && own.length + theirs.length + missing.length === 0 && (
         <p className="b-hint">No skills yet.</p>
       )}
       {skills !== null && skills.agent === null && (
         <p className="b-hint">{notReported(agent, name)}</p>
       )}
+      {/* One just removed here says so itself, with Undo. */}
+      {skills !== null &&
+        changes.gone("skill", [...own.map((each) => each.name), removed?.name]).map((line) => (
+          <p key={line} className="b-hint">
+            {line}
+          </p>
+        ))}
       {removed && (
         <p className="b-hint b-skill-removed" role="status">
           {`Removed ${removed.name}. It's in ${name}'s archive.`}{" "}
@@ -262,7 +296,7 @@ export function SkillPage({
         stamp: await screenStamp(bridge, shownStamp(connection)),
       });
       announce(`Removed ${skill}`);
-      onRemoved({ name: skill, archived });
+      onRemoved({ name: skill, archived, botId, on: connection.gatewayId });
     });
 
   const text = draft ?? read?.text ?? "";
@@ -402,7 +436,7 @@ export function AddSkillPage({
   };
   const ready = admin && !busy && skill.trim() !== "" && description.trim() !== "";
   return (
-    <div data-testid="skill-add">
+    <div data-testid="skill-add" data-keeps-words="">
       <SubHead title="New skill" onBack={onBack} busy={busy} />
       <label className="b-field">
         <span>Name</span>

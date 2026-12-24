@@ -131,7 +131,7 @@ import { MessagedCard, type FoundCard, type OpenTarget } from "../components/Mes
 import { Markdown } from "../components/Markdown.tsx";
 import { sentThreadLinks } from "../markdown.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
-import { createFileLinks, FileLinksContext } from "../file-links.ts";
+import { createFileLinks, FileLinksContext, ShowPageContext } from "../file-links.ts";
 import {
   HeldMessage,
   OutboxQuote,
@@ -211,7 +211,7 @@ import {
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { allowedOn, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
 import {
   chatFaceEnding,
@@ -343,7 +343,6 @@ function historyKey(row: ConversationRow) {
     case "note":
       return key.replace(/:\d+$/, "");
     case "bot":
-    case "progress":
     case "thought":
       return key.replace(/:\d+(?=:[tr]\d+$)/, "");
     case "files":
@@ -361,9 +360,12 @@ const inColumn = (
 ): row is Extract<ConversationRow, { kind: "action" | "messaged" }> =>
   row?.kind === "action" || row?.kind === "messaged";
 
-/** Where a chat opens: a message Search found, or the card of the run a Messaged card named. */
+/**
+ * Where a chat opens: a message Search found, or the card of the run a Messaged card named; or
+ * where it goes: the page Show page names, by its first version.
+ */
 type MessageGoal = { messageId: string; said: string; query?: string };
-type Goal = MessageGoal | { runId: string };
+type Goal = MessageGoal | { runId: string } | { page: string; said: string };
 
 /**
  * An event the reader opened, whether they were at the end when they did, and whether content
@@ -739,14 +741,17 @@ function RowView({
     }
     case "files":
       return files ? (
-        <BotFiles
-          taskKey={taskKey}
-          files={row.files}
-          drawnOn={files.drawnOn}
-          canLoad={files.canLoad}
-          onOpen={files.onOpen}
-          onScreen={onScreen}
-        />
+        <View>
+          <BotFiles
+            taskKey={taskKey}
+            files={row.files}
+            drawnOn={files.drawnOn}
+            canLoad={files.canLoad}
+            onOpen={files.onOpen}
+            onScreen={onScreen}
+          />
+          {ringed}
+        </View>
       ) : null;
     case "action":
       return cards ? (
@@ -772,6 +777,7 @@ function RowView({
             cards={cards ?? null}
             held={actions}
             column={row.kind === "messaged" ? column : { above: false, below: false }}
+            files={files}
             // Opened, it holds the reader's place, as an action card does.
             onDisclosureChange={toggled}
             onOpen={messaged.onOpen}
@@ -787,19 +793,6 @@ function RowView({
           accessibilityLabel={row.text}
           size={S["text-sm"]}
           color="text-faint"
-          style={{ paddingHorizontal: 14 }}
-        >
-          {row.text}
-        </Txt>
-      );
-    case "progress":
-      // Quiet among the run's actions, as an opened thought's words are.
-      return (
-        <Txt
-          testID="progress-note"
-          selectable
-          size={S["text-sm"]}
-          color="text-muted"
           style={{ paddingHorizontal: 14 }}
         >
           {row.text}
@@ -1005,6 +998,8 @@ export function Chat({
     state: SetupAsk["state"];
     firstMessage?: string;
     job?: string;
+    /** Why the engine refused its last send, in its words. */
+    refused?: string;
     ask: () => void;
   } | null;
   backSwipe?: SwipeBackProps;
@@ -1345,6 +1340,7 @@ export function Chat({
             writes: sends,
             bots: state.bots,
             on: machine,
+            mac: allowedOn(state.connection),
             modelChanges: visibleChanges,
           }),
           transcript,
@@ -1607,7 +1603,9 @@ export function Chat({
     let row = rows.find((each) =>
       "runId" in goal
         ? each.kind === "received" && each.runId === goal.runId
-        : (each.kind === "user" || each.kind === "bot") && each.messageId === goal.messageId,
+        : "page" in goal
+          ? each.kind === "files" && each.files.some((file) => file.artifactId === goal.page)
+          : (each.kind === "user" || each.kind === "bot") && each.messageId === goal.messageId,
     );
     if (!row && "messageId" in goal) {
       const item = itemOf(transcript, goal.messageId);
@@ -1621,7 +1619,8 @@ export function Chat({
     target.current = null;
     if (row.kind === "received") {
       if ("runId" in goal) writeView(task.key, messagedKey(row), true);
-      else setFoundCard({ key, query: goal.query ?? "", dismiss: () => setFoundCard(null) });
+      else if ("messageId" in goal)
+        setFoundCard({ key, query: goal.query ?? "", dismiss: () => setFoundCard(null) });
     }
     const said = "said" in goal ? goal.said : (viewOf(row)?.spoken ?? "");
     const dragged = drags.current;
@@ -1707,6 +1706,17 @@ export function Chat({
     target.current = { messageId: found.messageId, said: "Quoted passage" };
     bringTarget();
   };
+  // Show page, under a revision drawn in its page's place, goes to that page as Search goes to a
+  // message.
+  const showPage = useRef((_page: string, _title: string) => {});
+  showPage.current = (page, title) => {
+    rewrap.current.place = null;
+    target.current = { page, said: title };
+    bringTarget();
+  };
+  const [pageShower] = useState(
+    () => (page: string, title: string) => showPage.current(page, title),
+  );
   const quoteJumps = useMemo(
     () => ({
       status: quoteStatus,
@@ -1924,7 +1934,12 @@ export function Chat({
         {inChat && tryAgain("chat-try-again")}
       </Empty>
     );
-  } else if (!transcript || (transcript.status === "loading" && !hasConversation)) {
+  } else if (
+    // A task the engine lists with no messages opens on its empty chat, not a loading view that
+    // its record then replaces as the page slides in (#3220).
+    !task.noMessages &&
+    (!transcript || (transcript.status === "loading" && !hasConversation))
+  ) {
     body = (
       <View
         accessibilityLabel={W.loading}
@@ -2229,9 +2244,10 @@ export function Chat({
   // away, and emptied it shows a bare outline (#3220). The offer still turns over with `obscured`.
   const taskCount = onTasks && !showingInfo ? otherTaskCount(bot.id, listed, task.key) : null;
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
-  // either way, and the page keeps clear of it.
+  // either way, and the page keeps clear of it. Covered, the chat still leaves its controls to the
+  // bar, held by the page in front, so they never show in the page as it slides (#3220).
   const rail = useVerticalBar();
-  const vertical = useVerticalBar(!covered && !navBar);
+  const vertical = rail && !navBar;
   useEffect(() => {
     if (!focusMore) return;
     const frame = requestAnimationFrame(() => setFocusMore(false));
@@ -2458,6 +2474,17 @@ export function Chat({
                 title={setupAsk.firstMessage ? "Message not sent" : notAskedWords(redact(bot.name))}
                 body={setupAsk.firstMessage ? redact(setupAsk.firstMessage) : null}
               >
+                {setupAsk.refused !== undefined && (
+                  <Txt
+                    testID="setup-ask-refused"
+                    accessibilityRole="alert"
+                    size={S["text-sm"]}
+                    color="text-muted"
+                    style={{ textAlign: "center" }}
+                  >
+                    {refusalWords(setupAsk.refused, redact)}
+                  </Txt>
+                )}
                 {setupAsk.job !== undefined && (
                   <View testID="setup-ask-job" style={{ alignSelf: "stretch", gap: S["space-1"] }}>
                     <Txt accessibilityRole="header" weight="medium">
@@ -2723,11 +2750,15 @@ export function Chat({
             notice={composerNotice}
             onNotice={keepComposerNotice}
             onStarted={(replied) => replied && actions.clearReply(replied)}
-            onSent={(replied, messageId, chosen) => {
+            // Its reply went as it left the field (`onReply`): one chosen since stays.
+            onSent={(_replied, messageId, chosen) => {
               toEnd();
-              if (replied) actions.clearReply(replied);
               if (chosen) actions.sent(messageId, chosen);
             }}
+            // Back with its words, the reply is the one chosen again, unless the bar holds another.
+            onReply={(replied, back) =>
+              back ? !actions.replying && actions.env?.reply(back) : actions.clearReply(replied)
+            }
           />
         )}
       </KeyboardStickyView>
@@ -2751,7 +2782,9 @@ export function Chat({
   );
   const conversation = (
     <FileLinksContext.Provider value={fileLinks}>
-      <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+      <ShowPageContext.Provider value={pageShower}>
+        <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+      </ShowPageContext.Provider>
     </FileLinksContext.Provider>
   );
 

@@ -54,6 +54,7 @@ function drawn(element: React.ReactElement, engineWork?: EngineWork, canManage =
     getState: () => ({
       ...initialState,
       connection: { ...connection, canManage },
+      botsElsewhere: true as const,
       ...(engineWork && { engineWork }),
     }),
     subscribe: () => () => {},
@@ -134,6 +135,18 @@ describe("Move bots on this computer", () => {
     );
     expect(sheet).toMatch(/Pip<\/p><\/div><span class="fr-state">.*Didn't move/);
     expect(sheet).toContain("Move again");
+  });
+
+  it("#4320: a bot that moved and takes messages from no other bot there says so, once it has gone", () => {
+    const closed = { ...bots[0]!, closedToAll: true as const };
+    const sheet = drawn(createElement(MoveSheet, { here, onClose() {} }), {
+      ...joined,
+      move: move({ bots: [closed, bots[1]!], moved: 1 }),
+    });
+    expect(sheet).toMatch(
+      /Wren<\/p><p class="fr-line">Wren takes messages from no other bot on office\. You can change that in its settings\.<\/p><\/div><span class="fr-state"><i class="fr-dot" data-tone="ok"><\/i>Moved/,
+    );
+    expect(sheet.match(/takes messages/g)).toHaveLength(1);
   });
 
   it("F-713 #2535: a running move shows each bot's place and can be closed; one that went opens on Choose", () => {

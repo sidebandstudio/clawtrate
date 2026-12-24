@@ -84,11 +84,14 @@
     - heading "Paused" [level=2]
     - list:
       - listitem:
-        - button "Plan the week, Pip, paused, Once, Nov 16, 2026, skipped":
+        - button "Plan the week, Pip, paused, Once, Nov 16, 2026, didn't run at its bot's daily run limit":
           - time: 4:40 PM
-          - text: Plan the week Pip · Once, Nov 16, 2026 · Skipped
+          - text: Plan the week Pip · Once, Nov 16, 2026
         - switch "Plan the week runs on schedule"
         - button "More for Plan the week"
+        - status:
+          - text: "Didn't run: its bot had reached its daily run limit."
+          - button "Run Plan the week now": Run now
   - region "Start from a template":
     - heading "Start from a template" [level=2]
     - button "Use the Reading roundup template":

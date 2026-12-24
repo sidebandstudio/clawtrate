@@ -53,6 +53,12 @@ describe("the words of the engine's lines", () => {
     expect(said({ ...made, undone: true })).toBe("Scout was removed.");
   });
 
+  it("#3873: says of which bot a bot made a copy", () => {
+    const copy = { ...made, name: "Kit copy", job: "A copy of Kit", copyOf: "Kit" };
+    expect(said(copy)).toBe("Ada made a copy of Kit, called Kit copy.");
+    expect(said({ ...copy, undone: true })).toBe("Kit copy was removed.");
+  });
+
   it("says a bot renamed itself, while its name is put back, and once it is", () => {
     expect(said(renamed)).toBe("Ada renamed itself to Bea.");
     expect(said(renamed, true)).toBe("Putting back Ada…");
@@ -298,6 +304,26 @@ describe("the words of the engine's lines", () => {
     expect(words(line)).toBe("How hard Pip thinks is back as it was.");
   });
 
+  it("#3617: says whose words ended the use of the owner's accounts, and of a phone nobody marked, where to mark it", () => {
+    expect(said({ kind: "accounts-ended", name: "Noor" })).toBe(
+      "Noor wrote here, so this chat can't use the owner's connected accounts any more. A new chat can.",
+    );
+    expect(said({ kind: "accounts-ended", answered: true })).toBe(
+      "Someone else answered here, so this chat can't use the owner's connected accounts any more. A new chat can.",
+    );
+    const line = { kind: "accounts-ended", device: "Phone", mark: "can" } as const;
+    expect(engineLineWords(line, "Otto", false, "otto", "this Mac")?.before).toBe(
+      "Phone isn't marked as yours, so Otto can't use your connected accounts in this chat. Mark it on this Mac, then start a new chat.",
+    );
+    expect(said(line)).toMatch(/ Mark it on your computer, then start a new chat\.$/);
+    expect(said({ kind: "accounts-ended", device: "Phone", works: "marked" })).toMatch(
+      / in this chat\. Start a new chat on a device that's marked as yours\.$/,
+    );
+    expect(said({ ...line, mark: "done" })).toMatch(
+      /^This chat has messages from before Phone was marked as yours, .+ here\. Start a new chat\.$/,
+    );
+  });
+
   it("gives nothing for a kind it doesn't know", () => {
     expect(engineLineWords({ kind: "made-up" } as unknown as EngineLine, "Ada")).toBeNull();
   });
@@ -309,11 +335,13 @@ describe("the words of the engine's lines", () => {
       'import type { EngineLine, LimitLowered, RunsOnSide } from "@clawtrate/core";',
       'import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";',
       'import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";',
+      'import { botChangedWords } from "./bots/changed-words.ts";',
       'import { blockedWords } from "./bots/rule-words.ts";',
       'import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";',
     ]);
     expect(source).not.toMatch(/\b(document|window|declare)\b/);
     for (const file of [
+      "../src/bots/changed-words.ts",
       "../src/bots/rule-words.ts",
       "../src/bots/words.ts",
       "../src/cards/stop-asking-words.ts",

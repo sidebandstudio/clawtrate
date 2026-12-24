@@ -1,4 +1,4 @@
-import { barAction, barBack } from "../presentation/vertical-bar.ts";
+import { barAction } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import {
   gatewayStamp,
@@ -28,6 +28,7 @@ import {
   ToolbarItem,
   useNativeState,
   VStack,
+  ZStack,
 } from "@expo/ui/swift-ui";
 import {
   accessibilityAddTraits,
@@ -46,6 +47,7 @@ import {
   labelsHidden,
   listRowBackground,
   listRowInsets,
+  multilineTextAlignment,
   navigationBarTitleDisplayMode,
   navigationTitle,
   onAppear,
@@ -81,6 +83,7 @@ import {
 } from "../presentation/gateway-state.ts";
 import {
   createContext,
+  Fragment,
   useContext,
   useEffect,
   useImperativeHandle,
@@ -91,7 +94,15 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { AccessibilityInfo, Image, Linking, Modal, StyleSheet, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Image,
+  Linking,
+  Modal,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import MARK from "../../assets/logo-mark.png";
 import { Access } from "../components/Access.tsx";
@@ -109,6 +120,14 @@ import type { Push, PushKind } from "../push.ts";
 import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE, type Rename } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
+import { OwnMarkSheet } from "../components/OwnMarkSheet.tsx";
+import {
+  ownMark,
+  ownMarkView,
+  type MarkButton,
+  type MarkEngine,
+  type OwnMarkModel,
+} from "../own-mark.ts";
 import {
   updateOn,
   updateAsked,
@@ -119,15 +138,11 @@ import {
 } from "../presentation/engine-update.ts";
 import { Usage, USAGE_TITLE } from "./Usage.tsx";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
-import {
-  noPlanLimits,
-  planCard,
-  plansOf,
-  PLAN_SECTION,
-} from "../../../../packages/ui/src/usage/words.ts";
+import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
+import { toldPlans } from "../presentation/usage.ts";
 import { useSheetAnimation } from "../components/motion.ts";
-import { FONTS, S, type Appearance, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
 import type { ModifierConfig } from "@expo/ui/swift-ui/modifiers";
 
 const LICENSES_TITLE = "Licenses";
@@ -303,12 +318,34 @@ function RowContent(row: Row) {
  * Set where Settings' list opens its pages in the pane beside it: a link there would push on the
  * list's own stack, which keeps no page of its own, and SwiftUI would show that push blank.
  */
-const OpenBeside = createContext<((to: string) => void) | null>(null);
+const OpenBeside = createContext<{ shown: string | null; open: (to: string) => void } | null>(null);
+
+/**
+ * Which push of a page on Settings' stack its body is drawn for: 0 while the page waits there with
+ * only its title and Close, and a new one each push, so the page starts afresh.
+ */
+const Opening = createContext<number | null>(null);
+
+/** On the stack, a page's body stays in one view from waiting to popped: the bar's Close hangs on it. */
+function Body({ children }: { children: ReactNode }) {
+  const opening = useContext(Opening);
+  if (opening === null) return children;
+  return <ZStack>{opening > 0 && <Fragment key={opening}>{children}</Fragment>}</ZStack>;
+}
 
 /** A row with the system's disclosure chevron: it pushes `to` on Settings' stack. */
 function LinkRow({ to, testID, ...row }: Row & { to: string; testID: string }) {
-  const open = useContext(OpenBeside);
-  if (open) return <ButtonRow {...row} testID={testID} onPress={() => open(to)} chevron />;
+  const beside = useContext(OpenBeside);
+  if (beside)
+    return (
+      <ButtonRow
+        {...row}
+        testID={testID}
+        onPress={() => beside.open(to)}
+        chevron
+        selected={beside.shown === to}
+      />
+    );
   return (
     <NavigationLink value={to} testID={testID} modifiers={[accessibilityLabel(spoken(row))]}>
       <RowContent {...row} />
@@ -320,11 +357,19 @@ function ButtonRow({
   testID,
   onPress,
   chevron = false,
+  selected = false,
   ...row
-}: Row & { testID: string; onPress: () => void; chevron?: boolean }) {
+}: Row & { testID: string; onPress: () => void; chevron?: boolean; selected?: boolean }) {
   const { c } = useTheme();
   return (
-    <UIButton testID={testID} onPress={onPress} modifiers={[accessibilityLabel(spoken(row))]}>
+    <UIButton
+      testID={testID}
+      onPress={onPress}
+      modifiers={[
+        accessibilityLabel(spoken(row)),
+        ...(selected ? [accessibilityAddTraits(["isSelected"])] : []),
+      ]}
+    >
       {chevron ? (
         <HStack spacing={8}>
           <RowContent {...row} />
@@ -560,6 +605,86 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
   );
 }
 
+/** This iPhone's own mark on the computer whose page is open, while it is (`own-mark.ts`). */
+function useOwnMark(engine: MarkEngine | undefined) {
+  const [model, setModel] = useState<OwnMarkModel | null>(null);
+  useEffect(() => {
+    if (!engine) return;
+    const made = ownMark(engine, (text) =>
+      AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true }),
+    );
+    setModel(made);
+    return () => {
+      made.stop();
+      setModel(null);
+    };
+  }, [engine]);
+  const state = useSyncExternalStore(model?.store.subscribe ?? idle, () => model?.store.get());
+  return model && state && { model, state };
+}
+
+/** Mark this iPhone as yours, or Not mine: a name, one grey line and its button. */
+function OwnMarkRow({
+  row: { title, line, button, failed },
+  onPress,
+}: {
+  row: { title: string; line: string; button: MarkButton | null; failed: string | null };
+  onPress: (press: MarkButton["press"]) => void;
+}) {
+  useSaid(failed);
+  // Beside the words at large text, the button is squeezed until its label breaks inside a word.
+  const stack = stacked(useWindowDimensions().fontScale);
+  const words = (
+    <VStack alignment="leading" spacing={2}>
+      <Words testID="own-mark-title">{title}</Words>
+      <Words style="subheadline" color="text-muted" testID="own-mark-line">
+        {line}
+      </Words>
+    </VStack>
+  );
+  const action = button && (
+    <UIButton
+      testID="own-mark-button"
+      onPress={() => onPress(button.press)}
+      modifiers={[
+        buttonStyle("bordered"),
+        accessibilityLabel(button.spoken),
+        ...(button.busy ? [disabled(true)] : []),
+      ]}
+    >
+      <UIText
+        modifiers={[
+          multilineTextAlignment("center"),
+          ...(stack ? [frame({ maxWidth: Infinity })] : []),
+        ]}
+      >
+        {button.label}
+      </UIText>
+    </UIButton>
+  );
+  return (
+    <Group>
+      {stack ? (
+        <VStack alignment="leading" spacing={12}>
+          {words}
+          {action}
+        </VStack>
+      ) : (
+        <HStack spacing={12}>
+          {words}
+          <Spacer />
+          {action}
+        </HStack>
+      )}
+      {failed && (
+        <Words color="danger" testID="own-mark-failed">
+          {failed}
+        </Words>
+      )}
+    </Group>
+  );
+}
+
 function GatewayDetails({
   connection,
   look,
@@ -576,6 +701,9 @@ function GatewayDetails({
   const machine = engine
     ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
+  const mark = useOwnMark(runtime.ownMark);
+  const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
+  const press = (which: MarkButton["press"]) => void mark?.model[which]();
   const problem = gatewayProblem(connection, machine);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
@@ -701,6 +829,7 @@ function GatewayDetails({
           </VStack>
         )}
       </Group>
+      {marking?.row && <OwnMarkRow row={marking.row} onPress={press} />}
       <Hosted>
         <View style={{ gap: S["space-5"] }}>
           <Access
@@ -711,9 +840,56 @@ function GatewayDetails({
             briefReadOnly
           />
           {engineSession && <ForgetComputer computer={machine!} destructive />}
+          {marking?.sheet && (
+            <OwnMarkSheet sheet={marking.sheet} onPress={press} onClose={() => press("close")} />
+          )}
         </View>
       </Hosted>
     </Form>
+  );
+}
+
+/**
+ * Settings' pages on a system stack (#3220). iOS starts a push as the row is tapped, with the page
+ * as it is then, and shows a title or Close that comes later only once the slide ends. A pop slides
+ * out what the page holds as it goes. So every page waits on the stack with its title and Close,
+ * draws its body once pushed, and keeps its last drawing once popped.
+ */
+function PageStack({
+  path,
+  pages,
+  draw,
+  ...props
+}: ComponentProps<typeof NavigationStack> & {
+  path: string[];
+  pages: string[];
+  draw: (value: string) => ReactNode;
+}) {
+  const held = useRef({
+    path: [] as string[],
+    drawn: new Map<string, [number, ReactNode]>(),
+    pushes: 0,
+  }).current;
+  // A page this change pops stays drawn for its slide out; one popped before goes back to waiting.
+  if (path.join("\n") !== held.path.join("\n"))
+    for (const value of held.drawn.keys()) if (!held.path.includes(value)) held.drawn.delete(value);
+  for (const value of path) {
+    const shown = held.path.includes(value) && held.drawn.get(value)?.[0];
+    held.drawn.set(value, [shown || ++held.pushes, draw(value)]);
+  }
+  held.path = path;
+  return (
+    <NavigationStack {...props} path={path}>
+      {props.children}
+      {pages.map((value) => {
+        const [opening, page] = held.drawn.get(value) ?? [0, draw(value)];
+        return (
+          <NavigationDestination key={value} value={value}>
+            <Opening.Provider value={opening}>{page}</Opening.Provider>
+          </NavigationDestination>
+        );
+      })}
+    </NavigationStack>
   );
 }
 
@@ -824,6 +1000,7 @@ export function Settings({
       ? updateView(update, {
           computer: machine,
           working: workingBots(state).map(redact),
+          connected,
         })
       : null;
   const [updateFor, setUpdateFor] = useState<Runtime | null>(null);
@@ -887,10 +1064,6 @@ export function Settings({
     seen();
     onClose();
   };
-  const backFromUsage = () => {
-    if (usage?.botId) setUsage({ ...usage, botId: null });
-    else setUsage(null);
-  };
   const follow = (next: string[]) => {
     setRoute(next.filter((value) => value !== "usage" && value !== "usage-bot"));
     if (!next.includes("usage")) setUsage(null);
@@ -924,12 +1097,17 @@ export function Settings({
         </ToolbarItem>
       </Toolbar.Content>
     );
-  // Beside a page on the open Duo, Close is the page's alone.
+  // Beside a page on the open Duo, Close is the page's alone. The background reaches under the
+  // bars: a page React Native draws stops short of them, where the stack is black in dark mode.
   const titled = (title: string, body: ReactNode, top = false, canClose = true) => (
     <Toolbar
-      modifiers={[navigationTitle(title), navigationBarTitleDisplayMode(top ? "large" : "inline")]}
+      modifiers={[
+        navigationTitle(title),
+        navigationBarTitleDisplayMode(top ? "large" : "inline"),
+        background(c.bg),
+      ]}
     >
-      {body}
+      <Body>{body}</Body>
       {closeButton(canClose)}
     </Toolbar>
   );
@@ -952,7 +1130,7 @@ export function Settings({
   const matches = (words: string) => terms.every((term) => words.toLowerCase().includes(term));
   // On the engine, Usage is the plans: its title, and a row a plan on top of Settings.
   const usageTitle = engine ? PLAN_SECTION : USAGE_TITLE;
-  const plans = engine && !sample ? plansOf(state.accounts.accounts, state.usage?.limits) : [];
+  const plans = engine && !sample ? toldPlans(state.accounts.accounts, state.usage?.limits) : [];
   const planRows = plans.filter(({ name }) => matches(`${redact(name)} plan usage limits reset`));
   const showUsage = plans.length === 0 && matches(`${usageTitle} usage limits`);
   const subscriptions =
@@ -1292,17 +1470,28 @@ export function Settings({
         onBot={(next, botName) => setUsage({ ...selection, botId: next, botName })}
       />,
     );
-  const pages: Record<string, () => ReactNode> = {
+  const titles = {
+    bots: BOT_SETTINGS,
+    gateways: M.machines,
+    gateway: machine ?? W.gateway,
+    messages: MESSAGES,
+    notifications: NOTIFICATIONS,
+    conversation: W.conversation,
+    licenses: LICENSES_TITLE,
+    providers: PROVIDERS_TITLE,
+    usage: usageTitle,
+  };
+  const pages: Record<string, (value: string) => ReactNode> = {
     bots: () =>
       titled(
-        BOT_SETTINGS,
+        titles.bots,
         <Form testID="settings-bot-list" modifiers={look}>
           <Group>{bots.map(profile)}</Group>
         </Form>,
       ),
     gateways: () =>
       titled(
-        M.machines,
+        titles.gateways,
         <Form testID="machines" modifiers={look}>
           <Group>
             {multiple ? machines.map(computerRow) : computerRow(home)}
@@ -1319,20 +1508,25 @@ export function Settings({
           </Group>
         </Form>,
       ),
-    gateway: () =>
-      (!machinePage || detail) &&
-      titled(
-        machine ?? W.gateway,
-        <GatewayDetails
-          key={runtime.generation}
-          connection={connection}
-          look={look}
-          updateRow={updateRow}
-        />,
-      ),
+    gateway: (value) => {
+      // A computer's page waits on the stack with its own name, before it is Settings' computer.
+      const computer = machines.find((each) => value === `machine-${each.generation}`);
+      return (
+        (!machinePage || detail) &&
+        titled(
+          (computer && machineLabel(computer)) ?? titles.gateway,
+          <GatewayDetails
+            key={runtime.generation}
+            connection={connection}
+            look={look}
+            updateRow={updateRow}
+          />,
+        )
+      );
+    },
     messages: () =>
       titled(
-        MESSAGES,
+        titles.messages,
         <Form testID="messages-settings" modifiers={look}>
           <Hosted>
             <View
@@ -1392,14 +1586,14 @@ export function Settings({
     notifications: () =>
       push &&
       titled(
-        NOTIFICATIONS,
+        titles.notifications,
         <Form testID="notifications-settings" modifiers={look}>
           <NotificationSwitches push={push} pushKinds={connection.pushKinds === true} />
         </Form>,
       ),
     conversation: () =>
       titled(
-        W.conversation,
+        titles.conversation,
         <Form testID="conversation-settings" modifiers={look}>
           <Group>
             {DEVICE_SWITCHES.map((setting) => (
@@ -1414,7 +1608,7 @@ export function Settings({
       ),
     licenses: () =>
       titled(
-        LICENSES_TITLE,
+        titles.licenses,
         <Form testID="licenses" modifiers={look}>
           {[...FONT_LICENSES, ...DESKTOP_LICENSES, ...THIRD_PARTY_LICENSES].map((license) => (
             <Group key={license.name}>
@@ -1438,7 +1632,7 @@ export function Settings({
       ),
     providers: () =>
       titled(
-        PROVIDERS_TITLE,
+        titles.providers,
         hosted(
           <Providers
             state={state}
@@ -1453,19 +1647,31 @@ export function Settings({
           />,
         ),
       ),
-    usage: () => usage && titled(usageTitle, usageBody(usage, null)),
-    "usage-bot": () => usage && titled(usageTitle, usageBody(usage, usage.botId)),
+    usage: () => titled(titles.usage, usage && usageBody(usage, null)),
+    "usage-bot": () => titled(titles.usage, usage && usageBody(usage, usage.botId)),
   };
-  const draw = (value: string) => pages[value.startsWith("machine-") ? "gateway" : value]!();
+  // A popped page that PageStack keeps stays on the computer it was drawn for. An empty page stays
+  // empty, so the pane beside Settings' list can tell it has nothing to show.
+  const draw = (value: string) => {
+    const page = pages[value.startsWith("machine-") ? "gateway" : value]!(value);
+    return page && <RuntimeContext.Provider value={runtime}>{page}</RuntimeContext.Provider>;
+  };
+  const pageValues = [
+    ...Object.keys(pages),
+    ...machines.map((each) => `machine-${each.generation}`),
+  ];
   const stack = (
     shown: string[],
     onPathChange: (next: string[]) => void,
     root: ReactNode,
     onRail: boolean,
+    values = pageValues,
   ) => (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
-      <NavigationStack
+      <PageStack
         path={shown}
+        pages={values}
+        draw={draw}
         onPathChange={onPathChange}
         modifiers={[
           ...stackLook(onRail),
@@ -1474,36 +1680,23 @@ export function Settings({
         ]}
       >
         {root}
-        {shown.map((value) => (
-          <NavigationDestination key={value} value={value}>
-            {draw(value)}
-          </NavigationDestination>
-        ))}
-      </NavigationStack>
+      </PageStack>
     </Host>
   );
-  const backLabel: Partial<Record<Page, string>> = {
-    gateway: route.length > 1 ? M.backToMachines : M.backToSettings,
-    gateways: M.backToSettings,
+  // A page with nothing for the computer chosen since closes its pane: Notifications without
+  // notifications draws nothing, and Bot settings without bots only its title.
+  const beside = split && (path[0] !== "bots" || bots.length > 0) && draw(path[0]!);
+  if (split && !beside) follow([]);
+  // VoiceOver stays on the chosen row, so it hears which page opened beside the list.
+  const openBeside = (to: string) => {
+    follow([to]);
+    // A computer found by search opens its own page, under its own name.
+    const computer = machines.find((each) => to === `machine-${each.generation}`);
+    AccessibilityInfo.announceForAccessibilityWithOptions(
+      computer ? machineLabel(computer) : titles[to as keyof typeof titles],
+      { queue: true },
+    );
   };
-  const backId: Record<Page, string> = {
-    bots: "settings-bots-back",
-    gateway: "gateway-details-back",
-    gateways: "gateways-back",
-    messages: "messages-settings-back",
-    notifications: "notifications-back",
-    conversation: "conversation-settings-back",
-    licenses: "licenses-back",
-    providers: "providers-back",
-  };
-  // Beside the list, a page needs no Back, and one under it has its own pane's.
-  const backAction = split
-    ? null
-    : usage
-      ? barBack(usage.botId === null ? W.title : usageTitle, backFromUsage, "usage-back")
-      : page
-        ? barBack(backLabel[page] ?? W.title, goBack, backId[page])
-        : null;
   const content = (
     <RuntimeContext.Provider value={runtime}>
       <View
@@ -1512,20 +1705,12 @@ export function Settings({
         onAccessibilityEscape={inline ? close : undefined}
       >
         {/* The bar keeps the last items it was given, so Settings fills it whenever it shows, and
-          again each time a SwiftUI stack appears or resizes, which clears them. */}
+          again each time a SwiftUI stack appears or resizes, which clears them. A page's Back is
+          its stack's own. */}
         {vertical && (
           <VerticalBar
             key={laidOut}
-            actions={[
-              ...(backAction ? [backAction] : []),
-              barAction(
-                "settings-close",
-                "xmark",
-                W.close,
-                backAction ? "pinned" : "leading",
-                close,
-              ),
-            ]}
+            actions={[barAction("settings-close", "xmark", W.close, "leading", close)]}
           />
         )}
         <ScreenFrame
@@ -1537,12 +1722,16 @@ export function Settings({
             split && { left: split.list.x, width: split.list.width },
           ]}
         >
-          <OpenBeside.Provider value={splitLayout ? (to) => follow([to]) : null}>
+          <OpenBeside.Provider
+            value={splitLayout ? { shown: split ? path[0]! : null, open: openBeside } : null}
+          >
+            {/* Beside a pane, the list's rows open their pages in it, so its own stack holds none. */}
             {stack(
               splitLayout ? [] : path,
               follow,
               titled(W.title, index, true, !split),
               vertical || splitLayout,
+              splitLayout ? [] : pageValues,
             )}
           </OpenBeside.Provider>
         </ScreenFrame>
@@ -1560,7 +1749,7 @@ export function Settings({
               },
             ]}
           >
-            {stack(path.slice(1), (next) => follow([path[0]!, ...next]), draw(path[0]!), true)}
+            {stack(path.slice(1), (next) => follow([path[0]!, ...next]), beside, true)}
           </ScreenFrame>
         )}
         {updateFor === runtime && updateWords && update && (

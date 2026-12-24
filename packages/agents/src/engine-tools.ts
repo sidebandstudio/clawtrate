@@ -135,6 +135,10 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "refresh_models",
   // Reads the person's other computers as their Mac app lists them; it changes nothing.
   "list_computers",
+  // Lists the devices paired with the bot's computer as Settings does; it changes nothing.
+  "list_devices",
+  // Asks the update feed whether a newer Clawtrate is out; it changes nothing.
+  "check_for_update",
   // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
   "list_t3_threads",
   "read_t3_thread",
@@ -143,9 +147,16 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "set_instructions",
   // Turns the bot's own asking on; it never turns it off.
   "set_asking",
-  // Takes the bot's own control of its Mac down to looking, with a line the person can undo. Up, it
-  // puts a card of its own to the person, and only their press gives it.
+  // Makes the bot ask before it uses its Mac, or takes its control there down to looking, each with a
+  // line the person can undo. The other way it puts a card of its own to the person, and only their
+  // press gives it.
+  "set_mac_access",
   "set_mac_level",
+  // Has the person's Mac app add a computer it finds. The engine puts up its own card for it, with the
+  // computer's address, which the call doesn't have, wherever one is needed.
+  "add_computer",
+  // Has it remove one, always after the engine's own card.
+  "remove_computer",
   // Lists the bot's own routines; it changes nothing.
   "list_routines",
   // Stop one of the bot's own routines, with a line in the task the person can undo. Turning one
@@ -299,6 +310,7 @@ const readable = (tool: string) => {
  * input gives only by id. `known.taskTitle`: the current title of the task `message_task` sends
  * to, as the engine has it.
  * `known.timeZone`: the engine's own time zone, for a card the engine itself makes (`when`).
+ * `known.asks`: whether a bot `make_bot` makes will ask before changes; it will when not given.
  */
 export function engineToolPrompt(
   tool: string,
@@ -309,6 +321,7 @@ export function engineToolPrompt(
     readonly subscriptionName?: string;
     readonly taskTitle?: string;
     readonly timeZone?: string;
+    readonly asks?: boolean;
   } = {},
 ): string {
   const kept = quoted(known.routineName);
@@ -331,11 +344,11 @@ export function engineToolPrompt(
       return joined(`Message ${to}${sent}`, firstWords(input.message));
     }
     case "make_bot": {
-      // The new bot takes its maker's agent, model and permissions, and a card is made only when
-      // the maker asks first: so does the new bot.
+      // The new bot takes its maker's agent, model and permissions: it asks first when that does.
       const name = quoted(input.name);
       const bot = name === undefined ? "Make a bot" : `Make a bot named ${name}`;
-      return joined(`${bot} that asks before changes`, firstWords(input.job));
+      const asks = known.asks === false ? "" : " that asks before changes";
+      return joined(`${bot}${asks}`, firstWords(input.job));
     }
     case "set_bot_model": {
       const who = quoted(input.bot) ?? "it";
@@ -348,9 +361,21 @@ export function engineToolPrompt(
       return "Open an agent's sign-in page on the bot's computer";
     case "list_computers":
       return "List your computers";
+    case "list_devices":
+      return "List your paired devices";
+    case "check_for_update":
+      return "Look for an update of Clawtrate";
     case "connect_computer_again":
       // The engine says which (`tools/asking.ts`): its input is an id, which says nothing to a person.
       return "Connect one of your computers again";
+    case "rename_computer":
+      // As connect_computer_again: the engine says which.
+      return "Rename one of your computers";
+    case "add_computer":
+      return `Add ${quoted(input.computer) ?? "a computer"} to your computers`;
+    case "remove_computer":
+      // As connect_computer_again: the engine says which.
+      return "Remove one of your computers";
     case "list_t3_threads":
       return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;
     case "read_t3_thread":
@@ -389,6 +414,15 @@ export function engineToolPrompt(
         who === undefined ? "Change how hard it thinks" : `Change how hard ${who} thinks`;
       return joined(head, level === undefined ? undefined : levelName(level));
     }
+    case "send_file":
+      return joined(
+        `Send you the file ${quoted(input.path) ?? "it names"}`,
+        firstWords(input.caption),
+      );
+    case "pause_routine":
+      return `Pause ${routine}`;
+    case "remove_routine":
+      return `Remove ${routine}`;
     case "resume_routine":
       return `Turn ${routine} back on`;
     case "change_routine_schedule":
@@ -451,6 +485,8 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return input.message;
     case "make_bot":
       return input.job;
+    case "send_file":
+      return input.caption;
     case "schedule_check_in":
     case "remember":
       return input.text;
@@ -460,10 +496,13 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return `${String(input.item)}\n\n${String(input.text)}`;
     case "set_bot_model":
     case "set_effort":
+    case "pause_routine":
+    case "remove_routine":
     case "resume_routine":
     case "change_routine_schedule":
     case "sign_in_agent":
     case "connect_computer_again":
+    case "rename_computer":
       return undefined;
   }
   return Object.values(input).find((value) => firstWords(value));
@@ -501,6 +540,7 @@ export function cardText(
 const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set([
   "sign_in_agent",
   "connect_computer_again",
+  "rename_computer",
   "send_to_t3_thread",
   "start_t3_thread",
 ]);

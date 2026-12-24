@@ -1,5 +1,7 @@
 - region "Otto wants to run a command. Needs approval.":
   - heading "Otto wants to run a command" [level=2]
+  - paragraph:
+    - code: rm -rf ~/Downloads/old-receipts
   - group: Details
   - button "Allow"
   - button "Don't allow"

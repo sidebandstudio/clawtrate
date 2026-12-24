@@ -47,6 +47,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
@@ -112,6 +113,7 @@ import {
   RenameField,
   useActionRunner,
   type DialogSpec,
+  type RailNotice,
 } from "./RailActions.tsx";
 import {
   AllBotsRow,
@@ -170,6 +172,7 @@ import {
   UNDO_SETTLE,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
+import { makesBots, takesChats } from "./whose.ts";
 import {
   footWords,
   loadingWord,
@@ -180,10 +183,30 @@ import {
 } from "./OtherComputer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
+import { chatLinkUnready, chatLinkWaitsFor, useChatLinkWait } from "./chat-link-ready.ts";
 import { dropQuotes } from "./quotes.ts";
+import { taskDeleted } from "./unsent-here.ts";
+import { forgetWords } from "./kept-drafts.ts";
 import { dragThread } from "./thread-links.ts";
+import { useComputerQuestion } from "./joining/ComputerQuestion.tsx";
+import { useJoinQuestion } from "./joining/JoinQuestion.tsx";
+import { needsYouRows } from "./needs-you/fold.ts";
 import { NeedsYou } from "./needs-you/NeedsYou.tsx";
+import type { NeedsYouRow } from "./needs-you/words.ts";
 import { railTaskTitle } from "./rail-task-title.ts";
+
+/** Where a chat link's notice floats in one pane: under the header, on a solid card. */
+const LINK_FLOAT: CSSProperties = {
+  position: "fixed",
+  zIndex: 9,
+  top: "calc(var(--titlebar-height, 0px) + var(--header-height, 56px) + 8px)",
+  left: 12,
+  right: 12,
+  overflow: "hidden",
+  borderRadius: "var(--radius-md)",
+  background: "var(--bg-raised)",
+  boxShadow: "var(--shadow-pop)",
+};
 
 /**
  * The gateway's state in words, for the footer, its menu and its accessible name; while OpenClaw
@@ -855,6 +878,8 @@ function TaskRows({
     const settling = local?.settling.has(task.key) === true;
     // Something runs, is queued or waits: the circle settles nothing, and says why.
     const busy = isActive(task);
+    const offered = taskMenuItems(task, actions !== null);
+    const renames = !task.isMain && offered.includes("rename");
     // Under its routine's name, a run is told by when it ran, unless it has a name of its own:
     // runs from before the engine told whose name it is all have the routine's old one.
     const own =
@@ -898,19 +923,12 @@ function TaskRows({
               : `Last activity ${task.status === "running" ? "now" : rowTime(task.updatedAt, now)}`
           }
           onClick={() => !offline && onOpenTask(task)}
-          onDoubleClick={actions && !task.isMain ? () => actions.onRename(task) : undefined}
+          onDoubleClick={renames ? () => actions?.onRename(task) : undefined}
           onKeyDown={(event) => {
-            if (
-              event.key !== "F2" ||
-              event.altKey ||
-              event.metaKey ||
-              event.ctrlKey ||
-              !actions ||
-              task.isMain
-            )
+            if (event.key !== "F2" || event.altKey || event.metaKey || event.ctrlKey || !renames)
               return;
             event.preventDefault();
-            actions.onRename(task);
+            actions?.onRename(task);
           }}
           // Dragged onto a composer, the row links its thread there.
           draggable={linkOf(task) !== null}
@@ -956,7 +974,7 @@ function TaskRows({
             ) : null}
           </span>
         </button>
-        {actions && !task.isMain && (
+        {actions && offered.includes("archive") && (
           <button
             type="button"
             className="task-settle"
@@ -1085,6 +1103,7 @@ export const Rail = memo(function Rail({
   onePane,
   onOpen,
   onShowList,
+  onShowWaiting,
   onFold,
   foldKeys = "⌘B",
   top,
@@ -1140,6 +1159,11 @@ export const Rail = memo(function Rail({
   onOpen: (options?: { composer?: boolean }) => void;
   /** One pane: show the list, for a search started from a conversation. */
   onShowList: () => void;
+  /**
+   * Clears the way to the one request that waits, or with null to the list of them. False, with
+   * nothing changed, where the person would lose something by it.
+   */
+  onShowWaiting: (only: NeedsYouRow | null) => boolean;
   /** Fold the sidebar to its rail of pictures, or bring back its width, as ⌘B does. */
   onFold?: (() => void) | undefined;
   /** The fold's keys as this platform names them, for the button's tooltip. */
@@ -1201,6 +1225,7 @@ export const Rail = memo(function Rail({
 }) {
   const send = useCommand();
   const bridge = useBridge();
+  const cantMakeBots = useClawtrateSelector((state) => state.cantMakeBots);
   const now = useSyncExternalStore(railClock.minutes, railClock.minute, railClock.minute);
   /**
    * A bot's routine runs listed under it: every recent one with "Show sessions from other tools"
@@ -1492,6 +1517,8 @@ export const Rail = memo(function Rail({
   // Task actions ---------------------------------------------------------------
 
   const runner = useActionRunner(setAnnouncement);
+  // A chat link's own notices, so neither takes the other's place.
+  const linkNotices = useActionRunner(setAnnouncement);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   if (dialog?.botId && !bots.some((each) => each.id === dialog.botId)) setDialog(null);
   const menuBotId =
@@ -1583,6 +1610,7 @@ export const Rail = memo(function Rail({
 
   /** New task (F-054): an empty task under the bot, selected, with focus in its composer. */
   const newTask = (bot: Bot) => {
+    if (!takesChats(bot)) return;
     if (allBots.open) allBots.close();
     setMenu(null);
     // One create per activation: a second press while one is on its way does nothing.
@@ -1607,7 +1635,7 @@ export const Rail = memo(function Rail({
   /** After a task left the list: F-424's Main when it was the last, then focus where it was. */
   const afterRemoval = async (bot: Bot, task: Task, remaining: Task[], next: string | null) => {
     if (bridge.getState().botHomeId !== botHomeId) return;
-    if (remaining.length === 0) {
+    if (remaining.length === 0 && !bot.cantStartMain) {
       const { key } = await bridge.invoke({ type: "newMainTask", botId: bot.id });
       if (bridge.getState().botHomeId !== botHomeId) return;
       selection.selectTask(bot.id, key);
@@ -1634,7 +1662,7 @@ export const Rail = memo(function Rail({
       : taskLinkMarkdown({ key: task.key, title: "" }, listedOn().gatewayId);
   /**
    * A task's link with its title, as the client builds it: on the gateway its row was read from,
-   * and nothing copied for a title that carries a credential the client holds.
+   * without the credential the client uses there. Nothing is copied when it gives none.
    */
   const copyLink = (task: Task) => {
     const gateway = listedOn().gatewayId;
@@ -1759,8 +1787,10 @@ export const Rail = memo(function Rail({
           key: task.key,
           stamp: await screenStamp(bridge, shown),
         });
-        // Its passages quoted with "Ask about this" go with it.
+        // Its passages quoted with "Ask about this" go with it, and what was typed in it.
         dropQuotes(shown.gatewayId, task.key);
+        forgetWords(shown.gatewayId, task.key);
+        taskDeleted(shown.gatewayId, task.key);
         setAnnouncement(TASK_SAID.deleted(task.title));
         if (listed) await afterRemoval(bot, task as Task, remaining, next);
         else {
@@ -2115,7 +2145,8 @@ export const Rail = memo(function Rail({
         !event.shiftKey &&
         ((command && !event.altKey) || (event.altKey && !command)) &&
         interactive &&
-        selection.bot
+        selection.bot &&
+        takesChats(selection.bot)
       ) {
         event.preventDefault();
         newTask(selection.bot);
@@ -2476,8 +2507,9 @@ export const Rail = memo(function Rail({
     };
     const unreadTasks = tasks.filter((each) => isUnread(each, selection.unreadSeen));
     const only = tasks.length === 1 ? tasks[0]! : null;
+    const onlyItems = only ? taskMenuItems(only, interactive) : [];
     return tidy([
-      ...(interactive
+      ...(interactive && takesChats(bot)
         ? [
             {
               kind: "item" as const,
@@ -2558,7 +2590,7 @@ export const Rail = memo(function Rail({
                 },
           ]
         : []),
-      ...(interactive && only
+      ...(only && onlyItems.includes("rename")
         ? [
             {
               kind: "item" as const,
@@ -2659,7 +2691,7 @@ export const Rail = memo(function Rail({
             },
           ]
         : []),
-      ...(interactive && only && !only.isMain
+      ...(only && onlyItems.includes("archive")
         ? [
             { kind: "rule" as const },
             {
@@ -2673,6 +2705,10 @@ export const Rail = memo(function Rail({
                 archive(bot, only, trigger);
               },
             },
+          ]
+        : []),
+      ...(only && onlyItems.includes("delete")
+        ? [
             {
               kind: "item" as const,
               label: "Delete task…",
@@ -2884,30 +2920,39 @@ export const Rail = memo(function Rail({
   const archivedEntries = (task: ArchivedTask, shown: ShownStamp): MenuEntry[] => {
     const bot = bots.find((each) => each.id === task.botId);
     const trigger = menu?.trigger ?? null;
-    if (archivedMenuItems(interactive).length === 0 || !bot)
+    const items = archivedMenuItems(interactive, task);
+    if (items.length === 0 || !bot)
       return [{ kind: "head", title: task.title, lines: [SETTLED_WORDS.group] }];
-    return [
-      {
-        kind: "item",
-        label: TASK_MENU_WORDS.restore,
-        icon: <RestoreIcon />,
-        onSelect: () => {
-          setMenu(null);
-          restore(task);
-        },
-      },
+    return tidy([
+      ...(items.includes("restore")
+        ? [
+            {
+              kind: "item" as const,
+              label: TASK_MENU_WORDS.restore,
+              icon: <RestoreIcon />,
+              onSelect: () => {
+                setMenu(null);
+                restore(task);
+              },
+            },
+          ]
+        : []),
       { kind: "rule" },
-      {
-        kind: "item",
-        label: TASK_MENU_WORDS.delete,
-        icon: <TrashIcon />,
-        tone: "danger",
-        onSelect: () => {
-          setMenu(null);
-          remove(bot, task, trigger, false, shown);
-        },
-      },
-    ];
+      ...(items.includes("delete")
+        ? [
+            {
+              kind: "item" as const,
+              label: TASK_MENU_WORDS.delete,
+              icon: <TrashIcon />,
+              tone: "danger" as const,
+              onSelect: () => {
+                setMenu(null);
+                remove(bot, task, trigger, false, shown);
+              },
+            },
+          ]
+        : []),
+    ]);
   };
 
   const gatewayName = engineAt
@@ -2935,7 +2980,7 @@ export const Rail = memo(function Rail({
 
   const addWords = (gatewayId: string, taskKey: string, text: string) => {
     addLinkWords({ gatewayId, taskKey, text });
-    runner.tell({ text: LINK_WORDS.added, tone: "info" });
+    linkNotices.tell({ text: LINK_WORDS.added, tone: "info" });
   };
 
   const finishVisit = useEffectEvent((visit: Visit, home: BotHome) => {
@@ -2977,32 +3022,133 @@ export const Rail = memo(function Rail({
   });
 
   const heldLink = useHeldChatLink();
-  // A chat link opens its task as a press on its row does, on its own machine, and only adds its
-  // words to the draft: sending them is the person's press. What it can't open, it says.
-  const openChatLink = useEffectEvent((delivery: ChatDelivery) => {
-    const target = chatLinkTarget(
+  // Settings' own (`ConnectionsLink`), and what waits for the person (`openWaiting`).
+  const chatLink =
+    heldLink.link?.status === "connections" || heldLink.link?.status === "waiting"
+      ? null
+      : heldLink.link;
+  // Until the machine on screen has read its bots and tasks, a link for it waits rather than miss them.
+  const linkMachines = {
+    botHomes,
+    connection,
+    read: botsShown !== null && !!discovery.tasksRead,
+  };
+  const linkTarget = (delivery: ChatDelivery) => {
+    const refusal = chatLinkUnready(delivery, linkMachines);
+    if (refusal !== null) return { refusal };
+    return chatLinkTarget(
       delivery,
       botHomes,
       connection.gatewayId,
       (home) => (home ? [...homes].flatMap(([bot, at]) => (at === home ? [bot] : [])) : bots),
       withMain,
     );
-    if ("refusal" in target) return runner.tell({ text: target.refusal, tone: "danger" });
+  };
+  // A chat link opens its task as a press on its row does, on its own machine, and only adds its
+  // words to the draft: sending them is the person's press. What it can't open, it says, and keeps
+  // saying it where the person has had to wait for it.
+  const openChatLink = (delivery: ChatDelivery, waited = false) => {
+    heldLink.done(delivery.id);
+    linkNotices.dismiss();
+    const target = linkTarget(delivery);
+    if ("refusal" in target)
+      return linkNotices.tell({
+        text: target.refusal,
+        tone: "danger",
+        ...(waited && { stays: true as const }),
+      });
     const { link, bot, task } = target;
     if (request(bot, { task, words: link.text })) return;
     if (task.isMain) openMain(bot);
     else openTask(bot.id, task.key);
     addWords(link.gateway, task.key, link.text);
+  };
+  const linkFor = chatLink ? chatLinkWaitsFor(chatLink, linkMachines) : undefined;
+  const linkWait = useChatLinkWait(
+    chatLink,
+    linkFor !== undefined,
+    (delivery) => !("refusal" in linkTarget(delivery)),
+    openChatLink,
+  );
+  // None once a machine offered isn't listed any more: Open then says so.
+  const linkMachine = botHomes
+    ? (botHomes.find(
+        (home) => chatLink?.status === "valid" && home.gatewayId === chatLink.link.gateway,
+      )?.name ?? null)
+    : LINK_WORDS.here;
+  // It stays until the link opens, is refused, dismissed or replaced by a newer one.
+  const linkNotice: RailNotice | null =
+    chatLink && linkWait === "offered"
+      ? {
+          text: LINK_WORDS.ready(linkMachine),
+          tone: "info",
+          action: {
+            label: LINK_WORDS.open,
+            // Looked up again now. The keyboard goes with the words, to the message field.
+            onSelect: () => {
+              if (!onePane) document.querySelector<HTMLElement>(".composer-input")?.focus();
+              openChatLink(chatLink);
+            },
+          },
+        }
+      : linkWait === "waiting"
+        ? { text: LINK_WORDS.waiting(linkFor ?? null), tone: "info" }
+        : linkNotices.notice;
+  // A wait and an offer are each said once, where they can be heard: an inert sidebar says the one
+  // that came under it as it comes back. Beside, the announcer says them and the line keeps quiet,
+  // as a line that comes with its words may not be read. In one pane the line floats over whatever
+  // shows, outside a sidebar that may be hidden, and is its own announcement.
+  const linkSaid = useRef<typeof linkWait>(null);
+  const sayLink = useEffectEvent(() => linkNotice && setAnnouncement(linkNotice.text));
+  useEffect(() => {
+    if (!linkWait) linkSaid.current = null;
+    else if (!inert && linkSaid.current !== linkWait) {
+      linkSaid.current = linkWait;
+      if (!onePane) sayLink();
+    }
+  }, [linkWait, inert, onePane]);
+  const linkLine = linkNotice && (
+    <RailNoticeLine
+      notice={linkNotice}
+      quiet={!onePane && !!linkWait}
+      dismiss={() => {
+        linkNotices.dismiss();
+        if (chatLink) heldLink.done(chatLink.id);
+      }}
+      onHold={linkNotices.hold}
+    />
+  );
+  // The one thing that waits opens as a press on its row does. Of several, the list shows, and also
+  // where a device waits to be let in or a change to the computers waits: a link never goes past
+  // that question, nor opens it. With another machine's row pressed just before, that one opens and
+  // this doesn't.
+  const { requests: joins } = useJoinQuestion();
+  const { ask: computerAsk } = useComputerQuestion();
+  const above = joins.length + (computerAsk === null ? 0 : 1);
+  const [needsAsked, setNeedsAsked] = useState(false);
+  const openWaiting = useEffectEvent(() => {
+    const rows = needsYouRows(bots, tasksByBot);
+    const only = rows.length === 1 && above === 0 ? rows[0]! : null;
+    if (rows.length + above === 0 || visit || !onShowWaiting(only)) return;
+    if (only) return openTask(only.botId, only.taskKey);
+    setMenu(null);
+    setQuery(null);
+    if (allBots.open) allBots.close();
+    setNeedsAsked(true);
   });
-  // Until the machine on screen has read its bots and tasks, a link waits rather than miss them.
-  const linkReady = botsShown !== null && !!discovery.tasksRead;
+  // The list took it as it was drawn.
+  useEffect(() => {
+    if (needsAsked) setNeedsAsked(false);
+  }, [needsAsked]);
+  // Tasks read before a reconnect can name what no longer waits.
+  const { tasksRead } = discovery;
+  const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
   useEffect(() => {
     const delivery = heldLink.link;
-    // Settings' own (`ConnectionsLink`).
-    if (!delivery || delivery.status === "connections" || !linkReady) return;
+    if (delivery?.status !== "waiting" || !waitsRead) return;
     heldLink.done(delivery.id);
-    openChatLink(delivery);
-  }, [heldLink, linkReady]);
+    openWaiting();
+  }, [heldLink, waitsRead]);
 
   // The state and the command reply can arrive in either order. A superseded press,
   // a different engine on that machine or a replaced task must never receive the action.
@@ -3221,15 +3367,27 @@ export const Rail = memo(function Rail({
               }}
             />
           )}
-          {inline && !offline && (!!away || interactive) && (
-            <NewTaskButton
-              bot={bot}
-              machine={home?.name}
-              onNew={() => {
-                if (!request(bot, { action: "create" })) newTask(bot);
-              }}
-            />
-          )}
+          {inline &&
+            !offline &&
+            (!!away || interactive) &&
+            (takesChats(bot) ? (
+              <NewTaskButton
+                bot={bot}
+                machine={home?.name}
+                onNew={() => {
+                  if (!request(bot, { action: "create" })) newTask(bot);
+                }}
+              />
+            ) : (
+              // Its space stays, so the rows line up.
+              <span
+                className="icon-button rail-new-task"
+                data-variant="quiet"
+                data-testid="new-task-space"
+                style={{ visibility: "hidden" }}
+                aria-hidden="true"
+              />
+            ))}
         </div>
         {inline && renderChats(bot, unfolded)}
       </li>
@@ -3307,7 +3465,9 @@ export const Rail = memo(function Rail({
     </button>
   );
   // The "+" adds a bot. While the kept view of a machine syncs it stays in its place, dimmed.
-  const canAdd = Boolean(onNewBot || saved);
+  const canAdd = Boolean(
+    onNewBot || (saved && makesBots({ bots, ...(cantMakeBots && { cantMakeBots }) })),
+  );
   const pinnedFirst = inline && combined.pinned.length > 0;
   const visibleBots = showHidden ? [...ordered, ...combined.hidden] : ordered;
   const anyOpen = visibleBots.some((bot) => selection.isOpen(bot.id, homes.get(bot)));
@@ -3385,7 +3545,7 @@ export const Rail = memo(function Rail({
           {pictures && fold}
           {find}
           {!pictures && fold}
-          {pictures && interactive && openBot && !settings && (
+          {pictures && interactive && openBot && takesChats(openBot) && !settings && (
             <button
               type="button"
               className="icon-button rail-new-task-picture"
@@ -3421,6 +3581,7 @@ export const Rail = memo(function Rail({
               tasksByBot={tasksByBot}
               place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
               on={allowedOn(connection)}
+              asked={needsAsked}
               onOpen={openTask}
             />
           )}
@@ -3568,6 +3729,16 @@ export const Rail = memo(function Rail({
       {runner.notice && (
         <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} onHold={runner.hold} />
       )}
+      {/* In one pane the sidebar isn't drawn beside a chat: it floats over whichever shows. */}
+      {onePane && linkLine
+        ? createPortal(
+            <div style={LINK_FLOAT} inert={inert}>
+              <div style={{ margin: "0 -12px -8px" }}>{linkLine}</div>
+            </div>,
+            document.body,
+          )
+        : // Beside a sidebar of pictures there is one place: a notice that goes by itself is first.
+          !(pictures && runner.notice) && linkLine}
       {notice}
       {onOpenRoutines && !settings && (
         <div className="rail-routines">

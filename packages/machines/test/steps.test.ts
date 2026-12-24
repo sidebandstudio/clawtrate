@@ -326,6 +326,17 @@ describe("connect", () => {
     expect(transport.calls[1]?.args.slice(0, 2)).toEqual(["box", 4790]);
   });
 
+  it("#4124: makes no code for a caller that has one", async () => {
+    const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    expect(await connect(transport, "box", { code: false })).toMatchObject({
+      state: "connected",
+      socketPath: LOCAL_SOCKET,
+      engineId: ENGINE_ID,
+      code: "",
+    });
+    expect(runs(transport)).toEqual([STATUS, "forward"]);
+  });
+
   it("says not-running when the engine does not answer, and does nothing more", async () => {
     for (const status of [
       json({ running: false, home: "/srv/sam/.clawtrate-engine" }, { code: 1 }),
@@ -578,6 +589,20 @@ describe("connect", () => {
     await expect(connect(held, "box", { signal: atForward.signal })).rejects.toBe(reason);
     expect(runs(held)).toEqual([STATUS, "forward"]);
     expect(held.closed.count).toBe(1);
+
+    // Aborted a moment later, by a caller that has a code: the forward is closed all the same.
+    const afterForward = new AbortController();
+    const given = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    const forwards = given.forward.bind(given);
+    given.forward = async (name, remotePort, options) => {
+      const made = await forwards(name, remotePort, options);
+      // As that is awaited, and then once more before it is handed on.
+      void Promise.resolve().then(() => queueMicrotask(() => afterForward.abort(reason)));
+      return made;
+    };
+    const kept = connect(given, "box", { signal: afterForward.signal, code: false });
+    await expect(kept).rejects.toBe(reason);
+    expect(given.closed.count).toBe(1);
 
     // Aborted just after the pairing command answered with a good code: never connected.
     const afterPair = new AbortController();

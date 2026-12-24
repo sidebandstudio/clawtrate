@@ -77,9 +77,10 @@ import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
 import { ProfileRules } from "../components/ProfileRules.tsx";
 import {
+  askOffer,
+  pageSummary,
   RULES_LABEL,
   rulesOffered,
-  rulesSummary,
 } from "../../../../packages/ui/src/bots/rule-words.ts";
 import {
   BOT_SETTINGS_SECTIONS,
@@ -514,7 +515,10 @@ export function BotProfile({
   const [identity, retryIdentity] = useKeyedRead(scope, () =>
     ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
   );
-  const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model]);
+  // The bot's own effort, null for none: read again when it changes, here or on another device, so
+  // the menu shows it and a choice is held to it (#1707).
+  const ownEffort = state.accounts.bindings.find((each) => each.botId === bot.id)?.effort ?? null;
+  const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model, ownEffort]);
   const [settings, retrySettings] = useKeyedRead(settingsKey, () =>
     ask(
       "settings",
@@ -649,6 +653,7 @@ export function BotProfile({
       connection.status === "connecting" ||
       (connection.status === "connected" && connection.canManage));
   const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? null;
+  const offer = askOffer(bot, agent, state.connection.askFirst);
   const identityStamp =
     visible && detail === null && scope !== null && connection.canManage ? roster : null;
   const configuredModel =
@@ -1001,14 +1006,17 @@ export function BotProfile({
                         })
                       }
                     />
-                    {!offline && rulesOffered(bot, agent) && (
-                      <OpenRow
-                        id="profile-rules"
-                        name={RULES_LABEL}
-                        detail={rulesSummary(bot.rules)}
-                        onPress={() => setDetail({ kind: "rules" })}
-                      />
-                    )}
+                    {!offline &&
+                      (rulesOffered(bot, agent) ||
+                        bot.askFirst !== undefined ||
+                        (offer?.tools.length ?? 0) > 0) && (
+                        <OpenRow
+                          id="profile-rules"
+                          name={RULES_LABEL}
+                          detail={pageSummary(bot, offer?.held)}
+                          onPress={() => setDetail({ kind: "rules" })}
+                        />
+                      )}
                   </FormSection>
                 )}
                 {whereItWorks.section}
@@ -1040,6 +1048,7 @@ export function BotProfile({
                             shown={identityStamp}
                             model={effortModel}
                             effort={value.effort.cut ? null : value.effort.text}
+                            shownEffort={ownEffort}
                             value={level}
                             levels={
                               details.status === "ready"
@@ -1246,6 +1255,8 @@ export function BotProfile({
                         name={name}
                         // The profile's own rows take no edits while a page covers them; this is that page.
                         shown={visible && scope !== null && connection.canManage ? roster : null}
+                        offer={offer}
+                        t3Code={state.t3Code === true}
                       />
                     )}
                   </>

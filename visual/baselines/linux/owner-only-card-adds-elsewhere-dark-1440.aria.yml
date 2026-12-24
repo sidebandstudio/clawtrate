@@ -1,0 +1,5 @@
+- region "Add mini-2 to your computers. Needs approval.":
+  - heading "Add mini-2 to your computers" [level=2]
+  - paragraph: Clawtrate connects to it over SSH, and installs itself there if it isn't yet.
+  - paragraph: This can only be allowed in Clawtrate on Studio.
+  - button "Don't allow"

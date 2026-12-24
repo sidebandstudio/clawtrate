@@ -9,7 +9,7 @@ import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
 
 const view = (page: Page) => page.getByTestId("routines-view");
 
-type RunScene = "held" | "waiting" | "file" | "failed" | "skipped" | "limited";
+type RunScene = "held" | "waiting" | "file" | "failed" | "skipped" | "limited" | "folder";
 
 async function onEngine(page: Page, scene?: RunScene) {
   await page.evaluate((scene) => {
@@ -62,6 +62,7 @@ async function onEngine(page: Page, scene?: RunScene) {
         };
       }
       if (command.type !== "readRoutineRuns") return answer;
+      if (scene === "folder") return { nextOffset: null, runs: [] };
       const { runs, nextOffset } = answer as RoutineRuns;
       if (scene === "held") {
         const [latest, previous] = runs;
@@ -121,6 +122,11 @@ async function onEngine(page: Page, scene?: RunScene) {
     // The engine's check-ins are its routines: no bot has check-ins of its own.
     clawtrateFixture.setState(({ checkIns: _, ...state }) => ({
       ...state,
+      bots: state.bots.map((bot) =>
+        scene === "folder" && bot.id === "pip"
+          ? { ...bot, missingFolder: "/Volumes/Work/Clawtrate/bots/pip" }
+          : bot,
+      ),
       // The engine inside this app: its owner, on this Mac.
       connection: {
         ...state.connection,
@@ -151,7 +157,8 @@ async function onEngine(page: Page, scene?: RunScene) {
                 ? { lastTurn: "running" as const, waitingSessionKey: "notes" }
                 : {}),
               nextRunAt: paused ? null : each.nextRunAt,
-              // A one-time routine its bot's daily limit skipped: off, with no run made.
+              // A one-time routine its bot's daily limit skipped: off, with no run made, and marked
+              // as not run.
               ...(paused && scene === "limited"
                 ? {
                     schedule: {
@@ -164,6 +171,24 @@ async function onEngine(page: Page, scene?: RunScene) {
                     },
                     lastStatus: "skipped" as const,
                     lastSkip: "run-limit" as const,
+                    notRun: "run-limit" as const,
+                  }
+                : {}),
+              // A one-time routine due an hour ago, its bot's folder missing since.
+              ...(paused && scene === "folder"
+                ? {
+                    enabled: true,
+                    nextRunAt: Date.now() - 3_600_000,
+                    schedule: {
+                      kind: "at" as const,
+                      at: new Date(Date.now() - 3_600_000).toISOString(),
+                      expr: null,
+                      tz: null,
+                      everyMs: null,
+                      name: null,
+                    },
+                    lastRunAt: null,
+                    lastStatus: null,
                   }
                 : {}),
             };
@@ -194,6 +219,39 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(view(page).getByTestId("check-in-summary")).toHaveCount(0);
       await expect(view(page).getByTestId("routines-local")).toBeVisible();
       await picture(page, `routines-engine-list-dark-${size.name}.png`);
+    });
+
+    test("#5030: a one-time routine that waits for its bot's folder says so on its row and its page, and leads to the bot's chat", async ({
+      page,
+    }) => {
+      await routines(page, phone, "folder");
+      const waits = view(page).getByTestId("routine-folder-wait");
+      await expect(waits).toContainText(/^Was due today at .+ It runs once Pip's folder is back\./);
+      await picture(page, `routines-engine-folder-dark-${size.name}.png`);
+      await view(page)
+        .getByTestId("routine-row")
+        .filter({ hasText: "Plan the week" })
+        .locator(".r-row-main")
+        .click();
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
+      const state = view(page).getByTestId("routine-state");
+      await expect(state).toContainText("It runs once Pip's folder is back.");
+      await picture(page, `routines-engine-folder-page-dark-${size.name}.png`);
+      await state.getByRole("button", { name: "Open chat" }).click();
+      await expect(page.getByTestId("missing-folder")).toBeVisible();
+    });
+
+    test("#5030: the calendar has that routine at the time it was due, and says it hasn't run yet", async ({
+      page,
+    }) => {
+      await routines(page, phone, "folder");
+      await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+      const due = view(page).getByTestId("occurrence").filter({ hasText: "Plan the week" });
+      await expect(due.getByText("Not run yet")).toBeVisible();
+      await picture(page, `routines-engine-folder-calendar-dark-${size.name}.png`);
     });
 
     test("a routine's page", async ({ page }) => {
@@ -231,13 +289,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `routines-waiting-runs-dark-${size.name}.png`);
     });
 
+    test("#4808: a one-time routine its bot's daily limit skipped says it didn't run, with Run now", async ({
+      page,
+    }) => {
+      await routines(page, phone, "limited");
+      const once = view(page).getByTestId("routine-row").filter({ hasText: "Plan the week" });
+      await expect(once.getByTestId("routine-not-run")).toContainText(
+        "Didn't run: its bot had reached its daily run limit.",
+      );
+      await expect(once.getByRole("button", { name: "Run Plan the week now" })).toBeEnabled();
+      await picture(page, `routines-limited-list-dark-${size.name}.png`);
+    });
+
     test("#4319: one its bot's daily limit skipped says so, and a one-time one stays in the list", async ({
       page,
     }) => {
       await routines(page, phone, "limited");
       const once = view(page).getByTestId("routine-row").filter({ hasText: "Plan the week" });
-      await expect(once.locator(".r-row-line")).toHaveText(/\s· Skipped$/u);
-      await picture(page, `routines-limited-list-dark-${size.name}.png`);
       await once.getByRole("button", { name: "More for Plan the week" }).click();
       await expect(page.getByRole("menuitem", { name: "Run once now" })).toBeEnabled();
       await page.keyboard.press("Escape");

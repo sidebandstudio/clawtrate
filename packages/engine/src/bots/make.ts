@@ -6,6 +6,7 @@ import { cleanText } from "@clawtrate/agents";
 import type {
   Command,
   Decider,
+  Decision,
   NewEvent,
   Payload,
   Projector,
@@ -16,7 +17,7 @@ import { commandScope } from "../wire/scopes.ts";
 import { chatOfTurn } from "../turns/speaker.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
-import { BOT_DECIDERS, stoppingRemoval } from "./record.ts";
+import { BOT_DECIDERS, stoppingRemoval, type BotRow } from "./record.ts";
 
 /**
  * A bot a person made is at depth 0, and a bot made by a bot is one deeper than its maker. A bot
@@ -42,7 +43,7 @@ export interface BotMake {
 }
 
 /** What a make says in its maker's task once its bot is made (`said`, with `line`), or fails. */
-interface MadeLine {
+export interface MadeLine {
   said: string;
   failed: string;
   line: Payload;
@@ -52,7 +53,7 @@ export interface MakeView {
   botMake(id: string): BotMake | undefined;
   /** The make of `botId` and the line it has yet to say, until it says it. */
   unsaidMake(botId: string): (BotMake & { said: MadeLine }) | undefined;
-  /** Whether a bot was made in the turn. */
+  /** Whether a bot was made in the turn, with `make_bot`: a copy isn't one. */
   madeInTurn(turnId: string): boolean;
   /** How far down a chain of bots made by bots the bot is: 0 for one no bot made. */
   madeDepth(botId: string): number;
@@ -90,7 +91,12 @@ export function makeView(db: DatabaseSync): MakeView {
       return { ...makeOf(row), said: JSON.parse(String(row.line_json)) as MadeLine };
     },
     madeInTurn: (turnId) =>
-      db.prepare("SELECT 1 FROM bot_makes WHERE turn_id = ?").get(turnId) !== undefined,
+      db
+        .prepare(
+          `SELECT 1 FROM bot_makes
+           WHERE turn_id = ? AND json_extract(line_json, '$.line.copyOf') IS NULL`,
+        )
+        .get(turnId) !== undefined,
     madeDepth: (botId) =>
       Number(db.prepare("SELECT depth FROM bot_makes WHERE bot_id = ?").get(botId)?.depth ?? 0),
     unusedMade(makerId) {
@@ -168,7 +174,45 @@ export const nameInLine = (name: string): string => cleanText(name, LINE_NAME_CH
 /** Why the undo of a make is refused once a person has used the bot, named as it is now. */
 const usedRefusal = (name: string): string =>
   `${nameInLine(name)} has been used since it was made, so this can't be undone. Remove it instead.`;
-const BUSY = "That bot is being changed or removed. Try again in a moment.";
+export const BUSY = "That bot is being changed or removed. Try again in a moment.";
+
+/** Why the bot `makerId` makes no more bots now: how deep it is, or how many wait to be used. */
+export function makesNoMore(state: StateView, makerId: string): string | undefined {
+  if (state.madeDepth(makerId) >= MAX_MADE_CHAIN) return CHAIN_FULL;
+  return state.unusedMade(makerId) >= MAX_UNUSED_MADE ? TOO_MANY : undefined;
+}
+
+/**
+ * What makes the bot of `created` one the bot `maker` made in the turn `turnId` of the task `taskId`:
+ * its main chat is from the person whose words asked for it, and its line in that task, with
+ * `line`'s words, is said once its folder is made or failed: never that a bot was made that wasn't.
+ */
+export function madeBy(
+  state: StateView,
+  { maker, taskId, turnId }: { maker: BotRow; taskId: string; turnId: string },
+  created: Exclude<Decision, { refused: string }>,
+  { line, ...words }: MadeLine,
+  newId: () => string,
+): Exclude<Decision, { refused: string }> {
+  const bot = created.events[0]?.payload.bot as Bot | undefined;
+  if (bot === undefined) throw new Error("A new bot is reserved first.");
+  const makeId = newId();
+  const shown = { kind: "bot-made", botId: bot.id, name: bot.name, makeId, ...line, undone: false };
+  const said: MadeLine = { ...words, line: shown };
+  const made = { makeId, botId: bot.id, makerId: maker.id, taskId, turnId, messageId: newId() };
+  const depth = state.madeDepth(maker.id) + 1;
+  return {
+    ...created,
+    events: [
+      ...created.events.map((event) =>
+        event.kind === "task.created"
+          ? { ...event, payload: { ...event.payload, ...chatOfTurn(state, turnId) } }
+          : event,
+      ),
+      { kind: "bot.made", payload: { ...made, depth, said } },
+    ],
+  };
+}
 
 export const MAKE_DECIDERS: Record<string, Decider> = {
   /**
@@ -193,9 +237,8 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     // The settings it copies are the settled ones, never one side of a change still being made.
     if (maker.pending > 0) return { refused: SETTLING };
     if (state.madeInTurn(turn.id)) return { refused: ONE_A_TURN };
-    const depth = state.madeDepth(maker.id) + 1;
-    if (depth > MAX_MADE_CHAIN) return { refused: CHAIN_FULL };
-    if (state.unusedMade(maker.id) >= MAX_UNUSED_MADE) return { refused: TOO_MANY };
+    const full = makesNoMore(state, maker.id);
+    if (full !== undefined) return { refused: full };
     if (typeof job !== "string" || job.trim() === "") return { refused: NO_JOB };
     // Its name goes into a line in the task.
     if (typeof name === "string" && NOT_ONE_LINE.test(name)) {
@@ -224,39 +267,26 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
             ...reserved.payload,
             modelSubscription: maker.modelSubscription,
             ...(maker.rules === null ? {} : { rules: maker.rules }),
+            ...(maker.askFirst.length > 0 && { askFirst: maker.askFirst }),
             ...(maker.runsADay === null ? {} : { runsADay: maker.runsADay }),
             ...(maker.weekLimit === null ? {} : { weekLimit: maker.weekLimit }),
             ...(maker.usesProfile ? {} : { usesProfile: false }),
             ...(maker.macViewOnly && { macViewOnly: true }),
           },
         },
-        // Its main chat is from the person whose words asked for it.
-        ...others.map((event) =>
-          event.kind === "task.created"
-            ? { ...event, payload: { ...event.payload, ...chatOfTurn(state, turn.id) } }
-            : event,
-        ),
+        ...others,
       ],
     };
     const bot = reserved.payload.bot as Bot;
-    const makeId = newId();
-    const messageId = newId();
-    const made = { makeId, botId: bot.id, makerId: maker.id, taskId: task.id, turnId: turn.id };
     // What the new bot was told, for the person to see: data, never followed.
     const shown = cleanText(job, LINE_JOB_CHARS);
     const jobCut = shown !== cleanText(job, Infinity);
-    const line = { kind: "bot-made", botId: bot.id, name: bot.name, makeId, job: shown, jobCut };
-    // Said only once the bot's folder is made, or failed: never that a bot was made that wasn't.
-    const said: MadeLine = {
+    const words = {
       said: `${maker.name} made ${bot.name}.`,
       failed: `${maker.name} couldn't make ${bot.name}.`,
-      line: { ...line, undone: false },
+      line: { job: shown, jobCut },
     };
-    const events: NewEvent[] = [
-      ...created.events,
-      { kind: "bot.made", payload: { ...made, messageId, depth, said } },
-    ];
-    return { ...created, events };
+    return madeBy(state, { maker, taskId: task.id, turnId: turn.id }, created, words, newId);
   },
 
   /**

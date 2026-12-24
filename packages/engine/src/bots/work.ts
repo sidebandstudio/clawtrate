@@ -4,11 +4,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import { ownSettingsOnly } from "@clawtrate/agents";
+import { leftToAsk, ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
+import { memoryPart } from "../turns/made-on.ts";
 import { chatMayUseProfile } from "../turns/speaker.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload, StateView } from "../types.ts";
@@ -45,6 +46,7 @@ import {
   listBots,
   moveBot,
   ownSkillFiles,
+  skillMade,
   ownSkills,
   purgeRemovedBot,
   readBot,
@@ -66,6 +68,7 @@ import {
 import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError, inTurns } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
+import { keepChanges, lookOutside } from "./changes.ts";
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
@@ -126,13 +129,16 @@ function report(
 ): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
-    const { requestId, makeId, copyOf } = effect.payload;
+    const { requestId, makeId, copyOf, deletedBy } = effect.payload;
     const before = settingsBefore(effect.payload);
     const asked = {
       ...(work === "remove" && { removedBy: effect.payload.removedBy }),
+      ...(work === "purge" && { by: effect.payload.by }),
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
       ...(typeof makeId === "string" ? { makeId } : {}),
+      // A bot's own delete: its report says so in that bot's chat.
+      ...(deletedBy === undefined ? {} : { deletedBy }),
       ...(before === undefined ? {} : { set: before }),
     };
     try {
@@ -206,6 +212,7 @@ export function botEffectHandlers(
         fast: payload.fast === true,
         permissions: payload.permissions as Bot["permissions"],
         at: payload.createdAt as number,
+        closedTo: (payload.closedTo ?? null) as NonNullable<Bot["closedTo"]> | null,
       };
       if (copyOf === undefined) return { bot: before ?? createBot(botsRoot, input) };
       // A copy gets the files the person gave the source, as the record has them, that the source
@@ -273,7 +280,7 @@ export function botEffectHandlers(
       }
     }),
     "bot.restore": report("restore", (payload) => ({
-      bot: restoreBot(botsRoot, entryOf(payload) ?? ""),
+      bot: restoreBot(botsRoot, entryOf(payload) ?? "", heldNow(text(payload, "botId")).createdAt),
     })),
     "bot.purge": report("purge", (payload) => {
       const entry = entryOf(payload);
@@ -349,19 +356,29 @@ export function recheckFolder(record: EngineRecord, botsRoot: string, botId: str
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
 export type BotSettings = Pick<
   BotSetup,
-  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions" | "botRules"
+  | "agent"
+  | "subscription"
+  | "home"
+  | "model"
+  | "effort"
+  | "fast"
+  | "permissions"
+  | "botRules"
+  | "askFirst"
 >;
 
 /**
  * How a ready bot runs, from the record alone; undefined when it is not ready. It runs on its
  * subscription, or on its agent's default when that subscription is not of its agent. The one
- * source of these settings: a resolved setup is built from it and checked against it.
+ * source of these settings: a resolved setup is built from it and checked against it. A tool its
+ * rules turn off is refused, so it isn't among those the bot asks about.
  */
 export function botSettingsOf(state: StateView, botId: string): BotSettings | undefined {
   const bot = state.bot(botId);
   if (bot?.status !== "ready") return undefined;
   const named = state.subscription(bot.subscription);
   const subscription = named?.agent === bot.agent ? named : undefined;
+  const askFirst = leftToAsk(bot.askFirst, bot.rules?.deny ?? []);
   return {
     agent: bot.agent,
     subscription: subscription?.id ?? bot.agent,
@@ -371,6 +388,7 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
     fast: bot.fast,
     permissions: bot.permissions === "full" ? "full-access" : "ask",
     ...(bot.rules === null ? {} : { botRules: bot.rules }),
+    ...(askFirst.length > 0 && { askFirst }),
   };
 }
 
@@ -404,7 +422,7 @@ export interface BotResolver {
   /** The missing-folder line for a ready bot whose folder is gone, which queued work can keep ready. */
   missing?(botId: string): string | undefined;
   /** As it resolves for a turn of the task, with nothing recorded: no memory taken in. */
-  preview?(botId: string, taskId: string): Promise<BotSetup | undefined>;
+  preview?(botId: string, taskId: string): BotSetup | undefined;
 }
 
 /**
@@ -437,6 +455,9 @@ export function createBotResolver(options: {
     const shared = !elsewhere && profile !== undefined ? { profile } : {};
     const rules = elsewhere ? (options.elsewhereRules ?? options.rules) : options.rules;
     let parts: ContextPart[];
+    let loaded: string | undefined;
+    // What a conversation on Codex is told nothing of, since it is not known (`givenText`).
+    const unread = new Set<string>();
     try {
       // What changed in its memory since the engine last looked is not this turn's.
       if (look) {
@@ -444,13 +465,31 @@ export function createBotResolver(options: {
       }
       // The start text names those it still has.
       const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
+      // A folder on another machine has no copy of it yet (#2531), so its program is given it.
+      const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
       parts = turnParts(botsRoot, botId, {
-        // A folder on another machine has no copy of it yet (#2531), so its program is given it.
-        agentsMd: elsewhere || !loadsOf(settings).includes("AGENTS.md"),
+        agentsMd,
         references: { files, ever: record.everGivenReferences(botId) },
+        unread: (name, scope) =>
+          unread.add(
+            scope !== undefined
+              ? memoryPart(name, scope)
+              : name === "AGENTS.md"
+                ? "instructions"
+                : "job",
+          ),
         ...(taskId !== undefined && { taskId }),
         ...(row.usesProfile && record.view((state) => chatMayUseProfile(state, taskId)) && shared),
       });
+      // Its program loads the file itself. Read as `bot.file` reads it: from the very folder whose
+      // `bot.json` is this bot's, or not at all.
+      if (!agentsMd && settings.agent === "codex") {
+        try {
+          loaded = readBotFile(botsRoot, botId, "AGENTS.md", row.createdAt).text.trim();
+        } catch {
+          unread.add("instructions");
+        }
+      }
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")
         folderChanged(record, botId, "missing");
@@ -461,12 +500,14 @@ export function createBotResolver(options: {
       ...settings,
       instructions: joinParts(parts),
       parts,
+      ...(loaded !== undefined && { loadedInstructions: loaded }),
+      ...(unread.size > 0 && { unread: [...unread] }),
       ...(rules === "" ? {} : { rules }),
     };
   };
   const resolve = async (botId: string, taskId?: string): Promise<BotSetup | undefined> =>
     setupOf(botId, taskId, true);
-  const preview = async (botId: string, taskId: string) => setupOf(botId, taskId, false);
+  const preview = (botId: string, taskId: string) => setupOf(botId, taskId, false);
   const missing = (botId: string) => {
     const row = record.view((state) => state.bot(botId));
     const folder = join(botsRoot, botId);
@@ -768,7 +809,9 @@ export function botReaders(options: {
       );
       if (task?.botId !== botId) return { refused: NO_SUCH_TASK };
       const unnamed = task.titleSource === null;
-      const seen = await options.preview?.(task.id, unnamed ? NAME_PLACEHOLDER : undefined);
+      const sees = seesProfile(record, caller);
+      const placeholder = unnamed ? NAME_PLACEHOLDER : undefined;
+      const seen = await options.preview?.(task.id, placeholder, sees);
       if (seen === undefined) return { refused: NO_SUCH_BOT };
       const folder = join(botsRoot, botId);
       const loads = loadsOf(seen.bot).flatMap((name) => {
@@ -783,9 +826,13 @@ export function botReaders(options: {
           : reported.commands
               .filter((entry) => entry.kind === "skill")
               .map(({ name, source }) => ({ name, source }));
-      const shown = seesProfile(record, caller)
+      // The line naming what was left out to fit can name the profile, so goes with it (`givenText`).
+      const shown = sees
         ? seen.parts
-        : seen.parts.filter((part) => part.kind !== "memory" || part.scope !== "personal");
+        : seen.parts.filter(
+            (part) =>
+              part.kind !== "left-out" && (part.kind !== "memory" || part.scope !== "personal"),
+          );
       const value: TurnContext = {
         taskId: task.id,
         // A part past `CONTEXT_PART_MAX_CHARS` is shortened, so the answer fits a viewer's.
@@ -826,7 +873,11 @@ export function botReaders(options: {
       const read = file === undefined ? undefined : readBotFile(botsRoot, botId, file);
       if (read?.hash == null) throw new BotError("invalid", AGENTS_OWN_SKILL);
       const description = splitSkill(read.text).description || (entry?.description ?? "");
-      return { name, description, text: read.text, hash: read.hash, file };
+      const made = skillMade(botsRoot, botId, file!);
+      return {
+        ...{ name, description, text: read.text, hash: read.hash, file },
+        ...(made !== undefined && { made }),
+      };
     }),
     // One folder of the bot's folder a level at a time, and a piece of a file in it.
     // One read of a folder at a time a connection: a second is refused while the first reads.
@@ -978,7 +1029,7 @@ export function botCallers(options: {
   shared?: LibraryCopies;
 }): Record<string, DirectRequest> {
   const { record, botsRoot, shared } = options;
-  return {
+  const callers: Record<string, DirectRequest> = {
     "bot.file.write": aboutReadyBot(record, (botId, payload) => {
       // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
@@ -1179,14 +1230,53 @@ export function botCallers(options: {
       return {};
     }),
     // A change the bot made to its own job, instructions or Ask before changes, put back.
-    "bot.setting.undo": aboutReadyBot(record, (botId, payload) => {
+    "bot.setting.undo": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      undoSetting(record, botsRoot, botId, payloadText(payload, "changeId"), Date.now());
+      const changeId = payloadText(payload, "changeId");
+      undoSetting(record, botsRoot, botId, changeId, Date.now(), caller?.from);
       return {};
     }),
   };
+  /** The skill an add, a removal or an Undo is about, and its file as the bot's folder has it. */
+  const skillOf = (kind: string, payload: Payload): { name: string; path: string } | undefined => {
+    if (!kind.startsWith("bot.skill.")) return undefined;
+    const kept = record.readers()["skill.change"]?.({ changeId: payload.changeId });
+    if (kept !== undefined && "value" in kept)
+      return (kept.value as { change: LearnedSkill }).change;
+    const { name } = payload;
+    return typeof name === "string" ? { name, path: `skills/${name}` } : undefined;
+  };
+  // With a team, what each of them changed is kept with who sent it.
+  return Object.fromEntries(
+    Object.entries(callers).map(([kind, answer]) => [
+      kind,
+      (payload: Payload, ...rest: [signal?: AbortSignal, caller?: Caller]) => {
+        const { botId } = payload;
+        const ready = typeof botId === "string" && isReady(record, botId);
+        const before = lookOutside(record, botsRoot, ready ? botId : undefined);
+        const about = before && skillOf(kind, payload);
+        const answered = (answer as (...given: unknown[]) => ReturnType<DirectRequest>)(
+          payload,
+          ...rest,
+        );
+        const { value } = answered as { value?: { name?: unknown } };
+        // Put back by Undo, it may stand under another name: the answer says which.
+        const put = value?.name;
+        const skill = typeof put === "string" ? { name: put, path: `skills/${put}` } : about;
+        const sure = value &&
+          skill && {
+            name: skill.name,
+            // Put back, it may only come to the folder later, as the bot's next run starts.
+            removed:
+              typeof put !== "string" && !existsSync(join(botsRoot, String(botId), skill.path)),
+          };
+        keepChanges(record, botsRoot, before, { from: rest[1]?.from }, Date.now(), sure);
+        return answered;
+      },
+    ]),
+  );
 }
 
 const valueOf = <T>(

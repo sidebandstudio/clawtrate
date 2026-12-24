@@ -95,6 +95,28 @@ describe("#4146: this device's own mark on the host", () => {
     },
   );
 
+  it.each([
+    ["not-administrator", "not-administrator"],
+    // An answer this app doesn't know yet: nothing is offered.
+    ["something-newer", "none"],
+  ])(
+    "#4146: with the Terminal there at %s, the owner's app takes the code while it is open, else it is %s",
+    async (terminal, kind) => {
+      const { host, client } = await setup();
+      const { call } = client;
+      let now = { terminal, app: true };
+      client.call = async (asked, payload) => ({
+        ...((await call(asked, payload)) as object),
+        ...now,
+      });
+      expect(await host.read(page)).toEqual({ kind: "offered", by: "app" });
+      expect(await host.code(page)).toMatchObject({ kind: "made", by: "app", command: null });
+      now = { terminal, app: false };
+      expect(await host.read(page)).toEqual({ kind });
+      expect(await host.code(page)).toEqual({ kind: "failed" });
+    },
+  );
+
   it("#4146: nothing is offered on this Mac's own engine, on none, to another page, or by an engine without it", async () => {
     const { box, host, client, id, on } = await setup();
     expect(await host.read(() => false)).toEqual({ kind: "none" });
@@ -115,7 +137,8 @@ describe("#4146: this device's own mark on the host", () => {
   it("#4146: the code is made with its line, its end is told, and the mark can be taken back", async () => {
     const { host, code, use, opened, ssh } = await setup();
     const made = await code();
-    expect(made).toMatchObject({ by: "terminal", name: "MacBook", opens: true });
+    // The owner's app is open there, and takes it too.
+    expect(made).toMatchObject({ by: "terminal", app: true, name: "MacBook", opens: true });
     expect(made.code).toMatch(/^[A-Z2-7]{8}$/);
     expect(made.expiresAt).toBeGreaterThan(Date.now());
     // The app's own line, with only the program's path from the engine, and never the code.
@@ -187,9 +210,15 @@ describe("#4146: this device's own mark on the host", () => {
     const { call } = client;
     let now = { terminal: "unconfirmable", app: true };
     client.call = async (kind, payload) => ({ ...((await call(kind, payload)) as object), ...now });
-    expect(await host.code(page)).toMatchObject({ kind: "made", by: "app", command: null });
+    const inApp = await host.code(page);
+    expect(inApp).toMatchObject({ kind: "made", by: "app", command: null });
+    expect(inApp).not.toHaveProperty("app");
     now = { terminal: "unconfirmable", app: false };
     expect(await host.code(page)).toEqual({ kind: "failed" });
+    now = { terminal: "yes", app: false };
+    const inTerminal = await host.code(page);
+    expect(inTerminal).toMatchObject({ kind: "made", by: "terminal" });
+    expect(inTerminal).not.toHaveProperty("app");
   });
 
   it.each([

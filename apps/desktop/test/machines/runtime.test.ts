@@ -42,9 +42,12 @@ import {
 import {
   agents,
   answering,
+  closesAfter,
   boxTransport,
+  byAccount,
   doorCode,
   engineBox,
+  hadDevice,
   heldWaits,
   PHONE_CODE,
   PHONE_HOST,
@@ -292,25 +295,39 @@ const REMOVED = { state: "removed", lingering: null, lingerOffCommand: null };
 /** The join's own wait, which only these tests end. */
 const JOIN_WAIT = 20_001;
 /** An engine whose devices with a code from its control socket wait for a yes, after its first. */
-const WAITING = { waitForYes: "always", control: { platform: process.platform } } as const;
+const WAITING = {
+  waitForYes: "always",
+  administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+  control: { platform: process.platform },
+} as const;
 const count = (calls: string[], call: string) => calls.filter((each) => each === call).length;
 
 describe("a machine whose engine has this app wait for a yes", () => {
   /** An Add that waits there, past the join's own wait, with a device there that may answer. */
-  async function waiting() {
-    const wait = heldWaits(JOIN_WAIT);
-    const { told, open } = tellsOfWait(throughSocket);
+  async function waiting({ leaving, by }: { leaving?: () => Promise<void>; by?: string } = {}) {
+    // What is let go of there would wait the second: it isn't needed.
+    const wait = heldWaits(JOIN_WAIT, 2_000);
+    const { told, open } = tellsOfWait(
+      leaving ? closesAfter(throughSocket, leaving) : throughSocket,
+    );
     const made = await added({ pair: "door" }, undefined, WAITING, open, JOIN_WAIT);
     const tablet = await answering(made.box.owner, made.box.engine.port);
-    made.runtime.add("box");
+    made.runtime.add("box", by);
     await told;
     wait.pass(JOIN_WAIT);
     return { ...made, tablet };
   }
 
-  it("#4124: an Add goes on past the join's own wait, no other starts meanwhile, and a yes there finishes it", async () => {
+  it("#4124: an Add goes on past the join's own wait, no other starts meanwhile, and a yes there lists it without going to it", async () => {
     const { fake, runtime, tablet } = await waiting();
     expect(runOf(runtime.client.state)).toMatchObject({ step: "connect", status: "running" });
+    expect(runtime.client.state.connection.machine?.setup).toEqual({
+      join: {
+        expiresAt: expect.any(Number),
+        command: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+        way: "here",
+      },
+    });
     expect(runtime.add("attic")).toEqual({ state: "busy" });
     expect(await runtime.connect(engineLink("127.0.0.1:1", PHONE_CODE))).toMatchObject({
       kind: "failed",
@@ -318,26 +335,85 @@ describe("a machine whose engine has this app wait for a yes", () => {
     });
     expect(count(fake.calls, "close")).toBe(0);
     await tablet.says(true);
-    expect((await ended(runtime)).status).toBe("done");
-    await onMachine(runtime);
+    expect(await ended(runtime)).toMatchObject({ status: "done", opened: false });
+    await until(runtime.client.store, ({ botHomes }) => botHomes?.some((home) => home.connected));
+    expect(runtime.client.state.connection.machine?.kept?.current).not.toBe(true);
     // One code and one forward for all of it.
     expect(fake.codes).toHaveLength(1);
     expect(count(fake.calls, "forward")).toBe(1);
   });
 
   it.each(["a no", "a forward that drops"] as const)(
-    "#4124: %s while an Add waits stops it as a refused code does, and its forward closes",
+    "#4124: %s while an Add waits stops it and says so, and its forward closes",
     async (end) => {
       const { box, fake, runtime, tablet } = await waiting();
       if (end === "a no") await tablet.says(false);
       else await fake.drop();
       const run = await ended(runtime);
       expect(run.status).toBe("stopped");
-      expect(run.results.connect).toEqual({ state: "connect-failed", at: "pair" });
+      expect(run.results.connect).toEqual({
+        state: end === "a no" ? "join-declined" : "join-closed",
+      });
+      expect(runtime.client.state.connection.machine?.setup).toBeUndefined();
       await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
-      await until(box.owner.store, (state) => state.joining === undefined);
+      await until(box.owner.store, (state) => state.joining?.requests.length === 0);
       expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
       expect(fake.codes).toHaveLength(1);
+    },
+  );
+
+  it("#4124: with nobody there to say yes an Add stops and says so, and Try again waits once the account is an administrator's", async () => {
+    const { administrator, start } = byAccount();
+    const { box, fake, runtime } = await added({ pair: "door" }, undefined, start);
+    await hadDevice(box.owner, box.engine.port);
+    runtime.add("box");
+    const run = await ended(runtime);
+    expect(run.status).toBe("stopped");
+    expect(run.results.connect).toEqual({ state: "join-nobody" });
+    await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
+    administrator.now = true;
+    expect(runtime.add("box")).toEqual({ state: "started" });
+    await vi.waitFor(() =>
+      expect(runtime.client.state.connection.machine?.setup?.join).toMatchObject({
+        command: start.administratorCommand,
+      }),
+    );
+    runtime.setup.cancel();
+  });
+
+  it("#4124: Cancel while an Add waits ends the wait there at once, and the next add starts", async () => {
+    const { box, fake, runtime } = await waiting();
+    await answerOtherComputerCommand({ type: "otherComputerCancel" }, runtime, () => true);
+    const run = await ended(runtime);
+    expect(run.results.connect).toEqual({ state: "join-cancelled" });
+    await until(box.owner.store, (state) => state.joining?.requests.length === 0);
+    await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
+    expect(runtime.add("box")).toEqual({ state: "started" });
+    await until(box.owner.store, (state) => state.joining?.requests.length === 1);
+  });
+
+  it("#4124: an Add's wait ends as Cancel ends it once the page that pressed Add is gone", async () => {
+    const { box, runtime } = await waiting({ by: "window-one" });
+    runtime.setup.leave();
+    const run = await ended(runtime);
+    expect(run.results.connect).toEqual({ state: "join-cancelled" });
+    await until(box.owner.store, (state) => state.joining?.requests.length === 0);
+  });
+
+  it.each(["Cancel", "a quit"])(
+    "#4124: a yes that crosses %s of an Add's wait leaves no device there",
+    async (by) => {
+      let says = async () => {};
+      const crossed = vi.fn(() => says());
+      const { box, fake, runtime, tablet } = await waiting({ leaving: crossed });
+      says = () => tablet.says(true);
+      if (by === "Cancel") runtime.setup.cancel();
+      // What a quit waits for.
+      await runtime.close();
+      // The yes was given before that wait was over, not after.
+      expect(crossed.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
+      expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+      expect(count(fake.calls, "close")).toBe(1);
     },
   );
 
@@ -354,7 +430,7 @@ describe("a machine whose engine has this app wait for a yes", () => {
       await until(box.owner.store, (state) => state.joining?.requests.length === 1);
     };
     const gone = async (forwards: number) => {
-      await until(box.owner.store, (state) => state.joining === undefined);
+      await until(box.owner.store, (state) => state.joining?.requests.length === 0);
       await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(forwards));
       expect(await box.devices()).toEqual([]);
     };
@@ -526,6 +602,7 @@ describe("a machine reached over SSH", () => {
     expect(Object.keys(JSON.parse(opened) as object).sort()).toEqual([
       "current",
       "device",
+      "engineId",
       "id",
       "name",
     ]);
@@ -1709,14 +1786,53 @@ describe("a machine reached over SSH", () => {
       fake.say.phone = "door";
       const made = await ask(runtime);
       if (made.kind !== "made") throw new Error("No code.");
+      // What this app's windows are shown: the other request, never the one it answers itself.
+      const shown = new Set<string>();
+      const followed = new Set<string>();
+      const look = (into: Set<string>, { joining }: ClawtrateState) =>
+        joining?.requests.forEach(({ codeId }) => into.add(codeId));
+      onTestFinished(runtime.client.store.subscribe(() => look(shown, runtime.client.state)));
+      onTestFinished(box.owner.store.subscribe(() => look(followed, box.owner.state)));
       const phone = await pairs(box, parseEngineLink(made.link)!.code, "iPhone");
       expect((await box.devices()).map((device) => device.id)).toContain(phone.id);
+      await until(runtime.client.store, ({ joining }) => joining?.answered?.yes === true);
+      expect(followed.size).toBe(2);
+      expect([...shown]).toEqual([another.codeId]);
       const waiting = await until(
         box.owner.store,
         (state) => state.joining?.requests.length === 1 && state.joining.requests,
       );
       expect(waiting).toMatchObject([{ codeId: another.codeId, name: "iPhone" }]);
       expect(stranger.state.connection.status).toBe("connecting");
+    });
+
+    it("#4124: a device that waits there is shown all through a reconnect", async () => {
+      const { box, fake, runtime } = await inUse({}, 20, WAITING);
+      const another = (await doorCode(box.home)) as unknown as { code: string };
+      const waits = createEngineClient({
+        pair: { code: another.code, name: "MacBook" },
+        onPaired() {},
+        waits: true,
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      });
+      onTestFinished(() => waits.stop());
+      void waits.connect({ url: `ws://127.0.0.1:${box.engine.port}/ws` });
+      const { store } = runtime.client;
+      await until(store, ({ joining }) => joining?.requests.length === 1);
+      const shown = new Set<number | undefined>();
+      onTestFinished(
+        store.subscribe(() => {
+          const { connection, joining } = runtime.client.state;
+          if (connection.status === "connected") shown.add(joining?.requests.length);
+        }),
+      );
+      await fake.drop();
+      await until(store, ({ connection }) => connection.status === "reconnecting");
+      await until(store, ({ connection }) => connection.status === "connected");
+      // Its own first read of that computer: the device let go of is gone from it.
+      waits.stop();
+      await until(store, ({ joining }) => joining?.requests.length === 0);
+      expect([...shown]).toEqual([1, 0]);
     });
 
     it("#4124: this app's yes for that code, lost with its connection, is said again on the next one", async () => {

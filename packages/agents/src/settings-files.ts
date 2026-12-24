@@ -50,6 +50,83 @@ export const OWN_SETTINGS_FOLDERS: readonly (readonly string[])[] = [
   [".codex"],
 ];
 
+/**
+ * What the agents' programs load from the folder they work in, so what decides how a bot works
+ * there: the engine looks at each to say who changed it. Whole folders, as a program may load more
+ * from its own tomorrow. From each program's documentation, and here by how the adapters start it:
+ *
+ * - Claude Code: `CLAUDE.md`, `CLAUDE.local.md` and what they pull in with `@`, `.mcp.json`, and
+ *   `.claude/`, its settings, hooks, rules, agents, commands, output styles, workflows and skills.
+ * - Codex: `AGENTS.override.md` or `AGENTS.md`, `.agents/` with its skills, and `.codex/`.
+ * - Kiro: `AGENTS.md` and `.kiro/`, its steering, settings, hooks, agents and skills.
+ * - GitHub Copilot: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.mcp.json`, `.github/` with its
+ *   instructions, settings, hooks, agents, skills and tool servers, and parts of `.claude/` and
+ *   `.agents/`.
+ * - OpenCode: nothing, as it is started with its folder's setup off (`OPENCODE_NO_FOLDER_SETUP`).
+ */
+export const LOADED_FILES: readonly string[] = [
+  "AGENTS.md",
+  "AGENTS.override.md",
+  "CLAUDE.md",
+  "CLAUDE.local.md",
+  "GEMINI.md",
+  ".mcp.json",
+];
+export const LOADED_FOLDERS: readonly string[] = [
+  ".claude",
+  ".codex",
+  ".agents",
+  ".kiro",
+  ".github",
+];
+/** The instructions a program also reads from a folder further down once it works on a file there. */
+export const LOADED_BELOW: readonly string[] = ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md"];
+
+/** Settings, hooks and tool servers in those folders, and the commands Codex's rules allow. */
+const LOADED_SETTINGS =
+  /^\.mcp\.json$|^\.[^/]+\/(?:.*\/)?(?:settings(?:\.local)?\.json|config\.toml|mcp\.json|hooks\.json)$|^\.[^/]+\/hooks\/|^\.codex\/rules\/|^\.kiro\/settings\/|^\.github\/copilot\//i;
+const LOADED_SKILL = /^\.[^/]+\/skills\/([^/]+)(?:\/|$)/;
+
+/**
+ * What a path in one of those places holds: what the bot may do without asking, one skill, or its
+ * instructions, which anything not told apart counts as. None for a path anywhere else.
+ */
+export function loadedAs(
+  path: string,
+): { what: "allowed" | "instructions" | "memory" } | { what: "skill"; name: string } | undefined {
+  if (!LOADED_FILES.includes(path) && !LOADED_FOLDERS.includes(path.split("/")[0]!))
+    return undefined;
+  const skill = LOADED_SKILL.exec(path)?.[1];
+  if (skill !== undefined) return { what: "skill", name: skill };
+  if (LOADED_SETTINGS.test(path)) return { what: "allowed" };
+  // What Claude Code's own agents remember, which they write as they work.
+  if (/^\.claude\/agent-memory(?:-local)?\//.test(path)) return { what: "memory" };
+  return { what: "instructions" };
+}
+
+/**
+ * What a program writes in those folders by itself while it works, and doesn't load: the checkouts
+ * Claude Code makes for its worktrees, by its documentation, and the lock its scheduler takes.
+ */
+export const writtenByProgram = (path: string): boolean =>
+  path === ".claude/worktrees" || path === ".claude/scheduled_tasks.lock";
+
+/**
+ * What a settings file has a program run: the text beside such a name, in JSON or TOML. Every value
+ * found is taken, ended or not, so no part of the text is gone through twice.
+ */
+const RUN_BY_SETTINGS =
+  /\b(?:command|args|bash|powershell|notify|script|\w+Helper)["']?\s*[:=]\s*("(?:[^"\\]|\\.){0,2000}|'[^']{0,2000}|\[[^\]]{0,2000})/g;
+/** The folder the program works in, as a command names it, up to the next part of the path. */
+const WORK_FOLDER = /\$\{?(?:CLAUDE_PROJECT_DIR|PWD)\}?(?:\\?["'])?\//g;
+
+/** The words of what a settings file's text has a program run, any of which may name a script. */
+export function* wordsRun(text: string): Generator<string> {
+  for (const [, value] of text.matchAll(RUN_BY_SETTINGS))
+    for (const word of value!.replace(WORK_FOLDER, "./").split(/[\s"'`=,;:()[\]{}|&<>\\]+/))
+      if (word !== "") yield word;
+}
+
 /** `path` read from `cwd`, kept as written (`..`, `.` and links are for `systemPath`). */
 export function fromFolder(cwd: string, path: string, home?: string): string {
   const at = atHome(path, home);

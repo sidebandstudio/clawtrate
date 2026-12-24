@@ -55,7 +55,7 @@ export type FeedGroup<R> =
   | { type: "card"; key: string; ref: R; thought: Thought | null }
   | { type: "bubble"; key: string; ref: R }
   | { type: "break"; key: string; ref: R }
-  /** Reasoning over a reply (`reply`), or at the end of a run with neither an action nor a reply after it. */
+  /** Reasoning over a reply or a break (`reply`), or at the end of a run with neither an action nor a reply after it. */
   | { type: "thought"; key: string; thought: Thought; place: "reply" | "end" };
 
 /** Several "Thought" lines as one: their segments in order, their durations added (7.11). */
@@ -99,6 +99,11 @@ export function groupFeed<R>(entries: FeedEntry<R>[], ctx: ReadingContext = {}):
         break;
       }
       if (next.type === "bubble" && bubble === null) bubble = j;
+      // A question, an approval or your message between ends a stretch of thinking too (#1814).
+      if (next.type === "break") {
+        target = bubble ?? j;
+        break;
+      }
     }
     owner.set(i, target === "end" && bubble !== null ? bubble : target);
   });
@@ -150,10 +155,13 @@ export function groupFeed<R>(entries: FeedEntry<R>[], ctx: ReadingContext = {}):
         open = null;
         return;
       }
-      case "break":
+      case "break": {
+        const thought = thoughtFor(i);
+        if (thought) groups.push({ type: "thought", key: thought.id, thought, place: "reply" });
         groups.push({ type: "break", key: entry.id, ref: entry.ref });
         open = null;
         return;
+      }
     }
   });
   const end = thoughtFor("end");
@@ -273,6 +281,7 @@ export function callFromStep(
     ...(step.engineTool === undefined ? {} : { engineTool: step.engineTool }),
     ...(step.engineTitle === undefined ? {} : { engineTitle: step.engineTitle }),
     ...(step.existed === true ? { existed: true as const } : {}),
+    ...(step.t3 === undefined ? {} : { t3: step.t3.sent }),
   };
 }
 

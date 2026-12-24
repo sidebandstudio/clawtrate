@@ -7,6 +7,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { SentFiles } from "../src/components/SentFiles.tsx";
 import type { SentPictureShown } from "../src/presentation/sent-files.ts";
+import { DARK } from "../src/theme/tokens.ts";
 
 const { load, runtime } = vi.hoisted(() => ({
   load: vi.fn(),
@@ -140,6 +141,20 @@ it("#4640: a picture whose read failed is read again by Try again and shows in i
     "Look at these",
   ]);
   expect(load.mock.calls.map((call) => call[3].index).sort()).toEqual([0, 2, 2, 4]);
+  error.mockRestore();
+});
+
+it("#1905: Try again on a picture that didn't load keeps the page's fill at rest and shows a pill's press", async () => {
+  load.mockResolvedValue({ status: "failed", reason: "not-drawn" });
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  await show(false);
+  const [retry] = tree!.root.findAll(
+    (n) => typeof n.type === "string" && n.props.testID === "sent-picture-retry",
+  );
+  const face = (pressed: boolean) =>
+    Object.assign({}, ...[retry!.props.style({ pressed })].flat(9).filter(Boolean));
+  expect(face(false).backgroundColor).toBe(DARK.bg);
+  expect(face(true).backgroundColor).toBe(DARK["bg-inset"]);
   error.mockRestore();
 });
 

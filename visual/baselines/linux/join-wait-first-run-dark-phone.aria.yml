@@ -1,0 +1,42 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - paragraph: Waiting for your yes on another device.
+  - paragraph: "No other device? Run this in Terminal on this Mac:"
+  - code: sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine --here
+  - button "Copy command"
+  - paragraph: It prints a link. Press Enter link and paste it here.
+  - status: Waiting for your yes on another device.
+  - button "Cancel"
+  - button "Enter link"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work around the clock on a computer you choose, with the agent you already have.
+  - paragraph: Waiting for your yes on another device.
+  - paragraph: "No other device? Run this in Terminal on this Mac:"
+  - code: sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine --here
+  - button "Copy command"
+  - paragraph: It prints a link. Press Enter link and paste it here.
+  - status: Waiting for your yes on another device.
+  - button "Cancel"
+  - button "Enter link"
+  - heading "Where your bots live" [level=3]
+  - text: You can add more later.
+  - list:
+    - listitem:
+      - paragraph: studio
+      - paragraph: Found in your SSH settings
+      - button "Use studio"
+    - listitem:
+      - paragraph: This Mac
+      - paragraph: Ready now. Bots work while this Mac is on.
+      - button "Use this Mac"
+    - listitem:
+      - button "Another computer A server or another computer, over SSH or with a setup code"
+  - button "Skip for now"
+- status

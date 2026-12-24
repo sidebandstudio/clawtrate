@@ -1063,6 +1063,31 @@ test.describe("the status line", () => {
 });
 
 test.describe("Stop", () => {
+  test("#103: Cmd/Ctrl+. still stops while an input method composes, unless the input method took it", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+    await field(page).focus();
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    const press = (windowsVirtualKeyCode: number) =>
+      cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: ".",
+        code: "Period",
+        windowsVirtualKeyCode,
+        modifiers: mac ? 4 : 2,
+      });
+    await press(229);
+    await settle(page);
+    expect(await stopsSent(page)).toBe(0);
+    await press(190);
+    await expect.poll(() => stopsSent(page)).toBe(1);
+    await expect(field(page)).toHaveValue("に");
+  });
+
   test("F-097: Stop sits beside Send; Cmd/Ctrl+. stops; Stopping… replaces it, then the run ends as stopped", async ({
     page,
   }) => {

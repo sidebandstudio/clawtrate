@@ -43,6 +43,7 @@ import {
   runService,
   serviceStateOf,
   stableProgram,
+  typedProgram,
   type ServiceStarter,
 } from "./service.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -57,7 +58,7 @@ import { defaultWorkHome, runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
-import { sudoTerminal } from "./devices/sudo-check.ts";
+import { administratorsGroup, sudoTerminal } from "./devices/sudo-check.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
@@ -239,6 +240,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
   if (unavailable !== undefined) return fail(new Refusal(unavailable, "platform"));
   const personHome = homedir();
   const { stdout } = process;
+  const program = typedProgram(ownProgramRoot(), personHome);
   if (command === "serve") {
     const stop = new AbortController();
     process.once("SIGTERM", () => stop.abort());
@@ -263,12 +265,15 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
       // Marking a device from the administrator's Terminal: a Mac first.
-      ...(platform === "darwin" && { markTerminal: sudoTerminal() }),
+      ...(platform === "darwin" && {
+        markTerminal: sudoTerminal(),
+        markAdministrator: administratorsGroup(userInfo().username),
+      }),
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
     const euid = process.geteuid?.() ?? -1;
-    await runPair({ argv, personHome, platform, stdout, euid }).catch(fail);
+    await runPair({ argv, personHome, platform, stdout, euid, program }).catch(fail);
   } else if (command === "status") {
     // When no engine answers, whether its service is installed and down, read only.
     const serviceState = (home: string) =>
@@ -281,20 +286,22 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
         },
         home,
       );
-    process.exit(await runStatus({ argv, personHome, platform, stdout, serviceState }).catch(fail));
+    process.exit(
+      await runStatus({ argv, personHome, platform, stdout, program, serviceState }).catch(fail),
+    );
   } else if (command === "tunnel" && argv[0] === "on") {
-    await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+    await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   } else if (command === "lan" && argv[0] === "on") {
-    await runLanOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+    await runLanOn({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   } else if (command === "lan" && argv[0] === "off") {
-    await runLanOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+    await runLanOff({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   } else if (argv[0] !== "off") {
     const which = command === "tunnel" || command === "lan" ? "on|off" : "off";
     fail(new Refusal(`Use: clawtrate-engine ${command} ${which} [--home <folder>]`, "usage"));
   } else if (command === "tunnel") {
-    await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+    await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   } else {
-    await runSharingOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+    await runSharingOff({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   }
   process.exit(0);
 }
@@ -320,6 +327,7 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
     argv,
     platform,
     personHome,
+    program: typedProgram(ownProgramRoot(), personHome),
     node: process.execPath,
     entry: import.meta.filename,
     version: ENGINE_VERSION,
@@ -352,6 +360,7 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
     platform,
     arch,
     euid: process.geteuid?.() ?? -1,
+    program: typedProgram(ownProgramRoot(), homedir()),
     node: process.execPath,
     entry: import.meta.filename,
     version: ENGINE_VERSION,
@@ -366,7 +375,8 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
       uid: process.getuid?.() ?? -1,
       starter: systemStarter,
     },
-    ask: (home) => askControl(home, { request: "status" }, platform),
+    ask: (home, waiting) =>
+      askControl(home, { request: "status", ...(waiting && { waiting }) }, platform),
     stdout: process.stdout,
     // A closed terminal or Ctrl-C mid-switch is ignored until the switch has ended either way.
     critical: (on) => {

@@ -11,7 +11,10 @@ import {
 import type { AskedService } from "./connections/ServiceLinks.tsx";
 
 /** A link that opens a chat, or can't. */
-export type ChatDelivery = Exclude<ChatLinkDelivery, { status: "pair" | "connections" }>;
+export type ChatDelivery = Exclude<
+  ChatLinkDelivery,
+  { status: "pair" | "connections" | "waiting" }
+>;
 
 /** What the sidebar says about a chat link (F-248). */
 export const LINK_WORDS = {
@@ -22,6 +25,13 @@ export const LINK_WORDS = {
   here: "this machine",
   noBot: (machine: string) => `That bot isn't on ${machine} any more.`,
   noTask: (machine: string) => `That task isn't on ${machine} any more.`,
+  /** While it waits (`useChatLinkWait`); `machine` is null until it is known which one it is for. */
+  waiting: (machine: string | null) => `A link is waiting for ${machine ?? "its machine"}.`,
+  /** Offered: nothing opens until the person presses Open. */
+  ready: (machine: string | null) => `Open your link's chat${machine ? ` on ${machine}` : ""}?`,
+  open: "Open",
+  unread: (machine: string) => `${machine} hasn't listed its chats, so that one can't open.`,
+  unknown: "That chat's machine isn't connected, or isn't paired here.",
 } as const;
 
 /**

@@ -5,6 +5,7 @@
 
 import {
   allowedActionOf,
+  ALWAYS_ANY_SITE,
   decisionRefusal,
   type ApprovalCard as Approval,
   type ApprovalDecision,
@@ -17,6 +18,7 @@ import {
   approvalView,
   decisionPhase,
   expiryLine,
+  whoAllows,
   resolvedView,
   sendableDecisions,
   type ApprovalView,
@@ -36,7 +38,7 @@ import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { macAsk } from "../needs-you/words.ts";
+import { aboutItsMac, macAsk } from "../needs-you/words.ts";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 
@@ -207,6 +209,17 @@ function FullRequest({
   );
 }
 
+/** What a yes sends, whole and as it will be sent; a long one scrolls inside. */
+function SentWhole({ view }: { view: ApprovalView }) {
+  if (view.message === null) return null;
+  return (
+    <article className="mail-letter" aria-label="The message">
+      <p className="mail-body">{view.message}</p>
+      <Fields rows={view.rows} />
+    </article>
+  );
+}
+
 function macResult(card: Approval, machine: string, checking: boolean): string | null {
   if (card.action?.computer !== "consent") return null;
   const { macAccess, reinstallFor } = card.action;
@@ -227,12 +240,18 @@ function macResult(card: Approval, machine: string, checking: boolean): string |
   return card.decision === "allow-always" ? allowed : `${allowed} for this task`;
 }
 
+/** The card with the bot's Mac named as this device knows it (`macAsk`). */
+const named = (card: Approval, on: string | undefined): Approval =>
+  card.plugin?.title && aboutItsMac(card)
+    ? { ...card, plugin: { ...card.plugin, title: macAsk(card.plugin.title, on) } }
+    : card;
+
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
   const env = useCardEnv();
   const run = env.runOf(card.runId);
   const on =
     (card.action?.macControl && availableMac(env.connection)) || engineMachine(env.connection);
-  const view = approvalView(card, env.bots, env.bot, on);
+  const view = approvalView(named(card, allowedOn(env.connection)), env.bots, env.bot, on);
   const section = useRef<HTMLElement>(null);
   const resolvedLine = useRef<HTMLElement>(null);
   const focusInside = useRef(false);
@@ -401,7 +420,11 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           <span className="tag" data-tone={outcome.tone ?? undefined}>
             {outcome.tag}
           </span>
-          <span className="request-line" title={approvalLine(card, view)}>
+          <span
+            className="request-line"
+            data-whole={view.asked === null ? undefined : true}
+            title={approvalLine(card, view)}
+          >
             {approvalLine(card, view)}
           </span>
           <time className="request-when">
@@ -418,7 +441,10 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           </p>
           {outcome.saved && <p>{outcome.saved}</p>}
           <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
-          {!view.ownSetting && <FullRequest view={view} card={card} whole={null} open />}
+          <SentWhole view={view} />
+          {!view.saysAll && !view.ownSetting && (
+            <FullRequest view={view} card={card} whole={null} open />
+          )}
           <CardFoot disclosure={raw} raw={approvalRaw(card, on)} />
         </div>
       </details>
@@ -545,13 +571,19 @@ function PendingApproval({
   const phase = decisionPhase(card);
   // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
   const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
+  // A card for the owner on any device of theirs: the engine says whether it takes this one's yes.
+  const owner = env.connection.scopes.includes("owner");
+  const notOwners = card.byOwner === true && !(card.you?.answer ?? owner);
+  const mayDecline = card.byOwner !== true || card.you?.decline !== false;
   // What a bot asks to change is one of its settings: only who may change that may allow it.
   const mayChange = card.action?.macControl
     ? availableMac(env.connection) !== undefined
     : env.connection.canManage;
   const notHere = view.ownSetting && !mayChange ? view.ownSetting.notHere : null;
   const sendable: ReadonlySet<ApprovalDecision> =
-    elsewhere || notHere ? new Set(["deny"]) : sendableDecisions(card, whole !== null && fullOpen);
+    elsewhere || notHere || notOwners
+      ? new Set(mayDecline ? ["deny"] : [])
+      : sendableDecisions(card, whole !== null && fullOpen, env.connection);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
   const away = env.connection.engine === true && !env.connected;
@@ -611,6 +643,8 @@ function PendingApproval({
 
   // ⌘↵ inside the card is Allow once, or Allow and save with the form open. Deny has no shortcut.
   const onKeyDown = (event: KeyboardEvent) => {
+    // A key pressed while an input method composes the days is its own: nothing is decided on it.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.stopPropagation();
@@ -638,7 +672,7 @@ function PendingApproval({
       aria-disabled={decisionRefusal(card, "deny") !== null || undefined}
       onClick={() => decide("deny")}
     >
-      {denySending ? "Sending…" : view.engine ? "Don't allow" : "Deny"}
+      {denySending ? "Sending…" : (card.declineLabel ?? (view.engine ? "Don't allow" : "Deny"))}
     </button>
   );
 
@@ -715,7 +749,9 @@ function PendingApproval({
       aria-disabled={sending || undefined}
       onClick={() => decide("allow-once")}
     >
-      {sending && chosen === "allow-once" ? "Sending…" : allowLabel(view)}
+      {sending && chosen === "allow-once"
+        ? "Sending…"
+        : allowLabel({ always: sendable.has("allow-always") })}
     </button>
   );
   const alwaysAllow = view.always && sendable.has("allow-always") && !sending && (
@@ -729,7 +765,7 @@ function PendingApproval({
       aria-disabled={sending || undefined}
       onClick={() => !sending && (view.engine ? decide("allow-always") : openForm())}
     >
-      {view.engine ? "Always allow" : "Always allow…"}
+      {view.asked?.address ? ALWAYS_ANY_SITE : view.engine ? "Always allow" : "Always allow…"}
     </button>
   );
 
@@ -748,14 +784,14 @@ function PendingApproval({
       id={domId}
       tabIndex={-1}
       role="region"
-      aria-label={`${view.title}${view.ownSetting ? " Needs your answer." : ". Needs approval."}`}
+      aria-label={`${view.title}${view.title.endsWith("?") ? " Needs your answer." : ". Needs approval."}`}
       data-testid="approval-card"
       onKeyDown={onKeyDown}
       {...track}
     >
       <header className="request-head">
         <h2 className="request-title">{view.title}</h2>
-        {/* The title says it already; the call is behind Details. */}
+        {/* The title says it already; the call is behind Details, but for what stands below. */}
         {!view.engine && (
           <span className="tag" data-tone="warn">
             Needs approval
@@ -775,8 +811,26 @@ function PendingApproval({
           {view.summary.code && view.summary.lead ? "." : ""}
         </p>
       )}
+      {/* Text alone: nothing here opens it. */}
+      {view.asked && (
+        <p className="request-asked" data-address={view.asked.address || undefined}>
+          <code>
+            {view.asked.command ? (
+              <span className="request-command">{view.asked.text}</span>
+            ) : (
+              view.asked.text
+            )}
+          </code>
+        </p>
+      )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
-      {view.reason && <p className="request-reason">{view.reason}</p>}
+      {view.reason &&
+        (view.saysAll ? view.reason.split("\n") : [view.reason]).map((line) => (
+          <p className="request-reason" key={line}>
+            {line}
+          </p>
+        ))}
+      {view.ruleLine && <p className="request-reason">{view.ruleLine}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (
         <ul className="request-warnings">
@@ -793,7 +847,8 @@ function PendingApproval({
           {name}'s run has ended. This request is still open, and you can still answer it.
         </p>
       )}
-      {!view.ownSetting && (
+      <SentWhole view={view} />
+      {!view.saysAll && !view.ownSetting && (
         <FullRequest view={view} card={card} whole={whole} open={fullOpen} onToggle={setFullOpen} />
       )}
       {readOnly ? (
@@ -841,6 +896,11 @@ function PendingApproval({
             <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
           )}
           {notHere && <p className="request-ended">{notHere}</p>}
+          {notOwners && (
+            <p className="request-ended">
+              {whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
+            </p>
+          )}
           {view.ends && <p className="request-foot">{view.ends}</p>}
           {!formShown && (
             <>
@@ -849,7 +909,7 @@ function PendingApproval({
                 {failed ? afterFailure : allowOnce}
                 {!failed && alwaysAllow}
                 <span className="spacer" />
-                {denyButton}
+                {mayDecline && denyButton}
               </div>
             </>
           )}

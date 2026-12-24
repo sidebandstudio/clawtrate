@@ -220,6 +220,14 @@ describe("F-587: the Started a task card", () => {
     expect(markup).toMatch(/data-testid="open-started-task"[^>]*>Open task<\/button>/);
   });
 
+  it("#4887: the brief's first line shows without the marks of its Markdown", () => {
+    const rows = started();
+    const task = "## **Compare** the [lake loop](https://trails.example/lake) and `ridge.gpx`";
+    rows[1] = call("run-1", T + 800, "call-1", "sessions_spawn", { ...START, task });
+    const { markup } = drawn(rows, { pip: [listedTask("running")] });
+    expect(markup).toMatch(/data-testid="started-task-brief">Compare the lake loop and ridge.gpx</);
+  });
+
   it("F-587: Waiting for you, Done, and Failed say the task list's state in words", () => {
     for (const [status, word] of [
       ["waiting", "Waiting for you"],

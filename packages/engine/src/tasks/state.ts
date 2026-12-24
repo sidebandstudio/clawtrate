@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
+import { shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
+import { stmt } from "../statements.ts";
 import type {
   Payload,
   Projector,
@@ -16,6 +18,7 @@ import {
   ASKING_PROMPT_MAX_CHARS,
   OPEN_REQUESTS_MAX,
   type RequestAction,
+  SETTING_CARD,
   type ShellAsking,
   type ShellOpenRequest,
   type ShellRoutine,
@@ -26,6 +29,7 @@ import { titlePerson } from "../turns/speaker.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
+import { ANYONES, LAST_SHOWN } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
@@ -111,13 +115,50 @@ const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
   AND messages.ordinal = (SELECT MIN(first.ordinal) FROM messages AS first
     WHERE first.task_id = messages.task_id))`;
 
+/** Claude Code's tool that opens a web page: its request says the tool, then the address. */
+const WEB_PAGE_TOOL = "WebFetch";
+
 /** One line of an agent's words, cut at a word: what an `asking` carries of them. */
 const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
 
+/** The engine's own question: what is asked on one line, and on the next what a yes does. */
+function ownersQuestion(prompt: string): string {
+  const [question, ...rest] = prompt.split("\n");
+  const allows = cutLine(rest.join(" "), ASKING_PROMPT_MAX_CHARS / 2);
+  if (allows === "") return cutLine(question, ASKING_PROMPT_MAX_CHARS);
+  return `${cutLine(question, ASKING_PROMPT_MAX_CHARS - allows.length - 1)}\n${allows}`;
+}
+
+/** Whether a card is the engine's own, with what a yes does under what is asked. */
+const asksInLines = (
+  id: string,
+  kept: { ownerOnly?: true; byOwner?: true } | undefined,
+  prompt: string,
+): boolean =>
+  kept?.byOwner === true ||
+  ((kept?.ownerOnly === true || id.startsWith(SETTING_CARD)) && prompt.includes("\n"));
+
+/**
+ * A request's words, cut. The address in a request to open a web page keeps its site and its end:
+ * its middle is cut, unless its site alone leaves no room for that.
+ */
+function askedPrompt(prompt: string, action: RequestAction | undefined): string {
+  const name = `${WEB_PAGE_TOOL}: `;
+  const address =
+    action?.tool === WEB_PAGE_TOOL && prompt.startsWith(name)
+      ? webAddress(prompt.slice(name.length))
+      : null;
+  if (address !== null) {
+    const line = oneLine(name + shortAddress(address, ASKING_PROMPT_MAX_CHARS - name.length));
+    if (line.length <= ASKING_PROMPT_MAX_CHARS) return line;
+  }
+  return cutLine(prompt, ASKING_PROMPT_MAX_CHARS);
+}
+
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
 function askedAction(action: RequestAction | undefined): RequestAction | undefined {
-  // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly` and
-  // `stopAsking`.
+  // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly`,
+  // `byOwner` and `stopAsking`.
   if (action?.kind === undefined) return undefined;
   const paths = action.paths ?? [];
   return {
@@ -180,6 +221,7 @@ function openRequests(db: DatabaseSync): {
         ? undefined
         : (JSON.parse(String(row.action_json)) as RequestAction & {
             ownerOnly?: true;
+            byOwner?: true;
             stopAsking?: string;
           });
     const action = askedAction(kept);
@@ -190,11 +232,16 @@ function openRequests(db: DatabaseSync): {
       turnId: String(row.turn_id),
       kind: approval ? "approval" : "question",
       // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
-      prompt: cutLine(approval ? prompt : questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
+      prompt: asksInLines(String(row.id), kept, prompt)
+        ? ownersQuestion(prompt)
+        : approval
+          ? askedPrompt(prompt, action)
+          : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
       ...(!approval && { inWords: true }),
       createdAt: Number(row.created_at),
       ...(action === undefined ? {} : { action }),
       ...(kept?.ownerOnly === true && { ownerOnly: true }),
+      ...(kept?.byOwner === true && { byOwner: true }),
       ...(running && { live: true }),
       ...(kept?.stopAsking !== undefined && { stopAsking: true }),
     });
@@ -250,7 +297,8 @@ function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
  */
 const ACTIVITY_AT = `COALESCE(
   (SELECT recent.created_at FROM (SELECT created_at, check_in_id, turn_id, ordinal FROM messages
-      WHERE task_id = tasks.id ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
+      WHERE task_id = tasks.id AND ${ANYONES}
+      ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
     WHERE recent.check_in_id IS NULL AND NOT EXISTS (SELECT 1 FROM turns
       JOIN messages AS asked ON asked.id = turns.message_id
       WHERE turns.id = recent.turn_id AND asked.check_in_id IS NOT NULL)
@@ -265,9 +313,9 @@ const ACTIVITY_AT = `COALESCE(
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const { asks, open } = openRequests(db);
   const routines = routineTasks(db);
-  return db
-    .prepare(
-      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
+  return stmt(
+    db,
+    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
          CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
          last.missed_run_json,
          CASE WHEN tasks.status = 'failed' THEN (
@@ -282,11 +330,11 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
-         AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
+         AND last.ordinal = ${LAST_SHOWN}
        WHERE tasks.archived_at IS NULL
        ORDER BY tasks.pinned DESC, COALESCE(last.created_at, tasks.created_at) DESC,
          tasks.rowid DESC`,
-    )
+  )
     .all()
     .map((row) => ({
       ...toTask(row),

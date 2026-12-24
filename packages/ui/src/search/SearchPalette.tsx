@@ -53,11 +53,13 @@ import {
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
+import { useT3Code } from "../connections/T3Code.tsx";
 import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
+import { runsBots } from "../whose.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   announcement,
@@ -1081,7 +1083,9 @@ export function SearchPalette({
   const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
 
   const computerUse = computerUseShown(state, bridge);
+  const t3CodeShown = useT3Code(state).row !== null;
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
+  const runs = runsBots(state);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1268,12 +1272,14 @@ export function SearchPalette({
     const settingRows: Row[] = settingEntries(
       engineHere,
       {
-        access: connectionsListed(
-          engineHere,
-          state.connection.google,
-          state.connections?.accounts,
-          state.serviceLinks?.offered,
-        ),
+        access:
+          t3CodeShown ||
+          connectionsListed(
+            engineHere,
+            state.connection.google,
+            state.connections?.accounts,
+            state.serviceLinks?.offered,
+          ),
         computerUse,
         teams: state.connection.botTeams === true,
         skills: state.connection.library === true,
@@ -1282,6 +1288,7 @@ export function SearchPalette({
         replies,
         languages,
         services: speechServices,
+        runsBots: runs,
       },
       aboutYou,
     )
@@ -1587,6 +1594,8 @@ export function SearchPalette({
     state.connections?.accounts,
     state.serviceLinks?.offered,
     computerUse,
+    runs,
+    t3CodeShown,
     aboutYou,
     bridge.notifications,
     bridge.speech?.choice,

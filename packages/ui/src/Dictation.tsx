@@ -42,7 +42,8 @@ const onDictating = (listener: () => void) => {
   dictatingHeard.add(listener);
   return () => void dictatingHeard.delete(listener);
 };
-const isDictating = () => dictatingNow;
+/** Whether the person is dictating in this window, as asked. */
+export const isDictating = () => dictatingNow;
 
 /** The composer says as its dictation begins and ends. */
 export function setDictatingNow(on: boolean): void {

@@ -29,14 +29,19 @@
 //            pending: the bot leaves the settings and the gateway couldn't finish removing its
 //            stored conversations (OpenClaw 2026.11's refusal); Finish removing is refused the
 //            same way. pendingonce: as pending, and Finish removing ends it.
+//            undofails: on the engine, Undo finds the folder gone; undolost: the connection drops
+//            before Undo's first answer, and the next one brings the bot back.
 
 import {
   confirmMatches,
   confirmTargetOf,
+  endsWithBot,
   nameDigestOf,
   sameStamp,
+  type Bot,
   type BotDeleteOutcome,
   type BotDeleteRead,
+  type BotRestoreOutcome,
   type BridgeCommand,
   type ChangedReason,
   type ClawtrateState,
@@ -115,6 +120,12 @@ export function botDeleteCommands(params: BotDeleteParams) {
           )
         : { name: null, nameDigest: null, confirm: confirmTargetOf(null, botId) }),
       createdAt: self && !params.noRecord ? (now.createdAt ?? created(botId)) : null,
+      // On the engine, a delete that keeps the folder can be undone.
+      ...(self &&
+        state.connection.engine === true && {
+          restorable: true,
+          ends: endsWithBot(state, botId),
+        }),
       workspace: folder,
       folder: sharedWith.length > 0 ? "shared" : "own",
       sharedWith,
@@ -129,6 +140,9 @@ export function botDeleteCommands(params: BotDeleteParams) {
   };
   /** A replacement or rename shown once: the second confirmation goes. */
   let changedOnce = false;
+  /** The bots deleted, each with its place in the list, for Undo. */
+  const gone = new Map<string, { bot: Bot; at: number }>();
+  let lostOnce = false;
 
   return (
     command: BridgeCommand,
@@ -148,8 +162,25 @@ export function botDeleteCommands(params: BotDeleteParams) {
       );
     const remove = (botId: string) => {
       const state = get();
+      const at = state.bots.findIndex((bot) => bot.id === botId);
+      if (at !== -1) gone.set(botId, { bot: state.bots[at]!, at });
       set({ ...state, bots: state.bots.filter((bot) => bot.id !== botId) });
     };
+    if (command.type === "restoreBot")
+      return later((): BotRestoreOutcome => {
+        const kept = gone.get(command.botId);
+        if (kept === undefined || params.result === "undofails")
+          return { kind: "refused", message: "Its folder is gone.", again: false };
+        if (params.result === "undolost" && !lostOnce) {
+          lostOnce = true;
+          const message = "The connection dropped before the answer came.";
+          return { kind: "refused", message, again: true };
+        }
+        gone.delete(command.botId);
+        const state = get();
+        set({ ...state, bots: state.bots.toSpliced(kept.at, 0, kept.bot) });
+        return { kind: "restored" };
+      });
     if (command.type === "readBotDelete") {
       if (params.read === "loading") return new Promise(() => {});
       if (params.read === "failed")

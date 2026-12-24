@@ -9,18 +9,20 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type Task,
+  type Transcript,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { macControlRequest } from "../../../packages/engine/src/bots/mac-level.ts";
-import type { AgentRequest } from "../../../packages/engine/src/wire/frames.ts";
+import { type AgentRequest, SETTING_CARD } from "../../../packages/engine/src/wire/frames.ts";
 import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import { ApprovalCard } from "../src/components/ApprovalCard.tsx";
 import { homeWork } from "../src/lists.ts";
 import type * as MobileRuntime from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { chatRows } from "../src/transcript.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("react-native", async () => {
@@ -47,6 +49,8 @@ vi.mock("expo-haptics", () => ({
   NotificationFeedbackType: { Success: "success", Warning: "warning" },
 }));
 vi.mock("../src/host/index.ts", () => ({}));
+// Only the question card, whose frame these cards share, draws Markdown.
+vi.mock("../src/components/Markdown.tsx", () => ({}));
 vi.mock("../src/runtime.ts", async (load) => ({
   ...(await load<typeof MobileRuntime>()),
   useRuntime: runtime,
@@ -61,7 +65,7 @@ const LINE = "Wren could click and type on it, not only look. It asks before it 
 
 /** The phone's state with the card as `more` says, on an engine whose Mac it may use. */
 function stateWith(more: object = {}, connection: Partial<ConnectionState> = {}): ClawtrateState {
-  const waits = !("status" in more);
+  const waits = !("status" in more) || more.status === "open";
   const record = fromSnapshot({
     t: "task.snapshot",
     taskId: KEY,
@@ -246,5 +250,66 @@ describe("#4657: a bot's card for control of its Mac, on iPhone", () => {
     expect(homeWork(stateWith(), {}, new Map()).needs).toMatchObject([
       { badge: "Approval", preview: TITLE },
     ]);
+  });
+});
+
+describe("#3873: a bot's change of whether it asks before it uses its Mac, on iPhone", () => {
+  const REACH = "In all its chats and routines, until you turn it off.";
+  const ASKS = {
+    id: `${SETTING_CARD}uses-mac:wren:1`,
+    prompt: `Let Wren use this Mac without asking?\n${REACH}`,
+    options: [
+      { id: "allow_once", label: "Allow" },
+      { id: "decline", label: "Decline" },
+    ],
+    action: undefined,
+    status: "open",
+  };
+  const NAMED = `Let Wren use Studio without asking?\n${REACH}`;
+
+  it("#3873: its card and its row on Home name the bot's Mac, never this Mac", async () => {
+    const held = stateWith(ASKS);
+    const card = await drawn(held);
+    expect(card.words()).toContain(NAMED);
+    expect(card.words().join(" ")).not.toContain("this Mac");
+    expect(card.buttons()).toEqual(["Allow", "Don't allow"]);
+    expect(homeWork(held, {}, new Map()).needs).toMatchObject([{ preview: NAMED }]);
+  });
+
+  it("#3873: once allowed it is Allowed, not only once", async () => {
+    const card = await drawn(
+      stateWith({ ...ASKS, status: "answered", answer: { optionId: "allow_once" } }),
+    );
+    expect(card.words()).toContain("Allowed");
+    expect(card.words().join(" ")).not.toContain("Allowed once");
+  });
+
+  it("#3873: its line in the chat names the Mac too, and another setting's line is left as it is", () => {
+    const said = "Wren may use this Mac without asking.";
+    const held = stateWith(ASKS);
+    const transcript = held.transcripts[KEY]!;
+    const line = (setting: string) => ({
+      ...transcript,
+      items: [
+        {
+          id: "line",
+          role: "system",
+          blocks: [{ kind: "text", text: said }],
+          settingChange: { changeId: "c1", setting, undone: false, replaced: false },
+        } as unknown as Transcript["items"][number],
+      ],
+    });
+    const rows = (setting: string) =>
+      chatRows(
+        held.tasksByBot.wren![0]!,
+        line(setting),
+        "Wren",
+        20,
+        { connected: true, closed: false },
+        undefined,
+        { mac: "Studio" },
+      ).filter((row) => row.kind === "event");
+    expect(rows("uses-mac")).toMatchObject([{ text: "Wren may use Studio without asking." }]);
+    expect(rows("new-bots-start")).toMatchObject([{ text: said }]);
   });
 });

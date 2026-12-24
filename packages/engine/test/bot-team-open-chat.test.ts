@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { ASKED_IN_CHAT, BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
 import type { EngineRecord } from "../src/index.ts";
+import { COMPUTERS_WORDS, notOwnersLine } from "../src/tools/computers.ts";
 import { chatNoteText, taskHistory } from "../src/turns/chat-note.ts";
 import {
   HANDOFF_MAX_CHARS,
@@ -103,10 +104,12 @@ function homes({ route = "open", people = true }: { route?: BotTeamRoute; people
     commit("message.send", { taskId, text }, from);
     return begin(botId, taskId);
   };
-  /** A person's message that joins the run at work in the task. */
+  /** A person's words in the run at work: an answer to its question, as a message only joins its own. */
   const joins = (taskId: string, text: string, from: From) => {
-    commit("message.send", { taskId, text }, from);
-    commit("message.hand", { messageId: messages(taskId).at(-1)!.id });
+    const ids = { turnId: turns(taskId).at(-1)!.id, requestId: randomUUID() };
+    const card = { kind: "question", prompt: "What for?", options: [], status: "open" };
+    commit("turn.request", { ...ids, ...card });
+    commit("request.answer", { ...ids, answer: { text } }, from);
   };
   const writes = ({ turnId }: At, text: string, progress = false) => {
     const messageId = randomUUID();
@@ -273,6 +276,27 @@ describe("#4322: whose words a bot asked from an open chat is given", () => {
     });
   });
 
+  it("#4146: only a person who asks from a device that isn't the owner's is told to mark it, not a bot asked from a chat others spoke in", () => {
+    const told = (asks: Role | "lead") => {
+      const e = homes();
+      const chat = e.chat();
+      e.answers(e.says(chat, "From Sam", SAM), "Yes");
+      const run =
+        asks === "lead"
+          ? e.asks(e.says(chat, "Any flats?"), "june")
+          : e.hands(chat, "june", "Any flats?", PEOPLE[asks]);
+      expect(e.given(run)).toBeDefined();
+      expect(rights(e, run).computers).toBe(false);
+      const computerName = () => "Studio";
+      return notOwnersLine({ record: e.record(), turnId: run.turnId, computerName });
+    };
+    const mark = COMPUTERS_WORDS.notTheOwner("Studio", false);
+    expect(told("Manager")).toBe(mark);
+    expect(told("Member")).toBe(mark);
+    expect(told("Owner")).toBe(COMPUTERS_WORDS.notAsked);
+    expect(told("lead")).toBe(COMPUTERS_WORDS.notAsked);
+  });
+
   it("#4322: words the note leaves out for their size count too, as the bots answered with them read", () => {
     const e = homes();
     const chat = e.chat();
@@ -400,6 +424,10 @@ describe("#4322: whose words a bot asked from an open chat is given", () => {
     const byLead = e.asks(e.says(chat, "Ask June"), "june");
     expect(e.messages(chat).findLast(({ role }) => role === "system")!.text).toBe(said);
     expect(e.given(byLead)).toBeUndefined();
+    // Asked with a Member's words, June asks before each change, so she is given all of it.
+    expect(e.given(e.hands(chat, "june", "And now?", SAM))).toContain("Budget is 900");
+    const bySamsLead = e.asks(e.says(chat, "Then ask June", SAM), "june");
+    expect(e.given(bySamsLead)).toBeDefined();
     // Otto asks first: he is given all of it.
     expect(e.given(e.hands(chat, "otto", "Any flats?"))).toContain("Budget is 900");
   });

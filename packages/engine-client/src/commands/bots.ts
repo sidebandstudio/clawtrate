@@ -2,7 +2,9 @@
 // its folder (`bot.files`, `bot.file`, `bot.file.write`).
 import {
   cleanJob,
+  CHANGE_NOT_SAVED,
   CHANGED_WHILE_CHOOSING,
+  EFFORT_CHANGED_ELSEWHERE,
   JOB_CHANGED,
   isJobDocument,
   MAX_INSTRUCTION_EDIT_BYTES,
@@ -19,10 +21,13 @@ import {
   type InstructionFile,
   type InstructionRead,
   type MemoryChange,
+  type BotChange,
+  type BotChanger,
   type BotReferences,
   type BotRuns,
   type BotWeek,
   type ReferenceNow,
+  type SharedSkill,
   type MemoryEntry,
   type MemoryItems,
   type MemoryUnread,
@@ -30,6 +35,7 @@ import {
   type TurnContext,
 } from "@clawtrate/core";
 import {
+  BOT_EFFORT_CHANGED,
   BOT_NAME_CHANGED,
   isKnown,
   KNOWN_AGENTS,
@@ -44,6 +50,7 @@ import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
+import { sharedSkills } from "./shared-skills.ts";
 
 /** A write refused because the file changed since it was read, in the words screens look for. */
 export const CHANGED_SINCE_READ = "This file changed since it was read.";
@@ -253,7 +260,15 @@ export const BOT_COMMANDS = {
   },
   async setBotEffort(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("bot.update", { botId: command.botId, effort: command.effort });
+    const { botId, effort, shownEffort } = command;
+    // Held to the effort the menu showed, as the engine has it: one chosen since stays.
+    await client
+      .command("bot.update", { botId, effort, effortWas: shownEffort })
+      .catch((error: unknown) => {
+        if (error instanceof EngineRefusal && error.reason === BOT_EFFORT_CHANGED)
+          throw new Error(EFFORT_CHANGED_ELSEWHERE);
+        throw error;
+      });
   },
   async setBotComputer(command, { client }) {
     heldTo(client, command.stamp);
@@ -272,19 +287,33 @@ export const BOT_COMMANDS = {
   },
   async setBotRules(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, rules, seen } = command;
+    const { botId, rules, seen, unask = [] } = command;
     // From what the person saw: another device's change may have come since.
     const was = seen === undefined ? client.bot(botId)?.rules : seen;
     const { writeOnly } = rules ?? {};
     const deny = listEdit(was?.deny ?? [], rules?.deny ?? []);
     const filesChanged = JSON.stringify(writeOnly) !== JSON.stringify(was?.writeOnly);
-    if (seen !== undefined && unchanged(deny) && !filesChanged) return;
+    if (seen !== undefined && unchanged(deny) && !filesChanged && unask.length === 0) return;
     if (client.state.connection.botEdits !== true)
       return void (await client.command("bot.update", { botId, rules }));
     const edit: BotEdit = {
       rules: { ...deny, ...(filesChanged && { writeOnly: writeOnly ?? null }) },
+      ...(unask.length > 0 && { askFirst: { remove: unask } }),
     };
     await client.command("bot.update", { botId, edit });
+  },
+  async setBotAskFirst(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, add, remove } = command;
+    // An engine that keeps the list takes it as an edit, so what another device changed stays.
+    const edit: BotEdit = { askFirst: { add, remove } };
+    await client.command("bot.update", { botId, edit }).catch((error: unknown) => {
+      if (!(error instanceof EngineRefusal)) throw error;
+      // The engine names a tool as an agent calls it; the page never does.
+      const names = [...add, ...remove].map((each) => each.split("__").at(-1)!);
+      const named = names.some((each) => error.reason.includes(each));
+      throw named ? new Error(CHANGE_NOT_SAVED) : error;
+    });
   },
   async removeAllowedAction(command, { client }) {
     heldTo(client, command.stamp);
@@ -474,14 +503,33 @@ export const BOT_COMMANDS = {
       ...(listed === undefined ? {} : { listed }),
     });
   },
+  async readBotChanges({ botId }, { client }) {
+    return (await client.read("bot.changes", { botId })) as BotChange[];
+  },
+  async listBotChangers(_command, { client }) {
+    return (await client.read("bots.changers", {})) as BotChanger[];
+  },
   // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
   // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.
   async listBotSkills(command, { client }) {
     const { botId } = command;
-    const [{ files }, { commands, at }] = (await Promise.all([
+    const { library } = client.state.connection;
+    const [{ files }, { commands, at }, shared, its] = (await Promise.all([
       client.read("bot.files", { botId }),
       client.read("bot.commands", { botId }),
-    ])) as [{ files: FileEntry[] }, BotCommands];
+      // Beside the list, which is shown without them when they can't be read.
+      library ? sharedSkills(client, botId).catch(() => []) : [],
+      library ? client.read("library.own", { botId }).catch(() => null) : null,
+    ])) as [
+      { files: FileEntry[] },
+      BotCommands,
+      SharedSkill[],
+      { skills: { name: string }[] } | null,
+    ];
+    const left = shared.flatMap(({ name, bots }) => {
+      const why = bots.find((each) => each.botId === botId)?.left;
+      return why === undefined ? [] : [{ name, why }];
+    });
     const own = new Map<string, boolean>();
     for (const { name } of files) {
       const found = /^(skills|\.claude\/skills|\.agents\/skills)\/([^/]+)\/SKILL\.md$/.exec(name);
@@ -493,15 +541,24 @@ export const BOT_COMMANDS = {
         : commands
             .filter((each) => each.kind === "skill" && each.source !== "bot" && !own.has(each.name))
             .map(({ name, description }) => ({ name, description: description ?? null }));
-    return { own: [...own].map(([name, editable]) => ({ name, editable })), agent };
+    // Its copy of a shared skill is in its folder too, and none of its own.
+    const isCopy = (name: string) => its?.skills.every((each) => each.name !== name) === true;
+    const found = [...own].map(([name, editable]) => ({
+      ...{ name, editable },
+      ...(isCopy(name) && { shared: true as const }),
+    }));
+    return { own: found, agent, ...(left.length > 0 && { left }) };
   },
   async readBotSkill(command, { client }) {
-    const { name, text, hash, file } = (await client.read("bot.skill", {
+    const { name, text, hash, file, made } = (await client.read("bot.skill", {
       botId: command.botId,
       name: command.name,
-    })) as { name: string; text: string; hash: string; file: string };
+    })) as { name: string; text: string; hash: string; file: string; made?: string };
     const { description, body } = splitSkill(text);
-    return { name, description, text: body, hash, editable: file.startsWith("skills/") };
+    return {
+      ...{ name, description, text: body, hash, editable: file.startsWith("skills/") },
+      ...(made !== undefined && { made }),
+    };
   },
   async addBotSkill(command, { client }) {
     heldTo(client, command.stamp);

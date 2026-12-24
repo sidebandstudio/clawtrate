@@ -13,9 +13,13 @@
 // a rule the person or "Always allow" added never lets such a write past it. In a session that
 // asks every time (`asksEveryTime`), that hook puts every call to the person but those of a short
 // list, and refuses what would run later (`#everyTimeSays`). Kept to the bot's folder as well
-// (`ownFolderOnly`), it puts the web to the person too and refuses what lies outside (`#outside`).
+// (`ownFolderOnly`), it puts the web to the person too, refuses what lies outside (`#outside`) and
+// any call while no turn goes on, and lets one of the program's own helpers start with no card
+// (`startsOwnHelper`): each call of a helper comes through the same hook and callback. A connected
+// tool the bot asks about before each use (`askFirst`) is put to the person by the hook and the
+// callback in every mode, with no answer that lasts.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type {
   CanUseTool,
@@ -34,7 +38,13 @@ import type {
 } from "../adapter.ts";
 import { isFileInside, isPathInside, systemPath } from "../paths.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
-import { type Blocked, type BotRules, refusalText, SOMETIMES_ONLINE } from "../rules.ts";
+import {
+  type Blocked,
+  type BotRules,
+  denyingRule,
+  refusalText,
+  SOMETIMES_ONLINE,
+} from "../rules.ts";
 import {
   fromFolder,
   OWN_SETTINGS_FOLDERS,
@@ -114,6 +124,25 @@ export const QUIET_TOOLS: ReadonlySet<string> = new Set([
 ]);
 /** Those of them that go online: a session kept to the bot's folder puts them to the person too. */
 export const WEB_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch"]);
+/** Claude Code's tool that starts a helper, an agent beside the bot's own, and its name before. */
+export const HELPER_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
+/** Claude Code's own helpers. Any other is described by a file, which can give it more. */
+const OWN_HELPERS: ReadonlySet<unknown> = new Set([
+  "general-purpose",
+  "Explore",
+  "Plan",
+  "web-fetch",
+  "claude",
+]);
+/** What starts a helper that works where the bot does and as it may. Any other argument asks. */
+const PLAIN_HELPER = new Set([
+  "description",
+  "prompt",
+  "subagent_type",
+  "model",
+  "effort",
+  "run_in_background",
+]);
 /** Those that read files, each by the argument that says where; for some it can be left out. */
 const PLACE_READ = new Map([
   [READ_TOOL, "file_path"],
@@ -127,6 +156,8 @@ const WEB_ASKED = new Map([
   ["WebFetch", "url"],
   ["WebSearch", "query"],
 ]);
+/** Told to the bot of a call that comes while no turn it belongs to goes on. */
+const NO_TURN = "No turn is running.";
 /** Told to the bot when a session kept to its folder would read elsewhere. */
 export const OUTSIDE_FOLDER = "Only files in this bot's own folder can be read here.";
 /** The same for a skill or command that isn't in the bot's folder. */
@@ -177,6 +208,7 @@ export class Asks {
   readonly #rules: BotRules | undefined;
   readonly #everyTime: boolean;
   readonly #kept: boolean;
+  readonly #askFirst: readonly string[];
   /** What the rules refused of each call, and by which rule, by its `tool_use_id`, until taken. */
   readonly #blocked = new Map<string, Blocked>();
   /** The turn the listed places were last looked up for. */
@@ -195,7 +227,9 @@ export class Asks {
    * bot's, which the hook holds in every mode; with them its settings files are refused in every
    * mode too, as a tool server or hook written there would get around them. `everyTime`: the
    * session asks every time (`OpenSessionInput.asksEveryTime`). `kept`: and is kept to `folder`
-   * (`OpenSessionInput.ownFolderOnly`).
+   * (`OpenSessionInput.ownFolderOnly`). `askFirst`: the connected tools each call of which is put
+   * to the person in every mode (`OpenSessionInput.askFirst`); with any, the bot's settings files
+   * are refused as with rules.
    */
   constructor(
     emit: (event: AgentEvent) => void,
@@ -207,6 +241,7 @@ export class Asks {
     workSettings?: OwnSettings,
     everyTime = false,
     kept = false,
+    askFirst: readonly string[] = [],
   ) {
     this.#emit = emit;
     this.#asking = asking;
@@ -217,10 +252,12 @@ export class Asks {
     this.#working = workSettings !== undefined;
     this.#everyTime = everyTime;
     this.#kept = kept;
+    this.#askFirst = askFirst;
+    const ruled = rules !== undefined || askFirst.length > 0;
     // The folders listed whole only when asking: with rules alone, the listed files.
     this.#own =
       workSettings ??
-      ((asking || rules !== undefined) && folder !== undefined
+      ((asking || ruled) && folder !== undefined
         ? new OwnSettings(folder, undefined, [], undefined, asking ? OWN_SETTINGS_FOLDERS : [])
         : undefined);
   }
@@ -240,7 +277,7 @@ export class Asks {
    * settings files, or a command naming one, is denied: with `OWN_SETTINGS_REFUSAL` when asking.
    * When asking, a command too much to look into is put to the person (`ask`) even when a rule
    * allows it; with rules alone it is not, as rules never ask. In a session that asks every time,
-   * `#everyTimeSays` decides.
+   * `#everyTimeSays` decides. A tool the bot asks about before each use is put to the person.
    */
   async beforeTool(turnId: string | null, input: HookInput): Promise<HookJSONOutput> {
     const event = input.hook_event_name;
@@ -249,7 +286,7 @@ export class Asks {
     const toolInput = typeof given === "object" && given !== null ? given : {};
     const deny = (blocked: Blocked, reason = refusalText(blocked.what)): HookJSONOutput => {
       // A skill's command is no call in the conversation: it has no item to mark.
-      if (event === "PreToolUse" && this.#rules !== undefined) {
+      if (event === "PreToolUse" && (this.#rules !== undefined || this.#askFirst.length > 0)) {
         this.#blocked.set(input.tool_use_id, blocked);
       }
       return {
@@ -295,7 +332,7 @@ export class Asks {
     const relative = this.#working || this.#kept;
     if (relative && this.#asking && event === "PreToolUse" && input.cwd !== this.#folder)
       this.#toolFolders.set(input.tool_use_id, input.cwd);
-    const says = this.#asking && this.#everyTime ? this.#everyTimeSays(input) : "leave";
+    const says = this.#asking && this.#everyTime ? this.#everyTimeSays(turnId, input) : "leave";
     if (typeof says === "object") {
       return {
         hookSpecificOutput: {
@@ -305,19 +342,39 @@ export class Asks {
         },
       };
     }
-    if (event === "PreToolUse" && (says === "ask" || (found === "unchecked" && this.#asking))) {
-      return { hookSpecificOutput: { hookEventName: event, permissionDecision: "ask" } };
-    }
-    return {};
+    if (event !== "PreToolUse") return {};
+    const asks =
+      says === "ask" || (found === "unchecked" && this.#asking) || this.#ruleAsks(input.tool_name);
+    const updatedInput = this.#waitsForHelper(input.tool_name, toolInput);
+    if (!asks && updatedInput === undefined) return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: event,
+        ...(asks && { permissionDecision: "ask" }),
+        ...(updatedInput && { updatedInput }),
+      },
+    };
+  }
+
+  /**
+   * For a bot that asks about a connected tool: the input that starts a helper in the foreground,
+   * so the turn goes on while the helper's card waits. None for any other call.
+   */
+  #waitsForHelper(tool: string, given: object): Record<string, unknown> | undefined {
+    if (this.#askFirst.length === 0 || !HELPER_TOOLS.has(tool)) return undefined;
+    if ("run_in_background" in given && given.run_in_background === false) return undefined;
+    return { ...given, run_in_background: false };
   }
 
   /**
    * What a session that asks every time says of a call: some tools are refused, the engine's own are
    * left to the callback, those of `QUIET_TOOLS` to Claude Code, and every other call, of a tool not
    * known here too, is put to the person. One kept to the bot's folder also puts the web to the
-   * person and refuses what `#outside` does.
+   * person, refuses what `#outside` does and any call with no turn, and leaves a helper of the
+   * program's own to start.
    */
-  #everyTimeSays(call: Called): { deny: string } | "ask" | "leave" {
+  #everyTimeSays(turnId: string | null, call: Called): { deny: string } | "ask" | "leave" {
+    if (this.#kept && turnId === null) return { deny: NO_TURN };
     if (call.hook_event_name === "PreSkillShellCommand") return { deny: SKILL_COMMAND_ASKS };
     const tool = call.tool_name;
     const refused = REFUSED_TOOLS.get(tool);
@@ -327,6 +384,7 @@ export class Asks {
     if (this.#kept && WEB_TOOLS.has(tool)) return "ask";
     const outside = this.#outside(tool, call.tool_input, call.cwd);
     if (outside !== undefined) return { deny: outside };
+    if (this.#kept && startsOwnHelper(this.#folder, tool, call.tool_input)) return "leave";
     return QUIET_TOOLS.has(tool) ? "leave" : "ask";
   }
 
@@ -365,15 +423,22 @@ export class Asks {
       : undefined;
   }
 
+  /** Whether each call of `tool` is put to the person, whatever the mode. */
+  #ruleAsks(tool: string): boolean {
+    return denyingRule(this.#askFirst, tool) !== undefined;
+  }
+
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
   async decide(
     turnId: string | null,
     toolName: string,
     input: Record<string, unknown>,
     options: ToolOptions,
+    /** The call shown that waits for this one, a helper's (`RequestEvent.within`). */
+    within?: string,
   ): Promise<PermissionResult> {
     const toolUseID = options.toolUseID;
-    if (turnId === null) return { behavior: "deny", message: "No turn is running.", toolUseID };
+    if (turnId === null) return { behavior: "deny", message: NO_TURN, toolUseID };
     if (toolName === ASK_TOOL) {
       const questions = readQuestions(input);
       const single = questions.length === 1;
@@ -399,7 +464,8 @@ export class Asks {
       const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
       return { behavior: "allow", updatedInput, toolUseID };
     }
-    if ((!this.#asking && !this.#working) || this.#readsHanded(toolName, input)) {
+    const ruleAsked = this.#ruleAsks(toolName);
+    if ((!this.#asking && !this.#working && !ruleAsked) || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
     const cwd = this.#toolFolders.get(toolUseID);
@@ -414,7 +480,7 @@ export class Asks {
         toolUseID,
       };
     }
-    if (!this.#asking) return { behavior: "allow", updatedInput: input, toolUseID };
+    if (!this.#asking && !ruleAsked) return { behavior: "allow", updatedInput: input, toolUseID };
     const unchecked = found === "unchecked";
     const engineTool = this.#engineTool(toolName, options);
     const count =
@@ -450,6 +516,8 @@ export class Asks {
               // Kept to the bot's folder, nothing can be allowed for good, by the app either.
               action: { ...does, ...(exact && !this.#kept && { exact }) },
               itemId: toolUseID,
+              ...(within !== undefined && { within }),
+              ...(ruleAsked && { ruleAsked }),
             },
           )
         : request(
@@ -458,7 +526,11 @@ export class Asks {
             "approval",
             engineCard(this.#engine!, engineTool, input),
             choices,
-            { itemId: toolUseID, ...cardDetails(engineTool, input) },
+            {
+              itemId: toolUseID,
+              ...(within !== undefined && { within }),
+              ...cardDetails(engineTool, input),
+            },
           );
     const answer = await this.#wait(event, false, options.signal);
     if (this.#working && this.#refusal(turnId, toolName, input, cwd) !== undefined)
@@ -654,6 +726,31 @@ function isOwnSkill(folder: string, name: unknown): boolean {
   );
 }
 
+/** Where Claude Code finds agents: its folder of them, or by way of a git repository's settings. */
+const AGENT_PLACES = [join(".claude", "agents"), ".git"];
+
+/**
+ * Whether a call starts one of Claude Code's own helpers and asks for nothing more. Not while the
+ * bot's folder or one above has a folder of agents or is a git repository, as a file found that way
+ * can describe one of the same name anew: each is only looked for, never opened, and one that can't
+ * be looked for counts.
+ */
+function startsOwnHelper(folder: string | undefined, tool: string, given: unknown): boolean {
+  if (folder === undefined || !HELPER_TOOLS.has(tool)) return false;
+  if (typeof given !== "object" || given === null) return false;
+  if (!Object.keys(given).every((field) => PLAIN_HELPER.has(field))) return false;
+  if ("subagent_type" in given && !OWN_HELPERS.has(given.subagent_type)) return false;
+  try {
+    return [folder, ...foldersAbove(folder)].every((at) =>
+      AGENT_PLACES.every(
+        (place) => lstatSync(join(at, place), { throwIfNoEntry: false }) === undefined,
+      ),
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Every folder `folder` is in, by its path as given and by where it leads. */
 export function foldersAbove(folder: string): string[] {
   const above = new Set<string>();
@@ -687,7 +784,10 @@ function request(
   kind: "question" | "approval",
   prompt: string,
   options: readonly RequestOption[],
-  extra: Pick<RequestEvent, "action" | "itemId" | "text" | "textCut" | "ownerOnly"> = {},
+  extra: Pick<
+    RequestEvent,
+    "action" | "itemId" | "within" | "text" | "textCut" | "ownerOnly" | "ruleAsked"
+  > = {},
 ): RequestEvent {
   return { type: "request", turnId, id, kind, prompt, options, status: "open", ...extra };
 }

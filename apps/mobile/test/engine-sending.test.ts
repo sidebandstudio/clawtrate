@@ -3,19 +3,22 @@
 // (fixtures/engine-chat.ts): the bubble at once, replaced by the engine's message with no second
 // copy; a refusal gives the words, files and links back ahead of a newer draft; a lost answer gives
 // nothing back and sends nothing again, and a new task's says where to look; a steer, a queued
-// send and a held one in their places; and a closed task's row back when it opens again. The
-// "Sending" line is in status-line.test.ts. Every name and text is invented.
+// send and a held one in their places; and a closed task's row back when it opens again. A task
+// with no messages opens on its empty chat before its record comes, and one touched in its bot's
+// list opens on its messages, read as the row was touched. The "Sending" line is in
+// status-line.test.ts. Every name and text is invented.
 
 import { toBase64 } from "@clawtrate/core";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { impactAsync, notificationAsync } from "expo-haptics";
-import { act, type ReactElement } from "react";
+import { act, createElement, type ReactElement } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
+import { ProfileTasks } from "../src/components/ProfileTasks.tsx";
 import { draftKey } from "../src/drafts.ts";
 import { linkedOn } from "../src/engine.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
@@ -80,7 +83,10 @@ vi.mock("react-native-keyboard-controller", async () =>
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
-vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+vi.mock("../src/components/Markdown.tsx", () => ({
+  Markdown: "Markdown",
+  QuestionText: ({ text }: { text: string }) => text,
+}));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
@@ -211,6 +217,56 @@ async function reconnected(chat: EngineChat) {
   await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
   await settle(() => chat.me.client.state.connection.status === "connected");
 }
+
+describe("a task's chat as it opens on the engine", () => {
+  it("#3220: a task the engine lists with no messages opens on its empty chat, with no loading view before its record comes", async () => {
+    const chat = await engineChat([[]]);
+    await chat.session.apply({ type: "closeSession", key: chat.key });
+    chat.held.hold((frame) => frame.t === "task.snapshot");
+    const renderer = await drawOver(chat, chatScreen(chat), { createNodeMock });
+    await settle(() => chat.held.waiting().length === 1);
+    expect(all(renderer, "chat-loading")).toHaveLength(0);
+    expect(textOf(one(renderer, "chat-empty"))).toContain("Nothing here yet");
+    await act(() => chat.held.release());
+    await settle(() => chat.me.client.state.transcripts[chat.key]?.status === "ready");
+    expect(textOf(one(renderer, "chat-empty"))).toContain("Nothing here yet");
+  });
+
+  it("#3220: a task touched in its bot's list is read before its chat opens, so the chat slides in on its messages, not a loading view", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["The gutters are clear."] }]]);
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: NEXT,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settle(() => (chat.me.client.state.transcripts[chat.key]?.items.length ?? 0) >= 2);
+    await chat.session.apply({ type: "closeSession", key: chat.key });
+    const list = await drawOver(chat, (state) =>
+      createElement(ProfileTasks, {
+        bot: chat.bot(),
+        state,
+        seen: {},
+        now: 0,
+        onOpen: () => {},
+        onAll: () => {},
+      }),
+    );
+    await act(async () =>
+      one(list, `profile-task-${chat.key}`).props.onPressIn({ nativeEvent: {} }),
+    );
+    await settle(() => chat.me.client.state.transcripts[chat.key]?.status === "ready");
+    // Touched, not opened: a reply there still counts as unread (#4268).
+    expect(chat.sent("task.unseen").at(-1)).toEqual({ taskId: chat.key, unseen: true });
+    // The chat's own read never comes: what it draws first is what the touch read.
+    chat.held.hold((frame) => frame.t === "task.snapshot");
+    const renderer = await drawOver(chat, chatScreen(chat), { createNodeMock });
+    expect(all(renderer, "chat-loading")).toHaveLength(0);
+    expect(shown(renderer, NEXT)).toBe(1);
+    expect(all(renderer, "turn-bot")).toHaveLength(1);
+  });
+});
 
 describe("your message on its way to the engine", () => {
   it.each(["its event first", "its answer first", "a reconnect's snapshot"] as const)(

@@ -11,6 +11,7 @@ export type BackgroundEngineCommand = Extract<
   {
     type:
       | "backgroundEngineCheck"
+      | "backgroundEngineCancel"
       | "backgroundEngineLook"
       | "backgroundEngineConnect"
       | "backgroundEngineWithout"
@@ -28,7 +29,7 @@ export const isBackgroundEngineCommand = (
  */
 export async function answerBackgroundEngineCommand<C extends BackgroundEngineCommand>(
   command: C,
-  here: Pick<ThisMac, "press" | "check"> | null,
+  here: Pick<ThisMac, "press" | "check" | "cancel"> | null,
   caller: () => boolean,
   quitting: () => boolean = () => false,
 ): Promise<BridgeResultFor<C>> {
@@ -38,6 +39,9 @@ export async function answerBackgroundEngineCommand<C extends BackgroundEngineCo
     if (here !== null && caller() && !quitting()) await here.check().catch(() => {});
     return undefined as Answer;
   }
+  // Cancel answers whether it ended a wait: the press it ends says the rest.
+  if (command.type === "backgroundEngineCancel")
+    return (here !== null && caller() && (await here.cancel())) as Answer;
   if (here === null || !caller())
     return { kind: "refused", message: BACKGROUND_ENGINE_SAYS["not-here"] } as Answer;
   if (quitting()) return { kind: "busy", message: BACKGROUND_ENGINE_SAYS.quitting } as Answer;

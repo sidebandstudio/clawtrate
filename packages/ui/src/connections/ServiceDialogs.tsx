@@ -342,7 +342,7 @@ export function LinkingDialog({
     const link = state.links.find((each) => each.id === linking.linkId);
     if (!link) return null;
     const bot = botNamed(bots, link.botId);
-    // None where the ids it is made of aren't all here, as for a conversation in Discord.
+    // None where the ids it is made of aren't all here.
     const address = link.direct
       ? chatDirectAddress({ ...link, appId: linking.appId })
       : chatPlaceAddress(link);

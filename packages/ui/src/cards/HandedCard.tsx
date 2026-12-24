@@ -9,12 +9,12 @@ import { Fragment, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { linkPieces } from "../hand-to.ts";
-import { Markdown } from "../Markdown.tsx";
 import { itemText } from "../message-words.ts";
 import { SentLinksContext, ThreadLinkChip } from "../ThreadLink.tsx";
+import { sentBy } from "../whose.ts";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
 import { useCardEnv, type CardEnv } from "./context.tsx";
-import { LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
+import { BotWords, LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
 import { botFor, clockOf as clock, conversationLine, firstLineOf, spokenLine } from "./model.ts";
 import { Glyph } from "./parts.tsx";
 
@@ -42,7 +42,7 @@ const WORDS: Record<HandedKey, [string, "accent" | "warn" | "danger" | null]> = 
 
 export const HANDED_WORDS = {
   /** A bot's own message to another reads "Messaged": the person's is told apart. */
-  messaged: "You messaged",
+  messaged: (who: string) => `${who} messaged`,
   you: "You",
   sent: "sent",
   replied: "replied",
@@ -86,6 +86,8 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
   const words = pieces.filter((piece) => typeof piece === "string").join("");
   const titles = pieces.flatMap((piece) => (typeof piece === "string" ? [] : [piece.title]));
   const first = firstLineOf(words) || titles.join(" ");
+  // With a team, someone else's message names them where the person's own says You.
+  const sender = sentBy(item.from) ?? HANDED_WORDS.you;
   const domId = `card-handed-${item.id.replace(/[^\w-]/g, "_")}`;
   const waiting = key === "question" || key === "approval";
   const { ref, open, onToggle } = useOpenWhile(waiting, env.taskKey, `handed:${item.id}`);
@@ -108,11 +110,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
             <span>{HANDED_WORDS.replied}</span>
             <time>{clock(handed.answer!.at)}</time>
           </div>
-          {answer && (
-            <div className="exchange-text">
-              <Markdown text={itemText(answer)} reply />
-            </div>
-          )}
+          {answer && <BotWords text={itemText(answer)} open={open} />}
         </div>
       </li>
     );
@@ -173,12 +171,12 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
       <LineSummary
         bot={to}
         face={live ? "working" : waiting ? "waiting" : "idle"}
-        verb={HANDED_WORDS.messaged}
+        verb={HANDED_WORDS.messaged(sender)}
         who={to.name}
         first={first}
         word={shownWord}
         tone={tone}
-        name={spokenLine(`${HANDED_WORDS.messaged} ${to.name}`, first, shownWord)}
+        name={spokenLine(`${HANDED_WORDS.messaged(sender)} ${to.name}`, first, shownWord)}
         onLanded={landed.end}
       />
       <div className="card peer-line-body">
@@ -187,7 +185,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
             <span className="exchange-you" aria-hidden="true" />
             <div>
               <div className="exchange-meta">
-                <b>{HANDED_WORDS.you}</b>
+                <b>{sender}</b>
                 <span>{HANDED_WORDS.sent}</span>
                 {item.timestamp !== null && <time>{clock(item.timestamp)}</time>}
               </div>
@@ -196,7 +194,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
                   <SentLinksContext.Provider
                     value={{
                       links: item.links ?? [],
-                      messageId: item.messageId ?? null,
+                      messageId: item.cantChange ? null : (item.messageId ?? null),
                       taskKey: env.taskKey,
                     }}
                   >

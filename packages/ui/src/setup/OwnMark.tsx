@@ -157,13 +157,15 @@ export function OwnMark({
                   ? W.yours
                   : mark.kind === "unconfirmable"
                     ? W.unconfirmable(there)
-                    : W.line(here, there)}
+                    : mark.kind === "not-administrator"
+                      ? W.notAdministrator(there)
+                      : W.line(here, there)}
               </small>
               {note !== null && sheet === null && (
                 <small role={note.alert ? "alert" : "status"}>{note.text}</small>
               )}
             </span>
-            {mark.kind !== "unconfirmable" && (
+            {(mine || mark.kind === "offered") && (
               <button
                 type="button"
                 className="button"
@@ -296,7 +298,7 @@ function SheetBody({
 
 /** The code, and where it is typed. */
 function CodePanel({
-  code: { code, expiresAt, by, name, command, opens },
+  code: { code, expiresAt, by, app, name, command, opens },
   here,
   there,
   homeId,
@@ -365,6 +367,7 @@ function CodePanel({
             <CommandLine command={command.line} label={W.copy} />
           </>
         ))}
+      {app && <p className="phone-sheet-line own-mark-or">{W.orInApp(here, there, name)}</p>}
     </>
   );
 }

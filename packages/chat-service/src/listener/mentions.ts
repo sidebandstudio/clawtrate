@@ -74,11 +74,9 @@ interface Thread {
   placeId: string;
   at: number;
 }
-interface Offer {
-  linkId: string;
-  thread: string;
+/** The line that offers a new chat, in the person's direct conversation. */
+interface Offer extends Posted {
   at: number;
-  message: string;
 }
 
 /** What `DiscordRoom` lends of itself. */
@@ -107,6 +105,7 @@ export interface Pressed {
 
 const lineKey = (linkId: string, thread: string) => `line:${linkId}:${thread}`;
 const cardKey = (card: string) => `card:${card}`;
+const offerKey = (card: string) => `offer:${card}`;
 const threadKey = (thread: string) => `thread:${thread}`;
 /** Whether a link may answer in a thread: the thread's own does, and its channel's. */
 const isOf = (link: Link, id: string, { placeId }: Thread) =>
@@ -359,7 +358,12 @@ export class Mentions {
    * Posts what is changed or taken away later. It is kept before the post leaves, so it is found
    * again also when nobody here hears what Discord answers.
    */
-  async #post(key: string, one: Line | Card, link: Link, words: Words): Promise<CallAnswer> {
+  async #post(
+    key: string,
+    one: Line | Card | Offer,
+    link: Link,
+    words: Words,
+  ): Promise<CallAnswer> {
     const now = this.#now();
     const before = this.#open(one);
     const asked = before ?? { nonce: randomToken(12), at: now };
@@ -388,14 +392,14 @@ export class Mentions {
   }
   #keepId(key: string, answer: CallAnswer): void {
     const message = idOf(answer);
-    const newest = message !== null && this.#kept.get<Line | Card>(key);
+    const newest = message !== null && this.#kept.get<Line | Card | Offer>(key);
     if (!newest) return;
     const { asked: _, ...rest } = newest;
     this.#kept.put(key, { ...rest, message });
   }
   /** Asks which message something that goes on standing there is, if nobody said it yet. */
   async #learn(key: string, link: Link | null = null, words?: Words): Promise<void> {
-    const one = this.#kept.get<Line | Card>(key);
+    const one = this.#kept.get<Line | Card | Offer>(key);
     const asked = one && this.#open(one);
     if (!asked) return;
     this.#room.plan(this.#now() + MINUTE);
@@ -527,23 +531,25 @@ export class Mentions {
         }
         if (what.text.length > CONTENT_MAX) return failed("too-long");
         const button = { press: "new-chat", id: what.card } as const;
-        const post = { call: "post", channel: thread, content: what.text, button } as const;
-        const answer = await this.#call(post, link);
-        const message = answer.ok ? idOf(answer) : null;
-        if (message !== null) {
-          const offer: Offer = { linkId, thread, at: this.#now(), message };
-          this.#kept.put(`offer:${what.card}`, offer);
-          this.#room.plan(offer.at + KEEP_MS);
-        }
-        return outcome(answer);
+        const offer: Offer = { linkId, thread, at: this.#now(), message: null };
+        const words = { content: what.text, button };
+        return outcome(await this.#post(offerKey(what.card), offer, link, words));
       }
       case "card-gone": {
         if (!cardId(what.card)) return failed("refused");
         if (shared) return this.gone(what);
-        const offer = this.#kept.get<Offer>(`offer:${what.card}`);
+        const key = offerKey(what.card);
+        // Its message may still be unknown. Asked for, it is found, or made to be changed at once.
+        await this.#learn(key);
+        const offer = this.#kept.get<Offer>(key);
         if (!offer) return failed("too-late");
-        this.#kept.delete(`offer:${what.card}`);
-        const at = { channel: offer.thread, message: offer.message };
+        this.#kept.delete(key);
+        const { message } = offer;
+        if (message === null) {
+          await this.#remove(offer);
+          return failed("too-late");
+        }
+        const at = { channel: offer.thread, message };
         return outcome(
           await this.#call(
             typeof what.text === "string" && what.text.trim() !== ""
@@ -569,7 +575,9 @@ export class Mentions {
     const bot = link.face.name;
     if (what.status === "failed") {
       const own = failedLine(bot, what, this.#now(), discordTime);
-      await this.#say(linkId, thread, direct ? own : LINES.serverFailed(named(link.senderId)));
+      // Its person ended it by a change of their own: before others that reads as their Stop does.
+      if (!direct && what.why === "changed") await this.done(link, thread);
+      else await this.#say(linkId, thread, direct ? own : LINES.serverFailed(named(link.senderId)));
       return { outcome: "posted" };
     }
     const { status } = what;
@@ -671,6 +679,7 @@ export class Mentions {
     for (const [key, { linkId, at }] of this.#kept.list<Offer>("offer:"))
       if (!links.some((link) => link.linkId === linkId) || at + KEEP_MS <= now)
         this.#kept.delete(key);
+      else this.#room.plan(at + KEEP_MS);
     const untold = this.#kept.list<Untold>("untold:");
     await Promise.all([
       ...[...lanes].map(([name, work]) => this.#room.turn(name, work)),

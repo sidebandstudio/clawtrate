@@ -1,7 +1,12 @@
 // A change to one of a bot's lists sends only what the person added or removed, so what another
 // device changed in between stays: against a real engine in this process, two devices on it.
 import type { BridgeCommand, ConnectionState } from "@clawtrate/core";
-import { initialState, parseBridgeCommand } from "@clawtrate/core";
+import {
+  CHANGED_WHILE_CHOOSING,
+  EFFORT_CHANGED_ELSEWHERE,
+  initialState,
+  parseBridgeCommand,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { welcomed } from "../src/fold/connection.ts";
@@ -243,6 +248,68 @@ describe("#4486: a change to a bot's list sends what the person changed", () => 
   });
 });
 
+describe("#4320: what a bot asks about first", () => {
+  it("#4320: a tool put on the list or taken off keeps what another device did, and one turned off leaves the list with it", async () => {
+    const { phone, mac, ada, send, sent } = await twoDevices();
+    const own = (tool: string) => `mcp__clawtrate__${tool}`;
+    const list = (me: Peer) => me.client.bot(ada)?.askFirst ?? [];
+    // T3 Code isn't here.
+    const missing = ["send_to_t3_thread", "start_t3_thread"];
+    expect(phone.client.bot(ada)?.canAsk).toEqual({ without: missing, connected: false });
+    expect(phone.client.state.connection.askFirst?.tools).toContain("message_bot");
+    expect(phone.client.state.connection.askFirst?.on.codex).toEqual(["own"]);
+    const change = (add: string[], remove: string[]) => ({ type: "setBotAskFirst", add, remove });
+    await send(mac, change([own("start_task")], []));
+    await until(phone.client, () => list(phone).length === 1);
+    await send(phone, change([own("message_bot"), own("send_file")], []));
+    await until(mac.client, () => list(mac).length === 3);
+    await send(mac, change([], [own("start_task")]));
+    await until(phone.client, () => list(phone).length === 2);
+    const seen = { deny: ["mcp__mail"] };
+    const rules = { deny: ["mcp__mail", own("send_file")] };
+    await send(phone, { type: "setBotRules", rules, seen, unask: [own("send_file")] });
+    expect(sent().at(-1)).toEqual({
+      botId: ada,
+      edit: {
+        rules: { add: [own("send_file")], remove: [] },
+        askFirst: { remove: [own("send_file")] },
+      },
+    });
+    await until(mac.client, () => denied(mac, ada).length === 2);
+    expect(list(mac)).toEqual([own("message_bot")]);
+  });
+
+  it("#4320: a tool the engine won't put on the list says the change wasn't saved, and not the tool's own name", async () => {
+    const { phone, ada, send } = await twoDevices();
+    const add = ["mcp__clawtrate__start_t3_thread"];
+    await expect(send(phone, { type: "setBotAskFirst", add, remove: [] })).rejects.toThrow(
+      /^That change wasn't saved\.$/,
+    );
+    expect(phone.client.bot(ada)?.askFirst).toBeUndefined();
+    // Another refusal is said as the engine gives it.
+    const many = Array.from({ length: 65 }, (_, n) => `mcp__server-${n}`);
+    await expect(send(phone, { type: "setBotAskFirst", add: many, remove: [] })).rejects.toThrow(
+      "The tools a bot asks about are a list of at most 64 names.",
+    );
+  });
+
+  it("#4320: what a program can be asked about is its engine's word, and gone with one that says nothing", () => {
+    const welcome = {
+      t: "welcome" as const,
+      protocol: 1,
+      engineId: "e",
+      startId: "s",
+      version: "1",
+      scopes: [],
+    };
+    const on = { codex: ["own" as const] };
+    const askFirst = { tools: ["message_bot"], on };
+    const said = welcomed(initialState.connection, { ...welcome, askFirst }, 0);
+    expect(said.askFirst).toEqual(askFirst);
+    expect(welcomed(said, welcome, 0)).not.toHaveProperty("askFirst");
+  });
+});
+
 describe("#4608: a change is worked out from the list the person saw", () => {
   it("#4608: a rule added on a screen drawn before another device's change keeps that rule and its files", async () => {
     const { phone, mac, ada, send, sent } = await twoDevices();
@@ -311,4 +378,58 @@ describe("#4608: a change is worked out from the list the person saw", () => {
       expect(denied(mac, ada)).toEqual(["shell"]);
     },
   );
+});
+
+describe("#1707: the effort menu's choice", () => {
+  const choose = (
+    me: Peer,
+    botId: string,
+    effort: string,
+    shownEffort: string | null,
+    at = stamp(me.client),
+  ) =>
+    me.apply(
+      parseBridgeCommand({
+        type: "setBotEffort",
+        botId,
+        provider: "codex",
+        model: "gpt-a",
+        effort,
+        shownEffort,
+        stamp: at,
+      }),
+    );
+
+  it("#1707: an effort chosen from a menu drawn before another device's choice is refused, and that choice stays", async () => {
+    const { phone, mac, ada } = await twoDevices();
+    await choose(mac, ada, "low", null);
+    await until(phone.client, () => phone.client.bot(ada)?.effort === "low");
+    // Sent at once, as when the phone hasn't yet heard of the other device's choice.
+    await choose(mac, ada, "medium", "low");
+    await expect(choose(phone, ada, "high", "low")).rejects.toThrow(EFFORT_CHANGED_ELSEWHERE);
+    await until(phone.client, () => phone.client.bot(ada)?.effort === "medium");
+    expect(mac.client.bot(ada)?.effort).toBe("medium");
+    // Held to the effort it shows now, it is taken.
+    await choose(phone, ada, "high", "medium");
+    await until(mac.client, () => mac.client.bot(ada)?.effort === "high");
+  });
+
+  it("#1707: an effort chosen again after its reply was lost is taken, though the menu still shows the old one", async () => {
+    const { phone, mac, ada } = await twoDevices();
+    await choose(mac, ada, "low", null);
+    await until(phone.client, () => phone.client.bot(ada)?.effort === "low");
+    await choose(phone, ada, "high", "low");
+    // The reply never reached the menu, so the second tap sends the effort it still shows.
+    await choose(phone, ada, "high", "low");
+    await until(mac.client, () => mac.client.bot(ada)?.effort === "high");
+  });
+
+  it("#1707: an effort chosen on a screen drawn on another engine sends nothing", async () => {
+    const { phone, ada, sent } = await twoDevices();
+    const elsewhere = { ...stamp(phone.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
+    await expect(choose(phone, ada, "high", null, elsewhere)).rejects.toThrow(
+      CHANGED_WHILE_CHOOSING,
+    );
+    expect(sent()).toEqual([]);
+  });
 });

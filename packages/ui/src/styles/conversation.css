@@ -1263,6 +1263,12 @@ button.status-line[data-tool]:hover > .status-meter {
   font-weight: var(--weight-medium);
 }
 
+/* Who sent it, with a team, over someone else's. */
+.shelf-text .shelf-from {
+  display: block;
+  font-size: var(--text-xs);
+}
+
 /* A message held for its files says why in full: the reason wraps instead of being cut. */
 .shelf-row[data-reason] .shelf-text {
   white-space: normal;

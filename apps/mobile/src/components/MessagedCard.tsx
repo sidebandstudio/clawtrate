@@ -32,6 +32,7 @@ import {
   type RawSource,
 } from "../presentation/messaged.ts";
 import { useMachine } from "../machine.ts";
+import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -45,6 +46,7 @@ import {
 import { Avatar } from "./Avatar.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
+import { MessageFiles, type FileOpening } from "./MessageFiles.tsx";
 import { Txt } from "./ui.tsx";
 
 /** Where "Open in <bot>" goes: the task, and the run the message started there, if named. */
@@ -171,6 +173,7 @@ export function MessagedCard({
   cards,
   held,
   column,
+  files,
   onDisclosureChange,
   onOpen,
 }: {
@@ -184,13 +187,16 @@ export function MessagedCard({
   /** What the chat's messages are held in: the sheet and the conversation's scrolls. */
   held: MessageEnv | null | undefined;
   column: Column;
+  /** What opens the message's files. */
+  files?: FileOpening | undefined;
   /** The card or its Raw opened or closed. */
   onDisclosureChange: (open: boolean) => void;
   /** Open another task, from "Open in <bot>". */
   onOpen: ((target: OpenTarget) => void) | null;
 }) {
   const { c } = useTheme();
-  const { redact, engine } = useRuntime();
+  const runtime = useRuntime();
+  const { redact, engine } = runtime;
   const on = useMachine();
   const { fontScale } = useWindowDimensions();
   const [keptOpen, setOpen] = useView<boolean>(taskKey, viewKey, false);
@@ -400,6 +406,7 @@ export function MessagedCard({
                   {engine ? W.noTextHere : W.noText}
                 </Txt>
               )}
+              <MessageFiles files={view.sent.files} taskKey={taskKey} opening={files} />
             </Item>
           )}
           {view.only === undefined && back?.kind === "live" && (
@@ -452,6 +459,7 @@ export function MessagedCard({
                 testID="messaged-open"
                 accessibilityRole="button"
                 accessibilityLabel={go.spoken}
+                onPressIn={() => prepareChat(runtime, go)}
                 onPress={() => onOpen({ botId: go.botId, key: go.key, runId: go.runId })}
                 style={{ minHeight: TOUCH.taskRow, justifyContent: "center" }}
               >

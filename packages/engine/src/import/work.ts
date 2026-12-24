@@ -478,6 +478,7 @@ export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: 
       const kept = withoutGatewayGuides(name, here.bytes);
       if (kept === here.bytes) continue;
       copied = writeBotFile(botsRoot, botId, name, kept, here.hash);
+      record.keepLastLook(botId, null);
       if (hashText(here.bytes) !== hash) continue;
     } catch (error) {
       // Missing, linked or changed since the read. Leave it for the next start.
@@ -749,6 +750,8 @@ export function importEffectHandlers(options: {
           if (before !== undefined && hashText(kept) === before) continue;
           try {
             writeBotFile(botsRoot, botId, file.name, kept, here.hash);
+            // The engine's own work, no change from outside: the next look starts again.
+            record.keepLastLook(botId, null);
           } catch (error) {
             left(
               error instanceof BotError && error.code === "changed"

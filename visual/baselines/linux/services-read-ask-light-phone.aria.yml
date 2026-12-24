@@ -29,7 +29,8 @@
   - 'dialog "Let Quartermaster of the Family Calendar and Errands read #desk?"':
     - 'heading "Let Quartermaster of the Family Calendar and Errands read #desk?" [level=2]'
     - list:
-      - listitem: "Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only #desk."
+      - listitem: "Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. Quartermaster of the Family Calendar and Errands reads only #desk: its last messages, and only when you ask something that needs them."
+      - listitem: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
     - button "Cancel"
     - button "Turn on"
   - status

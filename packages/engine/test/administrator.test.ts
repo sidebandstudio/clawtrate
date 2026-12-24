@@ -20,6 +20,7 @@ import { connect as dial, createServer } from "node:net";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { ScriptedAgent } from "@clawtrate/agents";
+import { isAdministratorCommand } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { administratorTerminals, openCodeSocket } from "../src/administrator.ts";
@@ -30,10 +31,18 @@ import {
   type ControlRequest,
 } from "../src/control-client.ts";
 import { answerControl, askControl, type ControlEngine } from "../src/control.ts";
-import { ENGINE_PROTOCOL } from "../src/index.ts";
+import { ENGINE_PROTOCOL, type WaitForYes } from "../src/index.ts";
+import type { LanSetUp } from "../src/lan/lan.ts";
 import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN } from "../src/lan/key.ts";
 import { Refusal } from "../src/refusal.ts";
-import { runPair, SERVE_FILE, servedCommand, servedProgram } from "../src/serve.ts";
+import {
+  runPair,
+  SERVE_FILE,
+  servedCommand,
+  servedProgram,
+  sharingOffCommand,
+} from "../src/serve.ts";
+import { typedProgram } from "../src/service.ts";
 import { startEngine } from "../src/start.ts";
 import { connect, manualClock, SECRET } from "./socket.ts";
 
@@ -66,15 +75,24 @@ const dirOf = (folder: string, challenge: string) => join(folder, `clawtrate-pai
 const socketOf = (folder: string, challenge: string) => join(dirOf(folder, challenge), "s");
 
 /** An engine whose devices wait for a yes, taking `owner`'s socket in `folder`. */
-async function engine(folder: string, owner: number, home = join(tempDir("adm-"), "h")) {
+async function engine(
+  folder: string,
+  owner: number,
+  home = join(tempDir("adm-"), "h"),
+  markAdministrator?: () => Promise<boolean | undefined>,
+  waitForYes: WaitForYes = "always",
+  more: Partial<Parameters<typeof startEngine>[0]> = {},
+) {
   const started = await startEngine({
     home,
     ownerSecret: SECRET,
     agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
     env: {},
     control: { platform: process.platform, terminal: { folder, owner } },
-    waitForYes: "always",
+    waitForYes,
     administratorCommand: TYPED,
+    ...(markAdministrator && { markAdministrator }),
+    ...more,
   });
   onTestFinished(() => started.close());
   return { home, port: started.port, close: () => started.close() };
@@ -82,12 +100,22 @@ async function engine(folder: string, owner: number, home = join(tempDir("adm-")
 
 /** `pair --json`, `--here` unless told, as root (`euid` 0) or not, with its socket in `folder`. */
 async function pair(home: string, folder: string, euid: number, flags = ["--here"]) {
+  const text = await printed(home, folder, euid, [...flags, "--json"]);
+  return JSON.parse(text) as { code: string; host?: string; engineId?: string; key?: string };
+}
+/** What `pair` prints with `flags`. */
+async function printed(
+  home: string,
+  folder: string,
+  euid: number,
+  flags: string[],
+  platform: NodeJS.Platform = process.platform,
+) {
   let text = "";
   const stdout = new Writable({ write: (chunk, _, done) => done(void (text += String(chunk))) });
-  const argv = ["--home", home, ...flags, "--json"];
-  const platform = process.platform;
+  const argv = ["--home", home, ...flags];
   await runPair({ argv, personHome: home, platform, stdout, euid, terminalFolder: folder });
-  return JSON.parse(text) as { code: string; host?: string; engineId?: string; key?: string };
+  return text;
 }
 
 /** Something else on an engine's control socket, answering each request with what `answer` gives. */
@@ -155,26 +183,34 @@ async function listenAt(path: string, read = true) {
 }
 
 /** What a device that gives `code` is sent first. */
-async function give(port: number, code: string) {
+async function give(port: number, code: string, here?: boolean) {
   const peer = await connect(port);
   peer.send({
     t: "hello",
     protocol: ENGINE_PROTOCOL,
     pair: { code, name: "MacBook" },
     waits: true,
+    ...(here !== undefined && { here }),
   });
   return { peer, frame: await peer.next() };
 }
 
 /** An engine that has had a device, so a code from `pair` waits. */
-async function hadOne(folder: string, owner: number) {
-  const set = await engine(folder, owner);
-  const first = await give(set.port, (await pair(set.home, folder, 1)).code);
+async function hadOne(
+  folder: string,
+  owner: number,
+  markAdministrator?: () => Promise<boolean | undefined>,
+  waitForYes?: WaitForYes,
+  here?: boolean,
+  more?: Partial<Parameters<typeof startEngine>[0]>,
+) {
+  const set = await engine(folder, owner, undefined, markAdministrator, waitForYes, more);
+  const first = await give(set.port, (await pair(set.home, folder, 1)).code, here);
   expect(first.frame).toMatchObject({ t: "welcome" });
   // It uses its session: it counts.
   first.peer.send({ t: "follow", stream: "shell" });
   expect(await first.peer.next()).toMatchObject({ t: "shell" });
-  return set;
+  return { ...set, first: first.peer };
 }
 
 describe("#4124: pair by the administrator", () => {
@@ -190,6 +226,118 @@ describe("#4124: pair by the administrator", () => {
       command: TYPED,
     });
     expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it("#4124: a code that will wait for a yes says so under it, and one that won't wait doesn't say it", async () => {
+    const folder = shortDir();
+    const WAITS = "It waits for your yes on a device that's already connected.";
+    const ways = [["--here"], ["--host", "box.example.com"]];
+    // The first device ever joins at once.
+    const { home: fresh } = await engine(folder, me);
+    for (const way of ways) expect(await printed(fresh, folder, 1, way)).not.toContain("waits");
+    const { home, port } = await hadOne(folder, me);
+    for (const way of ways) {
+      const text = await printed(home, folder, 1, way);
+      expect(text).toMatch(/^Code: \S+\nGood once, .+\.\n.+\n(Address|Link): /);
+      expect(text.split("\n")[2]).toBe(WAITS);
+      // The administrator's own never waits, and what a program reads is as it was.
+      expect(await printed(home, folder, 0, way)).not.toContain("waits");
+      expect(await pair(home, folder, 1, way)).not.toHaveProperty("waits");
+    }
+    const code = /^Code: (\S+)$/m.exec(await printed(home, folder, 1, ["--here"]))![1]!;
+    expect((await give(port, code)).frame).toMatchObject({ t: "join.waiting" });
+    // With no device that may say yes, none is sent to one.
+    const { home: alone } = await hadOne(folder, me, undefined, "always", true);
+    for (const way of ways) expect(await printed(alone, folder, 1, way)).not.toContain(WAITS);
+    // An engine where no device waits.
+    const { home: never } = await hadOne(folder, me, undefined, "never");
+    for (const way of ways) expect(await printed(never, folder, 1, way)).not.toContain("waits");
+  });
+
+  it("#4124: where no device can say yes, pair names what works instead: the app here that can make a code, else the administrator's command", async () => {
+    const folder = shortDir();
+    const NOBODY = "No other device can say yes yet. Make the code";
+    const IN_APP = `${NOBODY} in the app instead: Settings › Computers.`;
+    const typed = (flag: string) =>
+      `${NOBODY} with the administrator's command instead: ${TYPED}${flag}`;
+    const lan: LanSetUp = {
+      bonjour: {
+        publish: async (service) => ({ hostname: () => service.name, end: async () => {} }),
+        close: async () => {},
+      },
+      addresses: () => ["127.0.0.1"],
+      bindHost: "127.0.0.1",
+      firstPort: 0,
+    };
+    let administrator: boolean | undefined = true;
+    const { home, first } = await hadOne(folder, me, async () => administrator, "always", true, {
+      lan,
+    });
+    const third = async (...flags: string[]) =>
+      (await printed(home, folder, 1, flags)).split("\n")[2];
+    const HOST = ["--host", "box.example.com"];
+    // The app here makes codes for a phone, by an address of the engine's own: none yet.
+    expect(await third(...HOST)).toBe(typed(" --host box.example.com"));
+    expect(await askControl(home, { request: "lan-on" }, process.platform)).toMatchObject({
+      ok: true,
+    });
+    for (const way of [["--lan"], HOST]) expect(await third(...way)).toBe(IN_APP);
+    // Never one for this computer itself.
+    expect(await third("--here")).toBe(typed(" --here"));
+    // Nothing for the administrator's own, or for a program.
+    expect(await printed(home, folder, 0, ["--here"])).not.toContain(NOBODY);
+    expect(await pair(home, folder, 1, ["--here"])).not.toHaveProperty("instead");
+    // The app isn't connected: its settings can't be the way.
+    first.socket.close();
+    await vi.waitFor(async () => expect(await third("--lan")).toBe(typed(" --lan")));
+    // The command helps nobody where the account isn't an administrator's: what does, with no command.
+    administrator = false;
+    for (const way of ["--lan", "--here"]) {
+      const text = await printed(home, folder, 1, [way]);
+      expect(text.split("\n")[2]).toBe(
+        "No other device can say yes yet. An administrator of this computer can make your account an administrator too. Then run this again. Your account can be changed back afterwards.",
+      );
+      expect(text).not.toContain("sudo");
+    }
+    // Once it is one, `pair` run again names the command.
+    administrator = true;
+    expect(await third("--lan")).toBe(typed(" --lan"));
+  });
+
+  it("#4124: with no command to give, pair says that nobody can say yes, and names sudo only where it works", async () => {
+    const folder = shortDir();
+    const NOBODY = "No other device can say yes yet.";
+    let administrator: boolean | undefined = true;
+    // An engine outside the usual places has none (`servedCommand`).
+    const { home } = await hadOne(folder, me, async () => administrator, "always", true, {
+      administratorCommand: "",
+    });
+    const third = async (platform: NodeJS.Platform) =>
+      (await printed(home, folder, 1, ["--here"], platform)).split("\n")[2];
+    expect(await third("darwin")).toBe(
+      `${NOBODY} Run this with sudo, as this computer's administrator.`,
+    );
+    // There `sudo` looks in root's home.
+    expect(await third("linux")).toBe(NOBODY);
+    // Not known to be an administrator's: `sudo` may run nothing.
+    administrator = undefined;
+    expect(await third("darwin")).toBe(NOBODY);
+  });
+
+  it("#4124: a device that waits is sent the command unless the account is known not to be an administrator, as it is then", async () => {
+    const folder = shortDir();
+    let administrator: () => Promise<boolean | undefined> = async () => true;
+    const { home, port } = await hadOne(folder, me, () => administrator());
+    const sent = async () => (await give(port, (await pair(home, folder, 1)).code)).frame;
+    const waiting = { t: "join.waiting", expiresAt: expect.any(Number) };
+    expect(await sent()).toEqual({ ...waiting, command: TYPED });
+    administrator = async () => false;
+    expect(await sent()).toEqual(waiting);
+    // Not known, or the look failed: the command stays.
+    administrator = async () => undefined;
+    expect(await sent()).toEqual({ ...waiting, command: TYPED });
+    administrator = async () => Promise.reject(new Error("no answer"));
+    expect(await sent()).toEqual({ ...waiting, command: TYPED });
   });
 
   it("#4124: a socket another user owns is refused, and no code is made", async () => {
@@ -523,6 +671,63 @@ describe("#4124: pair by the administrator", () => {
     ]);
   });
 
+  it("#4124: root's link names this computer, the engine's port and its key, whatever the home's settings, key file or links say", async () => {
+    const folder = shortDir();
+    const { home, port } = await hadOne(folder, me);
+    const { key } = await pair(home, folder, 0);
+    const other = tempDir("other-");
+    const settings = join(home, SERVE_FILE);
+    const says = JSON.stringify({ host: "other.example.com", port: 1, key: "A".repeat(43) });
+    writeFileSync(join(other, SERVE_FILE), says);
+    const linked = join(other, "home");
+    symlinkSync(home, linked);
+    const changes: [string, () => void][] = [
+      ["settings", () => writeFileSync(settings, says)],
+      [
+        "settings that are a link",
+        () => {
+          rmSync(settings);
+          symlinkSync(join(other, SERVE_FILE), settings);
+        },
+      ],
+      [
+        "settings that can't be read",
+        () => {
+          rmSync(settings);
+          writeFileSync(settings, "{");
+        },
+      ],
+      [
+        "a key file that is a link",
+        () => {
+          const file = join(home, LAN_FOLDER, LAN_KEY_FILE);
+          renameSync(file, join(other, "key.pem"));
+          symlinkSync(join(other, "key.pem"), file);
+        },
+      ],
+    ];
+    for (const [what, change] of changes) {
+      change();
+      for (const at of [home, linked]) {
+        const text = await printed(at, folder, 0, ["--here"]);
+        const [, code] = /^Code: ([A-Z2-7]{20})\n/.exec(text)!;
+        const link = `clawtrate://pair?host=127.0.0.1%3A${port}&code=${code}&key=${key}`;
+        expect(text.split("\n").slice(2), what).toEqual([`Link: ${link}`, ""]);
+      }
+    }
+  });
+
+  it("#4124: root prints no link the control socket changed", async () => {
+    const folder = shortDir();
+    const { home } = await hadOne(folder, me);
+    for (const more of [{ port: 1 }, { key: "A".repeat(43) }, { host: "other.example.com" }]) {
+      const { home: at } = await relay(home, () => {}, { answer: more });
+      await expect(printed(at, folder, 0, ["--here"])).rejects.toMatchObject({
+        reason: "not-administrator",
+      });
+    }
+  });
+
   it("#4124: root prints no text of the control socket's", async () => {
     const folder = shortDir();
     const text = "Use other.example.com";
@@ -569,6 +774,50 @@ describe("#4124: pair by the administrator", () => {
     const here = await pair(home, folder, 0);
     expect(here.key).toBe(made.key);
     expect((await give(port, here.code)).frame).toMatchObject({ t: "welcome", key: made.key });
+  });
+
+  it("#4124: with the engine's key gone or unreadable, the command a waiting device shows gives no code, and says what to add to it for a link that lets the device in", async () => {
+    const folder = shortDir();
+    const old = "Devices that check the old one must then pair again.";
+    const how = "by running the same command again with --new-key at its end";
+    for (const [change, reason, words] of [
+      [
+        (file: string) => rmSync(file),
+        "key-gone",
+        `The engine's key is gone. Make a new one ${how}. ${old}`,
+      ],
+      [
+        (file: string) => writeFileSync(file, "not a key"),
+        "key-unreadable",
+        `The engine's key can't be read. Restart this computer first. If that doesn't help, make a new one ${how}; every device must then pair again.`,
+      ],
+    ] as const) {
+      const first = await hadOne(folder, me);
+      const { home } = first;
+      await first.close();
+      change(join(home, LAN_FOLDER, LAN_KEY_FILE));
+      const { port } = await engine(folder, me, home);
+      // The app's own command over SSH goes on without the key, and its device waits for a yes.
+      const { code, key } = await pair(home, folder, 1);
+      expect(key).toBeUndefined();
+      const { frame } = await give(port, code);
+      expect(frame).toMatchObject({ t: "join.waiting", command: TYPED });
+      for (const euid of [0, 1])
+        await expect(printed(home, folder, euid, ["--here"])).rejects.toThrow(
+          new Refusal(words, reason),
+        );
+      const text = await printed(home, folder, 0, ["--here", "--new-key"]);
+      const link = new URL(/^Link: (.+)$/m.exec(text)![1]!).searchParams;
+      expect(link.get("host")).toBe(`127.0.0.1:${port}`);
+      const newKey = link.get("key");
+      expect((await give(port, link.get("code")!)).frame).toMatchObject({
+        t: "welcome",
+        key: newKey,
+      });
+      expect(await printed(home, folder, 0, ["--here"])).toContain(`&key=${newKey}\n`);
+      // A key that is fine stays, whatever the command ends with.
+      expect(await printed(home, folder, 0, ["--here", "--new-key"])).toContain(`&key=${newKey}\n`);
+    }
   });
 
   it("#4551: root prints nothing the control socket says about moving the old key, and asks for no code after it", async () => {
@@ -663,7 +912,7 @@ describe("#4124: pair by the administrator", () => {
     }
   });
 
-  it("#4124: an engine of another version gives root no code, and one that asks this engine as another did is told so", async () => {
+  it("#4124: an engine of another version gives root no code and prints no link, and one that asks this engine as another did is told so", async () => {
     const folder = shortDir();
     // One that knows neither request, and one started in between that knows only the first.
     for (const known of [[], ["administrator-challenge"]]) {
@@ -680,6 +929,10 @@ describe("#4124: pair by the administrator", () => {
       );
       expect(asked()).toHaveLength(known.length + 1);
       expect(readdirSync(folder)).toEqual([]);
+      // Without `sudo`, the link `pair --here` asks for is one it doesn't know either.
+      await expect(printed(home, folder, 1, ["--here"])).rejects.toThrow(
+        "The engine that's running is another version. Restart it, then run this again. No code was made.",
+      );
     }
     const { home } = await engine(folder, me);
     for (const request of [{ request: "challenge" }, { request: "code", admin: CHALLENGE }]) {
@@ -713,18 +966,50 @@ describe("#4124: pair by the administrator", () => {
     expect(servedCommand(root, join(person, "my engine"), person)).toBe(
       "sudo ~/.clawtrate-engine/program/current/bin/clawtrate-engine pair --home ~/'my engine'",
     );
+    expect(typedProgram(root, person)).toBe("clawtrate-engine");
     expect(servedCommand(root, join(person, "o'neil"), person)).toMatch(/--home ~\/'o'\\''neil'$/);
     rmSync(launcherFile(person));
+    expect(typedProgram(root, person)).toBe("clawtrate-engine");
     symlinkSync(join(root, "current", "bin", "clawtrate-engine"), launcherFile(person));
     expect(servedCommand(root, home, person)).toBe(TYPED);
+    expect(typedProgram(root, person)).toBe("~/.local/bin/clawtrate-engine");
+    // Every form of it is one the app shows.
+    const homes = [".clawtrate-engine", "my engine", "o'neil", "'", "bots/été 2", "a'; b #'"];
+    const roots = [root, join(person, "my programs", "it's")];
+    for (const each of homes)
+      for (const at of roots)
+        expect([servedCommand(at, join(person, each), person)]).toSatisfy(([command]) =>
+          isAdministratorCommand(command!),
+        );
     // `pair --mine` is given no folder: only the default one's engine names its program.
     expect(servedProgram(root, home, person)).toBe(launcherFile(person));
     expect(servedProgram(root, `${home}/`, person)).toBe(launcherFile(person));
     expect(servedProgram(root, join(person, "my engine"), person)).toBeUndefined();
     // Not packaged, or outside the person's home: no command.
     expect(servedCommand(undefined, home, person)).toBeUndefined();
+    expect(typedProgram(undefined, person)).toBe("clawtrate-engine");
     expect(servedCommand(root, "/srv/engine", person)).toBeUndefined();
     expect(servedCommand(root, `${person}-other/h`, person)).toBeUndefined();
     expect(servedCommand(root, person, person)).toBeUndefined();
+  });
+
+  it("#3873: what turns sharing off is typed as Settings has it, with the folder only where it isn't the default", () => {
+    const person = tempDir("person-");
+    const home = join(person, ".clawtrate-engine");
+    const root = join(home, "program");
+    mkdirSync(join(root, "1.0.0", "bin"), { recursive: true });
+    writeFileSync(join(root, "1.0.0", "bin", "clawtrate-engine"), "");
+    symlinkSync("1.0.0", join(root, "current"));
+    const program = join(root, "current", "bin", "clawtrate-engine");
+    expect(sharingOffCommand(root, home, person)).toBe(
+      "~/.clawtrate-engine/program/current/bin/clawtrate-engine sharing off",
+    );
+    mkdirSync(join(person, ".local", "bin"), { recursive: true });
+    symlinkSync(program, launcherFile(person));
+    expect(sharingOffCommand(root, home, person)).toBe("~/.local/bin/clawtrate-engine sharing off");
+    expect(sharingOffCommand(root, join(person, "my engine"), person)).toBe(
+      "~/.local/bin/clawtrate-engine sharing off --home ~/'my engine'",
+    );
+    expect(sharingOffCommand(undefined, home, person)).toBe("clawtrate-engine sharing off");
   });
 });

@@ -132,6 +132,7 @@ import {
 } from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
+import type { ComputerAskAnswer } from "./computer-asks.ts";
 import type { JoinAnswer } from "./joining.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
@@ -159,6 +160,8 @@ import {
 import type {
   AgentAskEnd,
   AskableSubscriptions,
+  BotChange,
+  BotChanger,
   BotClosedTo,
   BotRuns,
   BotWeek,
@@ -192,6 +195,7 @@ import type {
   ServiceLinkChannel,
   ServiceWaitCard,
   ServiceWaitDecision,
+  T3CodeLook,
 } from "./types.ts";
 import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "./types.ts";
 import {
@@ -282,6 +286,7 @@ import {
   type BotDeleteOutcome,
   type BotDeleteRead,
   type BotDeleteReview,
+  type BotRestoreOutcome,
 } from "./bot-delete.ts";
 import {
   COPY_ITEMS,
@@ -339,6 +344,11 @@ export type BridgeCommand =
   | { type: "otherComputerRead"; text: string }
   // `homeId`: the listed computer whose page the code was pasted on, connected again where it is.
   | { type: "otherComputerConnect"; text: string; by?: string; homeId?: string }
+  /**
+   * Ends the wait for a yes of the setup under way (`MachineState.setup`), of either kind: whether
+   * there was one, once that setup is over.
+   */
+  | { type: "otherComputerCancel" }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
   /**
@@ -354,9 +364,12 @@ export type BridgeCommand =
    * the desktop host alone, each for the person's press: look at it now; connect to it again
    * (`sharing`: the button said it turns its sharing on); open Clawtrate without it; and remove it
    * from this app while the app is open on it. `drawn`: what the screen showed when it was pressed.
-   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds.
+   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds, and
+   * `backgroundEngineCancel` ends its wait for a yes (`BackgroundEngine.join`), and answers as
+   * `otherComputerCancel` does.
    */
   | { type: "backgroundEngineCheck" }
+  | { type: "backgroundEngineCancel" }
   | { type: "backgroundEngineLook" }
   | { type: "backgroundEngineConnect"; drawn: BackgroundEngineDrawn; sharing: boolean }
   | { type: "backgroundEngineWithout"; drawn: BackgroundEngineDrawn }
@@ -438,6 +451,8 @@ export type BridgeCommand =
   | { type: "moveAllow"; machineId: string; bots: number }
   /** A yes or a no to a device waiting to join the engine in use (`ClawtrateState.joining`). */
   | { type: "answerJoin"; requestId: string; yes: boolean }
+  /** A yes or a no to a change to the computers a bot elsewhere asks for (`computerAsks`). */
+  | { type: "answerComputerAsk"; askId: string; yes: boolean }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -547,6 +562,13 @@ export type BridgeCommand =
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
   | { type: "setTurnLimit"; minutes: number }
+  /**
+   * What the engine says of T3 Code on its computer, for its row under Connections: whether it is
+   * there, and why this connection may not turn it on or off for the bots.
+   */
+  | { type: "lookT3Code"; stamp: HelloStamp }
+  /** Turns T3 Code on or off for every bot of the engine, its owner alone. One press, one write. */
+  | { type: "setT3Code"; on: boolean; stamp: HelloStamp }
   /** Clawtrate's guides in the bots' `AGENTS.md`, read now (guides.ts). */
   | { type: "readBotGuides" }
   /**
@@ -567,7 +589,7 @@ export type BridgeCommand =
   | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@"; query?: string }
   /**
    * The links of these tasks for a message or a copy (`linkTasks`): only those the sidebar lists on
-   * the connected gateway whose titles carry no credential the client holds.
+   * the connected gateway, their titles without the credential the client uses there.
    */
   | {
       type: "linkTasks";
@@ -1299,8 +1321,10 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   /**
-   * The Effort menu (#799): the bot's effort alone, for the model the menu was drawn for, which
-   * the host checks is still the bot's.
+   * The Effort menu (#799): the bot's effort alone. `provider` and `model` name the model the menu
+   * was drawn for; the host doesn't check it is still the bot's. `shownEffort` is the bot's own
+   * effort the menu was drawn from (null for none): the engine refuses the choice when the bot's
+   * effort is now neither that one nor the one chosen (#1707).
    */
   | {
       type: "setBotEffort";
@@ -1308,6 +1332,7 @@ export type BridgeCommand =
       provider: string;
       model: string;
       effort: string;
+      shownEffort: string | null;
       stamp: GatewayStamp;
     }
   | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
@@ -1321,13 +1346,23 @@ export type BridgeCommand =
    * On the engine: what it stops the bot from doing (tools denied by pattern, the only files it may
    * change), as a whole; null clears them. `seen` is what the screen showed when they were changed:
    * the change is worked out from it, so a rule another device changed since stays. Without it, from
-   * the host's newest.
+   * the host's newest. `unask` goes off the tools it asks about first, in the same change: a tool
+   * that is turned off isn't asked about.
    */
   | {
       type: "setBotRules";
       botId: string;
       rules: BotRulesChange | null;
       seen?: BotRulesChange | null;
+      unask?: string[];
+      stamp: GatewayStamp;
+    }
+  /** On the engine: adds to and takes off the tools the bot asks about before each use. */
+  | {
+      type: "setBotAskFirst";
+      botId: string;
+      add: string[];
+      remove: string[];
       stamp: GatewayStamp;
     }
   /** Takes one action off the bot's list: it asks again next time. */
@@ -1409,10 +1444,23 @@ export type BridgeCommand =
    */
   | { type: "undoRunSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
+   * On the engine: undo a bot's change to one of the person's settings, its line's
+   * `settingChange.changeId`: what was there before is put back. Refused once the setting changed
+   * again, whoever changed it.
+   */
+  | { type: "undoSetting"; changeId: string; stamp: GatewayStamp }
+  /**
    * On the engine: undo a bot's own change to its routine, its `routine-changed` line's message
    * `messageId`. Refused once the routine changed again, or a removed one is no longer kept.
    */
   | { type: "undoRoutineChange"; messageId: string; stamp: GatewayStamp }
+  /**
+   * On the engine, to its owner: who last changed each part of what the bot goes by. Empty to
+   * anyone else and with no team; an engine from before refuses it.
+   */
+  | { type: "readBotChanges"; botId: string }
+  /** On the engine, to its owner: who else may change a bot. Empty or refused as that is. */
+  | { type: "listBotChangers" }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
@@ -1988,6 +2036,8 @@ export type BridgeCommand =
     }
   /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
   | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
+  /** Undo of a delete that kept the bot's folder (`BotDeleteRead.restorable`): the bot is back. */
+  | { type: "restoreBot"; botId: string; stamp: GatewayStamp }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
   | { type: "readBotCopy"; botId: string }
@@ -2047,6 +2097,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setupCancelCode: SetupCodeAnswer;
   otherComputerRead: OtherComputerRead;
   otherComputerConnect: OtherComputerAnswer;
+  otherComputerCancel: boolean;
   otherComputerUse: void;
   otherComputerForget: MachineResult;
   otherComputerRename: MachineResult;
@@ -2054,6 +2105,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
   backgroundEngineCheck: void;
+  backgroundEngineCancel: boolean;
   backgroundEngineLook: BackgroundEngineAnswer;
   backgroundEngineConnect: BackgroundEngineAnswer;
   backgroundEngineWithout: BackgroundEngineAnswer;
@@ -2088,6 +2140,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   moveBots: MoveStart;
   moveAllow: MoveAllow;
   answerJoin: JoinAnswer;
+  answerComputerAsk: ComputerAskAnswer;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -2106,6 +2159,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
+  lookT3Code: T3CodeLook;
+  setT3Code: void;
   readBotGuides: BotGuidesAnswer;
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
@@ -2287,6 +2342,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotMacLevel: void;
   setBotUsesProfile: void;
   setBotRules: void;
+  setBotAskFirst: void;
   removeAllowedAction: void;
   setBotFastMode: void;
   setBotPermissions: void;
@@ -2307,7 +2363,10 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoBotSetting: void;
   undoMacLevel: void;
   undoRunSetting: void;
+  undoSetting: void;
   undoRoutineChange: void;
+  readBotChanges: BotChange[];
+  listBotChangers: BotChanger[];
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
   addBotSkill: void;
@@ -2451,6 +2510,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readBotDelete: BotDeleteRead;
   deleteBot: BotDeleteOutcome;
   finishBotDelete: BotDeleteOutcome;
+  restoreBot: BotRestoreOutcome;
   readBotCopy: BotCopySource;
   duplicateBot: BotCopyOutcome;
   checkBotCopy: CopyPlan;
@@ -3245,13 +3305,15 @@ function count(value: unknown, max: number, what: string): number {
 
 /** A bot's rules as `setBotRules` gives them: what the engine takes, which checks each name. */
 /**
- * A bot's skills on the engine. `own`: its own, from its folder; `editable` for one in its
- * `skills/`, which Settings can save and remove. `agent`: its agent program's skills, as the agent
+ * A bot's skills on the engine. `own`: those in its folder; `editable` for one in its `skills/`,
+ * which Settings can save and remove, and `shared` for its copy of a shared one. `agent`: its agent program's skills, as the agent
  * last reported them, or null before it has reported any.
  */
 export type BotSkills = {
-  own: { name: string; editable: boolean }[];
+  own: { name: string; editable: boolean; shared?: true }[];
   agent: { name: string; description: string | null }[] | null;
+  /** The shared skills the bot's last run didn't bring it, each with why. */
+  left?: { name: string; why: string }[];
 };
 
 /**
@@ -3264,6 +3326,8 @@ export type BotSkillRead = {
   text: string;
   hash: string;
   editable: boolean;
+  /** Which skill of that name it is: another one made later says another. An older engine says none. */
+  made?: string;
 };
 
 /** How a shared skill stands with one bot. */
@@ -3274,6 +3338,8 @@ export type SkillStanding = {
   current: boolean;
   /** It changed the skill for itself; null when the engine doesn't know. */
   changed: boolean | null;
+  /** Why the bot's last run didn't bring it, as the engine says it (#4860). */
+  left?: string;
 };
 
 /** A skill several bots follow. `hash` is alike for skills alike in every file. */
@@ -3334,15 +3400,22 @@ export type SkillFiles = {
 
 export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
 
-/** As many names as the engine keeps (`RULES_MAX`), each as long as it takes (`RULE_MAX_CHARS`). */
+/**
+ * Tools or paths a rule names: as many as the engine keeps (`RULES_MAX`), each as long as it takes
+ * (`RULE_MAX_CHARS`).
+ */
+function ruleNames(list: unknown): string[] {
+  if (!Array.isArray(list) || list.length > 64) throw new Error("invalid rules");
+  return list.map((each) => shortText(each, 512, "rule"));
+}
+
 function botRules(value: unknown): BotRulesChange {
   const { deny, writeOnly, ...rest } = record(value, "rules");
-  const names = (list: unknown) => {
-    if (!Array.isArray(list) || list.length > 64) throw new Error("invalid rules");
-    return list.map((each) => shortText(each, 512, "rule"));
-  };
   if (Object.keys(rest).length > 0) throw new Error("invalid rules");
-  return { deny: names(deny), ...(writeOnly === undefined ? {} : { writeOnly: names(writeOnly) }) };
+  return {
+    deny: ruleNames(deny),
+    ...(writeOnly === undefined ? {} : { writeOnly: ruleNames(writeOnly) }),
+  };
 }
 
 /** One allowed action, as long as the engine keeps one (`ALLOWED_MAX_CHARS`). */
@@ -4611,6 +4684,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         // The bot's model as the config names it (an `@q4_k_m` may be its own), as for Allow.
         model: configuredModel(providerId(command.provider), command.model),
         effort: id(command.effort, "effort"),
+        shownEffort: command.shownEffort === null ? null : id(command.shownEffort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotMacLevel":
@@ -4654,6 +4728,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.seen !== undefined && {
           seen: command.seen === null ? null : botRules(command.seen),
         }),
+        ...(command.unask !== undefined && { unask: ruleNames(command.unask) }),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setBotAskFirst":
+      return {
+        type: "setBotAskFirst",
+        botId: botId(command.botId),
+        add: ruleNames(command.add),
+        remove: ruleNames(command.remove),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotPermissions":
@@ -4743,6 +4826,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         changeId: id(command.changeId, "change"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "undoSetting":
+      return {
+        type: "undoSetting",
+        changeId: id(command.changeId, "change"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "undoRunsOn":
       return {
         type: "undoRunsOn",
@@ -4762,6 +4851,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageId: id(command.messageId, "message"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readBotChanges":
+      return { type: command.type, botId: botId(command.botId) };
+    case "listBotChangers":
+      return { type: command.type };
     case "listBotSkills":
       return { type: command.type, botId: botId(command.botId) };
     case "readBotSkill":
@@ -5245,8 +5338,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "phoneWifiOn":
     case "sharingOff":
     case "engineKeyRenew":
+    case "otherComputerCancel":
       return { type: command.type };
     case "backgroundEngineCheck":
+    case "backgroundEngineCancel":
     case "backgroundEngineLook":
       return { type: command.type };
     case "backgroundEngineConnect":
@@ -5344,6 +5439,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         requestId: id(command.requestId, "request id"),
         yes: command.yes,
       };
+    case "answerComputerAsk":
+      if (typeof command.yes !== "boolean") throw new Error("invalid answer");
+      return {
+        type: "answerComputerAsk",
+        askId: id(command.askId, "question id"),
+        yes: command.yes,
+      };
     case "machineConnectAgain":
       return {
         type: command.type,
@@ -5436,6 +5538,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
       return { type: "setTurnLimit", minutes: command.minutes };
+    case "lookT3Code":
+      only(command, ["type", "stamp"]);
+      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+    case "setT3Code":
+      only(command, ["type", "on", "stamp"]);
+      return { type: command.type, on: flag(command.on), stamp: phoneStampOf(command.stamp) };
     case "readBotGuides":
       return { type: "readBotGuides" };
     case "undoSkillChange":
@@ -6478,8 +6586,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         typed: shortText(command.typed, MAX_SHOWN_NAME_CHARS, "typed text"),
       };
     case "finishBotDelete":
+    case "restoreBot":
       return {
-        type: "finishBotDelete",
+        type: command.type,
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };

@@ -2,12 +2,14 @@
 // what happened to the connection while the shell keeps what it has. Its state
 // and words are defined in `presentation/strip.ts`. On the phone it sits
 // under the top controls of every shell screen, so a dropped connection is said
-// on Home and in a bot's task list as well as in the chat. The gateway's own message
-// for a failure is behind its "Gateway's message" disclosure, a chevron in the strip
-// that opens the message under it as plain text, outside the strip's own words.
+// on Home and in a bot's task list as well as in the chat. A failure's own message
+// is behind its "Details" disclosure, a chevron in the strip that opens the message
+// under it as plain text, outside the strip's own words: the gateway's message when
+// bots and tasks failed, and "Can't reach…"'s error while the strip leaves it out.
 // VoiceOver reads the words once, whole, then the chevron and the action. At the
-// usual text size the strip is one 34-point line whose explanation shortens first;
-// at the larger sizes the explanation and the buttons take lines of their own.
+// usual text size the strip is one 34-point line whose explanation shows whole or
+// not at all, unseen until its lines are known; at the larger sizes the explanation
+// and the buttons take lines of their own.
 
 import type { ClawtrateState, Transcript } from "@clawtrate/core";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
@@ -20,7 +22,7 @@ import {
   reloadCommand,
   STRIP_ACTION_WORDS,
   STRIP_BUTTON_HEIGHT,
-  detailLabel,
+  STRIP_DETAIL_LABEL,
   STRIP_HEIGHT,
   stripDetail,
   stripFor,
@@ -28,7 +30,7 @@ import {
   taskSyncAfter,
   type SyncPhase,
 } from "../presentation/strip.ts";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { AccessibilityInfo, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import Animated, {
   cancelAnimation,
@@ -143,7 +145,7 @@ export function StatusStrip({
     ? (sharedMachineLabel(runtime) ?? phoneMachine(state.connection, engineSession))
     : undefined;
   const { c } = useTheme();
-  const { height, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const large = stacked(fontScale) && !compact;
   // A line of the strip's text at the larger sizes: the dot's, and the action's own height.
   const line = lineHeight(S["text-sm"]) * fontScale;
@@ -159,6 +161,8 @@ export function StatusStrip({
   useEffect(() => announce(problem), [announce, problem]);
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
+  // The explanation's last layout (`fit`), and whether it took one line there.
+  const [laidOut, setLaidOut] = useState({ fit: "", whole: false });
   const opacity = useSharedValue(1);
   const reduceMotion = useReduceMotion(true);
   const visible = strip !== null;
@@ -173,12 +177,22 @@ export function StatusStrip({
   }, [visible, reduceMotion, opacity]);
   const faded = useAnimatedStyle(() => ({ opacity: opacity.get() }));
   const countdown = strip?.countdown ?? false;
-  useEffect(() => {
+  // Before the countdown's first frame is drawn: `now` may be from when the chat opened.
+  useLayoutEffect(() => {
     if (!countdown) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, [countdown]);
-  const message = strip ? stripDetail(strip, redact) : null;
+  const more = strip?.more == null ? null : redact(strip.more);
+  // The countdown's ticks don't count: the explanation comes back with new words or a new width.
+  const fit = JSON.stringify([width, fontScale, strip?.short ?? strip?.text, more]);
+  const whole = laidOut.fit === fit && laidOut.whole;
+  const leftOut = compact || (laidOut.fit === fit && !laidOut.whole);
+  // An explanation that is the failure's own message, as "Can't reach…"'s error is, is behind
+  // the disclosure only while the strip leaves it out.
+  const message =
+    strip && (leftOut || strip.detail !== strip.more) ? stripDetail(strip, redact) : null;
   // A message that has gone closes its disclosure: the next one starts closed.
   if (!message && open) setOpen(false);
   if (!strip) return null;
@@ -189,7 +203,6 @@ export function StatusStrip({
   // The whole state is read, as the desktop's strip keeps it in its text, though the phone
   // shows its shorter words.
   const spoken = redact(stripText(strip, seconds));
-  const more = strip.more === null ? null : redact(strip.more);
   const trying = strip.action === "reload" && retry?.pending === true;
   const actionWords =
     strip.action === null
@@ -207,7 +220,7 @@ export function StatusStrip({
     <Pressable
       testID="status-strip-detail-toggle"
       accessibilityRole="button"
-      accessibilityLabel={detailLabel(on)}
+      accessibilityLabel={STRIP_DETAIL_LABEL}
       accessibilityState={{ expanded: open }}
       accessibilityValue={open ? undefined : { text: "collapsed" }}
       onPress={() => setOpen((was) => !was)}
@@ -316,14 +329,29 @@ export function StatusStrip({
                 {more}
               </Txt>
             ) : (
-              <Txt
-                size={S["text-sm"]}
-                color="text-muted"
-                numberOfLines={1}
-                style={{ flexShrink: GIVES_WAY }}
-              >
-                {` · ${more}`}
-              </Txt>
+              !leftOut && (
+                // Laid out with room for a second line: one it needs means it doesn't fit whole,
+                // so it is left out rather than cut mid-phrase. VoiceOver still hears it.
+                <Txt
+                  // A new text for each layout: React Native reports a text's lines only when
+                  // they change, and each layout needs its first report.
+                  key={fit}
+                  size={S["text-sm"]}
+                  color="text-muted"
+                  numberOfLines={2}
+                  onTextLayout={({ nativeEvent: { lines } }) =>
+                    setLaidOut({ fit, whole: lines.length <= 1 })
+                  }
+                  style={{
+                    flexShrink: GIVES_WAY,
+                    // Until its lines are known it is unseen, and no taller than one line, so the
+                    // 34-point strip shows nothing of a layout about to be left out.
+                    ...(!whole && { opacity: 0, marginVertical: -line / 2 }),
+                  }}
+                >
+                  {` · ${more}`}
+                </Txt>
+              )
             ))}
         </View>
         {large ? (
@@ -345,7 +373,7 @@ export function StatusStrip({
       {message && open && (
         <ScrollView
           testID="status-strip-detail"
-          accessibilityLabel={detailLabel(on)}
+          accessibilityLabel={STRIP_DETAIL_LABEL}
           style={{
             maxHeight: height * DETAIL_MAX_SHARE,
             borderRadius: S["radius-md"],

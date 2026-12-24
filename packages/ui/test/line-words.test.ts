@@ -61,6 +61,10 @@ describe("the made line", () => {
       open: true,
       undo: true,
     });
+    // #3873: a copy was given no job of its own.
+    expect(madeLineShows({ ...made, copyOf: "Kit" }, null, listed, true)).toMatchObject({
+      ...{ job: false, open: true, undo: true },
+    });
     expect(madeLineShows(made, null, [], true)).toMatchObject({ open: false, undo: true });
     expect(madeLineShows(made, null, listed, false)).toMatchObject({ open: true, undo: false });
   });

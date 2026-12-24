@@ -1604,7 +1604,7 @@ describe("F-776: the line a /theme leaves when its subscription can't be asked",
       }) => void;
       await act(() => choose({ subscription: "work", model: "old" }));
       expect(session.get()).toMatchObject({ unavailable: null, question: "a stormy sea" });
-      expect(written).toEqual([
+      expect(written.filter(([key]) => !key.startsWith("clawtrate.draft."))).toEqual([
         [
           "clawtrate.themeDesigner",
           JSON.stringify({ subscription: "work", model: "old", name: "Claude Code · Work" }),

@@ -86,8 +86,11 @@ export interface OpenControl {
    */
   start?: string;
   running?: () => boolean;
-  /** Whether a turn is running or queued: `update` waits, for a while, until none is. */
-  turnsRunning?: () => boolean;
+  /**
+   * Whether a turn is running or queued: `update` waits, for a while, until none is. `waiting`, as
+   * it asks while it waits: an app may have told an update this engine runs to go now.
+   */
+  turnsRunning?: (waiting: boolean) => boolean;
   /** The engine's version; `ENGINE_VERSION`, but for an engine a test started as another. */
   version?: string;
 }
@@ -114,11 +117,9 @@ export async function answerControl(
   }
   const { request: kind, ...rest } = request as Record<string, unknown>;
   const keys = Object.keys(rest);
-  if ("status" in engine) {
-    return kind === "status" && keys.length === 0
-      ? engine.status()
-      : { ok: false, reason: "starting" };
-  }
+  const waiting = keys.length === 1 && rest.waiting === true;
+  const status = kind === "status" && (keys.length === 0 || waiting);
+  if ("status" in engine) return status ? engine.status() : { ok: false, reason: "starting" };
   const owner = engine.owner;
   if (kind === "administrator-challenge" && keys.length === 0 && terminals !== undefined) {
     return { ok: true, challenge: terminals.challenge() };
@@ -138,7 +139,10 @@ export async function answerControl(
     signal: AbortSignal,
     byAdministrator: boolean,
   ): Promise<ControlAnswer> => {
-    let payload = asked;
+    const { link, ...plain } = asked;
+    const keyless = link === true ? owner.noKey() : undefined;
+    if (keyless !== undefined) return { ok: false, reason: keyless };
+    let payload = plain;
     if (asked.host === undefined && !lanAsked) {
       // The address the engine's own tunnel serves it at, which reaches it from anywhere; else the
       // local network while it listens there. A code no device could reach is never made.
@@ -163,15 +167,26 @@ export async function answerControl(
     const { code, codeId, expiresAt, host, pin, key } = answered.value as Record<string, unknown>;
     // The engine's own port and id with the code, so a caller knows which engine made it.
     const made = { code, codeId, expiresAt, host, port: engine.port, engineId: engine.engineId };
+    // The app's codes are for a phone, by the engine's own address: not for this computer itself,
+    // nor for a host only its owner knows.
+    const lan = owner.lan();
+    const byApp =
+      host !== null &&
+      (typeof asked.host !== "string" ||
+        lan?.listening === true ||
+        owner.tunnel()?.host === asked.host);
+    const instead = byAdministrator ? undefined : await owner.codeInstead(byApp);
     return {
       ok: true,
       ...made,
       ...(typeof pin === "string" && { pin }),
       ...(typeof key === "string" && { key }),
+      ...(!byAdministrator && owner.codeWaits() && { waits: true }),
+      ...(instead !== undefined && { instead }),
     };
   };
   const byAdministrator = kind === "administrator-code" && terminals !== undefined;
-  const codeKeys = byAdministrator ? ["host", "lan", "challenge"] : ["host", "lan"];
+  const codeKeys = ["host", "lan", "link", ...(byAdministrator ? ["challenge"] : [])];
   if ((kind === "code" || byAdministrator) && keys.every((key) => codeKeys.includes(key))) {
     if (asked.lan !== undefined && !lanAsked) return { ok: false, reason: "malformed" };
     if (!byAdministrator) return makeCode(signal, false);
@@ -190,7 +205,7 @@ export async function answerControl(
       terminal.close();
     }
   }
-  if (kind === "status" && keys.length === 0) {
+  if (status) {
     const sharing = owner.sharing();
     const { port, engineId } = engine;
     // What the shell shows of the tunnel, without whether a look or a change is under way.
@@ -210,7 +225,7 @@ export async function answerControl(
         start: engine.start,
         running: engine.running?.() === true,
       }),
-      ...(engine.turnsRunning !== undefined && { turnsRunning: engine.turnsRunning() }),
+      ...(engine.turnsRunning !== undefined && { turnsRunning: engine.turnsRunning(waiting) }),
     };
   }
   if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {

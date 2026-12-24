@@ -96,6 +96,11 @@ export class DesktopUpdateService {
   private quietChecks: ReturnType<typeof setInterval> | null = null;
   /** The quiet check's feed read while it runs: one read at a time, whoever asked. */
   private quietRead: Promise<unknown> | null = null;
+  /**
+   * Set while the quiet check's result shows and the older downloads still clear. `pressed`: the
+   * person already pressed Download on the offer it shows.
+   */
+  private quietClear: { pressed: boolean } | null = null;
   private idleChecks: ReturnType<typeof setInterval> | null = null;
   /** The look at an idle Mac while it runs, and the install it may begin. */
   private idleLook: Promise<void> | null = null;
@@ -467,6 +472,7 @@ export class DesktopUpdateService {
       .then((state) => {
         // Observers can act on the terminal state as soon as they receive it.
         this.work = null;
+        this.quietClear = null;
         if (this.engine === engine && state) this.publish(state);
       });
     this.work = work;
@@ -611,7 +617,10 @@ export class DesktopUpdateService {
       result.kind === "available"
         ? { kind: "offered", version: result.version, releaseDate: result.releaseDate, offerId }
         : { kind: "nothing-newer" };
-    // The older download goes before anything else may start: no Download until it is gone.
+    // The older download goes before anything else may start: a Download pressed on the offer
+    // meanwhile waits until it is gone.
+    const clear = { pressed: false };
+    this.quietClear = clear;
     await this.runWork(
       engine,
       next,
@@ -628,6 +637,7 @@ export class DesktopUpdateService {
     );
     if (
       next.kind === "offered" &&
+      !clear.pressed &&
       this.snapshot.backgroundDownload &&
       this.installs &&
       this.engine === engine
@@ -804,7 +814,16 @@ export class DesktopUpdateService {
     const { state } = this.snapshot;
     const engine = this.engine;
     if (this.closed) return this.reply("invalid");
-    if (this.restarting || this.switching || this.work) return this.reply("busy");
+    if (this.restarting || this.switching) return this.reply("busy");
+    if (this.quietClear && !background) {
+      // The offer already shows, so the press counts: it waits for the clearing, then starts
+      // only if that offer still stands.
+      if (state.kind === "offered" && state.offerId === id) this.quietClear.pressed = true;
+      await this.work;
+      if (this.closed) return this.reply("invalid");
+      if (this.engine !== engine) return this.reply("stale");
+    }
+    if (this.work) return this.reply("busy");
     if (typeof id !== "string" || !id) return this.reply("invalid");
     if (!engine || state.kind !== "offered" || state.offerId !== id) return this.reply("stale");
     const expected = engine.offeredBytes;

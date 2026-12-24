@@ -12,6 +12,8 @@ export interface T3Run {
   readonly stderr: string;
   /** It ran past its time limit and was stopped. */
   readonly timedOut?: true;
+  /** Its call ended first, as when the run is stopped, and it was stopped. */
+  readonly aborted?: true;
   /** It wrote more than the engine reads and was stopped. */
   readonly cut?: true;
   /** It could not be started at all. */
@@ -126,6 +128,7 @@ export function runT3(
         stdout: cut ? "" : Buffer.concat(out).toString("utf8"),
         stderr,
         ...(timedOut && { timedOut: true as const }),
+        ...(code !== 0 && options.signal?.aborted === true && { aborted: true as const }),
         ...(cut && { cut: true as const }),
         ...(!started && { notStarted: true as const }),
       });

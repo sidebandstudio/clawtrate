@@ -16,10 +16,13 @@ import {
   COMMAND_LOOKUPS,
   COMMAND_MAX_CHARS,
   commandWords,
+  LOADED_FOLDERS,
+  loadedAs,
   OWN_SETTINGS,
   OWN_SETTINGS_FOLDERS,
   OWN_SETTINGS_REFUSAL,
   OwnSettings,
+  wordsRun,
 } from "../src/settings-files.ts";
 import { SYSTEM_LOOKUPS } from "../src/paths.ts";
 import { twoSpellings } from "./codex-folder.ts";
@@ -449,4 +452,25 @@ describe("a bot that asks first can't change its own settings files, whichever a
     expect(files.command("rm -rf .codex", [bot])).toBe("none");
     expect(files.path(join(bot, ".mcp.json"))).toBe(true);
   });
+});
+
+it("#3617: every settings file a bot may not change is in a place its program is known to load from", () => {
+  for (const parts of OWN_SETTINGS) {
+    const path = parts.join("/");
+    // The engine's own file, and the folder of the others.
+    if (path === "bot.json" || path === ".claude") continue;
+    expect(loadedAs(path), path).toEqual({ what: "allowed" });
+  }
+  for (const [folder] of OWN_SETTINGS_FOLDERS) expect(LOADED_FOLDERS).toContain(folder);
+});
+
+it("#3617: the words settings have a program run are found in JSON and TOML, ended or not", () => {
+  const words = (text: string) => [...wordsRun(text)];
+  expect(words('{"command": "node", "args": ["server.js", "--all"], "name": "tides"}')).toEqual([
+    "node",
+    "server.js",
+    "--all",
+  ]);
+  expect(words("notify = ['python3', 'tell.py']")).toEqual(["python3", "tell.py"]);
+  expect(words('args = ["one.sh", ')).toEqual(["one.sh"]);
 });

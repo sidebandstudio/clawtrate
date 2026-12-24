@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { OpenAsks } from "../../src/codex/asks.ts";
 import { describeAsk } from "../../src/codex/requests.ts";
 import { OwnSettings } from "../../src/settings-files.ts";
 
@@ -202,5 +203,18 @@ describe("the work item a Codex request waits on", () => {
     const question = { id: "q", header: "", question: "Which one?", isOther: true, options: null };
     const params = { ...ids, questions: [question], isBlocking: true, autoResolutionMs: null };
     expect(describeAsk("item/tool/requestUserInput", params)?.itemId).toBe("item-1");
+  });
+
+  it("#4124: a question Codex marks secret says so, and any other doesn't", () => {
+    const question = { id: "q", header: "", question: "API key?", isOther: false, options: null };
+    const questions = [
+      { ...question, isSecret: true },
+      { ...question, isSecret: false },
+    ];
+    const params = { ...ids, questions, isBlocking: true, autoResolutionMs: null };
+    const ask = describeAsk("item/tool/requestUserInput", params)!;
+    expect(ask.parts.map((part) => part.secret)).toEqual([true, undefined]);
+    const events = new OpenAsks().add(1, ask, { id: "u" } as never);
+    expect(events.map((event) => event.secret)).toEqual([true, undefined]);
   });
 });

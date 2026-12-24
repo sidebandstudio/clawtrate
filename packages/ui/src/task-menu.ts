@@ -1,7 +1,7 @@
 // The Mac rail and the iPhone task list share these actions and words. Settle and Reopen
 // use the engine's archive and restore commands.
 
-import { ACTIVE_RUN_MESSAGE, type Task } from "@clawtrate/core";
+import { ACTIVE_RUN_MESSAGE, type ArchivedTask, type Task } from "@clawtrate/core";
 
 /** A task's run is active: archiving or deleting it stops the run first. */
 export function isActive(task: Pick<Task, "status">): boolean {
@@ -47,21 +47,38 @@ export type TaskMenuItem = "rename" | "pin" | "mark" | "copy" | "archive" | "del
 /**
  * A listed task's menu, in order: Rename, Pin and Mark as unread or read where the connection
  * writes; Copy link always; Settle and Delete where it writes, but never for a bot's
- * main task, which the gateway neither archives nor deletes (F-424).
+ * main task, which the gateway neither archives nor deletes (F-424). With a team, what the engine
+ * says this person can't do with the chat is left out.
  */
-export function taskMenuItems(task: Pick<Task, "isMain">, writes: boolean): TaskMenuItem[] {
+export function taskMenuItems(
+  task: Pick<Task, "isMain" | "cantChange" | "cantDelete">,
+  writes: boolean,
+): TaskMenuItem[] {
+  const changes = writes && !task.cantChange;
   return [
-    ...(writes ? (["rename", "pin", "mark"] as const) : []),
+    ...(changes ? (["rename", "pin"] as const) : []),
+    ...(writes ? (["mark"] as const) : []),
     "copy",
-    ...(writes && !task.isMain ? (["archive", "delete"] as const) : []),
+    ...(changes && !task.isMain ? (["archive"] as const) : []),
+    ...(writes && !task.isMain && !task.cantDelete ? (["delete"] as const) : []),
   ];
 }
 
 export type ArchivedMenuItem = "restore" | "delete";
 
-/** A settled task's menu: Reopen and Delete where the connection writes, else nothing. */
-export function archivedMenuItems(writes: boolean): ArchivedMenuItem[] {
-  return writes ? ["restore", "delete"] : [];
+/**
+ * A settled task's menu: Reopen and Delete where the connection writes, else nothing. With `task`,
+ * what the engine says this person can't do with it is left out.
+ */
+export function archivedMenuItems(
+  writes: boolean,
+  task: Pick<ArchivedTask, "cantChange" | "cantDelete"> = {},
+): ArchivedMenuItem[] {
+  if (!writes) return [];
+  return [
+    ...(task.cantChange ? [] : (["restore"] as const)),
+    ...(task.cantDelete ? [] : (["delete"] as const)),
+  ];
 }
 
 export const TASK_MENU_WORDS = {

@@ -71,10 +71,27 @@ export const SETTINGS_RULES = settingsRules(
     "reads a subscription's models again; add_subscription adds a named one of Claude Code or " +
     "Codex, such as Work, and its answer says whether sign_in_agent opens its sign-in page in " +
     "the same turn; " +
+    "install_agent installs Claude Code or Codex on the bot's computer when the person asks for " +
+    "it, and its answer says the same; " +
     "sign_in_agent opens a subscription's sign-in page on the bot's computer when the person asks " +
-    "for it, and they sign in there, never in the chat. " +
+    "for it, and they sign in there, never in the chat; " +
+    "set_new_bots_start chooses the subscription an agent's new bots start on; " +
+    "rename_subscription gives a named one another name; remove_subscription removes a named " +
+    "one, moving its bots, after a card the person allows; set_run_time_limit sets how many minutes " +
+    "any bot's reply may take before it is stopped; copy_bot copies one of the person's bots under " +
+    "another name, and delete_bot deletes one, which always asks them first and keeps its folder. " +
+    "check_for_update looks for a newer Clawtrate for the computer you run on, update_clawtrate " +
+    "updates it there once no bot is at work, or at once after a card, and cancel_update calls off " +
+    "one that still waits. " +
+    "list_devices lists the phones and computers paired with the computer you run on, and " +
+    "rename_device renames one; remove_device removes one and turn_sharing_off removes them all, " +
+    "each after a card. Making a setup code, turning sharing on and saying which devices are the " +
+    "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
+    "under Connect a phone, and This is mine or Not mine under Paired devices. " +
     "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
-    "connect_computer_again connects one of them again: that app does it, only when the owner asks.",
+    "connect_computer_again connects one of them again, rename_computer gives one a name, and " +
+    "add_computer adds one found on that Mac, and remove_computer removes one, after a card the " +
+    "person allows: that app does it, only when the owner asks.",
 );
 
 /**
@@ -88,6 +105,11 @@ const toolsRules = (elsewhere: boolean) =>
   "set_fast_mode turns your own fast mode off, never on; set_run_limit lowers your own daily run " +
   "limit when the person asks you to, never raises it, and set_week_limit does the same for your " +
   "weekly limit in tokens; " +
+  (elsewhere
+    ? ""
+    : "set_messages_from stops another bot messaging you, set_reads_about_you stops you reading " +
+      "About you, and ask_again makes you ask again before something the person always allowed; " +
+      "to give back what the first two took, each asks the person on a card; ") +
   (elsewhere ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +

@@ -1,11 +1,16 @@
 // The engine's own update from the app (`engineUpdate`, packages/engine-client/src/engine-update.ts)
 // in the words the title bar's panel and Settings › Updates show: one card for each phase.
 
-import type { ClawtrateState, EngineUpdateFailure } from "@clawtrate/core";
+import type { ClawtrateState, EngineUpdateFailure, EngineUpdateState } from "@clawtrate/core";
+import { UPDATE_REASONS, updateBusy } from "@clawtrate/engine/update-words";
 import { machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
 export const ENGINE_RESTARTING = "Engine restarting…";
+
+/** The person chose to update once the bots finish, or the engine's own update waits for them. */
+export const waitsForBots = (update: EngineUpdateState | undefined): boolean =>
+  update?.phase === "waiting" || (update?.phase === "updating" && update.waitsForBots === true);
 
 /** `engineBehind`'s answer: the engine's computer and version, and the app's. */
 type Behind = { computer: string; version: string; app: string };
@@ -26,23 +31,17 @@ const FAILURES: Record<
   EngineUpdateFailure,
   { why: (on: string, On: string) => EngineLine; retry: boolean }
 > = {
-  "no-feed": { why: () => "Couldn't reach the update server.", retry: true },
-  "bad-signature": {
-    why: () => "The download wasn't signed by Clawtrate, so it wasn't installed.",
-    retry: true,
-  },
-  "bad-feed": { why: () => "The update server's answer couldn't be read.", retry: true },
+  "no-feed": { why: () => UPDATE_REASONS["no-feed"], retry: true },
+  "bad-signature": { why: () => UPDATE_REASONS["bad-signature"], retry: true },
+  "bad-feed": { why: () => UPDATE_REASONS["bad-feed"], retry: true },
   "no-file": {
     why: () => "There's no engine release for this kind of computer yet.",
     retry: false,
   },
   "not-newer": { why: () => "The newest release is older than this engine.", retry: false },
-  "bad-download": { why: () => "The download didn't finish intact.", retry: true },
-  "bad-package": {
-    why: () => "The download didn't pass its checks, so it wasn't installed.",
-    retry: true,
-  },
-  busy: { why: (on) => `Another update is already running on ${on}.`, retry: true },
+  "bad-download": { why: () => UPDATE_REASONS["bad-download"], retry: true },
+  "bad-package": { why: () => UPDATE_REASONS["bad-package"], retry: true },
+  busy: { why: (on) => updateBusy(`on ${on}`), retry: true },
   root: {
     why: () => "The engine runs as an administrator account, so it can't update itself.",
     retry: false,
@@ -142,8 +141,14 @@ export function engineCard(
       case "updating":
         return {
           title: `Updating the engine on ${on}…`,
-          line: "Downloading and checking the new version.",
-          actions: [],
+          line: update.waitsForBots
+            ? "Waiting for the bots to finish before restarting. Updating now stops them."
+            : "Downloading and checking the new version.",
+          // Not while the connection is lost: Update now couldn't reach the engine.
+          actions:
+            update.waitsForBots && state.connection.status === "connected"
+              ? [{ label: "Update now", send: "now" }]
+              : [],
           busy: true,
         };
       case "restarting":

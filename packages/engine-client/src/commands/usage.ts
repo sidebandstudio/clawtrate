@@ -70,7 +70,7 @@ export const USAGE_COMMANDS = {
     const subscriptions = await subscriptionsOf(client);
     // What came may be another engine's: the screen's stamp is checked again.
     heldTo(client, command.stamp);
-    return limitsOf(subscriptions, (agent) => client.offers(agent));
+    return limitsOf(subscriptions, (agent) => client.offers(agent), client.toldLimits());
   },
   async readWorkCounts(command, { client }): Promise<WorkCounts> {
     heldTo(client, command.stamp);

@@ -115,6 +115,14 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     });
   }
 
+  /** The email cards open on the account now, each still waiting for the person. */
+  const waitingMail = (id: string) => record.view((state) => state.waitingMail(id));
+
+  /**
+   * Records the account as it is now. One that needs to sign in again, whoever ended its sign-in,
+   * closes each email still waiting on it in the same transaction. Their calls are told once it is
+   * kept.
+   */
   function report(
     previous: Account | undefined,
     data: Pick<ShellConnection, "address" | "scopes" | "state" | "connectedAt" | "scopeLoss">,
@@ -122,6 +130,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     subjectKey?: string,
     more: Payload = {},
   ) {
+    const waiting = previous && data.state === "needs-reconnect" ? waitingMail(previous.id) : [];
     const { receipt } = record.commit({
       id: randomUUID(),
       kind: "connection.record",
@@ -135,6 +144,9 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         scopes: data.scopes,
         ...(data.scopeLoss?.length && { scopeLoss: data.scopeLoss }),
         ...(previous ? { id: previous.id, ifChange: previous.reported } : { connectedBy: created }),
+        ...(waiting.length && {
+          closes: waiting.map(({ turnId, id }) => ({ turnId, requestId: id })),
+        }),
         ...more,
       },
     });
@@ -497,10 +509,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     return { refused: "Reconnect this account." };
   }
 
-  /** The email cards open on the account now, each still waiting for the person. */
-  const waitingMail = (id: string) => record.view((state) => state.waitingMail(id));
-  // The record closed a card nobody answered, as a disconnect or the owner turning sending off
-  // does: its call is told once that is kept, and only its call.
+  // The record closed a card nobody answered, as a disconnect, a sign-in that ended or the owner
+  // turning sending off does: its call is told once that is kept, and only its call.
   const unsubscribe = record.subscribe(({ kind, payload }) => {
     if (kind !== "request.changed" || payload.status !== "dismissed") return;
     if ((payload.action as RequestAction | undefined)?.mail?.state === "refused")
@@ -601,12 +611,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
    * here, before or after a restart; only an explicit retry or removal does.
    */
   function stopAccess(previous: Account) {
-    const waiting = waitingMail(previous.id);
     report(previous, { ...previous, state: "needs-reconnect" }, undefined, undefined, {
       revokePending: true,
-      ...(waiting.length && {
-        closes: waiting.map(({ turnId, id }) => ({ turnId, requestId: id })),
-      }),
     });
   }
 

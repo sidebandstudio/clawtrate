@@ -673,6 +673,33 @@ describe("the transcript", () => {
     });
     expect(transcript.items.map((item) => [item.role, item.id])).toEqual([["user", "m1"]]);
   });
+
+  it("#4124: a question that arrives in an open chat keeps its program's mark that the answer is a secret", () => {
+    const asked = (requestId: string, more: Record<string, unknown>) =>
+      event("request.changed", {
+        turnId: "u2",
+        requestId,
+        kind: "question",
+        prompt: "Which key?",
+        options: [],
+        status: "open",
+        ...more,
+      });
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u2",
+      }),
+      event("turn.began", { turnId: "u2", canSteer: false }),
+      asked("key", { secret: true }),
+      asked("other", {}),
+    ]);
+    const { questions } = transcriptOf("t1", record, 5);
+    expect(questions.map((card) => card.questions[0]?.secret)).toEqual([true, undefined]);
+  });
 });
 
 describe("F-721: an approval's action and when it was answered", () => {
@@ -721,6 +748,33 @@ describe("F-721: an approval's action and when it was answered", () => {
       expect.objectContaining({ id: "u3:a", answeredAt: answered.occurredAt }),
     ]);
   });
+});
+
+it("#5046: an approval that arrives in an open chat says why the bot asks and that only the owner may allow it, as after a reload", () => {
+  const options = [
+    { id: "accept", label: "Allow" },
+    { id: "decline", label: "Decline" },
+  ];
+  const asked = (requestId: string, more: Record<string, unknown>) =>
+    event("request.changed", {
+      ...{ turnId: "u3", requestId, kind: "approval", prompt: "Open the garden calendar" },
+      ...{ options, status: "open", ...more },
+    });
+  const record = applyEvents(empty, [
+    event("message.sent", {
+      ...{ messageId: "m1", role: "person", text: "Hi", ordinal: 1, startsTurn: "u3" },
+    }),
+    event("turn.began", { turnId: "u3", canSteer: false }),
+    asked("rule", { ruleAsked: true }),
+    asked("owner", { ownerOnly: true }),
+    asked("other", {}),
+  ]);
+  const cards = transcriptOf("t1", record, 5).approvals;
+  expect(cards.map(({ ruleAsked, ownerOnly }) => [ruleAsked, ownerOnly])).toEqual([
+    [true, undefined],
+    [undefined, true],
+    [undefined, undefined],
+  ]);
 });
 
 it("#4211: a call waiting for approval is its waiting card, then runs again once answered", () => {
@@ -884,6 +938,53 @@ it("#3348: Allow on a saved Mac grant waits for the verified installation on tha
   const stopped = applyEvents(record, [closed, result]);
   expect(transcriptOf("t1", stopped, 5).approvals[0]?.action?.macAccess).toBe("checking");
   expect(applyEvents(empty, [result]).requests).toEqual([]);
+});
+
+it("#4187: an open card whose chat's accounts were closed says so, and asks for what it did", () => {
+  const ids = { turnId: "u1", requestId: "a1" };
+  const action = { kind: "command", command: "ls" };
+  const asked = (given?: object) =>
+    event("request.changed", {
+      ...ids,
+      kind: "approval",
+      prompt: "ls",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Don't allow" },
+      ],
+      status: "open",
+      ...(given && { action: given }),
+    });
+  const card = (given?: object) => {
+    const events = [asked(given), event("request.accounts-closed", ids)];
+    return transcriptOf("t1", applyEvents(empty, events), 5).approvals[0]!;
+  };
+  expect(card({ ...action, closesAccounts: true })).toMatchObject({
+    status: "pending",
+    accountsClosed: true,
+  });
+  expect(card({ ...action, closesAccounts: true }).action).toEqual(action);
+  expect(card()).toMatchObject({ status: "pending", accountsClosed: true });
+  expect(card()).not.toHaveProperty("action");
+});
+
+it("#4187: the card that asked for an account, closed with the accounts, keeps that it was", () => {
+  const ids = { turnId: "u1", requestId: "clawtrate:account:c1" };
+  const asked = event("request.changed", {
+    ...ids,
+    kind: "approval",
+    prompt: "Can Ada use ada@example.com for this request from Slack?",
+    options: [
+      { id: "allow_request", label: "Allow for this request" },
+      { id: "decline", label: "Don't allow" },
+    ],
+    status: "open",
+    action: { kind: "access" },
+  });
+  const closed = [event("request.accounts-closed", ids), event("request.closed", ids)];
+  const { approvals, questions } = transcriptOf("t1", applyEvents(empty, [asked, ...closed]), 5);
+  expect(approvals).toEqual([]);
+  expect(questions).toMatchObject([{ status: "closed", raw: { accountsClosed: true } }]);
 });
 
 describe("steps", () => {
@@ -1192,6 +1293,18 @@ describe("the shell and the connection", () => {
     expect(folded({})).not.toHaveProperty("keptAlways");
   });
 
+  it("#4320: carries what a bot asks about first and what else it can be asked about, and nothing from an engine that doesn't say", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    const says = {
+      askFirst: ["mcp__mail__send"],
+      canAsk: { without: ["send_file"], connected: "needs-update" as const },
+    };
+    expect(folded(says)).toMatchObject(says);
+    for (const key of ["askFirst", "canAsk"]) expect(folded({})).not.toHaveProperty(key);
+  });
+
   it("keeps every part the shell did not change", () => {
     const first = foldShell(initialState, shell("Garden"), read);
     expect(first.tasksByBot.ada?.map((each) => [each.key, each.status])).toEqual([
@@ -1271,7 +1384,9 @@ describe("the shell and the connection", () => {
   it("#4124: carries whether Tailscale serves the engine and could, once the engine has looked", () => {
     const tunnelOf = (state: typeof initialState) => state.connection.tunnel;
     const with$ = (
-      tunnel: { on: boolean; available: boolean; reason?: "not-found" | "failed" } | undefined,
+      tunnel:
+        | { on: boolean; available: boolean; reason?: "not-found" | "failed" | "unavailable" }
+        | undefined,
       from = initialState,
     ) =>
       foldShell(
@@ -1286,6 +1401,8 @@ describe("the shell and the connection", () => {
     expect(with$({ on: false, available: false }).connection).not.toHaveProperty("tunnel");
     const missing = with$({ on: false, available: false, reason: "not-found" });
     expect(tunnelOf(missing)).toEqual({ on: false, available: false });
+    // As a paired device is told it (#5015).
+    expect(with$({ on: false, available: false, reason: "unavailable" }, missing)).toBe(missing);
     const ready = with$({ on: false, available: true }, missing);
     expect(tunnelOf(ready)).toEqual({ on: false, available: true });
     expect(with$({ on: false, available: true }, ready)).toBe(ready);
@@ -1310,7 +1427,8 @@ describe("the shell and the connection", () => {
     const on = foldShell(initialState, { ...shell("Garden"), work: moving }, read);
     expect(on.engineWork).toEqual(moving);
     expect(foldShell(on, { ...shell("Garden"), work: moving }, read)).toBe(on);
-    const moved = { ...moving, move: { ...moving.move, moved: 1, state: "moved" as const } };
+    const bots = [{ id: "wren", name: "Wren", closedToAll: true as const }];
+    const moved = { ...moving, move: { ...moving.move, bots, moved: 1, state: "moved" as const } };
     delete (moved.move as { waitsForAllow?: true }).waitsForAllow;
     expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
     // An engine that moves no bots of this computer, as another computer's, gives no `work`.
@@ -3111,6 +3229,24 @@ describe("a bot's questions and the person's answers", () => {
     expect(transcript.questions.map((card) => [card.status, card.answers])).toEqual([
       ["pending", null],
     ]);
+  });
+
+  it("#3617: a question open again no longer says who answered it", () => {
+    const answered = applyEvents(empty, [
+      ...started,
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "tulips" } }),
+      person("a1", `Answer to "${ROSES}": Tulips`, 4, {
+        startsTurn: "u2",
+        byClient: true,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+    ]);
+    const requests = answered.requests.map((each) => ({ ...each, answeredBy: { name: "sam" } }));
+    const cancelled = event("turn.cancelled", { turnId: "u2", messageId: "a1" });
+    const [open] = applyEvents({ ...answered, requests }, [cancelled]).requests;
+    expect(open).toMatchObject({ status: "open", answer: null });
+    expect(open).not.toHaveProperty("answeredBy");
   });
 
   it("#4331: an answer an archive set aside stays with its question, answered, and waits on no turn", () => {

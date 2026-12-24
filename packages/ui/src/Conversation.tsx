@@ -79,13 +79,14 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
+import { ClosedChat, type StopThere } from "./ClosedChat.tsx";
 import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
 import { NeedsSubscriptionLine } from "./bots/WorksOn.tsx";
-import { offerScope } from "./bots/setup-offers.ts";
+import { NOT_NOW, offerScope } from "./bots/setup-offers.ts";
 import { NewBotLines } from "./bots/NewBotLine.tsx";
 import {
   askWords,
@@ -102,7 +103,7 @@ import {
   sendRequestWords,
   type UnsentDraft,
 } from "./bots/first-request.ts";
-import { TeamHeading } from "./TeamChat.tsx";
+import { TEAM_CHAT_WORDS, TeamHeading } from "./TeamChat.tsx";
 import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
@@ -145,6 +146,7 @@ import {
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
+  composerFor,
   currentRun,
   folderExplains,
   heldByEngine,
@@ -156,6 +158,7 @@ import {
   phraseCallOf,
   resentCopies,
   sendingLineFor,
+  shelfMessages,
   statusLineFor,
   steersOutside,
   withOpenQuestions,
@@ -196,7 +199,7 @@ import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon, ScreenIcon } from ".
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { RunsUsedLine } from "./bots/RunLimit.tsx";
-import { SettingLine } from "./bots/SettingLine.tsx";
+import { SettingChangeLine, SettingLine } from "./bots/SettingLine.tsx";
 import { HandedCard } from "./cards/HandedCard.tsx";
 import { withoutCardAnswers } from "./hand-to.ts";
 import { UpdateLine } from "./UpdateLine.tsx";
@@ -217,6 +220,7 @@ import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
 import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
+import { NO_BOTS_WORDS, sentBy, takesChats } from "./whose.ts";
 import { citedPlace } from "./work/cited-place.ts";
 import type { Handed } from "./work/reader-steps.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
@@ -286,6 +290,7 @@ const Turn = memo(function Turn({
   incomplete = false,
   starter = null,
   to,
+  named = false,
 }: {
   taskKey: string;
   item: TranscriptItem;
@@ -295,11 +300,14 @@ const Turn = memo(function Turn({
   starter?: Starter | null;
   /** In a bot team's open chat, the one bot a person's message named with "@". */
   to?: string | undefined;
+  /** With a team, the first of someone else's messages in a row: their name stands over it. */
+  named?: boolean;
 }) {
   if (item.brief && starter)
     return <BriefTurn text={itemText(item)} messageId={item.messageId} starter={starter} />;
   const role = item.role === "user" ? "user" : "assistant";
   const time = role === "user" && item.timestamp !== null ? fullDate(item.timestamp) : undefined;
+  const by = sentBy(item.from);
   return (
     <div
       className="turn"
@@ -315,6 +323,11 @@ const Turn = memo(function Turn({
     >
       {item.replyTo && <ReplyQuote item={item} />}
       {item.answers && <QuestionQuote item={item} />}
+      {named && by !== null && (
+        <div className="msg-caption" data-over="" data-testid="message-from">
+          <span>{by}</span>
+        </div>
+      )}
       {item.via && (
         <div className="msg-caption" data-over="" data-testid="message-via">
           <span>From {SERVICE_NAMES[item.via]}</span>
@@ -340,6 +353,7 @@ const Turn = memo(function Turn({
                   role: "user",
                   text: itemText(item),
                   cut: userCut(item),
+                  from: item.from,
                 }
               : null
           }
@@ -354,7 +368,12 @@ const Turn = memo(function Turn({
           >
             {item.blocks.some((block) => block.kind === "text" && block.text.trim()) && (
               <SentLinksContext.Provider
-                value={{ links: item.links ?? [], messageId: item.messageId ?? null, taskKey }}
+                value={{
+                  links: item.links ?? [],
+                  // Nothing to unlink on a message this person can't change.
+                  messageId: item.cantChange ? null : (item.messageId ?? null),
+                  taskKey,
+                }}
               >
                 {item.blocks.map((block, i) => {
                   if (block.kind !== "text" || !block.text.trim()) return null;
@@ -371,7 +390,7 @@ const Turn = memo(function Turn({
                             className="msg"
                             data-role={role}
                             role="group"
-                            aria-label="You"
+                            aria-label={by ?? "You"}
                             tabIndex={-1}
                           >
                             <div className="bubble" title={time}>
@@ -761,6 +780,7 @@ const TranscriptView = memo(function TranscriptView({
       transcript,
       botName: bot.name,
       canOperate: liveOptions.interactive,
+      canReact: liveOptions.mayReact,
       connected: liveOptions.connected,
       openThread,
       announce: onAnnounce,
@@ -770,6 +790,7 @@ const TranscriptView = memo(function TranscriptView({
       transcript,
       bot.name,
       liveOptions.interactive,
+      liveOptions.mayReact,
       liveOptions.connected,
       openThread,
       onAnnounce,
@@ -828,7 +849,7 @@ const TranscriptView = memo(function TranscriptView({
   // history section by an earlier page is drawn anew and opens as it was.
   const [openedCalls] = useState<OpenedCalls>(() => new Set());
   // Good call and Bad call write, as a reaction does: offered to a connection that may operate.
-  const callWrites = liveOptions.interactive && liveOptions.connected;
+  const callWrites = liveOptions.mayReact === true && liveOptions.connected;
   // The task's scroller, kept through its states (`TaskTranscript`), found from this view's own
   // mark in it before anything else here reads it.
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -1374,6 +1395,8 @@ const TranscriptView = memo(function TranscriptView({
     const held = new Set(
       items.flatMap((item) => (item.files ?? []).flatMap((file) => file.artifactId ?? [])),
     );
+    /** Who sent the row before, when that was someone else's message. */
+    let lastBy: string | null = null;
     for (const [index, item] of items.entries()) {
       // A message sent straight to another bot asked this task's bot nothing.
       if (item.role === "user" && !item.handedTo)
@@ -1436,6 +1459,9 @@ const TranscriptView = memo(function TranscriptView({
       }
       if (at !== null) previous = at;
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
+      const by = item.handedTo ? null : sentBy(item.from);
+      const named = by !== lastBy;
+      if (!live.echoes.has(item.id)) lastBy = by;
       rows.push(
         <CardSlot key={item.id} item={item}>
           {item.team && item.team.kind !== "to" ? (
@@ -1455,6 +1481,11 @@ const TranscriptView = memo(function TranscriptView({
             />
           ) : item.limitLowered ? (
             <SettingLine line={item.limitLowered} bot={bot.name} />
+          ) : item.settingChange ? (
+            <SettingChangeLine
+              change={item.settingChange}
+              text={item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(" ")}
+            />
           ) : item.engineLine ? (
             <EngineLine
               line={item.engineLine}
@@ -1479,6 +1510,7 @@ const TranscriptView = memo(function TranscriptView({
               incomplete={live.incomplete.has(item.id)}
               starter={starter}
               to={item.team?.kind === "to" ? item.team.botId : undefined}
+              named={named}
             />
           )}
         </CardSlot>,
@@ -1884,6 +1916,8 @@ type LiveOptions = {
   /** What the task shows is this connection's (`statusLineFor`): otherwise live work is last seen. */
   current: boolean;
   interactive: boolean;
+  /** Reacting to a message, where it isn't `interactive` that says so: with a bot closed to them. */
+  mayReact?: boolean;
   /** What this connection may act on: "Needs you" points only at a card it can answer. */
   may: { canApprove: boolean; canAnswer: boolean };
   /** Ask for the interactive tier; null where the host never asks (pinned read-only). */
@@ -2326,7 +2360,7 @@ export function Conversation({
   toggleRef,
   strip,
   refreshNote,
-  interactive,
+  interactive: operates,
   connection,
   online,
   current,
@@ -2400,7 +2434,7 @@ export function Conversation({
   strip: ReactNode;
   /** The open task failed to refresh, and that is the conversation's news, not the strip's. */
   refreshNote: boolean;
-  /** This connection may send, stop and answer (`canOperate`). */
+  /** This connection may send, stop and answer (`canOperate`), with a bot this person may use. */
   interactive: boolean;
   connection: ConnectionState;
   /** The gateway is connected, so a task without a transcript can load. */
@@ -2581,18 +2615,21 @@ export function Conversation({
   // conversation while the bot has no conversation at all, which is a stand-in with nothing on the
   // gateway yet (docs/design/bot-opens-main.md).
   const firstRun = !!onFirstBot && (!task || (task.isMain === true && taskCount === 0));
+  // A bot that takes none of this person's messages: read here, with why in the composer's place.
+  const closed = !!bot && !takesChats(bot);
+  const interactive = operates && !closed;
   // The bot's main conversation is the bot: its name alone. A task adds its title.
   // The view kept of the machine, shown while it answers: Send waits until this task's own read.
   const { saved } = connection;
   // Each task this window saw writable and in sync on the engine, kept by the shell
   // (`nextConfirmations`): such a chat keeps its composer while its connection comes back, and Send
   // waits (`reconnectHold`), also after Settings or Routines covered it meanwhile.
-  const confirmation = task ? confirmedNow(connection, interactive, transcript) : null;
+  const confirmation = task ? confirmedNow(connection, operates, transcript) : null;
   const confirmed = task ? confirmations.get(task.key) : undefined;
   const reconnecting = task
     ? reconnectHold({
         connection,
-        interactive,
+        interactive: operates,
         confirmed: confirmation ?? confirmed,
         transcript,
       })
@@ -2695,6 +2732,7 @@ export function Conversation({
   const { canApprove, canAnswer } = connection;
   // What waits here from Slack and Discord, beside the run's own requests (#4187).
   const serviceLinks = useClawtrateSelector((s) => s.serviceLinks);
+  const cantMakeBots = useClawtrateSelector((s) => s.cantMakeBots === true);
   const serviceWaits = useServiceWaits(task, transcript?.runs, connection, serviceLinks);
   const services = useMemo(() => openWaits(serviceWaits.waits), [serviceWaits.waits]);
   const review = useCallback(() => {
@@ -2771,6 +2809,7 @@ export function Conversation({
       connected: online,
       current,
       interactive,
+      mayReact: operates,
       may: { canApprove, canAnswer },
       services,
       onRequestAccess: mayRequestAccess
@@ -2788,6 +2827,7 @@ export function Conversation({
       online,
       current,
       interactive,
+      operates,
       canApprove,
       canAnswer,
       services,
@@ -3043,8 +3083,14 @@ export function Conversation({
         />
       ) : (
         <EmptyState
-          title="No bots to show"
-          body={connection.engine ? null : "This gateway has no bots yet."}
+          title={cantMakeBots ? NO_BOTS_WORDS.title : "No bots to show"}
+          body={
+            cantMakeBots
+              ? NO_BOTS_WORDS.who
+              : connection.engine
+                ? null
+                : "This gateway has no bots yet."
+          }
         />
       );
   } else if (taskCount === 0 && !task) {
@@ -3164,10 +3210,17 @@ export function Conversation({
         >
           {setupAsk.request === undefined ? askWords(bot.name) : sendRequestWords(bot.name)}
         </button>
+        {setupAsk.request !== undefined && (
+          <button type="button" className="button" data-variant="quiet" onClick={setupAsk.drop}>
+            {NOT_NOW}
+          </button>
+        )}
       </EmptyState>
     );
   } else if (itemCount === 0 && !hasLive && openTeam && team) {
     body = <TeamStart team={team} chat={task.teamChat!} />;
+  } else if (itemCount === 0 && !hasLive && closed) {
+    body = <EmptyState under bot={bot} title="Nothing here yet" body={null} />;
   } else if (itemCount === 0 && !hasLive && task.isMain === true && !firstConversation) {
     body = <MainEmpty bot={bot} connection={connection} />;
   } else if (itemCount === 0 && !hasLive) {
@@ -3237,7 +3290,18 @@ export function Conversation({
     );
   }
 
-  const hasComposer = !firstRun && (interactive || saved || reconnecting !== null);
+  // As the composer offers it: what runs there now, or anyone still at work in a bot team's chat.
+  const stopsThere = (): StopThere | null => {
+    if (!task || !bot || !closed || !operates || !online || held !== null) return null;
+    const { key } = task;
+    if (team)
+      return task.teamChat?.atWork
+        ? { name: TEAM_CHAT_WORDS.stop(team.name), command: { type: "stopBotTeam", key } }
+        : null;
+    const run = composerFor(transcript, { bot: bot.name, connected: true, chosen: null }).stoppable;
+    return run && { name: `Stop ${bot.name}`, command: { type: "stopRun", key, runId: run.id } };
+  };
+  const hasComposer = !firstRun && !closed && (interactive || saved || reconnecting !== null);
   const notes = task && !firstRun && bot && (
     <>
       <UsageNotes bot={bot} />
@@ -3494,13 +3558,31 @@ export function Conversation({
           )}
         </>
       )}
+      {task && !firstRun && bot && !operates && !saved && reconnecting === null && !awayFromOwn && (
+        <AccessBar bot={bot.name} connection={connection} />
+      )}
       {task &&
         !firstRun &&
         bot &&
-        !interactive &&
-        !saved &&
-        reconnecting === null &&
-        !awayFromOwn && <AccessBar bot={bot.name} connection={connection} />}
+        closed &&
+        (operates || saved || reconnecting !== null || awayFromOwn) && (
+          <ClosedChat
+            key={task.key}
+            bot={bot.name}
+            stop={stopsThere()}
+            waiting={{
+              messages: shelfMessages(transcript),
+              scope: draftScope,
+              place: {
+                gatewayId: connection.gatewayId,
+                taskKey: task.key,
+                sessionId: transcript?.sessionId || undefined,
+              },
+              offline: !online || held !== null,
+            }}
+            onAnnounce={onAnnounce}
+          />
+        )}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>

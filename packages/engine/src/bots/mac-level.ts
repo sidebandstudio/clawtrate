@@ -5,6 +5,7 @@
 // control clears every yes, so the next use of the Mac asks.
 import type { Decider, NewEvent, Projector, StateView, Turn } from "../types.ts";
 import type { MacLevel } from "../wire/frames.ts";
+import { macAccessWritten, macLevelOf, onThisMac } from "./mac-access.ts";
 import { SETTING_CHANGED_SINCE, SETTING_NOTHING_TO_UNDO } from "./own-settings.ts";
 import { goesOn, personWroteTurn } from "./stop-asking.ts";
 
@@ -25,6 +26,10 @@ export const MAC_LEVEL_WORDS = {
   onlyThePerson:
     "You can't ask for this here. Only the person can choose View and control for you, in " +
     "Settings, under Computer use. Tell them where it is. Nothing was changed.",
+  onlyTheOwner:
+    "Only the owner can change what you may do on this Mac, and this run has words in it that " +
+    "aren't known to be theirs. They can change it in Settings › Computer use. Nothing was " +
+    "changed.",
   given:
     "The person chose View and control for you. Your next use of the Mac asks them once more " +
     "before it starts.",
@@ -40,20 +45,12 @@ export const MAC_LEVEL_WORDS = {
   notAnswered: "This call ended before the person answered. Nothing was changed.",
 } as const;
 
-export const macLevelOf = (bot: { macViewOnly: boolean }): MacLevel =>
-  bot.macViewOnly ? "view" : "control";
-
-/** The bot, when it is ready and works on this engine's own Mac. */
-function onThisMac(state: StateView, botId: unknown) {
-  const bot = typeof botId === "string" ? state.bot(botId) : undefined;
-  return bot?.status === "ready" && bot.worksOn === null ? bot : undefined;
-}
-
 /** The bot at `level`, with its open card for more closed, as that asks about the level before. */
 function levelTo(
   state: StateView,
   botId: string,
   level: MacLevel,
+  commandId: string,
   more: { changeId?: string; keep?: true } = {},
 ): NewEvent[] {
   const card = state.macControlCard(botId);
@@ -74,7 +71,11 @@ function levelTo(
         },
       ]
     : [];
-  return [{ kind: "computer.level.changed", payload: { botId, level, ...more } }, ...closed];
+  return [
+    { kind: "computer.level.changed", payload: { botId, level, ...more } },
+    ...closed,
+    ...macAccessWritten(state, botId, commandId),
+  ];
 }
 
 /** Why the turn's bot can't put its card for control up now; undefined when it can. */
@@ -107,17 +108,17 @@ const NONE = { events: [], effects: [] };
 
 export const MAC_LEVEL_DECIDERS: Record<string, Decider> = {
   /** The person's choice in Settings. The level it has already changes nothing. */
-  "computer.level"(state, { payload }) {
+  "computer.level"(state, { id, payload }) {
     const bot = onThisMac(state, payload.botId);
     const { level } = payload;
     if (bot === undefined || (level !== "view" && level !== "control"))
       return { refused: MAC_LEVEL_WORDS.cantHere };
     if (macLevelOf(bot) === level) return NONE;
-    return { events: levelTo(state, bot.id, level), effects: [] };
+    return { events: levelTo(state, bot.id, level, id), effects: [] };
   },
 
   /** The bot's own change to View only, said in a line in its task. The line's message names it. */
-  "computer.level.own"(state, { payload }, newId) {
+  "computer.level.own"(state, { id, payload }, newId) {
     const bot = onThisMac(state, payload.botId);
     const task = typeof payload.taskId === "string" ? state.task(payload.taskId) : undefined;
     if (bot === undefined || task?.botId !== bot.id) return { refused: MAC_LEVEL_WORDS.cantHere };
@@ -135,14 +136,14 @@ export const MAC_LEVEL_DECIDERS: Record<string, Decider> = {
         line: { kind: "mac-view-only", botId: bot.id, changeId, undone: false },
       },
     };
-    return { events: [...levelTo(state, bot.id, "view", { changeId }), said], effects: [] };
+    return { events: [...levelTo(state, bot.id, "view", id, { changeId }), said], effects: [] };
   },
 
   /**
    * The person's Undo of the bot's own change, while no newer change of the level stands: control
    * again, with the yes that was given for it and still stands. One given for looking since is gone.
    */
-  "computer.level.undo"(state, { payload }) {
+  "computer.level.undo"(state, { id, payload }) {
     const bot = onThisMac(state, payload.botId);
     if (bot === undefined) return { refused: MAC_LEVEL_WORDS.cantHere };
     const { changeId } = payload;
@@ -157,14 +158,17 @@ export const MAC_LEVEL_DECIDERS: Record<string, Decider> = {
       taskId: message!.taskId,
       payload: { changeId },
     };
-    return { events: [...levelTo(state, bot.id, "control", { keep: true }), undone], effects: [] };
+    return {
+      events: [...levelTo(state, bot.id, "control", id, { keep: true }), undone],
+      effects: [],
+    };
   },
 
   /**
    * The bot's call, once the person answered its card for control: the level goes up with the card
    * marked so, in one commit. Anything that no longer holds closes the card with nothing changed.
    */
-  "computer.level.given"(state, { payload }) {
+  "computer.level.given"(state, { id, payload }) {
     const { turnId, requestId } = payload;
     if (typeof turnId !== "string" || typeof requestId !== "string") return NONE;
     const request = state.request(turnId, requestId);
@@ -187,7 +191,7 @@ export const MAC_LEVEL_DECIDERS: Record<string, Decider> = {
         action: { ...action, macControl: "given" },
       },
     };
-    return { events: [...levelTo(state, bot.id, "control"), given], effects: [] };
+    return { events: [...levelTo(state, bot.id, "control", id), given], effects: [] };
   },
 };
 

@@ -14,6 +14,7 @@ import type { ChatFile, Transcript, TranscriptItem } from "@clawtrate/core";
 import { useClawtrateState } from "../bridge.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
+import { draftScopeOf } from "../legacy-drafts.ts";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
 import {
@@ -407,6 +408,7 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   return (
     <PageSheet
       {...props}
+      home={`${draftScopeOf(connection) ?? ""}|${taskKey}`}
       file={offered.at(-1) ?? file}
       earlier={offered.slice(0, -1)}
       first={id}
@@ -474,6 +476,7 @@ const wayBack = (drawn: Drawn) =>
 
 function PageSheet({
   taskKey,
+  home,
   file,
   earlier,
   first,
@@ -483,6 +486,8 @@ function PageSheet({
   ...tools
 }: {
   taskKey: string;
+  /** The engine and the task its notes are kept by. */
+  home: string;
   /** The version asked for: the latest that didn't fail, of the page that begins with `first`. */
   file: ChatFile;
   /** Those before it that didn't fail, oldest first: the last that can be read stands in for it. */
@@ -835,7 +840,7 @@ function PageSheet({
                           } else if (version !== null) {
                             const { box, ...part } = report.pointed;
                             setHover(null);
-                            pickPart(version, part);
+                            pickPart(version, part, home);
                             // Where it is until the frame says so itself, as it does for each pin.
                             const open = draftOf(version);
                             if (open?.part.id === part.id && open.part.at?.start === part.at?.start)

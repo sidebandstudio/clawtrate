@@ -3,6 +3,7 @@
 // and light) and at phone width. Devbox's engine is 0.0.9, the app 0.1.0
 // (apps/desktop/src/fixture/engine-update.ts).
 import { test, type Page } from "@playwright/test";
+import type { BotHome, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -64,8 +65,10 @@ for (const [size, theme] of [
       const computer = updates.getByTestId("updates-computer");
       await expect(computer).toContainText("Devbox");
       await expect(computer.locator(".sp-line")).toHaveText("Engine 0.0.9");
-      await expect(updates.getByTestId("updates-computer-state")).toHaveText("Up to date");
-      // Up to date: the computer's row alone, no card under it.
+      await expect(updates.getByTestId("updates-computer-state")).toHaveText(
+        "No newer version yet",
+      );
+      // Nothing to update: the computer's row alone, no card under it.
       await expect(updates.getByRole("group", { name: "Engine update" })).toHaveCount(0);
       await picture(page, `settings-page-updates-${theme}-${size.name}.png`);
     });
@@ -109,6 +112,21 @@ test.describe("settings page updates states", () => {
     }
   });
 
+  test("#4658: an update that waits for bots says so on the title bar's button and the row, and Update now ends the wait", async ({
+    page,
+  }) => {
+    await openFixture(page, at("finishing"), "dark");
+    await expect(page.locator(".update-button:visible")).toHaveAccessibleName(
+      "Engine update waiting",
+    );
+    const updates = await openUpdates(page);
+    const state = updates.getByTestId("updates-computer-state");
+    await expect(state).toHaveText("Waiting for bots");
+    await picture(page, "settings-page-updates-finishing-dark-1440.png");
+    await updates.getByRole("button", { name: "Update now", exact: true }).click();
+    await expect(state).toHaveText("Restarting");
+  });
+
   test("#4658: a gateway has no Your computers", async ({ page }) => {
     await openFixture(page, `scene=main&gateway=on&${OTTO_DISK}&panel=closed`, "dark");
     const updates = await openUpdates(page);
@@ -116,3 +134,99 @@ test.describe("settings page updates states", () => {
     await expect(updates.getByTestId("updates-computer")).toHaveCount(0);
   });
 });
+
+/** Devbox, where the bots live, with this Mac and four more computers beside it, as the host says. */
+async function withComputers(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    const home = (id: string, change: Partial<BotHome>): BotHome => ({
+      id,
+      name: id,
+      kind: "code",
+      current: false,
+      connected: true,
+      gatewayId: `${id}-engine`,
+      bots: [],
+      tasksByBot: {},
+      ...change,
+    });
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      botHomeId: "Devbox",
+      botHomes: [
+        home("this Mac", { kind: "here", engineVersion: "0.1.0" }),
+        home("Devbox", {
+          current: true,
+          gatewayId: state.connection.gatewayId,
+          bots: state.bots,
+          tasksByBot: state.tasksByBot,
+        }),
+        home("homelab", { kind: "ssh", engineVersion: "0.0.9" }),
+        // Older too, and its own check found nothing newer.
+        home("studio", {
+          engineVersion: "0.0.9",
+          engineUpdate: { phase: "current", current: "0.0.9" },
+        }),
+        home("workshop", {
+          kind: "ssh",
+          engineVersion: "0.0.8",
+          engineUpdate: { phase: "updating", waitsForBots: true },
+        }),
+        home("attic", { connected: false }),
+      ],
+      connection: {
+        ...state.connection,
+        otherComputer: { name: "Devbox", host: "devbox.example", current: true, here: "this Mac" },
+      },
+    }));
+  });
+}
+
+for (const [size, theme] of [
+  [WIDE, "dark"],
+  [WIDE, "light"],
+  [PHONE, "dark"],
+] as const) {
+  test.describe(`settings page updates computers ${size.name} ${theme}`, () => {
+    test.use(contextFor(size, theme));
+
+    test("#4658: Your computers lists each computer with its engine's version, and a row opens that computer's page", async ({
+      page,
+    }) => {
+      await openFixture(page, at("current"), theme);
+      const updates = await openUpdates(page);
+      await withComputers(page);
+      const others = updates.getByTestId("updates-other-computer");
+      await expect(others.locator(".sp-title")).toHaveText([
+        "This Mac",
+        "homelab",
+        "studio",
+        "workshop",
+        "attic",
+      ]);
+      await expect(others.locator(".sp-line")).toHaveText([
+        "Engine 0.1.0",
+        "Engine 0.0.9",
+        "Engine 0.0.9",
+        "Engine 0.0.8",
+      ]);
+      await expect(updates.getByTestId("updates-other-computer-state")).toHaveText([
+        "Older than this app",
+        "No newer version yet",
+        "Waiting for bots",
+        "Offline",
+      ]);
+      await picture(page, `settings-page-updates-computers-${theme}-${size.name}.png`);
+
+      const title = settingsPage(page).locator("#b-section-title");
+      await others.nth(1).click();
+      await expect(title).toContainText("homelab");
+      await expect(title).toBeFocused();
+      // Back leads to the list of computers.
+      await page.getByRole("button", { name: "Back to Computers" }).click();
+      await expect(title).toHaveText("Computers");
+    });
+  });
+}

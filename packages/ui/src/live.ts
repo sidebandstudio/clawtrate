@@ -156,6 +156,8 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ],
   ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
+  ["copy_bot", ["copy a bot", "Copying a bot", "Copied a bot"]],
+  ["delete_bot", ["delete a bot", "Deleting a bot", "Deleted a bot"]],
   ["list_bot_teams", ["list your bot teams", "Listing your bot teams", "Listed your bot teams"]],
   ["propose_bot_team", ["propose a bot team", "Proposing a bot team", "Proposed a bot team"]],
   ["remember", ["remember something", "Remembering", "Remembered"]],
@@ -174,14 +176,54 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     "refresh_models",
     ["read the models again", "Reading the models again", "Read the models again"],
   ],
+  [
+    "remove_subscription",
+    ["remove a subscription", "Removing a subscription", "Removed a subscription"],
+  ],
+  [
+    "rename_subscription",
+    ["rename a subscription", "Renaming a subscription", "Renamed a subscription"],
+  ],
   ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
+  ["install_agent", ["install an agent", "Waiting for an agent to install", "Installed an agent"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  ["check_for_update", ["look for an update", "Looking for an update", "Looked for an update"]],
+  // It is set going: the task's own lines say whether it was made.
+  [
+    "update_clawtrate",
+    ["set Clawtrate to update", "Setting Clawtrate to update", "Set Clawtrate to update"],
+  ],
+  ["cancel_update", ["call off the update", "Calling off the update", "Called off the update"]],
   ["list_computers", ["list your computers", "Listing your computers", "Listed your computers"]],
   [
     "connect_computer_again",
     ["connect a computer again", "Connecting a computer again", "Connected a computer again"],
   ],
+  ["rename_computer", ["rename a computer", "Renaming a computer", "Renamed a computer"]],
+  ["add_computer", ["add a computer", "Adding a computer", "Added a computer"]],
+  ["remove_computer", ["remove a computer", "Removing a computer", "Removed a computer"]],
+  [
+    "list_devices",
+    ["list your paired devices", "Listing your paired devices", "Listed your paired devices"],
+  ],
+  ["rename_device", ["rename a device", "Renaming a device", "Renamed a device"]],
+  ["remove_device", ["remove a device", "Removing a device", "Removed a device"]],
+  ["turn_sharing_off", ["turn off sharing", "Turning off sharing", "Turned off sharing"]],
   ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
+  // A send and a start are their Messaged card once the engine has the record of it.
+  [
+    "list_t3_threads",
+    ["list the T3 Code threads", "Listing the T3 Code threads", "Listed the T3 Code threads"],
+  ],
+  [
+    "read_t3_thread",
+    ["read a T3 Code thread", "Reading a T3 Code thread", "Read a T3 Code thread"],
+  ],
+  ["send_to_t3_thread", ["message T3 Code", "Messaging T3 Code", "Messaged T3 Code"]],
+  [
+    "start_t3_thread",
+    ["start a T3 Code thread", "Starting a T3 Code thread", "Started a T3 Code thread"],
+  ],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -264,6 +306,17 @@ export function clawtrateToolRow(
       running: `Waiting for you to sign in to ${agent}`,
       done: `Signed in to ${agent}`,
       title: agent,
+    };
+  // A stopped run stopped waiting, never the install, so the words say it waits.
+  const program = code === "install_agent" ? titleText(call.engineTitle) : null;
+  if (program !== null)
+    return {
+      action: `install ${program}`,
+      running: `Waiting for ${program} to install`,
+      done: call.existed === true ? `Already installed ${program}` : `Installed ${program}`,
+      // A failed call may have left its installer running.
+      failed: `Tried to install ${program}`,
+      title: program,
     };
   // Who the engine recorded the saved draft is to; an engine from before it kept that says no one.
   const to = code === "save_gmail_draft" ? titleText(call.engineTitle) : null;
@@ -356,8 +409,16 @@ const TOOL_NOUNS: Record<string, string> = {
   start_brief: "Your brief",
   publish_brief: "Your brief",
   propose_brief: "Your brief",
+  install_agent: "An agent",
+  check_for_update: "Clawtrate",
+  update_clawtrate: "Clawtrate",
+  cancel_update: "Clawtrate",
   sign_in_agent: "An agent's sign-in",
   save_gmail_draft: "A draft",
+  list_t3_threads: "T3 Code threads",
+  read_t3_thread: "A T3 Code thread",
+  send_to_t3_thread: "T3 Code",
+  start_t3_thread: "T3 Code",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
@@ -769,6 +830,8 @@ export function composerFor(
     canAnswer?: boolean;
     /** The box holds words alone: with a file, a quote or a chip, Send holds it as a message. */
     wordsOnly?: boolean;
+    /** The engine can make a message wait beside a turn that would take it (`queueSends`). */
+    queueSends?: boolean;
   },
 ): ComposerView {
   const run = currentRun(transcript);
@@ -828,7 +891,8 @@ export function composerFor(
   }
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
   // A turn that queues messages by default still takes answers. Only the menu pick overrides it.
-  const queueQuestion = pending && !run.steerable ? (open?.id ?? pending.id) : null;
+  const queueQuestion =
+    pending && (!run.steerable || options.queueSends) ? (open?.id ?? pending.id) : null;
   const queueInstead = queueQuestion !== null && queueQuestion === options.queueFor;
   const mode: SendMode = held ? (queueInstead ? "queue" : "hold") : (options.chosen ?? "steer");
   const prompt = queueInstead ? `Queue a message for ${options.bot}` : asking;

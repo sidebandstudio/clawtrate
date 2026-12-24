@@ -50,6 +50,20 @@ const toTheSecond = (at: number) =>
     second: "2-digit",
   });
 
+/** How often the list is read again while an iPhone's row waits for its app. */
+const AGAIN_MS = 3_000;
+
+/**
+ * Why an unmarked iPhone's row has no "This is mine": its app hasn't said it can show a code. One
+ * that isn't connected may say so once it is opened; an engine that doesn't tell says neither.
+ */
+const iPhoneNeeds = ({ mayMark, iphone, markCode, connected }: ListedDevice): string | null =>
+  !mayMark || !iphone || markCode
+    ? null
+    : markCode === false && !connected
+      ? W.iPhoneClosed
+      : W.iPhoneNoCode;
+
 /** How often each of `values` comes. */
 const counted = (values: readonly string[]) => {
   const counts = new Map<string, number>();
@@ -79,7 +93,7 @@ export function pairedDetails(devices: readonly ListedDevice[]): Map<string, str
     const times = counted(group.map(when));
     for (const device of group) {
       const at = when(device);
-      details.set(device.id, W.paired(at, (times.get(at) ?? 0) > 1 ? device.id.slice(-4) : null));
+      details.set(device.id, W.joined(at, (times.get(at) ?? 0) > 1 ? device.id.slice(-4) : null));
     }
   }
   return details;
@@ -135,6 +149,7 @@ export function PairedDevices({
   connectedOn,
   botsSend = false,
   computer = "this computer",
+  needsWayBack = false,
   announce,
 }: {
   machine: string;
@@ -144,6 +159,8 @@ export function PairedDevices({
   /** The engine's computer by its own name, as another device lists it. */
   computer?: string | undefined;
   connectedOn: string;
+  /** This app is a device there that only another one, or the administrator, could let in again. */
+  needsWayBack?: boolean;
   announce: ((text: string) => void) | null;
 }) {
   const bridge = useBridge();
@@ -202,15 +219,20 @@ export function PairedDevices({
   // Only the newest read's answer is taken.
   const asked = useRef(0);
 
-  const load = useCallback((): Promise<PairedDevicesRead> => {
-    const mine = ++asked.current;
-    const lived = life.current;
-    const take = (answer: PairedDevicesRead) => {
-      if (mine === asked.current && lived === life.current) setRead(answer);
-      return answer;
-    };
-    return bridge.invoke({ type: "pairedDevices" }).then(take, () => take({ kind: "failed" }));
-  }, [bridge]);
+  /** `quiet`: nobody asked for it, so a list that can't be read leaves the one on screen. */
+  const load = useCallback(
+    (quiet = false): Promise<PairedDevicesRead> => {
+      const mine = ++asked.current;
+      const lived = life.current;
+      const take = (answer: PairedDevicesRead) => {
+        if (mine === asked.current && lived === life.current)
+          if (!quiet || answer.kind === "listed") setRead(answer);
+        return answer;
+      };
+      return bridge.invoke({ type: "pairedDevices" }).then(take, () => take({ kind: "failed" }));
+    },
+    [bridge],
+  );
 
   // Left, or bound to something else now: whatever was under way does nothing more here.
   const leave = useCallback(() => {
@@ -223,6 +245,21 @@ export function PairedDevices({
   useEffect(() => {
     if (canManage) void load();
   }, [boundTo, canManage, load]);
+
+  // Nothing tells that an iPhone's app was opened or updated, so its row's sentence would stay:
+  // the list is read again meanwhile, but never under a press, which keeps the list it was made on.
+  const waiting =
+    canManage &&
+    read.kind === "listed" &&
+    read.devices.some((device) => device.markCode === false && iPhoneNeeds(device) !== null) &&
+    editing === null &&
+    asking === null &&
+    !busy;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void load(true), AGAIN_MS);
+    return () => clearInterval(timer);
+  }, [waiting, load]);
 
   const notAllowed = (
     <div className="facts settings-card" data-testid="paired-devices-not-allowed">
@@ -379,6 +416,8 @@ export function PairedDevices({
 
   const listed: Listed = read;
   const details = pairedDetails(listed.devices);
+  // This app's own is never removed here: the one other is the last that could let it in again.
+  const lastOther = needsWayBack && listed.self !== null && listed.devices.length === 2;
   const pressedOn = (device: ListedDevice): Pressed => ({
     device,
     which: W.which(device.name, details.get(device.id) ?? null),
@@ -396,151 +435,157 @@ export function PairedDevices({
           </div>
         </div>
       ) : (
-        <div className="facts settings-card">
-          {listed.devices.map((device) => {
-            const self = device.id === listed.self;
-            const detail = details.get(device.id) ?? null;
-            const which = W.which(device.name, detail);
-            return (
-              <div
-                key={device.id}
-                className="settings-card-row pd-row"
-                data-testid="paired-device"
-                data-device-id={device.id}
-                data-connected={String(device.connected)}
-              >
-                {editing?.device.id === device.id ? (
-                  <form
-                    className="pd-rename"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      rename();
-                    }}
-                  >
-                    <input
-                      className="input"
-                      type="text"
-                      data-testid="device-rename-input"
-                      aria-label={W.nameField(editing.which)}
-                      autoComplete="off"
-                      spellCheck={false}
-                      // Focus goes where the person just pressed Rename.
-                      autoFocus
-                      value={editing.draft}
-                      // While a write is under way the name stays as it is: what was sent, or what
-                      // was typed before another row's write began.
-                      readOnly={busy}
-                      onChange={(event) => {
-                        if (!busy) setEditing({ ...editing, draft: event.target.value });
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key !== "Escape") return;
-                        // Escape closes the field, not Settings; not while its name is being saved.
+        <>
+          <p className="settings-note pd-note">{W.unfamiliar}</p>
+          <div className="facts settings-card">
+            {listed.devices.map((device) => {
+              const self = device.id === listed.self;
+              const detail = details.get(device.id) ?? null;
+              const which = W.which(device.name, detail);
+              const needs = iPhoneNeeds(device);
+              return (
+                <div
+                  key={device.id}
+                  className="settings-card-row pd-row"
+                  data-testid="paired-device"
+                  data-device-id={device.id}
+                  data-connected={String(device.connected)}
+                >
+                  {editing?.device.id === device.id ? (
+                    <form
+                      className="pd-rename"
+                      onSubmit={(event) => {
                         event.preventDefault();
-                        event.stopPropagation();
-                        if (pending !== "rename") cancelRename();
+                        rename();
                       }}
-                    />
-                    <span className="pd-acts">
-                      <button
-                        type="submit"
-                        className="button"
-                        data-variant="primary"
-                        aria-disabled={busy || undefined}
-                      >
-                        {pending === "rename" ? W.saving : W.save}
-                      </button>
-                      <button
-                        type="button"
-                        className="button"
-                        aria-disabled={pending === "rename" || undefined}
-                        onClick={() => {
+                    >
+                      <input
+                        className="input"
+                        type="text"
+                        data-testid="device-rename-input"
+                        aria-label={W.nameField(editing.which)}
+                        autoComplete="off"
+                        spellCheck={false}
+                        // Focus goes where the person just pressed Rename.
+                        autoFocus
+                        value={editing.draft}
+                        // While a write is under way the name stays as it is: what was sent, or what
+                        // was typed before another row's write began.
+                        readOnly={busy}
+                        onChange={(event) => {
+                          if (!busy) setEditing({ ...editing, draft: event.target.value });
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Escape") return;
+                          // Escape closes the field, not Settings; not while its name is being saved.
+                          event.preventDefault();
+                          event.stopPropagation();
                           if (pending !== "rename") cancelRename();
                         }}
-                      >
-                        {W.cancel}
-                      </button>
-                    </span>
-                  </form>
-                ) : (
-                  <>
-                    <span className="settings-card-text">
-                      <span className="settings-card-title">
-                        {device.name}
-                        {self && (
-                          <span className="mh-tag" data-testid="this-device">
-                            {W.thisDevice}
-                          </span>
+                      />
+                      <span className="pd-acts">
+                        <button
+                          type="submit"
+                          className="button"
+                          data-variant="primary"
+                          aria-disabled={busy || undefined}
+                        >
+                          {pending === "rename" ? W.saving : W.save}
+                        </button>
+                        <button
+                          type="button"
+                          className="button"
+                          aria-disabled={pending === "rename" || undefined}
+                          onClick={() => {
+                            if (pending !== "rename") cancelRename();
+                          }}
+                        >
+                          {W.cancel}
+                        </button>
+                      </span>
+                    </form>
+                  ) : (
+                    <>
+                      <span className="settings-card-text">
+                        <span className="settings-card-title">
+                          {device.name}
+                          {self && (
+                            <span className="mh-tag" data-testid="this-device">
+                              {W.thisDevice}
+                            </span>
+                          )}
+                        </span>
+                        <small>
+                          {[
+                            ...(device.mine ? [W.yours] : []),
+                            device.connected ? W.connected : lastSeen(device.lastSeenAt),
+                            detail ?? W.joined(fullDate(device.createdAt), null),
+                          ].join(" · ")}
+                        </small>
+                        {needs !== null && <small>{needs}</small>}
+                      </span>
+                      <span className="pd-acts">
+                        {/* One button for both, so the keyboard stays on it as it changes. */}
+                        {(device.mine || (device.mayMark && needs === null)) && (
+                          <button
+                            type="button"
+                            className="button"
+                            data-testid="device-mark"
+                            aria-label={`${device.mine ? W.unmark : W.mark}: ${which}`}
+                            aria-disabled={held || undefined}
+                            onClick={() => {
+                              if (held) return;
+                              setNote(null);
+                              if (device.mine) send("unmark", pressedOn(device));
+                              else setAsking({ ...pressedOn(device), action: "mark" });
+                            }}
+                          >
+                            {device.mine ? W.unmark : W.mark}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="button"
+                          data-testid="device-rename"
+                          ref={(button) => {
+                            if (button) renameButtons.current.set(device.id, button);
+                            else renameButtons.current.delete(device.id);
+                          }}
+                          aria-label={`${W.rename} ${which}`}
+                          aria-disabled={held || undefined}
+                          onClick={() => {
+                            if (held) return;
+                            setNote(null);
+                            setEditing({ ...pressedOn(device), draft: device.name });
+                          }}
+                        >
+                          {W.rename}
+                        </button>
+                        {!self && (
+                          <button
+                            type="button"
+                            className="button"
+                            data-tone="danger"
+                            data-testid="device-remove"
+                            aria-label={`${W.remove} ${which}`}
+                            aria-disabled={held || undefined}
+                            onClick={() => {
+                              if (held) return;
+                              setNote(null);
+                              setAsking({ ...pressedOn(device), action: "remove" });
+                            }}
+                          >
+                            {W.remove}
+                          </button>
                         )}
                       </span>
-                      <small>
-                        {device.mine && `${W.yours} · `}
-                        {device.connected ? W.connected : lastSeen(device.lastSeenAt)}
-                      </small>
-                      {detail !== null && <small>{detail}</small>}
-                      {device.mayMark && device.iphone && <small>{W.iPhoneNoCode}</small>}
-                    </span>
-                    <span className="pd-acts">
-                      {/* One button for both, so the keyboard stays on it as it changes. */}
-                      {(device.mine || (device.mayMark && !device.iphone)) && (
-                        <button
-                          type="button"
-                          className="button"
-                          data-testid="device-mark"
-                          aria-label={`${device.mine ? W.unmark : W.mark}: ${which}`}
-                          aria-disabled={held || undefined}
-                          onClick={() => {
-                            if (held) return;
-                            setNote(null);
-                            if (device.mine) send("unmark", pressedOn(device));
-                            else setAsking({ ...pressedOn(device), action: "mark" });
-                          }}
-                        >
-                          {device.mine ? W.unmark : W.mark}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="button"
-                        data-testid="device-rename"
-                        ref={(button) => {
-                          if (button) renameButtons.current.set(device.id, button);
-                          else renameButtons.current.delete(device.id);
-                        }}
-                        aria-label={`${W.rename} ${which}`}
-                        aria-disabled={held || undefined}
-                        onClick={() => {
-                          if (held) return;
-                          setNote(null);
-                          setEditing({ ...pressedOn(device), draft: device.name });
-                        }}
-                      >
-                        {W.rename}
-                      </button>
-                      {!self && (
-                        <button
-                          type="button"
-                          className="button"
-                          data-tone="danger"
-                          data-testid="device-remove"
-                          aria-label={`${W.remove} ${which}`}
-                          aria-disabled={held || undefined}
-                          onClick={() => {
-                            if (held) return;
-                            setNote(null);
-                            setAsking({ ...pressedOn(device), action: "remove" });
-                          }}
-                        >
-                          {W.remove}
-                        </button>
-                      )}
-                    </span>
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </>
       )}
       {asking && (
         <Dialog
@@ -561,7 +606,10 @@ export function PairedDevices({
             </h2>
             <p id={`device-${asking.action}-line`}>
               {asking.action === "remove"
-                ? W.removeLine(asking.which, machine)
+                ? [
+                    W.removeLine(asking.which, asking.device.name, machine),
+                    ...(lastOther ? [W.removeLastOther(machine)] : []),
+                  ].join(" ")
                 : [
                     W.markLine,
                     ...(asking.device.mayMark === "team" ? [W.markTeam] : []),

@@ -31,7 +31,11 @@ const home = (id: string, gatewayId: string, change: Partial<BotHome> = {}): Bot
 /** The target of a link, among these machines, as the sidebar looks it up. */
 function target(raw: string, homes: BotHome[] | undefined, gatewayId: string | null = HERE) {
   const delivery = deliverChatLink(1, raw);
-  if (delivery.status === "pair" || delivery.status === "connections")
+  if (
+    delivery.status === "pair" ||
+    delivery.status === "connections" ||
+    delivery.status === "waiting"
+  )
     throw new Error("not a chat link");
   const single = home("here", HERE);
   return chatLinkTarget(

@@ -81,6 +81,8 @@ export type SettingsShown = {
   languages?: boolean;
   /** Voice offers speech services with the person's own key. */
   services?: boolean;
+  /** What the bots used, and what is allowed without asking: listed unless false (`runsBots`). */
+  runsBots?: boolean;
 };
 
 /**
@@ -114,7 +116,8 @@ const entryOf = (id: SettingsSection): [SettingsSection, string, string] =>
 
 /**
  * Settings' groups as listed here: a page with nothing in it here isn't listed, nor is a group
- * left empty. What the bots do without asking, Connections, Computer use and Skills are the
+ * left empty. With a team, what the bots used and what is allowed without asking are listed for who
+ * runs them. What the bots do without asking, Connections, Computer use and Skills are the
  * engine's.
  */
 export function settingsGroupsOn(
@@ -131,10 +134,12 @@ export function settingsGroupsOn(
           : id === "skills"
             ? engine && shown.skills
             : id === "allowed"
-              ? engine
-              : id === "notifications" || id === "voice"
-                ? shown[id]
-                : true;
+              ? engine && shown.runsBots !== false
+              : id === "usage"
+                ? shown.runsBots !== false
+                : id === "notifications" || id === "voice"
+                  ? shown[id]
+                  : true;
   return SETTINGS_GROUPS.flatMap<[string, Array<[SettingsSection, string, string]>]>(
     ([group, ids]) => {
       const entries = ids.filter(listed).map(entryOf);

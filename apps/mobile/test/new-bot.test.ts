@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/core";
 import { defaultModelName } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentModels } from "../../../packages/engine-client/src/fold/accounts.ts";
@@ -169,6 +169,7 @@ async function sheet(
     labels?: boolean;
     engine?: true;
     simulator?: true;
+    nodes?: (node: ReactElement) => object | null;
   },
 ) {
   let state: ClawtrateState = {
@@ -245,7 +246,8 @@ async function sheet(
   await act(async () => {
     renderer = create(element(), {
       createNodeMock: (node) =>
-        (node.props as { testID?: string }).testID === "new-bot-job" ? { focus } : null,
+        options?.nodes?.(node) ??
+        ((node.props as { testID?: string }).testID === "new-bot-job" ? { focus } : null),
     });
   });
   drawn.push(renderer);
@@ -377,6 +379,61 @@ describe("New bot on iPhone", () => {
     dimensions.fontScale = 3;
     const large = await sheet("openai/model");
     expect(large.host("new-bot-name").props.autoFocus).toBe(false);
+  });
+
+  // React Native's font scale for iOS's largest standard size (XXXL) and the first accessibility size (AX1).
+  it.each([
+    [1.353, true],
+    [1.786, false],
+  ])("#1837: at font scale %s Name opens the keyboard: %s", async (fontScale, focused) => {
+    dimensions.fontScale = fontScale;
+    const ui = await sheet("openai/model");
+    expect(ui.host("new-bot-name").props.autoFocus).toBe(focused);
+  });
+
+  it("#4815: a long job's last line ends above the buttons once still, however fast its lines come", async () => {
+    type Scrolled = { nativeEvent: { contentOffset: { y: number } } };
+    // In the window the sheet's scroll runs from 100 to the buttons at 400. In its content the job
+    // field starts at 200, and each line it grows by comes before a scroll could finish.
+    let bottom = 430;
+    let at = 0;
+    let moving: number | undefined;
+    let report = (_event: Scrolled) => {};
+    const scrolled = (y: number) => {
+      at = y;
+      moving = undefined;
+      report({ nativeEvent: { contentOffset: { y } } });
+    };
+    const ui = await sheet("openai/model", true, {
+      nodes: (node) => {
+        const props = node.props as { testID?: string; onScroll?: (event: Scrolled) => void };
+        if (node.type === "ScrollView") {
+          report = props.onScroll!;
+          return {
+            measureInWindow: (done: (...at: number[]) => void) => done(0, 100, 390, 300),
+            // An animated scroll is halfway when the next line comes, and has reported nothing.
+            scrollTo: ({ y, animated }: { y: number; animated: boolean }) => {
+              if (!animated) return scrolled(y);
+              at = (at + y) / 2;
+              moving = y;
+            },
+          };
+        }
+        return props.testID === "new-bot-job"
+          ? {
+              isFocused: () => true,
+              measureInWindow: (done: (...at: number[]) => void) =>
+                done(0, 300 - at, 390, bottom - 200),
+            }
+          : null;
+      },
+    });
+    for (const _line of [1, 2, 3]) {
+      bottom += 50;
+      await act(async () => ui.host("new-bot-job").props.onContentSizeChange());
+    }
+    if (moving !== undefined) scrolled(moving);
+    expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
   it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {

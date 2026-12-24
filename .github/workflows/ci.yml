@@ -47,7 +47,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       quick: ${{ steps.plan.outputs.quick }}
-      pr-base: ${{ steps.plan.outputs.pr-base }}
       code: ${{ steps.plan.outputs.code }}
       lint: ${{ steps.plan.outputs.lint }}
       typecheck: ${{ steps.plan.outputs.typecheck }}
@@ -142,23 +141,9 @@ jobs:
           cache: pnpm
       - &install
         run: pnpm install --frozen-lockfile
-      # Two queue entries can land before the first saves its compiler data.
-      # Prefer the base, then the most recent main build with the same lockfile.
-      # Reruns on main and scheduled or manual runs start cold.
-      - uses: actions/cache/restore@v6
-        if: >-
-          github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
-          (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1')
-        with:
-          path: node_modules/.cache/tsgo
-          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || github.sha }}
-          restore-keys: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+      # From nothing: with an earlier run's compiler data, the errors a new file causes in
+      # files that didn't change stay unseen.
       - run: pnpm typecheck
-      - uses: actions/cache/save@v6
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          path: node_modules/.cache/tsgo
-          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
   # App code, documentation and browser tests can use fewer unit runners.
   # After a verified client run, main checks the rest of the suite.
@@ -205,8 +190,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 183 || ran.numPassedTests !== 183) {
-              console.error("Expected 183 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+            if (ran.numTotalTests !== 195 || ran.numPassedTests !== 195) {
+              console.error("Expected 195 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -504,6 +489,16 @@ jobs:
           if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
             throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
+      # One case of a start that migrates: the record copied aside and the attempt noted, in a home
+      # the test makes in a temporary folder of its own. A run whose title matches nothing passes, so
+      # the count is checked: the one case must run and pass.
+      - name: Check a start that migrates an older record on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/held-start.test.ts -t "#4850" --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\migrating-start.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\migrating-start.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 1 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the case for a start that migrates an older record on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:
@@ -519,6 +514,21 @@ jobs:
       # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
         timeout-minutes: 5
+      # Skipped elsewhere: the upgrade trial's first-window probe in Windows PowerShell 5.1, against
+      # Electron windows of the test's own, each on a data folder in a temporary folder. The variable
+      # makes another machine or a missing binary fail the check instead of skipping it. A run that
+      # skips a case passes, so the count is checked: each of the 8 must run and pass. A stuck window
+      # should cost ten minutes at most, not the job's whole limit.
+      - name: Check the upgrade trial's first-window probe against Electron windows on Windows
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/windows-trial-native.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\first-window.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\first-window.json" | ConvertFrom-Json
+          if ($ran.numTotalTests -ne 8 -or $ran.numPassedTests -ne 8) {
+            throw "Expected the 8 cases of the first window's probe to pass; $($ran.numPassedTests) of $($ran.numTotalTests) passed."
+          }
+        env:
+          CLAWTRATE_WINDOWS_TRIAL_NATIVE_TESTS: "1"
+        timeout-minutes: 10
 
   # Build the unsigned installer, install it, check the shortcut and launch, then uninstall.
   windows-package:
@@ -618,9 +628,10 @@ jobs:
         run: |
           $run = Start-Process (Join-Path $env:DIR 'Uninstall Clawtrate.exe') -ArgumentList '/S' -Wait -PassThru
           if ($run.ExitCode -ne 0) { throw "the uninstaller exited with $($run.ExitCode)" }
-          # Everything the installer made: the app's folder, the copy of itself, its shortcuts and its two keys.
+          # Everything the installer made: the app's folder, the copy of itself, its shortcuts and its three keys.
           $owned = @(
             $env:DIR, $env:CACHE, $env:START_MENU, $env:DESKTOP,
+            "HKCU:\Software\Classes\clawtrate",
             "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$env:GUID",
             "HKCU:\Software\$env:GUID"
           )

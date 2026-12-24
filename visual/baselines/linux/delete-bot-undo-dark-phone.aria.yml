@@ -1,0 +1,23 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Juniper, Heat pump vs. gas furnace. Show details.": Juniper
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Heat pump vs. gas furnace" [level=1]
+    - paragraph: "Context: 5,425 of 128,000 tokens"
+    - text: Today 5:22 PM
+    - group "You":
+      - paragraph: What should I ask an installer before signing anything?
+    - group "Juniper":
+      - paragraph: Ask these five, and get the answers in writing.
+    - status
+  - status:
+    - text: Pip was deleted
+    - button "Undo"
+    - button "Dismiss notice"
+  - button "Attach files"
+  - textbox "Message Juniper"
+  - button "Send" [disabled]
+  - status
+- status: Pip was deleted

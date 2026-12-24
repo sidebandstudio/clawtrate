@@ -29,7 +29,7 @@ import {
   type ReleasePackage,
   type Transport,
 } from "@clawtrate/machines";
-import { connect as dial, createServer, type Socket } from "node:net";
+import { connect as dial, createServer, Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -129,12 +129,62 @@ export function tellsOfWait<Given extends unknown[]>(open: (...given: Given) => 
     told: told.promise,
     open(...given: Given) {
       const socket = open(...given);
-      (socket as unknown as WebSocket).on("message", (data) => {
+      (socket as unknown as WebSocket).on("message", (data, isBinary) => {
+        // An engine showing its key speaks in bytes.
+        if (isBinary) return;
         if ((JSON.parse(String(data)) as { t?: string }).t === "join.waiting") told.resolve();
       });
       return socket;
     },
   };
+}
+
+/**
+ * `open`, whose sockets, once an app on one waits for a yes, close only after `first`: what `first`
+ * does there crosses the app's own close. `stuck`: that close isn't answered, so the socket stays
+ * closing, and still reads, until it is let go of again.
+ */
+export function closesAfter<Given extends unknown[]>(
+  open: (...given: Given) => EngineSocket,
+  first: () => Promise<void>,
+  stuck = false,
+) {
+  return (...given: Given) => {
+    const socket = open(...given);
+    const close = socket.close.bind(socket);
+    let waits = false;
+    (socket as unknown as WebSocket).on("message", (data) => {
+      waits ||= (JSON.parse(String(data)) as { t?: string }).t === "join.waiting";
+    });
+    socket.close = () => {
+      if (!waits) return close();
+      waits = false;
+      if (stuck) Object.defineProperty(socket, "readyState", { get: () => WebSocket.CLOSING });
+      void first().finally(() => stuck || close());
+    };
+    return socket;
+  };
+}
+
+/** An engine's start on an account that is an administrator once `administrator.now` says so. */
+export function byAccount() {
+  const administrator = { now: false };
+  return {
+    administrator,
+    start: {
+      waitForYes: "always",
+      administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+      markAdministrator: async () => administrator.now,
+      control: { platform: process.platform },
+    } as const,
+  };
+}
+
+/** That engine had a device, which is gone: a device waits there, and nobody may say yes. */
+export async function hadDevice(owner: EngineClient, port: number) {
+  await answering(owner, port);
+  for (const { id } of (await owner.read("devices.list", {})) as { id: string }[])
+    await owner.call("device.revoke", { deviceId: id });
 }
 
 /** A device connected to `owner`'s engine at `port` that runs on another computer: it may say yes. */
@@ -161,11 +211,78 @@ export async function answering(owner: EngineClient, port: number) {
   };
 }
 
+/** The server of the hold in place, if any. */
+let holding: Server | undefined;
+
+/**
+ * `port` on loopback, held by a server of the test's from the moment the server on it closes, so
+ * that no test running beside this one takes it meanwhile. The hold ends each connection, as a port
+ * held closed does. `held` settles once it holds the port, and fails as its listen does;
+ * `giveBack` hands it to the next server that listens on it; `end` lets it go, as the test's own
+ * end does. One at a time: each puts back the `Server.prototype` it found.
+ */
+function holdPort(port: number) {
+  if (holding) throw new Error(`Port ${port} can't be held while another port is.`);
+  const { close, listen } = Server.prototype as unknown as Record<
+    "close" | "listen",
+    (this: Server, ...args: unknown[]) => Server
+  >;
+  const restore = () => Object.assign(Server.prototype, { close, listen });
+  const holder = createServer((socket) => socket.destroy());
+  // Runs before the box's own teardown, which was registered first.
+  onTestFinished(end);
+  holding = holder;
+  let held: Promise<void> | undefined;
+  Object.assign(Server.prototype, {
+    close(this: Server, ...args: unknown[]) {
+      const at = this.address();
+      const result = close.apply(this, args);
+      // Taken in the same turn as the close let it go.
+      if (typeof at === "object" && at?.port === port && at.address === "127.0.0.1") {
+        restore();
+        held = new Promise<void>((resolve, reject) => {
+          holder.once("error", reject);
+          listen.call(holder, port, "127.0.0.1", () => resolve());
+        });
+      }
+      return result;
+    },
+  });
+  return {
+    held: () => held ?? Promise.reject(new Error(`Nothing on port ${port} closed.`)),
+    giveBack() {
+      if (holding !== holder) return;
+      Object.assign(Server.prototype, {
+        listen(this: Server, ...args: unknown[]) {
+          // Let go in the same turn as the next server listens.
+          if (args[0] === port && args[1] === "127.0.0.1") end();
+          return listen.apply(this, args);
+        },
+      });
+    },
+    end,
+  };
+  function end() {
+    if (holding !== holder) return;
+    holding = undefined;
+    restore();
+    if (holder.listening) close.call(holder);
+  }
+}
+
 /** The engine on the box, its owner's client there, and the devices it lets in. */
 export async function engineBox(
   options: Pick<
     Parameters<typeof startEngine>[0],
-    "computer" | "update" | "waitForYes" | "control" | "markTerminal" | "markProgram"
+    | "computer"
+    | "update"
+    | "waitForYes"
+    | "clock"
+    | "control"
+    | "administratorCommand"
+    | "markTerminal"
+    | "markAdministrator"
+    | "markProgram"
   > = {},
 ) {
   // Short, for the control socket's path when there is one.
@@ -193,14 +310,21 @@ export async function engineBox(
     (await owner.read("devices.list", {})) as { id: string; name: string }[];
   /**
    * The engine goes and starts again on the same home and port, as its own update restarts it: the
-   * forward in front of it stays, and a dial meanwhile ends as one to a port nobody listens on.
-   * It is back once `away` settles.
+   * forward in front of it stays, and a dial meanwhile is ended, as one to an engine that isn't
+   * back. It is back once `away` settles. The test holds the port in between (`holdPort`).
    */
   const restart = async (away: Promise<unknown> = Promise.resolve()) => {
     const { port } = engine;
-    await engine.close();
-    await away;
-    engine = await started(port);
+    const hold = holdPort(port);
+    try {
+      await engine.close();
+      await hold.held();
+      await away;
+      hold.giveBack();
+      engine = await started(port);
+    } finally {
+      hold.end();
+    }
   };
   return {
     get engine() {
@@ -275,6 +399,8 @@ export type Say = {
   phone?: Partial<Answer> | "wait" | "real" | "door" | Promise<void>;
   /** The code `pair` makes is one from the box's control socket: its device may wait for a yes. */
   pair?: "door";
+  /** The port its engine says it is on, in place of its own: the test dials it by its own. */
+  port?: number;
   /** Holds each forward until it settles, as a machine still starting holds the first connection. */
   hold?: Promise<void>;
   /**
@@ -349,9 +475,10 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
       if (say.check && step === (say.check.at ?? "status")) {
         const { link, answered } = say.check;
         const signal = options.signal!;
-        options.onCheck?.(link);
         const outcome = await new Promise<"approved" | "expired">((resolve, reject) => {
           signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          // Told once the stop is listened for, as the app's transport does: it may stop the call.
+          options.onCheck?.(link);
           void answered.then(resolve);
         });
         if (outcome === "expired") return answer({ code: null, timedOut: true });
@@ -385,7 +512,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               ? { running: false }
               : {
                   running: true,
-                  port: box.engine.port,
+                  port: say.port ?? box.engine.port,
                   engineId: box.engine.engineId,
                   version: "1.4.0",
                 },
@@ -401,7 +528,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
           return json({
             code: made.code,
             expiresAt: new Date(made.expiresAt).toISOString(),
-            port: box.engine.port,
+            port: say.port ?? box.engine.port,
             engineId: box.engine.engineId,
           });
         }

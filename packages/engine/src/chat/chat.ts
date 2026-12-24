@@ -13,7 +13,13 @@
 // the team (`people`). A message from the service is theirs, but holding someone's chat account
 // proves little, so it is allowed `operate` at most, the original owner's own too. Linking and
 // approving are done in Clawtrate alone, by the same person.
-import { CHAT_FILE_MAX_BYTES, type ChatServiceFile } from "@clawtrate/core/chat-service";
+import {
+  CHAT_FILE_MAX_BYTES,
+  CHAT_READ_EVERY_MS,
+  type ChatReadMessage,
+  type ChatReadOf,
+  type ChatServiceFile,
+} from "@clawtrate/core/chat-service";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
@@ -27,7 +33,8 @@ import type { CommitResult, Payload, StateView, StoredEvent } from "../types.ts"
 import type { ChatService, ServiceLink, TaskFile, Turn } from "../wire/frames.ts";
 import type { ChatFiles } from "./service-files.ts";
 import { withoutMissing } from "./commands.ts";
-import { forgetRemovedPeople } from "./tables.ts";
+import type { FromChannel, NotRead } from "./reading.ts";
+import { broughtIn, forgetRemovedPeople } from "./tables.ts";
 import { ACCOUNT_CARD, ALLOW_REQUEST, ANSWER_FIRST, canAskFor, workLine } from "./work.ts";
 
 /** An event leaves the record this long after it came, and a message this old is never taken. */
@@ -59,6 +66,8 @@ const OPEN = "state <> 'settled' AND state <> 'claimed'";
 
 /** The id of the command that writes a request's line, by its turn: written once. */
 const LINE = "chat:line:";
+/** The id of the command that ends a message because its link changed, by its number. */
+const CHANGED = "chat:changed:";
 
 /** One place at a service and the one person heard there, each by the service's stable id. */
 export interface ChatPlace {
@@ -85,6 +94,21 @@ export interface ChatLink extends ChatPlace {
   linkedAt: number;
   /** Whether a message there may start real work (`setUse`). Off on every new link. */
   work: boolean;
+  /** Goes up at each change of whether its bot may read the channel: it may while this is odd. */
+  reads: number;
+}
+export const isRead = ({ reads }: ChatLink): boolean => reads % 2 === 1;
+
+/** One read of a linked channel, or of a thread there: all of it from the link and the message. */
+export interface Reading {
+  seq: number;
+  link: ChatLink;
+  of: ChatReadOf;
+  threadId: string | null;
+  /** The message's own time, as Slack writes it. */
+  before: string;
+  /** The last message this chat was given of the thread before. */
+  after?: string;
 }
 
 /** What a link's switch for real work shows: `codex` for a bot on Codex, which can't yet. */
@@ -311,6 +335,7 @@ const toLink = (row: Record<string, unknown>): ChatLink => ({
   linkedAt: Number(row.linked_at),
   // The number goes up at each change (`WORK_MIGRATION`).
   work: Number(row.work) % 2 === 1,
+  reads: Number(row.reads),
 });
 
 /** Whether `place` is the link's own, for the link's own sender. */
@@ -523,20 +548,18 @@ export class Chat {
   /**
    * The person who linked it gives the place to another bot. All that was open for the old one
    * ends in the same step, its chats stay its own, and nothing sent before now starts the new one.
-   * Real work is off for the new one, as on any new link.
+   * Real work and reading are off for the new one, as on any new link.
    */
   move(from: From, linkId: string, botId: string): boolean {
     const link = this.#linkOf(linkId);
     if (!this.#on() || link === undefined || link.personId !== this.linker(from)) return false;
     if (!this.linkable(botId)) return false;
     if (link.botId === botId) return true;
-    for (const row of this.#db
-      .prepare(`SELECT seq FROM chat_events WHERE link_id = ? AND ${OPEN}`)
-      .all(linkId))
-      this.#end(Number(row.seq));
+    this.#endChanged(linkId);
     this.#db
       .prepare(
-        "UPDATE chat_links SET bot_id = ?, linked_at = ?, work = work + work % 2 WHERE id = ?",
+        `UPDATE chat_links SET bot_id = ?, linked_at = ?, work = work + work % 2,
+           reads = reads + reads % 2 WHERE id = ?`,
       )
       .run(botId, this.#options.clock.now(), linkId);
     this.#db.prepare("DELETE FROM chat_threads WHERE link_id = ?").run(linkId);
@@ -564,6 +587,8 @@ export class Chat {
       if (can === "needs-update") return "update";
     }
     if (link.work === on) return undefined;
+    // First, so what ends by this is known to. What only answers goes on.
+    this.#endChanged(linkId, "AND message_id IN (SELECT id FROM messages WHERE work IS NOT NULL)");
     transaction(this.#db, () => {
       this.#db.prepare("UPDATE chat_links SET work = work + 1 WHERE id = ?").run(linkId);
       this.#db.prepare("DELETE FROM chat_threads WHERE link_id = ?").run(linkId);
@@ -599,6 +624,116 @@ export class Chat {
     return this.useOf(link) === null ? [] : ["use"];
   }
 
+  /** Whether its bot could read there: a channel at Slack, and a bot that runs here. */
+  readable({ audience, botId, service }: ChatLink): boolean {
+    const bot = this.#state.bot(botId);
+    const here = bot?.status === "ready" && bot.worksOn === null;
+    return service === "slack" && audience === "shared" && here;
+  }
+
+  /** Turns reading on or off, for a caller who checked whose link it is. What runs there goes on. */
+  setReads(linkId: string, on: boolean): void {
+    this.#db
+      .prepare("UPDATE chat_links SET reads = reads + 1 WHERE id = ? AND reads % 2 = ?")
+      .run(linkId, on ? 0 : 1);
+  }
+
+  /** The message a turn answers, while its bot may read the channel it is from. */
+  #mayRead(seq: number, turnId: string): Live | undefined {
+    const live = this.#live(seq, "state = 'running'");
+    if (live?.turnId !== turnId || !isRead(live.link) || !this.readable(live.link))
+      return undefined;
+    return this.#state.turn(turnId)?.stopRequested === false ? live : undefined;
+  }
+
+  /** `ChannelReads.from`. */
+  fromChannel(turnId: string): FromChannel | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT e.seq, e.thread_id, e.provider_at FROM turns t
+           JOIN chat_events e ON e.message_id = t.message_id JOIN chat_links l ON l.id = e.link_id
+         WHERE t.id = ? AND l.service = 'slack' AND l.audience = 'shared'`,
+      )
+      .get(turnId);
+    return (
+      row && {
+        on: this.#mayRead(Number(row.seq), turnId) !== undefined,
+        // A thread goes by its first message, which the message itself may be. One chosen with "Ask
+        // my bot" is older than what was asked about it, so it always counts as in one.
+        inThread: Number(row.thread_id) * 1000 < Number(row.provider_at),
+      }
+    );
+  }
+
+  /** What the turn may read, or why it may not: at most once, and as often as Slack allows. */
+  reading(turnId: string, of: ChatReadOf): Reading | NotRead {
+    const row = this.#db
+      .prepare(
+        `SELECT e.seq, e.workspace_id, e.read_at, m.task_id FROM chat_events e
+           JOIN messages m ON m.id = e.message_id WHERE e.turn_id = ?`,
+      )
+      .get(turnId);
+    const live = row && this.#mayRead(Number(row.seq), turnId);
+    if (live === undefined) return "off";
+    if (row!.read_at !== null) return "no-answer";
+    const soon = this.#db.prepare(
+      "SELECT 1 FROM chat_events WHERE workspace_id = ? AND read_of = ? AND read_at > ?",
+    );
+    const since = this.#options.clock.now() - CHAT_READ_EVERY_MS;
+    if (soon.get(String(row!.workspace_id), of, since) !== undefined) return "slow-down";
+    const last =
+      of === "thread" &&
+      this.#db
+        .prepare(
+          `SELECT e.read_last FROM chat_events e JOIN messages m ON m.id = e.message_id
+           WHERE m.task_id = ? AND e.read_of = 'thread' AND e.read_last IS NOT NULL
+           ORDER BY e.read_at DESC LIMIT 1`,
+        )
+        .get(String(row!.task_id))?.read_last;
+    return {
+      seq: Number(row!.seq),
+      link: live.link,
+      of,
+      threadId: of === "thread" ? live.place.threadId : null,
+      before: (live.sentAt / 1000).toFixed(6),
+      ...(last && { after: String(last) }),
+    };
+  }
+
+  /**
+   * Lets what was read into the turn's chat, before its bot is given it: kept is that it was read
+   * and nothing of it, and with someone else's words in it the chat is closed to its person's
+   * accounts in the same commit. False when reading was turned off or the turn stopped meanwhile.
+   */
+  keepRead(
+    turnId: string,
+    { link, of, seq }: Reading,
+    messages: readonly Pick<ChatReadMessage, "at">[],
+  ): boolean {
+    return transaction(this.#db, () => {
+      const live = this.#mayRead(seq, turnId);
+      if (live?.link.reads !== link.reads) return false;
+      const last = of === "thread" ? (messages.at(-1)?.at ?? null) : null;
+      this.#db
+        .prepare(
+          `UPDATE chat_events SET read_of = ?, read_at = ?, read_count = ?, read_last = ?
+           WHERE seq = ?`,
+        )
+        .run(of, this.#options.clock.now(), messages.length, last, seq);
+      if (messages.length > 0)
+        broughtIn(this.#db, this.#state.message(live.messageId)!.taskId, "words");
+      return true;
+    });
+  }
+
+  /** What was read for a message's answer, once its bot was given any of it. */
+  readFor(seq: number): ChatReadOf | undefined {
+    const row = this.#db
+      .prepare("SELECT read_of FROM chat_events WHERE seq = ? AND read_count > 0")
+      .get(seq);
+    return row && (row.read_of as ChatReadOf);
+  }
+
   #works(agent: string): ChatWorks {
     return this.#options.works?.(agent) ?? false;
   }
@@ -629,8 +764,13 @@ export class Chat {
   }
 
   /** One of the engine's own commands, with this record's rows in the same write. */
-  #commit(kind: string, payload: Payload, alsoInside: (result: CommitResult) => void = () => {}) {
-    const command = { id: `chat:${randomUUID()}`, kind, payload, at: this.#options.clock.now() };
+  #commit(
+    kind: string,
+    payload: Payload,
+    alsoInside: (result: CommitResult) => void = () => {},
+    id = `chat:${randomUUID()}`,
+  ) {
+    const command = { id, kind, payload, at: this.#options.clock.now() };
     return this.#record.commitWith(command, alsoInside);
   }
 
@@ -1157,10 +1297,19 @@ export class Chat {
 
   /**
    * Why the person of a settled message reads no answer there, while its link is the one it came by.
-   * `kept`: some of the answer is in Clawtrate alone. Else its run ended without one, and not by a
-   * Stop. Undefined for every other end.
+   * `kept`: some of the answer is in Clawtrate alone. `changed`: its person changed the link while
+   * it ran or waited, also when that gave the place another bot. Else its run ended without one, and
+   * not by a Stop. Undefined for every other end.
    */
-  unanswered(seq: number): "kept" | Turn | undefined {
+  unanswered(seq: number): "kept" | "changed" | Turn | undefined {
+    const changed = this.#db
+      .prepare(
+        `SELECT 1 FROM chat_events e JOIN chat_links l ON l.id = e.link_id
+           JOIN receipts ON command_id = ?
+         WHERE e.seq = ?`,
+      )
+      .get(`${CHANGED}${seq}`, seq);
+    if (changed !== undefined) return "changed";
     const row = this.#db
       .prepare(
         `SELECT e.outcome, e.turn_id, ifnull(e.audience, l.audience) AS heard_as
@@ -1448,18 +1597,33 @@ export class Chat {
     return happened.map(({ kind }) => kind).join() === "task.created,message.sent";
   }
 
-  /** Ends open work: a message its bot never had goes, and a turn is stopped, in the same write. */
-  #end(seq: number, alone = false): void {
+  /**
+   * Ends open work: a message its bot never had goes, and a turn is stopped, in the same write.
+   * `changed`: by a change of its link, which that write then says, but for one already stopped and
+   * one whose bot has answered.
+   */
+  #end(seq: number, alone = false, changed = false): void {
     const row = this.#db
       .prepare(`SELECT state, message_id, turn_id FROM chat_events WHERE seq = ? AND ${OPEN}`)
       .get(seq);
     if (row === undefined) return;
     const settle = () => this.#settle(seq, "ended");
+    const id = changed ? `${CHANGED}${seq}` : undefined;
     if (row.state === "waiting")
-      this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, settle);
-    else if (row.state === "running")
-      this.#commit("turn.stop", { turnId: String(row.turn_id) }, settle);
-    else settle();
+      this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, settle, id);
+    else if (row.state === "running") {
+      const turnId = String(row.turn_id);
+      const stopped = this.#state.turn(turnId)?.stopRequested === true;
+      this.#commit("turn.stop", { turnId }, settle, stopped ? undefined : id);
+    } else settle();
+  }
+
+  /** Ends what is open on a link, or `which` of it, because its person changes the link. */
+  #endChanged(linkId: string, which = ""): void {
+    for (const row of this.#db
+      .prepare(`SELECT seq FROM chat_events WHERE link_id = ? AND ${OPEN} ${which} ORDER BY seq`)
+      .all(linkId))
+      this.#end(Number(row.seq), false, true);
   }
 
   /** What became of a reply that was claimed. */

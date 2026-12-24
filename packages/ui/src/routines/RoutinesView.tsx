@@ -10,6 +10,7 @@ import { GetHelpButton } from "../help-context.tsx";
 import type { RoutinesMode, RoutinesNav } from "./nav.ts";
 export { ROUTINES_HOME, type RoutinesMode, type RoutinesNav } from "./nav.ts";
 import {
+  botMainConversationKey,
   listedBots,
   type Bot,
   type ClawtrateState,
@@ -81,6 +82,7 @@ import {
   zoneCity,
 } from "./schedule.ts";
 import {
+  folderWaitWords,
   nextRunWords,
   nextRunZoneWords,
   omittedWords,
@@ -88,6 +90,7 @@ import {
   ROUTINES_EMPTY,
   scheduleLine,
   UNDO,
+  waitingSince,
   zoneOf,
 } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
@@ -291,6 +294,7 @@ function Page({
   onOpenTask,
   on,
   oneTask,
+  folderWait,
 }: {
   routine: Routine;
   runs: Read<RoutineRuns>;
@@ -303,6 +307,8 @@ function Page({
   on: string;
   /** Where a routine that runs in one task runs (`OneTask`). */
   oneTask: ReactNode;
+  /** While it waits for its bot's folder: what that says, with the way to the bot's chat. */
+  folderWait: ReactNode;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
@@ -342,29 +348,31 @@ function Page({
   const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
   return (
     <>
-      <p className="r-state" role="status" data-testid="routine-state">
-        {routine.runningAt !== null ? (
-          <>
-            <span className="glyph" data-state="working" aria-hidden="true" />
-            Running since {when(routine.runningAt, now, zoneOf(routine))}
-          </>
-        ) : !routine.enabled ? (
-          routine.pausedReason === "imported" ? (
-            BRING_WORDS.routinePaused(routine.importedFrom)
+      {folderWait ?? (
+        <p className="r-state" role="status" data-testid="routine-state">
+          {routine.runningAt !== null ? (
+            <>
+              <span className="glyph" data-state="working" aria-hidden="true" />
+              Running since {when(routine.runningAt, now, zoneOf(routine))}
+            </>
+          ) : !routine.enabled ? (
+            routine.pausedReason === "imported" ? (
+              BRING_WORDS.routinePaused(routine.importedFrom)
+            ) : (
+              "Paused. It won't run until resumed."
+            )
+          ) : routine.lastStatus === "error" ? (
+            <>
+              <span className="glyph" data-state="failed" aria-hidden="true" />
+              The last run failed.
+            </>
+          ) : routine.schedule.kind === "at" ? (
+            "Runs once."
           ) : (
-            "Paused. It won't run until resumed."
-          )
-        ) : routine.lastStatus === "error" ? (
-          <>
-            <span className="glyph" data-state="failed" aria-hidden="true" />
-            The last run failed.
-          </>
-        ) : routine.schedule.kind === "at" ? (
-          "Runs once."
-        ) : (
-          `Runs ${schedule.written ? `on "${schedule.text}"` : schedule.text[0]!.toLowerCase() + schedule.text.slice(1)}.`
-        )}
-      </p>
+            `Runs ${schedule.written ? `on "${schedule.text}"` : schedule.text[0]!.toLowerCase() + schedule.text.slice(1)}.`
+          )}
+        </p>
+      )}
       <section className="r-section">
         <h3>Instruction</h3>
         <p className="r-instruction">{routine.text}</p>
@@ -391,13 +399,15 @@ function Page({
               <dd>{zoneCity(tz)}</dd>
             </div>
           )}
-          <div>
-            <dt>Next run</dt>
-            <dd data-testid="routine-next">
-              {nextRunWords(routine, now)}
-              {nextZone && <small>{nextZone}</small>}
-            </dd>
-          </div>
+          {!folderWait && (
+            <div>
+              <dt>Next run</dt>
+              <dd data-testid="routine-next">
+                {nextRunWords(routine, now)}
+                {nextZone && <small>{nextZone}</small>}
+              </dd>
+            </div>
+          )}
         </dl>
         {oneTask}
       </section>
@@ -409,7 +419,7 @@ function Page({
           <Retry text="Couldn't load runs." error={runs.error} onRetry={onRetry} />
         ) : runs.value.runs.length === 0 && routine.runningAt === null ? (
           <p className="r-hint" data-testid="no-runs">
-            {routine.enabled && routine.nextRunAt !== null
+            {routine.enabled && routine.nextRunAt !== null && !folderWait
               ? `No runs yet. The first is due ${when(routine.nextRunAt, now, zoneOf(routine))}.`
               : "No runs yet."}
           </p>
@@ -1012,6 +1022,9 @@ export function RoutinesView({
     setDeleting(null);
   }
   const live = shown && !deleted ? shown.routine : null;
+  const waits = live && shown ? waitingSince(live, shown.bot, now) : null;
+  const openMain = (botId: string) =>
+    onOpenTask(botId, botMainConversationKey(botId, state.tasksByBot[botId]));
   // The list is complete for a bot's usual zone only when nothing of the engine's is left out.
   const complete = store.omitted === 0;
   // A new routine is for the bot chosen here; with All bots, the bot that is open, if the rail
@@ -1251,6 +1264,14 @@ export function RoutinesView({
                 onOpenTask={onOpenTask}
                 onRun={(each) => onNav({ ...nav, run: each })}
                 on={on}
+                folderWait={
+                  waits !== null && shown ? (
+                    <div className="r-state r-run-status" role="status" data-testid="routine-state">
+                      <span>{folderWaitWords(waits, shown.bot.name)}</span>
+                      <OpenChat onClick={() => openMain(shown.routine.botId)} />
+                    </div>
+                  ) : null
+                }
                 oneTask={
                   shown.routine.target === "other" && (
                     <OneTask
@@ -1376,6 +1397,7 @@ export function RoutinesView({
                     actions={actions}
                     onOpen={openRoutine}
                     onOpenTask={onOpenTask}
+                    onOpenBot={openMain}
                     onMenu={(routine, at, trigger) =>
                       setMenu({ routine, ...at, ...(trigger ? { trigger } : {}) })
                     }

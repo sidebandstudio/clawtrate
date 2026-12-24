@@ -280,7 +280,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     for (const theme of ["dark", "light"] as const) {
       if (size.phone && theme === "light") continue;
-      test(`#3705: an approval asks in plain words with the bot's reason, its call behind Details, in ${theme}`, async ({
+      test(`#3705: an approval asks in plain words with the bot's reason, its command on the card and in Details, in ${theme}`, async ({
         page,
       }) => {
         const held = record(false);
@@ -298,10 +298,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           "Always allow",
           "Don't allow",
         ]);
-        await expect(card.getByText(EXACT.command, { exact: true })).toBeHidden();
+        await expect(card.locator(".request-asked")).toHaveText(EXACT.command);
+        const whole = card.locator(".request-inset code");
+        await expect(whole).toBeHidden();
         await picture(card, `approval-engine-ask-${theme}-${size.name}.png`);
         await card.getByText("Details", { exact: true }).click();
-        await expect(card.getByText(EXACT.command, { exact: true }).first()).toBeVisible();
+        await expect(whole).toBeVisible();
+        await expect(whole).toHaveText(EXACT.command);
         await picture(card, `approval-engine-details-${theme}-${size.name}.png`);
       });
     }
@@ -323,6 +326,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "If you allow this, Otto can't use your accounts in this chat any more.",
       );
       await picture(card, `approval-engine-closes-dark-${size.name}.png`);
+    });
+
+    test("#4187: a command whose chat can't use the person's accounts any more says so before Allow", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+      const { exact: _, ...once } = EXACT;
+      held.requests = [{ ...exactApproval("open", null), action: once, accountsClosed: true }];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      const card = transcript(page).getByTestId("approval-card");
+      await expect(card).toContainText("This chat can't use your accounts any more.");
+      await expect(card).not.toContainText("If you allow this");
+      await picture(card, `approval-engine-closed-accounts-dark-${size.name}.png`);
     });
 
     test("#3705: an older engine's connector approval asks only about this send", async ({

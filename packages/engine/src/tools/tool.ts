@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
+import type { AskedUpdates } from "../asked-update.ts";
 import { readBotBytes } from "../bots/index.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
+import type { PairedDevices } from "../device-changes.ts";
 import type { EngineRecord } from "../record.ts";
 import type {
   CommitResult,
@@ -17,7 +19,7 @@ import type {
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 import type { OutgoingFile } from "./outgoing.ts";
-import type { FilesRefused } from "../wire/frames.ts";
+import type { FilesRefused, MemoryScope } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
 import type { TurnReads } from "./turn-reads.ts";
 import type { T3CodeReach } from "./t3code.ts";
@@ -42,6 +44,10 @@ export interface ToolContext {
    * one, and that app decides. Absent where the engine has none.
    */
   readonly computers?: ComputerRequests;
+  /** The devices paired with the engine and its sharing (#3873), as `places` is found. */
+  readonly devices?: PairedDevices | undefined;
+  /** The engine's own update (#3873); absent where it has none to make. */
+  readonly updates?: AskedUpdates;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
   /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */
@@ -78,6 +84,8 @@ export interface ToolContext {
   readonly noAccess?: true;
   /** The files the call would send, as they were when the person said yes to it (`asking.ts`). */
   readonly approved?: readonly OutgoingFile[];
+  /** Runs a write of the bot's memory (`MemoryPlace.saving`); absent where none is told. */
+  saving?(file: string, scope: MemoryScope, save: () => void): void;
   /** Removes the stored files no task holds. */
   sweepFiles(): void;
   /**
@@ -92,6 +100,8 @@ export interface ToolContext {
    * written; undefined when it would not be.
    */
   refusal(kind: string, payload: Payload): string | undefined;
+  /** Counts the call as one that waits, not one at work, until `work` ends (`MAX_CALLS_IN_FLIGHT`). */
+  waitsFor<T>(work: Promise<T>): Promise<T>;
   /** The first event from now on that `match` takes; undefined when the call ends first. */
   nextEvent(match: (event: StoredEvent) => boolean): Promise<StoredEvent | undefined>;
   /**
@@ -110,6 +120,8 @@ export interface ToolContext {
    * for is done, once more was waited for after it.
    */
   ruledOut?(): boolean;
+  /** For such a tool: whether the bot asks before each use of it, as `askPerson` does for others. */
+  ruleAsked?(): boolean;
   /**
    * A place among the calls waiting on another task's turn, and what gives it back; undefined
    * when `MAX_WAITING_CALLS` already wait.
@@ -138,6 +150,8 @@ export interface ToolContext {
   tellStarted?(taskId: string): void;
   /** The call's work item, when the call came with its ticket and the item's id is a short name. */
   readonly itemId?: string;
+  /** The call's work item is known: now (`itemId`), or by its receipt once the call is done. */
+  readonly itemKnown?: true;
   /**
    * Whether the running turn has only the original owner's own words (`turns/speaker.ts`).
    * Absent, or not known, it has not.
@@ -153,6 +167,11 @@ export interface ToolContext {
   readonly unasked?: true;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
   stillAsks?(turnId: string | undefined): boolean;
+  /**
+   * Ends the bot's use of this Mac on a yes for one run alone, in whichever chat, and answers whether
+   * there was one; absent where no bot can use it.
+   */
+  endMacUse?(): boolean;
   /** Holds each turn to reading others' chats or using the owner's accounts (`turn-reads.ts`). */
   readonly turnReads?: TurnReads;
 }
@@ -160,7 +179,13 @@ export interface ToolContext {
 /** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */
 export type ToolPrograms = Pick<
   AgentWork,
-  "list" | "signInOf" | "subscribe" | "callers" | "signInUntilEnded"
+  | "list"
+  | "signInOf"
+  | "isInstalling"
+  | "installUnlessStopped"
+  | "subscribe"
+  | "callers"
+  | "signInUntilEnded"
 >;
 
 /** Why a call's signal aborts when its session's token ends, or the engine stops. */

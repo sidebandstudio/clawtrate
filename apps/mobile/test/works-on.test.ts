@@ -133,6 +133,7 @@ function stateWith(change: Partial<ClawtrateState> = {}): ClawtrateState {
       },
     ],
     workMachines: MACHINES,
+    botsElsewhere: true,
     accounts: {
       ...initialState.accounts,
       status: "ready",
@@ -244,6 +245,31 @@ describe("F-046: on iPhone, a bot's profile", () => {
     expect(found("works-on")).toHaveLength(1);
   });
 
+  it("#2535: on iPhone, Works on shows only on an engine that says its bots can work on another computer; one that says nothing, as every release so far, shows none", async () => {
+    const { botsElsewhere: _yes, ...silent } = stateWith();
+    const pip = silent.bots[0]!;
+    await draw(createElement(WhereItWorks, { bot: pip, state: silent }));
+    expect(view!.toJSON()).toBeNull();
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith() }));
+    expect(found("works-on")).toHaveLength(1);
+    expect(found("profile-runs-on")).toHaveLength(1);
+  });
+
+  it("#2535: on iPhone, a bot already set to work on another computer keeps Works on where the engine says nothing, with only that computer and the way back here", async () => {
+    const { botsElsewhere: _yes, ...silent } = stateWith({
+      bots: [{ ...stateWith().bots[0]!, worksOn: "m-mini" }],
+    });
+    await draw(createElement(WhereItWorks, { bot: silent.bots[0]!, state: silent }));
+    expect(labelOf(byId("works-on"))).toBe("Works on, Mac mini");
+    const items = () => view!.root.findAll((node) => node.type === ("Toggle" as never));
+    expect(items().map((item) => textOf(item))).toEqual([
+      `Garden Mac${W.home}`,
+      `Mac mini${W.connected}`,
+    ]);
+    await act(async () => items()[0]!.props.onIsOnChange(true));
+    expect(textOf(byId("move-bot-title"))).toBe(W.moveTitle("Pip", "Garden Mac"));
+  });
+
   it("F-046: on iPhone, Works on is the system's menu of this engine's computer and each machine, never the iPhone; choosing one opens the move sheet, and only Move moves the bot", async () => {
     const state = stateWith();
     const pip = state.bots[0]!;
@@ -313,6 +339,43 @@ describe("F-046: on iPhone, a bot's profile", () => {
       "Codex isn't signed in on Mac mini now, so Pip stayed where it was.",
     );
     expect(found("move-bot")).toHaveLength(1);
+  });
+
+  it("#5004: on iPhone, before a move to a program that can't ask first about a tool on the bot's list, the sheet says what would stop the bot", async () => {
+    const asking = {
+      tools: ["message_bot"],
+      on: { claude: ["own", "connected"], codex: ["own"] },
+    };
+    const state = (askFirst?: typeof asking) =>
+      stateWith({
+        connection: { ...stateWith().connection, ...(askFirst && { askFirst }) },
+        bots: [{ ...stateWith().bots[0]!, askFirst: ["mcp__mail__send"] }],
+        accounts: { ...stateWith().accounts, bindings: [bound("claude", "claude:work")] },
+      });
+    await draw(
+      createElement(MoveSheet, {
+        bot: state(asking).bots[0]!,
+        to: null,
+        state: state(asking),
+        onClose: vi.fn(),
+      }),
+    );
+    const line =
+      "Codex can't ask before mail's send. Pip won't run until you change that in Rules.";
+    expect(found("move-bot-cant-ask").map(textOf)).toEqual([line]);
+    expect(labelOf(byId("move-bot-choice-codex"))).toBe(
+      `Your ChatGPT plan, ${W.signedInOn("Garden Mac")}, ${line}`,
+    );
+    // An engine that doesn't say what each program can ask about says nothing.
+    await draw(
+      createElement(MoveSheet, {
+        bot: state().bots[0]!,
+        to: null,
+        state: state(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(found("move-bot-cant-ask")).toEqual([]);
   });
 });
 

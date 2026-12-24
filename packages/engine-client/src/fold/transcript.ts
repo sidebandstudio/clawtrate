@@ -2,6 +2,8 @@
 import {
   CHAT_SERVICES,
   type AnsweredQuestion,
+  type BotChangedPart,
+  type BotChangesSaid,
   boundHistoryBriefs,
   type BriefRow,
   type BriefSource,
@@ -25,11 +27,13 @@ import {
   MAX_TEAM_STOPPED,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
+  type PersonShown,
   type RoutineBrief,
   type Run,
   type SentThreadLink,
   storedRunPrefix,
   type TaskCall,
+  type TaskStatus,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
@@ -37,6 +41,7 @@ import type {
   AgentRequest,
   Call,
   Brief,
+  BotChangesSaid as WireChangesSaid,
   Message,
   Task,
   TaskFile,
@@ -52,6 +57,7 @@ import {
   drawnAs,
   questionCard,
   sentFilesOf,
+  settingId,
 } from "./cards.ts";
 import { filesRefusedLine } from "./files-refused.ts";
 import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
@@ -143,6 +149,28 @@ export function handedFile(
       };
 }
 
+const CHANGED_PARTS: ReadonlySet<string> = new Set<BotChangedPart["what"]>([
+  "instructions",
+  "job",
+  "memory",
+  "skill",
+  "file",
+  "rules",
+  "allowed",
+  "asking",
+]);
+
+/** What a `bot-changed` line says, of the parts this build names; a newer engine's others are counted. */
+function changesSaid(said: WireChangesSaid): BotChangesSaid {
+  const { people, others = 0, unknown = false, since, at } = said;
+  const changes = said.changes.filter(({ what }) => CHANGED_PARTS.has(what));
+  const more = said.changes.reduce(
+    (sum, { what, count = 1 }) => (CHANGED_PARTS.has(what) ? sum : sum + count),
+    0,
+  );
+  return { people, others, unknown, changes, more, since, at };
+}
+
 /**
  * The line a system message carries, as this build draws it; null for a kind it does not draw,
  * which is left out, never shown as its fallback text. A kind it draws is one case more here.
@@ -160,12 +188,23 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "blocked":
       return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {
-      const { botId, name, makeId, job, jobCut, undone } = line;
-      return { kind: line.kind, botId, name, makeId, job, jobCut, undone };
+      const { kind, botId, name, makeId, job, jobCut, copyOf, undone } = line;
+      const copy = typeof copyOf === "string" ? { copyOf } : {};
+      return { kind, botId, name, makeId, job, jobCut, ...copy, undone };
     }
     case "bot-renamed": {
       const { botId, renameId, from, to, undone } = line;
       return { kind: line.kind, botId, renameId, from, to, undone };
+    }
+    case "bot-changed": {
+      const { kind, botId, runs, outside } = line;
+      return {
+        kind,
+        botId,
+        ...changesSaid(line),
+        ...(runs && { runs: changesSaid(runs) }),
+        ...(outside && { outside }),
+      };
     }
     case "skill-learned": {
       const { botId, changeId, name, change, noUndo, undone } = line;
@@ -252,6 +291,27 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
           : {};
       return { kind: line.kind, checkInId, messageId, name, change, ...kept, ...named, undone };
     }
+    case "accounts-ended": {
+      const { name, device, mark, works, answered } = line;
+      return {
+        kind: line.kind,
+        ...(name !== undefined && { name }),
+        ...(device !== undefined && { device }),
+        ...(mark !== undefined && { mark }),
+        ...(works !== undefined && { works }),
+        ...(answered && { answered }),
+      };
+    }
+    case "run-stopped": {
+      const { turnId, name, owner, you } = line;
+      return {
+        kind: line.kind,
+        turnId,
+        ...(name !== undefined && { name }),
+        ...(owner && { owner }),
+        ...(you && { you }),
+      };
+    }
     default:
       return null;
   }
@@ -266,6 +326,22 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
   if (message.role !== "person") return null;
   if (message.checkInId !== null) return "check-in";
   return message.fromBot !== null ? "bot" : null;
+}
+
+/** Someone of a team, as the engine says them. */
+export const personOf = ({ name, owner, you, unknown }: PersonShown): PersonShown => ({
+  ...(typeof name === "string" && { name }),
+  ...(owner === true && { owner }),
+  ...(you === true && { you }),
+  ...(unknown === true && { unknown }),
+});
+
+/** Who sent a person's message, and whether it isn't this person's to change, as the engine says. */
+function whoseOf({ from, cantChange }: Message): Pick<TranscriptItem, "from" | "cantChange"> {
+  return {
+    ...(from && { from: personOf(from) }),
+    ...(cantChange === true && { cantChange }),
+  };
 }
 
 /** What a reply answers, as the engine kept it when the reply was sent. */
@@ -523,6 +599,24 @@ function handedOfItem(
   };
 }
 
+/** A bot's change to one of the person's settings says, once undone, what Undo put back. */
+const settingWords = ({ text, change }: Message): string => change?.undoneText ?? text;
+
+/** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
+const settingChangeOf = ({
+  changeId,
+  setting,
+  undone,
+  replacedBy,
+}: NonNullable<Message["change"]>) => ({
+  settingChange: {
+    changeId,
+    setting: settingId(setting),
+    undone,
+    replaced: replacedBy !== undefined,
+  },
+});
+
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
   if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
@@ -570,11 +664,11 @@ function itemOf(
   const item: TranscriptItem = {
     id: message.id,
     role,
-    timestamp: message.createdAt,
+    timestamp: line?.kind === "run-stopped" ? null : message.createdAt,
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
-        : { kind: "text", text: answer?.words ?? message.text },
+        : { kind: "text", text: answer?.words ?? settingWords(message) },
     ],
     model: null,
     messageId: message.id,
@@ -584,6 +678,7 @@ function itemOf(
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
     ...(message.via !== undefined && CHAT_SERVICES.includes(message.via) && { via: message.via }),
+    ...whoseOf(message),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
@@ -602,6 +697,7 @@ function itemOf(
         .map(({ botId, taskId, turnId, was }) => ({ botId, taskKey: taskId, runId: turnId, was })),
     }),
     ...(message.unfinished && message.fromTask && { unfinishedIn: message.fromTask }),
+    ...(message.change === undefined ? {} : settingChangeOf(message.change)),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),
@@ -666,7 +762,8 @@ type Named = { id: string; name: string };
  * another bot: one whose item's `sender` is `bot` (`senderOf`), so a routine's never is. Who sent
  * it is the message's own `fromBot`, never the task's `startedBy` or where the message sits, and it
  * is named as `bots` names that bot. The task it came from is its own `fromTask` on a reply that
- * came back, else `startedBy`'s only when that names the same bot.
+ * came back, else `startedBy`'s only when that names the same bot. The engine's word on a T3 Code
+ * thread is from T3 Code, and no bot's.
  */
 function incomingOf(
   message: Message,
@@ -674,6 +771,17 @@ function incomingOf(
   botNames: ReadonlyMap<string, string>,
 ): InterSessionMessage | null {
   if (senderOf(message) !== "bot" || task === null) return null;
+  if (message.t3Code !== undefined)
+    return {
+      itemId: message.id,
+      text: message.text,
+      sourceSessionKey: null,
+      sourceTool: null,
+      senderLabel: "T3 Code",
+      senderAgentId: null,
+      timestamp: message.createdAt,
+      t3Code: true,
+    };
   const from =
     message.fromTask ?? (task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null);
   return {
@@ -689,11 +797,16 @@ function incomingOf(
 }
 
 /** The tasks the state lists, by their bot's id, each by its key: its id. */
-type Listed = Readonly<Record<string, readonly { key: string }[]>>;
+type Listed = Readonly<Record<string, readonly { key: string; status?: TaskStatus }[]>>;
+
+/** The task's run is still to end, as the list says it. */
+export const isGoing = (status: TaskStatus | undefined): boolean =>
+  status === "queued" || status === "running" || status === "waiting";
 
 type ListedIndex = {
   ownerByTask: Map<string, string>;
   keysByBot: Map<string, Set<string>>;
+  going: Set<string>;
 };
 
 const listedIndexCache = new WeakMap<Listed, ListedIndex>();
@@ -717,17 +830,19 @@ function listedIndexOf(tasks: Listed): ListedIndex {
   if (index === undefined) {
     const ownerByTask = new Map<string, string>();
     const keysByBot = new Map<string, Set<string>>();
+    const going = new Set<string>();
     for (const id of Object.keys(tasks)) {
       const list = tasks[id]!;
       const keys = new Set<string>();
       for (let i = 0; i < list.length; i += 1) {
-        const key = list[i]!.key;
+        const { key, status } = list[i]!;
         keys.add(key);
+        if (isGoing(status)) going.add(key);
         if (!ownerByTask.has(key)) ownerByTask.set(key, id);
       }
       keysByBot.set(id, keys);
     }
-    index = { ownerByTask, keysByBot };
+    index = { ownerByTask, keysByBot, going };
     listedIndexCache.set(tasks, index);
   }
   return index;
@@ -818,6 +933,7 @@ function messagedOf(
         ? undefined
         : "unlisted";
   const replied = repliedFrom.has(taskId) || item.targetEnd === "replied";
+  const going = !replied && item.targetEnd === undefined && listedIndex.going.has(taskId);
   return {
     botId,
     name: name ?? "another bot",
@@ -826,6 +942,7 @@ function messagedOf(
     ...(unavailable ? { unavailable } : {}),
     ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
     ...(replied ? { replied: true as const } : outcomeOf(item)),
+    ...(going && { going: true as const }),
   };
 }
 
@@ -849,7 +966,10 @@ const LINKS_AFTER = new RegExp(String.raw`(?:^|\n\n)(${LINK}(?: ${LINK})*)$`);
  * A message's words without the links its chips added after them: only a last run of links, each
  * to a task the message links, so a link the person pasted into the words stays in them.
  */
-export function wordsOf(message: Message): string {
+export function wordsOf(message: {
+  text: string;
+  links: readonly Pick<Message["links"][number], "taskId">[];
+}): string {
   const tail = LINKS_AFTER.exec(message.text);
   if (tail === null) return message.text;
   const keys = new Set(message.links.map((link) => link.taskId));
@@ -886,6 +1006,7 @@ function outgoing(
     ...(message.call && { callId: message.call.id }),
     // Where its turn was bound as it was queued, whatever its bot moved to since.
     ...(turn.worksOn !== undefined && { waitsFor: turn.worksOn }),
+    ...whoseOf(message),
   };
 }
 
@@ -1284,7 +1405,8 @@ function staticFoldOf(
     else if (kind === "approval") {
       const card = approvalCard(req, botId);
       // One the engine's restart closed says so, and only that one (`closedByRestart`).
-      approvals.push(req.closedByRestart ? { ...card, reason: "engine-restarted" } : card);
+      const reason = req.closedByRestart ? "engine-restarted" : req.unanswered ? "run-ended" : null;
+      approvals.push(reason === null ? card : { ...card, reason });
     }
   }
   const unkept = unkeptAnswers(record);

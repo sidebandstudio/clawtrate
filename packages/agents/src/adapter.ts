@@ -30,6 +30,11 @@ export interface AgentCapabilities {
    */
   readonly engineReceipts?: boolean;
   /**
+   * This agent's calls of the engine's tools carry the ticket made for each
+   * (`ToolServer.ticket`). Not given: they don't.
+   */
+  readonly engineTickets?: boolean;
+  /**
    * A session can be held to answer from what it is given alone (`OpenSessionInput.answersOnly`),
    * by a program recent enough. Not given: it can't.
    */
@@ -47,6 +52,11 @@ export interface AgentCapabilities {
    * (`OpenSessionInput.ownFolderOnly`). Not given: it can't.
    */
   readonly ownFolderOnly?: true;
+  /**
+   * A session can be held to ask before each use of a connected tool
+   * (`OpenSessionInput.askFirst`), by a program recent enough. Not given: it can't.
+   */
+  readonly askFirst?: true;
 }
 
 export interface ToolServer {
@@ -55,10 +65,10 @@ export interface ToolServer {
   /**
    * A ticket for one call of the engine's tool, made for the work item `itemId` of the turn
    * `turnId` as the adapter reports it, to send with that call alone (`ENGINE_TICKET`). The engine
-   * takes it once, at its handler, and marks that item as its own call. None from an engine that
-   * marks no calls.
+   * takes it once, at its handler, and marks that item as its own call. `within` is as on a
+   * request (`RequestEvent.within`). None from an engine that marks no calls.
    */
-  readonly ticket?: (turnId: string, itemId: string) => string;
+  readonly ticket?: (turnId: string, itemId: string, within?: string) => string;
 }
 
 export interface OpenSessionInput {
@@ -121,6 +131,12 @@ export interface OpenSessionInput {
    * engine's own tools can be given to any: the engine holds it (`heldByEngine`).
    */
   readonly rules?: BotRules;
+  /**
+   * The tools the bot asks about before each use (`checkAskFirst`), in every mode. The engine asks
+   * about its own itself. For a connected one the adapter puts each call to the person, or refuses
+   * to open the session.
+   */
+  readonly askFirst?: readonly string[];
   /** A working computer's own settings, checked before a request is shortened for display. */
   readonly workSettings?: OwnSettings;
   /**
@@ -136,6 +152,11 @@ export interface OpenSessionInput {
    * sent.
    */
   readonly beforeActing?: () => void;
+  /**
+   * Ends the opening: an adapter that hears it closes what it started, and `openSession` fails. It
+   * says nothing of a session that has opened.
+   */
+  readonly signal?: AbortSignal;
   /**
    * With `toolServer`: the engine's own words for a card about a call of one of its tools, from
    * what only the engine knows, such as a bot's current name; undefined leaves the adapter's own.
@@ -547,6 +568,8 @@ export interface WorkItemEvent {
   readonly kind: WorkItemKind;
   readonly status: WorkItemStatus;
   readonly title: string;
+  /** The work item it was made in, by its id: a helper's own call names the call that started it. */
+  readonly within?: string;
   readonly detail?: string;
   /** The call as the program gave it: Claude Code's tool input, Codex's command and folder. */
   readonly input?: unknown;
@@ -617,6 +640,11 @@ export interface RequestEvent {
    */
   readonly itemId?: string;
   /**
+   * The work item a helper's own call was made in. A program may show no item for the call of a
+   * helper's helper: this is then the nearest one shown that waits for it.
+   */
+  readonly within?: string;
+  /**
    * The whole of the text the prompt shows only the first words of, exactly as the call gives it,
    * up to `CARD_TEXT_MAX_CHARS`; `textCut` when the call's is longer.
    */
@@ -624,6 +652,15 @@ export interface RequestEvent {
   readonly textCut?: true;
   /** An approval of one of the engine's tools that only the engine's owner may allow. */
   readonly ownerOnly?: true;
+  /** An approval of a tool the bot asks about before each use (`OpenSessionInput.askFirst`). */
+  readonly ruleAsked?: true;
+  /** A question the program says is answered with a secret, such as a key. */
+  readonly secret?: true;
+  /**
+   * An approval its turn's end closed, so what it asked for never ran. None on one the program
+   * took back itself: it may have settled that another way.
+   */
+  readonly unanswered?: true;
 }
 
 /** The most usage windows kept for a subscription, including before a session has a listener. */
@@ -690,6 +727,8 @@ export interface ToolsEvent {
   readonly tools: readonly string[];
   /** There, even if empty, from an agent whose program can hold a rule for some servers only. */
   readonly unheld?: readonly string[];
+  /** Tools of its servers no rule can take away alone, each in `serverForm`; left out for none. */
+  readonly unheldTools?: readonly string[];
 }
 
 export type TurnFailure =

@@ -20,6 +20,7 @@ import {
   type Bot,
   type BotMessageCard,
   type InterSessionMessage,
+  type MessageFile,
   type QuestionCard,
   type Run,
   type SelectedCards,
@@ -173,7 +174,14 @@ export type MessagedView = {
   /** The line in full, as VoiceOver says it and the sheet is headed. */
   spoken: string;
   /** What was sent: who, "sent" or "asked to send", when, and the text; no row for a line's text alone. */
-  sent: { who: Bot | null; verb: string; at: string; text: string | null };
+  sent: {
+    who: Bot | null;
+    verb: string;
+    at: string;
+    text: string | null;
+    /** The files that went with it, or would have. */
+    files?: MessageFile[] | undefined;
+  };
   back: CameBack | null;
   open: OpenIn | null;
   /** What "Copy message" copies. */
@@ -211,7 +219,13 @@ export type MessagedEnv = {
 const scrub = (text: string, env: MessagedEnv, cut = false) =>
   scrubText(cut ? env.excerpt(text) : text, env.redact);
 
+/** A scrubbed text's first line, scrubbed again: without its marks a credential can read whole. */
+const firstOf = (text: string | null, env: MessagedEnv) => scrub(firstLineOf(text), env);
+
 const named = (bot: Bot, env: MessagedEnv): Bot => ({ ...bot, name: scrub(bot.name, env) });
+
+const scrubbedFiles = (files: MessageFile[] | undefined, env: MessagedEnv) =>
+  files?.map((file) => ({ ...file, name: scrub(file.name, env) }));
 
 function openIn(
   target: { botId: string; key: string } | null,
@@ -253,7 +267,7 @@ export function messagedView(
   // error may be the step's own, which core may have cut, so it is scrubbed as a run's ending is.
   const text = card.text === null ? null : scrub(card.text, env);
   const error = card.error === null ? null : scrub(card.error, env, true);
-  const first = firstLineOf(text);
+  const first = firstOf(text, env);
   const shown = env.lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
   // The engine's call (`Step.messaged`) gave neither the message nor a reply, as the desktop's card.
   const engine = step?.messaged !== undefined;
@@ -292,7 +306,13 @@ export function messagedView(
     spoken: first
       ? `Messaged ${recipientBot.name}: ${first} ${shown}.`
       : `Messaged ${recipientBot.name}. ${shown}.`,
-    sent: { who: sender, verb: sentVerb(key), at: clockOf(card.requestedAt), text },
+    sent: {
+      who: sender,
+      verb: sentVerb(key),
+      at: clockOf(card.requestedAt),
+      text,
+      files: scrubbedFiles(card.files, env),
+    },
     back,
     open: openIn(target, recipientBot.name, mainKey ? null : card.recipientRunId, env),
     message: text,
@@ -396,7 +416,7 @@ export function receivedView(
       first: "",
       state: null,
       spoken: `Message from ${who.name}`,
-      sent: { who: null, verb: "", at: "", text },
+      sent: { who: null, verb: "", at: "", text, files: scrubbedFiles(message.files, env) },
       back: null,
       open: null,
       message: text,
@@ -405,7 +425,7 @@ export function receivedView(
     };
   const state = receivedState(run);
   const [mark, word, tone] = RECEIVED_STATES[state];
-  const first = firstLineOf(text);
+  const first = firstOf(text, env);
   const shown = env.lost && state === "working" ? "Last seen working" : word;
   const me = scrub(env.bot?.name ?? "This bot", env);
   const pending = receivedPending(state, run, env.approvals, env.questions);
@@ -417,7 +437,13 @@ export function receivedView(
     first,
     state: { mark, word: shown, tone },
     spoken: `Message from ${who.name}: ${first} ${shown}.`,
-    sent: { who, verb: "sent", at: clockOf(message.timestamp), text },
+    sent: {
+      who,
+      verb: "sent",
+      at: clockOf(message.timestamp),
+      text,
+      files: scrubbedFiles(message.files, env),
+    },
     back:
       state === "queued" || state === "working"
         ? null
@@ -453,7 +479,7 @@ export function routineView(
   // not known yet (`receivedState`), where a "Message from" line says neither.
   const [mark, word, tone] = RECEIVED_STATES[receivedState(run)];
   const state = view.state ?? { mark, word, tone };
-  const first = view.first || firstLineOf(view.sent.text);
+  const first = view.first || firstOf(view.sent.text, env);
   return {
     ...view,
     verb: ROUTINE,

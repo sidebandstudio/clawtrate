@@ -9,8 +9,10 @@ import {
   type MachineCall,
   type MachineResult,
   type MachineRun,
+  removalStop,
 } from "@clawtrate/core";
 import { namesInLine } from "../bots/runs-on-words.ts";
+import { JOIN_WORDS } from "../join-words.ts";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -209,6 +211,7 @@ export function stopWords(
   const ssh = { command: `ssh ${run.name}` };
   const tryAgain = { button: "tryAgain" } as const;
   const notRunning = W.notRunningTitle(name);
+  const nobody = JOIN_WORDS.nobody.there(name, `press ${W.tryAgain}`);
   switch (result.state) {
     case "bad-name":
       return { title: W.badName, field: "refused" };
@@ -300,6 +303,15 @@ export function stopWords(
       };
     case "connect-failed":
       return { title: W.connectFailed(here, name), line: [W.pressTryAgain], ...tryAgain };
+    case "join-nobody":
+      return { title: nobody.title, line: [nobody.line], ...tryAgain };
+    // How its wait for a yes there ended.
+    case "join-declined":
+    case "join-expired":
+    case "join-closed": {
+      const end = result.state.slice("join-".length) as keyof typeof JOIN_WORDS.ended;
+      return { title: W.connectFailed(here, name), line: [JOIN_WORDS.ended[end]], ...tryAgain };
+    }
     default:
       return unknownStop(name);
   }
@@ -402,6 +414,9 @@ export const MACHINES_WORDS = {
   phonesWhileOpen: (here: string) => `Connect a phone to ${here}. Works while Clawtrate is open.`,
   thisApp: "this app",
   removeThisMacLine: "Its bots keep working. This app stops showing them and notifying you.",
+  /** Under it, where a device that joins waits for a yes. */
+  removeThisMacBack: (here: string) =>
+    `To come back, it needs a yes on another device, or the administrator's command on ${here}.`,
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */
@@ -464,21 +479,12 @@ export const MACHINES_WORDS = {
   sshLine: "Or connect one with a setup code. Its bots live there.",
 } as const;
 
-/** The package's removal steps that come once the service there is off and nothing runs. */
-const AFTER_SERVICE: readonly string[] = ["root", "home", "link", "program"];
-
-/**
- * What a removal that failed says, by the package's `at`: one it couldn't reach claims nothing of
- * what is still there, and one whose answer was lost, or a press whose own answer never came
- * (`unconfirmed`), may have been done. One that failed after its service was off says that part is
- * done. One whose write here failed says the computer is still listed.
- */
-export const removeFailed = (result: MachineResult, name: string) => {
-  if (result.state === "save-failed") return MACHINES_WORDS.saveFailed(name);
-  const at = atOf(result);
-  if (result.state === "unconfirmed" || at === "no-answer") return MACHINES_WORDS.unconfirmed(name);
-  if (at === "reach") return MACHINES_WORDS.cantReach(name);
-  return at !== null && AFTER_SERVICE.includes(at)
-    ? MACHINES_WORDS.halfRemoved(name)
-    : MACHINES_WORDS.cantRemove(name);
-};
+/** What a removal that failed says, by where it stopped (`removalStop`). */
+export const removeFailed = (result: MachineResult, name: string) =>
+  ({
+    list: MACHINES_WORDS.saveFailed,
+    unknown: MACHINES_WORDS.unconfirmed,
+    reach: MACHINES_WORDS.cantReach,
+    half: MACHINES_WORDS.halfRemoved,
+    there: MACHINES_WORDS.cantRemove,
+  })[removalStop(result)](name);

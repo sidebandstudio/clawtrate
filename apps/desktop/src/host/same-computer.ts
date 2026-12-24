@@ -8,6 +8,7 @@ import { askControlWithin } from "@clawtrate/engine/control";
 import type { EngineSocket } from "@clawtrate/engine-client";
 import { lstatSync } from "node:fs";
 import { WebSocket } from "ws";
+import { keyedSocket, keyUrl } from "./key-way.ts";
 import type { Dial } from "./other-computer.ts";
 
 /** How long the control socket has for its answer, which an engine makes at once. */
@@ -157,7 +158,7 @@ export function dialSameComputer(options: {
   lookMs?: number;
 }): Dial {
   const { home, open = openSocket, platform = process.platform, lookMs = LOOK_MS } = options;
-  return (url, kept) => {
+  return (url, kept, key) => {
     if (!reachesThisComputer(url)) return open(url);
     const address = new URL(url);
     const { host, port, protocol } = address;
@@ -169,6 +170,10 @@ export function dialSameComputer(options: {
     };
     // `serve` listens on this one address, and lets a session in only by the `Host` it is for.
     address.hostname = "127.0.0.1";
-    return checkedSocket(look, () => open(address.href, host));
+    return checkedSocket(look, () =>
+      key === undefined
+        ? open(address.href, host)
+        : keyedSocket(open(keyUrl(address.href), host), key),
+    );
   };
 }

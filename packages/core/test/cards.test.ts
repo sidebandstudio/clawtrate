@@ -17,6 +17,7 @@ import {
   RawTable,
   runsFromHistory,
   type EngineContext,
+  type Step,
   type TaskActivity,
 } from "../src/runs.ts";
 
@@ -373,184 +374,112 @@ describe("Messaged cards (F-119, F-122, F-123, F-309)", () => {
   });
 });
 
-function mcpStart(
-  activity: TaskActivity,
-  id: string,
-  name = "coder__send_message",
-  args: Record<string, unknown> = { message: "Fix the failing login test" },
-) {
-  return tool(activity, { phase: "start", name, toolCallId: id, args });
-}
-
-function mcpResult(
-  activity: TaskActivity,
-  id: string,
-  details: Record<string, unknown>,
-  extra: { isError?: boolean; content?: unknown[]; name?: string } = {},
-) {
-  return tool(activity, {
-    phase: "result",
-    name: extra.name ?? "coder__send_message",
-    toolCallId: id,
-    isError: extra.isError ?? false,
-    result: {
-      content: extra.content ?? [{ type: "text", text: "structuredContent:\n{}" }],
-      details,
-    },
+describe("Messaged T3 Code cards", () => {
+  const t3 = (change: Partial<NonNullable<Step["t3"]>> = {}): NonNullable<Step["t3"]> => ({
+    tool: "send",
+    title: "Weekly check",
+    project: "project-1",
+    computer: "studio",
+    sent: "Fix the failing login test",
+    outcome: "unknown",
+    ...change,
   });
-}
-
-const coderDetails = {
-  mcpServer: "coder",
-  mcpTool: "t3_thread_send",
-  structuredContent: { threadId: "thread-1", reply: "On it." },
-};
-
-describe("MCP and coding-agent cards (F-132, F-133, F-135, F-137, F-313, F-314)", () => {
-  it("does not parse a tool name: a started call is no card unless the caller maps its exact name", () => {
-    const activity = mcpStart(emptyActivity, "m1");
-    expect(select(activity).mcpCalls).toEqual([]);
-    const mapped = selectMessageCards(
-      { runs: activity.runs },
-      { mcpTools: { coder__send_message: { server: "coder", tool: "t3_thread_send" } } },
-    );
-    expect(mapped.mcpCalls[0]).toMatchObject({
-      state: "started",
-      server: "coder",
-      tool: "t3_thread_send",
-      codingAgent: true,
+  /** A call named as any tool might be, with what the engine's record says of it, if anything. */
+  const called = (record?: Step["t3"], base = emptyActivity, id = "m1"): TaskActivity => {
+    const activity = tool(base, {
+      phase: "start",
+      name: "anything",
+      toolCallId: id,
+      args: { message: "Other words" },
     });
-  });
-
-  it("decides the coding agent per call by its tool, never by its server", () => {
-    // Before the result, the map names one of T3 Code's tools on a server called "coder".
-    const mapped = { mcpTools: { coder__launch: { server: "coder", tool: "t3_thread_launch" } } };
-    const started = mcpStart(emptyActivity, "m1", "coder__launch");
-    expect(selectMessageCards({ runs: started.runs }, mapped).mcpCalls[0]).toMatchObject({
-      tool: "t3_thread_launch",
-      codingAgent: true,
-    });
-    // The result names an ordinary tool on that same server: it decides, and the call is not T3 Code's.
-    const ordinary = mcpResult(
-      started,
-      "m1",
-      { mcpServer: "coder", mcpTool: "read_file" },
-      { name: "coder__launch" },
-    );
-    expect(selectMessageCards({ runs: ordinary.runs }, mapped).mcpCalls[0]).toMatchObject({
-      server: "coder",
-      tool: "read_file",
-      codingAgent: false,
-    });
-  });
-
-  it("Returned from the result's own server and tool, with what was sent and the result", () => {
-    const activity = mcpResult(
-      mcpStart(emptyActivity, "m1", "coder_x__send_message_2"),
-      "m1",
-      coderDetails,
-      {
-        name: "coder_x__send_message_2",
-      },
-    );
-    expect(select(activity).mcpCalls[0]).toMatchObject({
-      state: "returned",
-      server: "coder",
-      tool: "t3_thread_send",
-      codingAgent: true,
-      text: "Fix the failing login test",
-      args: { message: "Fix the failing login test" },
-      structuredContent: { threadId: "thread-1", reply: "On it." },
-      result: { text: "structuredContent:\n{}" },
-      files: [],
-      links: [],
-      workMayContinue: false,
-    });
-    // Another server is still a card, just not the coding agent.
-    const other = mcpResult(
-      mcpStart(emptyActivity, "m2", "files__read"),
-      "m2",
-      { mcpServer: "files", mcpTool: "read" },
-      { name: "files__read" },
-    );
-    expect(select(other).mcpCalls[0]).toMatchObject({ server: "files", codingAgent: false });
-  });
-
-  it("attaches files and links only from the call's own result content (F-135)", () => {
-    const activity = mcpResult(mcpStart(emptyActivity, "m1"), "m1", coderDetails, {
-      content: [
-        { type: "text", text: "done" },
-        { type: "resource_link", uri: "https://example.com/pr/1", name: "Pull request" },
-        {
-          type: "resource",
-          resource: { uri: "file:///report.md", name: "report.md", mimeType: "text/markdown" },
-        },
-      ],
-    });
-    expect(select(activity).mcpCalls[0]).toMatchObject({
-      links: [{ uri: "https://example.com/pr/1", title: "Pull request" }],
-      files: [{ name: "report.md", mimeType: "text/markdown", uri: "file:///report.md" }],
-    });
-  });
-
-  it("Failed with the error text on a tool error (F-314)", () => {
-    const activity = mcpResult(mcpStart(emptyActivity, "m1"), "m1", coderDetails, {
-      isError: true,
-      content: [{ type: "text", text: "thread not found" }],
-    });
-    expect(select(activity).mcpCalls[0]).toMatchObject({
-      state: "failed",
-      error: "thread not found",
-    });
-  });
-
-  it("Unknown, with the returned error kept, when the result says the call was aborted; work may continue only after it returned (F-137, F-470)", () => {
-    const known = {
-      mcpTools: { coder__send_message: { server: "coder", tool: "t3_thread_send" } },
+    return {
+      ...activity,
+      runs: activity.runs.map((run) => ({
+        ...run,
+        steps: run.steps.map((step) =>
+          step.toolCallId === id && record ? { ...step, t3: record } : step,
+        ),
+      })),
     };
-    let aborted = stopAsked(mcpStart(emptyActivity, "m1"), "run-s", 2_000);
-    aborted = mcpResult(
-      aborted,
-      "m1",
-      { status: "aborted" },
-      { isError: true, content: [{ type: "text", text: "Aborted" }] },
-    );
-    aborted = lifecycle(aborted, { phase: "end", aborted: true });
-    expect(selectMessageCards({ runs: aborted.runs }, known).mcpCalls[0]).toMatchObject({
-      state: "unknown",
-      error: "Aborted",
-      deliveryUncertain: true,
-      workMayContinue: false,
+  };
+  const returned = (activity: TaskActivity, details: Record<string, unknown> = {}) =>
+    tool(activity, {
+      phase: "result",
+      name: "anything",
+      toolCallId: "m1",
+      isError: false,
+      result: { content: [{ type: "text", text: "ok" }], details },
     });
 
-    let returned = mcpResult(mcpStart(emptyActivity, "m2"), "m2", coderDetails);
-    returned = lifecycle(stopAsked(returned, "run-s", 3_000), { phase: "end", aborted: true });
-    expect(select(returned).mcpCalls[0]).toMatchObject({
-      state: "returned",
-      workMayContinue: true,
-    });
+  it("#48: a call is a T3 Code card by the engine's record alone, with the record's words", () => {
+    expect(select(called()).mcpCalls).toEqual([]);
+    expect(
+      select(returned(called(), { mcpServer: "t3code", mcpTool: "t3_thread_send" })).mcpCalls,
+    ).toEqual([]);
+    const { outcome: _, ...call } = t3();
+    expect(select(called(t3())).mcpCalls).toMatchObject([
+      { id: "run-s:tool:m1", toolCallId: "m1", runId: "run-s", state: "sending", call },
+    ]);
   });
 
-  it("two calls with the same text are two cards, and results land by their own ids (F-441, F-443, F-442)", () => {
-    let activity = mcpStart(mcpStart(emptyActivity, "m1"), "m2");
-    activity = mcpResult(activity, "m2", {
-      ...coderDetails,
-      structuredContent: { threadId: "t-2" },
-    });
-    activity = mcpResult(activity, "m1", {
-      ...coderDetails,
-      structuredContent: { threadId: "t-1" },
-    });
-    activity = mcpResult(activity, "m1", {
-      ...coderDetails,
-      structuredContent: { threadId: "t-1" },
-    });
-    const cards = select(activity).mcpCalls;
-    expect(
-      cards.map((card) => [card.id, (card.structuredContent as { threadId: string }).threadId]),
-    ).toEqual([
-      ["tool:m1", "t-1"],
-      ["tool:m2", "t-2"],
+  it.each([
+    ["sent", "sent"],
+    ["queued", "queued"],
+    ["answered", "answered"],
+    ["refused", "not-sent"],
+    ["failed", "not-sent"],
+  ] as const)("#48: a call the engine records as %s reads %s, open or ended", (outcome, state) => {
+    const activity = called(t3({ outcome }));
+    expect(select(activity).mcpCalls[0]!.state).toBe(state);
+    expect(select(returned(activity)).mcpCalls[0]!.state).toBe(state);
+  });
+
+  it.each(["working", "waiting", "finished", "failed", "stopped", "expired"] as const)(
+    "#49: a send that got there reads what T3 Code last said of the thread: %s",
+    (watch) => {
+      const [card] = select(called(t3({ outcome: "queued", watch }))).mcpCalls;
+      expect(card).toMatchObject({ state: watch });
+      expect(card!.call).not.toHaveProperty("watch");
+      expect(select(called(t3({ outcome: "failed", watch }))).mcpCalls[0]!.state).toBe("not-sent");
+    },
+  );
+
+  it("#49: what a newer engine says that this app has no word for leaves the card as sent", () => {
+    const watch = "resting" as "working";
+    expect(select(called(t3({ outcome: "sent", watch }))).mcpCalls[0]!.state).toBe("sent");
+  });
+
+  it("#48: a send with no answer is under way only while its call and its run are; after that nobody knows", () => {
+    const open = called(t3());
+    expect(select(open).mcpCalls[0]!.state).toBe("sending");
+    expect(select(returned(open)).mcpCalls[0]!.state).toBe("unknown");
+    const stopped = lifecycle(stopAsked(open, "run-s", 2_000), { phase: "end", aborted: true });
+    expect(select(stopped).mcpCalls[0]!.state).toBe("unknown");
+    // What became of it, learned later, is what the card says.
+    const known = {
+      ...stopped,
+      runs: stopped.runs.map((run) => ({
+        ...run,
+        steps: run.steps.map((step) => ({ ...step, t3: t3({ outcome: "sent" }) })),
+      })),
+    };
+    expect(select(known, {}, { previous: select(stopped) }).mcpCalls[0]!.state).toBe("sent");
+  });
+
+  it("#48: two calls that send the same words are two cards", () => {
+    const both = called(t3({ outcome: "sent" }), called(t3()), "m2");
+    expect(select(both).mcpCalls.map(({ id, state }) => [id, state])).toEqual([
+      ["run-s:tool:m1", "sending"],
+      ["run-s:tool:m2", "sent"],
+    ]);
+  });
+
+  it("#48: a call an agent names alike in two runs is a card of each run's own", () => {
+    const { runs } = called(t3({ outcome: "sent" }));
+    const both = { ...called(t3()), runs: [...runs, { ...runs[0]!, id: "run-later" }] };
+    expect(select(both).mcpCalls.map(({ id, runId }) => [id, runId])).toEqual([
+      ["run-s:tool:m1", "run-s"],
+      ["run-later:tool:m1", "run-later"],
     ]);
   });
 });

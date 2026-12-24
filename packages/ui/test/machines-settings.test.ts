@@ -5,6 +5,7 @@ import {
   enforceState,
   initialState,
   type BotHome,
+  type ClawtrateState,
   type ClawtrateBridge,
   type ConnectionState,
   type FoundMachine,
@@ -696,12 +697,16 @@ describe("#3973: several computers over SSH", () => {
 
 describe("#4082: removing any computer", () => {
   /** The Remove sheet for `homelab`, not in use, opened on the host's last `removal`. */
-  const sheet = (removal: MachineResult | null, names: Partial<Machine> = {}) =>
+  const sheet = (
+    removal: MachineResult | null,
+    names: Partial<Machine> = {},
+    state: Partial<ClawtrateState> = {},
+  ) =>
     renderToStaticMarkup(
       createElement(BridgeProvider, {
         bridge: {
           info: { kind: "desktop", version: "1.0.0" } as HostInfo,
-          getState: () => ({ ...initialState, connection: base }),
+          getState: () => ({ ...initialState, connection: base, ...state }),
           subscribe: () => () => {},
           send: () => new Promise(() => {}),
           invoke: () => new Promise(() => {}),
@@ -723,6 +728,18 @@ describe("#4082: removing any computer", () => {
         }),
       }),
     ).replaceAll("&#x27;", "'");
+
+  it("#4124: removing this Mac from this app says beforehand what lets it back in, where a device waits", () => {
+    const back =
+      "To come back, it needs a yes on another device, or the administrator's command on this Mac.";
+    const joining = { letIn: false, requests: [] };
+    const here = { kind: "here", name: "this Mac", state: "connected" } as const;
+    expect(sheet(null, { ...here, current: true }, { joining })).toContain(back);
+    expect(sheet(null, { ...here, current: true })).not.toContain(back);
+    // Another computer's bots are shown: what is known is that one's.
+    expect(sheet(null, { thisMac: true, kind: "code" }, { joining })).not.toContain(back);
+    expect(sheet(null, { current: true }, { joining })).not.toContain(back);
+  });
 
   it("#4082: a removal whose write here failed says the computer is still listed, with Try again only", () => {
     const failed = { state: "save-failed" } as MachineResult;
@@ -1015,6 +1032,8 @@ describe("phones on this Mac's background bots", () => {
   const LETS_IN = "Phones can't reach this Mac yet. To let them in, run this in Terminal:";
   const TURNS_OFF =
     "To remove every phone and app at once, including this one, run this in Terminal:";
+  const AND_BACK =
+    "This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.";
   const program = "~/.local/bin/clawtrate-engine";
   const ELSEWHERE = "Turning sharing off is done on studio itself.";
   const commands = (html: string) =>
@@ -1034,6 +1053,9 @@ describe("phones on this Mac's background bots", () => {
     expect(commands(html)).toEqual([`${program} tunnel on`, `${program} sharing off`]);
     expect(html).not.toContain("Make a code");
     expect(html).toContain(TURNS_OFF);
+    // Under the command, once: only sharing off takes this app's own connection.
+    expect(html.split(AND_BACK)).toHaveLength(2);
+    expect(html.indexOf(AND_BACK)).toBeGreaterThan(html.indexOf("sharing off"));
     const open = page({ ...base, ...shut, tunnel: { on: true, available: true } });
     expect(open).not.toContain(LETS_IN);
     expect(open).toContain("Make a code");

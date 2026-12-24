@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
+import { stmt } from "./statements.ts";
 import { stateView, toMessages } from "./state.ts";
 import {
   ITEMS,
@@ -67,8 +68,9 @@ export function eventsAfter(
 
 type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier" | "calls">;
 
-/** The same visibility rule for a page and the continuation of a single message. */
-const GIVEN = "AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)";
+/** What a bot may read, the same for a page and a single message: never a line only the owner is sent. */
+const GIVEN = `AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
+  AND COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'`;
 
 export function givenMessage(db: DatabaseSync, taskId: string, id: string): Message | undefined {
   const row = db
@@ -119,20 +121,20 @@ export function page(
   const messages = toMessages(db, rows.slice(0, limit).reverse());
   const ids = JSON.stringify(messages.map((message) => message.id));
   const turnIds = JSON.stringify(messages.map((message) => message.turnId));
-  const turns = db
-    .prepare(
-      `${TURNS} WHERE task_id = ? AND (message_id IN (SELECT value FROM json_each(?))
+  const turns = stmt(
+    db,
+    `${TURNS} WHERE task_id = ? AND (message_id IN (SELECT value FROM json_each(?))
          OR id IN (SELECT value FROM json_each(?))
          OR (? AND (status IN ('queued', 'running') OR id IN
            (SELECT turn_id FROM requests WHERE task_id = turns.task_id AND status = 'open'))))
        ORDER BY rowid`,
-    )
+  )
     .all(taskId, ids, turnIds, atWork ? 1 : 0)
     .map(toTurn);
   const ofTurns = (rows: string) =>
-    db
-      .prepare(`${rows} WHERE turn_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`)
-      .all(JSON.stringify(turns.map((turn) => turn.id)));
+    stmt(db, `${rows} WHERE turn_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`).all(
+      JSON.stringify(turns.map((turn) => turn.id)),
+    );
   const earlier = rows.length > limit;
   return {
     messages,

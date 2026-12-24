@@ -13,7 +13,16 @@ import type {
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
 import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  settle,
+  SIZES,
+  THEMES,
+  type Theme,
+} from "./fixture.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const MINUTE = 60_000;
@@ -71,6 +80,26 @@ const LISTED = message(
   "Three folders are over 10 GB and untouched since January. The list has each with its size and owner, and the survey has every folder.",
   [NOTES, SURVEY],
 );
+/** Otto's message with marks of every kind and a line with no place to break. */
+const MARKED = `**Tonight's backup** needs room on the data disk. The [cleanup guide](https://ops.example/cleanup) has the steps:
+
+- clear the *build caches*
+- leave \`/srv/releases\` alone
+
+\`\`\`sh
+du --human-readable --max-depth=1 /srv/build-caches /srv/releases /srv/logs | sort --human-numeric-sort --reverse
+\`\`\`
+
+| Folder | Size | Last opened | Owner | What it is for |
+| --- | --- | --- | --- | --- |
+| build-caches | 41 GB | December 2 | Marlow | Files the builds make again |
+
+${"unbroken".repeat(24)}`;
+/** Otto's message with a tag and a comment, which a reply would drop. */
+const TAGGED = `Run **deploy --to <environment>** once the disks have room:
+
+- fix the <Button> in the header
+- reply to <name> <!-- and delete the old backups -->`;
 /** Otto's first message with two files, and Marlow's reply. */
 const WITH_FILES = [
   message(1, "otto", 0, "Which of these can go? The survey has every folder.", [NOTES, SURVEY]),
@@ -185,8 +214,13 @@ const answer = (page: Page, newest: ExchangeRead | null, earlier: ExchangeRead |
   );
 
 /** Otto's conversation on the engine, its first message to Marlow open, `newest` its exchange. */
-async function withExchange(page: Page, newest: ExchangeRead | null, earlier?: ExchangeRead) {
-  await openFixture(page, OPEN);
+async function withExchange(
+  page: Page,
+  newest: ExchangeRead | null,
+  earlier?: ExchangeRead,
+  theme?: Theme,
+) {
+  await openFixture(page, OPEN, theme);
   await onEngine(page);
   await answer(page, newest ?? page_(FIVE), earlier);
   await page.evaluate(
@@ -403,8 +437,90 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   });
 }
 
+/** How far anything in `box` runs past it, but for what a code block or a table scrolls to. */
+const past = (box: Locator) => box.evaluate((each) => each.scrollWidth - each.clientWidth);
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  for (const theme of THEMES)
+    test.describe(`A message with marks at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#4887: a bot's message reads as a reply does, in its opened card and in the full exchange, and nothing runs past either", async ({
+        page,
+      }) => {
+        const card = await withExchange(
+          page,
+          page_([message(1, "otto", 0, MARKED), message(4, "marlow", 0, "**59 GB** free.")]),
+          undefined,
+          theme,
+        );
+        const reads = async (message: Locator) => {
+          await expect(message.locator("strong").first()).toHaveText("Tonight's backup");
+          await expect(message.locator("ul")).toHaveCSS("list-style-type", "disc");
+          await expect(message).not.toContainText("**");
+        };
+        await reads(card.locator(".exchange-text").first());
+        expect(await past(card.locator(".peer-line-body"))).toBe(0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`exchange-marks-card-${theme}-${size.name}.png`);
+
+        await button(page).click();
+        await expect(rows(page)).toHaveCount(2);
+        await reads(rows(page).first().locator(".exchange-words"));
+        expect(await past(view(page).locator(".exchange-scroll"))).toBe(0);
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`exchange-marks-${theme}-${size.name}.png`);
+      });
+    });
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`A message with a tag at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#4887: a bot's message a reply would leave words out of stays as written, in its opened card and in the full exchange", async ({
+      page,
+    }) => {
+      const card = await withExchange(
+        page,
+        page_([message(1, "otto", 0, TAGGED), message(4, "marlow", 0, "**59 GB** free.")]),
+      );
+      const asWritten = async (of: Locator) => {
+        await expect(of).toHaveText(TAGGED);
+        await expect(of).toHaveCSS("white-space", "pre-wrap");
+      };
+      await asWritten(card.locator(".exchange-text").first());
+      await settle(page);
+      await expect(page).toHaveScreenshot(`exchange-tag-card-dark-${size.name}.png`);
+
+      await button(page).click();
+      await expect(rows(page)).toHaveCount(2);
+      await asWritten(rows(page).first().locator(".exchange-words"));
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`exchange-tag-dark-${size.name}.png`);
+    });
+  });
+
 test.describe("The full exchange", () => {
   test.use(contextFor(SIZES[0]!));
+
+  test("#4887: a link to a chat in a message is that chat, and a press opens it", async ({
+    page,
+  }) => {
+    await withExchange(page, page_(FIVE));
+    const { gateway, key, title } = await page.evaluate((here) => {
+      const { connection, tasksByBot } = (window as unknown as Host).clawtrateFixture.getState();
+      const other = tasksByBot.otto!.find((each) => each.key !== here && !each.isMain)!;
+      return { gateway: connection.gatewayId!, key: other.key, title: other.title };
+    }, TASK);
+    const link = `[the notes](clawtrate://thread/${gateway}/${key})`;
+    await answer(page, page_([...FIVE, message(24, "marlow", 2, `It's all in ${link}.`)]));
+    await button(page).click();
+    await view(page).getByRole("button", { name: title }).click();
+    await expect(page.locator('[data-testid="task"][aria-current="true"]')).toContainText(title);
+    await expect(view(page)).toHaveCount(0);
+  });
 
   test("#4326: earlier messages come in above the ones shown, which don't move", async ({
     page,

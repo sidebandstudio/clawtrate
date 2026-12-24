@@ -6,8 +6,8 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { expect, it } from "vitest";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
+import { mailShown, mailWords } from "../src/cards/mail-words.ts";
 import { MailCardView } from "../src/cards/MailCard.tsx";
-import { mailWords } from "../src/cards/mail-words.ts";
 import { interactivePage } from "../src/work/InteractivePage.tsx";
 import { OutcomeUnknownError } from "../../engine-client/src/errors.ts";
 import { approvalCard } from "../../engine-client/src/fold/cards.ts";
@@ -210,6 +210,36 @@ it.each([
     await act(() => view.unmount());
   },
 );
+
+it("#4146: an email refused as its account's sign-in ended says so, and any other that sending was stopped", () => {
+  const line = (mail: Omit<ApprovalMail, "files">) => {
+    const card = approvalCard(
+      {
+        id: "mail-1",
+        turnId: "turn-1",
+        taskId: "t1",
+        kind: "approval",
+        prompt: "Send this email from desk@example.com?",
+        options: [],
+        status: "closed",
+        answer: null,
+        createdAt: 12,
+        action: { kind: "access", mail },
+      },
+      "ada",
+    );
+    const shown = card.action!.mail!;
+    return mailWords(mailShown(card, shown), shown, "Ada", true);
+  };
+  expect(line({ ...MAIL, state: "refused", signInEnded: true })).toEqual({
+    title: "Not sent",
+    line: "desk@example.com needed to sign in again.",
+  });
+  expect(line({ ...MAIL, state: "refused" })).toEqual({
+    title: "Not sent",
+    line: "Sending was stopped before this email went.",
+  });
+});
 
 it("#4348: a card the engine's restart closed unanswered reads Not sent, with nothing to press", async () => {
   // As the engine serves it once it starts again: the turn not taken up yet, the request closed,

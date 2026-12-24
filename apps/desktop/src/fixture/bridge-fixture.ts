@@ -147,6 +147,7 @@ import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
 import { servicesBack, servicesCommand } from "./service-links.ts";
 import { waitsCommand } from "./service-waits.ts";
+import { t3CodeCommand } from "./t3code.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
@@ -286,6 +287,9 @@ function loaded(now: number, gateway: boolean): ClawtrateState {
       },
     },
     bots,
+    // The fixture's engine runs bots on another computer, so the pages that offer one are drawn. A
+    // scene for an engine that doesn't takes this away.
+    botsElsewhere: true,
     tasksByBot: fixtureTasks(now, bots),
     transcripts: fixtureTranscripts(now, bots),
     unroutedApprovals: [],
@@ -1259,6 +1263,12 @@ export function createFixtureBridge(
       sent.push(command);
       return waited;
     }
+    const t3Code = t3CodeCommand(command, () => state, set);
+    if (t3Code) {
+      // The look is a read a page makes as it opens, not something a person did.
+      if (command.type !== "lookT3Code") sent.push(command);
+      return t3Code;
+    }
     const teamed = botTeamsCommand(command, () => state, set);
     if (teamed) {
       sent.push(command);
@@ -1424,6 +1434,8 @@ export function createFixtureBridge(
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);
     }
+    // Nobody but the person has changed the fixture's bots, or may: a test says otherwise itself.
+    if (command.type === "readBotChanges" || command.type === "listBotChangers") return [];
     if (SKILL_COMMANDS.includes(command.type)) {
       sent.push(command);
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
@@ -2389,7 +2401,9 @@ export function createFixtureBridge(
     },
     openLink(raw) {
       const id = ++linksOpened;
-      const delivery = servicesBack(id, raw, state) ?? deliverChatLink(id, raw);
+      const delivery = raw.startsWith("clawtrate://pair?")
+        ? { id, status: "pair" as const, link: raw }
+        : (servicesBack(id, raw, state) ?? deliverChatLink(id, raw));
       for (const listener of linkListeners) listener(delivery);
     },
     badge: null,

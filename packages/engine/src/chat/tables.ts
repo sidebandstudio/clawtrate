@@ -2,7 +2,7 @@
 // socket or program reaches it. No message, answer or sign-in is kept in them, and nothing here is
 // an event of the record or a line of a log.
 import type { DatabaseSync } from "node:sqlite";
-import { DECLINES, QUIET_TOOLS, WEB_TOOLS } from "@clawtrate/agents";
+import { DECLINES, HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "@clawtrate/agents";
 import type { AgentRequest } from "../wire/frames.ts";
 
 /** How someone else's words came into a chat: a web page, a command, or anything else. */
@@ -25,14 +25,22 @@ export function broughtIn(db: DatabaseSync, taskId: string, how: Outside): void 
  * a new one does until it is named here. What an account gives back closes nothing (`chat/work.ts`).
  */
 export const ENGINE_INSIDE = [
+  "add_computer",
   "add_subscription",
+  "ask_again",
   "ask_question",
+  "cancel_update",
   "change_routine_message",
   "change_routine_schedule",
+  "check_for_update",
   "connect_computer_again",
+  "copy_bot",
+  "delete_bot",
   "forget",
+  "install_agent",
   "list_bot_teams",
   "list_computers",
+  "list_devices",
   "list_routines",
   "list_subscriptions",
   "make_bot",
@@ -45,8 +53,14 @@ export const ENGINE_INSIDE = [
   "read_gmail",
   "refresh_models",
   "remember",
+  "remove_computer",
+  "remove_device",
   "remove_routine",
+  "remove_subscription",
   "rename_bot",
+  "rename_computer",
+  "rename_device",
+  "rename_subscription",
   "render_page",
   "replace_memory",
   "resume_routine",
@@ -60,10 +74,17 @@ export const ENGINE_INSIDE = [
   "set_fast_mode",
   "set_instructions",
   "set_job",
+  "set_mac_access",
   "set_mac_level",
+  "set_messages_from",
+  "set_new_bots_start",
+  "set_reads_about_you",
   "set_run_limit",
+  "set_run_time_limit",
   "set_week_limit",
   "sign_in_agent",
+  "turn_sharing_off",
+  "update_clawtrate",
 ];
 /** Claude Code's own tools that show nothing from outside the bot's folder and its session. */
 const INSIDE = [...QUIET_TOOLS].filter((tool) => !WEB_TOOLS.has(tool));
@@ -71,7 +92,9 @@ const inList = (values: Iterable<string>): string =>
   [...values].map((each) => `'${each}'`).join(", ");
 // The first of a turn's calls that showed its bot something from outside: a command, a web page or
 // another server's tool, or one of the engine's that may. What a command or another server's tool
-// showed can't be told, so each counts. One the person was asked about counts by their answer.
+// showed can't be told, so each counts. One the person was asked about counts by their answer. In
+// real work a helper that started without asking brought nothing by itself: each of its own calls
+// counts as the bot's do. In any other run its calls aren't all told of, so its start counts.
 const SQL_BROUGHT = `SELECT CASE WHEN kind = 'command' THEN 'command'
     WHEN kind = 'search' OR title IN (${inList(WEB_TOOLS)}) THEN 'page' ELSE 'words' END AS how
   FROM items WHERE turn_id = ?1 AND (?2 IS NULL OR id = ?2)
@@ -81,6 +104,9 @@ const SQL_BROUGHT = `SELECT CASE WHEN kind = 'command' THEN 'command'
         AND (engine_tool <> 'read_task'
           OR COALESCE(json_extract(input_json, '$.task_id'), task_id) <> task_id)
       ELSE title NOT IN (${inList(INSIDE)})
+        AND NOT (kind = 'tool_call' AND title IN (${inList(HELPER_TOOLS)})
+          AND EXISTS (SELECT 1 FROM turns JOIN messages ON messages.id = turns.message_id
+            WHERE turns.id = items.turn_id AND messages.work IS NOT NULL))
         AND NOT EXISTS (SELECT 1 FROM requests
           WHERE requests.turn_id = items.turn_id AND requests.item_id = items.id) END
   ORDER BY ordinal LIMIT 1`;

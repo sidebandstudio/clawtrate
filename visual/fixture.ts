@@ -423,6 +423,19 @@ export async function picture(target: Page | Locator, name: string): Promise<voi
   await expect(target).toHaveScreenshot(name);
 }
 
+/** Holds the page's `performance.now()` where it is, until `passes` moves it. */
+export const holdClock = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const held = performance.now();
+    const by = window as unknown as { heldFor: number };
+    by.heldFor = 0;
+    performance.now = () => held + by.heldFor;
+  });
+export const passes = (page: Page, ms: number): Promise<void> =>
+  page.evaluate((ms) => {
+    (window as unknown as { heldFor: number }).heldFor += ms;
+  }, ms);
+
 /**
  * Settings as shown: a page in the window, not a dialog. Its list of sections stands in the rail
  * where the bots were, and its section in the main pane where the chat was; this is both. Use

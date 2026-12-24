@@ -473,8 +473,8 @@ export function sendGmail(use: GoogleUse) {
       const renamed = () =>
         record.view((state) => state.connection(connectionId))?.address !== from;
       const replaced = new AbortController();
-      // The engine closed the card while it waited: the owner disconnected the account, or turned
-      // sending off for this bot on it. The reason is read as it closes.
+      // The engine closed the card while it waited: the owner disconnected the account, its sign-in
+      // ended, or the owner turned sending off for this bot on it. The reason is read as it closes.
       const closed = new AbortController();
       let requestId: string | undefined;
       let turnId = "";
@@ -495,6 +495,11 @@ export function sendGmail(use: GoogleUse) {
       const halted = "This was stopped before the email went, so it was not sent.";
       const gone = () =>
         `${leading(named())} is not connected any more, so this email was not sent.`;
+      // The account needs to sign in again, and not because the owner disconnected it.
+      const signInEnded = () => {
+        const account = record.view((state) => state.connection(connectionId));
+        return account?.state === "needs-reconnect" && !account.revokePending;
+      };
       const turnedOff = () =>
         `Not sent. Sending was turned off for ${record.view((state) => state.bot(botId))?.name ?? "this bot"}.`;
       // Someone stopped it since the approval: the call ended, the turn or its task was stopped,
@@ -512,7 +517,13 @@ export function sendGmail(use: GoogleUse) {
         });
       const mark = (state: MailState, receipt?: string) =>
         requestId !== undefined &&
-        context.commit("mail.state", { turnId, requestId, state, ...(receipt && { receipt }) });
+        context.commit("mail.state", {
+          turnId,
+          requestId,
+          state,
+          ...(receipt && { receipt }),
+          ...(state === "refused" && signInEnded() && { signInEnded: true }),
+        });
 
       try {
         if (mayHaveGone) return refuse(unconfirmed());
@@ -546,9 +557,11 @@ export function sendGmail(use: GoogleUse) {
           digest: mail.digest,
           stop: () =>
             closed.abort(
-              record.view((state) => state.connection(connectionId))?.revokePending
-                ? "disconnected"
-                : "off",
+              signInEnded()
+                ? "ended"
+                : record.view((state) => state.connection(connectionId))?.revokePending
+                  ? "disconnected"
+                  : "off",
             ),
         });
         const request = {
@@ -605,9 +618,9 @@ export function sendGmail(use: GoogleUse) {
           return refuse(RULED_OUT);
         }
         if (closed.signal.aborted) {
-          if (closed.signal.reason === "off") {
+          if (closed.signal.reason !== "disconnected") {
             log("blocked");
-            return refuse(turnedOff());
+            return refuse(closed.signal.reason === "ended" ? gone() : turnedOff());
           }
           log("denied");
           return refuse(`The owner disconnected ${named()}, so this email was not sent.`);

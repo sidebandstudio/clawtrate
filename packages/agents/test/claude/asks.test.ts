@@ -18,6 +18,7 @@ import {
   SKILL_COMMAND_ASKS,
 } from "../../src/claude/asks.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
+import { OpenWork } from "../../src/settle.ts";
 import { codexFolder } from "../codex-folder.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
@@ -946,6 +947,254 @@ describe("the hook before each tool is used, when asking", () => {
       writeFileSync(join(at, ".claude", "skills", name, "SKILL.md"), "Plan.");
     }
     expect(ownSkills(at).toSorted()).toEqual(["menus", "plan a trip"]);
+  });
+
+  const HELP = { description: "Look it up", prompt: "Find the menu of the harbour cafe." };
+  /** What the program says of a call of a helper, and of one a helper started. */
+  const HELPERS = [
+    { agent_id: "a3f0c1d2e4b5a6978", agent_type: "general-purpose", permission_mode: "default" },
+    { agent_id: "a9b8c7d6e5f4a3b21", agent_type: "web-fetch", permission_mode: "default" },
+  ];
+
+  it("#4187: in a session kept to the bot's folder one of the program's own helpers starts with no card, for a helper too", async () => {
+    const at = folder();
+    const { asks } = keptToFolder(at);
+    const every = askingEveryTime(at).asks;
+    const starts = [
+      HELP,
+      ...["general-purpose", "Explore", "Plan", "web-fetch", "claude"].map((subagent_type) => ({
+        ...HELP,
+        subagent_type,
+      })),
+      { ...HELP, model: "haiku", effort: "low", run_in_background: true },
+      { ...HELP, run_in_background: false },
+    ];
+    for (const tool of ["Agent", "Task"])
+      for (const input of starts)
+        for (const by of [{}, ...HELPERS]) {
+          const call = hookInput(at, tool, input, by);
+          expect(await asks.beforeTool("turn-1", call), JSON.stringify(input)).toEqual({});
+          // One that only asks every time asks for each, as ever.
+          expect(await every.beforeTool("turn-1", call)).toEqual(ASKED);
+        }
+  });
+
+  it("#4187: a helper that isn't the program's own, or is given anything more, asks before it starts", async () => {
+    const at = folder();
+    const { asks } = keptToFolder(at);
+    const starts = [
+      { ...HELP, isolation: "worktree" },
+      { ...HELP, isolation: "remote" },
+      { ...HELP, name: "planner" },
+      { ...HELP, mode: "bypassPermissions" },
+      { ...HELP, cwd: "/" },
+      { ...HELP, something_new: true },
+      ...["reviewer", "mail:send", "explore", "fork", "", 7, null].map((subagent_type) => ({
+        ...HELP,
+        subagent_type,
+      })),
+    ];
+    for (const tool of ["Agent", "Task"])
+      for (const input of starts)
+        for (const by of [{}, ...HELPERS])
+          expect(
+            await asks.beforeTool("turn-1", hookInput(at, tool, input, by)),
+            JSON.stringify(input),
+          ).toEqual(ASKED);
+  });
+
+  it("#4187: a helper asks before it starts while the bot's folder or one above has a folder of agents or is a git repository, or that can't be told", async () => {
+    const places: [string, (root: string, at: string) => void][] = [
+      ["its own", (_, at) => mkdirSync(join(at, ".claude", "agents"), { recursive: true })],
+      ["one above", (root) => mkdirSync(join(root, ".claude", "agents"), { recursive: true })],
+      ["a git repository", (_, at) => mkdirSync(join(at, ".git"))],
+      ["a git worktree above", (root) => writeFileSync(join(root, ".git"), "gitdir: elsewhere")],
+      [
+        "a link that leads nowhere",
+        (root) => {
+          mkdirSync(join(root, ".claude"));
+          symlinkSync(join(root, "gone"), join(root, ".claude", "agents"));
+        },
+      ],
+      // A link to itself: what is in it can't be looked for.
+      ["one that can't be told", (root) => symlinkSync(".claude", join(root, ".claude"))],
+    ];
+    for (const [what, make] of places) {
+      const root = tempDir("claude-agents-");
+      const at = join(root, "bots", "ada");
+      mkdirSync(at, { recursive: true });
+      const { asks } = keptToFolder(at);
+      const start = () => asks.beforeTool("turn-1", hookInput(at, "Agent", HELP));
+      expect(await start(), what).toEqual({});
+      make(root, at);
+      expect(await start(), what).toEqual(ASKED);
+    }
+  });
+
+  it("#4187: every call of a helper, and of one it started, asks as the bot's own does, with the same card", async () => {
+    const at = folder();
+    const { asks, stand } = keptToFolder(at);
+    // What the person allowed elsewhere answers for none of them.
+    stand.rules.prefixes.push("git ");
+    stand.rules.acceptEdits = true;
+    const calls: [string, Record<string, unknown>][] = [
+      ["Write", { file_path: join(at, "notes.md"), content: "x" }],
+      ["Edit", { file_path: join(at, "notes.md"), old_string: "a", new_string: "b" }],
+      ["NotebookEdit", { notebook_path: join(at, "n.ipynb"), new_source: "x" }],
+      ["Bash", { command: "git status" }],
+      ["Bash", { command: "git status", run_in_background: true }],
+      ["WebFetch", { url: "https://example.com/menu", prompt: "What is on it?" }],
+      ["WebSearch", { query: "lunch menu" }],
+      ["mcp__mail__send", { to: "kit@example.com" }],
+      ["MadeUpTool", { anything: true }],
+      ["Agent", { ...HELP, isolation: "worktree" }],
+    ];
+    let n = 200;
+    for (const [tool, input] of calls) {
+      const cards: Partial<RequestEvent>[] = [];
+      for (const by of [{}, ...HELPERS]) {
+        const call = hookInput(at, tool, input, by);
+        expect(await asks.beforeTool("turn-1", call), tool).toEqual(ASKED);
+        const agentID = "agent_id" in by ? { agentID: String(by.agent_id) } : {};
+        const asked = asks.decide("turn-1", tool, input, { ...options(n++), ...agentID });
+        const card = stand.events.at(-1) as RequestEvent;
+        expect(card, tool).toMatchObject({ kind: "approval", status: "open", turnId: "turn-1" });
+        const { id: _, itemId: __, ...shown } = card;
+        cards.push(shown);
+        asks.answer(card.id, { optionId: "decline" });
+        expect(await asked).toMatchObject({ behavior: "deny" });
+      }
+      expect(cards[1], tool).toEqual(cards[0]);
+      expect(cards[2], tool).toEqual(cards[0]);
+    }
+  });
+
+  it("#4187: what a helper may not do is refused as the bot's own is: a read elsewhere, a skill that isn't the bot's, anything for later", async () => {
+    const at = folder();
+    const { asks } = keptToFolder(at);
+    for (const [tool, input] of [
+      ["Read", { file_path: "../bot.json" }],
+      ["Grep", { pattern: "a", path: ".." }],
+      ["Skill", { skill: "loop" }],
+      ["CronCreate", { prompt: "Plan" }],
+      ["SendMessage", { to: "a1", message: "Go on" }],
+      ["Write", { file_path: join(at, "bot.json") }],
+    ] as const) {
+      const said = await asks.beforeTool("turn-1", hookInput(at, tool, input));
+      expect(said, tool).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+      for (const by of HELPERS)
+        expect(await asks.beforeTool("turn-1", hookInput(at, tool, input, by)), tool).toEqual(said);
+    }
+  });
+
+  it("#4187: a session kept to the bot's folder refuses every call while no turn goes on, one that asks nothing too", async () => {
+    const at = folder();
+    const { asks, stand } = keptToFolder(at);
+    for (const [tool, input] of [
+      ["Read", { file_path: join(at, "notes.md") }],
+      ["Agent", HELP],
+      ["Bash", { command: "git status" }],
+      ["WebFetch", { url: "https://example.com" }],
+      ["mcp__clawtrate__read_gmail", {}],
+    ] as const) {
+      const said = await asks.beforeTool(null, hookInput(at, tool, input, HELPERS[0]));
+      expect(said, tool).toEqual(refusedWith("No turn is running."));
+      expect(await asks.decide(null, tool, input, options(1))).toMatchObject({ behavior: "deny" });
+    }
+    expect(stand.events).toEqual([]);
+  });
+
+  it("#4320: puts each call of a tool the bot asks about to the person in full access, a helper's too, with no answer for good", async () => {
+    const at = folder();
+    const events: AgentEvent[] = [];
+    const tools = ["mcp__mail__send", "mcp__my-docs"];
+    const rules = { deny: ["mcp__my_docs__drop"] };
+    const asks = new Asks(
+      (event) => events.push(event),
+      ...([false, undefined, at, undefined, rules, undefined, false, false, tools] as const),
+    );
+    const hook = (tool: string, more = {}) => asks.beforeTool("t", hookInput(at, tool, {}, more));
+    const ask = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" } };
+    // The same call twice; and one of a whole server, however its name is spelled.
+    for (const [n, tool] of [
+      "mcp__mail__send",
+      "mcp__mail__send",
+      "mcp__My_Docs__read",
+    ].entries()) {
+      expect(await hook(tool, { agent_id: "helper-1" })).toEqual(ask);
+      const card = await decided(asks, events, n, tool, { to: "Bo" });
+      expect(card).toMatchObject({ kind: "approval", ruleAsked: true, action: { tool } });
+      expect(card).not.toHaveProperty("action.exact");
+      expect((card as RequestEvent).options.map(({ label }) => label)).toEqual([
+        "Allow",
+        "Decline",
+      ]);
+    }
+    // What the rules deny is refused, and nothing else asks.
+    expect(await hook("mcp__my_docs__drop")).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
+    for (const tool of ["mcp__mail__read", "Bash"]) {
+      expect(await hook(tool)).toEqual({});
+      expect(await decided(asks, events, 9, tool, { command: "ls" })).toBe("allowed");
+    }
+  });
+
+  it("#4320: a bot that asks about a connected tool starts its helpers in the foreground, a helper's own too, and nothing else about a call changes", async () => {
+    const at = folder();
+    const said = (askFirst: string[], tool: string, input: object, by = {}, every = false) =>
+      new Asks(
+        () => {},
+        ...([
+          every,
+          undefined,
+          at,
+          undefined,
+          undefined,
+          undefined,
+          every,
+          false,
+          askFirst,
+        ] as const),
+      ).beforeTool("t", hookInput(at, tool, { ...input }, by));
+    const mail = ["mcp__mail__send"];
+    const updatedInput = { ...HELP, run_in_background: false };
+    const held = { hookEventName: "PreToolUse", updatedInput };
+    const left = { ...HELP, run_in_background: true };
+    for (const by of [{}, HELPERS[0]]) {
+      for (const input of [HELP, left])
+        expect(await said(mail, "Agent", input, by)).toEqual({ hookSpecificOutput: held });
+      expect(await said(mail, "Agent", updatedInput, by)).toEqual({});
+      // A command stays in the background. So does a workflow, which has no foreground.
+      const command = { command: "npm test", run_in_background: true };
+      expect(await said(mail, "Bash", command, by)).toEqual({});
+      expect(await said(mail, "Workflow", { script: "return 1;" }, by)).toEqual({});
+    }
+    expect(await said(mail, "Agent", left, {}, true)).toEqual({
+      hookSpecificOutput: { ...held, permissionDecision: "ask" },
+    });
+    expect(await said([], "Agent", left)).toEqual({});
+  });
+
+  it("#4320: an approval its turn's end closed says nobody answered it, and one the program took back doesn't", async () => {
+    const open = new OpenWork();
+    const events: AgentEvent[] = [];
+    const asks = new Asks(
+      (event) => (events.push(event), open.track(event)),
+      true,
+      undefined,
+      folder(),
+    );
+    const taken = new AbortController();
+    const first = asks.decide("t", "mcp__mail__send", {}, { ...options(1), signal: taken.signal });
+    taken.abort();
+    expect(await first).toMatchObject({ behavior: "deny" });
+    expect(events.at(-1)).toMatchObject({ status: "dismissed" });
+    expect(events.at(-1)).not.toHaveProperty("unanswered");
+    const second = asks.decide("t", "mcp__mail__send", {}, options(2));
+    asks.forget("t");
+    expect(open.settle("t")).toMatchObject([{ status: "dismissed", unanswered: true }]);
+    expect(await second).toMatchObject({ behavior: "deny" });
   });
 
   it("answers nothing with full access", async () => {

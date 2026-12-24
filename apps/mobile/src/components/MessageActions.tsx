@@ -866,6 +866,8 @@ function Reactions({
   onPress: (emoji: string) => void;
 }) {
   const { c } = useTheme();
+  // The badge, not its 44-point button, shows the press, so it is kept here rather than in a style.
+  const [held, setHeld] = useState<string | null>(null);
   if (shown.length === 0) return null;
   return (
     <View
@@ -892,6 +894,7 @@ function Reactions({
           borderWidth: 1,
           borderColor: reaction.mine ? c["accent-line"] : c.border,
           backgroundColor: c[reaction.mine ? "accent-soft" : reacts ? "button-fill" : "bg-bubble"],
+          ...(held === reaction.emoji && { backgroundColor: c["bg-inset"] }),
         };
         const inside = (
           <>
@@ -909,6 +912,8 @@ function Reactions({
             accessibilityLabel={reactionName(reaction, true)}
             accessibilityState={{ selected: reaction.mine }}
             onPress={() => onPress(reaction.emoji)}
+            onPressIn={() => setHeld(reaction.emoji)}
+            onPressOut={() => setHeld(null)}
             style={{ minHeight: TOUCH.taskRow, minWidth: TOUCH.taskRow, justifyContent: "center" }}
           >
             <View style={pill}>{inside}</View>

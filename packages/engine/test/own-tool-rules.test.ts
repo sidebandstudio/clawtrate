@@ -3,7 +3,12 @@
 // for each of the five programs, which calls the tools as its program does, against a test record.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { type AgentAdapter, ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import {
+  type AgentAdapter,
+  type AgentCapabilities,
+  ScriptedAgent,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -16,6 +21,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { createSituation } from "../src/situation.ts";
 import type * as Frames from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, serve, type Frame } from "./socket.ts";
@@ -60,6 +66,8 @@ async function ran(
   deny: string[],
   script: ScriptStep[],
   between: ((rule: (deny: string[]) => void) => void)[] = [],
+  askFirst: string[] = [],
+  can: Partial<AgentCapabilities> = {},
 ) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
@@ -74,6 +82,7 @@ async function ran(
     });
   const scripted = new ScriptedAgent({
     turns: [script],
+    capabilities: can,
     clock: { sleep: async () => between.shift()?.(rule) },
   });
   const agent: AgentAdapter = {
@@ -92,6 +101,7 @@ async function ran(
     record,
     agents: new Map<string, AgentAdapter>([[program, agent]]),
     resolveBot: createBotResolver({ record, botsRoot: root, rules: TOOLS_RULES }),
+    situation: createSituation({ record, botsRoot: root, clock }),
     live: new Live(),
     clock,
     tools: endpoint,
@@ -107,15 +117,25 @@ async function ran(
     commit("bot.create", { name, job: "", agent: "codex", permissions: "full" });
   await worker.drain();
   const db = new DatabaseSync(path);
+  // As a bot moved here from a program that can be held to ask about each of `askFirst`.
   db.prepare(
-    `UPDATE bots SET agent = ?, subscription = ?, model = 'one', model_subscription = ?
-     WHERE id = 'ada'`,
-  ).run(program, program, program);
+    `UPDATE bots SET agent = ?, subscription = ?, model = 'one', model_subscription = ?,
+     ask_first_json = ? WHERE id = 'ada'`,
+  ).run(program, program, program, askFirst.length === 0 ? null : JSON.stringify(askFirst));
   db.close();
   if (deny.length > 0) rule(deny);
   const taskId = String(commit("task.create", { botId: "ada" }).events[0]?.taskId);
   const live: StoredEvent[] = [];
-  record.subscribe((event) => void live.push(event));
+  record.subscribe((event) => {
+    live.push(event);
+    const { turnId, requestId, status } = event.payload;
+    if (event.kind === "request.changed" && status === "open")
+      setImmediate(commit, "request.answer", {
+        turnId,
+        requestId,
+        answer: { optionId: "decline" },
+      });
+  });
   commit("message.send", { taskId, text: "Tell Bo about the tide" });
   await worker.drain();
   const said = live.filter((event) => event.kind === "message.sent" && event.taskId === taskId);
@@ -125,6 +145,8 @@ async function ran(
     taskId,
     scripted,
     shown: record.snapshot(taskId),
+    /** What the task's next turn is shown to start with. */
+    preview: (await runner.preview(taskId))?.parts.map((part) => part.text).join(""),
     /** The chat's rows as an app that follows the task hears of them. */
     live: rowsOf(said.map((event) => event.payload as Frame)),
     /** The tasks Bo was given. */
@@ -255,4 +277,119 @@ describe("#4320: rules about Clawtrate's own tools", () => {
       });
     },
   );
+
+  it.each(["claude", "codex", "opencode"] as const)(
+    "#4320: a bot on %s asks before each use of one it is set to ask about, and is told so",
+    async (program) => {
+      const e = await ran(program, [], [tell("one"), tell("two"), DONE], [], [MESSAGE_BOT]);
+      expect(e.shown.turns).toMatchObject([{ status: "finished" }]);
+      expect(e.shown.requests).toMatchObject(
+        Array(2).fill({ prompt: "Message Bo: The tide changed.", ruleAsked: true }),
+      );
+      expect(e.given).toEqual([]);
+      expect(e.scripted.opened[0]?.instructions).toContain(
+        "The person is asked before each use of message_bot: if they say no, " +
+          "that is their answer, so don't look for another way to do the same.",
+      );
+    },
+  );
+
+  const SEND = "mcp__mail__send";
+  it.each([
+    ["claude", SEND, {}, "using mail's send"],
+    ["codex", SEND, { askFirst: true }, "using mail's send"],
+    ["opencode", SEND, { askFirst: true }, "using mail's send"],
+    ["copilot", MESSAGE_BOT, {}, "using clawtrate's message_bot"],
+    ["kiro", MESSAGE_BOT, {}, "using clawtrate's message_bot"],
+  ] as const)(
+    "#4320: a bot on %s that can't be held to ask before %s doesn't run, and says so",
+    async (program, tool, can, words) => {
+      const e = await ran(program, [], [DONE], [], [tool], can);
+      expect(e.scripted.opened).toEqual([]);
+      expect(e.shown.turns).toMatchObject([
+        {
+          status: "failed",
+          failureChoice: "rules",
+          failureMessage: expect.stringContaining(`: asking before ${words}. Change its rules`),
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    ["claude", "the tool", [SEND]],
+    ["claude", "its whole server", ["mcp__mail"]],
+    ["codex", "the tool", [SEND]],
+    ["codex", "its whole server, spelled another way", ["mcp__Mail"]],
+  ] as const)(
+    "#4320: a bot on %s that can't be held to ask before a tool runs while a rule turns off %s",
+    async (program, _what, deny) => {
+      const e = await ran(program, [...deny], [DONE], [], [SEND, MESSAGE_BOT]);
+      expect(e.shown.turns).toMatchObject([{ status: "finished" }]);
+      expect(e.scripted.opened[0]?.askFirst).toEqual([MESSAGE_BOT]);
+      expect(e.scripted.opened[0]?.rules?.deny).toEqual([...deny]);
+    },
+  );
+
+  it("#4320: what a bot's next turn is shown to start with names the tools the run is told it asks about, and none its rules turn off", async () => {
+    const e = await ran("claude", [SEND], [DONE], [], [SEND, MESSAGE_BOT], { askFirst: true });
+    expect(e.scripted.opened).toHaveLength(1);
+    const asks = "The person is asked before each use of message_bot:";
+    expect(e.scripted.opened[0]?.instructions).toContain(asks);
+    expect(e.preview).toContain(asks);
+    const none = await ran("claude", [SEND], [DONE], [], [SEND], { askFirst: true });
+    expect(none.scripted.opened).toHaveLength(1);
+    for (const text of [none.scripted.opened[0]?.instructions, none.preview]) {
+      expect(text).toContain("message_bot");
+      expect(text).not.toContain("The person is asked before each use of");
+    }
+  });
+
+  it.each(["claude", "codex"] as const)(
+    "#4320: a whole server a bot on %s can't be held to ask about counts with one of its tools turned off, and not with all of it",
+    async (program) => {
+      const one = await ran(program, [SEND], [DONE], [], ["mcp__mail"]);
+      expect(one.scripted.opened).toEqual([]);
+      expect(one.shown.turns).toMatchObject([
+        {
+          status: "failed",
+          failureMessage: expect.stringContaining(": asking before using mail. Change its rules"),
+        },
+      ]);
+      const all = await ran(program, ["mcp__mail"], [DONE], [], ["mcp__mail"]);
+      expect(all.shown.turns).toMatchObject([{ status: "finished" }]);
+      expect(all.scripted.opened[0]?.askFirst).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["a tool", "a server", ["mcp__my__docs"], ["mcp__my--docs"], ["mcp__my__docs"]],
+    ["a server", "a tool", ["mcp__my--docs"], ["mcp__my__docs"], ["mcp__my--docs"]],
+    ["a server", "itself", ["mcp__my--docs"], ["mcp__My--Docs"], undefined],
+  ] as const)(
+    "#4320: a bot still asks about %s while a rule turns off %s of the same spelling, but for its own",
+    async (_what, _rule, askFirst, deny, given) => {
+      const e = await ran("claude", [...deny], [DONE], [], [...askFirst], { askFirst: true });
+      expect(e.shown.turns).toMatchObject([{ status: "finished" }]);
+      expect(e.scripted.opened[0]?.askFirst).toEqual(given);
+      expect(e.scripted.opened[0]?.rules?.deny).toEqual([...deny]);
+    },
+  );
+
+  it("#4320: a rule its program can't be held to still stops a bot that has the same tool on its list", async () => {
+    const e = await ran("opencode", [SEND], [DONE], [], [SEND]);
+    expect(e.scripted.opened).toEqual([]);
+    expect(e.shown.turns).toMatchObject([
+      { status: "failed", failureMessage: expect.stringContaining(": using mail's send. Change") },
+    ]);
+  });
+
+  it("#4320: a bot on Claude Code gives its program the connected tools it asks about", async () => {
+    const e = await ran("claude", [], [DONE], [], [SEND, "mcp__files"], { askFirst: true });
+    expect(e.shown.turns).toMatchObject([{ status: "finished" }]);
+    expect(e.scripted.opened[0]?.askFirst).toEqual([SEND, "mcp__files"]);
+    expect(e.scripted.opened[0]?.instructions).toContain(
+      "before each use of mcp__mail__send and every tool of mcp__files:",
+    );
+  });
 });

@@ -13,4 +13,4 @@
   - status: Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.
   - group "Your computers":
     - heading "Your computers" [level=4]
-    - text: This Mac Engine 0.1.0
+    - button "This Mac": This Mac Engine 0.1.0

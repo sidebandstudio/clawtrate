@@ -27,7 +27,6 @@ struct ClawtrateBarItem: Record {
   @Field var value: String?
   @Field var hint: String?
   @Field var group: String = "trailing"
-  @Field var quiet: Bool = false
   @Field var selected: Bool = false
   @Field var enabled: Bool = true
   @Field var menu: ClawtrateMenuOffer?
@@ -36,7 +35,7 @@ struct ClawtrateBarItem: Record {
     (id, symbol, title, label, value, hint)
       == (other.id, other.symbol, other.title, other.label, other.value, other.hint)
       && selected == other.selected
-      && (group, quiet, enabled, menu != nil) == (other.group, other.quiet, other.enabled, other.menu != nil)
+      && (group, enabled, menu != nil) == (other.group, other.enabled, other.menu != nil)
   }
 }
 
@@ -72,8 +71,10 @@ final class ClawtrateBarView: ExpoView {
     super.didMoveToWindow()
     guard window == nil else { return updateBar() }
     // Switching sections moves the content between tabs and back into the window at once.
-    DispatchQueue.main.async { [weak self] in
-      if self?.window == nil { self?.updateBar() }
+    // Held strongly: React Native releases an unmounted Expo view before this runs, and the bar
+    // would keep its items, such as the open Duo's sections after a fold.
+    DispatchQueue.main.async { [self] in
+      if window == nil { updateBar() }
     }
   }
 
@@ -232,9 +233,7 @@ private final class VerticalNavigationController: UINavigationController {
     var pinned: [UIBarButtonItem] = []
     var trailing: [UIBarButtonItem] = []
     for item in view.items where item.group != "bottom" {
-      let image = item.quiet
-        ? UIImage(systemName: item.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular))
-        : UIImage(systemName: item.symbol)
+      let image = UIImage(systemName: item.symbol)
       let button: UIBarButtonItem
       let action = UIAction(title: item.title, image: image) {
         [weak self, weak view] _ in
@@ -261,7 +260,6 @@ private final class VerticalNavigationController: UINavigationController {
       button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
       button.axisBehavior = .verticalPreferred
-      button.hidesSharedBackground = item.quiet
       switch item.group {
       case "leading": leading.append(button)
       case "pinned": pinned.append(button)

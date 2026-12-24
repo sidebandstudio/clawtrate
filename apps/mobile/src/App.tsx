@@ -41,6 +41,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Alert,
   AppState,
   Keyboard,
   LayoutAnimation,
@@ -135,6 +136,8 @@ import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { loadReads, readsOn, usePhoneReads } from "./reads.ts";
 import { useWaitingTasks } from "./waiting-tasks.ts";
+import { askJoins } from "./join-requests.ts";
+import { sayMarks } from "./own-mark.ts";
 import { TaskVisit, useTaskVisit } from "./gateway-read.ts";
 import {
   RuntimeContext,
@@ -1166,6 +1169,7 @@ function Screens({
           nav.dispatch(StackActions.replace("routines", { ...allRoutines, id }));
         else push({ ...allRoutines, id });
       }}
+      onTask={(task) => push({ name: "task", ...task, from: "routines", routine: allRoutines })}
     />
   ) : (
     <VerticalBarScope active={listBarActive && !settingsInline}>
@@ -1957,6 +1961,18 @@ export function App() {
   const scheme = useColorScheme();
   const appearance = useAppearance(READS_STORE);
   const theme = themeFor(scheme, appearance.bubbles);
+  useEffect(
+    () => askJoins(machines.length > 0 ? machines : [base], theme.scheme),
+    [machines, base, theme.scheme],
+  );
+  // An alert stays until it is put away, and VoiceOver reads it once.
+  useEffect(
+    () =>
+      sayMarks(machines.length > 0 ? machines : [base], (text) =>
+        Alert.alert(text, undefined, undefined, { userInterfaceStyle: theme.scheme }),
+      ),
+    [machines, base, theme.scheme],
+  );
   return (
     <RuntimeContext.Provider value={sample ?? runtime}>
       <ThemeContext.Provider value={theme}>

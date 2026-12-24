@@ -20,6 +20,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
   writeFileSync,
@@ -35,12 +36,15 @@ import {
   SIGN_IN_LIMIT_MS,
   SIGN_IN_LOOK_MS,
   startEngine,
+  type EngineRecord,
   type SetUpEnd,
   type StartSetUpProgram,
 } from "../src/index.ts";
-import { subscriptionDeciders } from "../src/subscriptions/record.ts";
-import { CHANGED } from "../src/tools/asking.ts";
+import { ADD_REFUSALS, subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { SETTING_CHANGE_NOTHING_TO_UNDO } from "../src/setting-changes.ts";
+import { CHANGED, DECLINED } from "../src/tools/asking.ts";
 import { SETTINGS_RULES } from "../src/tools/index.ts";
+import { installAgent } from "../src/tools/install-agent.ts";
 import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "../src/tools/sign-in.ts";
 import { ADD_TOOL_REFUSALS, SUBSCRIPTION_REFUSALS } from "../src/tools/subscriptions.ts";
 import { ToolRefusal, type ToolContext, type ToolPrograms } from "../src/tools/tool.ts";
@@ -49,7 +53,15 @@ import { ownerOnly, type From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import type { CommitResult, Effect } from "../src/types.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  addDevice,
+  addPerson,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const ASK = "Sign in to Codex";
@@ -164,6 +176,10 @@ function standIn() {
     place,
     launches,
     children,
+    /** Each address an installer was asked for from: answered here with a script nothing runs. */
+    fetched: [] as string[],
+    /** Set, a download waits for it. */
+    download: undefined as Promise<void> | undefined,
     looks: { codex: SIGNED_OUT, claude: SIGNED_IN } as Record<string, AgentLook>,
     /** What Codex's adapter says its sign-in is started with. */
     args: CODEX_SIGN_IN,
@@ -215,13 +231,26 @@ async function engineWith(
     log?: (line: string) => void;
     /** What the bots are made with besides, in place of Claude Code and working without asking. */
     bot?: Frame;
+    /** The system the engine says it runs on. */
+    platform?: NodeJS.Platform;
+    /** Puts into the record what it opens on, before the engine starts. */
+    before?: (record: EngineRecord, db: DatabaseSync) => void;
   } = {},
 ) {
-  const { stand = standIn(), log } = options;
+  const { stand = standIn(), log, before } = options;
   const home = join(tempDir("engine-sign-in-"), "home");
+  if (before !== undefined) {
+    mkdirSync(home, { mode: 0o700 });
+    const path = join(home, "record.sqlite");
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    before(record, db);
+    db.close();
+    record.close();
+  }
   const clock = manualClock();
   const opened: OpenSessionInput[] = [];
-  const capabilities = { canSteer: true };
+  const capabilities = { canSteer: true, asksEveryTime: true };
   const adapterFor = (kind: string): AgentAdapter => ({
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [], capabilities }).capabilities(),
@@ -262,7 +291,20 @@ async function engineWith(
     agents: new Map(KNOWN_AGENTS.map((kind) => [kind, adapterFor(kind)] as const)),
     env: { PATH: stand.path },
     clock,
-    setUp: { start: stand.start, platform: "darwin", home: tempDir("person-"), canRun: () => true },
+    setUp: {
+      start: stand.start,
+      platform: options.platform ?? "darwin",
+      home: realpathSync(tempDir("person-")),
+      canRun: () => true,
+      fetch: async (url) => {
+        stand.fetched.push(url.href);
+        await stand.download;
+        const body = (async function* () {
+          yield new TextEncoder().encode("#!/bin/sh\nexit 0\n");
+        })();
+        return { status: 200, location: null, body, close() {} };
+      },
+    },
     ...(log === undefined ? {} : { log }),
   });
   onTestFinished(() => engine.close());
@@ -814,6 +856,111 @@ describe("#4119: a bot that asks first adds a named subscription", () => {
     expect(item(shown, "free")).toMatchObject({ status: "completed" });
     expect(await names()).toEqual(["Shop", "Work", "side"]);
     expect(folders()).toHaveLength(3);
+  });
+});
+
+describe("#3617: with a team, a bot adds a subscription only for the owner", () => {
+  const ADD = "Add my side account";
+  const side = { [ADD]: [tool("side", "add_subscription", { agent: "codex", name: "Side" })] };
+
+  /** An engine whose bots ask first, with a device of a Manager's, a Member's and the owner's. */
+  async function shared(team = true) {
+    const tokens: Record<string, string> = {};
+    const before = (record: EngineRecord, db: DatabaseSync) => {
+      const device = (person: string | null, owners = false) =>
+        addDevice(record, db, person, ["read", "operate", "manage"], owners);
+      Object.assign(tokens, { kit: device("kit"), sam: device("sam"), own: device(null, true) });
+      if (!team) return;
+      addPerson(db, "kit", "manager");
+      addPerson(db, "sam", "member");
+    };
+    const e = await engineWith(side, { bot: { permissions: "ask" }, before });
+    const by = async (credential: string | undefined) => {
+      const device = await connect(e.engine.port);
+      device.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      await until(device, (frame) => frame.t === "welcome");
+      return device;
+    };
+    const kit = await by(tokens.kit);
+    const names = async () =>
+      ((await shellOf(e.peer)).subscriptions as Frame[])
+        .filter((each) => each.isDefault !== true)
+        .map((each) => each.name);
+    const allow = (device: Peer, { turnId, id: requestId }: Frame) =>
+      send(device, "command", "request.answer", {
+        ...{ turnId, requestId, answer: { optionId: "allow_once" } },
+      });
+    const undo = async (device: Peer) => {
+      const added = (await e.when(() => true)).messages as Frame[];
+      const line = added.map((each) => each.line as Frame | undefined).find((each) => each?.addId);
+      return send(device, "command", "subscription.add.undo", { addId: line!.addId });
+    };
+    /** Asks as `device` for one, and gives its card once it is up. */
+    const card = async (device: Peer) => {
+      expect(await e.say(ADD, { by: device })).toMatchObject({ ok: true });
+      return openCard(await e.when((shown) => openCard(shown) !== undefined))!;
+    };
+    return {
+      ...e,
+      kit,
+      sam: await by(tokens.sam),
+      own: await by(tokens.own),
+      names,
+      allow,
+      undo,
+      card,
+    };
+  }
+
+  for (const [who, whose] of [
+    ["kit", "a Manager's"],
+    ["sam", "a Member's"],
+  ] as const) {
+    it(`#3617: a turn with ${whose} words adds no subscription, and is told so with no card`, async () => {
+      const e = await shared();
+      expect(await e.say(ADD, { by: e[who] })).toMatchObject({ ok: true });
+      const over = turnsEnded(1);
+      const shown = await e.when((each) => over(each) || openCard(each) !== undefined);
+      expect(shown.requests).toEqual([]);
+      expect(refusal(shown, "side")).toBe(ADD_REFUSALS.notTheOwner);
+      expect(await e.names()).toEqual([]);
+    });
+  }
+
+  it("#3617: the owner asks for a subscription from any device of theirs, and only the owner's own app allows its card", async () => {
+    const e = await shared();
+    const up = await e.card(e.own);
+    expect(up).toMatchObject({ kind: "approval", ownerOnly: true });
+    expect(await e.allow(e.kit, up)).toMatchObject({
+      ok: false,
+      reason: "Only the owner can allow this.",
+    });
+    expect(await e.names()).toEqual([]);
+    expect(await e.allow(e.peer, up)).toMatchObject({ ok: true });
+    expect(item(await e.ended(1), "side")).toMatchObject({ status: "completed" });
+    expect(await e.names()).toEqual(["Side"]);
+  });
+
+  it("#3617: only the owner's devices undo a subscription a bot added", async () => {
+    const e = await shared();
+    await e.allow(e.peer, await e.card(e.peer));
+    await e.ended(1);
+    expect(await e.undo(e.kit)).toMatchObject({ ok: false, reason: "Only the owner can do this." });
+    expect(await e.undo(e.sam)).toMatchObject({ ok: false, reason: "not allowed" });
+    expect(await e.names()).toEqual(["Side"]);
+    expect(await e.undo(e.own)).toMatchObject({ ok: true });
+    expect(await e.names()).toEqual([]);
+  });
+
+  it("#3617: with no team, any paired device asks for a subscription, allows its card and undoes it", async () => {
+    const e = await shared(false);
+    const up = await e.card(e.kit);
+    expect(up.ownerOnly).toBeUndefined();
+    expect(await e.allow(e.kit, up)).toMatchObject({ ok: true });
+    await e.ended(1);
+    expect(await e.names()).toEqual(["Side"]);
+    expect(await e.undo(e.kit)).toMatchObject({ ok: true });
+    expect(await e.names()).toEqual([]);
   });
 });
 
@@ -1392,5 +1539,245 @@ describe("#4127: what the sign-in shows stays on its page", () => {
     const everywhere = [...e.peer.texts, ...logged, ...files(e.home)].join("\n");
     expect(everywhere).toContain("Codex is signed in.");
     for (const secret of secrets) expect(everywhere).not.toContain(secret);
+  });
+});
+
+describe("#3873: a bot installs an agent's program", () => {
+  const INSTALL = "Install Codex";
+  const INSTALLED = "Ada installed Codex. It isn't signed in yet.";
+  const install = (id = "install") => tool(id, "install_agent", { agent: "codex" });
+  /** What the task says of installs, in order. */
+  const said = (shown: Frame) =>
+    (shown.messages as Frame[]).filter((message) => message.change !== undefined);
+  /** An engine whose computer has no Codex, by its stand-in. */
+  const without = (
+    plays: Record<string, ScriptStep[]>,
+    options: Parameters<typeof engineWith>[1] = {},
+  ) => {
+    const stand = standIn();
+    stand.looks.codex = { found: false };
+    return engineWith(plays, { ...options, stand });
+  };
+
+  it("#3873: the owner's ask installs it with no card, one line without Undo says so, and its sign-in page opens in the same run", async () => {
+    const e = await without({ [INSTALL]: [install(), signIn("sign")] });
+    await e.say(INSTALL);
+    await e.launched(1);
+    // The call Settings makes: one download of the maker's installer, started under its lock.
+    expect(e.stand.fetched).toEqual(["https://chatgpt.com/codex/install.sh"]);
+    expect(e.stand.launches[0]!.command).toBe("/usr/bin/lockf");
+    // Meanwhile the call is under way, by the agent's name, and Settings shows the same install.
+    const shown = await e.when((each) => item(each, "install")?.engineTool === "install_agent");
+    expect(item(shown, "install")).toMatchObject({ status: "running", engineTitle: "Codex" });
+    expect(shown.requests).toEqual([]);
+    expect(said(shown)).toEqual([]);
+    const row = ((await shellOf(e.peer)).agents as Frame[]).find(({ agent }) => agent === "codex");
+    expect(row).toMatchObject({ installing: true });
+
+    e.stand.looks.codex = SIGNED_OUT;
+    e.stand.children[0]!.exit(0);
+    await e.launched(2);
+    expect(e.stand.launches[1]).toMatchObject({ args: [...CODEX_SIGN_IN] });
+    e.stand.signIn();
+    const over = await e.ended(1);
+    expect(replies(over)).toEqual([
+      `${INSTALLED} The task shows a line saying so. Open its sign-in page now with sign_in_agent, agent codex.`,
+      "Codex is signed in.",
+    ]);
+    const [line, ...more] = said(over);
+    expect(more).toEqual([]);
+    expect(line).toMatchObject({ role: "system", text: INSTALLED, line: null });
+    const change = line!.change as Frame;
+    // Said to be replaced by itself, so no app offers an Undo that couldn't be done.
+    expect(change).toMatchObject({ setting: "agent-install:codex", to: "installed" });
+    expect(change.replacedBy).toBe(change.changeId);
+    const undo = { changeId: change.changeId };
+    expect(await send(e.peer, "command", "setting.undo", undo)).toMatchObject({
+      ok: false,
+      reason: SETTING_CHANGE_NOTHING_TO_UNDO,
+    });
+  });
+
+  it.each([
+    ["installed it", 0, INSTALLED],
+    ["failed", 1, "Codex didn't finish installing. Its installer stopped with an error."],
+  ] as const)(
+    "#3873: a Stop ends the run and not the installer, and once that %s the task says so",
+    async (_, code, words) => {
+      const e = await without({ [INSTALL]: [install()] });
+      await e.say(INSTALL);
+      await e.launched(1);
+      expect(await e.stop()).toMatchObject({ ok: true });
+      const shown = await e.ended(1);
+      expect(said(shown)).toEqual([]);
+      // Its row still names the agent, so it says it was tried or stopped waiting, never installed.
+      expect(item(shown, "install")).toMatchObject({
+        engineTool: "install_agent",
+        engineTitle: "Codex",
+      });
+      expect(item(shown, "install")!.status).not.toBe("completed");
+      expect(e.stand.children[0]!.ends).toBe(0);
+      if (code === 0) e.stand.looks.codex = SIGNED_OUT;
+      e.stand.children[0]!.exit(code);
+      const later = await e.when((each) => said(each).length > 0);
+      expect(said(later).map(({ text }) => text)).toEqual([words]);
+    },
+  );
+
+  it("#3873: a Stop before the installer has begun installs nothing, unless a person pressed Install too", async () => {
+    for (const pressed of [false, true]) {
+      const e = await without({ [INSTALL]: [install()] });
+      let done!: () => void;
+      e.stand.download = new Promise((resolve) => (done = resolve));
+      await e.say(INSTALL);
+      await soon(() => expect(e.stand.fetched).toHaveLength(1));
+      const app = await owner(e.engine.port);
+      if (pressed)
+        app.send({ t: "call", id: "pressed", kind: "agent.install", payload: { agent: "codex" } });
+      // Its answer comes once the engine has taken the call before it.
+      app.send({ t: "call", id: "look", kind: "agents.look", payload: {} });
+      await until(app, (frame) => frame.id === "look" && frame.t === "answer");
+      expect(await e.stop()).toMatchObject({ ok: true });
+      await e.ended(1);
+      const { looked } = e.stand;
+      done();
+      if (pressed) {
+        await e.launched(1);
+        e.stand.looks.codex = SIGNED_OUT;
+        e.stand.children[0]!.exit(0);
+        const answer = await until(app, (frame) => frame.id === "pressed" && frame.t === "answer");
+        expect(answer.value).toEqual({ result: "installed" });
+      } else {
+        // The fresh look right before the start, then its folder goes and nothing starts.
+        await soon(() => expect(e.stand.looked).toBeGreaterThan(looked));
+        await soon(() => expect(readdirSync(join(e.home, "installs"))).toEqual([]));
+        expect(e.stand.launches).toEqual([]);
+      }
+      // Neither is the bot's: no line says it installed anything.
+      expect(said(await e.when(() => true))).toEqual([]);
+    }
+  });
+
+  it("#3873: where the look after the install fails, nobody is told that it isn't there", async () => {
+    const e = await without({ [INSTALL]: [install()] });
+    await e.say(INSTALL);
+    await e.launched(1);
+    e.stand.hold = Promise.reject(new Error("no answer"));
+    e.stand.hold.catch(() => undefined);
+    e.stand.children[0]!.exit(0);
+    expect(refusal(await e.ended(1), "install")).toBe(
+      "The installer finished. Clawtrate couldn't check whether Codex is there. Look in Settings › Providers.",
+    );
+  });
+
+  it("#3873: a bot that asks before changes asks first, and only a yes downloads anything", async () => {
+    const again = "Install Codex, please";
+    const e = await without(
+      { [again]: [install("second")], [INSTALL]: [install()] },
+      { bot: { permissions: "ask" } },
+    );
+    await e.say(INSTALL);
+    let shown = await e.when((each) => openCard(each) !== undefined);
+    const answer = async (optionId: string) => {
+      const { id: requestId, turnId } = openCard(shown)!;
+      return send(e.peer, "command", "request.answer", { turnId, requestId, answer: { optionId } });
+    };
+    expect(openCard(shown)).toMatchObject({
+      kind: "approval",
+      prompt: "Install Codex on the bot's computer? Clawtrate can't uninstall it.",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Don't allow" },
+      ],
+    });
+    expect(await answer("decline")).toMatchObject({ ok: true });
+    shown = await e.ended(1);
+    expect(refusal(shown, "install")).toBe(DECLINED);
+    expect(e.stand.fetched).toEqual([]);
+
+    await e.say(again);
+    shown = await e.when((each) => openCard(each) !== undefined);
+    expect(await answer("allow_once")).toMatchObject({ ok: true });
+    await e.launched(1);
+    e.stand.looks.codex = SIGNED_IN;
+    e.stand.children[0]!.exit(0);
+    expect(said(await e.ended(2)).map(({ text }) => text)).toEqual([
+      "Ada installed Codex. It's signed in already.",
+    ]);
+  });
+
+  it("#3873: a bot chooses only between Claude Code and Codex, and no address, version or option of its own reaches the install", async () => {
+    expect(Object.keys(installAgent.input)).toEqual(["agent"]);
+    expect(Reflect.get(installAgent.input.agent!, "options")).toEqual(["claude", "codex"]);
+    const own = { url: "https://elsewhere.example/install.sh", version: "0.0.1", args: ["--own"] };
+    const e = await without({
+      [INSTALL]: [
+        tool("other", "install_agent", { agent: "opencode" }),
+        tool("install", "install_agent", { agent: "codex", ...own }),
+      ],
+    });
+    await e.say(INSTALL);
+    await e.launched(1);
+    expect(e.stand.fetched).toEqual(["https://chatgpt.com/codex/install.sh"]);
+    expect(JSON.stringify(e.stand.launches)).not.toMatch(/elsewhere|0\.0\.1|--own/);
+    e.stand.looks.codex = SIGNED_OUT;
+    e.stand.children[0]!.exit(0);
+    expect(said(await e.ended(1)).map(({ text }) => text)).toEqual([INSTALLED]);
+  });
+
+  it("#3873: a routine's run asks first too", async () => {
+    const e = await without({ [INSTALL]: [install()] });
+    const checkInId = madeBy(
+      await send(e.peer, "command", "checkin.create", {
+        ...{ botId: e.botId, name: "Tidy", text: INSTALL },
+        schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      }),
+    );
+    expect(await send(e.peer, "command", "checkin.run", { checkInId })).toMatchObject({ ok: true });
+    const task = await e.otherTask(e.botId);
+    const shown = await e.when((each) => openCard(each) !== undefined, task);
+    expect(openCard(shown)!.prompt).toBe(
+      "Install Codex on the bot's computer? Clawtrate can't uninstall it.",
+    );
+    expect(e.stand.fetched).toEqual([]);
+  });
+
+  it("#3873: one that is there already is said to be, with no card, download or line", async () => {
+    const e = await engineWith({ [INSTALL]: [install()] }, { bot: { permissions: "ask" } });
+    await e.say(INSTALL);
+    const shown = await e.ended(1);
+    expect(replies(shown)).toEqual([
+      "Codex is on the bot's computer already. Open its sign-in page now with sign_in_agent, agent codex.",
+    ]);
+    expect(item(shown, "install")).toMatchObject({ status: "completed", existed: true });
+    expect(shown.requests).toEqual([]);
+    expect(said(shown)).toEqual([]);
+    expect(e.stand.fetched).toEqual([]);
+  });
+
+  it("#3873: where the engine can't install it, and while someone else's install is under way, the bot is told so and nobody is asked", async () => {
+    const linux = await without({ [INSTALL]: [install()] }, { platform: "linux" });
+    await linux.say(INSTALL);
+    let shown = await linux.ended(1);
+    expect(refusal(shown, "install")).toBe(
+      "Clawtrate can't install Codex on the bot's computer. Settings › Providers shows the command to run there.",
+    );
+    expect(linux.stand.fetched).toEqual([]);
+
+    // Even a bot that asks first: no card is put up for it.
+    const e = await without({ [INSTALL]: [install()] }, { bot: { permissions: "ask" } });
+    const app = await owner(e.engine.port);
+    app.send({ t: "call", id: "pressed", kind: "agent.install", payload: { agent: "codex" } });
+    await e.launched(1);
+    await e.say(INSTALL);
+    shown = await e.ended(1);
+    expect(refusal(shown, "install")).toBe(
+      "Codex is being installed already. Look again in a minute, in Settings › Providers.",
+    );
+    // The person's own install is theirs: no line gives it to the bot.
+    e.stand.looks.codex = SIGNED_OUT;
+    e.stand.children[0]!.exit(0);
+    await until(app, (frame) => frame.id === "pressed" && frame.t === "answer");
+    expect(said(await e.when(() => true))).toEqual([]);
   });
 });

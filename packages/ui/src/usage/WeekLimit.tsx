@@ -40,7 +40,8 @@ import { deviceTimeZone } from "./words.ts";
 
 /**
  * Each bot's week, on an engine that can hold a limit: read as it is first shown, and again when its
- * limit changes, a run of it starts or ends, its week turns or the app connects again.
+ * limit changes, a run of it starts or ends, its week turns or the app connects again. One that
+ * failed is asked again at the next tick.
  */
 export function useBotWeeks(bots: readonly Bot[], shown: boolean): ReadonlyMap<string, BotWeek> {
   const bridge = useBridge();
@@ -63,7 +64,7 @@ export function useBotWeeks(bots: readonly Bot[], shown: boolean): ReadonlyMap<s
         const week = weeks?.get(bot.id);
         // Each tick until the engine's own week has turned: its clock may be behind this one.
         const turned = week !== undefined && now >= week.resetsAt ? now : null;
-        return [bot.id, JSON.stringify([at, bot.weekLimit, going, turned])];
+        return [bot.id, JSON.stringify([at, bot.weekLimit, bot.usedAt, going, turned])];
       }),
   );
   const asked = useRef(new Map<string, string>());
@@ -81,12 +82,14 @@ export function useBotWeeks(bots: readonly Bot[], shown: boolean): ReadonlyMap<s
           }));
         },
         // Not known: what was read before stays, and no number shows without one.
-        () => undefined,
+        () => {
+          if (asked.current.get(botId) === key) asked.current.delete(botId);
+        },
       );
     }
     // The connection is read through `wanted`, which has its hello.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bridge, wanted, shown, online]);
+  }, [bridge, wanted, shown, online, now]);
   return weeks ?? NO_WEEKS;
 }
 const NO_WEEKS: ReadonlyMap<string, BotWeek> = new Map();
@@ -98,6 +101,10 @@ const askedOf = (limit: WeekLimit | null): WeekLimitAsked | null =>
 const same = (a: WeekLimitAsked | null, b: WeekLimitAsked | null) =>
   a === b ||
   (a !== null && b !== null && a.tokens === b.tokens && a.pause === b.pause && a.once === b.once);
+
+/** The same limit as the engine keeps it: one week's is another once set again in the next. */
+const sameKept = (a: WeekLimit | null, b: WeekLimit | null) =>
+  same(askedOf(a), askedOf(b)) && a?.until === b?.until;
 
 /** The change just made: what it was, what it is, for the notice and its Undo. */
 type Changed = { bot: Bot; was: WeekLimitAsked | null; to: WeekLimitAsked | null; words: string };
@@ -216,6 +223,8 @@ function WeekLimitDialog({
   const week = useBotWeeks([bot], true).get(bot.id) ?? null;
   const last = lastWeek(useDays(), bot.id, week);
   const was = limitNow(bot, week, now);
+  /** The limit the person last saw here: as the dialog opened, or as they were told it changed. */
+  const seen = useRef(bot.weekLimit ?? null);
   const [typed, setTyped] = useState(was === null ? "" : fullCount(was.tokens));
   const [pause, setPause] = useState(was?.pause ?? true);
   const [once, setOnce] = useState(was?.until !== undefined);
@@ -233,6 +242,12 @@ function WeekLimitDialog({
   const change = async (to: WeekLimitAsked | null) => {
     if (busy) return;
     if (same(to, askedOf(was))) return onClose();
+    const kept = bot.weekLimit ?? null;
+    if (!sameKept(kept, seen.current)) {
+      // Someone else changed it: said once, and the next press goes through.
+      seen.current = kept;
+      return setError({ at: "save", text: W.changed });
+    }
     setBusy(true);
     setError(null);
     try {

@@ -7,9 +7,10 @@ import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useState } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { CommandLine } from "../ConnectScreen.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime } from "../format.ts";
-import { KEY_WORDS, keyLine, MakeNewKey, ownsEngine } from "../EngineKey.tsx";
+import { KEY_WORDS, keyLine, keyWordsOf, MakeNewKey, ownsEngine } from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
@@ -41,7 +42,10 @@ function State({ tone, word }: { tone?: "ok"; word: string }) {
 /** A computer that runs the bots, as the list shows it after the computer they live on. */
 export function WorkRow({ machine, onOpen }: { machine: WorkMachine; onOpen: () => void }) {
   const state = workState(machine);
+  const { botsElsewhere } = useClawtrateState();
   const names = useBotsOn(machine).map((bot) => bot.name);
+  // "No bots work here yet" is said only where one could.
+  const bots = names.length > 0 || botsElsewhere === true;
   return (
     <div className="settings-card-row mh-row" data-machine="work">
       <span className="other-mark" aria-hidden="true">
@@ -50,11 +54,11 @@ export function WorkRow({ machine, onOpen }: { machine: WorkMachine; onOpen: () 
       <button type="button" className="mh-open" onClick={onOpen}>
         <span className="settings-card-title">{machine.name}</span>
         <small>
-          {W.workHere(names)}
+          {bots && W.workHere(names)}
           <span className="mh-sub">
-            {" "}
+            {bots && " "}
             <span className="mh-sub-word">
-              {"· "}
+              {bots && "· "}
               <span className="settings-card-dot" data-tone={state.tone} aria-hidden="true" />
               {state.word}
             </span>
@@ -80,6 +84,7 @@ export function WorkPage({
   onRemove: () => void;
 }) {
   const bots = useBotsOn(machine);
+  const { botsElsewhere } = useClawtrateState();
   return (
     <div className="settings-cards mh-cards" data-testid="work-machine-page">
       <div className="facts settings-card">
@@ -94,20 +99,24 @@ export function WorkPage({
           )}
         </div>
       </div>
-      <h4 className="b-group">{W.botsHere}</h4>
-      <div className="facts settings-card" data-testid="work-machine-bots">
-        {bots.length === 0 ? (
-          <div className="settings-card-row">
-            <small>{W.noBotsHere}</small>
+      {(bots.length > 0 || botsElsewhere) && (
+        <>
+          <h4 className="b-group">{W.botsHere}</h4>
+          <div className="facts settings-card" data-testid="work-machine-bots">
+            {bots.length === 0 ? (
+              <div className="settings-card-row">
+                <small>{W.noBotsHere}</small>
+              </div>
+            ) : (
+              bots.map((bot) => (
+                <div key={bot.id} className="settings-card-row">
+                  <span className="settings-card-title">{bot.name}</span>
+                </div>
+              ))
+            )}
           </div>
-        ) : (
-          bots.map((bot) => (
-            <div key={bot.id} className="settings-card-row">
-              <span className="settings-card-title">{bot.name}</span>
-            </div>
-          ))
-        )}
-      </div>
+        </>
+      )}
       <button
         type="button"
         className="button mh-remove"
@@ -138,12 +147,14 @@ export function WorkRemoveSheet({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const { botsElsewhere } = useClawtrateState();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const rows = useBotsOn(machine);
+  // With no bot there and none that could be, it stops nothing: the title says it all.
   const line =
     rows.length === 0
-      ? W.noBotsThere(machine.name, home)
+      ? botsElsewhere && W.noBotsThere(machine.name, home)
       : `${W.needSubscription(
           rows.map((row) => row.name),
           home,
@@ -165,7 +176,7 @@ export function WorkRemoveSheet({
     <Dialog
       kind="confirm"
       labelledBy="work-remove-title"
-      describedBy="work-remove-line"
+      describedBy={line ? "work-remove-line" : undefined}
       onClose={onClose}
       testId="work-machine-remove"
       role="alertdialog"
@@ -174,7 +185,7 @@ export function WorkRemoveSheet({
         <h2 id="work-remove-title" tabIndex={-1}>
           {W.removeCodeTitle(machine.name, home)}
         </h2>
-        <p id="work-remove-line">{line}</p>
+        {line && <p id="work-remove-line">{line}</p>}
         {rows.length > 0 && (
           <div className="facts settings-card mh-work-bots" data-testid="work-remove-bots">
             {rows.map((row) => (
@@ -223,7 +234,8 @@ const joinCommand = (code: Extract<WorkCode, { kind: "made" }>) =>
  */
 export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
+  const { connection, botHomes } = useClawtrateState();
+  const keyWords = keyWordsOf(connection, botHomes);
   const [code, setCode] = useState<WorkCode | null>(null);
   const [asking, setAsking] = useState(false);
   const [askingKey, setAskingKey] = useState(false);
@@ -253,9 +265,7 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
             {code?.kind === "failed" ? (
               <small role="alert">{W.codeFailed}</small>
             ) : noKey ? (
-              <small role="alert">
-                {makesKey ? keyLine(noKey) : KEY_WORDS.there[noKey.why](home)}
-              </small>
+              <small role="alert">{makesKey ? keyLine(noKey) : keyWords[noKey.why](home)}</small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
             ) : (
@@ -274,6 +284,11 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
             </button>
           )}
         </div>
+        {noKey && !makesKey && keyWords.command && (
+          <div className="other-code">
+            <CommandLine command={keyWords.command} label={KEY_WORDS.copy} />
+          </div>
+        )}
         {made && (
           <div className="settings-card-row mh-work-code">
             <div className="fr-code" data-face="code">

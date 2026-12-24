@@ -6,6 +6,8 @@ import type {
   ChatFace,
   ChatFileSend,
   ChatGot,
+  ChatRead,
+  ChatReadCall,
   ChatSend,
   ChatSendOutcome,
   ChatServiceName,
@@ -28,7 +30,13 @@ export interface Kept {
 export interface Settings {
   /** The service's own origin, https on every real host. */
   origin: string;
-  slack?: { clientId: string; clientSecret: string; signingSecret: string };
+  slack?: {
+    clientId: string;
+    clientSecret: string;
+    signingSecret: string;
+    /** A bot may read its linked channel, where its person lets it. Absent, nobody is offered it. */
+    reads?: true;
+  };
   discord?: {
     applicationId: string;
     publicKey: string;
@@ -104,6 +112,8 @@ export interface EnginePort {
   revoked(service: ChatServiceName, workspaceId: string): Promise<void>;
   /** The first place of a request. `later`: the person has mentioned the app in another one since. */
   placeSeen(request: string, place: ChatServicePlace, at: number, later: boolean): Promise<void>;
+  /** Slack doesn't let the app read this link's channel any more. */
+  readOver(linkId: string): Promise<void>;
   openLink(request: string, cookie: string | null): Promise<LinkRequest | null>;
   /** The installation a file of this link is read from or goes to, or null. */
   fileOf(linkId: string, fileId: string | null): Promise<string | null>;
@@ -126,11 +136,14 @@ export interface InstallationPort {
     /** Slack's sign-in. Discord gives none that is kept. */
     token?: string;
     botUserId?: string;
+    appId?: string | null;
     senderId: string;
     workspaceId: string;
     engineId: string;
     request: string;
     until: number;
+    /** To turn Read channel on, and not to link a place. */
+    reads?: true;
   }): Promise<ChatServicePlace | null>;
   /** Holds it for one more request of someone whose own link here is this engine's; else false. */
   hold(given: {
@@ -153,6 +166,14 @@ export interface InstallationPort {
    */
   end(engineId: string, linkId: string, runs: Run[]): Promise<{ revoking: string } | null>;
   release(engineId: string, request: string): Promise<void>;
+  /**
+   * Lets this link's channel be read, after `senderId` allowed it. The channel's name, null when it
+   * isn't a public channel the app is in, or false when this isn't the link's own person.
+   */
+  readOn(engineId: string, linkId: string, senderId: string): Promise<string | false | null>;
+  /** At once, also for a read whose answer isn't there yet. */
+  readOff(engineId: string, linkId: string): Promise<void>;
+  read(engineId: string, call: ChatReadCall): Promise<ChatRead>;
   send(engineId: string, send: ChatSend): Promise<ChatSendOutcome>;
   /** The engine can't be reached: a line in the place of this one's sign. */
   away(engineId: string, run: Run): Promise<void>;

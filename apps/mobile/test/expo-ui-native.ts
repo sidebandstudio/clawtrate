@@ -12,6 +12,7 @@ import {
   isValidElement,
   useContext,
   useState,
+  type ReactElement,
   type ReactNode,
 } from "react";
 
@@ -33,6 +34,7 @@ export const Text = "Text";
 export const Toggle = "Toggle";
 export const ToolbarItem = "ToolbarItem";
 export const VStack = "VStack";
+export const ZStack = "ZStack";
 /** A plain holder of the value: a test reads a text field's words from `text.value`. */
 export function useNativeState<T>(initial: T) {
   const [state] = useState(() => ({
@@ -105,8 +107,9 @@ export function NavigationStack({
   children: ReactNode;
 }) {
   const all = Children.toArray(children);
-  const isDestination = (child: unknown) =>
+  const isDestination = (child: unknown): child is ReactElement<{ value: string }> =>
     isValidElement(child) && child.type === NavigationDestination;
+  const destinations = all.filter(isDestination);
   return createElement(
     Path.Provider,
     { value: { path, onPathChange } },
@@ -118,7 +121,7 @@ export function NavigationStack({
         { accessibilityElementsHidden: path.length > 0 },
         all.filter((child) => !isDestination(child)),
       ),
-      all.filter(isDestination),
+      path.flatMap((value) => destinations.filter((child) => child.props.value === value)),
     ),
   );
 }

@@ -81,6 +81,7 @@ export * from "./phone-wifi.ts";
 export * from "./paired-devices.ts";
 export * from "./work-machines.ts";
 export * from "./move-bots.ts";
+export * from "./computer-asks.ts";
 export * from "./joining.ts";
 export * from "./ssh-machines.ts";
 export * from "./device-approval.ts";

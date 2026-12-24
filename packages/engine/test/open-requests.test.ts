@@ -61,6 +61,27 @@ describe("open requests", () => {
     });
   });
 
+  it("#4124: a question its program marks secret is kept as one, and an approval or another question isn't", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    const asks = [
+      { requestId: "q1", kind: "question", secret: true },
+      { requestId: "q2", kind: "question", secret: "yes" },
+      { requestId: "a3", kind: "approval", secret: true },
+    ];
+    for (const each of asks)
+      run(record, "turn.request", {
+        ...{ turnId, prompt: "The key?", options: [], status: "open" },
+        ...each,
+      });
+    const requests = () => record.view((state) => state.requestsOf(turnId));
+    expect(requests().map(({ secret }) => secret)).toEqual([true, undefined, undefined]);
+    // Answered, it still is one.
+    run(record, "request.answer", { taskId, turnId, requestId: "q1", answer: { text: "k" } });
+    expect(requests()[0]).toMatchObject({ status: "answered", secret: true });
+  });
+
   it("#4317: a waiting task's request is live while its turn runs, and not once that turn has ended", () => {
     const record = testRecord();
     const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));

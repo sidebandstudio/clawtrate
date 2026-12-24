@@ -5,6 +5,7 @@
 
 import {
   MAX_ERROR_JSON_CHARS,
+  type Bot,
   type BridgeCommand,
   type ClawtrateState,
   type OutgoingMessage,
@@ -21,11 +22,18 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
+import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { Avatar } from "../src/components/Avatar.tsx";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
+import {
+  VerticalBarHost,
+  VerticalBarScope,
+  type BarProps,
+} from "../src/components/VerticalBar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
 import { fieldMaxHeight } from "../src/presentation/composer.ts";
+import type { WindowShape } from "../src/presentation/panes.ts";
 import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -131,6 +139,17 @@ const TASK: Task = {
   unread: false,
 };
 
+const OPEN_DUO: WindowShape = {
+  width: 951,
+  height: 669,
+  hasHinge: true,
+  sizeClass: "regular",
+  verticalBarEdge: "right",
+  nativeBar: true,
+  safeArea: { top: 0, bottom: 0, left: 0, right: 84 },
+  regions: [],
+};
+
 beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
@@ -155,6 +174,8 @@ type Drawn = {
 };
 type Screen = {
   task?: Task;
+  /** New task's bot, in place of `BOT`. */
+  bot?: Bot;
   /** A task just created here: the chat opens with the field focused. */
   autoFocus?: boolean;
   newTask?: boolean;
@@ -166,6 +187,8 @@ type Screen = {
   onTasks?: () => void;
   /** Another page is over the chat. */
   covered?: boolean;
+  /** The open iPhone Duo: the chat beside the list, its controls in the vertical bar. */
+  openDuo?: boolean;
   dark?: boolean;
   bubbles?: BubbleChoice;
   state?: (state: ClawtrateState) => ClawtrateState;
@@ -187,6 +210,7 @@ async function draw(
   const backs: number[] = [];
   function Live({
     task,
+    bot,
     newTask,
     backMenu,
     autoFocus,
@@ -195,13 +219,14 @@ async function draw(
     onProfile,
     onTasks,
     covered,
+    openDuo,
   }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
     return newTask
       ? createElement(NewTask, {
           state,
-          bot: BOT,
+          bot: bot ?? BOT,
           choices: state.connection.engine ? state.bots : undefined,
           ...(backMenu && { backMenu: { menu: { offer: 1, rows: [] }, choose: () => {} } }),
           onBack: () => void backs.push(1),
@@ -224,6 +249,7 @@ async function draw(
           onProfile,
           onTasks,
           covered: covered ?? false,
+          ...(openDuo && { duo: true, sidebar: { hidden: false, toggle: () => {} } }),
         });
   }
   const tree = (each: Screen) =>
@@ -236,7 +262,23 @@ async function draw(
         createElement(
           NavBarScreen.Provider,
           { value: each.bar ?? null },
-          createElement(Live, each),
+          each.openDuo
+            ? createElement(
+                VerticalBarHost.Provider,
+                {
+                  value: {
+                    shape: OPEN_DUO,
+                    BarView: (props: BarProps) => createElement("Bar", props),
+                  },
+                },
+                // As the app's stack does: the page in front holds the bar.
+                createElement(VerticalBarScope, {
+                  active: true,
+                  owns: !each.covered,
+                  children: createElement(Live, each),
+                }),
+              )
+            : createElement(Live, each),
         ),
       ),
     );
@@ -483,6 +525,25 @@ it("#3220: a chat under another page keeps More in the system bar, so it never e
   expect(more()).toEqual(open);
   await drawn.update(screen);
   expect(more()).toEqual(open);
+});
+
+it("#3220: on the open iPhone Duo a chat under another page draws no controls of its own as it slides", async () => {
+  const chat = await engineChat([]);
+  const screen = { live: chat.key, openDuo: true, onTasks: () => {} };
+  const drawn = await drawOn(chat, screen);
+  const controls = () => ({
+    page: ["conversation-list-toggle", "chat-more"].filter((id) => all(drawn, id).length > 0),
+    bar: drawn.renderer.root
+      .findAll((node) => (node.type as unknown) === "Bar")
+      .flatMap((bar) => (bar.props as BarProps).items.map((item) => item.id)),
+  });
+  const front = { page: [], bar: ["conversation-list-toggle", "chat-more"] };
+  expect(controls()).toEqual(front);
+  // The page pushed over it holds the bar; the chat, still drawn as it slides, keeps its page clear.
+  await drawn.update({ ...screen, covered: true });
+  expect(controls()).toEqual({ page: [], bar: [] });
+  await drawn.update(screen);
+  expect(controls()).toEqual(front);
 });
 
 describe("sending on the engine (F-106)", () => {
@@ -792,6 +853,28 @@ describe("a new task on the engine (F-282)", () => {
     expect(drawn.drafts.get(draftKey(chat.me.client.state.connection, "new:otto"))).toBe("");
     // The task being made is not the message sent: the new task's chat says Sent when it is.
     expect(native.announced).toEqual(["Sending"]);
+  });
+
+  it("#3617: for a bot that takes no message of a Member's, New task says why in the message box's place", async () => {
+    const chat = await engineChat([]);
+    // The bot as a Member's app lists it (`Bot.cantChat`, engine-team-may.test.ts).
+    const drawn = await drawOn(chat, { newTask: true, bot: { ...chat.bot(), cantChat: true } });
+    expect(texts(drawn, "cant-chat")).toEqual([CANT_ASK_REFUSED]);
+    expect(all(drawn, "new-task-hint")).toEqual([]);
+    expect(all(drawn, "new-task-name")).not.toEqual([]);
+    expect(all(drawn, "composer-field")).toEqual([]);
+    expect(all(drawn, "send")).toEqual([]);
+    expect(all(drawn, "read-only")).toEqual([]);
+  });
+
+  it("#3617: with one person on the engine, New task has its message box", async () => {
+    const chat = await engineChat([]);
+    const drawn = await drawOn(chat, { newTask: true, bot: chat.bot() });
+    expect(all(drawn, "cant-chat")).toEqual([]);
+    expect(texts(drawn, "new-task-hint")).toEqual([
+      "Your first message starts a new task with Otto.",
+    ]);
+    expect(field(drawn).props).toMatchObject({ placeholder: "Ask Otto" });
   });
 
   it("takes a tap on a creation's button at once while the keyboard is up, as the chat does", async () => {

@@ -63,6 +63,8 @@ export interface View {
   progress: boolean;
   /** The files that go with an email (`MailSend.files`). */
   mailFiles: boolean;
+  /** The engine's cards for T3 Code, the message shown whole on them (`AgentRequest.byOwner`). */
+  t3Code: boolean;
 }
 
 /** The longest text of an approval that a released app shows whole. */
@@ -132,6 +134,23 @@ function withoutMail<T extends { prompt?: unknown; options?: unknown; action?: u
   };
 }
 
+/** What an app that doesn't show the engine's cards for T3 Code whole is told of a yes to one. */
+export const T3_CARD_ELSEWHERE =
+  "Allow this in Clawtrate on a computer, where you can see all of it.";
+
+/**
+ * An open card for T3 Code, or its `request.changed` payload, as an app that doesn't say it shows
+ * them is sent it: such an app may leave out the message a yes would send, so it is offered the no
+ * alone, and told where the yes is. Any other request is as kept.
+ */
+function withoutT3Yes<
+  T extends { prompt?: unknown; options?: unknown; status?: unknown; byOwner?: unknown },
+>(request: T): T {
+  if (request.byOwner !== true || request.status !== "open") return request;
+  const options = (request.options as AgentRequest["options"]).filter(({ id }) => id === "decline");
+  return { ...request, prompt: `${String(request.prompt)}\n${T3_CARD_ELSEWHERE}`, options };
+}
+
 /**
  * A turn as an app that doesn't read `recovery` is sent it: work whose outcome is not known after
  * a restart is an ordinary stopped turn, with nothing that offers to send its message again, which
@@ -187,6 +206,23 @@ export const sentTo = (event: StoredEvent, view: View): boolean =>
   (view.progress || event.kind !== "message.progress" || event.payload.progress !== true) &&
   ((view.mail && view.mailFiles) || !cardFile(event));
 
+/**
+ * A request, or its `request.changed` payload, with its `address` as the last line of its words for
+ * `owners`, the owner's own devices; any other connection is sent none of it.
+ */
+function withAddress<T extends { prompt?: unknown; address?: unknown }>(
+  request: T,
+  owners: boolean,
+): T {
+  if (request.address === undefined) return request;
+  const { address, ...rest } = request;
+  if (!owners) return rest as unknown as T;
+  return {
+    ...rest,
+    prompt: `${String(request.prompt)}\nAddress: ${String(address)}`,
+  } as unknown as T;
+}
+
 /** A request, or its `request.changed` payload, as a connection with `view` is sent it. */
 function viewRequest<
   T extends { prompt?: unknown; options?: unknown; action?: unknown; files?: unknown },
@@ -195,11 +231,12 @@ function viewRequest<
   const { mail } = (request.action as RequestAction | undefined) ?? {};
   const whole = view.mail && (view.mailFiles || mail?.files === undefined);
   const mailed = whole ? request : withoutMail(request);
-  return view.files ? mailed : withoutFiles(mailed);
+  const shown = view.t3Code ? mailed : withoutT3Yes(mailed);
+  return view.files ? shown : withoutFiles(shown);
 }
 
-/** An event as a connection with `view` is sent it. */
-export function viewEvent(given: StoredEvent, view: View): StoredEvent {
+/** An event as a connection with `view` is sent it. `owners`: it is one of the owner's own devices. */
+export function viewEvent(given: StoredEvent, view: View, owners = false): StoredEvent {
   // Who said it or named it and whose words a brief's list holds (`turns/speaker.ts`), the first
   // message it came from (`turns/first-message.ts`), which instructions a conversation has
   // (`turns/made-on.ts`) and which messages a bot is given of an open chat (`turns/chat-note.ts`)
@@ -228,21 +265,26 @@ export function viewEvent(given: StoredEvent, view: View): StoredEvent {
   const retried = view.retries ? kept : olderEvent(kept);
   const recovered = view.recovery ? retried : eventWithoutRecovery(retried);
   const asked =
-    recovered.kind === "request.changed" ? viewRequest(recovered.payload, view) : recovered.payload;
+    recovered.kind === "request.changed"
+      ? viewRequest(withAddress(recovered.payload, owners), view)
+      : recovered.payload;
   const mailed = asked === recovered.payload ? recovered : { ...recovered, payload: asked };
   return view.quotes || mailed.kind !== "message.sent"
     ? mailed
     : { ...mailed, payload: withoutQuotes(mailed.payload) };
 }
 
-/** A snapshot or a page of history as a connection with `view` is sent it. */
+/** A snapshot or a page of history as a connection with `view` is sent it; `owners` as `viewEvent`. */
 export function viewHeld<
   T extends { turns: Turn[]; messages: Message[]; requests?: AgentRequest[] },
->(held: T, view: View): T {
+>(held: T, view: View, owners = false): T {
   const asked =
     held.requests === undefined
       ? held
-      : { ...held, requests: held.requests.map((request) => viewRequest(request, view)) };
+      : {
+          ...held,
+          requests: held.requests.map((each) => viewRequest(withAddress(each, owners), view)),
+        };
   const retried = view.retries ? asked : olderTurns(asked);
   const marked = view.progress
     ? retried
@@ -252,4 +294,27 @@ export function viewHeld<
     return quoted;
   }
   return { ...quoted, turns: quoted.turns.map(withoutRecovery) };
+}
+
+type Marked = { notRun?: string };
+
+/** A routine without the mark of its daily run limit; one the weekly limit marked is as kept. */
+function withoutDailyMark<T extends Marked>(checkIn: T): T {
+  if (checkIn.notRun !== "run-limit") return checkIn;
+  const { notRun: _, ...rest } = checkIn;
+  return rest as T;
+}
+
+/**
+ * A `checkin.get` or `checkins.list` answer as an app that doesn't read a one-time routine's mark
+ * for its bot's daily run limit (`notRun: "run-limit"`, `connection.understands` with
+ * `dailyNotRun`) is sent it. Such an app knows only the weekly limit's mark, and would say the
+ * weekly limit stopped it; without the mark it shows as any one-time routine that is off, as it
+ * did before. Every other answer is as kept.
+ */
+export function viewCheckIns(kind: string, value: unknown): unknown {
+  if (kind === "checkin.get") return withoutDailyMark(value as Marked);
+  if (kind !== "checkins.list") return value;
+  const page = value as { checkIns: Marked[] };
+  return { ...page, checkIns: page.checkIns.map(withoutDailyMark) };
 }

@@ -59,6 +59,7 @@ export type ScriptStep =
       readonly detail?: string;
       readonly input?: unknown;
       readonly status?: WorkItemStatus;
+      readonly within?: string;
       readonly changes?: readonly ChangedFile[];
       readonly reads?: readonly string[];
     }
@@ -71,10 +72,13 @@ export type ScriptStep =
       readonly options?: readonly RequestOption[];
       readonly action?: RequestAction;
       readonly itemId?: string;
+      readonly within?: string;
       /** The whole text the prompt shows the first words of (`RequestEvent.text`). */
       readonly text?: string;
       readonly textCut?: true;
       readonly ownerOnly?: true;
+      readonly ruleAsked?: true;
+      readonly secret?: true;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -89,6 +93,7 @@ export type ScriptStep =
       readonly type: "tools";
       readonly tools: readonly string[];
       readonly unheld?: readonly string[];
+      readonly unheldTools?: readonly string[];
     }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
@@ -157,6 +162,7 @@ const CAPABILITIES: AgentCapabilities = {
   hasSpeedOption: false,
   asksEveryTime: true,
   ownFolderOnly: true,
+  engineTickets: true,
 };
 
 export class ScriptedAgent implements AgentAdapter {
@@ -349,7 +355,7 @@ class ScriptedSession implements AgentSession {
       if (step.type === "end") return this.#end(turn, step);
       if (step.type === "say") this.#say(turn, step);
       else if (step.type === "work") {
-        const { id, kind, title, detail, input, changes, reads } = step;
+        const { id, kind, title, within, detail, input, changes, reads } = step;
         const status = step.status ?? "running";
         const shown = {
           type: "work_item",
@@ -358,6 +364,7 @@ class ScriptedSession implements AgentSession {
           kind,
           status,
           title,
+          ...(within === undefined ? {} : { within }),
           ...(detail === undefined ? {} : { detail }),
           ...(input === undefined ? {} : { input }),
           ...(changes === undefined ? {} : { changes }),
@@ -365,7 +372,8 @@ class ScriptedSession implements AgentSession {
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
-        const { id, kind, prompt, options = [], action, itemId, text, textCut, ownerOnly } = step;
+        const { id, kind, prompt, options = [], action, itemId, text, textCut } = step;
+        const { ownerOnly, ruleAsked, secret, within } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -376,9 +384,12 @@ class ScriptedSession implements AgentSession {
           status: "open",
           ...(action === undefined ? {} : { action }),
           ...(itemId === undefined ? {} : { itemId }),
+          ...(within === undefined ? {} : { within }),
           ...(text === undefined ? {} : { text }),
           ...(textCut === undefined ? {} : { textCut }),
           ...(ownerOnly === undefined ? {} : { ownerOnly }),
+          ...(ruleAsked === undefined ? {} : { ruleAsked }),
+          ...(secret === undefined ? {} : { secret }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<void>((resolve) => (turn.wake = resolve));

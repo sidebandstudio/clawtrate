@@ -44,7 +44,8 @@
 //   (`ownSkills`). Prompts go as written, so an `@path` in one is never read, nor a `/command` run;
 //   one in a skill's text or arguments is only named (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Claude
 //   Code itself refuses a file outside the folder (`blockReadsOutsideWorkingDirectories`), beside
-//   the hook above.
+//   the hook above. The bot waits for each of its helpers and commands, as a turn ends without what
+//   still runs in the background (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`).
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
 //   or environment, and the first prompt waits until Claude Code has taken the server. Its
@@ -93,6 +94,7 @@ import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { heldByEngine } from "../rules.ts";
 import { foldersAbove, ownSkills } from "./asks.ts";
 
 /**
@@ -114,6 +116,7 @@ export function allowedWithTicket(
   toolName: string,
   toolUseID: string,
   result: PermissionResult,
+  within?: string,
 ): PermissionResult {
   if (result.behavior !== "allow" || turnId === null || !server?.ticket) return result;
   const prefix = `mcp__${TOOL_SERVER_NAME}__`;
@@ -123,7 +126,7 @@ export function allowedWithTicket(
   if (ENGINE_TICKET_ARGUMENT in input) return result;
   return {
     ...result,
-    updatedInput: { ...input, [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, toolUseID) },
+    updatedInput: { ...input, [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, toolUseID, within) },
   };
 }
 
@@ -135,6 +138,7 @@ export function ticketHookOutput(
   server: ToolServer | undefined,
   turnId: string | null,
   input: HookInput,
+  within?: string,
 ): HookJSONOutput {
   if (input.hook_event_name !== "PreToolUse" || turnId === null || !server?.ticket) return {};
   const prefix = `mcp__${TOOL_SERVER_NAME}__`;
@@ -147,7 +151,7 @@ export function ticketHookOutput(
       hookEventName: "PreToolUse",
       updatedInput: {
         ...(args as Record<string, unknown>),
-        [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, input.tool_use_id),
+        [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, input.tool_use_id, within),
       },
     },
   };
@@ -337,6 +341,10 @@ export function instructionsAbove(folder: string): string[] {
   });
 }
 
+/** The connected tools each call of which is put to the person; the engine asks about its own. */
+export const connectedAsks = (input: OpenSessionInput): string[] =>
+  (input.askFirst ?? []).filter((pattern) => !heldByEngine(pattern));
+
 /** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
 export function queryOptions(
   input: OpenSessionInput,
@@ -345,6 +353,7 @@ export function queryOptions(
 ): Options {
   const permissionMode = claudeMode(input.permissionMode);
   const server = input.toolServer;
+  const askFirst = connectedAsks(input);
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
@@ -355,6 +364,7 @@ export function queryOptions(
       ...(input.ownFolderOnly === true && {
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
         CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
         CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
         ENABLE_CLAUDEAI_MCP_SERVERS: "false",
       }),
@@ -375,7 +385,10 @@ export function queryOptions(
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
     ...hooksOf(
-      permissionMode === "default" || input.rules !== undefined || input.workSettings !== undefined
+      permissionMode === "default" ||
+        input.rules !== undefined ||
+        input.workSettings !== undefined ||
+        askFirst.length > 0
         ? callbacks.beforeTool
         : undefined,
       callbacks.ticketTool,
@@ -393,9 +406,15 @@ export function queryOptions(
         autoMemoryEnabled: false,
         disableClaudeAiConnectors: true,
         claudeMdExcludes: instructionsAbove(input.cwd),
+      }),
+      ...((input.ownFolderOnly === true || askFirst.length > 0) && {
         permissions: {
-          blockReadsOutsideWorkingDirectories: true,
-          ...(input.filesFolder !== undefined && { blockReadsExemptPaths: [input.filesFolder] }),
+          // Claude Code's own rule to ask, beside the hook's: either alone puts the call to us.
+          ...(askFirst.length > 0 && { ask: askFirst }),
+          ...(input.ownFolderOnly === true && {
+            blockReadsOutsideWorkingDirectories: true,
+            ...(input.filesFolder !== undefined && { blockReadsExemptPaths: [input.filesFolder] }),
+          }),
         },
       }),
     },

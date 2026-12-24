@@ -21,6 +21,11 @@ export type ListedDevice = {
   mayMark?: "alone" | "team";
   /** Beside `mayMark`: an iPhone, whose app can't send an email yet. */
   iphone?: true;
+  /**
+   * Beside `iphone`: whether its app has said it can show the code to be marked. Absent from an
+   * engine that doesn't tell.
+   */
+  markCode?: boolean;
 };
 
 /**
@@ -72,12 +77,13 @@ export const isMarkCode = (value: unknown): value is string =>
  * Whether this device is marked as the owner's own on the engine in use, as that engine said, and
  * if not, whether it can be: with a code typed in the administrator's Terminal there (`terminal`),
  * or on the owner's app there (`app`). `unconfirmable`: that computer can't tell who its owner is.
+ * `not-administrator`: its bots' account isn't an administrator, which the Terminal there asks for.
  * `none`: not offered, or not known.
  */
 export type OwnMark =
   | { kind: "mine" }
   | { kind: "offered"; by: "terminal" | "app" }
-  | { kind: "unconfirmable" }
+  | { kind: "unconfirmable" | "not-administrator" }
   | { kind: "none" };
 
 /**
@@ -91,6 +97,8 @@ export type OwnMarkCode =
       code: string;
       expiresAt: number;
       by: "terminal" | "app";
+      /** Beside `terminal`: the owner's app is open there, and takes the code too. */
+      app?: true;
       /** What this device is called there, as that computer's Paired devices list it. */
       name?: string;
       /** The line is run in Terminal on this computer; else in Terminal there. */

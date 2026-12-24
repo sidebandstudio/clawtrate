@@ -1,0 +1,62 @@
+name: mark-proof
+
+# Marking a device as the owner's own from the administrator's Terminal, on a real Mac
+# (`packages/engine/proofs/mark-on-mac.ts`): the packaged engine in a new administrator's home, and
+# the line the app shows, over `ssh localhost`. It makes an account and turns Remote Login on, so
+# it runs only on GitHub's hosted runners, which are discarded after each job: the first step
+# refuses anywhere else, before anything is checked out, installed or run, and the script asks
+# again. Not required.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/engine/src/administrator.ts"
+      - "packages/engine/src/bin.ts"
+      - "packages/engine/src/serve.ts"
+      - "packages/engine/src/devices/mark.ts"
+      - "packages/engine/src/devices/mark-words.ts"
+      - "packages/engine/src/devices/sudo-check.ts"
+      - "packages/engine/proofs/mark-on-mac.ts"
+      - "packages/machines/src/mark.ts"
+      - ".github/workflows/mark-proof.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mark-proof-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mark:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - name: Refuse anywhere but a GitHub-hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          refuse() { echo "refusing to run: $1" >&2; exit 1; }
+          [ "${GITHUB_ACTIONS:-}" = "true" ] || refuse "not GitHub Actions"
+          [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] || refuse "not a GitHub-hosted runner"
+          [ "${RUNNER_OS:-}" = "macOS" ] || refuse "not a macOS runner"
+          [ "$(id -un)" = "runner" ] || refuse "not the runner's own account"
+          homes=/Users
+          [ "${HOME:-}" = "$homes/runner" ] || refuse "not the runner's own home"
+          echo "A GitHub-hosted $RUNNER_OS runner."
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      # No cache: nothing of a job that makes an account is saved for other jobs to restore.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm engine:package --unsigned --targets darwin-arm64 --version 0.0.0-proof.1
+      - name: The proof
+        run: node packages/engine/proofs/mark-on-mac.ts "$PWD/.release/engine/0.0.0-proof.1/clawtrate-engine-0.0.0-proof.1-darwin-arm64.tar.gz"

@@ -2,6 +2,7 @@
 // with the bots of one other computer's engine, paired by the setup link a phone uses. The host
 // holds the paired session and answers these; a window only says what was pressed.
 
+import type { JoinWait } from "./joining.ts";
 import type { KeyMissing } from "./phone-wifi.ts";
 import type { ConnectionState } from "./types.ts";
 
@@ -50,9 +51,22 @@ export type BackgroundEngine = {
     | "unfinished"
     | "sharing-off"
     /** The person chose to open Clawtrate without it, and hasn't connected again since. */
-    | "opened-without";
+    | "opened-without"
+    /**
+     * It let the app in, by a yes the app waited for or while something went on here: Clawtrate
+     * restarts on it, or lists it beside bots of the app's own, at the person's Connect alone, with
+     * no other yes.
+     */
+    | "let-in";
+  /** With `let-in`: the app's own engine holds something, so Connect lists it there and doesn't restart. */
+  lists?: true;
   /** The app is open on its bots (`on`), or on an engine of its own beside it (`beside`). */
   app: "on" | "beside";
+  /**
+   * The app gave it a code and waits for a yes on another device; `ended`, on an `unfinished` offer,
+   * how the last wait there ended.
+   */
+  join?: JoinWait;
 };
 
 /**
@@ -78,12 +92,14 @@ export type BackgroundEngineDrawn = Pick<BackgroundEngine, "state" | "offer" | "
 export type BackgroundEngineAnswer =
   /** Done: Clawtrate restarts, or This Mac is listed, or what the look found is on the state. */
   | { kind: "done" }
-  /** What the screen drew isn't so any more: nothing was done, and the state says what is. */
+  /** What the screen drew isn't so any more, and the state says what is; Clawtrate goes on. */
   | { kind: "changed" }
   /** Its sharing is off, and the press didn't agree to turn it on: nothing was asked of it. */
   | { kind: "sharing-off" }
-  /** One of the app's own bots is working, so Clawtrate doesn't restart. */
+  /** Something goes on here that a restart would end or lose, so Clawtrate doesn't restart. */
   | { kind: "working" }
+  /** The same, for a message on its way to a bot and nothing else: it ends by itself. */
+  | { kind: "sending" }
   /** Nothing was done for now: `message` says why, and when to press again. */
   | { kind: "busy"; message: string }
   /** It didn't connect, and nothing is left there: "Couldn't connect. Press Try again." */
@@ -107,8 +123,11 @@ export const BACKGROUND_ENGINE_SAYS = {
 
 /** A pasted setup link, read before anything connects. */
 export type OtherComputerRead =
-  /** Where it leads; `here` when that is this computer's own address. */
-  | { kind: "read"; host: string; here: boolean }
+  /**
+   * Where it leads; `here` when that is this computer's own address, `there` when it is the address
+   * of the computer that made it on that computer itself.
+   */
+  | { kind: "read"; host: string; here: boolean; there?: true }
   /** A link only a newer Clawtrate reads. */
   | { kind: "newer" }
   | { kind: "invalid" };
@@ -121,15 +140,28 @@ export type OtherComputerAnswer =
   | { kind: "expired" }
   /** The engine refused the code, or the connection dropped once it went: it may be used up. */
   | { kind: "used" }
+  /**
+   * The code was right, and no yes came: how the wait ended. The code is used up, but for `nobody`,
+   * where none started.
+   */
+  | { kind: "not-let-in"; ended: NonNullable<JoinWait["ended"]> }
+  /** Its wait for a yes was cancelled here, or the app quit. The code is used up. */
+  | { kind: "cancelled" }
   /** Nothing answered at its address. */
   | { kind: "unreachable"; name: string }
+  /**
+   * A link a computer made for itself, and no engine the app reaches showed its key, or not at its
+   * address: the code went nowhere.
+   */
+  | { kind: "not-reached" }
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
   | { kind: "failed"; name: string; reason?: string }
   /**
    * Kept, but it couldn't be switched to as Switch does, its bots not here yet: by the name it is
-   * listed by, and its bot home, which says how that goes on.
+   * listed by, and its bot home, which says how that goes on. `waited`: let in by a yes it waited
+   * for, so it was only listed, and the app stays where the person is.
    */
-  | { kind: "added"; name: string; homeId: string }
+  | { kind: "added"; name: string; homeId: string; waited?: true }
   /**
    * For a code pasted on a listed computer's page: the code worked and its new session is kept, but
    * its connection isn't up yet. It goes on trying by itself.

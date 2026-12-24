@@ -6,8 +6,9 @@
 
 import { questionKind, type QuestionCard as Question, type QuestionItem } from "@clawtrate/core";
 import { severalSentences } from "@clawtrate/engine/question-words";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
+import { keptAnswers, recordOf } from "./kept-answers.ts";
 import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
 import {
   ArrowUpIcon,
@@ -25,6 +26,7 @@ import {
   chooseOption,
   dismissName,
   draftOf,
+  hasAnswer,
   itemCount,
   itemTitle,
   optionsLine,
@@ -39,6 +41,7 @@ import {
   titleWords,
   typedDraft,
   unanswerableTitle,
+  type Draft,
   type Drafts,
 } from "./question-draft.ts";
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
@@ -102,12 +105,17 @@ export function dismissPress(card: Pick<Question, "id" | "questions">, key: stri
   };
 }
 
-/**
- * A question's unsent answers, by connection, task and question, kept while its card is away
- * (another bot, Settings), as a composer's draft is. In memory only; they go once it is answered
- * or dismissed from here.
- */
-const keptDrafts = new Map<string, Drafts>();
+const isDraft = (value: unknown): value is Draft => {
+  const { picked, own } = (value ?? {}) as Partial<Draft>;
+  return typeof own === "string" && Array.isArray(picked) && picked.every(Number.isInteger);
+};
+const keptDrafts = keptAnswers<Drafts>(
+  "question",
+  (drafts) => Object.values(drafts).some(hasAnswer),
+  (value) => recordOf(value, isDraft),
+);
+const draftKeyOf = ({ connection, taskKey }: ReturnType<typeof useCardEnv>, id: string) =>
+  `${draftScopeOf(connection) ?? ""}|${taskKey}|${id}`;
 
 export function QuestionCardView({
   card,
@@ -128,6 +136,10 @@ export function QuestionCardView({
   const focusInside = useRef(false);
   const wasPending = useRef(card.status === "pending");
   const settled = useRef<HTMLElement>(null);
+  const keptAt = card.status === "pending" ? null : draftKeyOf(env, card.id);
+  useEffect(() => {
+    if (keptAt !== null) keptDrafts.delete(keptAt);
+  }, [keptAt]);
 
   useLayoutEffect(() => {
     if (wasPending.current && card.status !== "pending" && focusInside.current) {
@@ -267,10 +279,14 @@ function PendingQuestion({
   const several = items.length > 1;
   const plain = asksApproval(card);
   const instant = answersAtOnce(items);
-  const draftKey = `${draftScopeOf(env.connection) ?? ""}|${env.taskKey}|${card.id}`;
+  const draftKey = draftKeyOf(env, card.id);
   const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
   const setDrafts = (next: Drafts) => {
-    keptDrafts.set(draftKey, next);
+    keptDrafts.set(
+      draftKey,
+      next,
+      items.some((item) => item.secret),
+    );
     setDraftsState(next);
   };
   const [focusIndex, setFocusIndex] = useState<Record<string, number>>({});
@@ -474,7 +490,7 @@ function PendingQuestion({
               ))}
             </ul>
             {item.allowsOther && !readOnly && (
-              <div className="own-answer" onMouseDown={focusField}>
+              <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
                 <textarea
                   rows={1}
                   aria-label={ownAnswerName(several, number)}

@@ -13,6 +13,7 @@ import {
   refusedWeekLimit,
   saidErrorRows,
   type OutgoingMessage,
+  type PersonShown,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
@@ -38,6 +39,7 @@ import { copyText } from "./clipboard.ts";
 import { wordsShown } from "./cards/question-draft.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
+import { messageOfWords, namedAfter, sentBy } from "./whose.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { ShelfRow } from "./Composer.tsx";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
@@ -86,6 +88,8 @@ type MessageEnv = {
   botName: string;
   /** The connection may write: reacting and replying are offered. */
   canOperate: boolean;
+  /** They may react though they can't write in it: its bot takes none of their messages. */
+  canReact?: boolean | undefined;
   /** Connected and caught up: a reply on its way is not waiting for a reconnect. */
   connected: boolean;
   openThread: (messageId: string, from: HTMLElement | null) => void;
@@ -106,13 +110,14 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     taskKey,
     botName,
     canOperate,
+    canReact = canOperate,
     openThread,
     announce,
     transcript: { reactions },
   } = env;
   const controls = useMemo(
-    () => ({ taskKey, botName, canOperate, openThread, announce, reactions }),
-    [taskKey, botName, canOperate, openThread, announce, reactions],
+    () => ({ taskKey, botName, canOperate, canReact, openThread, announce, reactions }),
+    [taskKey, botName, canOperate, canReact, openThread, announce, reactions],
   );
   // Most chats have no threads. Leave their links asleep as each token arrives.
   const threads = threadsOf(env.transcript);
@@ -827,7 +832,8 @@ export function MessageActions({
   if (!env || (filesOnly && !files)) return null;
   const messageId = id;
   const answers = env.canOperate && !filesOnly;
-  const order = answers ? ["react", "reply", "more"] : ["more"];
+  const reacts = env.canReact && !filesOnly;
+  const order = [...(reacts ? ["react"] : []), ...(answers ? ["reply"] : []), "more"];
   // The tab stop stays on a button that is there when write access comes or goes.
   const at = Math.min(current, order.length - 1);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -838,7 +844,7 @@ export function MessageActions({
     event.currentTarget.querySelectorAll<HTMLButtonElement>(":scope > button")[next]?.focus();
   };
   const tab = (name: string) => (inside && order.indexOf(name) === at ? 0 : -1);
-  const whose = role === "user" ? "your message" : `${env.botName}'s message`;
+  const whose = role === "user" ? messageOfWords(message?.from) : `${env.botName}'s message`;
 
   const reactEntries: MenuEntry[] = REACTIONS.map(({ emoji, name }) => ({
     kind: "item",
@@ -897,7 +903,7 @@ export function MessageActions({
       onFocus={measure}
       onKeyDown={onKey}
     >
-      {answers && (
+      {reacts && (
         <button
           ref={reactRef}
           type="button"
@@ -981,7 +987,7 @@ function Reactions({ message, inside }: { message: MessageRef; inside: boolean }
       aria-label="Reactions"
     >
       {list.map((reaction) =>
-        env.canOperate ? (
+        env.canReact ? (
           <button
             key={reaction.emoji}
             type="button"
@@ -1036,6 +1042,7 @@ type Replies = {
     key: string;
     role: "user" | "assistant";
     text: string;
+    from?: PersonShown | undefined;
     cut?: CutRef | undefined;
   }>;
   pending: OutgoingMessage[];
@@ -1066,6 +1073,7 @@ function threadsOf(transcript: Transcript) {
         key: item.id,
         role: "user",
         text: itemText(item),
+        from: item.from,
         cut: userCut(item),
       });
     if (item.role !== "assistant") continue;
@@ -1353,7 +1361,13 @@ export function ThreadView({
     }
   };
   const line = (
-    item: { role: string; text: string; author?: string; cut?: CutRef | undefined },
+    item: {
+      role: string;
+      text: string;
+      author?: string;
+      from?: PersonShown | undefined;
+      cut?: CutRef | undefined;
+    },
     key: string,
   ) => {
     const role = item.role === "user" ? "user" : "assistant";
@@ -1366,7 +1380,9 @@ export function ThreadView({
         data-item={`${key}@thread`}
         data-testid="thread-message"
       >
-        <p className="thread-author">{item.author ?? (role === "user" ? "You" : env.botName)}</p>
+        <p className="thread-author">
+          {item.author ?? (role === "user" ? (sentBy(item.from) ?? "You") : env.botName)}
+        </p>
         {role === "user" ? (
           <PersonText
             text={item.text}
@@ -1437,11 +1453,13 @@ export function ThreadView({
             {count === 0 ? "No replies yet" : repliesWord(count)}
           </p>
           {history.map((reply) => line(reply, reply.key))}
-          {pending.map((message) =>
+          {pending.map((message, index) =>
             shelfMessages({ ...transcript, outbox: [message] }).length > 0 ? (
               <ShelfRow
                 key={message.id}
                 message={message}
+                by={namedAfter(message, pending[index - 1])}
+                closed={env.canReact === true && !env.canOperate}
                 machines={workMachines}
                 taskKey={env.taskKey}
                 stopping={stopping}
@@ -1494,6 +1512,7 @@ export function ThreadView({
               placeholder="Reply…"
               aria-label="Reply in this thread"
               data-testid="thread-input"
+              data-keeps-words=""
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)

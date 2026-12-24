@@ -9,10 +9,20 @@ import {
   partialCleanup,
   type BotDeleteOutcome,
   type BotDeleteRead,
+  type BotEnds,
   type ConfirmTarget,
   type ConnectionState,
 } from "@clawtrate/core";
+import {
+  botGoesLine,
+  FOLDER_LINE,
+  leadLine,
+  saidElsewhereLine,
+  TASKS_STAY,
+} from "@clawtrate/engine/delete-words";
 import { atStart } from "../format.ts";
+
+export { leadLine };
 
 /**
  * Reads where only the newest counts: each call starts one and returns whether it is still the
@@ -100,6 +110,47 @@ export function confirmLabel(target: ConfirmTarget): string {
   }
 }
 
+/** Whether the app offers Undo after this delete: on the engine, with the bot's folder kept. */
+export const undoable = (
+  read: Pick<BotDeleteRead, "restorable">,
+  removeFolder: boolean,
+  on?: string,
+): boolean => on !== undefined && !removeFolder && read.restorable === true;
+
+/** Under the title: whether the delete can be undone. */
+export const undoLine = (name: string, undo: boolean): string =>
+  undo
+    ? `You can undo this for a few seconds after you delete ${name}.`
+    : `Deleting ${name} can't be undone.`;
+
+/** Said by the Delete button in place of `finalLine` when the app offers Undo. */
+export const finalUndoLine = (name: string): string =>
+  `Once Undo is gone, the app can't bring ${name} and its tasks back.`;
+
+/**
+ * What the delete ends for good, Undo or not: the engine keeps none of it for a removed bot. Its
+ * access and its link only for a bot that has one, and "any" when that isn't known.
+ */
+const endsLine = ({ accounts, links }: BotEnds = { accounts: null, links: null }): string => {
+  const named = (has: boolean | null, what: string) =>
+    has === false ? [] : [`${has === null ? "any" : "its"} ${what}`];
+  const its = [
+    ...named(accounts, "access to your accounts"),
+    ...named(links, "Slack or Discord link"),
+  ];
+  if (its.length === 0) return "Work queued or in progress; Undo doesn't bring it back";
+  const line = `${its.join(", ")}, and work queued or in progress; Undo doesn't bring these back`;
+  return line[0]!.toUpperCase() + line.slice(1);
+};
+
+/** The notice after a delete, with Undo, and what Undo came to. */
+export const UNDO_DELETE = {
+  deleted: (name: string) => `${name} was deleted`,
+  /** Announced: the sidebar shows it. */
+  back: (name: string) => `${name} is back`,
+  failed: (name: string) => `bring ${name} back`,
+} as const;
+
 /**
  * Said by the Delete button: what doesn't come back, true to the choice as it is. The lead under
  * the title already says it can't be undone, so this line doesn't say it again. The gateway moves
@@ -127,52 +178,44 @@ export const removesHeading = (on?: string) =>
 export const keepsHeading = (on?: string) =>
   on === undefined ? KEEPS_HEADING : `Clawtrate asks ${on} to keep`;
 
-/** On the engine, the bot's one folder: what the engine's `BOT_OWN_FILES` and `BOT_OWN_FOLDERS` name. */
-const ENGINE_FOLDER_LINE = "Its folder, with its job, instructions, memory, skills and files";
-
 /** The folder box's label: on the engine, the one folder the list names. */
 export const folderLabel = (on?: string) =>
   on === undefined ? FOLDER_OPTION : "Also remove this bot's folder";
 
-/**
- * What deleting a team's lead means for the team. The chats are the bot's own tasks, so they leave
- * the app with it whether its folder goes or stays; the lists below say what stays on disk.
- */
-export function leadLine(name: string, { team, chats }: { team: string; chats: number }): string {
-  const stays = `${name} leads the team ${team}. The team stays and needs a new lead`;
-  if (chats === 0) return `${stays}.`;
-  return `${stays}, but its ${chats === 1 ? "chat goes" : `${chats} chats go`} with ${name}.`;
-}
-
 /** What the gateway removes and what it is asked to keep, for the box as it is. */
 export function deleteLines(
   name: string,
-  read: Pick<BotDeleteRead, "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted">,
+  read: Pick<
+    BotDeleteRead,
+    "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted" | "ends"
+  >,
   removeFolder: boolean,
   /** On the engine, the machine the bot lives on. */
   on?: string,
+  /** The app offers Undo after this delete (`undoable`). */
+  undo = false,
 ): { goes: string[]; stays: string[] } {
-  const said = `What ${name} said in other bots' tasks`;
+  const said = saidElsewhereLine(name);
   const folder = removeFolder && canRemoveFolder(read);
   const shared = read.folder === "shared" ? sharedLine(read) : null;
   // The engine keeps no channel routes and no approvals saved for a command; a bot's folder is
   // its own. Only the purge deletes its tasks and routines: `bot.remove` alone hides them and
   // pauses its routines (packages/engine/src/bots/record.ts, "bot.purged").
   if (on !== undefined) {
-    const bot = `${name}, with its settings and its place in your sidebar`;
+    const bot = botGoesLine(name);
     return folder
-      ? { goes: [bot, "Its tasks", "Its routines", ENGINE_FOLDER_LINE], stays: [said] }
+      ? { goes: [bot, "Its tasks", "Its routines", FOLDER_LINE], stays: [said] }
       : {
-          goes: [bot],
+          goes: undo ? [bot, endsLine(read.ends)] : [bot],
           stays: [
-            "Its tasks and routines stay on this computer's disk; the app can't bring them back",
-            shared ? `${ENGINE_FOLDER_LINE}. ${shared}.` : ENGINE_FOLDER_LINE,
+            undo ? TASKS_STAY : `${TASKS_STAY}; the app can't bring them back`,
+            shared ? `${FOLDER_LINE}. ${shared}.` : FOLDER_LINE,
             said,
           ],
         };
   }
   const goes = [
-    `${name}, with its settings and its place in your sidebar`,
+    botGoesLine(name),
     "Its tasks",
     "Its routines and channel routes",
     "Approvals saved for its commands",

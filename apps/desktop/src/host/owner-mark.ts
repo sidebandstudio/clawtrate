@@ -129,7 +129,9 @@ export function ownMarkHost(
       if (answer.mine !== false) return none;
       if (answer.terminal === "yes") return { kind: "offered", by: "terminal" };
       if (answer.app === true) return { kind: "offered", by: "app" };
-      return answer.terminal === "unconfirmable" ? { kind: "unconfirmable" } : none;
+      return answer.terminal === "unconfirmable" || answer.terminal === "not-administrator"
+        ? { kind: answer.terminal }
+        : none;
     },
     async code(caller) {
       const failed: OwnMarkCode = { kind: "failed" };
@@ -165,6 +167,7 @@ export function ownMarkHost(
             ? expiresAt
             : at + CODE_LASTS_MS,
         by,
+        ...(by === "terminal" && app === true && { app }),
         ...(typeof name === "string" && isDeviceName(name) && { name }),
         command: line === null ? null : { line, reaches: home !== undefined },
         opens: opens !== null,

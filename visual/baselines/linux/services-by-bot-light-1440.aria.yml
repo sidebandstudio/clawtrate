@@ -42,6 +42,6 @@
     - button "Otto": Otto Calendar and Slack
     - button "Pip": Pip Gmail, Calendar and Discord
     - button "Quartermaster of the Family Calendar and Errands": Quartermaster of the Family Calendar and Errands No access
-    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - status
 - status

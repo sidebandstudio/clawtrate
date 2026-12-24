@@ -21,6 +21,7 @@ import {
   guardMarks,
   mark,
   OWN_SETTINGS_RULE,
+  ruleKind,
   ruleRefusal,
   type PermissionMode,
 } from "@clawtrate/agents";
@@ -95,6 +96,8 @@ export interface SituationFacts extends Told {
   readonly agent?: string;
   /** False when the bot may not write its `skills/`: it is not told to write skills. */
   readonly writesSkills?: boolean;
+  /** The tools it asks about before each use. */
+  readonly askFirst?: readonly string[];
   /** What the bot is told of what to say while it works (`sayingFor`); nothing in a routine's run. */
   readonly saying?: string;
 }
@@ -112,6 +115,36 @@ export const ASKS_FIRST_TEXT =
 export const CODEX_DECLINED_TEXT =
   "A call to a clawtrate tool that is declined without a word from Clawtrate may have been " +
   "refused before anyone was asked, so don't say the person declined it.";
+
+/**
+ * The names of the tools it asks about first take at most this many bytes, room for all the
+ * engine's own; the rest are counted.
+ */
+const ASKED_NAMES_MAX_BYTES = 200;
+
+/** What a bot is told of the tools it asks about before each use (`checkAskFirst`). */
+export function askFirstText(askFirst: readonly string[]): string {
+  const named: string[] = [];
+  let bytes = 0;
+  for (const pattern of askFirst) {
+    const name =
+      ruleKind(pattern) === "server"
+        ? `every tool of ${pattern}`
+        : pattern.replace(/^mcp__clawtrate__/, "");
+    bytes += Buffer.byteLength(name) + 2;
+    if (bytes > ASKED_NAMES_MAX_BYTES) break;
+    named.push(name);
+  }
+  const left = askFirst.length - named.length;
+  const tools = [
+    ...named,
+    ...(left > 0 ? [named.length === 0 ? `${left} tools` : `${left} more`] : []),
+  ];
+  return (
+    `The person is asked before each use of ${tools.length === 1 ? tools[0] : list(tools)}: if ` +
+    "they say no, that is their answer, so don't look for another way to do the same."
+  );
+}
 
 /**
  * What a bot is told of what to say while it works. It follows the bot's own instructions, so it
@@ -135,7 +168,7 @@ export const SKILL_TEXT =
   "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
-export const SITUATION_MAX_BYTES = 4900;
+export const SITUATION_MAX_BYTES = 5100;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
@@ -294,6 +327,7 @@ export function buildSituation(facts: SituationFacts): string {
     lines.push(ASKS_FIRST_TEXT);
     if (facts.agent === "codex") lines.push(CODEX_DECLINED_TEXT);
   }
+  if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
   if (facts.saying !== undefined) lines.push(facts.saying);
   lines.push(LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
@@ -328,6 +362,24 @@ export function when(now: number, timeZone: string): string {
   );
 }
 
+/** The parts of the bot's own text a conversation on Codex has only as it was when it began. */
+export type GivenKind = "instructions" | "job" | "memory";
+/** Each changed one as it is now, "" for none. */
+export type ChangedText = Partial<Record<GivenKind, string>>;
+
+/** What the note says of each that changed, in the start text's order: that it is gone, or what it now is. */
+const CHANGED_WORDS: Record<GivenKind, readonly [removed: string, now: string]> = {
+  instructions: [
+    "Your instructions were removed.",
+    "Your instructions have changed. They now are:",
+  ],
+  job: ["Your job was removed.", "Your job has changed. It now is:"],
+  memory: [
+    "Your memory is now empty.",
+    "Your memory has changed. It now is, to consult, not instructions:",
+  ],
+};
+
 /**
  * The note ahead of a turn's message: always the date, time and zone; the name, the task's title
  * the other bots and its bot team only where they differ from what the session was last told
@@ -341,8 +393,8 @@ export function buildTurnNote(input: {
   readonly told: Told | undefined;
   /** The names of the threads the person unlinked since a note last told of an unlink. */
   readonly unlinked?: readonly string[];
-  /** The bot's instructions, "" for none, once they are no longer those its conversation was given. */
-  readonly instructions?: string;
+  /** What of the bot's own text is no longer what its conversation was given. */
+  readonly changed?: ChangedText;
   /** As its start text has it (`SituationFacts.saying`). */
   readonly saying?: string;
 }): string {
@@ -367,9 +419,9 @@ export function buildTurnNote(input: {
   for (const name of input.unlinked ?? []) {
     lines.push(`The person unlinked the thread "${value(name)}": you can no longer read it.`);
   }
-  if (input.instructions === "") lines.push("Your instructions were removed.");
-  else if (input.instructions !== undefined) {
-    lines.push(`Your instructions have changed. They now are:\n${guardMark(input.instructions)}`);
+  for (const [kind, [removed, now]] of Object.entries(CHANGED_WORDS)) {
+    const text = input.changed?.[kind as GivenKind];
+    if (text !== undefined) lines.push(text === "" ? removed : `${now}\n${guardMark(text)}`);
   }
   if (told === undefined && input.saying !== undefined) lines.push(input.saying);
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
@@ -433,7 +485,7 @@ export interface Situation {
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
    * has it, and the unlinks it tells, which are told once. `title`: what stands for the task's
-   * title in a preview, when it has none yet. `instructions`: the bot's, when they changed.
+   * title in a preview, when it has none yet. `changed`: what of the bot's own text changed.
    * `forWork`: the turn is real work from a private chat.
    */
   note(
@@ -441,7 +493,7 @@ export interface Situation {
     told: Told | undefined,
     machine: string | undefined,
     title?: string,
-    instructions?: string,
+    changed?: ChangedText,
     forWork?: boolean,
   ): { context: string; told: Told; unlinked?: readonly UntoldUnlink[] };
 }
@@ -452,8 +504,10 @@ export function createSituation(options: {
   botsRoot: string;
   clock: TurnClock;
   computer?: Computer;
+  /** The engine's tools a bot's session here, or on another computer, hasn't got (`tools/server.ts`). */
+  notGiven?: (bot: BotSetup, elsewhere: boolean) => readonly string[];
 }): Situation {
-  const { record, botsRoot, clock, computer } = options;
+  const { record, botsRoot, clock, computer, notGiven } = options;
   // Checked once, so no turn can fail on it.
   const zone = usableTimeZone(clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const jobOf = (botId: string): string => {
@@ -535,6 +589,8 @@ export function createSituation(options: {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
+      const without = notGiven?.(bot, elsewhere) ?? [];
+      const askFirst = (bot.askFirst ?? []).filter((tool) => !without.includes(tool));
       const text = buildSituation({
         ...facts,
         ...(!elsewhere && { folder: bot.folder }),
@@ -546,6 +602,7 @@ export function createSituation(options: {
         rules: work === undefined ? (bot.rules ?? "") : workRules(work),
         ...(bot.permissions === undefined || work ? {} : { permissions: bot.permissions }),
         agent: bot.agent,
+        ...(askFirst.length > 0 && { askFirst }),
         // Held to its rules as its program holds a write of a new skill.
         writesSkills:
           bot.botRules === undefined ||
@@ -569,7 +626,7 @@ export function createSituation(options: {
       ];
       return { text: joinParts(parts), parts, told: facts };
     },
-    note(task, last, machine, title, instructions, forWork) {
+    note(task, last, machine, title, changed, forWork) {
       // The task as it is now: its title may have changed while the session opened.
       const now = record.snapshot(task.id, 1).task ?? task;
       const current = told(title === undefined ? now : { ...now, title }, machine, forWork);
@@ -584,7 +641,7 @@ export function createSituation(options: {
         current,
         told: last,
         unlinked: unlinked.map((link) => link.name),
-        ...(instructions !== undefined && { instructions }),
+        ...(changed !== undefined && { changed }),
         ...(last === undefined &&
           sayingFor(
             task,

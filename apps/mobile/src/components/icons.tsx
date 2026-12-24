@@ -39,6 +39,7 @@ export const SortIcon = (props: IconProps) => (
 );
 export const SidebarIcon = (props: IconProps) => <SystemIcon name="sidebar.left" {...props} />;
 export const MoreIcon = (props: IconProps) => <SystemIcon name="ellipsis" {...props} />;
+export const ShareIcon = (props: IconProps) => <SystemIcon name="square.and.arrow.up" {...props} />;
 export const HandleIcon = (props: IconProps) => <SystemIcon name="line.3.horizontal" {...props} />;
 export const ComposeIcon = (props: IconProps) => <SystemIcon name="square.and.pencil" {...props} />;
 export const PinIcon = (props: IconProps) => <SystemIcon name="pin" {...props} />;

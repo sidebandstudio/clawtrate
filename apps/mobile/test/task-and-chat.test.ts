@@ -534,6 +534,66 @@ it("F-671: chips in both messages open through task selection and unavailable th
   }
 });
 
+it("#1849: a task link inside a sent code block stays text, even on a line that starts with >", async () => {
+  const written = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: BACKUPS }, "Old name")!;
+  const sent = `\`\`\`\n> ${written}\n\`\`\`\n> \`${written}\``;
+  const { client } = await phone({ links: { sent, reply: "Noted." } });
+  try {
+    const drawn = await draw(client);
+    expect(all(drawn, "thread-link-open")).toHaveLength(0);
+    expect(all(drawn, "sent-quote")).toHaveLength(1);
+    const words = drawn.renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => node.children.join(""));
+    expect(words).toContain(`\`\`\`\n> ${written}\n\`\`\``);
+    expect(words).toContain(`\`${written}\``);
+  } finally {
+    client.stop();
+  }
+});
+
+it("#1849: a task link's chip says nothing of where its task is until the engine and its list are known", async () => {
+  const written = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: BACKUPS }, "Old name")!;
+  const gone = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: "agent:otto:old" }, "Old plans")!;
+  const elsewhere = threadLinkMarkdown({ gateway: "b".repeat(64), key: KEY }, "Travel")!;
+  const { client } = await phone({
+    links: { sent: `Read ${written} first.`, reply: `${gone}\n\n${elsewhere}` },
+  });
+  const known = client.state;
+  const chips = () =>
+    all(drawn, "thread-link-open")
+      .concat(all(drawn, "thread-link-gone"), all(drawn, "thread-link-elsewhere"))
+      .concat(all(drawn, "thread-link-loading"))
+      .map((chip) => `${chip.props.testID}: ${chip.props.accessibilityLabel}`);
+  const loading = [
+    "thread-link-loading: Old name",
+    "thread-link-loading: Old plans",
+    "thread-link-loading: Travel",
+  ];
+  client.store.update((now) => ({ ...now, discovery: { ...now.discovery, tasksRead: null } }));
+  const drawn = await draw(client);
+  try {
+    expect(chips()).toEqual(loading);
+    for (const chip of all(drawn, "thread-link-loading"))
+      expect(chip.props.onPress).toBeUndefined();
+    await act(async () =>
+      client.store.update(() => ({
+        ...known,
+        connection: { ...known.connection, gatewayId: null },
+      })),
+    );
+    expect(chips()).toEqual(loading);
+    await act(async () => client.store.update(() => known));
+    expect(chips()).toEqual([
+      "thread-link-open: Backups",
+      "thread-link-gone: Old plans, No longer available",
+      "thread-link-elsewhere: Travel, On another computer",
+    ]);
+  } finally {
+    client.stop();
+  }
+});
+
 it.each([true, false])(
   "F-071: Jump to latest appears only with messages (empty=%s)",
   async (empty) => {
@@ -1257,6 +1317,18 @@ it("F-627: the setup button can be pressed beside the bot's existing reply", asy
     expect(ask).not.toHaveBeenCalled();
     await act(async () => button.props.onPress({ nativeEvent: {} }));
     expect(ask).toHaveBeenCalledOnce();
+  } finally {
+    client.stop();
+  }
+});
+
+it("#4899: a refused setup ask says why above its button, in the engine's words", async () => {
+  const { client } = await phone();
+  try {
+    const refused = "Otto has used its 1,000 tokens this week. New work can start on Monday.";
+    const drawn = await draw(client, { state: "unasked", ask: vi.fn(), refused });
+    expect(one(drawn, "setup-ask-refused").children).toEqual([refused]);
+    expect(one(drawn, "ask-to-set-up")).toBeDefined();
   } finally {
     client.stop();
   }
