@@ -400,7 +400,9 @@ export default {
 };
 
 async function answered(request: Request, env: Env): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const { origin, pathname } = new URL(request.url);
+  // The page in front has addresses of its own as well, one for each time it was put up.
+  if (origin !== new URL(env.CHAT_ORIGIN).origin) return new Response(null, { status: 404 });
   const listens = pathname === LISTENER_PATH && Boolean(env.DISCORD_LISTENER_KEY);
   const id = listens ? LISTENER : engineIdOf(pathname);
   if (id !== null) {

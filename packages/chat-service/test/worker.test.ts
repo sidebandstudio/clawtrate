@@ -361,6 +361,34 @@ describe("the service on Cloudflare", () => {
     expect(heard[0]).toBe(request);
   });
 
+  it("#5324: the closed page hands on nothing, and the service answers at its own address alone", async () => {
+    const at = new URL("../page/closed/_worker.js", import.meta.url).href;
+    const { default: closed } = (await import(at)) as {
+      default: { fetch(request: Request, env: { SERVICE: { fetch(): Response } }): Response };
+    };
+    let handedOn = 0;
+    const SERVICE = { fetch: () => (handedOn++, new Response(null)) };
+    expect(closed.fetch(new Request(ORIGIN), { SERVICE }).status).toBe(503);
+    expect(handedOn).toBe(0);
+
+    const own = engineKey();
+    const { path, init } = slackRequest(
+      "/slack/events",
+      { type: "url_verification", challenge: "hello" },
+      Date.now(),
+    );
+    const upgrade = { headers: { upgrade: "websocket" } };
+    const there = (origin: string, to: string, given: RequestInit) =>
+      started.default.fetch(new Request(`${origin}${to}`, given), env, context);
+    const older = "https://85c018e8.chat.example.com";
+    expect((await there(older, path, init)).status).toBe(404);
+    expect((await there(older, chatEnginePath(own.id), upgrade)).status).toBe(404);
+    expect(engines.objects.size).toBe(0);
+    expect((await there(ORIGIN, path, init)).status).toBe(200);
+    expect((await there(ORIGIN, chatEnginePath(own.id), upgrade)).status).toBe(200);
+    expect(engines.objects.size).toBe(1);
+  });
+
   it("#4187: a command on Discord from someone with no link is answered and leaves nothing", async () => {
     const { path, init } = discord.request(
       "/discord/interactions",
