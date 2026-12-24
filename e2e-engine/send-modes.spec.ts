@@ -265,6 +265,9 @@ test("F-468: Send works at once after Stop and the question still takes an answe
   await page.getByRole("button", { name: "Stop Thyme" }).click();
   await expect(transcript(page).getByText(/^Stopped after/)).toBeVisible();
   await field(page).fill("Send the plan");
+  await page.getByRole("button", { name: "How to send: Answer" }).click();
+  await page.getByRole("menuitemradio", { name: "Send as message" }).click();
+  await expect(page.getByRole("button", { name: "How to send: Message" })).toBeVisible();
   await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
     "Thyme asked you a question",
   );
@@ -275,6 +278,28 @@ test("F-468: Send works at once after Stop and the question still takes an answe
   await card.getByRole("radio", { name: "North bed" }).click();
   await expect(card).toHaveCount(0);
   await expect(said(page, "North bed")).toBeVisible();
+});
+
+test("#5356: words typed after Stop answer the open question, as while the bot waited for them", async ({
+  page,
+}) => {
+  await newBot(page, "Fenugreek");
+  await send(page, "question");
+  const card = page.getByTestId("question-card");
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await page.getByRole("button", { name: "Stop Fenugreek" }).click();
+  await expect(transcript(page).getByText(/^Stopped after/)).toBeVisible();
+  await expect(field(page)).toHaveAttribute("placeholder", "Type your answer, or pick one above");
+  await field(page).fill("The herb bed");
+  await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
+    "Fenugreek asked a question. What you type here answers it.",
+  );
+  await field(page).press("Enter");
+  await expect(card).toHaveCount(0);
+  await expect(said(page, "The herb bed")).toHaveCount(1);
+  await expect(said(page, HELLO)).toBeVisible();
+  // Something follows the question now, so the next words are a message again.
+  await expect(field(page)).toHaveAttribute("placeholder", "Message Fenugreek");
 });
 
 test("F-468: Wait explains that a queued message runs even if you stop before answering", async ({
