@@ -59,6 +59,7 @@ import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
+import { runsBots } from "../whose.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   announcement,
@@ -1084,6 +1085,7 @@ export function SearchPalette({
   const computerUse = computerUseShown(state, bridge);
   const t3CodeShown = useT3Code(state).row !== null;
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
+  const runs = runsBots(state);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1286,6 +1288,7 @@ export function SearchPalette({
         replies,
         languages,
         services: speechServices,
+        runsBots: runs,
       },
       aboutYou,
     )
@@ -1591,6 +1594,7 @@ export function SearchPalette({
     state.connections?.accounts,
     state.serviceLinks?.offered,
     computerUse,
+    runs,
     t3CodeShown,
     aboutYou,
     bridge.notifications,

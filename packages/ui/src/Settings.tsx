@@ -105,6 +105,7 @@ import {
   TEAMS_NAME,
   type SettingsSection,
 } from "./settings-meta.ts";
+import { runsBots } from "./whose.ts";
 export {
   sectionNameOn,
   SETTINGS_SECTIONS,
@@ -362,10 +363,10 @@ export function Settings({
     skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
     voice: bridge.speech?.choice !== undefined || replies,
+    runsBots: runsBots(known),
   };
-  const [section, setSectionState] = useState<Section>(
-    () => initialSection ?? (engine ? "usage" : "accounts"),
-  );
+  const first: Section = !engine ? "accounts" : shown.runsBots ? "usage" : "general";
+  const [section, setSectionState] = useState<Section>(() => initialSection ?? first);
   // Opened for that line or for T3 Code alone, it goes with it, as when the engine started again
   // and can use accounts, or T3 Code is off and gone.
   const forLine = useRef(false);
@@ -375,13 +376,12 @@ export function Settings({
   }, [section, shown.access, accessOwn]);
   // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
   const computerUseLeft = computerUseGone(useClawtrateState(), bridge);
-  if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
+  if (section === "computer-use" && computerUseLeft) setSectionState(first);
   // The bots now live on an engine that keeps no shared skills.
-  if (section === "skills" && skillsGone(connection))
-    setSectionState(engine ? "usage" : "accounts");
+  if (section === "skills" && skillsGone(connection)) setSectionState(first);
   // Or on one that keeps no bot teams, which each welcome says.
   if (section === "teams" && connection.status === "connected" && connection.botTeams !== true)
-    setSectionState(engine ? "usage" : "accounts");
+    setSectionState(first);
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -641,7 +641,7 @@ export function Settings({
       find(`[data-plan="${row}"], [data-page="usage-${row}"]`)?.focus();
     },
     onClose,
-    onUsage: () => setSection("usage"),
+    ...(shown.runsBots && { onUsage: () => setSection("usage") }),
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
   const openClawPages = useOpenClawPages({

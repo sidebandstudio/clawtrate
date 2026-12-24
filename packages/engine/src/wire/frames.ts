@@ -296,8 +296,9 @@ export interface Message {
    */
   brief?: Brief;
   /**
-   * With a team, on a message a person sent: who. None on one from a device nobody was given. Only
-   * its own sender is offered to try it again.
+   * With a team, on a message a person sent: who. One from a device nobody marked is nobody known
+   * (`unknown`) to everyone, while others use the engine too. Only its own sender is offered to try
+   * it again.
    */
   from?: PersonShown;
   /** With a team, to a Member: it isn't theirs to cancel, take back, send now, delete or unlink. */
@@ -1185,13 +1186,15 @@ export type TaskLine =
   | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid; outside?: true } & BotChangesSaid)
   /**
    * `run-stopped`: with a team, who stopped the turn `turnId`: the owner (`owner`), or the person
-   * `name` was then. None is kept for a device nobody was given.
+   * `name` was then. None is kept for a device nobody was given. Sent to that person's own
+   * devices, it says so (`you`).
    */
   | {
       kind: "run-stopped";
       turnId: string;
       name?: string;
       owner?: true;
+      you?: true;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (itself or another, named `bot` then,
@@ -2153,6 +2156,8 @@ export interface PersonShown {
   owner?: true;
   /** The person this connection's device belongs to. */
   you?: true;
+  /** Nobody known: a message came from a device nobody marked. It says nothing else then. */
+  unknown?: true;
 }
 
 /** Why a message to another bot didn't go, when it was for the files it carries. */
@@ -3715,6 +3720,8 @@ export interface Shell {
   membersCanChat?: boolean;
   /** With a team, whose device this connection's is; none for nobody's. */
   you?: PersonShown;
+  /** With a team, to a Member: they can't make a bot, also where there is none yet to say so. */
+  cantMakeBots?: true;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
   tunnel?: ShellTunnel | DeviceTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */

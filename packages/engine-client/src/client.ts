@@ -357,6 +357,8 @@ export interface EngineClient extends HostClient {
   bot(botId: string): ShellBot | undefined;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
+  toldLimits(): boolean;
   /**
    * Whether the engine offers the agent `value` names, as its latest shell says: only an agent it
    * offers is listed, made a bot or set up here. Before its first shell, the released ones.
@@ -1668,6 +1670,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
     subscriptions: () => subscriptions,
+    toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),
     onShell(listener) {
       shellListeners.add(listener);

@@ -885,19 +885,27 @@ export function accountsClosedIn(
   return state.outside(taskId) ?? (others ? "words" : undefined);
 }
 
-/** With a team, the line a chat gets when a person stops its run; undefined for nobody's device. */
+/**
+ * While several people use the engine, the line a chat gets when one of them stops its run; undefined
+ * for nobody's device.
+ */
 export function stoppedBy(
   state: StateView,
   turnId: string,
   from: From | undefined,
-): { text: string; line: TaskLine } | undefined {
-  if (from === undefined || !state.team()) return undefined;
+): { text: string; line: TaskLine; speaker?: Payload } | undefined {
+  if (from === undefined || !state.severalPeople()) return undefined;
   const line = { kind: "run-stopped" as const, turnId };
   if (from.owner) return { text: "The owner stopped this.", line: { ...line, owner: true } };
   const name = from.person === undefined ? undefined : state.person(from.person)?.name;
   return name === undefined
     ? undefined
-    : { text: `${name} stopped this.`, line: { ...line, name } };
+    : // Whose it is, for `lineFor`: their own devices are told so by it. No app is sent it.
+      {
+        text: `${name} stopped this.`,
+        line: { ...line, name },
+        speaker: { person: from.person },
+      };
 }
 
 /** Who else wrote in the first of the chats that isn't the owner's alone; undefined for none. */

@@ -34,8 +34,9 @@ export const SHORTCUTS: Array<[keys: string, does: string]> = [
 /**
  * The list of shortcuts, opened with ⌘/. It takes focus while open; Escape
  * or ⌘/ closes it and gives focus back to where it was, or to the chat once that is gone.
+ * `newBot`: ⌘N is offered here.
  */
-export function ShortcutList({ onClose }: { onClose: () => void }) {
+export function ShortcutList({ newBot, onClose }: { newBot: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -64,7 +65,7 @@ export function ShortcutList({ onClose }: { onClose: () => void }) {
     >
       <h2 className="shortcuts-title">Keyboard shortcuts</h2>
       <dl>
-        {SHORTCUTS.map(([keys, does]) => (
+        {SHORTCUTS.filter(([keys]) => newBot || keys !== "⌘N").map(([keys, does]) => (
           <div key={keys}>
             <dt>
               <kbd>{keys}</kbd>

@@ -27,6 +27,7 @@ import {
   MAX_TEAM_STOPPED,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
+  type PersonShown,
   type RoutineBrief,
   type Run,
   type SentThreadLink,
@@ -302,12 +303,13 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       };
     }
     case "run-stopped": {
-      const { turnId, name, owner } = line;
+      const { turnId, name, owner, you } = line;
       return {
         kind: line.kind,
         turnId,
         ...(name !== undefined && { name }),
         ...(owner && { owner }),
+        ...(you && { you }),
       };
     }
     default:
@@ -326,16 +328,18 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
   return message.fromBot !== null ? "bot" : null;
 }
 
+/** Someone of a team, as the engine says them. */
+export const personOf = ({ name, owner, you, unknown }: PersonShown): PersonShown => ({
+  ...(typeof name === "string" && { name }),
+  ...(owner === true && { owner }),
+  ...(you === true && { you }),
+  ...(unknown === true && { unknown }),
+});
+
 /** Who sent a person's message, and whether it isn't this person's to change, as the engine says. */
 function whoseOf({ from, cantChange }: Message): Pick<TranscriptItem, "from" | "cantChange"> {
   return {
-    ...(from && {
-      from: {
-        ...(typeof from.name === "string" && { name: from.name }),
-        ...(from.owner === true && { owner: true as const }),
-        ...(from.you === true && { you: true as const }),
-      },
-    }),
+    ...(from && { from: personOf(from) }),
     ...(cantChange === true && { cantChange }),
   };
 }

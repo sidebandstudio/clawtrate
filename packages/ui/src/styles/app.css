@@ -608,6 +608,14 @@ textarea {
   color: var(--text);
 }
 
+/* A settled task that is only listed: nothing to press. */
+.archived-task[data-kept],
+.archived-task[data-kept]:hover {
+  background: none;
+  color: var(--text-muted);
+  cursor: default;
+}
+
 .task[aria-current="true"] {
   background: var(--bg-selected);
   font-weight: var(--weight-medium);

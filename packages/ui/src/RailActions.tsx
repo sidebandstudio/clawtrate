@@ -444,24 +444,32 @@ export function ArchivedGroup({
           ) : (
             shown.tasks.map((task) => (
               <li key={task.key}>
-                <button
-                  type="button"
-                  className="task archived-task"
-                  data-testid="archived-task"
-                  data-key={task.key}
-                  aria-label={SETTLED_WORDS.row(task.title)}
-                  aria-description={
-                    task.archivedAt === null
-                      ? undefined
-                      : SETTLED_WORDS.at(rowTime(task.archivedAt, now))
-                  }
-                  onClick={() => onReopen(task)}
-                  onContextMenu={menuAt(task)}
-                >
-                  <CheckIcon className="settled-mark" />
-                  <span className="task-title">{task.title}</span>
-                  <RestoreIcon className="settled-reopen" />
-                </button>
+                {task.cantChange ? (
+                  // With a team, one this person can't reopen: only listed.
+                  <div className="task archived-task" data-testid="archived-task" data-kept="">
+                    <CheckIcon className="settled-mark" />
+                    <span className="task-title">{task.title}</span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="task archived-task"
+                    data-testid="archived-task"
+                    data-key={task.key}
+                    aria-label={SETTLED_WORDS.row(task.title)}
+                    aria-description={
+                      task.archivedAt === null
+                        ? undefined
+                        : SETTLED_WORDS.at(rowTime(task.archivedAt, now))
+                    }
+                    onClick={() => onReopen(task)}
+                    onContextMenu={menuAt(task)}
+                  >
+                    <CheckIcon className="settled-mark" />
+                    <span className="task-title">{task.title}</span>
+                    <RestoreIcon className="settled-reopen" />
+                  </button>
+                )}
               </li>
             ))
           )}

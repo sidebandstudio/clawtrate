@@ -52,6 +52,7 @@ import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { CoveredBot } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { holdWords } from "../unsent-here.ts";
+import { takesChats } from "../whose.ts";
 import homes from "../assets/team-homes.webp";
 import outreach from "../assets/team-outreach.webp";
 import release from "../assets/team-release.webp";
@@ -263,7 +264,8 @@ export function BotTeamsSection({
     addLinkWords({ gatewayId: gatewayId!, taskKey, text, onlyEmpty: true, over });
     onOpenBot!(asked!.id);
   };
-  const chats = onOpenTask !== null && connection.canOperate;
+  const chats =
+    onOpenTask !== null && connection.canOperate && (!lead?.bot || takesChats(lead.bot));
   const removeTeam = canManage && team !== null && (
     <button
       type="button"

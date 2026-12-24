@@ -484,7 +484,7 @@ const leftUnanswered = (state: StateView, turn: Turn): NewEvent[] =>
 export const lineIn = (
   state: StateView,
   taskId: string,
-  { text, line }: { text: string; line: TaskLine },
+  { text, line, speaker }: { text: string; line: TaskLine; speaker?: Payload },
   messageId: string,
 ): NewEvent => ({
   kind: "message.sent",
@@ -496,6 +496,7 @@ export const lineIn = (
     status: "whole",
     ordinal: nextOrdinal(state, taskId),
     line,
+    ...(speaker && { speaker }),
   },
 });
 

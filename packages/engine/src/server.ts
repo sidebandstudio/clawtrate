@@ -43,7 +43,8 @@ import {
 import {
   CHANGES_WHOSE,
   chatFor,
-  endsAccounts,
+  hitsFor,
+  isToldApart,
   lineFor,
   notTheirs,
   putFor,
@@ -865,6 +866,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         runsOnItsOwn: options.runsOnItsOwn === true,
         sharing: devices.sharing(),
         ...(you !== undefined && { you }),
+        ...(member && { cantMakeBots: true as const }),
         // With remote turns off too: a bot on one can still be brought back here.
         ...(managing && {
           machines: shellMachines(connection.kinds),
@@ -1320,6 +1322,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     return { ...held, messages, requests: named };
   };
+  /** What a search of the messages found, with a team who sent each. */
+  const foundFor = <T extends { hits: { messageId: string }[] }>(found: T, to: Connection): T => {
+    const viewer = viewerOf(to);
+    return record.view((state) =>
+      state.team() ? { ...found, hits: hitsFor(state, found.hits, viewer) } : found,
+    );
+  };
   /** What a bot team's chat reads of its bots' tasks, their requests and runs as `heldFor` has them. */
   type TeamChat = Partial<BotTeamEntries & BotTeamAskedList>;
   const teamChatFor = (value: TeamChat, connection: Connection): TeamChat => {
@@ -1345,14 +1354,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /**
    * With a team, the viewer an event of a request, of a person's message or file, or of a line
-   * about the owner's accounts is told apart for, and without one that of a card only some may
-   * allow, as it opens; undefined for any other.
+   * about the owner's accounts or a stopped run is told apart for, and without one that of a card
+   * only some may allow, as it opens; undefined for any other.
    */
   const eventViewer = ({ kind, payload }: StoredEvent, to: Connection): Viewer | undefined =>
     (kind === "request.changed" ||
       kind === "request.answered" ||
       kind === "file.put" ||
-      (kind === "message.sent" && (payload.role === "person" || endsAccounts(payload.line)))) &&
+      (kind === "message.sent" && (payload.role === "person" || isToldApart(payload.line)))) &&
     ((kind === "request.changed" && opensTheirs(payload)) || record.view((state) => state.team()))
       ? viewerOf(to)
       : undefined;
@@ -2726,9 +2735,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ? heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection)
             : teamChat
               ? teamChatFor(answer.value as TeamChat, connection)
-              : connection.dailyNotRun
-                ? answer.value
-                : viewCheckIns(frame.kind, answer.value);
+              : frame.kind === "messages.search"
+                ? foundFor(answer.value as { hits: { messageId: string }[] }, connection)
+                : connection.dailyNotRun
+                  ? answer.value
+                  : viewCheckIns(frame.kind, answer.value);
           return {
             ...answer,
             value: listed
