@@ -240,6 +240,55 @@ test.describe("what the host is told and what a notification opens", () => {
     await expect.poll(shown).toEqual(OTTO);
   });
 
+  test("#5276: choosing a notification closes search and a picture opened larger over its chat, and keeps a dialog", async ({
+    page,
+  }) => {
+    const DISK = "agent:otto:disk-space";
+    const choose = async (botId: string, taskKey: string) => {
+      const chosen = [(await gatewayOf(page))!, botId, taskKey] as const;
+      const session = await sessionOf(page, botId, taskKey);
+      await page.evaluate(
+        ([gatewayId, botId, taskKey, sessionId]) =>
+          (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose({
+            gatewayId: gatewayId!,
+            botId: botId!,
+            taskKey: taskKey!,
+            sessionId: sessionId!,
+            card: null,
+          }),
+        [...chosen, session],
+      );
+    };
+    await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed&notify=on`);
+    await expect.poll(() => chatOnScreen(page)).toBe(DISK);
+    await page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("deploy-report.md", { exact: true }) })
+      .locator(".bot-file-open")
+      .click();
+    await page.getByTestId("artifact-reader").locator(".md-diagram img").first().click();
+    await expect(page.getByTestId("picture-viewer")).toBeVisible();
+    // The chat the picture covers is the one chosen.
+    await choose("otto", DISK);
+    await expect(page.getByTestId("picture-viewer")).toHaveCount(0);
+    await expect.poll(() => chatOnScreen(page)).toBe(DISK);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByTestId("search-palette").getByRole("combobox").fill("disk");
+    await choose("clawtrate-main-bot", HEAT_PUMP);
+    await expect(page.getByTestId("search-palette")).toHaveCount(0);
+    await expect.poll(() => chatOnScreen(page)).toBe(HEAT_PUMP);
+    await expect(page.locator(".composer-input")).toBeFocused();
+
+    // What was typed in a dialog stays.
+    await page.keyboard.press("ControlOrMeta+n");
+    const job = page.getByRole("textbox", { name: "What is it for?" });
+    await job.fill("Keeps my notes in order.");
+    await choose("clawtrate-main-bot", HEAT_PUMP);
+    await expect.poll(async () => (await stand(page))?.shownBot).toBeNull();
+    await expect(job).toHaveValue("Keeps my notes in order.");
+  });
+
   test("F-207: choosing a notification opens that very task, only on the gateway it came from", async ({
     page,
   }) => {
