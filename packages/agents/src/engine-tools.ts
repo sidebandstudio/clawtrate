@@ -437,6 +437,9 @@ export function engineToolPrompt(
       return joined(`Change when ${routine} runs`, newTimes(input));
     case "change_routine_message":
       return joined(`Change the message of ${routine}`, firstWords(input.message));
+    // Never its words: the engine's own card shows the whole draft (`tools/asking.ts`).
+    case "save_gmail_draft":
+      return joined(readable(tool), firstWords(input.account));
     // Asked about only in real work from a private chat: elsewhere these run with no card.
     case "remember":
       return joined("Save a note", firstWords(input.text));
@@ -491,6 +494,8 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return input.message;
     case "change_routine_message":
       return input.message;
+    case "save_gmail_draft":
+      return input.account;
     case "make_bot":
       return input.job;
     case "send_file":

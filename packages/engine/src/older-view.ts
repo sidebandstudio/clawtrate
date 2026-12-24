@@ -65,6 +65,8 @@ export interface View {
   mailFiles: boolean;
   /** The engine's cards for T3 Code, the message shown whole on them (`AgentRequest.byOwner`). */
   t3Code: boolean;
+  /** A draft a bot asks to save, with its exact words (`RequestAction.draft`). */
+  drafts: boolean;
 }
 
 /** The longest text of an approval that a released app shows whole. */
@@ -132,6 +134,17 @@ function withoutMail<T extends { prompt?: unknown; options?: unknown; action?: u
     options: [{ id: "decline", label: "Don't send" }],
     action: rest,
   };
+}
+
+/**
+ * A request, or its `request.changed` payload, as an app that isn't sent a draft's words is sent it:
+ * the same request with its Allow and Decline, and nothing of the draft but its account. Any other
+ * request is as kept.
+ */
+function withoutDraft<T extends { action?: unknown }>(request: T): T {
+  if ((request.action as RequestAction | undefined)?.draft === undefined) return request;
+  const { action: _action, ...rest } = request;
+  return rest as unknown as T;
 }
 
 /** What an app that doesn't show the engine's cards for T3 Code whole is told of a yes to one. */
@@ -231,7 +244,9 @@ function viewRequest<
   const { mail } = (request.action as RequestAction | undefined) ?? {};
   const whole = view.mail && (view.mailFiles || mail?.files === undefined);
   const mailed = whole ? request : withoutMail(request);
-  const shown = view.t3Code ? mailed : withoutT3Yes(mailed);
+  // A draft's words go where an email's do, to an app that shows both.
+  const drafted = view.mail && view.drafts ? mailed : withoutDraft(mailed);
+  const shown = view.t3Code ? drafted : withoutT3Yes(drafted);
   return view.files ? shown : withoutFiles(shown);
 }
 

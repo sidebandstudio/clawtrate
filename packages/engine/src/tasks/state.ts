@@ -159,8 +159,8 @@ function askedPrompt(prompt: string, action: RequestAction | undefined): string 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
 function askedAction(action: RequestAction | undefined): RequestAction | undefined {
   // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly`,
-  // `byOwner` and `stopAsking`.
-  if (action?.kind === undefined) return undefined;
+  // `byOwner` and `stopAsking`. A draft's words are for its card alone.
+  if (action?.kind === undefined || action.draft !== undefined) return undefined;
   const paths = action.paths ?? [];
   return {
     kind: action.kind,

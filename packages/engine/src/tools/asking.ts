@@ -19,7 +19,7 @@ import { DECLINE } from "../turns/commands.ts";
 import { isOffered } from "../wire/frames.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
-import { refusedAccess } from "./google.ts";
+import { draftAsked, refusedAccess } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import type { OutgoingFile } from "./outgoing.ts";
@@ -116,7 +116,8 @@ function cardWords(
 /**
  * What the card's words stand for, where the record can change it and leave the words the same: the
  * bot a name is, as a name can pass to another bot, and how the bot that `make_bot` makes will ask,
- * as it takes that from its maker. A routine or a task needs none: a call names it by its id.
+ * as it takes that from its maker; or the draft a call would save and the account it is on, which can
+ * be renamed. A routine or a task needs none: a call names it by its id.
  */
 function standsFor(
   state: StateView,
@@ -125,6 +126,8 @@ function standsFor(
   input: Record<string, unknown>,
 ): string | undefined {
   if (tool === "make_bot") return state.bot(botId)?.permissions;
+  const asked = draftAsked(state, tool, input);
+  if (asked !== undefined) return JSON.stringify(asked);
   if (tool !== "message_bot" && tool !== "set_bot_model") return undefined;
   return typeof input.bot === "string" ? botNamed(state.bots(), input.bot)?.id : undefined;
 }
@@ -179,6 +182,7 @@ export async function askPerson(
   };
 
   const { prompt, meant } = checked();
+  const draft = record.view((state) => draftAsked(state, tool.name, input))?.draft;
   const details = cardDetails(tool.name, input);
   if (details?.textCut) return refuse(TOO_LONG);
   const requestId = `${ENGINE_CARD}${randomUUID()}`;
@@ -192,6 +196,7 @@ export async function askPerson(
     // Only a call known by its item from its start: a receipt comes with the answer, too late here.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
     ...details,
+    ...(draft !== undefined && { action: { kind: "access", draft } }),
     ...(ruleAsked && { ruleAsked }),
     ...(tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team())
       ? { ownerOnly: true }

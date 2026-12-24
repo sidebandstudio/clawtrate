@@ -553,6 +553,12 @@ interface Connection {
    * (`older-view.ts`), and none is taken from it. Fixed as `retries` is.
    */
   t3Code: boolean;
+  /**
+   * It said it shows a draft a bot asks to save (`connection.understands` with `drafts`), before
+   * anything of a task was sent to it; otherwise such a request is sent without the draft
+   * (`older-view.ts`). Fixed as `retries` is.
+   */
+  drafts: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -2377,6 +2383,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.t3Code !== undefined && typeof payload.t3Code !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.drafts !== undefined && typeof payload.drafts !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -2433,6 +2442,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.t3Code !== undefined) {
       connection.t3Code = payload.t3Code;
     }
+    if (!connection.delivered && payload.drafts !== undefined) {
+      connection.drafts = payload.drafts;
+    }
     if (payload.markCode !== undefined && connection.deviceId !== undefined) {
       if (devices.setMarkCode(connection.deviceId, payload.markCode)) queueEnded();
     }
@@ -2468,6 +2480,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.mailFiles === undefined ? {} : { mailFiles: connection.mailFiles }),
         ...(payload.dailyNotRun === undefined ? {} : { dailyNotRun: connection.dailyNotRun }),
         ...(payload.t3Code === undefined ? {} : { t3Code: connection.t3Code }),
+        ...(payload.drafts === undefined ? {} : { drafts: connection.drafts }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -3277,6 +3290,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       mailFiles: false,
       dailyNotRun: false,
       t3Code: false,
+      drafts: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
       carries: new Set(UNNAMED_ACTIONS),
@@ -3652,7 +3666,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const viewer = eventViewer(event, connection);
       const { scopes = [], deviceId } = connection;
       const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
-      const key = `${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${JSON.stringify(viewer)}`;
+      const key = `${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${JSON.stringify(viewer)}`;
       // A call's start, and a change of an app's own setting, say whether it is each person's own.
       const change = event.payload.change as SettingChange | undefined;
       const own =

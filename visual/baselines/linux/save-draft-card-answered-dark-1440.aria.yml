@@ -1,0 +1,17 @@
+- group:
+  - text: "Allowed once Save gmail draft: desk@example.com"
+  - time
+  - paragraph: Allowed once. It can go ahead now. Otto will ask again next time.
+  - article "The draft":
+    - term: From
+    - definition: desk@example.com
+    - term: To
+    - definition: ferry@example.com
+    - term: Cc
+    - definition: dock@example.com
+    - heading "Berths for Monday" [level=3]
+    - paragraph: Hello, The quay is free from nine on Monday, and the crane is back from its service. Berth four stays closed until the new fenders are in. Tell me which berth suits you best, and I will keep it for you.
+  - group:
+    - text: Hide full request
+    - term: Asked by
+    - definition: Otto
