@@ -62,7 +62,10 @@ export type ChatHeard =
   | ChatUnrevoked
   | ChatReadOver;
 /** What the service says at a sign-in that the engine goes by. */
-export type ChatReadyHeard = Pick<ChatReady, "links" | "ended" | "stopped" | "reads" | "reading">;
+export type ChatReadyHeard = Pick<
+  ChatReady,
+  "links" | "ended" | "stopped" | "late" | "reads" | "reading"
+>;
 /** `unsent`: nothing left this engine. `lost`: it may have arrived, and no answer to it came. */
 export type ChatCallResult = ChatAnswer | "unsent" | "lost";
 
@@ -290,7 +293,7 @@ export class ChatSocket {
         const answer = { t: "engine", protocol: CHAT_PROTOCOL, key: key.key, signature };
         return socket.send(JSON.stringify(answer));
       }
-      const { ended, links, reading, reads, stopped } = frame;
+      const { ended, late: givenUp, links, reading, reads, stopped } = frame;
       if (
         frame.t !== "ready" ||
         frame.engineId !== key.engineId ||
@@ -308,7 +311,7 @@ export class ChatSocket {
       if (this.#wait > CHAT_RETRY_MAX_MS) this.#wait = CHAT_RETRY_FIRST_MS;
       this.#since = this.#pinged = clock.now();
       this.#options.ready({
-        ...{ links, ended, stopped },
+        ...{ links, ended, stopped, late: Array.isArray(givenUp) ? givenUp : [] },
         ...(reads === true && { reads, reading: Array.isArray(reading) ? reading : [] }),
       } as ChatReadyHeard);
       for (const wait of this.#waiting) wait(true);

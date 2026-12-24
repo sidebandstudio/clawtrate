@@ -134,6 +134,8 @@ interface Sign {
   alone?: true;
   /** What stands there says that its run waits in Clawtrate. */
   paused?: true;
+  /** What stands there says that it won't run, and its person started it in Clawtrate. */
+  late?: true;
 }
 
 export interface ChatServicesOptions {
@@ -282,6 +284,8 @@ export class ChatServices {
   /** Each event whose thread says that its bot works, or that it waits, as `chat_signs` has them. */
   readonly #signs = new Map<number, Sign>();
   #key: ChatKey | undefined;
+  /** While it reads what ended there: nothing is said before it knows all of that. */
+  #hushed = false;
   #closed = false;
 
   constructor(options: ChatServicesOptions) {
@@ -392,13 +396,19 @@ export class ChatServices {
       .map((row) => String(row.id));
   }
 
-  #ready({ ended, links, reading = [], reads, stopped }: ChatReadyHeard): void {
+  #ready({ ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
     this.#canRead = reads === true;
-    // Before anything else, as anything else may send.
+    // Before anything else, as anything else may send. Nothing goes until all of it is read.
+    this.#hushed = true;
     for (const each of stopped as unknown[]) {
       const { linkId, threadId } = (each ?? {}) as Payload;
       if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
     }
+    for (const each of late as unknown[]) {
+      const { eventId, linkId } = (each ?? {}) as Payload;
+      if (stable(linkId) && stable(eventId)) this.#late(linkId, eventId);
+    }
+    this.#hushed = false;
     // First, as once nothing is left here the engine leaves when each of these is answered.
     const known = new Set(this.#held());
     for (const id of links) if (!known.has(id)) this.#end(id);
@@ -437,6 +447,13 @@ export class ChatServices {
     for (const [seq, sign] of theirs)
       if (this.chat.outcome(seq) === undefined) this.#signs.set(seq, sign);
       else this.#signOver(seq);
+  }
+
+  /** Its person read there that it won't run. Of one that goes on no more is said there. */
+  #late(linkId: string, eventId: string): void {
+    const seq = this.chat.late(linkId, eventId);
+    const sign = seq !== undefined && this.#signs.get(seq);
+    if (sign) this.#signs.set(seq, { ...sign, late: true });
   }
 
   /** The service no longer has the link, or it can't be used there. */
@@ -533,7 +550,7 @@ export class ChatServices {
 
   /** Brings the service in line with the record: links that ended here, faces, cards. */
   #settle(): void {
-    if (this.#closed) return;
+    if (this.#closed || this.#hushed) return;
     const linked = new Set(this.chat.links().map(({ id }) => id));
     for (const [personId, attempt] of this.#attempts)
       if (attempt.through && !linked.has(attempt.through.id))
@@ -605,7 +622,7 @@ export class ChatServices {
     }
     const { eventId, linkId } = frame;
     if (!stable(linkId) || !stable(eventId)) return;
-    if (frame.t === "late") return this.chat.late(linkId, eventId);
+    if (frame.t === "late") return this.#late(linkId, eventId);
     const given = deliveredOf(frame);
     const checked =
       given?.place.service === "discord"
@@ -714,14 +731,16 @@ export class ChatServices {
   ): ChatGot["result"] {
     const link = this.chat.hears(place, linkId);
     if (link === undefined) return this.#held().includes(linkId) ? "refused" : "gone";
-    const to = { linkId, threadId: place.threadId, ...(reply && { reply: reply.token }) };
+    const to = { linkId, threadId: place.threadId, eventId, ...(reply && { reply: reply.token }) };
     const line = `New chat. What should ${this.#nameOf(link.botId)} do?`;
     const had = this.#db.prepare("SELECT 1 FROM chat_offers WHERE card = ?").get(eventId);
     if (had === undefined && this.chat.hourFull(linkId)) return "full";
     // Kept by the event, so one handed over twice counts once.
     if (this.#offer(eventId, to, line, null)) {
       this.chat.newChat(linkId, place.threadId);
-      this.#tell(to, link.audience === "private" || reply !== undefined, eventId, line);
+      const alone = link.audience === "private" || reply !== undefined;
+      // After this engine's word of it: before that it would count as one that runs.
+      queueMicrotask(() => this.#tell(to, alone, eventId, line));
     }
     // Nothing runs, so its place shows no sign of work.
     return "duplicate";
@@ -733,7 +752,7 @@ export class ChatServices {
    */
   offerNewChat(turnId: string, line: string): void {
     const row = this.#db
-      .prepare("SELECT seq, link_id, thread_id FROM chat_events WHERE turn_id = ?")
+      .prepare("SELECT seq, link_id, thread_id, event_id FROM chat_events WHERE turn_id = ?")
       .get(turnId);
     if (row === undefined || row.thread_id === null) return;
     const seq = Number(row.seq);
@@ -741,6 +760,7 @@ export class ChatServices {
     const to = {
       linkId: String(row.link_id),
       threadId: String(row.thread_id),
+      eventId: String(row.event_id),
       ...(reply !== undefined && { reply }),
     };
     const card = `new-chat-${seq}`;
@@ -949,6 +969,7 @@ export class ChatServices {
   #pauses(): void {
     if (!this.#socket.reachable) return;
     for (const [seq, { paused = false, ...sign }] of this.#signs) {
+      if (sign.late) continue;
       const now = this.chat.paused(seq);
       if (now === undefined || now === paused) continue;
       this.#signs.set(seq, { ...sign, ...(now && { paused: true }) });

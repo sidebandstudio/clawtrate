@@ -145,6 +145,29 @@ const LONG_RUN: ScriptStep[] = [
 ];
 const begun = (ends: Ends) =>
   soon(async () => expect((await ends.chats()).flat()).toContain("bot: Looking."));
+/** A run that waits for its person's yes in Clawtrate. */
+const ASKS: ScriptStep[] = [
+  { type: "work", id: "page", kind: "tool_call", title: "WebFetch" },
+  {
+    type: "ask",
+    id: "card-page",
+    kind: "approval",
+    prompt: "https://example.com",
+    options: [
+      { id: "allow_once", label: "Allow" },
+      { id: "decline", label: "Decline" },
+    ],
+    action: { kind: "tool", tool: "WebFetch" },
+    itemId: "page",
+  },
+];
+/** The one chat there is. */
+const chatOf = async (ends: Ends) =>
+  (await ends.engine.snapshot(ends.engine.tasks()[0]!.id)) as Awaited<
+    ReturnType<Ends["engine"]["snapshot"]>
+  > & { requests: { status: string }[] };
+const stopped = (ends: Ends) =>
+  soon(async () => expect((await chatOf(ends)).turns[0]).toMatchObject({ status: "stopped" }));
 
 describe.each(WAYS)("$name", (way) => {
   const { at, own, working, card, ready, posted, dont, failed, restarted, unlinked } = way;
@@ -484,53 +507,78 @@ describe.each(WAYS)("$name", (way) => {
         : way.name === "a message at Discord"
           ? "Clawtrate couldn't answer this."
           : `(only you) ${WONT}`;
-    /** The engine begins it, and nothing it says of that arrives in time. */
-    const givesUp = async (where: "own" | "channel", said: Said) => {
+    /** Asks `text`, and nothing the engine says of it gets through until `arrives`. */
+    const asks = async (
+      where: "own" | "channel",
+      said: Said,
+      { ahead = 0, text = "Is the light on?" } = {},
+    ) => {
       const begun = await begins();
-      const { ends, person, sees } = begun;
+      const { ends, looks, person, sees } = begun;
       const release = ends.holds(said);
-      await ends.link(person, where);
+      const linkId = await ends.link(person, where);
+      if (said === ASKS) {
+        await ends.engine.call("use", { linkId, on: true });
+        await soon(() => expect(ends.engine.links()?.links[0]?.use).toBe("on"));
+      }
+      if (ahead > 0) {
+        ends.engine.clock.advance(ahead);
+        await ends.engine.waiting();
+        await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
+      }
       const before = person.sees(where);
       const arrives = ends.sticks("out");
-      const thread = await person.types("Is the light on?", where);
+      const thread = await person.types(text, where);
+      if (text !== "new chat" && ahead === 0) await soon(() => expect(ends.given).toHaveLength(1));
       const lines = [...before, wont(where)];
-      await sees(lines, where);
-      await soon(() => expect(ends.given).toHaveLength(1));
-      await ends.world.host.settled();
-      /** Nothing of it comes any more, and the next question there is answered. */
-      const stays = async () => {
+      const reads = async () => {
+        await sees(lines, where);
+        await ends.world.host.settled();
+      };
+      const answers = async (words: string) => {
+        lines.push(...(where === "own" ? [own(words)] : card(words)));
+        if (where === "own") await sees(lines, where);
+        else await looks(lines);
+      };
+      const only = async () => {
         await ends.quiet();
         expect(person.sees(where).toSorted()).toEqual(lines.toSorted());
-        if (where === "own") {
-          ends.answer = () => "The blue one.";
-          await person.types("Which one?", where, { thread });
-          lines.push(own("The blue one."));
-          await sees(lines, where);
-          await ends.quiet();
-        }
-        await ends.passes(5 * MINUTE);
-        expect(person.sees(where).toSorted()).toEqual(lines.toSorted());
       };
-      return { ...begun, arrives, release, stays };
+      /** Nothing of it comes any more, and the next question there is answered. */
+      const stays = async () => {
+        await only();
+        ends.answer = () => "The blue one.";
+        await person.types("Which one?", where, { thread });
+        await answers("The blue one.");
+        await only();
+        await ends.passes(5 * MINUTE);
+        await only();
+      };
+      return { ...begun, answers, arrives, lines, only, reads, release, stays, thread };
     };
 
     it.each(["own", "channel"] as const)(
       "#5338: reads no answer to it, though the bot had one right behind the engine's late word (%s)",
       async (where) => {
-        const { arrives, ends, release, stays } = await givesUp(where, ANSWER);
+        const { arrives, ends, reads, release, stays } = await asks(where, ANSWER);
         release();
         await answered(ends);
-        await ends.engine.waiting();
+        await reads();
         arrives();
         await stays();
       },
     );
 
-    it.each(["", ", and the service started again meanwhile"])(
-      "#5338: reads no answer to it when that is ready as the computer is back, with its word lost%s",
-      async (again) => {
-        const { ends, release, stays } = await givesUp("own", ANSWER);
+    it.each([
+      ["own", ""],
+      ["channel", ""],
+      ["own", ", and the service started again meanwhile"],
+    ] as const)(
+      "#5338: reads no answer to it when that is ready as the computer is back, with its word lost (%s%s)",
+      async (where, again) => {
+        const { ends, reads, release, stays } = await asks(where, ANSWER);
         await ends.offline();
+        await reads();
         release();
         await answered(ends);
         if (again) await ends.world.restart();
@@ -539,17 +587,99 @@ describe.each(WAYS)("$name", (way) => {
       },
     );
 
-    it("#5338: has no run of it go on once the computer is back, with its word lost", async () => {
-      const { ends, release, stays } = await givesUp("own", LONG_RUN);
+    it.each(["works", "waits for a yes"] as const)(
+      "#5338: has a run stopped that %s as the computer is back, with its word lost, and reads nothing of it",
+      async (does) => {
+        const { ends, reads, release, stays } = await asks(
+          "own",
+          does === "works" ? LONG_RUN : ASKS,
+        );
+        await ends.offline();
+        await reads();
+        release();
+        if (does === "works") await begun(ends);
+        else
+          await soon(async () =>
+            expect((await chatOf(ends)).requests).toMatchObject([{ status: "open" }]),
+          );
+        await ends.online();
+        await stopped(ends);
+        await stays();
+      },
+    );
+
+    it("#5338: has its run stopped at once when the computer was back before that line", async () => {
+      const { ends, only, reads, release } = await asks("own", LONG_RUN);
+      await ends.blinks();
       release();
-      await begun(ends);
-      await ends.offline();
-      await ends.online();
-      const { id } = ends.engine.tasks()[0]!;
-      await soon(async () =>
-        expect((await ends.engine.snapshot(id)).turns).toMatchObject([{ status: "stopped" }]),
+      await reads();
+      await stopped(ends);
+      await only();
+    });
+
+    it("#5338: reads the answer and no such line when that comes first, with the word of it lost", async () => {
+      const { ends, person, release, sees } = await asks("own", ANSWER);
+      await ends.blinks();
+      release();
+      await sees([own(ANSWER)]);
+      await ends.quiet();
+      expect(person.sees()).toEqual([own(ANSWER)]);
+    });
+
+    it.each(["own", "channel"] as const)(
+      "#5338: sees the sign of the next question there until its answer, though the first one ends meanwhile (%s)",
+      async (where) => {
+        const first = await asks(where, LONG_RUN);
+        const { arrives, ends, lines, person, sees, thread } = first;
+        first.release();
+        await first.reads();
+        await stopped(ends);
+        const release = ends.holds(ANSWER);
+        await person.types("Is it on now?", where, { thread });
+        const signed = [...lines, ...working[where]];
+        await sees(signed, where);
+        arrives();
+        await soon(() => expect(ends.world.host.running()).toHaveLength(1));
+        await ends.world.host.settled();
+        expect(person.sees(where).toSorted()).toEqual(signed.toSorted());
+        release();
+        await first.answers(ANSWER);
+        await first.only();
+      },
+    );
+
+    it("#5338: reads no answer to a late one they started in Clawtrate, where it goes on", async () => {
+      const { arrives, ends, only, reads, release } = await asks("own", ANSWER, {
+        ahead: 11 * MINUTE,
+      });
+      const seq = await soon(async () => {
+        const [one] = await ends.engine.waiting();
+        expect(one).toMatchObject({ stands: "start" });
+        return one!.seq;
+      });
+      await ends.engine.call("run", { seq });
+      await reads();
+      release();
+      await answered(ends);
+      arrives();
+      await only();
+      expect((await chatOf(ends)).turns).toMatchObject([{ status: "finished" }]);
+    });
+
+    it('#5338: reads no line of a "new chat" that came too late, and one that came in time leaves no sign', async () => {
+      const { arrives, ends, lines, only, person, reads, sees, thread } = await asks(
+        "own",
+        ANSWER,
+        { text: "new chat" },
       );
-      await stays();
+      await reads();
+      arrives();
+      await only();
+      await person.types("new chat", "own", { thread });
+      lines.push(own("New chat. What should Maple do?"));
+      await sees(lines);
+      await only();
+      expect(ends.given).toEqual([]);
     });
   });
 

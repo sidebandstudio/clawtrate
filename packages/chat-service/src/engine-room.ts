@@ -105,6 +105,8 @@ export const HERE_MS = 5_000;
 /** One that didn't was gone before it was asked, so it gets only this long to come back by itself. */
 export const BACK_MS = 30_000;
 const MAX_RUNS = 30;
+/** The questions given up that one `ready` names, so that it stays far from too long. */
+export const MAX_LATE = 300;
 
 /** Close codes the engine can tell apart. */
 export const CLOSED = {
@@ -171,6 +173,11 @@ interface Late {
   linkId: string;
   eventId: string;
 }
+interface Open {
+  linkId: string;
+  threadId: string;
+  settle: (result: ChatGot["result"]) => void;
+}
 /** What ran when the engine went, for as long as it is gone. */
 interface Away {
   at: number;
@@ -225,7 +232,7 @@ export class EngineRoom implements EnginePort {
   readonly #parts: Parts;
   readonly #host: RoomHost & { sockets(): RoomSocket[] };
   /** Deliveries whose `got` hasn't come, by link and event. */
-  readonly #open = new Map<string, (result: ChatGot["result"]) => void>();
+  readonly #open = new Map<string, Open>();
   /** What the engine has said it took, for a `got` that comes twice. */
   readonly #taken = new Set<string>();
   readonly #sending = new Map<string, Promise<ChatSendOutcome>>();
@@ -359,12 +366,20 @@ export class EngineRoom implements EnginePort {
     this.#late.delete(state.id);
     this.#tidy();
     const ended = kept.list<{ why: ChatEnded }>("ended:");
+    // It may have begun them, with its word lost on the connection before.
+    const late = kept
+      .list<Late>("late:")
+      .map(([, one]) => one)
+      .toSorted((a, b) => b.at - a.at)
+      .slice(0, MAX_LATE)
+      .map(({ eventId, linkId }) => ({ linkId, eventId }));
     this.#frame(socket, {
       t: "ready",
       engineId: this.#id,
       links: kept.list("link:").map(([name]) => name.slice("link:".length)),
       ended: ended.map(([name, { why }]) => ({ linkId: name.slice("ended:".length), why })),
       stopped: stopped.map(([, { linkId, threadId }]) => ({ linkId, threadId })),
+      ...(late.length > 0 && { late }),
       ...(this.#parts.settings.slack?.reads && {
         reads: true as const,
         reading: kept
@@ -376,9 +391,8 @@ export class EngineRoom implements EnginePort {
       if (request.shared) this.#sendPlace(name.slice("request:".length), request.shared);
     for (const [, { now, service, workspaceId }] of kept.list<Left>("left:"))
       if (now !== "revoking") this.#frame(socket, { t: now, service, workspaceId });
-    // It may have begun them, with its word lost on the connection before.
-    for (const [, { eventId, linkId }] of kept.list<Late>("late:"))
-      this.#frame(socket, { t: "late", linkId, eventId });
+    // For an engine that doesn't read them in `ready`.
+    for (const one of late) this.#frame(socket, { t: "late", ...one });
   }
 
   // --- What runs -------------------------------------------------------------------------------
@@ -540,6 +554,9 @@ export class EngineRoom implements EnginePort {
       const at = this.#parts.now();
       this.#host.kept.put(`late:${linkId} ${eventId}`, { at, linkId, eventId } satisfies Late);
       this.#wake(at + KEEP_MS);
+      // One that connected anew since has read its `ready`, and says nothing more of it.
+      const socket = this.#socket();
+      if (socket) this.#frame(socket, { t: "late", linkId, eventId });
     }
     // The engine alone knows all that runs there, so it hears of the Stop first once it is back. One
     // that is there and said nothing has to come back too: until then nothing of it is taken.
@@ -591,7 +608,7 @@ export class EngineRoom implements EnginePort {
       };
       // From here on it won't run: whatever the engine says later is answered with `late`.
       const timer = setTimeout(() => settle("silent"), CHAT_GOT_MS);
-      this.#open.set(name, settle);
+      this.#open.set(name, { linkId, threadId, settle });
       if (!this.#frame(socket, delivery)) settle("away");
     });
   }
@@ -607,12 +624,12 @@ export class EngineRoom implements EnginePort {
     const name = `${linkId} ${eventId}`;
     const results = ["running", "waiting", "refused", "duplicate", "full", "gone"] as const;
     const known = results.find((one) => one === result);
-    const settle = this.#open.get(name);
-    if (settle) {
+    const open = this.#open.get(name);
+    if (open) {
       if (known) {
         if (this.#taken.size >= MAX_TAKEN) this.#taken.clear();
         this.#taken.add(name);
-        settle(known);
+        open.settle(known);
       }
       // The engine stops what a `late` names, and a duplicate may be of something that runs.
     } else if (known !== "duplicate" && !this.#taken.has(name))
@@ -1192,17 +1209,24 @@ export class EngineRoom implements EnginePort {
     const keep = as !== "card-gone";
     // Refused, a "Working on it" or a card would stand there for hours.
     const ends = !keep || (as === "status" && ENDED_AS.has(status));
+    // Its `got` was lost with the connection before, and this says as much.
+    this.#open.get(`${linkId} ${eventId}`)?.settle("running");
     // Nothing more comes for it by itself, whatever becomes of this.
     if (eventId !== undefined && (as === "card" || (as === "status" && status !== "working")))
       this.#change((runs) =>
         runs.filter((run) => run.linkId !== linkId || run.eventId !== eventId),
       );
     let send = frame as unknown as ChatSend;
-    if (keep && typeof eventId === "string" && kept.get(`late:${linkId} ${eventId}`)) {
+    // What went before it was given up has its outcome, and keeps it.
+    const late = keep && typeof eventId === "string" && kept.get(`late:${linkId} ${eventId}`);
+    if (late && !kept.get(`send:${sendId}`)) {
       if (!ends) return { outcome: "failed", why: "too-late" };
       // The line at an address of its own already says that it won't run. Elsewhere a sign may still
-      // stand, and goes with no other word.
-      if (send.reply !== undefined || "alone" in send.what) return { outcome: "posted" };
+      // stand, and goes with no other word, unless it is now that of another question.
+      const others = [...this.#runs(), ...this.#open.values()].some(
+        (one) => one.linkId === linkId && one.threadId === threadId,
+      );
+      if (others || send.reply !== undefined || "alone" in send.what) return { outcome: "posted" };
       send = { ...send, what: { as: "status", status: "done" } };
     }
     const most = CALLS_A_DAY + (ends ? ENDS_PAST : 0);

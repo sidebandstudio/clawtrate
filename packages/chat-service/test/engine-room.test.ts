@@ -1,6 +1,7 @@
 // An engine's room by itself, for what no real socket shows: an installation that can't be reached,
 // an answer that is lost, sockets nobody signs in on, and how often the store is read.
 import {
+  CHAT_FRAME_MAX_BYTES,
   CHAT_GOT_MS,
   CHAT_PROTOCOL,
   chatSignInText,
@@ -15,6 +16,7 @@ import {
   CLOSED,
   FRAMES_A_DAY,
   IDLE_FRAMES_A_DAY,
+  MAX_LATE,
   SIGN_IN_MS,
 } from "../src/engine-room.ts";
 import {
@@ -345,6 +347,16 @@ describe("a question its person read won't run", () => {
     text: "hello",
     files: [],
   };
+  /** Has the engine send something about it, and gives what the service says of that. */
+  const sender =
+    (room: EngineRoom, made: RoomSocket, frames: unknown[]) =>
+    async (what: object, more: object = {}) => {
+      const sendId = `send-${frames.length}`;
+      const call = { t: "call", id: "c1", kind: "send", sendId, linkId: "link-1", threadId: "1" };
+      const given = { ...call, eventId: "e1", at: Date.now(), what, ...more };
+      await room.message(made, JSON.stringify(given));
+      return (frames.at(-1) as { value: object }).value;
+    };
   /** The engine says nothing to this one in time. */
   const givenUp = async (delivery: object, id?: string) => {
     vi.useFakeTimers();
@@ -362,21 +374,15 @@ describe("a question its person read won't run", () => {
       send: async (_, { what }) => (sent.push(what), { outcome: "posted" }),
     });
     const { made, frames } = signed();
-    const send = async (what: object, more: object = {}) => {
-      const sendId = `send-${frames.length}`;
-      const call = { t: "call", id: "c1", kind: "send", sendId, linkId: "link-1", threadId: "1" };
-      const given = { ...call, eventId: "e1", at: Date.now(), what, ...more };
-      await room.message(made, JSON.stringify(given));
-      return (frames.at(-1) as unknown as { value: object }).value;
-    };
+    const send = sender(room, made, frames);
     const kept = [...values];
     for (const what of [
       { as: "post", text: "the answer" },
       { as: "files", files: ["F1"] },
       { as: "card", card: "card-1", text: "the answer" },
       { as: "offer", card: "card-2", text: "a new chat" },
-      { as: "status", status: "working" },
-      { as: "status", status: "waiting" },
+      // Where no card can show the answer.
+      { as: "status", status: "waiting", why: "too-long" },
     ])
       expect(await send(what)).toEqual({ outcome: "failed", why: "too-late" });
     expect([...values]).toEqual(kept);
@@ -399,6 +405,78 @@ describe("a question its person read won't run", () => {
     });
   });
 
+  it("#5338: takes no sign of another question there away as it ends, whether that runs or has just come", async () => {
+    const sent: ChatSend["what"][] = [];
+    const { room, signed } = createRoom(await givenUp(question), {
+      send: async (_, { what }) => (sent.push(what), { outcome: "posted" }),
+    });
+    const { made, frames } = signed();
+    const send = sender(room, made, frames);
+    const done = { as: "status", status: "done" };
+    const next = room.deliver({ ...question, eventId: "e2" } as unknown as ChatDelivery);
+    expect(await send(done)).toEqual({ outcome: "posted" });
+    const got = { t: "got", linkId: "link-1", eventId: "e2", result: "running" };
+    await room.message(made, JSON.stringify(got));
+    expect(await next).toBe("running");
+    expect(await send(done)).toEqual({ outcome: "posted" });
+    expect(sent).toEqual([]);
+    // The second one's own end, and then there is none it could take away.
+    await send(done, { eventId: "e2" });
+    await send(done);
+    expect(sent).toEqual([done, done]);
+  });
+
+  it("#5338: isn't given up once a send names it, though its engine's word was lost", async () => {
+    vi.useFakeTimers();
+    const { room, signed, values } = createRoom([link], {
+      send: async () => ({ outcome: "posted" }),
+    });
+    const { made, frames } = signed();
+    const result = room.deliver(question as unknown as ChatDelivery);
+    const send = sender(room, made, frames);
+    expect(await send({ as: "post", text: "the answer" })).toEqual({ outcome: "posted" });
+    expect(await result).toBe("running");
+    await vi.advanceTimersByTimeAsync(CHAT_GOT_MS);
+    expect(about(values, "e1")).toEqual([]);
+    expect(made.state!.runs).toMatchObject([{ eventId: "e1" }]);
+  });
+
+  it("#5338: is told what became of a post from before, asked for again after it", async () => {
+    const outcome = { outcome: "posted" };
+    const before: [string, unknown] = ["send:send-1", { at: Date.now(), outcome }];
+    const { room, signed } = createRoom([before, ...(await givenUp(question))], {});
+    const { made, frames } = signed();
+    const send = sender(room, made, frames);
+    const post = { as: "post", text: "the answer" };
+    expect(await send(post, { sendId: "send-1" })).toEqual(outcome);
+    expect(await send(post, { sendId: "send-2" })).toMatchObject({ outcome: "failed" });
+  });
+
+  it("#5338: is told at once to an engine that is there, and the newest ones at a sign-in", async () => {
+    vi.useFakeTimers();
+    const own = engineKey();
+    const { room, signed } = createRoom([link], {});
+    const { frames } = signed();
+    void room.deliver(question as unknown as ChatDelivery);
+    await vi.advanceTimersByTimeAsync(CHAT_GOT_MS);
+    const late = { linkId: "link-1", eventId: "e1" };
+    expect(frames).toMatchObject([{ t: "event" }, { t: "late", ...late }]);
+
+    // Each as long as an id can be.
+    const many = Array.from({ length: MAX_LATE + 1 }, (_, at): [string, unknown] => {
+      const [linkId, eventId] = ["l".repeat(64), `${at}`.padStart(128, "e")];
+      return [`late:${linkId} ${eventId}`, { at, linkId, eventId }];
+    });
+    const next = createRoom([link, ...many], {}, own.id);
+    const { made, frames: told } = next.socket();
+    next.room.opened(made);
+    await next.room.message(made, signedIn(own, told[0]));
+    const ready = told[1] as unknown as { late: { eventId: string }[] };
+    expect(ready.late).toHaveLength(MAX_LATE);
+    expect(ready.late[0]!.eventId).toBe(`${MAX_LATE}`.padStart(128, "e"));
+    expect(JSON.stringify(ready).length).toBeLessThan(CHAT_FRAME_MAX_BYTES / 2);
+  });
+
   it("#5338: is told to its engine after each sign-in, for a day", async () => {
     const own = engineKey();
     let entries = await givenUp(question, own.id);
@@ -410,14 +488,21 @@ describe("a question its person read won't run", () => {
       entries = [...values];
       return frames.slice(1);
     };
-    const late = { t: "late", linkId: "link-1", eventId: "e1" };
-    for (const _ of ["first", "second"]) expect(await told()).toMatchObject([{ t: "ready" }, late]);
+    const late = { linkId: "link-1", eventId: "e1" };
+    // In what an engine reads before it sends anything, and once more for an older one.
+    for (const _ of ["first", "second"])
+      expect(await told()).toMatchObject([
+        { t: "ready", late: [late] },
+        { t: "late", ...late },
+      ]);
     vi.advanceTimersByTime(KEEP_MS);
     const { room, values } = createRoom(entries, {}, own.id);
     await room.wake();
     entries = [...values];
     expect(about(values, "e1")).toEqual([]);
-    expect(await told()).toMatchObject([{ t: "ready" }]);
+    const [ready, ...more] = await told();
+    expect(ready).not.toHaveProperty("late");
+    expect(more).toEqual([]);
   });
 
   it.each([
