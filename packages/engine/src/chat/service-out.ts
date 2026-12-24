@@ -252,6 +252,7 @@ export class ChatOut {
           sent = posted(
             await files.give(linkId, taskId, file!, {
               ...to,
+              eventId,
               ...(reply && { reply: reply.token }),
             }),
           );
