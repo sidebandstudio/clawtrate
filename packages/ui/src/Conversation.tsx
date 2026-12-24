@@ -133,7 +133,6 @@ import {
 } from "./cards/index.ts";
 import { waitTitle } from "./cards/service-card-words.ts";
 import type { ShownWait } from "./cards/service-waits.ts";
-import { SERVICE_NAMES } from "./connections/service-words.ts";
 import { approvalView, questionName } from "./cards/model.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
@@ -225,7 +224,7 @@ import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
 import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
-import { NO_BOTS_WORDS, sentBy, takesChats } from "./whose.ts";
+import { NO_BOTS_WORDS, takesChats, writtenBy } from "./whose.ts";
 import { citedPlace } from "./work/cited-place.ts";
 import type { Handed } from "./work/reader-steps.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
@@ -313,7 +312,7 @@ const Turn = memo(function Turn({
     return <BriefTurn text={itemText(item)} messageId={item.messageId} starter={starter} />;
   const role = item.role === "user" ? "user" : "assistant";
   const time = role === "user" && item.timestamp !== null ? fullDate(item.timestamp) : undefined;
-  const by = sentBy(item.from);
+  const by = writtenBy(item);
   return (
     <div
       className="turn"
@@ -329,14 +328,13 @@ const Turn = memo(function Turn({
     >
       {item.replyTo && <ReplyQuote item={item} />}
       {item.answers && <QuestionQuote item={item} />}
-      {named && by !== null && (
-        <div className="msg-caption" data-over="" data-testid="message-from">
+      {(named || item.via) && by !== null && (
+        <div
+          className="msg-caption"
+          data-over=""
+          data-testid={item.via ? "message-via" : "message-from"}
+        >
           <span>{by}</span>
-        </div>
-      )}
-      {item.via && (
-        <div className="msg-caption" data-over="" data-testid="message-via">
-          <span>From {SERVICE_NAMES[item.via]}</span>
         </div>
       )}
       {role === "assistant" ? (
@@ -360,6 +358,7 @@ const Turn = memo(function Turn({
                   text: itemText(item),
                   cut: userCut(item),
                   from: item.from,
+                  via: item.via,
                 }
               : null
           }
@@ -1467,7 +1466,7 @@ const TranscriptView = memo(function TranscriptView({
       }
       if (at !== null) previous = at;
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
-      const by = item.handedTo ? null : sentBy(item.from);
+      const by = item.handedTo ? null : writtenBy(item);
       const named = by !== lastBy;
       if (!live.echoes.has(item.id)) lastBy = by;
       rows.push(

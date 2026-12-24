@@ -398,6 +398,7 @@ export const PROJECT: Record<string, Projector> = {
       ...callOf(payload.call),
       ...handedToOf(payload.handedTo),
       ...(payload.from != null && { from: payload.from as NonNullable<Message["from"]> }),
+      ...(payload.via != null && { via: payload.via as NonNullable<Message["via"]> }),
       ...(payload.cantChange === true && { cantChange: true as const }),
     };
     const at =

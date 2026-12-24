@@ -422,6 +422,53 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
     expect(html).toContain('role="group" aria-label="You"');
   });
 
+  it("#4187: the account stands over each message from Slack or Discord, and is its name for a screen reader", () => {
+    const slack = { via: "slack" } as const;
+    const sent = [
+      says("u1", YOU),
+      says("u2", YOU, slack),
+      says("u3", YOU, slack),
+      says("u4", YOU),
+      says("u5", SAM, { via: "discord" }),
+      says("u6", SAM),
+      says("u7", { owner: true }, slack),
+      // A name the service gives is nothing the chat reads.
+      says("u8", { unknown: true }, { ...slack, senderName: "Admin" } as Partial<TranscriptItem>),
+    ];
+    const html = chat(sent);
+    const over = [
+      ...html.matchAll(/data-testid="message-(via|from)"><span>([^<]*)|Words of (\w+)/g),
+    ].map(([, kind, name, id]) => (kind ? `${kind}: ${name}` : id));
+    expect(over).toEqual([
+      "u1",
+      ...["via: Your Slack account", "u2"],
+      ...["via: Your Slack account", "u3"],
+      "u4",
+      ...["via: Sam's Discord account", "u5"],
+      ...["from: Sam", "u6"],
+      ...["via: The owner's Slack account", "u7"],
+      ...["via: A Slack account", "u8"],
+    ]);
+    const labels = [...html.matchAll(/data-role="user" role="group" aria-label="([^"]*)"/g)];
+    expect(labels.map(([, label]) => label)).toEqual([
+      "You",
+      "Your Slack account",
+      "Your Slack account",
+      "You",
+      "Sam's Discord account",
+      "Sam",
+      "The owner's Slack account",
+      "A Slack account",
+    ]);
+    expect(html).toContain('aria-label="More for the message from your Slack account"');
+    expect(html).toContain('aria-label="More for the message from a Slack account"');
+    expect(html).not.toContain("Admin");
+    // With one person on the engine a message from there is theirs.
+    const alone = chat([says("u1", undefined, slack), says("u2")]);
+    expect(alone).toContain('data-testid="message-via"><span>Your Slack account<');
+    expect(alone.match(/data-testid="message-(via|from)"/g)).toHaveLength(1);
+  });
+
   it("#3617: a stopped run says who stopped it", () => {
     const line = (who: object) =>
       says("s1", undefined, {
@@ -558,6 +605,59 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
     const shut = thread({ canOperate: false, canReact: true });
     expect(names(shut)).toEqual(["Sam"]);
     expect(buttons(shut)).not.toContain("Tell it now");
+  });
+
+  it("#4187: a thread says of each message from Slack whose account it came from, waiting ones too", () => {
+    const slack = { via: "slack", replyToId: "u0" } as const;
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: KEY,
+      status: "ready",
+      items: [
+        says("u0", YOU, { via: "slack" }),
+        says("u1", SAM, { via: "slack", replyTo: { id: "u0", text: "Words", sender: null } }),
+        says("u2", YOU, { replyTo: { id: "u0", text: "Words", sender: null } }),
+      ],
+      runs: [],
+      outbox: [
+        message({ from: YOU, ...slack }),
+        message({ id: "m-2", from: YOU, replyToId: "u0" }),
+        message({ id: "m-3", from: SAM, cantChange: true, ...slack }),
+      ],
+    } as unknown as Transcript;
+    const html = markup(
+      createElement(MessageProvider, {
+        env: {
+          ...{ taskKey: KEY, transcript, botName: "Ada", canOperate: true, connected: true },
+          ...{ openThread() {}, announce() {} },
+        },
+        children: createElement(ThreadView, { draftKey: "t", messageId: "u0", onClose() {} }),
+      }),
+    );
+    const all = (pattern: RegExp) => [...html.matchAll(pattern)].map(([, name]) => name);
+    expect(all(/class="thread-author">([^<]*)</g)).toEqual([
+      "Your Slack account",
+      "Sam's Slack account",
+      "You",
+    ]);
+    expect(all(/data-testid="message-from">([^<]*)</g)).toEqual([
+      "Your Slack account",
+      "You",
+      "Sam's Slack account",
+    ]);
+  });
+
+  it("#4187: what waits above the message box, or in its place, names the account it came from", () => {
+    const waits = [
+      message({ from: YOU, via: "slack" }),
+      message({ id: "m-2", text: "Mine.", from: YOU }),
+    ];
+    for (const of of [{}, { cantChat: true }] as const) {
+      const html = chat([says("u1", YOU), says("a1")], [], of, waits);
+      const shelf = html.slice(html.indexOf('aria-label="Waiting to send"'));
+      const names = [...shelf.matchAll(/data-testid="message-from">([^<]*)</g)];
+      expect(names.map(([, name]) => name)).toEqual(["Your Slack account", "You"]);
+    }
   });
 
   it("#3617: Ask about this is offered only in a chat of this person's whose bot takes their messages", () => {

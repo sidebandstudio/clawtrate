@@ -127,6 +127,26 @@ describe("the task record", () => {
     expect(shownRecord(sent, (text) => text)).toBe(sent);
   });
 
+  it("#4187: keeps the service a message came through while it waits and after, and none it doesn't know", () => {
+    const came = (via: string) =>
+      applyEvents(empty, [
+        event("message.sent", {
+          ...{ messageId: "m1", role: "person", ordinal: 1, text: "Hello", startsTurn: "u1" },
+          ...{ via, from: { name: "Sam" } },
+        }),
+      ]);
+    const began = (record: TaskRecord) =>
+      applyEvents(record, [event("turn.began", { turnId: "u1", canSteer: false })]);
+    const slack = came("slack");
+    expect(transcriptOf("t1", slack, 5).outbox).toMatchObject([
+      { id: "m1", via: "slack", from: { name: "Sam" } },
+    ]);
+    expect(transcriptOf("t1", began(slack), 5).items).toMatchObject([{ id: "m1", via: "slack" }]);
+    const other = came("elsewhere");
+    expect(transcriptOf("t1", other, 5).outbox[0]).not.toHaveProperty("via");
+    expect(transcriptOf("t1", began(other), 5).items[0]).not.toHaveProperty("via");
+  });
+
   it("applies each event once, and ends what a turn left open with it", () => {
     const sent = event("message.sent", {
       messageId: "m1",
