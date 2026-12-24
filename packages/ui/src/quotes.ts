@@ -1,5 +1,6 @@
-// The passages a person chose with "Ask about this" and hasn't sent yet (#1370): kept in this
-// window's memory, per gateway and task, as a draft's words are, and shown and sent only there.
+// The passages a person chose with "Ask about this" and hasn't sent yet (#1370): kept per gateway and
+// task as a draft's words are, in this window's memory and, where the browser allows it, across
+// reloads (#1564), and shown and sent only there.
 // The gateway is named by its identity, not its address, so another gateway at the same address
 // never sees them; a reconnect to the same gateway finds them where they were, and while no
 // gateway has named itself there are none to show or send. They go with their task: when it is
@@ -13,6 +14,7 @@ import {
   type ReplyQuote,
 } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
+import { onDropped, storage } from "./kept-drafts.ts";
 
 /**
  * Where a passage belongs: the gateway, by its identity, the task, and the gateway's id of the
@@ -28,8 +30,15 @@ type DraftQuote = Quote & { reply?: Pick<ReplyQuote, "at" | "messageId" | "comme
 export type HeldQuote = DraftQuote & { id: string };
 
 const NONE: readonly HeldQuote[] = [];
+type Held = { session: string | undefined; quotes: readonly HeldQuote[] };
 /** At most `MAX_QUOTED_DRAFTS` places, each with its session's id, when known, and its passages. */
-const held = new Map<string, { session: string | undefined; quotes: readonly HeldQuote[] }>();
+const held = new Map<string, Held>();
+/** The places whose passages the browser's storage didn't take: a restart ends those. */
+const unkept = new Set<string>();
+/** The places looked for in the browser's storage: from then on, what this window holds counts. */
+const looked = new Set<string>();
+/** What tells the passages chosen in this window from those kept by another, or by an earlier one. */
+const born = Math.random().toString(36).slice(2, 10);
 /**
  * Places whose passages are on their way in a send, one send at a time each, or one behind it
  * (`takeQuotes`), with the sends that hold the place. Kept here, not in a composer, so leaving the
@@ -45,16 +54,118 @@ let made = 0;
 const keyOf = (place: QuotePlace) =>
   place.gatewayId ? `${place.gatewayId}\n${place.taskKey}` : null;
 
+const isPassage = (value: unknown): value is HeldQuote => {
+  const { id, title, where, text, cut, reply } = (value ?? {}) as Partial<Record<string, unknown>>;
+  const { at, messageId, comment } = (reply ?? {}) as Partial<Record<string, unknown>>;
+  return (
+    [id, title, text].every((each) => typeof each === "string") &&
+    (where === null || typeof where === "string") &&
+    typeof cut === "boolean" &&
+    (reply === undefined ||
+      (typeof at === "number" && typeof messageId === "string" && typeof comment === "string"))
+  );
+};
+/**
+ * Passages that followed their conversation to another key while storage had no room to move them:
+ * by that key, the one they are still kept under (`moveQuotes`).
+ */
+const stayed = new Map<string, string>();
+/** By the draft's own key (`forgetWords`): a named gateway is an engine by its id. */
+const keptAt = (key: string) =>
+  `clawtrate.draft-quotes.engine:${(stayed.get(key) ?? key).replace("\n", "|")}`;
+function storedAt(key: string): Held {
+  try {
+    let text = storage().getItem(keptAt(key));
+    // Gone from where they stayed: sent, or moved by another window since.
+    if (text === null && stayed.delete(key)) text = storage().getItem(keptAt(key));
+    const kept = JSON.parse(text ?? "null") as Partial<Held> | null;
+    const { session, quotes } = kept ?? {};
+    return {
+      session: typeof session === "string" ? session : undefined,
+      quotes: Array.isArray(quotes) ? quotes.filter(isPassage) : NONE,
+    };
+  } catch {
+    return { session: undefined, quotes: NONE };
+  }
+}
+/**
+ * Writes what this window holds at `key` where it held `was`: a passage another window keeps there
+ * stays.
+ */
+function keep(key: string, was: readonly HeldQuote[]): void {
+  const now = held.get(key);
+  const own = new Set([...was, ...(now?.quotes ?? NONE)].map(({ id }) => id));
+  const kept = storedAt(key);
+  const quotes = [...kept.quotes.filter(({ id }) => !own.has(id)), ...(now?.quotes ?? [])];
+  const session = now?.session ?? kept.session;
+  const lost = unkept.delete(key);
+  try {
+    if (quotes.length > 0) storage().setItem(keptAt(key), JSON.stringify({ session, quotes }));
+    else storage().removeItem(keptAt(key));
+  } catch {
+    // Storage may be full or unavailable; the passages still live for this window.
+    if (now) unkept.add(key);
+  }
+  // After this: a chat may be on its way to being drawn.
+  if (unkept.has(key) !== lost) void Promise.resolve().then(() => tell(null));
+}
+const tell = (added: QuotePlace | null): void => {
+  for (const listener of [...listeners]) listener(added);
+};
+/** Past the bound, the place left alone longest goes: one that can be read again, if there is any. */
+function bound(): void {
+  while (held.size > MAX_QUOTED_DRAFTS) {
+    const key = [...held.keys()].find((each) => !unkept.has(each)) ?? held.keys().next().value!;
+    held.delete(key);
+    unkept.delete(key);
+    looked.delete(key);
+  }
+}
+/** What waits at `key`: what an earlier window left there is read once. */
+function entryAt(key: string | null): Held | undefined {
+  if (key === null) return undefined;
+  if (!looked.has(key)) {
+    looked.add(key);
+    const kept = storedAt(key);
+    if (!held.has(key) && kept.quotes.length > 0) {
+      held.set(key, kept);
+      bound();
+    }
+  }
+  return held.get(key);
+}
+
+/**
+ * What waits at `key` before it is changed, moved or sent: a passage the browser's storage no longer
+ * holds was sent or removed in another window, and goes from this one too.
+ */
+function stillAt(key: string | null): Held | undefined {
+  const entry = entryAt(key);
+  if (key === null || !entry || unkept.has(key)) return entry;
+  const kept = new Set(storedAt(key).quotes.map(({ id }) => id));
+  const quotes = entry.quotes.filter(({ id }) => kept.has(id));
+  if (quotes.length === entry.quotes.length) return entry;
+  if (quotes.length > 0) held.set(key, { ...entry, quotes });
+  else held.delete(key);
+  tell(null);
+  return held.get(key);
+}
+/** `quotesAt`, as another window left them too. */
+const quotesStillAt = (place: QuotePlace): readonly HeldQuote[] => {
+  stillAt(keyOf(place));
+  return quotesAt(place);
+};
+
 function store(place: QuotePlace, quotes: readonly HeldQuote[], added: boolean): void {
   const key = keyOf(place)!;
-  const before = held.get(key);
+  const before = entryAt(key);
   held.delete(key);
   // The session's id once known, kept while the place doesn't name one.
   const session = place.sessionId || (quotes.length > 0 ? before?.session : undefined);
   if (quotes.length > 0) held.set(key, { session, quotes });
-  // Past the bound, the place left alone longest goes.
-  while (held.size > MAX_QUOTED_DRAFTS) held.delete(held.keys().next().value!);
-  for (const listener of [...listeners]) listener(added ? place : null);
+  keep(key, before?.quotes ?? NONE);
+  bound();
+  tell(added ? place : null);
 }
 
 /**
@@ -64,16 +175,14 @@ function store(place: QuotePlace, quotes: readonly HeldQuote[], added: boolean):
  * and come back when their own session is confirmed.
  */
 export const quotesAt = (place: QuotePlace): readonly HeldQuote[] => {
-  const key = keyOf(place);
-  const entry = key ? held.get(key) : undefined;
+  const entry = entryAt(keyOf(place));
   if (!entry || (entry.session && entry.session !== place.sessionId)) return NONE;
   return entry.quotes;
 };
 
 /** Passages kept for `place`'s key that belong to a session `place` can't be said to be. */
 function keptForAnother(place: QuotePlace): boolean {
-  const key = keyOf(place);
-  const entry = key ? held.get(key) : undefined;
+  const entry = entryAt(keyOf(place));
   return !!entry?.session && entry.session !== place.sessionId;
 }
 
@@ -83,9 +192,10 @@ function keptForAnother(place: QuotePlace): boolean {
  * shows or sends them.
  */
 export function bindQuotes(place: QuotePlace): void {
-  const key = keyOf(place);
-  const entry = key ? held.get(key) : undefined;
-  if (entry && !entry.session && place.sessionId) entry.session = place.sessionId;
+  const entry = entryAt(keyOf(place));
+  if (!entry || entry.session || !place.sessionId) return;
+  entry.session = place.sessionId;
+  keep(keyOf(place)!, entry.quotes);
 }
 
 /**
@@ -95,14 +205,28 @@ export function bindQuotes(place: QuotePlace): void {
 export function dropQuotes(gatewayId: string | null, taskKey: string): void {
   const key = keyOf({ gatewayId, taskKey });
   if (!key) return;
-  sending.delete(key);
-  if (!held.delete(key)) return;
-  for (const listener of [...listeners]) listener(null);
+  dropAt(key);
 }
+function dropAt(key: string): void {
+  sending.delete(key);
+  try {
+    storage().removeItem(keptAt(key));
+  } catch {
+    // Storage may be unavailable: then none is kept there.
+  }
+  unkept.delete(key);
+  if (!held.delete(key)) return;
+  tell(null);
+}
+// With a draft's words, as its task, its bot or its computer goes.
+onDropped((which) => {
+  for (const key of new Set([...held.keys(), ...sending.keys()]))
+    if (which(`engine:${key.replace("\n", "|")}`)) dropAt(key);
+});
 
-/** The places passages wait in. */
+/** The places of the passages a restart would end: those the browser's storage didn't take. */
 export const quotePlaces = (): { gatewayId: string; taskKey: string }[] =>
-  [...held.keys()].map((key) => {
+  [...unkept].map((key) => {
     const at = key.indexOf("\n");
     return { gatewayId: key.slice(0, at), taskKey: key.slice(at + 1) };
   });
@@ -110,21 +234,37 @@ export const quotePlaces = (): { gatewayId: string; taskKey: string }[] =>
 /** Whether passages wait under `taskKey`, for whichever session: a draft holds them there. */
 export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean => {
   const key = keyOf({ gatewayId, taskKey });
-  return key !== null && held.has(key);
+  return entryAt(key) !== undefined;
 };
 
 /**
  * A draft that follows its conversation to another key (`followDraft`): the passages waiting at
- * `from` go to `to`, for whatever session `to` turns out to be, unless passages wait there already
- * or a send of them is on its way. Nothing is told: a composer reads them at its own key as it draws.
+ * `from` go to `to`, after any that wait there, for whatever session `to` turns out to be, unless a
+ * send of them is on its way. When storage has no room for that they stay kept at `from`, until the
+ * next start. A composer reads them at its own key as it draws.
  */
 export function moveQuotes(gatewayId: string | null, from: string, to: string): void {
   const fromKey = keyOf({ gatewayId, taskKey: from });
   const toKey = keyOf({ gatewayId, taskKey: to });
-  const entry = fromKey ? held.get(fromKey) : undefined;
-  if (!toKey || !entry || held.has(toKey) || sending.has(fromKey!)) return;
-  held.delete(fromKey!);
-  held.set(toKey, { session: undefined, quotes: entry.quotes });
+  if (!fromKey || !toKey) return;
+  const [entry, there] = [stillAt(fromKey), stillAt(toKey)];
+  if (!entry || sending.has(fromKey)) return;
+  const before = there?.quotes ?? NONE;
+  const added = entry.quotes.filter(({ id }) => !before.some((each) => each.id === id));
+  held.delete(fromKey);
+  held.set(toKey, { session: there?.session, quotes: [...before, ...added] });
+  const [name, kept] = [keptAt(fromKey), unkept.has(fromKey) ? null : storedAt(fromKey)];
+  // Taken away first: a full store has room for them once, not twice.
+  keep(fromKey, entry.quotes);
+  keep(toKey, before);
+  if (!unkept.has(toKey) || !kept || before.length > 0) return;
+  try {
+    storage().setItem(name, JSON.stringify(kept));
+    stayed.set(toKey, fromKey);
+    unkept.delete(toKey);
+  } catch {
+    // Not there either: they are this window's alone, and count as such.
+  }
 }
 
 /**
@@ -135,17 +275,17 @@ export function addQuote(place: QuotePlace, quote: DraftQuote): "added" | "full"
   // Nor while another session's passages are kept under the key and this one's isn't known yet:
   // they would be written over.
   if (!keyOf(place) || (keptForAnother(place) && !place.sessionId)) return "nowhere";
-  const now = quotesAt(place);
+  const now = quotesStillAt(place);
   if (now.length >= MAX_QUOTES) return "full";
   made += 1;
-  store(place, [...now, { ...quote, id: `quote-${made}` }], true);
+  store(place, [...now, { ...quote, id: `quote-${born}-${made}` }], true);
   return "added";
 }
 
 export function editQuote(place: QuotePlace, id: string, comment: string) {
   store(
     place,
-    quotesAt(place).map((q) =>
+    quotesStillAt(place).map((q) =>
       q.id === id && q.reply ? { ...q, reply: { ...q.reply, comment } } : q,
     ),
     false,
@@ -153,7 +293,7 @@ export function editQuote(place: QuotePlace, id: string, comment: string) {
 }
 
 export function removeQuote(place: QuotePlace, id: string): void {
-  const now = quotesAt(place);
+  const now = quotesStillAt(place);
   if (now.some((each) => each.id === id))
     store(
       place,
@@ -177,7 +317,7 @@ export function takeQuotes(place: QuotePlace, behind = false): QuoteSend | null 
   const key = keyOf(place);
   // Bound to the session they go to before they go.
   bindQuotes(place);
-  const now = quotesAt(place);
+  const now = quotesStillAt(place);
   if (!key || now.length === 0) return NOTHING_TAKEN;
   const owners = sending.get(key) ?? new Set<object>();
   if (owners.size > 0 && !behind) return null;
@@ -205,7 +345,7 @@ export function takeQuotes(place: QuotePlace, behind = false): QuoteSend | null 
 export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[]): void {
   const key = keyOf(place);
   if (!key || quotes.length === 0) return;
-  const entry = held.get(key);
+  const entry = stillAt(key);
   // Another session with the task's key keeps passages here now: these were its predecessor's,
   // whose task no longer stands, and they are not written over them.
   if (entry?.session && place.sessionId && entry.session !== place.sessionId) return;
@@ -247,15 +387,15 @@ export function bringBack(
     place,
     quotes.map((quote) => {
       made += 1;
-      return { ...quote, id: `quote-${made}` };
+      return { ...quote, id: `quote-${born}-${made}` };
     }),
   );
 }
 
-/** Every passage waiting in this window, in every place. */
+/** Every passage a restart would end, in every place (`quotePlaces`). */
 export function heldQuoteCount(): number {
   let count = 0;
-  for (const entry of held.values()) count += entry.quotes.length;
+  for (const key of unkept) count += held.get(key)?.quotes.length ?? 0;
   return count;
 }
 

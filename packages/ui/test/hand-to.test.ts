@@ -76,8 +76,16 @@ describe("a message sent straight to another bot (#4324)", () => {
     expect(readDraftHandTo("moves|stand-in")).toBeNull();
     writeDraft("stays|stand-in", "for Otto");
     writeDraftHandTo("stays|listed", TO_MARLOW);
-    expect(followDraft("stays", null, "stand-in", "listed")).toBe(false);
-    expect(readDraft("stays|listed")).toBe("");
+    expect(followDraft("stays", null, "stand-in", "listed")).toBe(true);
+    expect(readDraft("stays|listed")).toBe("for Otto");
+    expect(readDraftHandTo("stays|listed")).toBeNull();
+    // Words for two bots in one draft go to neither by themselves: each names its bot.
+    writeDraft("both|stand-in", "the disk");
+    writeDraftHandTo("both|stand-in", TO_MARLOW);
+    writeDraft("both|listed", "for Otto");
+    followDraft("both", null, "stand-in", "listed");
+    expect(readDraft("both|listed")).toMatch(/^for Otto\n\n.*Marlow.*the disk$/);
+    expect(readDraftHandTo("both|listed")).toBeNull();
   });
 
   it("#4324: a refused send comes back as it was, or beside words typed since for another bot, each bot named and none sent straight", () => {
