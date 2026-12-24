@@ -3,22 +3,16 @@
   - button "Back to bots"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
-  - text: "Your bots on this Mac aren't running To start them, restart this Mac. Or run this in Terminal:"
-  - code: ~/.local/bin/clawtrate-engine service install
-  - button "Copy command"
-  - status
-  - button "Try again"
+  - text: Your bots on this Mac aren't running
+  - button "Start"
   - text: Bots on another computer? Use this Mac to work with them.
   - button "Connect"
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
   - paragraph: Your bots work on a computer you choose, on your own Claude or ChatGPT plan.
-  - text: "Your bots on this Mac aren't running To start them, restart this Mac. Or run this in Terminal:"
-  - code: ~/.local/bin/clawtrate-engine service install
-  - button "Copy command"
-  - status
-  - button "Try again"
+  - text: Your bots on this Mac aren't running
+  - button "Start"
   - heading "Where your bots live" [level=3]
   - text: You can add more later.
   - list:

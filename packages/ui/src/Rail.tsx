@@ -151,7 +151,7 @@ import {
   type SelectionModel,
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
-import { backgroundFoot } from "./background-engine.ts";
+import { backgroundFoot, backgroundUpdating } from "./background-engine.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
@@ -1356,6 +1356,7 @@ export const Rail = memo(function Rail({
   const away = backgroundFoot(connection);
   const loading =
     away ??
+    backgroundUpdating(connection) ??
     footWords(connection, wait.stage, engineRestarting) ??
     (saved && (connection.status === "connected" || !stopped)
       ? OTHER_WORDS.syncing

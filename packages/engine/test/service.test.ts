@@ -21,6 +21,7 @@ import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ControlAnswer } from "../src/control.ts";
 import { NoAnswerError, NoEngineError } from "../src/control.ts";
+import { macUnitEnv } from "../src/mac-unit.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
 import { PortTakenError } from "../src/start.ts";
 import {
@@ -1641,5 +1642,44 @@ describe("the service's log", () => {
     }
     expect(statSync(log).size).toBe(101);
     expect(existsSync(`${log}.1`)).toBe(false);
+  });
+});
+
+describe("what a launch file carries, read again", () => {
+  const installed = async (path: string, env: Record<string, string>) => {
+    const s = stand("darwin");
+    await runService(s.options(["install", "--home", s.home], { path, env }));
+    return { s, text: readFileSync(s.file, "utf8") };
+  };
+
+  it("#4124: an install run with what the launch file carries leaves it as it is", async () => {
+    for (const env of [
+      {},
+      { HERMES_HOME: "/made/up/a & b" },
+      {
+        OPENCLAW_STATE_DIR: "/made/up/<claws>",
+        OPENCLAW_WORKSPACE_DIR: "/made/up/&amp;",
+        HERMES_HOME: "/made/up/hermes",
+      },
+    ]) {
+      const path = "/made/up/a & b/bin:/opt/made-up/bin:/usr/bin";
+      const { s, text } = await installed(path, env);
+      const carried = macUnitEnv(text);
+      expect(carried).toEqual({ PATH: path, ...env });
+      const { PATH: again, ...rest } = carried!;
+      await runService(
+        s.options(["install", "--home", s.home], { path: again!, env: { ...rest, SECRET: "x" } }),
+      );
+      expect(readFileSync(s.file, "utf8")).toBe(text);
+    }
+  });
+
+  it("#4124: a launch file whose PATH can't be read carries nothing", async () => {
+    const { text } = await installed("/usr/bin", {});
+    expect(macUnitEnv(text.replace("<key>PATH</key>", "<key>PATHS</key>"))).toBeUndefined();
+    expect(
+      macUnitEnv(text.replace("    <string>/usr/bin</string>", "    <true/>")),
+    ).toBeUndefined();
+    expect(macUnitEnv("")).toBeUndefined();
   });
 });

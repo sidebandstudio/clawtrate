@@ -6,7 +6,6 @@
 // feed before it is unpacked, and the unpacked folder is checked before anything in it runs.
 // The feed's address and the keys are the build's own: `runUpdate` takes them, the fetch and the
 // programs it runs from its caller, and the command (`bin.ts`) gives only the constants.
-import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import {
   chmodSync,
@@ -33,7 +32,6 @@ import {
   symlinkSync,
   writeFileSync,
   writeSync,
-  type Stats,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Writable } from "node:stream";
@@ -82,6 +80,9 @@ import {
   VERSION_PATTERN,
 } from "./version.ts";
 import { UPDATE_BEGUN } from "./update-calls.ts";
+import { lookAtLock, processStartedAt, UPDATE_LOCK } from "./update-lock.ts";
+
+export { LOCK_STALE_MS, processStartedAt, UPDATE_LOCK, updateRunning } from "./update-lock.ts";
 
 /** The feed `update` reads, as the build set it (`ENGINE_FEED`); its signature is at the same address with `.sig`. */
 export const UPDATE_FEED = ENGINE_FEED;
@@ -262,95 +263,8 @@ const refusalFor = (error: unknown): Refusal => {
   return refuse(ofAFile ? "failed" : "unexpected");
 };
 
-/** The lock a run holds in `<root>`: a file made only if none is there, holding the run's pid. */
-export const UPDATE_LOCK = ".update.lock";
-/**
- * A lock older than this is taken over whatever pid it holds: no run lasts so long, as its steps'
- * waits come to under 30 minutes together, so a pid the system has given to another program since
- * keeps an update out for this long at most.
- */
-export const LOCK_STALE_MS = 60 * 60_000;
-
 const lockBusy = (): Refusal =>
   refuse("busy", "Another update of this engine is running; nothing is changed.");
-
-/**
- * Whether the process `pid` is there, asked of the system with signal 0, which sends nothing: one
- * of another user's is there too.
- */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/**
- * When the process `pid` started, to the second, as the system's `ps` says; undefined when it
- * can't say, or there is no such process. A pid the system has given to another program since
- * has another start, so a lock names its run by both.
- */
-export function processStartedAt(pid: number): number | undefined {
-  try {
-    const said = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
-      encoding: "utf8",
-      env: { LC_ALL: "C", PATH: "/usr/bin:/bin" },
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5_000,
-    }).trim();
-    const at = Date.parse(said);
-    return Number.isFinite(at) ? at : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * What the lock at `lock` is, and whether the run that made it is gone: its pid not there, not a
- * pid, a pid that is another process's now (another start than the lock says), or older than
- * `LOCK_STALE_MS`. `startedAt`: when that run's program started, as the lock says. Undefined for
- * none, or one that is not a file of ours.
- */
-function lookAtLock(
-  lock: string,
-): { found: Stats; gone: boolean; startedAt: number | undefined } | undefined {
-  let fd: number;
-  try {
-    fd = openSync(lock, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return undefined;
-  }
-  let found: Stats;
-  let said = "";
-  try {
-    found = fstatSync(fd);
-    if (found.size <= 48) said = readFileSync(fd, "utf8");
-  } finally {
-    closeSync(fd);
-  }
-  const named = /^(\d{1,10})(?: (\d{1,16}))?\n$/.exec(said);
-  const pid = named === null ? 0 : Number(named[1]);
-  const startedAt = named?.[2] === undefined ? undefined : Number(named[2]);
-  const now = startedAt === undefined || pid < 2 ? undefined : processStartedAt(pid);
-  const reused = startedAt !== undefined && now !== undefined && Math.abs(now - startedAt) > 2_000;
-  const gone = Date.now() - found.mtimeMs > LOCK_STALE_MS || pid < 2 || !alive(pid) || reused;
-  return { found, gone, startedAt };
-}
-
-/**
- * The live run that holds the update lock of `root`, with when its program started where the lock
- * says it, to about two seconds; undefined for none. Only looked at: it is never taken or moved.
- */
-export function updateRunning(root: string): { startedAt: number | undefined } | undefined {
-  try {
-    const looked = lookAtLock(join(root, UPDATE_LOCK));
-    return looked?.gone === false ? { startedAt: looked.startedAt } : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /** Moves aside the lock at `lock` when its run is gone. Gives whether a new lock may be tried. */
 function takeOver(root: string, lock: string): boolean {

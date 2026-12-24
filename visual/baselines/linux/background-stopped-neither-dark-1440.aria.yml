@@ -15,6 +15,7 @@
 - separator "Sidebar width"
 - status:
   - heading "Your bots on this Mac aren't running" [level=2]
+  - paragraph: Clawtrate can't start them from here. Start them the way they were set up, then press Try again.
 - button "Try again"
 - button "Open without them"
 - status

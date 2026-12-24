@@ -150,6 +150,7 @@ import type { googleHost } from "../host/google.ts";
 import {
   answerBackgroundEngineCommand,
   isBackgroundEngineCommand,
+  LOGIN_ITEMS,
 } from "./background-engine-commands.ts";
 import type { ThisMac } from "../host/this-mac.ts";
 import { answerPairedDeviceCommand, isPairedDeviceCommand } from "./paired-device-commands.ts";
@@ -1084,6 +1085,8 @@ async function startOnEngine(): Promise<boolean> {
       ).openThisMac({
         home: background,
         personHome: app.getPath("home"),
+        loginShell: async () =>
+          (await import("../host/engine-program.ts")).askLoginShell(app.getPath("home")),
         own: home,
         notes: join(app.getPath("userData"), "this-mac"),
         store: computers,
@@ -1522,7 +1525,13 @@ async function startInterface(): Promise<void> {
     // This Mac's background engine: the same guard, and none once the app quits.
     if (isBackgroundEngineCommand(command)) {
       const still = stillAppPage(event);
-      return answerBackgroundEngineCommand(command, backgroundEngine, still, () => quitting);
+      return answerBackgroundEngineCommand(
+        command,
+        backgroundEngine,
+        still,
+        () => quitting,
+        () => shell.openExternal(LOGIN_ITEMS),
+      );
     }
     // Another computer's setup link is a credential: only the app's own page uses one, only while
     // that page is still there, and only values come back.
