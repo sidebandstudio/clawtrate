@@ -89,6 +89,11 @@ export type TunnelState = {
   looking?: boolean;
   /** To the owner: while the engine turns its entry on or off. */
   working?: boolean;
+  /**
+   * To the owner: Turn off came while the engine's add wasn't seen yet. It isn't certainly off
+   * until the engine removes the entry once it shows, or the add's wait is over.
+   */
+  offPending?: boolean;
   available: boolean;
   /** To the owner: while it isn't available, why, when the look said. */
   reason?: TunnelLookReason;
@@ -125,9 +130,11 @@ export type PhoneTailscaleCode =
 /**
  * Turn off Tailscale: the engine's own entry removed, or none was there. `left`: the entry that
  * serves the engine was changed since the engine added it, or the engine never added it, so it
- * stays as it is.
+ * stays as it is. `pending`: Tailscale may still be adding the engine's entry; the engine removes
+ * it if it shows.
  */
 export type TailscaleOff =
   | { kind: "off" }
+  | { kind: "pending" }
   | { kind: "left"; entry: "changed" | "not-ours" }
   | { kind: "failed"; reason: Exclude<TailscaleProblem, "no-port" | "pending"> };

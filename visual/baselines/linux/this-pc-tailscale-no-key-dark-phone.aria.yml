@@ -13,7 +13,7 @@
     - paragraph: A phone needs a way to reach this PC.
     - text: With Tailscale
     - button "About With Tailscale"
-    - text: It's on, so your phone can connect from anywhere with Tailscale.
+    - text: It's on, but Clawtrate can't make a code for your phone without a new key.
     - button "Make a new key"
     - alert: This computer lost the key your devices check. To add a device or use the local network, make a new key. Devices that check the old one must then be connected again.
     - button "Have a secure address?"

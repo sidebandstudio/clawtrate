@@ -281,6 +281,8 @@ export async function tailscaleOff(
     return { kind: "off" };
   if (result === "off" && (entry === "changed" || entry === "not-ours"))
     return { kind: "left", entry };
+  // Not off yet: Tailscale may still add the entry, which the engine then removes.
+  if (result === "failed" && reason === "pending") return { kind: "pending" };
   return { kind: "failed", reason: result === "failed" ? reasonOf(OFF_REASONS, reason) : "failed" };
 }
 

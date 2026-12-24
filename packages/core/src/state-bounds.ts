@@ -1724,6 +1724,7 @@ const connection = object<ConnectionState>()({
   tunnel: object<TunnelState>()({
     looking: FLAG,
     working: FLAG,
+    offPending: FLAG,
     available: FLAG,
     reason: ENUM,
     on: FLAG,

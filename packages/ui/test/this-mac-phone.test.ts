@@ -656,4 +656,50 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
       TAILSCALE_WORDS.turnOffFailed,
     );
   });
+
+  it("#2112: never says off while Tailscale may still add the address after Turn off: the card, the sheet and the question", () => {
+    const line = "Tailscale is still adding the address. Clawtrate removes it as soon as it shows.";
+    const pending: TunnelState = { ...idle, offPending: true };
+    const card = render(createElement(ThisMacSharing, { connection: pc(pending) }), pc(pending));
+    expect(card).toContain("Turning off Tailscale…");
+    expect(card).toContain(line);
+    expect(card).not.toContain("Reachable with Tailscale");
+    expect(card).not.toContain("Turn off Tailscale…");
+    expect(card).toContain(">Turn off sharing…</button>");
+    // The sheet says so in the row's line, and Turn on, the newer wish, stays.
+    const sheet = withTailscale({ kind: "idle" }, pending);
+    expect(sheet).toContain(line);
+    expect(sheet).not.toContain("Your phone connects from anywhere when it uses Tailscale too.");
+    expect(button(sheet, "Turn on")).toBeDefined();
+    // The question says so, with Close alone.
+    const asked = render(
+      createElement(TurnOffTailscaleBody, {
+        here: "this PC",
+        step: { kind: "ended", answer: { kind: "pending" } },
+        onCancel() {},
+        onTurnOff() {},
+      }),
+    );
+    expect(asked).toContain(line);
+    expect(button(asked, "Close")).toBeDefined();
+    expect(asked).not.toContain("Try again");
+    expect(asked).not.toContain(">Turn off</button>");
+  });
+
+  it("#2112: says behind its i that the address stays in Tailscale after Clawtrate quits", () => {
+    expect(withTailscale({ kind: "idle" })).toContain(
+      "The address stays in Tailscale after you quit Clawtrate, until you turn it off.",
+    );
+  });
+
+  it("#2112: says on, and that no code can be made, while the engine's key is missing", () => {
+    const html = withTailscale(
+      { kind: "no-key", answer: { kind: "no-key", why: "gone" } },
+      tunnelOn,
+    );
+    expect(html).toContain(
+      "It's on, but Clawtrate can't make a code for your phone without a new key.",
+    );
+    expect(html).not.toContain("so your phone can connect from anywhere");
+  });
 });

@@ -153,7 +153,9 @@ export function phoneWifiAnswer(
 // new code `slow`; `no-key`, the engine's key gone, so Turn on makes no code until Make a new key;
 // `joined`, a code, then the phone that joined with it; `expiring`, a code that expires as it is shown; `off-fails`, `off-changed` and
 // `off-not-running`, on, with Turn off refused or the entry left; `off-fails-once`, on, the first
-// Turn off refused and the next one taking it down. The address is made up.
+// Turn off refused and the next one taking it down; `off-pending`, on, with Turn off answered while
+// Tailscale may still be adding the address, which the engine then shows pending. The address is
+// made up.
 
 /** The made-up address Tailscale serves this computer's engine at, in the pictures. */
 export const tailnetHost = (wifi: string | null | undefined) =>
@@ -182,6 +184,7 @@ const ON_FROM_START = [
   "off-fails-once",
   "off-changed",
   "off-not-running",
+  "off-pending",
 ];
 
 /** The engine's tunnel at the start, as its owner's state has it. */
@@ -282,10 +285,13 @@ export function tailscaleAnswer(
             ? { kind: "left", entry: "changed" }
             : tailscale === "off-not-running"
               ? { kind: "failed", reason: "not-running" }
-              : { kind: "off" };
+              : tailscale === "off-pending"
+                ? { kind: "pending" }
+                : { kind: "off" };
       return answered(answer, () => {
         const { ours: _gone, ...off } = on;
         if (answer.kind === "off") setTunnel({ ...off, on: false });
+        if (answer.kind === "pending") setTunnel({ ...off, on: false, offPending: true });
       });
     }
     case "engineKeyRenew":

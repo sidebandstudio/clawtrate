@@ -55,4 +55,13 @@ describe("#2112: With Tailscale on the bridge", () => {
     } as unknown as ClawtrateState;
     expect(JSON.stringify(enforceState(long).connection.tunnel).length).toBeLessThan(200);
   });
+
+  it("#2112: keeps that Turn off waits on an add Tailscale may still finish", () => {
+    const tunnel = { looking: false, working: false, offPending: true, available: true, on: false };
+    const state = {
+      ...initialState,
+      connection: { ...initialState.connection, tunnel },
+    } as unknown as ClawtrateState;
+    expect(enforceState(state).connection.tunnel).toEqual(tunnel);
+  });
 });

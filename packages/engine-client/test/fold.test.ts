@@ -1443,6 +1443,32 @@ describe("the shell and the connection", () => {
     expect(gone.connection.lan).toEqual(lan);
   });
 
+  it("#2112: carries to the owner alone that Turn off waits on an add Tailscale may still finish", () => {
+    const asOwner = {
+      ...initialState,
+      connection: { ...initialState.connection, scopes: ["read", "operate", "manage", "owner"] },
+    };
+    const command = "tailscale serve --bg --https=443 http://127.0.0.1:4790";
+    const pending = {
+      looking: false,
+      working: false,
+      offPending: true as const,
+      available: true,
+      on: false,
+      command,
+    };
+    expect(
+      foldShell(asOwner, { ...shell("Garden"), tunnel: pending }, read).connection.tunnel,
+    ).toEqual({ looking: false, working: false, offPending: true, available: true, on: false });
+    expect(
+      foldShell(initialState, { ...shell("Garden"), tunnel: pending }, read).connection.tunnel,
+    ).toEqual({ on: false, available: true });
+    const { offPending: _settled, ...settled } = pending;
+    expect(
+      foldShell(asOwner, { ...shell("Garden"), tunnel: settled }, read).connection.tunnel,
+    ).not.toHaveProperty("offPending");
+  });
+
   it("#4124: carries whether Tailscale serves the engine and could, once the engine has looked", () => {
     const tunnelOf = (state: typeof initialState) => state.connection.tunnel;
     const with$ = (
