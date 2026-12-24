@@ -144,6 +144,12 @@ export type Runtime = {
  * background: the five seconds Apple's `applicationDidEnterBackground(_:)` has, at most.
  */
 export const AWAY_MS = 5_000;
+/**
+ * How long a Wi-Fi session's first dial after a start or a drop may go unanswered while there is
+ * another way to its computer (#5351): then the other way is tried, not only after the system
+ * gives the dial up.
+ */
+export const OTHER_WAY_MS = 5_000;
 
 let runtime: Runtime | null = null;
 let generation = 0;
@@ -214,30 +220,42 @@ function createRuntime(
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`), to the
   // engine's limits and in its words.
   const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
-  // A Wi-Fi session dials the address that last answered and, after a dial there went unanswered,
-  // its computer's own name on the local network with the same port (#5351). Either goes through
-  // the pinned socket, which checks the key before the hello: the name never lets in another key.
+  // A Wi-Fi session dials the way that last answered and, after a dial there went unanswered, the
+  // other: its computer's own name on the local network with the same port, or the address kept
+  // beside that name (#5351). Either goes through the pinned socket, which checks the key before
+  // the hello: neither lets in another key.
   const wifi =
     joined?.pin === undefined ? null : { kept: joined, dialled: joined.host, unanswered: 0 };
   const dial = (url: string) => {
     if (!wifi) return ios.createWebSocket(url);
-    const { host, lanName, pin } = wifi.kept;
-    const ways = [host, ...(lanName ? [lanName + host.slice(computerOf(host).length)] : [])];
-    wifi.dialled = ways[wifi.unanswered++ % ways.length]!;
-    return ios.createWebSocket(engineUrl(wifi.dialled), pin);
+    const { host, address, lanName, pin } = wifi.kept;
+    const other = address ?? (lanName && lanName + host.slice(computerOf(host).length));
+    const ways = other && other !== host ? [host, other] : [host];
+    const tried = wifi.unanswered++;
+    wifi.dialled = ways[tried % ways.length]!;
+    const socket = ios.createWebSocket(engineUrl(wifi.dialled), pin);
+    // Only the first is cut short: a computer slower than that by either way still answers later.
+    if (tried === 0 && ways.length > 1)
+      setTimeout(() => {
+        if (socket.readyState === 0) socket.close();
+      }, OTHER_WAY_MS);
+    return socket;
   };
   /**
-   * A welcome keeps the address it came by, and the name as its `lan` says it: a welcome without
-   * `lan` says nothing of it, and one from an engine before the name says there is none.
+   * A welcome keeps the way it came by, and the name as its `lan` says it: a welcome without
+   * `lan` says nothing of it, and one from an engine before the name says there is none. The
+   * address stays beside a name that answered, the way back once the name changes.
    */
   const keepWay = (lan: EngineClient["lan"]) => {
     if (!wifi) return;
     wifi.unanswered = 0;
-    const { lanName: was, ...rest } = wifi.kept;
+    const { lanName: was, address = wifi.kept.host, ...rest } = wifi.kept;
     const lanName = lan ? lan.name : was;
     const named = lanName !== undefined && LAN_NAME.test(lanName) && { lanName };
-    const next = { ...rest, host: wifi.dialled, ...named };
-    if (next.host === wifi.kept.host && next.lanName === was) return;
+    const beside = address !== wifi.dialled && { address };
+    const next = { ...rest, host: wifi.dialled, ...named, ...beside };
+    if (next.host === wifi.kept.host && next.lanName === was && next.address === wifi.kept.address)
+      return;
     void ios.engineSessions.save(next, wifi.kept).catch(() => {});
     wifi.kept = next;
   };
