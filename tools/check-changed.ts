@@ -93,7 +93,10 @@ const FILE_TESTS = new Map([
   ["packages/agents/test/acp/fake-kiro.mjs", ["packages/agents/test/acp/kiro.test.ts"]],
   ["packages/agents/test/codex/fake-codex.mjs", ["packages/agents/test/codex/process.test.ts"]],
   ["packages/agents/test/codex/outlived.mjs", ["packages/agents/test/codex/process.test.ts"]],
-  ["packages/engine/test/held-start-child.ts", ["packages/engine/test/held-start.test.ts"]],
+  [
+    "packages/engine/test/held-start-child.ts",
+    ["packages/engine/test/held-start.test.ts", "packages/engine/test/stale-switch-start.test.ts"],
+  ],
   ["packages/engine/test/resume-child.ts", ["packages/engine/test/restart-resume.test.ts"]],
   ["packages/engine/test/start-child.ts", ["packages/engine/test/start.test.ts"]],
   ["test/gate-worker.ts", ["test/processes.test.ts"]],
