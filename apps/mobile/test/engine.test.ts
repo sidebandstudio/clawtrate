@@ -421,6 +421,30 @@ describe("the app on an engine", () => {
     phone.client.stop();
   });
 
+  it("#5191: tells the engine its card shows the whole draft a bot asks to save", async () => {
+    const sent: string[] = [];
+    const phone = engineClient(
+      (url) => {
+        const socket = new WebSocket(url);
+        const send = socket.send.bind(socket);
+        socket.send = (data: string) => {
+          sent.push(data);
+          send(data);
+        };
+        return socket as never;
+      },
+      hint.url,
+      { credential: hint.credential },
+      new AttachmentStore({ newId: randomUUID }),
+    );
+    await phone.client.connect({ url: hint.url });
+    const said = () =>
+      sent.map((data) => JSON.parse(data)).find(({ kind }) => kind === "connection.understands");
+    await vi.waitFor(() => expect(said()).toBeDefined());
+    expect(said().payload).toMatchObject({ drafts: true });
+    phone.client.stop();
+  });
+
   it("keeps drafts in memory", () => {
     const at = runtime.drafts.place(runtime.client.state.connection, "agent:ada:roses").key;
     runtime.drafts.set(at, "Water the roses");
