@@ -2308,6 +2308,8 @@ export type ClawtrateState = {
   botHomes?: BotHome[];
   /** Another device was marked as the owner's own: said once, then dismissed. */
   deviceMarked?: MarkedNotice;
+  /** A press paired anew with that computer's engine, as its key was another: said once. */
+  newEngine?: { id: string; name: string };
   /** Another device joined as this person: said until they close it or the device is gone. */
   deviceJoined?: JoinedNotice;
   computerUseUndo?: ComputerUseUndo;
