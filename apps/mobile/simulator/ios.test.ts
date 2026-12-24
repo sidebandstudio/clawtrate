@@ -13009,7 +13009,8 @@ describe("the iOS app", () => {
         return {
           top: view.y1,
           bottom: Math.min(view.y2, at.get("composer")?.[0]?.y1 ?? view.y2),
-          toggle: at.get("thought-raw-toggle")![0]!,
+          // Maestro leaves out what is off the screen.
+          toggle: at.get("thought-raw-toggle")?.[0],
           raw: at.get("action-raw")?.[0],
         };
       };
@@ -13039,8 +13040,10 @@ describe("the iOS app", () => {
             await steps("raw-in-place-default", [still, scrollTo(toggle, "DOWN"), still]);
           }
           const closed = await read();
-          expect(closed.toggle.y1, "toggle below the header").toBeGreaterThanOrEqual(closed.top);
-          expect(closed.toggle.y2, "toggle above the composer").toBeLessThanOrEqual(closed.bottom);
+          expect(closed.toggle, "the Raw toggle on screen").toBeDefined();
+          const { y1, y2 } = closed.toggle!;
+          expect(y1, "toggle below the header").toBeGreaterThanOrEqual(closed.top);
+          expect(y2, "toggle above the composer").toBeLessThanOrEqual(closed.bottom);
           await shoot(`raw-in-place-closed-${size}`);
           await steps(`raw-in-place-open-${size}`, [tap(toggle)]);
           // Read from the engine, after a loading line: the Raw itself is named for what was sent.
@@ -13053,10 +13056,8 @@ describe("the iOS app", () => {
           const open = await read();
           await shoot(`raw-in-place-open-${size}`);
           // The toggle stays under the finger, and the Raw starts below it, on screen.
-          expect(Math.abs(open.toggle.y1 - closed.toggle.y1), "toggle moved").toBeLessThanOrEqual(
-            1,
-          );
-          expect(open.raw!.y1).toBeGreaterThanOrEqual(open.toggle.y2 - 1);
+          expect(open.toggle?.y1, "the toggle where it was").toBe(y1);
+          expect(open.raw!.y1).toBeGreaterThanOrEqual(y2);
           expect(open.raw!.y1 + 20, "the Raw's first line on screen").toBeLessThanOrEqual(
             open.bottom,
           );
@@ -13067,9 +13068,7 @@ describe("the iOS app", () => {
           ]);
           const shut = await read();
           await shoot(`raw-in-place-shut-${size}`);
-          expect(Math.abs(shut.toggle.y1 - closed.toggle.y1), "toggle moved").toBeLessThanOrEqual(
-            1,
-          );
+          expect(shut.toggle?.y1, "the toggle where it was").toBe(y1);
         }
       } finally {
         await reset(() => textSize("large"));
