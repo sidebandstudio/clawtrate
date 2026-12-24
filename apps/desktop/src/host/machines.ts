@@ -2604,7 +2604,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           });
         },
         openTasks: () => held.inner.openTasks(),
-        computerViewer: () => null,
         away(on) {
           held.away = on;
           held.inner.away?.(on);

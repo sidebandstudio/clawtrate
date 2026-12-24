@@ -379,7 +379,7 @@ describe("Settings › Machines", () => {
     const there = computerSection(studio({}));
     expect(there).toContain('studio<span class="mh-tag">Your bots</span>');
     expect(there).toContain(">Connected<");
-    expect(there).toContain("Bots here work while this Mac is on.");
+    expect(there).toContain("Bots here work while Clawtrate is open and this Mac is awake.");
     // Its row says the wait's stage, as the rail's foot does.
     expect(computerSection(studio({ status: "connecting" }))).toContain(">Connecting…<");
     const long = { since: Date.now() - 3 * 60_000, failed: 2 };

@@ -52,6 +52,6 @@
         - button "Morning digest, Marlow, Wed Nov 18 8:00 AM":
           - time: 8:00 AM
           - strong: Morning digest
-  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - paragraph: Routines on this Mac run only while Clawtrate is open and this Mac is awake.
   - status
 - status

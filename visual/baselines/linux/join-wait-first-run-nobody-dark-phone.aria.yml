@@ -10,7 +10,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots work around the clock on a computer you choose, with the agent you already have.
+  - paragraph: Your bots work on a computer you choose, on your own Claude or ChatGPT plan.
   - text: This app can't be let back in yet It needs a yes on another device, and there isn't one. An administrator of this Mac can make your account an administrator too. Then press Connect again. Your account can be changed back afterwards.
   - button "Connect again"
   - heading "Where your bots live" [level=3]
@@ -22,7 +22,7 @@
       - button "Use studio"
     - listitem:
       - paragraph: This Mac
-      - paragraph: Ready now. Bots work while this Mac is on.
+      - paragraph: Ready now. Bots work while Clawtrate is open and this Mac is awake.
       - button "Use this Mac"
     - listitem:
       - button "Another computer A server or another computer, over SSH or with a setup code"

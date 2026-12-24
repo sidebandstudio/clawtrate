@@ -121,15 +121,11 @@ function missedDay(at: number, clockZone: string, now: number, zone: string | nu
   }).format(at);
 }
 
-export function awayAt(computer: string, dueAt: number, timeZone: string): string {
-  return `${computer} was away at ${clock(dueAt, timeZone)}.`;
-}
-
-/** `computer`: as a sentence names it, "this Mac": it stands after the colon. */
+/** `away`: the computer as a sentence names it, with `awayWords`: it stands after the colon. */
 export function missedRunWords(
   { name, dueAt, timeZone, wallAt }: MissedRun,
   now: number,
-  computer: string,
+  away: string,
 ): string | null {
   const zone = validTimeZone(timeZone);
   // wallAt encodes the local fields in UTC so a change to time-zone rules can't move the run.
@@ -137,7 +133,7 @@ export function missedRunWords(
   const at = wallAt ?? dueAt;
   if (clockZone === null || at == null || !Number.isFinite(new Date(at).getTime())) return null;
   const day = missedDay(at, clockZone, now, zone);
-  return `“${name}” didn't run ${day}: ${awayAt(computer, at, clockZone)}`;
+  return `“${name}” didn't run ${day}: ${away} at ${clock(at, clockZone)}.`;
 }
 
 /** "today 8:00 AM", "tomorrow 8:00 AM", "Fri 9:00 AM", "Nov 20 9:00 AM", "Jan 1, 2035 9:00 AM", in `tz`. */

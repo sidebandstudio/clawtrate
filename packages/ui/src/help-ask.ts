@@ -2,6 +2,9 @@
 // what the app already has of each (its subscription, its folder, the computer it works on) and what
 // the panel just found. The bot that failed comes first, when it can answer; else the first in the
 // sidebar that can. The press is the person's own message, in one fixed sentence.
+//
+// On a subscription at its limit, the panel also says until when, and which other one the bot could
+// use (`limitNote`): the card it was opened from names only one of the same program's.
 import {
   listedBots,
   type Bot,
@@ -9,15 +12,22 @@ import {
   type ClawtrateState,
   type HelpCheck,
 } from "@clawtrate/core";
-import { canStartOn } from "./bots/runs-on-words.ts";
+import { canStartOn, providerName, untilWords } from "./bots/runs-on-words.ts";
+
+/** A bot's name in the person's own words: on one line, in quotes it can't end itself. */
+const quoted = (name: string): string =>
+  `"${name.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").replace(/["“”]/gu, "'")}"`;
 
 export const HELP_ASK_WORDS = {
   ask: (bot: string) => `Ask ${bot} to fix this`,
   message: (bot: string) =>
-    `Get help found a problem with ${bot}. Find out what's wrong, fix what you can and check that it worked.`,
+    `Get help found a problem with ${quoted(bot)}. Find out what's wrong, fix what you can and check that it worked.`,
   /** No bot can take it over: the panel's own repairs come first, where it has one to press. */
   none: (fixable: boolean) =>
     `No bot can answer right now.${fixable ? " Fix this here first." : ""}`,
+  limitUntil: (until: string) => `The limit lasts until ${until}.`,
+  couldUse: (bot: string, others: string) => `${bot} could use ${others}.`,
+  noOther: (bot: string) => `There is no other subscription ${bot} could use now.`,
 } as const;
 
 /** The programs that run a bot with no model chosen (`CHOICE_REQUIRED` in the engine's frames). */
@@ -83,4 +93,28 @@ export function helpAsk(
   const bot = able.find((each) => !asksItself(each));
   if (bot !== undefined) return { bot, text: HELP_ASK_WORDS.message(failed.name) };
   return able.length === 0 ? "none" : null;
+}
+
+const oneOf = new Intl.ListFormat("en-US", { type: "disjunction" });
+
+/** What the panel adds under a limit it found; null while the bot's subscription is at none. */
+export function limitNote(
+  state: Pick<ClawtrateState, "bots" | "accounts" | "help">,
+): string | null {
+  const { accounts, bots, help } = state;
+  const now = help?.checkedAt ?? 0;
+  const bot = bots.find((each) => each.id === help?.subject?.botId);
+  const on = accounts.bindings.find((each) => each.botId === bot?.id)?.account;
+  const out = accounts.accounts.find((each) => each.id === on)?.out;
+  if (bot === undefined || out === undefined) return null;
+  if (out.until !== null && out.until <= now) return null;
+  const others = accounts.accounts
+    .filter((each) => each.id !== on && each.status !== "not-found" && canStartOn(each, now))
+    .map((each) => providerName(each, accounts.accounts));
+  return [
+    ...(out.until === null ? [] : [HELP_ASK_WORDS.limitUntil(untilWords(out.until, now))]),
+    others.length === 0
+      ? HELP_ASK_WORDS.noOther(bot.name)
+      : HELP_ASK_WORDS.couldUse(bot.name, oneOf.format(others)),
+  ].join(" ");
 }

@@ -1,4 +1,4 @@
-// Writes the notices Settings shows for embedded fonts, the desktop viewer, ported code,
+// Writes the notices Settings shows for embedded fonts, React Native WebView, ported code,
 // and bundled mobile libraries. Delegates to tools/credits/src/generate.ts (`pnpm credits:build`).
 
 import { writeFileSync } from "node:fs";

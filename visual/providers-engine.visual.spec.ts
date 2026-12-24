@@ -1142,7 +1142,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await agents("not-found");
       const card = page.getByTestId("agent-missing");
       await expect(card).toContainText("Claude Code isn't on this Mac.");
-      await expect(card.getByRole("button")).toHaveText(["Set up"]);
+      await expect(card.getByRole("button")).toHaveText(["Set up", "Get help"]);
+      await picture(page, `engine-first-run-from-a-chat-missing-dark-${size.name}.png`);
       // Set up, then Ready: the card says so, and offers the run's own Try again.
       await agents("ready");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is ready on this Mac.");
@@ -1156,6 +1157,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(["retryNotRun", "sendAgain"]).toContain(sent[0]!.type);
     });
 
+    test("#1649: Get help on a used-up card opens the panel about that bot and that run", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      const runId = await card.getAttribute("data-run");
+      await keepEveryCommand(page);
+      await card.getByRole("button", { name: "Get help" }).click();
+      await expect(page.getByTestId("get-help-panel")).toBeVisible();
+      expect(await commands(page)).toMatchObject([
+        { type: "helpCheck", subject: { botId: "otto", run: { runId } } },
+      ]);
+    });
+
     test("used up, before the move: which and until when, and Move to in one write", async ({
       page,
     }) => {
@@ -1167,6 +1182,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("button")).toHaveText([
         "Move to Claude Code · Work",
         "View in Providers",
+        "Get help",
       ]);
       await picture(page, `used-up-move-dark-${size.name}.png`);
 
@@ -1434,7 +1450,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await usedUp(page, ["claude:claude", "claude:work"]);
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
-      await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
+      await expect(card.getByRole("button")).toHaveText(["View in Providers", "Get help"]);
       await picture(page, `used-up-dark-${size.name}.png`);
     });
 
@@ -1458,7 +1474,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
-      await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
+      await expect(card.getByRole("button")).toHaveText(["View in Providers", "Get help"]);
       await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
     });
 

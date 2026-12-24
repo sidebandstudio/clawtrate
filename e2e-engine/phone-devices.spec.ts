@@ -248,7 +248,6 @@ test.beforeAll(async ({ browser }) => {
             ? answerPhoneWifiCommand(asked, phone, () => open)
             : session.apply(asked),
         openTasks: () => session.openTasks(),
-        computerViewer: () => session.computerViewer(),
         dispose: () => {
           open = false;
           session.dispose();

@@ -187,7 +187,6 @@ vi.mock("../src/host/runtime.ts", async () => {
       session: () => ({
         apply: async () => undefined,
         openTasks: () => new Set(["task-1"]),
-        computerViewer: () => null,
         dispose() {},
       }),
       handedFile: (stamp: unknown, taskId: string, fileId: string) =>

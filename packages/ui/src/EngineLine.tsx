@@ -6,6 +6,7 @@
 // it proposed is a card to turn on (`BriefProposal`), and a bot team one to review (`TeamProposal`);
 // what others changed of the bot is a quiet line to press (`BotChangedLine`).
 import type { BotChangedPart, EngineLine as Line, MissedRun } from "@clawtrate/core";
+import { awayWords } from "./background-engine.ts";
 import { botChangedWords, thingsIn } from "./bots/changed-words.ts";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
@@ -87,7 +88,11 @@ export function MissedRunLine({
 }) {
   const { connection } = useCardEnv();
   const now = useMinuteClock();
-  const words = missedRunWords(line, now, connection.computer ?? "this computer");
+  const words = missedRunWords(
+    line,
+    now,
+    `${connection.computer ?? "this computer"} ${awayWords(connection)}`,
+  );
   if (words === null) return null;
   return (
     <RunMissed line={line} announce={announce}>

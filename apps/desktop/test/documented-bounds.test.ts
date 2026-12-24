@@ -9,7 +9,6 @@ import {
   ACCOUNTS,
   APPROVAL,
   type Bound,
-  COMPUTER,
   CREATION,
   hostWorstCase,
   hostWorstTotal,
@@ -46,8 +45,6 @@ import * as bridge from "../../../packages/core/src/bridge.ts";
 import * as chatFiles from "../../../packages/core/src/chat-files.ts";
 import * as claudeCode from "../../../packages/core/src/claude-code.ts";
 import * as diagnostics from "../../../packages/core/src/diagnostics.ts";
-import * as computer from "../../../packages/core/src/computer.ts";
-import * as desktop from "../../../packages/core/src/desktop.ts";
 import * as fileNames from "../../../packages/core/src/file-names.ts";
 import * as files from "../../../packages/core/src/files.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
@@ -221,7 +218,6 @@ const stateParts: Row[] = [
     ],
     size(S, "usage"),
   ],
-  ["Gateway computer", [max(COMPUTER, "panes")], size(S, "computer")],
   ["Bot names", [max(S, "botNames")], size(S, "botNames")],
   ["Bot name changes", [max(S, "botNameRecord.changes")], size(S, "botNameRecord")],
   [
@@ -323,8 +319,6 @@ const constantModules = {
   bridge,
   chatFiles,
   claudeCode,
-  computer,
-  desktop,
   diagnostics,
   fileNames,
   files,

@@ -107,7 +107,6 @@ async function connections(page: Page, first: (owner: Owner) => Promise<void> = 
                 ? google.answer(pressed, () => open)
                 : session.apply(pressed)) as BridgeSession["apply"],
             openTasks: () => session.openTasks(),
-            computerViewer: () => session.computerViewer(),
             dispose: () => {
               open = false;
               google.check();

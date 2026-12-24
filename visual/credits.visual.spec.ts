@@ -39,7 +39,6 @@ test.describe("credits and licenses behaviour", () => {
     const settings = await openCredits(page, "dark");
     await expect(settings.getByRole("link", { name: "OpenClaw" })).toBeVisible();
     await expect(settings.getByRole("link", { name: "T3 Code" })).toBeVisible();
-    await expect(settings.getByRole("link", { name: "noVNC" })).toBeVisible();
     await expect(settings.getByRole("link", { name: "pdf.js" })).toBeVisible();
 
     const filter = settings.getByTestId("credits-filter");

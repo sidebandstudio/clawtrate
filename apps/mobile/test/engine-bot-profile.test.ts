@@ -7,7 +7,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AttachmentStore, createStore, type Bot, type BridgeCommand } from "@clawtrate/core";
+import {
+  AttachmentStore,
+  createStore,
+  QUIET_HOURS_DEFAULT,
+  type Bot,
+  type BridgeCommand,
+} from "@clawtrate/core";
 import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
@@ -478,9 +484,9 @@ describe("a bot's profile on the engine", () => {
   it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
     const chosen = await pip();
     const permission = createStore<Permission | null>("undetermined");
-    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    const choices = createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT });
     const setBot = vi.fn((botId: string, on: boolean) =>
-      choices.set({ offKinds: [], off: on ? [] : [botId] }),
+      choices.set({ ...choices.get(), off: on ? [] : [botId] }),
     );
     runtime.mockReturnValue({ ...runtime(), push: { permission, choices, setBot } });
     const view = await profile(chosen);

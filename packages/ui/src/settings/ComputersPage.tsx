@@ -235,7 +235,7 @@ export function ComputersList({
                       computersWords.thisDevice
                     ) : (
                       <>
-                        {hereOffOf(machine)}
+                        {hereOffOf(machine, connection)}
                         {/* No full stop where bots or its state follow on the same line. */}
                         {named === null &&
                           (stateOf(machine, null) ? <span className="mh-stop">.</span> : ".")}
