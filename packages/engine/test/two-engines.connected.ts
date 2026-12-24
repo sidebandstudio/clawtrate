@@ -8,8 +8,9 @@
 // It covers what the home's record and the other side's own journal say of each run, and a file sent
 // from the other computer, with what either side keeps of one that didn't come whole. It covers too
 // what the home has of a bot that the other computer's own engine moved there, also when that engine
-// was killed part way and moved it again. It doesn't cover a real network, a Mac going to sleep, two
-// operating systems, two clocks, or the encrypted connection on a local network.
+// was killed part way and moved it again, and what is left on both sides once the other computer is
+// removed at home. It doesn't cover a real network, a Mac going to sleep, two operating systems, two
+// clocks, or the encrypted connection on a local network.
 //
 // Not part of `pnpm test`: it needs the releases' sources prepared first, which needs the network,
 // and it waits out the engines' own time limits. `.github/workflows/two-engines.yml` runs it. Here:
@@ -37,7 +38,7 @@ import { CARRY_PART_BYTES } from "../src/carry.ts";
 import { cutOffLine } from "../src/remote.ts";
 import { STOP_UNCONFIRMED } from "../src/turns/runner.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
-import { INCOMING_FOLDER } from "../src/work.ts";
+import { INCOMING_FOLDER, JOINED_FILE } from "../src/work.ts";
 import { road } from "./two-engines-road.ts";
 
 type Frame = Record<string, unknown>;
@@ -234,6 +235,8 @@ interface Did {
   /** Where the bot works, and whether what it was told as it started names `send_file`. */
   folder?: string;
   toldToSend?: boolean;
+  /** Where its program reaches the engine's tools, and with what. */
+  tools?: { url: string; bearerToken: string };
 }
 
 /** What an engine prints once it has started. */
@@ -309,12 +312,39 @@ async function joined(sides: Sides) {
       },
       saw,
     );
-  return { atHome, away, did, way, engineId, me, last, saw, run, connected };
+  const joinFile = join(away, "user", ".clawtrate-work", JOINED_FILE);
+  const { token } = JSON.parse(readFileSync(joinFile, "utf8")) as { token: string };
+  return {
+    ...{ atHome, away, did, way, engineId, me, last, saw, run, connected },
+    /** A person at home removes the other computer. */
+    async remove() {
+      const [machine] = (await me.ask("read", "machines.list")).value as Frame[];
+      expect(await me.ask("call", "machine.remove", { machineId: machine!.id })).toMatchObject({
+        value: null,
+      });
+      expect((await me.ask("read", "machines.list")).value).toEqual([]);
+    },
+    /** The other computer has let go of its join, and what it joined with opens nothing at home. */
+    async leftHome() {
+      await waitFor("the join to be gone there", () => !existsSync(joinFile) || undefined, saw);
+      const socket = new WebSocket(`ws://${address}/ws`);
+      onTestFinished(() => socket.terminate());
+      const said: Frame[] = [];
+      socket.on("message", (data) => said.push(JSON.parse(String(data)) as Frame));
+      socket.on("error", () => {});
+      socket.on("open", () =>
+        socket.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token })),
+      );
+      await waitFor("the home to answer what it joined with", () => said[0], saw);
+      expect(said[0]!.t).toBe("refused");
+    },
+  };
 }
 
 /** The two sides, joined over the road, with Pip at home and a chat of its own. */
 async function pair(sides: Sides = {}) {
-  const { atHome, away, did, way, me, last, saw, run, connected } = await joined(sides);
+  const both = await joined(sides);
+  const { atHome, away, did, way, me, last, saw, run, connected } = both;
   run(["work"]);
   const machine = await connected();
   const { botId, taskId } = await me.makePip();
@@ -329,7 +359,7 @@ async function pair(sides: Sides = {}) {
     return shown;
   };
   return {
-    ...{ road: way, done, look },
+    ...{ road: way, done, look, remove: both.remove, leftHome: both.leftHome },
     /** Asks the home to have the bot work on the other computer. */
     place: async () => {
       const on = { botId, worksOn: machine.id, subscription: "codex" };
@@ -632,6 +662,91 @@ describe(
   },
 );
 
+/** What a program on the other computer gets from the engine's tools, as the bot's own reaches them. */
+const toolsAnswer = ({ url, bearerToken }: NonNullable<Did["tools"]>): Promise<number | "none"> =>
+  fetch(url, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${bearerToken}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  }).then(
+    ({ status }) => status,
+    () => "none",
+  );
+
+describe("the other computer removed at home", { timeout: 300_000 }, () => {
+  it("#2531: during a run, with nothing passing, the run ends at home at once, and no program there reaches the home again", async () => {
+    const at = await placed();
+    await longRun(at);
+    const tools = at.there()[0]!.tools!;
+    expect(await toolsAnswer(tools)).toBe(200);
+    at.road.silence();
+    const asked = toolsAnswer(tools);
+    await at.remove();
+    expect(await at.run(0, ["failed", "finished", "stopped"])).toMatchObject({
+      status: "failed",
+      // Its name went with it.
+      failureMessage: cutOffLine(),
+    });
+    at.road.open();
+    await at.until("the run to end there", () => endings(at, LONG)[0]);
+    await at.leftHome();
+    expect(await asked).not.toBe(200);
+    expect(await toolsAnswer(tools)).toBe("none");
+    expect(starts(at)).toEqual([LONG]);
+    expect(at.here()).toEqual([]);
+  });
+
+  it("#2531: while a bot there sends a file, nothing of the file stays at home or on its way there", async () => {
+    const at = await placed();
+    await halfSent(at);
+    await at.remove();
+    await at.run(0, ["failed"]);
+    expect(at.kept()).toEqual([]);
+    at.road.open();
+    await at.until("the run to end there", () => endings(at, SEND)[0]);
+    await at.leftHome();
+    expect(await at.sent()).toEqual([]);
+    expect(at.kept()).toEqual([]);
+    nothingHalfThere(at);
+  });
+
+  it("#2531: while its own engine moves a bot, the bot stays there whole and works, and the one at home starts nothing", async () => {
+    const at = await withOwnEngine();
+    const own = await at.startOwn();
+    const from = await at.pip(own);
+    const large = join(at.folder, "bots", from, "memory", "large.md");
+    mkdirSync(dirname(large), { recursive: true });
+    writeFileSync(large, "a".repeat(900_000));
+    at.way.silenceAfter(600_000);
+    await at.move(own, from);
+    await waitFor("half of the bot to pass", () => at.way.silent() || undefined, at.saw);
+    await at.remove();
+    at.way.open();
+    expect(await at.ended(own)).toMatchObject({ state: "stopped", moved: 0 });
+    await at.leftHome();
+
+    const pip = (await own.me.shell()).bots.find(({ id }) => id === from);
+    expect(pip).toMatchObject({ status: "ready" });
+    expect(readFileSync(join(at.folder, "bots", from, "notes.txt"), "utf8")).toBe("Draft.");
+    expect(readFileSync(large, "utf8")).toHaveLength(900_000);
+    const [taskId] = await own.me.done("task.create", { botId: from, title: "Next", text: HELLO });
+    await waitFor(
+      "Pip to work on its own engine",
+      async () => (await own.me.task(taskId!)).turns.find(({ status }) => status === "finished"),
+      at.saw,
+    );
+    const [landing] = await at.pips();
+    expect(
+      await at.me.ask("command", "task.create", { botId: landing!.id, title: "Next", text: HELLO }),
+    ).toMatchObject({ ok: false });
+    expect(at.did(at.atHome)).toEqual([]);
+  });
+});
+
 /** The other computer with an engine of its own, which keeps Pip and moves Pip home. */
 async function withOwnEngine(sides: Sides = {}) {
   const at = await joined(sides);
@@ -743,6 +858,18 @@ async function movedHome(at: Awaited<ReturnType<typeof withOwnEngine>>, from: st
 describe("a bot moved from the other computer's own engine", { timeout: 300_000 }, () => {
   it("#2531: it lives at home with its chat, memory and routine, and works on the other computer in its own folder", async () => {
     const at = await withOwnEngine();
+    const own = await at.startOwn();
+    const from = await at.pip(own);
+    await at.move(own, from);
+    expect(await at.ended(own)).toMatchObject({ state: "moved", moved: 1 });
+    await movedHome(at, from);
+  });
+
+  it.each<[string, Sides]>([
+    ["the home", { home: NEWEST }],
+    ["the other computer", { there: NEWEST }],
+  ])(`#2531: it does so too with ${NEWEST.tag} on %s`, async (_where, sides) => {
+    const at = await withOwnEngine(sides);
     const own = await at.startOwn();
     const from = await at.pip(own);
     await at.move(own, from);
