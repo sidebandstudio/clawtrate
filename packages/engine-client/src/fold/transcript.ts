@@ -610,8 +610,14 @@ function handedOfItem(
   };
 }
 
-/** A bot's change to one of the person's settings says, once undone, what Undo put back. */
-const settingWords = ({ text, change }: Message): string => change?.undoneText ?? text;
+/**
+ * The words of a message that isn't a bot's: the engine's as it wrote them. A bot's change to one of
+ * the person's settings says, once undone, what Undo put back, and whoever started a main chat that
+ * is somebody else's reads that it was them.
+ */
+const toldWords = ({ text, change, line }: Message): string =>
+  change?.undoneText ??
+  (line?.kind === "main-started" && line.you ? "You started a new main chat." : text);
 
 /** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
 const settingChangeOf = ({
@@ -681,7 +687,7 @@ function itemOf(
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
-        : { kind: "text", text: answer?.words ?? settingWords(message) },
+        : { kind: "text", text: answer?.words ?? toldWords(message) },
     ],
     model: null,
     messageId: message.id,
@@ -1357,9 +1363,13 @@ function staticFoldOf(
     if (from !== null) incoming.push(from);
     if (turn !== undefined && own) {
       outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message)));
-    } else if (message.line && drawnLine(message.line, message.id) === null) {
+    } else if (
+      message.line &&
+      message.line.kind !== "main-started" &&
+      drawnLine(message.line, message.id) === null
+    ) {
       // A system line is drawn from its fields, in place: one of a kind this build does not draw
-      // is left out (`drawnLine`).
+      // is left out (`drawnLine`). Who started a main chat is said in words alone (`toldWords`).
       continue;
     } else if (message.role === "system" && message.text === RESTARTED_LINE) {
       // The run an earlier engine's restart stopped says so itself (`restarted`).
