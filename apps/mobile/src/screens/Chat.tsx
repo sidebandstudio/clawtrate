@@ -1401,6 +1401,7 @@ export function Chat({
               writes: sends,
               bots: state.bots,
               on: machine,
+              machines: state.workMachines,
               mac: allowedOn(state.connection),
               modelChanges: visibleChanges,
             }),
