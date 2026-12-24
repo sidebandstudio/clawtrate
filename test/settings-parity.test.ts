@@ -455,9 +455,10 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       "retryBotHome",
       "useBotHome",
     ]);
-    // A new key for this computer's engine: a person there says yes to it, never a bot.
+    // A new key for this computer's engine, and turning Tailscale on or off for it, which opens it
+    // to the person's whole tailnet: a person there says yes to it, never a bot.
     const keys = parity.person.filter(is(isPhoneWifiCommand));
-    expect(keys).toEqual(["engineKeyRenew"]);
+    expect(keys).toEqual(["engineKeyRenew", "phoneTailscaleCode", "phoneTailscaleOff"]);
     // Which device is the owner's own: they say so themselves, never a bot.
     const marks = parity.person.filter(
       (action) => is(isPairedDeviceCommand)(action) || is(isOwnMarkCommand)(action),

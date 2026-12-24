@@ -511,6 +511,30 @@ jobs:
         run: pnpm exec vitest run apps/desktop/test/windows-secure-storage.test.ts
         env:
           CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS: "1"
+      # Skipped elsewhere: Tailscale's command line found only at its installer's full path, in a
+      # Program Files folder of the test's own, and run there with no shell and within its time and
+      # output bounds; the engine's entry added and removed through it, a device let in by its host
+      # and revoked, and another program's entry left as it was. Tailscale is a stand-in, Node's own
+      # program under its name, and a decoy on the PATH must never run. A run that skips a case
+      # passes, so the count is checked: each of the 25 must run and pass.
+      - name: Check the engine's entry on Tailscale on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/tunnel-windows.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\tunnel.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\tunnel.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 25 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 25 cases for the engine's entry on Tailscale on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
+      # With Tailscale from the desktop app's host to a second app: the same stand-in reached
+      # through Tailscale's Windows starter, a code made by the host, a second app paired over TLS
+      # for the stand-in's name, the same history after the engine starts again, then Remove and
+      # Turn off Tailscale. The count is checked as above.
+      - name: Check With Tailscale from the desktop host to a second app on Windows
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/tailscale-pairing.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\tailscale-pairing.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\tailscale-pairing.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 1 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 1 case for With Tailscale from the desktop host to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
         timeout-minutes: 5

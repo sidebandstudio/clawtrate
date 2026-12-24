@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { phoneWifiHost, type OwnerEngine } from "../src/host/phone-wifi.ts";
 import { answerOtherComputerCommand, givenSetupLink } from "../src/main/other-computer-commands.ts";
 import {
   deviceNameOf,
@@ -1098,6 +1099,49 @@ describe("bots on another computer", () => {
     expect(givenSetupLink(" CLAWTRATE://enroll?secret=x\n")).toBe("clawtrate://enroll?");
     expect(deviceNameOf("Studio-Mac.local")).toBe("Studio-Mac");
     expect(deviceNameOf("\n")).toBe("Clawtrate Desktop");
+  });
+});
+
+describe("#2112: With Tailscale on this computer", () => {
+  it("discards the route after switching away and back with the same local connection", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+    );
+    const tunnel = { looking: false, working: false, available: true, on: false };
+    const route = Promise.withResolvers<unknown>();
+    const calls: string[] = [];
+    const owner: OwnerEngine = {
+      get state() {
+        return { connection: { ...local.client.state.connection, tunnel } };
+      },
+      async call(kind) {
+        calls.push(kind);
+        return route.promise;
+      },
+      onDevicePaired: () => () => {},
+    };
+    const host = phoneWifiHost(owner, {
+      isLocal: () => runtime.devicesOn()?.client === local.client,
+      subscribe: runtime.client.store.subscribe,
+    });
+    onTestFinished(() => host.stop());
+    const { gatewayId, hello } = local.client.state.connection;
+    const ask = () => host.tailscaleCode(gatewayId!, () => true);
+    const pending = ask();
+    expect(calls).toEqual(["tunnel.on"]);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    await runtime.use("this");
+    expect(local.client.state.connection.hello).toBe(hello);
+    route.resolve({ result: "on", host: "homelab.pictures-only.ts.net" });
+    expect(await pending).toEqual({ kind: "failed", reason: "refused" });
+    await runtime.use("other");
+    await connectedTo(runtime, "studio");
+    expect(await ask()).toEqual({ kind: "failed", reason: "refused" });
+    expect(calls).toEqual(["tunnel.on"]);
   });
 });
 

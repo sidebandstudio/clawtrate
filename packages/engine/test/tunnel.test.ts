@@ -210,7 +210,7 @@ describe("the look", () => {
 
   it("is not supported on a system it does not look on, and runs nothing there", async () => {
     const state = stand();
-    state.starter.platform = "win32";
+    state.starter.platform = "freebsd";
     const { tunnel } = tunnelWith(state);
     tunnel.followed();
     await settle();

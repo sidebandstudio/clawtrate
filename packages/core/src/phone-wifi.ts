@@ -1,7 +1,8 @@
 // A phone on the same Wi-Fi as this computer: the desktop app on its own engine turns the engine's
 // listener on the local network on and makes a code for it, says when a phone joined with that
-// code, removes it, and turns sharing off. The host answers these for the app's own page only; a
-// window only says what was pressed.
+// code, removes it, and turns sharing off. With Tailscale, the same for the engine's entry in
+// Tailscale, turned off on its own. The host answers these for the app's own page only; a window
+// only says what was pressed.
 
 /** The engine on the local network, as the owner's connection shows it. */
 export type LanState = {
@@ -67,3 +68,66 @@ export type PhoneAddressCode =
 
 /** The longest typed address the host reads. */
 export const MAX_PHONE_ADDRESS_CHARS = 300;
+
+/** Why the engine's look says Tailscale can't serve it, as its owner's connection shows it. */
+export type TunnelLookReason =
+  | "not-found"
+  | "not-signed-in"
+  | "not-running"
+  | "no-https"
+  | "version"
+  | "not-supported"
+  | "failed";
+
+/**
+ * Tailscale on this computer, as the engine last looked at it: absent from an engine that has no
+ * tunnel. Anyone sees `on` and `available`; the rest is its owner's alone. Never its name, its
+ * address or its command.
+ */
+export type TunnelState = {
+  /** To the owner: until the first look ends, and while a look runs. */
+  looking?: boolean;
+  /** To the owner: while the engine turns its entry on or off. */
+  working?: boolean;
+  available: boolean;
+  /** To the owner: while it isn't available, why, when the look said. */
+  reason?: TunnelLookReason;
+  /** While an entry in Tailscale serves the engine. */
+  on: boolean;
+  /** To the owner, with `on`: whether the engine added that entry; one it didn't is removed only by hand. */
+  ours?: boolean;
+};
+
+/**
+ * Why With Tailscale made no code: the look's reasons; `no-port`, every port it may use serves
+ * something else; `pending`, its entry isn't seen yet; `slow`, Tailscale took too long; `refused`,
+ * the engine refused (it has no tunnel, or is closing); `busy`, the app's last ask is still under
+ * way.
+ */
+export type TailscaleProblem =
+  | TunnelLookReason
+  | "no-port"
+  | "pending"
+  | "slow"
+  | "refused"
+  | "busy";
+
+/**
+ * With Tailscale: the engine's entry turned on, when it isn't, and a code made for the address
+ * Tailscale serves it at, once the engine has seen that entry. Or why not, as a kind: with the
+ * engine's key gone or unreadable, its entry may be on and no code is made.
+ */
+export type PhoneTailscaleCode =
+  | Extract<PhoneWifiCode, { kind: "made" }>
+  | KeyMissing
+  | { kind: "failed"; reason: TailscaleProblem };
+
+/**
+ * Turn off Tailscale: the engine's own entry removed, or none was there. `left`: the entry that
+ * serves the engine was changed since the engine added it, or the engine never added it, so it
+ * stays as it is.
+ */
+export type TailscaleOff =
+  | { kind: "off" }
+  | { kind: "left"; entry: "changed" | "not-ours" }
+  | { kind: "failed"; reason: Exclude<TailscaleProblem, "no-port" | "pending"> };

@@ -511,7 +511,8 @@ describe("the plan", () => {
     expect(client.shards).toHaveLength(5);
     for (const event of ["pull_request", "merge_group"]) {
       const run = { event, files: [helper, test] };
-      expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true });
+      // And the windows job, whose check of With Tailscale to a second app loads the helper.
+      expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true, windows: true });
       expect(unitJobs(run)).toEqual(client);
       expect(unitJobs({ event, files: [source] })).toEqual(client);
       expect(

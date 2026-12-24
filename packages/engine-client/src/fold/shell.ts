@@ -13,6 +13,8 @@ import type {
   TaskAskingAction,
   TaskFast,
   TaskStatus,
+  TunnelLookReason,
+  TunnelState,
   WorkMachine,
 } from "@clawtrate/core";
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
@@ -21,11 +23,13 @@ import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
 import {
   offeredBy,
+  type DeviceTunnel,
   type Shell,
   type ShellAgent,
   type ShellBot,
   type ShellMachine,
   type ShellTask,
+  type ShellTunnel,
 } from "@clawtrate/engine/wire";
 import { cardId, settingAsked } from "./cards.ts";
 
@@ -443,10 +447,11 @@ export function foldShell(
   const lan = shell.lan && { on: shell.lan.on, listening: shell.lan.listening, ...why, ...port };
   const held$ = state.connection.lan;
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
-  // Tailscale, once the engine could look: before, and when a look failed, it isn't known.
-  const { on = false, available = false, reason } = shell.tunnel ?? {};
-  const looked = available || (reason !== undefined && reason !== "failed");
-  const tunnel = looked ? { on, available } : undefined;
+  // Tailscale: to the engine's owner, all the shell says of it but its name and its command; to
+  // anyone else, and from an engine that sent only a device's part, whether it serves the engine
+  // and could, once the engine could look.
+  const full = shell.tunnel !== undefined && "looking" in shell.tunnel ? shell.tunnel : undefined;
+  const tunnel = owner && full ? tunnelOf(full) : lookedTunnel(shell.tunnel);
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
   const makesNone = shell.cantMakeBots === true;
@@ -509,4 +514,34 @@ export function foldShell(
           },
         }),
   };
+}
+
+const LOOK_REASONS: readonly TunnelLookReason[] = [
+  "not-found",
+  "not-signed-in",
+  "not-running",
+  "no-https",
+  "version",
+  "not-supported",
+  "failed",
+];
+
+/**
+ * The shell's tunnel as anyone but the owner keeps it: whether it serves the engine and could, once
+ * the engine could look. Before, and when a look failed, it isn't known.
+ */
+function lookedTunnel(tunnel: ShellTunnel | DeviceTunnel | undefined): TunnelState | undefined {
+  const { on = false, available = false, reason } = tunnel ?? {};
+  const looked = available || (reason !== undefined && reason !== "failed");
+  return looked ? { on, available } : undefined;
+}
+
+/** The shell's tunnel as the owner's state keeps it; a reason this app doesn't know is `failed`. */
+function tunnelOf(tunnel: ShellTunnel | undefined): TunnelState | undefined {
+  if (tunnel === undefined) return undefined;
+  const { looking, working, available, on } = tunnel;
+  const known = LOOK_REASONS.find((each) => each === tunnel.reason);
+  const reason = tunnel.reason === undefined ? {} : { reason: known ?? "failed" };
+  const ours = on && tunnel.ours !== undefined ? { ours: tunnel.ours } : {};
+  return { looking, working, available, ...reason, on, ...ours };
 }

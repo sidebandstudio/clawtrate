@@ -151,6 +151,8 @@
     "ownMarkEnd",
     "ownMarkTerminal",
     "pairedDeviceMark",
+    "phoneTailscaleCode",
+    "phoneTailscaleOff",
     "removeBotReference",
     "removeBotTeam",
     "removeGoogleAccess",

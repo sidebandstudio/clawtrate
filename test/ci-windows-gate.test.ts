@@ -83,6 +83,15 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: ["vitest.config.ts"],
   },
   {
+    step: "vitest run ./packages/engine/test/tunnel-windows.test.ts",
+    // As for the attachments: the walk stops at packages/, so the files it imports from test/ are named here.
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
+    step: "vitest run ./apps/desktop/test/tailscale-pairing.test.ts",
+    uses: ["vitest.config.ts", "test/run-temp.ts"],
+  },
+  {
     step: "pnpm test:desktop-updates",
     uses: ["playwright.updates.config.ts", "e2e-updates", ...APP],
   },

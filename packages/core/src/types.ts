@@ -33,7 +33,7 @@ import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
-import type { LanState, PhoneJoined } from "./phone-wifi.ts";
+import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
 import type { MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
 import type { ComputerAsks } from "./computer-asks.ts";
@@ -346,10 +346,11 @@ export type ConnectionState = {
   /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
   lan?: LanState;
   /**
-   * On the engine: whether Tailscale serves it, and whether it could. Absent until the engine has
-   * looked, and from one that can't.
+   * On the engine: whether Tailscale serves it, and whether it could. Absent from one that can't.
+   * To its owner, there from the engine's first look on, with the rest of `TunnelState`; to anyone
+   * else, only once the engine has looked.
    */
-  tunnel?: { on: boolean; available: boolean };
+  tunnel?: TunnelState;
   /** On the engine: its owner marked this device as theirs. Never on their own app (`scopes`). */
   ownersDevice?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */

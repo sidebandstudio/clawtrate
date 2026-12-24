@@ -1,0 +1,31 @@
+- status
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other apps" [level=4]
+  - text: Connect a phone Makes a setup code to scan.
+  - button "Make a code"
+  - dialog "Connect a phone":
+    - heading "Connect a phone" [level=2]
+    - button "Close"
+    - paragraph: A phone needs a way to reach this Mac.
+    - text: On the same Wi-Fi
+    - button "About On the same Wi-Fi"
+    - text: Your phone connects when it's on the same Wi-Fi as this Mac.
+    - button "Turn on, Wi-Fi": Turn on
+    - text: With Tailscale
+    - button "About With Tailscale"
+    - text: Your phone connects from anywhere when it uses Tailscale too.
+    - button "Turn on, Tailscale": Turn on
+    - button "Have a secure address?"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: iPhone Last seen yesterday 5:40 PM · Joined Nov 13, 5:40 PM
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - status
+- status

@@ -227,6 +227,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   briefs: params.get("briefs") === "on",
   briefTurnOn: params.get("briefon"),
   wifi: params.get("wifi"),
+  tailscale: params.get("tailscale"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
   paired: params.get("paired"),

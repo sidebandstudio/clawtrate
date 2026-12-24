@@ -1090,7 +1090,6 @@ async function startOnEngine(): Promise<boolean> {
   // What only the app's own engine has: its quit, its menu bar item and login item, and its owner.
   if (!started.joined) {
     thisMac = started.client;
-    thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
     thisMacGoogle = started.google ?? null;
     started.client.store.subscribe(google.check);
   }
@@ -1116,6 +1115,13 @@ async function startOnEngine(): Promise<boolean> {
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
+  // Its owner's phone codes, for the window only while it shows this computer's own bots.
+  if (!started.joined) {
+    thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine, {
+      isLocal: () => engine?.devicesOn()?.client === started.client,
+      subscribe: engine.client.store.subscribe,
+    });
+  }
   // A window that turns to another computer ends a Google sign-in on this one.
   engine.client.store.subscribe(google.check);
   // A change to the person's computers a bot asked an engine for, carried out by this app itself.
@@ -2045,6 +2051,7 @@ app.on("before-quit", (event) => {
   // the transport's own grace before it kills one), and so does a wait for a yes on this Mac.
   if (!engineStopped && engineProcess) {
     event.preventDefault();
+    thisMacPhone?.stop();
     const stopping = engineProcess;
     void Promise.race([
       Promise.all([engine?.close(), backgroundEngine?.quit()]).catch(() => {}),

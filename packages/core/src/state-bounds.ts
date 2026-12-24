@@ -9,7 +9,7 @@ import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import type { ComputerAsk, ComputerAsks } from "./computer-asks.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
-import type { LanState, PhoneJoined } from "./phone-wifi.ts";
+import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
 import {
   MAX_JOIN_COMMAND_CHARS,
   MAX_JOIN_REQUESTS,
@@ -1721,7 +1721,14 @@ const connection = object<ConnectionState>()({
     files: NUMBER,
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
-  tunnel: object<NonNullable<ConnectionState["tunnel"]>>()({ on: FLAG, available: FLAG }),
+  tunnel: object<TunnelState>()({
+    looking: FLAG,
+    working: FLAG,
+    available: FLAG,
+    reason: ENUM,
+    on: FLAG,
+    ours: FLAG,
+  }),
   ownersDevice: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: joinWait,
