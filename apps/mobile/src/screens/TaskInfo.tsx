@@ -29,7 +29,6 @@ import {
   type ViewStyle,
 } from "react-native";
 import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
-import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { workPlace } from "../../../../packages/ui/src/bots/works-on-words.ts";
@@ -47,7 +46,6 @@ import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { BackButton } from "../components/Top.tsx";
-import { TaskComputer } from "../components/TaskComputer.tsx";
 import { VirtualScreen } from "../components/VirtualScreen.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
@@ -766,7 +764,6 @@ export function TaskInfo({
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
   const [file, setFile] = useState<FileSelection | null>(attachment ?? null);
   const [pickingModel, setPickingModel] = useState(false);
-  const [computerExpanded, setComputerExpanded] = useState(false);
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
   // On the engine a model goes by its name (desk rule 16).
@@ -843,9 +840,6 @@ export function TaskInfo({
     file: FileSelection | null,
     backLabel: string,
     preview = false,
-    computerRow?: ReactNode,
-    computerSignIn?: ReactNode,
-    scrollComputerRow = false,
   ) => {
     const content = (
       <ScrollView
@@ -866,12 +860,10 @@ export function TaskInfo({
                 : "task-info-details"
         }
       >
-        {scrollComputerRow && computerRow}
-        {computerSignIn}
         {!navBar && (
           <LevelTitle
             text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
-            active={!preview && !computerSignIn}
+            active={!preview}
           />
         )}
         {file ? (
@@ -1099,7 +1091,7 @@ export function TaskInfo({
     return (
       <ScreenFrame
         top={!navBar}
-        rail={rail && !computerExpanded}
+        rail={rail}
         pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
         style={{ flex: 1, backgroundColor: c.bg }}
       >
@@ -1109,14 +1101,7 @@ export function TaskInfo({
           </ClockRow>
         )}
         {!preview && status}
-        {computerSignIn ? (
-          <KeyboardPadding style={{ flex: 1 }}>{content}</KeyboardPadding>
-        ) : (
-          <>
-            {!scrollComputerRow && computerRow}
-            {content}
-          </>
-        )}
+        {content}
       </ScreenFrame>
     );
   };
@@ -1148,7 +1133,7 @@ export function TaskInfo({
           }
         />
       )}
-      {vertical && !computerExpanded && (
+      {vertical && (
         <VerticalBar
           actions={[barBack(pickingModel ? "Back to task info" : redact(back), goBack)]}
         />
@@ -1156,7 +1141,7 @@ export function TaskInfo({
       <SwipeBack
         page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, fileKey])}
         left={left}
-        onBack={computerExpanded || (ownScreen && start && !pickingModel) ? undefined : goBack}
+        onBack={ownScreen && start && !pickingModel ? undefined : goBack}
         onPreview={start && !pickingModel ? onPreviewChat : undefined}
         preview={
           pickingModel
@@ -1175,7 +1160,7 @@ export function TaskInfo({
         {pickingModel && task ? (
           <ScreenFrame
             top={!navBar}
-            rail={rail && !computerExpanded}
+            rail={rail}
             pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
           >
@@ -1213,20 +1198,6 @@ export function TaskInfo({
               )}
             </View>
           </ScreenFrame>
-        ) : task &&
-          !attachment &&
-          start &&
-          (computerExpanded || state.computer?.desktop === true) ? (
-          <TaskComputer
-            key={task.key}
-            state={state}
-            opened={opened}
-            taskKey={task.key}
-            onExpanded={setComputerExpanded}
-            pane={besideChat ? "list" : left > 0 ? "detail" : undefined}
-          >
-            {(row, signIn, scrollRow) => page(folder, file, back, false, row, signIn, scrollRow)}
-          </TaskComputer>
         ) : (
           page(folder, file, back)
         )}

@@ -11,11 +11,6 @@
       "shipsIn": ["desktop", "mobile", "engine"],
       "files": [
         {
-          "repoPath": "packages/core/src/desktop.ts",
-          "upstream": "src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)",
-          "shipsIn": ["desktop", "mobile"]
-        },
-        {
           "repoPath": "packages/import/src/home.ts",
           "upstream": "src/gateway/agent-list.ts, src/agents/agent-roster.ts, src/agents/agent-scope-config.ts (the gateway's own agent: resolveGatewayAgentSelectionState, v2026.10.6)",
           "shipsIn": []
@@ -723,7 +718,7 @@
           "name": "OpenClaw",
           "url": "https://github.com/openclaw/openclaw",
           "license": "MIT",
-          "credit": "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw."
+          "credit": "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw."
         },
         {
           "name": "T3 Code",
@@ -736,12 +731,6 @@
     {
       "title": "Viewers, parsers, and cryptography",
       "items": [
-        {
-          "name": "noVNC",
-          "url": "https://github.com/novnc/noVNC",
-          "license": "MPL-2.0",
-          "credit": "The noVNC authors build the VNC viewer used to watch and control a computer from the iPhone app, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT)."
-        },
         {
           "name": "pdf.js",
           "url": "https://github.com/mozilla/pdf.js",

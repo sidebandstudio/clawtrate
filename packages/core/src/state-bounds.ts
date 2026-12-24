@@ -188,8 +188,6 @@ import {
   type SidebarState,
 } from "./sidebar.ts";
 import type { Digest } from "./bounds.ts";
-import { MAX_COMPUTER_PANES, type ComputerPane, type ComputerState } from "./computer.ts";
-import type { DesktopPane } from "./desktop.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
@@ -2045,21 +2043,6 @@ const retentionAlarm = object<ClawtrateState["retention"]>()({
   near: FLAG,
 });
 
-/** The gateway's own computer on the iPhone (`computer.ts`): codes and plain facts, never a ticket. */
-const computerPane = object<ComputerPane>()({
-  key: ID,
-  desktop: object<DesktopPane>()({
-    status: ENUM,
-    asks: ENUM,
-    control: FLAG,
-    refused: FLAG,
-    n: NUMBER,
-  }),
-});
-export const COMPUTER = object<ComputerState>()({
-  desktop: FLAG,
-  panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
-});
 // Provider accounts (accounts.ts). Nothing here holds a credential or anything typed.
 const account = object<GatewayAccount>()({
   id: ID,
@@ -2415,7 +2398,6 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     kept: ENUM,
     open: list(MAX_OPEN_QUESTIONS, object<OpenQuestion>()({ key: ID, session: ID, since: NUMBER })),
   }),
-  computer: COMPUTER,
   help: HELP,
   computerUseUndo: object<ComputerUseUndo>()({
     taskKey: ID,

@@ -364,7 +364,6 @@ test.beforeAll(async ({ browser }) => {
           return answer;
         },
         openTasks: () => session.openTasks(),
-        computerViewer: () => session.computerViewer(),
         dispose: () => {
           open = false;
           session.dispose();

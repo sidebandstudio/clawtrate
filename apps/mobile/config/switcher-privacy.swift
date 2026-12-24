@@ -3,11 +3,10 @@
   // iOS writes the app switcher's snapshot to the app's container as the scene leaves the front, so
   // only a screen that shows a setup code or another computer's screen is covered then. The rest
   // stays in view, there and behind Control Center (#2185). The names are the React Native
-  // testIDs of those screens (Connect.tsx's setup code pages, TaskComputer.tsx's picture and
-  // VirtualScreen.tsx's Watch screen picture).
+  // testIDs of those screens (Connect.tsx's setup code pages and VirtualScreen.tsx's Watch screen
+  // picture).
   private static let privateViews: Set<String> = [
     "setup-code-scan", "setup-code-paste", "setup-code-review",
-    "phone-computer-picture", "phone-computer-thumbnail",
     "virtual-screen-picture",
   ]
 
