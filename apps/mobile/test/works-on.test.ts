@@ -386,7 +386,7 @@ describe("F-046: on iPhone, a chat", () => {
     });
     await draw(createElement(NeedsSubscriptionLine, { bot: state.bots[0]!, state }));
     expect(textOf(byId("needs-subscription-line"))).toContain(
-      "Pip needs a subscription on Garden Mac before it can work there",
+      "Pip needs a subscription on Garden Mac before it can work",
     );
     await act(async () => header("needs-subscription-choose").props.onPress({ nativeEvent: {} }));
     expect(textOf(byId("move-bot-title"))).toBe(RUNS_ON_WORDS.sheetTitle("Pip"));

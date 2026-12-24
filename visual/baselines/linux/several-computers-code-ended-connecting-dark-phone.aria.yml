@@ -3,6 +3,6 @@
   - button "Back to Computers"
   - heading "studio" [level=3]
   - text: Setup code Connecting…
-  - button "Remove studio from This Mac…"
+  - button "Remove studio from this Mac…"
   - status: Connecting…
 - status

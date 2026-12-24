@@ -19,6 +19,7 @@ import {
   nameTaken,
   NEEDS_A_JOB,
   STARTER_BOTS,
+  waitsForMark,
   type StarterBot,
   type StarterBotId,
 } from "@clawtrate/core";
@@ -40,12 +41,16 @@ import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
+import { homeInside } from "../computer-title.ts";
+import { homeLabel } from "../format.ts";
 import { systemName } from "../help-prompt.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { Segments } from "../appearance/Segments.tsx";
 import "../appearance/appearance.css";
 import { recall, remember } from "./memory.ts";
+import { makesBots } from "../whose.ts";
 import { requestAgentsPage } from "../setup/agents-page.ts";
+import { OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
 import {
   createFirstAndStarters,
   createLabel,
@@ -272,8 +277,10 @@ export function NewBot({
   // draft as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
   const { homeId } = draft;
-  // A computer whose session ended takes no bot until it is connected again.
-  const homes = botHomes?.filter((each) => !each.ended);
+  // A computer whose session ended takes no bot until it is connected again, nor one where this
+  // person makes none.
+  const homes = botHomes?.filter((each) => !each.ended && makesBots(each));
+  const nowhere = waitsForMark(connection) && !homes?.length;
   const home = homes?.find((each) => each.id === homeId);
   const onHome = (now: ClawtrateState) =>
     now.botHomeId === homeId &&
@@ -475,50 +482,16 @@ export function NewBot({
       });
     onClose();
   };
-  // The new step's first field or heading takes focus once that step is drawn, in the frame after,
-  // but only if nothing else has taken it since the step changed: a person who tabs or clicks in at
-  // once keeps their place. The button that changed the step going away moves no focus, so it
-  // doesn't count, and neither does a focus that is gone by then or one on a step's heading.
-  const [stepFocus, setStepFocus] = useState<{
-    watch: { taken: boolean };
-    stop: () => void;
-  } | null>(null);
-  const focusStep = () => {
-    const watch = { taken: false };
-    const onFocus = () => {
-      watch.taken = true;
-    };
-    document.addEventListener("focusin", onFocus);
-    setStepFocus({ watch, stop: () => document.removeEventListener("focusin", onFocus) });
-  };
-  useEffect(() => {
-    if (stepFocus === null) return;
-    const frame = requestAnimationFrame(() => {
-      stepFocus.stop();
-      const dialog = document.querySelector<HTMLElement>('[data-testid="new-bot"]');
-      const held = document.activeElement;
-      if (
-        stepFocus.watch.taken &&
-        held instanceof HTMLElement &&
-        held !== document.body &&
-        dialog?.contains(held) &&
-        !held.matches("h2[tabindex], h3[tabindex]")
-      )
-        return;
-      (
-        dialog?.querySelector<HTMLElement>("[data-b-focus]") ??
-        dialog?.querySelector<HTMLElement>("h2")
-      )?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      stepFocus.stop();
-    };
-  }, [stepFocus]);
+  // The new step's first field or heading takes focus in the press that shows it, never a frame
+  // later: a Tab pressed straight after goes on from there (#531).
   const setStep = (next: "look" | "account") => {
     remember(KEPT, { draft, step: next });
-    setStepState(next);
-    focusStep();
+    flushSync(() => setStepState(next));
+    const dialog = document.querySelector<HTMLElement>('[data-testid="new-bot"]');
+    (
+      dialog?.querySelector<HTMLElement>("[data-b-focus]") ??
+      dialog?.querySelector<HTMLElement>("h2")
+    )?.focus();
   };
 
   // Past the look only with a job: the bot is never made without one by this path.
@@ -1089,23 +1062,17 @@ export function NewBot({
   const jobLabel = (
     <div className="b-job-label">
       <label htmlFor="b-job">{JOB_PROMPT}</label>
-      <select
-        className="b-select"
-        aria-label="Choose a job"
+      <Select
+        label="Choose a job"
+        labelShown={false}
         value={idea ?? ""}
+        choices={[
+          { value: "", label: "Write my own" },
+          ...JOB_IDEAS.map(({ title }) => ({ value: title, label: title })),
+        ]}
         disabled={preparing || held}
-        onChange={(event) => {
-          const title = event.currentTarget.value;
-          setDraft((was) => ({ ...was, ...chooseJob(was, title) }));
-        }}
-      >
-        <option value="">Write my own</option>
-        {JOB_IDEAS.map(({ title }) => (
-          <option key={title} value={title}>
-            {title}
-          </option>
-        ))}
-      </select>
+        onChoose={(title) => setDraft((was) => ({ ...was, ...chooseJob(was, title) }))}
+      />
     </div>
   );
   // New bot's job field. First setup offers the same one, which may be left empty there.
@@ -1153,7 +1120,21 @@ export function NewBot({
     </button>
   );
 
-  if (first && madeFirst !== null) {
+  if (nowhere) {
+    // As a sentence names this computer; the bots' own is this one too where they run on it.
+    const here = connection.otherComputer?.here ?? computer;
+    const on = botHomes?.find((each) => each.current);
+    const there = on === undefined || on.thisMac || on.kind === "here" ? here : on.name;
+    head = (
+      <header className="b-head">
+        <h2 id="create-title" tabIndex={-1}>
+          New bot
+        </h2>
+        {close}
+      </header>
+    );
+    body = <p className="b-lead">{OWN_MARK_WORDS.noBots(here, there)}</p>;
+  } else if (first && madeFirst !== null) {
     // The first bot is made: each starter ticked is added in turn, then its conversation opens.
     head = (
       <header className="b-head">
@@ -1446,7 +1427,14 @@ export function NewBot({
     const machines =
       homes ??
       (homeId !== botHomeId && botHomeId
-        ? [{ id: botHomeId, name: computer, connected: connection.status === "connected" }]
+        ? [
+            {
+              id: botHomeId,
+              name: computer,
+              kind: "here" as const,
+              connected: connection.status === "connected",
+            },
+          ]
         : null);
     const intro = (
       <>
@@ -1479,9 +1467,9 @@ export function NewBot({
                 label="Machine"
                 value={homeId ?? ""}
                 none="Choose a machine"
-                choices={machines.map(({ id, name, connected }) => ({
-                  value: id,
-                  label: connected ? name : `${name} · Offline`,
+                choices={machines.map((each) => ({
+                  value: each.id,
+                  label: each.connected ? homeLabel(each) : `${homeLabel(each)} · Offline`,
                 }))}
                 onChoose={(id) => void chooseHome(id)}
                 disabled={preparing || held}
@@ -1625,7 +1613,7 @@ export function NewBot({
           </>
         );
       if (focus === "pending" || focus === "accepted")
-        return <Wait>Connecting to {home?.name ?? computer}…</Wait>;
+        return <Wait>Connecting to {home ? homeInside(home) : computer}…</Wait>;
       if (!canSubmitHere) {
         const resume = !focus && home && homeId !== botHomeId;
         return (
@@ -1636,7 +1624,7 @@ export function NewBot({
               </p>
             )}
             <button type="button" className="button" onClick={() => void chooseHome(homeId)}>
-              {resume ? `Use ${home.name}` : "Try again"}
+              {resume ? `Use ${homeInside(home)}` : "Try again"}
             </button>
           </>
         );

@@ -11,7 +11,7 @@ import {
   targetEnded,
 } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
-import { speakerFrom, stoppedBy, type Speaker } from "../turns/speaker.ts";
+import { allowedNow, speakerFrom, stoppedBy, type Speaker } from "../turns/speaker.ts";
 import { isChatNote, latestAttempt, toTurn, TURNS } from "../turns/state.ts";
 import { REPLY_GIVEN, unknownSince } from "../turns/task-result.ts";
 import type {
@@ -127,11 +127,11 @@ const SAID_IN_CHAT = `SELECT id, at FROM (
   ) WHERE id NOT IN ${LIST(3)} ORDER BY at DESC, n DESC LIMIT ?4`;
 
 /** ?1 the chat, ?2 what is left out. */
-const WORDS_IN_CHAT = `SELECT person_id, allowed, by_client,
+const WORDS_IN_CHAT = `SELECT person_id, ${allowedNow("messages")} AS allowed, by_client,
     role = 'person' AND from_task IS NULL AS own,
     ${unknownSince("person_id", "created_at")} AS unknown FROM messages
   WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL) AND id NOT IN ${LIST(2)}
-  UNION SELECT person_id, allowed, 0, 0, ${unknownSince("person_id", "given_at")} FROM handoffs
+  UNION SELECT person_id, ${allowedNow("handoffs")}, 0, 0, ${unknownSince("person_id", "given_at")} FROM handoffs
   WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}`;
 
 /** When the hand-off `h` was made: by its message, or once that is gone by the call. */

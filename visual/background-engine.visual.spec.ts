@@ -688,6 +688,47 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
 
     for (const theme of ["dark", "light"] as const)
+      test(`#5146: this Mac's page names the port another program is using, and Try again makes the code once it is free, ${theme}`, async ({
+        page,
+      }) => {
+        const settings = await notYet(page, "Computers", theme, true);
+        await drop(page, WITH_PROGRAM, {
+          ...NOT_YET,
+          tunnel: { on: false, available: false },
+          lan: { on: true, listening: false },
+        });
+        await page.evaluate(() => {
+          type Host = { invoke(command: { type: string }): Promise<unknown> };
+          const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          let taken = true;
+          fixture.invoke = async (command) => {
+            if (command.type !== "otherComputerPhoneCode") return invoke(command);
+            if (!taken)
+              return {
+                kind: "made",
+                link: "clawtrate://pair?host=homelab.example.com&code=PICTURESONLYABCDEFGH",
+                expiresAtMs: Date.now() + 5 * 60_000,
+              };
+            taken = false;
+            return { kind: "port-taken", port: 4791 };
+          };
+        });
+        await page.evaluate(() => (window as unknown as { listed: () => void }).listed());
+        await settings.getByTestId("settings-your-phone").click();
+        // Your iPhone asks for a code itself, which the port stops.
+        const phone = settings.getByTestId("other-phone");
+        await expect(phone.getByRole("alert")).toHaveText(
+          "Another program on this Mac is using port 4791. Close it, then press Try again.",
+        );
+        await expect(phone.getByRole("button")).toHaveText(["Try again"]);
+        await picture(page, `background-port-taken-${theme}-${size.name}.png`);
+        await phone.getByRole("button", { name: "Try again" }).click();
+        await expect(phone.getByRole("button", { name: "Copy code" })).toBeVisible();
+        await expect(phone.getByRole("alert")).toHaveCount(0);
+      });
+
+    for (const theme of ["dark", "light"] as const)
       test(`#4124: after a lost key Add a computer on this Mac's bots has the command in the same box, ${theme}`, async ({
         page,
       }) => {
@@ -1349,49 +1390,11 @@ const KEEPS = "Bots here keep working after you quit Clawtrate.";
 
 /**
  * Both sides have bots: the app on its own engine with Otto, and This Mac's background engine
- * listed beside it with Pip, named as the host names them.
+ * listed beside it with Pip, named as the host names them. `own-empty-beside`: the app's own has
+ * none, and both are the background engine's.
  */
-async function both(page: Page, theme?: Theme, more = "") {
-  await openFixture(page, `${ON}&background=ready-beside${more}`, theme);
-  await page.evaluate(
-    ({ own }) => {
-      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-      clawtrateFixture.setState((state) => {
-        const otto = state.bots.filter((bot) => bot.id === "otto");
-        const pip = state.bots.filter((bot) => bot.id === "pip");
-        const here = {
-          id: "here",
-          name: own,
-          kind: "here" as const,
-          current: true,
-          connected: true,
-          gatewayId: state.connection.gatewayId,
-          bots: otto,
-          tasksByBot: { otto: state.tasksByBot.otto ?? [] },
-        };
-        const background = {
-          ...here,
-          id: "background",
-          name: "This Mac",
-          ownName: "This Mac",
-          kind: "code" as const,
-          current: false,
-          thisMac: true as const,
-          gatewayId: "background-engine",
-          bots: pip,
-          tasksByBot: { pip: state.tasksByBot.pip ?? [] },
-        };
-        return {
-          ...state,
-          bots: otto,
-          tasksByBot: here.tasksByBot,
-          botHomeId: here.id,
-          botHomes: [here, background],
-        };
-      });
-    },
-    { own: OWN },
-  );
+async function both(page: Page, theme?: Theme, more = "", background = "both-beside") {
+  await openFixture(page, `${ON}&background=${background}${more}`, theme);
   // At phone width the chat is open over the list.
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
@@ -1469,21 +1472,92 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `this-mac-own-alone-dark-${size.name}.png`);
     });
 
-    test("#4124: the sidebar says each bot's side, and a cut name keeps all of it in its tooltip and label", async ({
+    /** Whether every word of `element` is drawn: nothing of it is past its edge. */
+    const whole = (element: Locator) =>
+      element.evaluate((node) => node.scrollWidth <= node.clientWidth + 1);
+
+    test("#4124: the sidebar says each bot's side, with while Clawtrate is open on a line of its own, never cut", async ({
       page,
     }) => {
       await both(page);
       await showList(page);
       const otto = page.getByTestId("bot").filter({ hasText: "Otto" }).first();
       const pip = page.getByTestId("bot").filter({ hasText: "Pip" }).first();
-      await expect(otto.locator(".bot-machine")).toHaveText(OWN);
+      const until = otto.locator(".bot-until");
+      await expect(otto.locator(".bot-machine")).toHaveText("This Mac");
+      await expect(until).toHaveText("while Clawtrate is open");
       await expect(pip.locator(".bot-machine")).toHaveText("This Mac");
+      await expect(pip.locator(".bot-until")).toHaveCount(0);
       await expect(otto).toHaveAttribute("title", new RegExp(`, ${OWN}$`));
       await expect(otto).toHaveAttribute("aria-label", new RegExp(`, ${OWN}`));
-      const name = otto.locator(".bot-machine bdi");
-      await expect(name).toHaveCSS("text-overflow", "ellipsis");
-      await expect(name).toHaveCSS("overflow", "hidden");
+      const [name, line] = [await otto.locator(".bot-machine").boundingBox(), until];
+      expect((await line.boundingBox())!.y).toBeGreaterThanOrEqual(name!.y + name!.height - 1);
       await picture(page, `this-mac-both-sidebar-dark-${size.name}.png`);
+      // The narrowest sidebar with names, where the line has the least room.
+      if (!size.phone) await page.locator(".rail").evaluate((rail) => (rail.style.width = "208px"));
+      expect(await whole(until)).toBe(true);
+      await expect(until).toHaveCSS("white-space", "normal");
+    });
+
+    test("#4124: the chat's title says while Clawtrate is open whole, on another line where one is too short", async ({
+      page,
+    }) => {
+      await both(page);
+      const pill = page.locator(".title-pill");
+      const computer = pill.locator(".title-pill-machine");
+      await expect(computer).toHaveText(OWN);
+      expect(await whole(computer)).toBe(true);
+      const [box, drawn] = [await pill.boundingBox(), await computer.boundingBox()];
+      expect(drawn!.x + drawn!.width).toBeLessThanOrEqual(box!.x + box!.width);
+      expect(drawn!.y + drawn!.height).toBeLessThanOrEqual(box!.y + box!.height);
+    });
+
+    test("#4124: the app's own engine with no bots isn't in the sidebar, and the bots there don't say which computer", async ({
+      page,
+    }) => {
+      await both(page, undefined, "", "own-empty-beside");
+      const title = page.locator(".title-pill");
+      await expect(title).toContainText("Otto");
+      await expect(title).not.toContainText("This Mac");
+      await showList(page);
+      await expect(page.getByTestId("bot")).toHaveCount(2);
+      await expect(page.locator(".bot-machine")).toHaveCount(0);
+      await expect(page.getByRole("list", { name: "Bot list" })).not.toContainText("This Mac");
+      await expect(page.getByRole("button", { name: /^Pip, .*This Mac/ })).toHaveCount(0);
+      await expect(foot(page)).toContainText("This Mac");
+      await picture(page, `this-mac-own-empty-sidebar-dark-${size.name}.png`);
+    });
+
+    test("#4124: on the background bots, this Mac's row says this Mac, and the sheet that marks it its network name", async ({
+      page,
+    }) => {
+      await ready(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: Fixture & { invoke(command: BridgeCommand): Promise<unknown> };
+        };
+        const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+        clawtrateFixture.invoke = (command) => {
+          if (command.type === "ownMark")
+            return Promise.resolve({ kind: "offered", by: "terminal" });
+          if (command.type === "ownMarkCode")
+            return Promise.resolve({
+              ...{ kind: "made", id: "code-1", code: "KRWX27QM", by: "terminal", opens: true },
+              expiresAt: Date.now() + 5 * 60_000,
+              command: { line: "sudo -k …", reaches: true },
+            });
+          return command.type === "ownMarkEnd" ? new Promise(() => {}) : invoke(command);
+        };
+      });
+      const settings = await openComputers(page);
+      await expect(row(settings, "here").locator(".sp-title")).toHaveText("This MacYour bots");
+      await row(settings, "here").locator(".mh-open").click();
+      await expect(page.getByTestId("settings")).not.toContainText("studio");
+      await settings.getByRole("button", { name: "Mark this Mac as yours" }).click();
+      const sheet = page.getByTestId("own-mark-sheet");
+      await expect(sheet.getByRole("heading")).toHaveText("Mark studio as yours");
+      await expect(sheet).toContainText("enter the password of studio's administrator");
+      await picture(page, `this-mac-mark-sheet-dark-${size.name}.png`);
     });
 
     test("#4124: the sidebar with both, light", async ({ page }) => {
@@ -1524,9 +1598,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await both(page);
       const settings = await openComputers(page);
       await row(settings, "code").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       const sheet = page.getByTestId("machine-remove");
-      await expect(sheet.getByRole("heading")).toHaveText("Remove This Mac from this app?");
+      await expect(sheet.getByRole("heading")).toHaveText("Remove this Mac from this app?");
       await expect(sheet).toContainText(
         "Its bots keep working. This app stops showing them and notifying you.",
       );
@@ -1552,9 +1626,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await ready(page);
       const settings = await openComputers(page);
       await row(settings, "here").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       const sheet = page.getByTestId("machine-remove");
-      await expect(sheet.getByRole("heading")).toHaveText("Remove This Mac from this app?");
+      await expect(sheet.getByRole("heading")).toHaveText("Remove this Mac from this app?");
       await expect(sheet).toContainText(
         "Its bots keep working. This app stops showing them and notifying you.",
       );
@@ -1572,7 +1646,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("composer-input")).toBeVisible();
       const settings = await openComputers(page);
       await row(settings, "here").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       await expect(page.getByTestId("machine-remove")).toBeVisible();
       await picture(page, `this-mac-remove-light-${size.name}.png`);
     });
@@ -1589,7 +1663,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const settings = await openComputers(page);
       await row(settings, "here").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       await expect(page.getByTestId("machine-remove")).toContainText(
         "To come back, it needs a yes on another device, or the administrator's command on this Mac.",
       );

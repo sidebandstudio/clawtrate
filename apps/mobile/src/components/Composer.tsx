@@ -517,6 +517,11 @@ export function Composer({
     field.current?.focus();
     if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
   }, [replyToId, quote, focusAt]);
+  // The field's own autoFocus acts only as it mounts; one that turns on later focuses it here.
+  const focusLater = useRef(!autoFocus);
+  useEffect(() => {
+    if (autoFocus && focusLater.current) field.current?.focus();
+  }, [autoFocus]);
 
   // The "/" and "@" menus (F-071, F-070): what the words before the caret open (`menuAt`), only
   // for a gateway that has named itself, so a list or a chip never lands under a name it may not

@@ -257,6 +257,7 @@ vi.mock("electron", () => {
       calls.push(`setAsDefaultProtocolClient ${scheme}`),
     getAppPath: () => "/app",
     getVersion: () => "1.0.0",
+    getSystemLocale: () => "en-US",
     getPath: () => dataDir,
     setPath: (_name: string, path: string) => recorded.userData.push(path),
     whenReady: () => recorded.ready,
@@ -306,6 +307,7 @@ vi.mock("electron", () => {
     // them: none is posted here.
     systemPreferences: {
       isTrustedAccessibilityClient: () => false,
+      getUserDefault: () => false,
       getColor: (name: string) => (name === "window" ? "#000000ff" : "#FFFF00ff"),
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},
@@ -420,6 +422,8 @@ vi.mock("../src/host/runtime.ts", async () => {
             onDeviceMarked: () => () => {},
             // What a bot asks of the person's computers, carried out by the app (#3873).
             carryComputers: () => () => {},
+            // What a bot asks of the app's own settings, carried out by the app (#3873).
+            carryAppSettings: () => () => {},
           }),
           info: {},
           policy: watched("policy", {}),
@@ -487,7 +491,9 @@ beforeEach(() => {
   vi.resetModules();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A quit under way asks again a turn after what it waits for: that belongs to its own test.
+  for (let turn = 0; turn < 2; turn++) await new Promise((resolve) => setImmediate(resolve));
   Object.defineProperty(process, "platform", platform);
   vi.unstubAllEnvs();
   rmSync(dataDir, { recursive: true, force: true });
@@ -549,7 +555,9 @@ describe("this Mac's background engine as the app starts", () => {
       engine: joined
         ? {
             started: Promise.resolve(
-              Object.assign(runtime, { joined: { engineId: "engine", device: () => "device" } }),
+              Object.assign(runtime, {
+                joined: { engineId: "engine", device: () => "device", computer: () => "this Mac" },
+              }),
             ),
             stop,
           }
@@ -641,6 +649,20 @@ it("#3837: the update handlers are there as the page loads, and an early ask wai
   expect(answered).toBeUndefined();
   held.resolve();
   await vi.waitFor(() => expect(answered).toMatchObject({ state: expect.anything() }));
+});
+
+it("#5276: on a Mac the updater is told whether installing asks for a password", async () => {
+  const { DesktopUpdateService } = await import("../src/main/update/service.ts");
+  const start = vi.spyOn(DesktopUpdateService, "start");
+  onTestFinished(() => {
+    start.mockRestore();
+    Reflect.deleteProperty(process, "resourcesPath");
+  });
+  await startUp("darwin", true);
+  await vi.waitFor(() => expect(start).toHaveBeenCalled());
+  // An app nobody can write to: there is none there.
+  Object.defineProperty(process, "resourcesPath", { value: "/nowhere/a/b", configurable: true });
+  expect(start.mock.calls[0]![0].asksPassword?.()).toBe(true);
 });
 
 it("passes the build's engine package to Machines at startup", async () => {
@@ -958,7 +980,9 @@ it("F-523: a missing button or a different document leaves only the native menu"
   commit(win, "about:blank");
   press();
   expect(measure).toHaveBeenCalledTimes(1);
-  expect(send).toHaveBeenCalledTimes(1);
+  // The page may be told of its notifications meanwhile, once startup has read their file.
+  const keys = send.mock.calls.filter(([channel]) => channel === "clawtrate:window-menu-key");
+  expect(keys).toHaveLength(1);
   expect(recorded.popup).toHaveBeenCalledTimes(2);
   for (const [options] of recorded.popup.mock.calls)
     expect(options).toEqual({ window: win, x: 0, y: 40, sourceType: "keyboard" });
@@ -1579,6 +1603,10 @@ describe("Mac computer use at launch", () => {
     await win.listeners.get("ready-to-show")!();
     const embedded = recorded.computer!;
     expect(host.local).toHaveBeenCalledOnce();
+    // The last thing startup tells the page, once it has read the notifications' file.
+    await vi.waitFor(() =>
+      expect(recorded.calls).toContain("send clawtrate:notifications:changed with data"),
+    );
     recorded.calls.length = 0;
     await host.connect();
     expect(recorded.windows).toEqual([win]);
@@ -2174,6 +2202,46 @@ describe("quitting with bots on this Mac", () => {
     expect(recorded.ask).not.toHaveBeenCalled();
   });
 
+  it("#5123: with an engine that is down already, the first quit ends the app", async () => {
+    await startWith("darwin", []);
+    // Command-Q comes from macOS: what is already settled runs before Electron takes the event's
+    // answer, and a quit asked for by then is lost with the one that was held.
+    const answered = new Promise((resolve) => setImmediate(resolve));
+    expect(quit()).toBe(true);
+    await answered;
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    expect(recorded.quits).toBe(0);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(quit()).toBe(false);
+  });
+
+  it.each([
+    ["an engine that is down already", false],
+    ["its own engine at work", true],
+  ])("#5123: with %s, a restart to update ends the app and asks nothing", async (_, working) => {
+    recorded.tasks = { a: [open] };
+    const stopped = Promise.withResolvers<void>();
+    if (working) recorded.engineStop = stopped.promise;
+    const window = await startWith("darwin", []);
+    // As Electron's updater does it on a Mac: the windows close, it says so again, and only then
+    // macOS ends the app.
+    emit("before-quit-for-update");
+    window.close();
+    expect(window.closed).toBe(true);
+    emit("before-quit-for-update");
+    expect(recorded.quits).toBe(0);
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
+    if (working) {
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(recorded.quits).toBe(0);
+      stopped.resolve();
+    }
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(quit()).toBe(false);
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+
   it("F-749: shutdown or logout never waits for an answer", async () => {
     recorded.tasks = { a: [open] };
     await startWith("darwin", []);
@@ -2495,9 +2563,19 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     const window = await shown();
     window.close();
     emit("before-quit-for-update");
-    expect(readFileSync(join(dataDir, "closed-for-update"), "utf8")).toMatch(/^\d+ dock$/);
+    expect(readFileSync(join(dataDir, "closed-for-update"), "utf8")).toMatch(/^closed \d+ dock$/);
     window.close();
     expect(window.closed).toBe(true);
+  });
+
+  it("#5137: a restart to update with the window open brings the window back", async () => {
+    const window = await shown();
+    emit("before-quit-for-update");
+    window.close();
+    expect(window.closed).toBe(true);
+    // Electron says it a second time, after the window has closed.
+    emit("before-quit-for-update");
+    expect(existsSync(join(dataDir, "closed-for-update"))).toBe(false);
   });
 
   it("#4760: Quit with the window put away quits, and closes it", async () => {

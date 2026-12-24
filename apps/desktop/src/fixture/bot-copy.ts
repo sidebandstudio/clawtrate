@@ -7,13 +7,16 @@
 //   copyread=loading|failed   the dialog's read never answers, or fails
 //   copykept=1                Pip's model is on an account Pip keeps alone ("Pip's key")
 //   copyleft=1                Pip has a GitHub sign-in, a sandbox set-up and command paths of its own
-//   copyresult=attention|refused|account-changed|unconfirmed|unlisted|unknown|failed   how the copy goes:
+//   copyresult=attention|refused|account-changed|unconfirmed|offline|failed   how the copy goes:
 //            attention: the effort still has the new bot's starting value, SOUL.md was changed
 //            by another writer and the tool permissions couldn't be checked; Check again then
 //            reads them as written, and Try again writes the effort; refused: the gateway refuses
-//            the name as taken; unconfirmed: the create's answer is lost and the list shows the
-//            copy; unlisted: lost, and the list doesn't show it; unknown: lost, and the list
-//            can't be read; failed: nothing could be sent.
+//            the name as taken; unconfirmed: the create's answer is lost; offline: it never left;
+//            failed: nothing could be sent.
+//   importresult=attention|refused|unconfirmed|offline   the same for Add Bot
+//   became=none|made|making|refused|removed|unread|older   what each look at a create whose answer
+//            was lost finds, in order and the last from then on: `making,made`. Made, the bot joins
+//            the list.
 
 import {
   ACCOUNT_CHANGED,
@@ -21,6 +24,7 @@ import {
   type SaveResult,
   type BotCopyOutcome,
   type BotCopySource,
+  type BotMade,
   type BridgeCommand,
   type ClawtrateState,
   type CopyPlan,
@@ -37,6 +41,8 @@ export type BotCopyParams = {
   exportRead?: string | null;
   /** How Add Bot ends, as `copyresult` does for a copy. */
   importResult?: string | null;
+  /** What each look at a create whose answer was lost finds. */
+  became?: readonly string[];
   /** `copyleft=1`: Pip has a GitHub sign-in, a sandbox set-up and command paths of its own. */
   leftOut?: boolean;
 };
@@ -49,6 +55,7 @@ export function botCopyParams(params: URLSearchParams): BotCopyParams {
     save: params.get("exportsave"),
     exportRead: params.get("exportread"),
     importResult: params.get("importresult"),
+    became: params.get("became")?.split(",") ?? [],
     leftOut: params.get("copyleft") === "1",
   };
 }
@@ -89,7 +96,16 @@ const idOf = (name: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "") || "bot";
 
+const OFFLINE: BotCopyOutcome = {
+  kind: "not-sent",
+  message: "Not connected to the engine.",
+  why: "offline",
+};
+
 export function botCopyCommands(params: BotCopyParams) {
+  /** Makes the bot whose create's answer was lost, once a look finds it. */
+  let lost: (() => string) | null = null;
+  let looks = 0;
   const stampOf = (state: ClawtrateState) => ({
     gatewayId: state.connection.gatewayId ?? FIXTURE_GATEWAY,
     target: state.connection.target,
@@ -225,18 +241,10 @@ export function botCopyCommands(params: BotCopyParams) {
           return { kind: "account-changed", message: ACCOUNT_CHANGED };
         if (params.result === "refused" || get().bots.some((bot) => bot.id === id))
           return { kind: "refused", message: `agent "${id}" already exists` };
-        if (
-          params.result === "unconfirmed" ||
-          params.result === "unlisted" ||
-          params.result === "unknown"
-        ) {
-          if (params.result === "unconfirmed") add(get, set, from, id, command.name);
-          return {
-            kind: "unconfirmed",
-            name: command.name,
-            listed: params.result === "unknown" ? null : params.result === "unconfirmed",
-            botId: params.result === "unconfirmed" ? id : null,
-          };
+        if (params.result === "offline") return OFFLINE;
+        if (params.result === "unconfirmed") {
+          lost = () => (add(get, set, from, id, command.name), id);
+          return { kind: "unconfirmed", name: command.name, listed: null, botId: null };
         }
         add(get, set, from, id, command.name);
         const plan: CopyPlan = {
@@ -311,8 +319,11 @@ export function botCopyCommands(params: BotCopyParams) {
       return later((): BotCopyOutcome => {
         if (params.importResult === "refused" || get().bots.some((bot) => bot.id === id))
           return { kind: "refused", message: `agent "${id}" already exists` };
-        if (params.importResult === "unconfirmed")
+        if (params.importResult === "offline") return OFFLINE;
+        if (params.importResult === "unconfirmed") {
+          lost = () => (add(get, set, from, id, command.name), id);
           return { kind: "unconfirmed", name: command.name, listed: null, botId: null };
+        }
         add(get, set, from, id, command.name);
         const list: CopyRow[] = [
           row("made", command.name),
@@ -340,13 +351,16 @@ export function botCopyCommands(params: BotCopyParams) {
         };
       });
     }
-    if (command.type === "findBotCopy")
-      return later((): BotCopyOutcome => ({
-        kind: "unconfirmed",
-        name: command.name,
-        listed: false,
-        botId: null,
-      }));
+    if (command.type === "readBotMade")
+      return later((): BotMade => {
+        const became = params.became ?? [];
+        const kind = became[Math.min(looks, became.length - 1)] ?? "none";
+        looks += 1;
+        if (kind === "refused") return { kind, message: "Another bot is already called Wren." };
+        if (kind !== "made") return { kind: kind as "none" };
+        return { kind, botId: lost?.() ?? "pip" };
+      });
+    if (command.type === "giveBotFiles") return later(() => ({ notAdded: [] }));
     return null;
   };
 }

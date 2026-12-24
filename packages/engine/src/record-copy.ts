@@ -4,7 +4,8 @@
 // in the home, flushed, then renamed to `record.before-schema-<N>.until-<date>.sqlite`, N the schema
 // it had. A copy is whole or not there. When the new version does not come up, the record it
 // migrated is set aside as `record.after-schema-<M>.until-<date>.sqlite`, and the copy is put back
-// in its place, carrying over what must not come back: devices and machines removed since.
+// in its place, carrying over what must not come back: devices and machines removed since. Which
+// joins two computers have connected on carries over too.
 // One copy is kept: a new one replaces the last only once it is whole. Each copy and each record
 // set aside goes at the date in its name, `KEPT_MS` after it was made (`removeExpired`), never while
 // a switch is unfinished.
@@ -27,6 +28,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { TWO_CONNECTED } from "./devices/rows.ts";
 import { flushToDrive } from "./schema.ts";
 
 /** The record in a home. */
@@ -320,6 +322,12 @@ export const freeBytes: FreeBytes = (folder) => {
   return bavail * bsize;
 };
 
+/** A disk or quota that is full, as the system or SQLite (`SQLITE_FULL`) says it. */
+export const isFull = (error: unknown): boolean => {
+  const { code, errcode } = (error ?? {}) as { code?: unknown; errcode?: unknown };
+  return code === "ENOSPC" || code === "EDQUOT" || errcode === 13;
+};
+
 const sizeOf = (path: string): number => {
   try {
     return statSync(path).size;
@@ -611,6 +619,13 @@ export function restoreRecord(
         if (hasTable(db, "main", "machines_ended") && hasTable(db, "aside", "machines_ended")) {
           db.exec(
             "INSERT OR IGNORE INTO main.machines_ended (token_hash, id) SELECT token_hash, id FROM aside.machines_ended",
+          );
+        }
+        // Which joins two computers have connected on, as the migrated record says it.
+        if (hasTable(db, "main", "meta") && hasTable(db, "aside", "meta")) {
+          db.exec(`DELETE FROM main.meta WHERE key GLOB '${TWO_CONNECTED}*'`);
+          db.exec(
+            `INSERT INTO main.meta (key, value) SELECT key, value FROM aside.meta WHERE key GLOB '${TWO_CONNECTED}*'`,
           );
         }
         const [before, after] = [headOf(db, "main"), headOf(db, "aside")];

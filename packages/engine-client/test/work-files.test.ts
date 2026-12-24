@@ -125,6 +125,23 @@ describe("a changed file outside the bot's folder, on the engine", () => {
 
     const { files } = await me.apply({ type: "listTaskFiles", key });
     expect(files).toMatchObject([{ name: "notes.txt", workspacePath: null, missing: false }]);
+    // Changed on the engine's own computer.
+    expect(files[0]).not.toHaveProperty("worksOn");
+  });
+
+  it("#2531: one changed on another computer the bot works on names that computer", async () => {
+    const { me, botId } = await botWith([
+      [changed("w1", [{ path: "/elsewhere/report.md", kind: "changed" }]), SAY],
+    ]);
+    const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Write." });
+    await atRev(me, botId, key, 1);
+    const read = me.client.read.bind(me.client);
+    me.client.read = async (kind, payload) => {
+      const page = (await read(kind, payload)) as { files: object[] };
+      return { ...page, files: page.files.map((file) => ({ ...file, worksOn: "studio" })) };
+    };
+    const { files } = await me.apply({ type: "listTaskFiles", key });
+    expect(files).toMatchObject([{ name: "report.md", workspacePath: null, worksOn: "studio" }]);
   });
 });
 

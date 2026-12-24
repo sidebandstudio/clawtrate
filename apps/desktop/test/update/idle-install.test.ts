@@ -341,9 +341,15 @@ describe("#4317: what the install needs", () => {
     const marker = join(dir.path, "closed-for-update");
     closedForUpdate(marker, true, NOW);
     expect(cameBackClosed(marker, NOW + 30_000)).toBe("dock");
-    // As a version from before kept it, which had no Dock icon with no window.
-    writeFileSync(marker, String(NOW));
-    expect(cameBackClosed(marker, NOW + 30_000)).toBe("menu bar");
+  });
+
+  it("#5137: what a version from before the fix kept is no closed window", () => {
+    const marker = join(dir.path, "closed-for-update");
+    for (const kept of [`${NOW} dock`, String(NOW)]) {
+      writeFileSync(marker, kept);
+      expect(cameBackClosed(marker, NOW + 30_000)).toBeNull();
+      expect(existsSync(marker)).toBe(false);
+    }
   });
 });
 
@@ -393,6 +399,10 @@ describe("#4317: the update service", () => {
   }
 
   const preferences = () => join(dir.path, "preferences.json");
+  let password = false;
+  beforeEach(() => {
+    password = false;
+  });
   const start = async (installer?: UpdateInstaller, platform = "darwin") => {
     const service = await DesktopUpdateService.start({
       packaged: true,
@@ -406,6 +416,7 @@ describe("#4317: the update service", () => {
       loopbackHttpForTests: { port: server.port },
       store: createUpdatePreferenceStore(preferences()),
       ...(installer && { installer }),
+      asksPassword: () => password,
     });
     started.push(service);
     return service;
@@ -574,5 +585,52 @@ describe("#4317: the update service", () => {
     await next.installIfIdle(async () => true, working);
     expect(again.installer.launch).not.toHaveBeenCalled();
     expect(next.get().install.kind).toBe("restart-available");
+  });
+
+  describe("#5276: a snapshot says whether the update installs by itself", () => {
+    const says = (service: DesktopUpdateService) => service.get().installsByItself === true;
+
+    it("#5276: only with both switches on and no password to ask for", async () => {
+      const { installer } = macStandIn();
+      const service = await waiting(installer);
+      expect(says(service)).toBe(true);
+      expect((await service.setIdleInstall(false)).snapshot).not.toHaveProperty("installsByItself");
+      expect(says((await service.setIdleInstall(true), service))).toBe(true);
+      await service.setBackgroundDownload(false);
+      expect(says(service)).toBe(false);
+      password = true;
+      await service.setBackgroundDownload(true);
+      expect(says(service)).toBe(false);
+      const looks = vi.fn(async () => true);
+      await service.installIfIdle(looks, working);
+      expect(looks).not.toHaveBeenCalled();
+    });
+
+    it("#5276: not for a version that failed in this run and was downloaded again, nor in the next run", async () => {
+      const { installer } = macStandIn("installer-failed");
+      const service = await waiting(installer);
+      await service.installIfIdle(async () => true, working);
+      expect(says(service)).toBe(false);
+      const { selectedTrack, revision } = service.get();
+      await service.check(selectedTrack, revision);
+      const { state } = service.get();
+      expect([state.kind, says(service)]).toEqual(["offered", false]);
+      if (state.kind === "offered") await service.download(state.offerId);
+      await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"));
+      expect(says(service)).toBe(false);
+      await service.installIfIdle(async () => true, working);
+      expect(installer.launch).toHaveBeenCalledTimes(1);
+      expect(says(await waiting(macStandIn().installer))).toBe(false);
+    });
+
+    it("#5276: again after a look that held it just before the handoff", async () => {
+      const { installer } = macStandIn();
+      const service = await waiting(installer);
+      let looked = 0;
+      await service.installIfIdle(async () => ++looked === 1, working);
+      expect([looked, says(service)]).toEqual([2, true]);
+      await service.installIfIdle(async () => true, working);
+      expect([service.get().state.kind, says(service)]).toEqual(["handed-to-system", false]);
+    });
   });
 });

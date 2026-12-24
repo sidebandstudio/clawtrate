@@ -14,7 +14,6 @@
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { VOICE_GUIDE, WHERE_GUIDE } from "./guide-text.ts";
-import type { GatewayStamp } from "./types.ts";
 /**
  * The section's version, in its first marker. A section of a lower version, or one edited inside
  * its markers, is replaced by this one. One of a higher version was written by a later build, on
@@ -207,39 +206,3 @@ export function withSection(file: string): string {
   const top = file.startsWith("\uFEFF") ? 1 : 0;
   return `${file.slice(0, top)}${GUIDES_SECTION}\n${file.slice(top)}`;
 }
-
-/**
- * Where a bot's section stands, from this build's side:
- * - `current`: this version or a newer one, as Clawtrate wrote it, or a newer one edited (left
- *   for the build that wrote it);
- * - `behind`: none, an older version, or one edited inside its markers: Clawtrate writes this
- *   version there at the next occasion, unless the file is long, missing or not plain UTF-8;
- * - `unclear`: markers out of shape, or an intact section moved from the top: Clawtrate can't
- *   tell where its section ends, so it never writes the file.
- */
-export type GuideState = "current" | "behind" | "unclear";
-
-/** One instructions file, and the bots that read it: bots can share a workspace folder. */
-export type GuideFolder = {
-  bots: string[];
-  /** Null when the file couldn't be read; `error` says why. */
-  state: GuideState | null;
-  /**
-   * The file with this version's section in it may be cut from a prompt (`guidesWouldBeCut`),
-   * by the gateway's own limit or its default when the config can't be read; false when it
-   * couldn't be read.
-   */
-  long: boolean;
-  /** The file is plain UTF-8 text. When it isn't, its state is still read, and nothing writes. */
-  utf8: boolean;
-  /**
-   * The file doesn't exist yet. The gateway makes it from its own template on the bot's next run,
-   * only while it is missing, so Clawtrate never makes it.
-   */
-  missing: boolean;
-  error: string | null;
-};
-
-/** The guides as Settings shows them: read now, never assumed. */
-export type BotGuides = { folders: GuideFolder[] };
-export type BotGuidesAnswer = BotGuides & { stamp: GatewayStamp };

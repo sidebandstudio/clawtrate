@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+import { freePort } from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   withOtherComputer,
@@ -46,7 +47,8 @@ async function background(home = backgroundHome(), port?: number) {
     env: {},
     control: { platform: process.platform },
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
-    ...(port === undefined ? {} : { port }),
+    // One no other test's server is given while it is closed.
+    port: port ?? (await freePort()),
   });
   const owner = createEngineClient({
     credential: SECRET,

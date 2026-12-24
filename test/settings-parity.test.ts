@@ -13,6 +13,7 @@ import { isOtherComputerCommand } from "../apps/desktop/src/main/other-computer-
 import { isPhoneWifiCommand } from "../apps/desktop/src/main/phone-wifi-commands.ts";
 import { isOwnMarkCommand } from "../apps/desktop/src/main/own-mark-commands.ts";
 import { isPairedDeviceCommand } from "../apps/desktop/src/main/paired-device-commands.ts";
+import { isPersonCodeCommand } from "../apps/desktop/src/main/person-code-commands.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/memory.ts";
@@ -20,12 +21,15 @@ import { setMacAccess } from "../packages/engine/src/tools/mac-access.ts";
 import { setMacLevel } from "../packages/engine/src/tools/mac-level.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
+import { APP_SETTINGS_TOOLS, readAppSettings } from "../packages/engine/src/tools/app-settings.ts";
 import { ACCESS_TOOLS } from "../packages/engine/src/tools/access-settings.ts";
 import { ASKED_BOT_TOOLS } from "../packages/engine/src/tools/asked-bots.ts";
 import { SETTING_CHANGE_TOOLS } from "../packages/engine/src/tools/change-setting.ts";
 import { DEVICE_TOOLS } from "../packages/engine/src/tools/devices.ts";
 import { installAgent } from "../packages/engine/src/tools/install-agent.ts";
 import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/remove-computer.ts";
+import { removeOwnSkill } from "../packages/engine/src/tools/remove-skill.ts";
+import { renameBot } from "../packages/engine/src/tools/rename-bot.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { UPDATE_TOOLS } from "../packages/engine/src/tools/update-clawtrate.ts";
@@ -40,6 +44,8 @@ const SETTINGS_TOOLS = [
   setJob,
   setInstructions,
   setAsking,
+  renameBot,
+  removeOwnSkill,
   setMacAccess,
   setMacLevel,
   ...RUN_SETTING_TOOLS,
@@ -82,25 +88,31 @@ const ROOTS = [...SCREENS, ...DIALOGS];
 // followed. A file left off here is read, so a wrong guess shows up as an action to sort.
 const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "ThreadLink.tsx"];
 
-// How many actions still wait for a tool. A change that gives one its tool lowers this number in
-// the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 26;
+// How many actions still wait for a tool: none. A new one is given its tool, or sorted, as it is added.
+const NOT_YET = 0;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
   // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on;
   // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off, as
   // `set_week_limit` does the weekly one; `set_mac_level` puts it on View only at once, and asks the
-  // person for more, as `set_mac_access` does for whether it asks before it uses the Mac; `delete_bot` always keeps the bot's folder; `ask_again` takes an action off what it does without asking, and never adds one.
+  // person for more, as `set_mac_access` does for whether it asks before it uses the Mac; `delete_bot` always keeps the bot's folder; `ask_again` takes an action off what it does without asking, and never adds one; `ask_before_each_use` adds to what it asks about before each use, and never takes one off.
   readonly tools: Readonly<Record<string, string>>;
   /** The actions the Mac app carries out itself when a bot's tool asks it (#3873), and that tool. */
   readonly hostTools: Readonly<Record<string, string>>;
+  /**
+   * What a bot does by writing a file of its own folder, which the engine finds as the turn ends and
+   * says in a line with Undo: a skill of its own, made or changed.
+   */
+  readonly files: readonly string[];
   readonly notYet: readonly string[];
   readonly reads: readonly string[];
   readonly person: readonly string[];
   readonly gateway: readonly string[];
   readonly otherTools: readonly string[];
   readonly device: {
+    /** The changes the app makes itself when a bot's tool asks it (#3873), and that tool. */
+    readonly tools: Readonly<Record<string, string>>;
     readonly notYet: string[];
     readonly reads: string[];
     readonly person: string[];
@@ -112,6 +124,7 @@ const parity = JSON.parse(readFileSync(join(ROOT, LIST), "utf8")) as Parity;
 const LISTED = [
   ...Object.keys(parity.tools),
   ...Object.keys(parity.hostTools),
+  ...parity.files,
   ...parity.notYet,
   ...parity.reads,
   ...parity.person,
@@ -342,7 +355,7 @@ const DEVICE = [
 // listens and speaks with, and what macOS has given the app, which only the person changes there.
 const NOT_SETTINGS = ["callSpeech", "info", "macPermissions", "voice"];
 // How many device changes still wait for a tool, as `NOT_YET` counts the bridge's.
-const DEVICE_NOT_YET = 16;
+const DEVICE_NOT_YET = 0;
 
 /** The parts of the host the bridge carries as values, not as functions (`ClawtrateBridge`). */
 function bridgeParts(): string[] {
@@ -421,7 +434,12 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
   it("#4093: every engine tool is a Settings tool or one listed as something else", () => {
     const settingsTools = SETTINGS_TOOLS.map((tool) => tool.name);
     expect(sorted(OFFERED.map((tool) => tool.name))).toEqual(
-      sorted([...settingsTools, ...new Set(Object.values(parity.hostTools)), ...parity.otherTools]),
+      sorted([
+        ...settingsTools,
+        ...new Set(Object.values(parity.hostTools)),
+        ...APP_SETTINGS_TOOLS.map((tool) => tool.name),
+        ...parity.otherTools,
+      ]),
     );
   });
 
@@ -432,6 +450,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       expect(action in ANSWERED, action).toBe(false);
     }
     expect(sorted(new Set(Object.values(parity.hostTools)))).toEqual(sorted(computers));
+  });
+
+  it("#3873: what a bot does by writing a file of its own is a save the engine answers, in the bot's own folder", () => {
+    expect(parity.files).toEqual(["addBotSkill", "saveBotSkill"]);
+    for (const action of parity.files) expect(action in ANSWERED, action).toBe(true);
   });
 
   it("#4093: only actions the engine doesn't answer are listed as the gateway's", () => {
@@ -448,9 +471,13 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     const computers = parity.person.filter(
       (action) => is(isMachineCommand)(action) || is(isOtherComputerCommand)(action),
     );
-    // Exactly these four: any other change to a computer needs a tool.
+    // Exactly these: any other change to a computer needs a tool. A setup code is only ever shown and
+    // pasted in the app, and Tailscale's check of who the person is opens in their browser (#3873).
     expect(sorted(computers)).toEqual([
       "machineUse",
+      "machineVerify",
+      "otherComputerConnect",
+      "otherComputerPhoneCode",
       "otherComputerUse",
       "retryBotHome",
       "useBotHome",
@@ -458,7 +485,14 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     // A new key for this computer's engine, and turning Tailscale on or off for it, which opens it
     // to the person's whole tailnet: a person there says yes to it, never a bot.
     const keys = parity.person.filter(is(isPhoneWifiCommand));
-    expect(keys).toEqual(["engineKeyRenew", "phoneTailscaleCode", "phoneTailscaleOff"]);
+    expect(keys).toEqual([
+      "engineKeyRenew",
+      "phoneAddressCode",
+      "phoneTailscaleCode",
+      "phoneTailscaleOff",
+      "phoneWifiCode",
+      "phoneWifiOn",
+    ]);
     // Which device is the owner's own: they say so themselves, never a bot.
     const marks = parity.person.filter(
       (action) => is(isPairedDeviceCommand)(action) || is(isOwnMarkCommand)(action),
@@ -471,8 +505,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       "ownMarkTerminal",
       "pairedDeviceMark",
     ]);
+    // A code for a person: whoever invites someone gives it to them, never a bot.
+    const invites = parity.person.filter(is(isPersonCodeCommand));
+    expect(invites).toEqual(["personCode"]);
     for (const action of parity.person) {
-      if ([...computers, ...keys, ...marks].includes(action)) continue;
+      if ([...computers, ...keys, ...marks, ...invites].includes(action)) continue;
       expect(
         action in ANSWERED || is(isBackgroundEngineCommand)(action) || is(isGoogleCommand)(action),
         action,
@@ -514,7 +551,12 @@ describe("#3873: what Settings changes on the device, with no bridge command", (
     ),
     ...switches,
   ];
-  const listed = [...parity.device.notYet, ...parity.device.reads, ...parity.device.person];
+  const listed = [
+    ...Object.keys(parity.device.tools),
+    ...parity.device.notYet,
+    ...parity.device.reads,
+    ...parity.device.person,
+  ];
 
   it("#3873: finds the app's updates, notifications, Dictate, the appearance and the device switches", () => {
     for (const change of [
@@ -531,6 +573,13 @@ describe("#3873: what Settings changes on the device, with no bridge command", (
   it("#3873: every device change sits on exactly one list", () => {
     expect(sorted(listed)).toEqual(sorted(found));
     expect(listed.length).toBe(new Set(listed).size);
+  });
+
+  it("#3873: each device change a bot has the app make has a tool for the app's settings, and each that changes one is used", () => {
+    const changes = APP_SETTINGS_TOOLS.filter((tool) => tool.name !== readAppSettings.name);
+    expect(sorted(new Set(Object.values(parity.device.tools)))).toEqual(
+      sorted(changes.map((tool) => tool.name)),
+    );
   });
 
   it("#3873: every part of the host on the bridge is read here, or changes no setting", () => {

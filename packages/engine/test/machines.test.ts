@@ -2,7 +2,14 @@
 // side ends it; and it keeps its own rules. Two engines on one computer, each in a home of its own.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getEventListeners } from "node:events";
-import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:https";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -30,6 +37,7 @@ import {
 } from "../src/index.ts";
 import {
   BUSY,
+  JOIN_MEANS,
   JOINED_FILE,
   joinHome,
   LOCK_FILE,
@@ -50,9 +58,19 @@ import {
 import { CALL_SCOPES, COMMAND_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
 import { ARCHIVED } from "../src/turns/commands.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  freePort,
+  manualClock,
+  owner,
+  SECRET,
+  serve,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const NAME = "Spare laptop";
+const PIN = `${"p".repeat(42)}A`;
 const DEVICE_SCOPES = ["read", "operate", "manage"];
 const REFUSED = { t: "refused", reason: "credential" };
 /** Ids and a token in the forms a home makes them, for what stands in for one. */
@@ -99,7 +117,8 @@ const pair = (port: number, code: string) => hello(port, { pair: { code, name: "
 
 /** The home: an engine's server and its owner. */
 async function home(record = testRecord(), clock = manualClock(), port?: number) {
-  const server = await serve(record, { clock, ...(port !== undefined && { port }) });
+  // A home that starts again on its port finds it: no other test's server is given it meanwhile.
+  const server = await serve(record, { clock, port: port ?? (await freePort()) });
   const me = await owner(server.port);
   return { record, clock, server, me, port: server.port, address: `ws://127.0.0.1:${server.port}` };
 }
@@ -159,6 +178,7 @@ async function engineAt(
   agents: ScriptedAgent[] = [],
   named: string[] = [],
   remoteTurns = true,
+  computer?: { host: string; os: string; arch: string },
 ) {
   const adapter = (signedIn: boolean): AgentAdapter => ({
     kind: "scripted",
@@ -182,6 +202,8 @@ async function engineAt(
     ]),
     env: {},
     clock,
+    ...(computer && { computer }),
+    ...(!existsSync(engineHome) && { port: await freePort() }),
   });
   onTestFinished(() => running.close());
   return { running, clock, me: await owner(running.port) };
@@ -267,9 +289,10 @@ describe("a machine joins a home", () => {
     const { code } = made.value as { code: string };
     const engine = at.record.engineId;
     await run(["join", "--address", at.address, "--engine", engine, "--name", NAME], `${code}\n`);
-    expect(said.at(-1)).toBe(
+    expect(said.slice(-2)).toEqual([
+      JOIN_MEANS,
       "This computer joined the engine. Keep it connected with: clawtrate-engine work",
-    );
+    ]);
     const { home: place } = readWork(work);
     expect(place).toEqual({
       address: at.address,
@@ -420,6 +443,7 @@ describe("a machine joins a home", () => {
     const kept = run(quiet);
     await kept.ran;
     expect(kept.said).toEqual([
+      JOIN_MEANS,
       "The engine didn't confirm this computer joined it. clawtrate-engine work links it once the engine answers, or forgets it if the engine ended it.",
     ]);
     expect(readWork(kept.work).home).toEqual({
@@ -722,6 +746,44 @@ describe("either side ends it", () => {
     ]);
   });
 
+  it.each([
+    ["on the web", ["--address", "wss://studio.example", "--name", NAME]],
+    ["on another port", ["--address", "wss://studio.example:8443", "--name", NAME]],
+    ["on the local network", ["--address", "wss://studio.local:4791", "--pin", PIN]],
+    ["through a forward", ["--address", "ws://127.0.0.1:4790", "--name", NAME]],
+    ["through a forward by name", ["--address", "ws://localhost:4790"]],
+    ["through a forward over IPv6", ["--address", "ws://[::1]:4790"]],
+    ["with a home of its own", ["--address", "wss://studio.example", "--home"]],
+  ])(
+    "#2531: before it asks for the code, work join says what whoever controls the engine's computer can then do: %s",
+    async (_way, given) => {
+      const { said, stdout } = lines();
+      const code = new PassThrough();
+      const stop = new AbortController();
+      const argv = ["join", ...given, "--engine", FAKE_ENGINE];
+      const at = argv.indexOf("--home");
+      if (at !== -1) argv.splice(at + 1, 0, join(tempDir("engine-work-"), "work"));
+      const joining = runWorkCommand({
+        argv,
+        personHome: tempDir("engine-person-"),
+        agents: new Map(),
+        env: {},
+        stdin: code,
+        stdout,
+        signal: stop.signal,
+      });
+      // No code was given yet.
+      await vi.waitFor(() =>
+        expect(said).toEqual([
+          "Whoever controls that computer can then do anything on this one that you can.",
+        ]),
+      );
+      stop.abort();
+      await expect(joining).rejects.toThrow("aborted");
+      expect(said).toHaveLength(1);
+    },
+  );
+
   it("F-710 Ctrl-C ends a join or a Leave still waiting, and a join it ends keeps nothing", async () => {
     // A home that never answers.
     const fake = await fakeHome(() => {});
@@ -768,6 +830,7 @@ describe("either side ends it", () => {
     stop.abort();
     await leaving;
     expect(said).toEqual([
+      ...[JOIN_MEANS, JOIN_MEANS],
       "This computer works for that engine no more, but couldn't tell it yet. clawtrate-engine work tells it once it can be reached.",
     ]);
     expect(readWork(work).home).toMatchObject({ ...SESSION, leaving: true });
@@ -929,6 +992,31 @@ describe("either side ends it", () => {
       expect(await machines(again.me)).toMatchObject([{ connected: true }]);
     });
     expect(readWork(work).home?.address).toBe(first.address);
+  });
+
+  it("#2531: a change in its folder makes the machine dial at once, and only a wait it waited out makes the next one longer", async () => {
+    const first = await home();
+    const work = await joined(first);
+    const clock = manualClock();
+    const waits: number[] = [];
+    void linked(work, {
+      after(ms, fn) {
+        if (ms <= RECONNECT_MAX_MS) waits.push(ms);
+        return clock.after(ms, fn);
+      },
+    });
+    await connected(first.me);
+    await first.server.close();
+    for (let changes = 1; changes <= 4; changes += 1) {
+      await vi.waitFor(() => expect(waits.length).toBeGreaterThanOrEqual(changes));
+      writeFileSync(join(work, "note.txt"), String(changes));
+    }
+    await vi.waitFor(() => expect(waits.length).toBeGreaterThanOrEqual(5));
+    expect(new Set(waits)).toEqual(new Set([RECONNECT_FIRST_MS]));
+    await vi.waitFor(() => {
+      if (waits.at(-1) === RECONNECT_FIRST_MS) clock.advance(RECONNECT_FIRST_MS);
+      expect(waits.at(-1)).toBe(2 * RECONNECT_FIRST_MS);
+    });
   });
 });
 
@@ -1296,13 +1384,53 @@ describe("after a machine is removed", () => {
     await (await engineAt(engineHome)).running.close();
     const after = new DatabaseSync(join(engineHome, "record.sqlite"), { readOnly: true });
     onTestFinished(() => after.close());
-    // Nothing has looked at a subscription yet at a start, so none is known to be signed in.
     expect(
       after.prepare("SELECT works_on, subscription_chosen FROM bots WHERE id = ?").get(botId),
     ).toEqual({ works_on: null, subscription_chosen: 0 });
+    // Neither computer's name is known here.
+    expect(after.prepare("SELECT text FROM messages").all()).toEqual([
+      {
+        text: "Pip is back on the computer your bots live on. Its instructions, memory and routines may have been changed on the other computer. Check them before you choose a subscription.",
+      },
+    ]);
   });
 
-  it("F-710 a bot with no subscription chosen here, or one no longer signed in, starts nothing, and its waiting message stays bound", async () => {
+  it("#2531: what was allowed on a machine whose end the engine didn't keep leaves the list at its next start, also of a bot at home", async () => {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const first = await engineAt(engineHome);
+    const { frame } = await joinWith(
+      first.running.port,
+      await codeOf(first.me, "machine.code.create"),
+    );
+    const machineId = (frame as { machine: { id: string } }).machine.id;
+    const { botId } = await newBot(first.me, "Pip");
+    await first.running.close();
+    const action = { kind: "command", command: "git status" };
+    const record = (change: (db: DatabaseSync) => void) => {
+      const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+      change(db);
+      db.close();
+    };
+    const allow = (db: DatabaseSync) =>
+      void db
+        .prepare("UPDATE bots SET allowed_json = ? WHERE id = ?")
+        .run(JSON.stringify([action, { ...action, on: machineId }]), botId);
+    const allowed = async () => {
+      const at = await engineAt(engineHome);
+      const bot = (await shellOf(at.me)).bots.find((each) => each.id === botId)!;
+      await at.running.close();
+      return { allowed: bot.allowed, allowedOn: bot.allowedOn };
+    };
+    record(allow);
+    expect((await allowed()).allowedOn).toEqual([null, machineId]);
+    record((db) => void db.prepare("DELETE FROM devices WHERE id = ?").run(machineId));
+    expect(await allowed()).toEqual({ allowed: [action], allowedOn: undefined });
+    // Kept once more after that, it goes again.
+    record(allow);
+    expect(await allowed()).toEqual({ allowed: [action], allowedOn: undefined });
+  });
+
+  it("F-710 #2531: a bot back from a machine starts nothing until a subscription is chosen here, one chosen before included, and its waiting message stays bound", async () => {
     const engineHome = join(tempDir("engine-home-"), "home");
     const agents: ScriptedAgent[] = [];
     const start = () => engineAt(engineHome, agents);
@@ -1408,7 +1536,13 @@ describe("after a machine is removed", () => {
     });
     expect(await update("codex")).toMatchObject({ ok: true });
 
-    // Otto works on this engine from its next task.
+    // Otto works on this engine once its subscription, still signed in here, is chosen again.
+    const chosen = { botId: otto.botId, subscription: "codex" };
+    expect(await command(me, "message.send", { taskId: otto.taskId, text: "Go" })).toMatchObject({
+      ok: false,
+      reason: "Otto needs a subscription chosen here before it can work.",
+    });
+    expect(await command(me, "bot.update", chosen)).toMatchObject({ ok: true });
     await command(me, "message.send", { taskId: otto.taskId, text: "Go" });
     await vi.waitFor(async () =>
       expect(await turns(me, otto.taskId)).toMatchObject([{ status: "finished" }]),
@@ -1433,11 +1567,89 @@ describe("after a machine is removed", () => {
     expect(agents).toHaveLength(2);
   });
 
+  it("#2531: a bot back from a removed computer says so once in its chat, and its routines and its copy wait with it for a subscription", async () => {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const agents: ScriptedAgent[] = [];
+    const computer = { host: "studio.local", os: "macOS", arch: "arm64" };
+    const start = () => engineAt(engineHome, agents, [], true, computer);
+    const first = await start();
+    const joined = await joinWith(
+      first.running.port,
+      await codeOf(first.me, "machine.code.create"),
+    );
+    const machineId = (joined.frame as { machine: { id: string } }).machine.id;
+    const { botId } = await newBot(first.me, "Otto");
+    const { tasks } = await shellOf(first.me);
+    const taskId = tasks.find((task) => task.isMain)!.id as string;
+    const created = await command(first.me, "checkin.create", {
+      botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "cron", expression: "0 * * * *", timeZone: "UTC" },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    await first.running.close();
+    const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+    db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(machineId, botId);
+    db.close();
+
+    let at = await start();
+    const shown = async () => {
+      at.me.send({ t: "follow", stream: "task", taskId });
+      const task = await until(
+        at.me,
+        (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
+      );
+      at.me.send({ t: "unfollow", stream: "task", taskId });
+      return (task.messages as Frame[]).map(({ role, text }) => [role, text]);
+    };
+    const bots = async () => (await shellOf(at.me)).bots;
+    expect(await shown()).toEqual([]);
+    expect(await ask(at.me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    const back = [
+      "system",
+      `Otto is back on studio. Its instructions, memory and routines may have been changed on ${NAME}. Check them before you choose a subscription.`,
+    ];
+    expect(await shown()).toEqual([back]);
+    expect(await bots()).toMatchObject([{ id: botId, needsSubscription: true }]);
+
+    // One due, then one missed by hours: both wait for the subscription, and neither is a miss.
+    at.clock.advance(3_600_000);
+    at.clock.advance(5 * 3_600_000 + 30 * 60_000);
+    const { value } = await ask(at.me, "read", "checkin.runs", { checkInId });
+    const statuses = (value as { runs: Frame[] }).runs.map((run) => run.status);
+    expect(statuses.length).toBeGreaterThan(1);
+    expect(new Set(statuses)).toEqual(new Set(["skipped-no-subscription"]));
+
+    expect(await command(at.me, "bot.duplicate", { botId, name: "Rue" })).toMatchObject({
+      ok: true,
+    });
+    await vi.waitFor(async () =>
+      expect(await bots()).toContainEqual(
+        expect.objectContaining({ name: "Rue", status: "ready", needsSubscription: true }),
+      ),
+    );
+
+    // Said once, over a restart too, and nothing ran.
+    await at.running.close();
+    at = await start();
+    expect(await shown()).toEqual([back]);
+    expect(agents).toEqual([]);
+    expect(await command(at.me, "bot.update", { botId, subscription: "codex" })).toMatchObject({
+      ok: true,
+    });
+    expect(await command(at.me, "message.send", { taskId, text: "Go" })).toMatchObject({
+      ok: true,
+    });
+    await vi.waitFor(() => expect(agents).toHaveLength(1));
+  });
+
   const shellOf = async (me: Peer) => {
     me.send({ t: "follow", stream: "shell" });
     const shell = await until(me, (frame) => frame.t === "shell");
     me.send({ t: "unfollow", stream: "shell" });
-    return shell as Frame & { bots: Frame[]; machines?: Frame[]; subscriptions: Frame[] };
+    return shell as Frame &
+      Record<"bots" | "tasks" | "subscriptions", Frame[]> & { machines?: Frame[] };
   };
 
   /**
@@ -1489,6 +1701,7 @@ describe("after a machine is removed", () => {
           name: NAME,
           createdAt: expect.any(Number),
           lastSeenAt: expect.any(Number),
+          sendsFiles: true,
           connected: true,
           ...(options.looks !== false && {
             agents: [
@@ -1775,7 +1988,7 @@ describe("after a machine is removed", () => {
     );
   });
 
-  it("F-046: which machine a bot works on, or a run waits for, goes only to a connection that manages", async () => {
+  it("F-046 #2531: which machine a bot works on, was allowed something on, or a run waits for, goes only to a connection that manages", async () => {
     const path = recordPath();
     const record = testRecord(path);
     const token = randomBytes(32).toString("base64url");
@@ -1811,6 +2024,10 @@ describe("after a machine is removed", () => {
     db.prepare("UPDATE bots SET works_on = ?, subscription_chosen = 1 WHERE id = 'bot-1'").run(
       SESSION.id,
     );
+    const action = { kind: "command", command: "git status" };
+    db.prepare("UPDATE bots SET allowed_json = ? WHERE id = 'bot-1'").run(
+      JSON.stringify([{ ...action, on: SESSION.id }]),
+    );
     db.close();
     const taskId = taskIdOf(createTask(record));
     expect(sendMessage(record, taskId, "send-1").receipt.status).toBe("accepted");
@@ -1826,13 +2043,19 @@ describe("after a machine is removed", () => {
     };
     const managed = await shellTo(me);
     expect(managed.bots).toContainEqual(
-      expect.objectContaining({ id: "bot-1", worksOn: SESSION.id }),
+      expect.objectContaining({
+        ...{ id: "bot-1", worksOn: SESSION.id },
+        ...{ allowed: [action], allowedOn: [SESSION.id] },
+      }),
     );
     expect(managed.tasks).toContainEqual(
       expect.objectContaining({ id: taskId, waitsFor: SESSION.id }),
     );
     const operated = await shellTo(operator);
-    expect(operated.bots.find((bot) => bot.id === "bot-1")).not.toHaveProperty("worksOn");
+    const shown = operated.bots.find((bot) => bot.id === "bot-1");
+    expect(shown).not.toHaveProperty("worksOn");
+    expect(shown).toMatchObject({ allowed: [action] });
+    expect(shown).not.toHaveProperty("allowedOn");
     expect(operated.tasks.find((task) => task.id === taskId)).not.toHaveProperty("waitsFor");
     expect(operated).not.toHaveProperty("machines");
   });

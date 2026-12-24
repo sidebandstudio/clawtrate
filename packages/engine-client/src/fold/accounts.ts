@@ -11,6 +11,7 @@ import {
   type ReadStamp,
 } from "@clawtrate/core";
 import {
+  CHOICE_REQUIRED,
   offeredBy,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type BotAgent,
@@ -226,6 +227,15 @@ function levelsOf(bot: ShellBot, shell: Shell): string[] | undefined {
   return models.find((each) => each.id === (bot.model ?? DEFAULT_MODEL))?.levels ?? [];
 }
 
+/**
+ * Whether a turn of the bot asks for a model first, as the engine decides it (`whyNotRunnable`): its
+ * agent needs one chosen, and the bot's own wasn't chosen for the subscription it runs on.
+ */
+export const needsModel = (
+  bot: Pick<ShellBot, "agent" | "model" | "modelSubscription" | "subscription">,
+): boolean =>
+  CHOICE_REQUIRED[bot.agent] && (bot.model === null || bot.modelSubscription !== bot.subscription);
+
 /** A bot's binding: the account of its subscription, and its model or the agent's default. */
 function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[], shell: Shell): BotBinding {
   const levels = levelsOf(bot, shell);
@@ -236,6 +246,9 @@ function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[], shell: Sh
     primary: `${bot.agent}/${model}@${account}`,
     provider: bot.agent,
     model,
+    ...(CHOICE_REQUIRED[bot.agent] && {
+      modelChoice: needsModel(bot) ? ("needed" as const) : ("made" as const),
+    }),
     account,
     mode: "account",
     fallbacks: null,

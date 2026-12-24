@@ -64,8 +64,6 @@
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
   - status
 - status

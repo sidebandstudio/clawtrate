@@ -370,9 +370,8 @@ describe("a bot's Runs on row", () => {
 });
 
 describe("the sheet a bot moves from", () => {
-  it("F-679: the sheet marks the current subscription and says which model a change of agent uses", () => {
-    const state = folded();
-    const html = draw(
+  const sheet = (state: ClawtrateState) =>
+    draw(
       state,
       createElement(RunsOnSheet, {
         botId: "otto",
@@ -385,6 +384,10 @@ describe("the sheet a bot moves from", () => {
         onClose: () => {},
       }),
     );
+
+  it("F-679: the sheet marks the current subscription and says which model a change of agent uses", () => {
+    const state = folded();
+    const html = sheet(state);
     expect(html).toContain("Otto runs on");
     const groups = [...html.matchAll(/<h4 class="b-group"[^>]*>([^<]+)<\/h4>/g)].map((m) => m[1]);
     expect(groups).toEqual(["Claude Code", "Codex · Uses its default model"]);
@@ -406,6 +409,16 @@ describe("the sheet a bot moves from", () => {
     );
     // Adding one is Settings' alone: the sheet has no row for it.
     expect(html).not.toContain("Add a subscription");
+  });
+
+  it("#2531: the sheet of a bot whose move here hasn't ended doesn't say it moves from its next task", () => {
+    const state = folded();
+    const bots = state.bots.map((bot) =>
+      bot.id === "otto" ? { ...bot, arriving: true as const } : bot,
+    );
+    const html = sheet({ ...state, bots });
+    expect(html).toContain("Otto runs on");
+    expect(html).not.toContain("from its next task");
   });
 });
 

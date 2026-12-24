@@ -128,9 +128,13 @@ export function askFirstText(askFirst: readonly string[]): string {
   let bytes = 0;
   for (const pattern of askFirst) {
     const name =
-      ruleKind(pattern) === "server"
-        ? `every tool of ${pattern}`
-        : pattern.replace(/^mcp__clawtrate__/, "");
+      pattern === "shell"
+        ? "a command"
+        : pattern === "web"
+          ? "a tool that goes online"
+          : ruleKind(pattern) === "server"
+            ? `every tool of ${pattern}`
+            : pattern.replace(/^mcp__clawtrate__/, "");
     bytes += Buffer.byteLength(name) + 2;
     if (bytes > ASKED_NAMES_MAX_BYTES) break;
     named.push(name);
@@ -505,7 +509,7 @@ export function createSituation(options: {
   clock: TurnClock;
   computer?: Computer;
   /** The engine's tools a bot's session here, or on another computer, hasn't got (`tools/server.ts`). */
-  notGiven?: (bot: BotSetup, elsewhere: boolean) => readonly string[];
+  notGiven?: (bot: BotSetup, machine: string | undefined) => readonly string[];
 }): Situation {
   const { record, botsRoot, clock, computer, notGiven } = options;
   // Checked once, so no turn can fail on it.
@@ -589,7 +593,7 @@ export function createSituation(options: {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
-      const without = notGiven?.(bot, elsewhere) ?? [];
+      const without = notGiven?.(bot, machine) ?? [];
       const askFirst = (bot.askFirst ?? []).filter((tool) => !without.includes(tool));
       const text = buildSituation({
         ...facts,

@@ -19,19 +19,28 @@ import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
+import { keptWriter, ownersOwn, writerLabel } from "./moved-writer.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
-import { broughtIn, type Outside } from "./chat/tables.ts";
+import { broughtIn, HEARD_SERVICE, type Outside } from "./chat/tables.ts";
 import { ownerName, PEOPLE_PROJECTORS } from "./devices/people.ts";
 import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { chainOf } from "./tasks/chain.ts";
-import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
+import {
+  giverOf,
+  type KeptReaction,
+  keptReactions,
+  markNews,
+  markRead,
+  unreadOf,
+} from "./tasks/marks.ts";
+import { askingFrom, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import {
@@ -51,6 +60,7 @@ import {
   READ_MEMBERS,
   READ_OTHERS,
   SEVERAL,
+  allowedNow,
   speakerColumns,
   speakerFrom,
   titlePerson,
@@ -61,6 +71,7 @@ import type {
   ChatNote,
   LinkState,
   Message,
+  ModelsThere,
   Projector,
   StateView,
   StoredEvent,
@@ -243,8 +254,15 @@ function keptLine(
   | "weekLine"
   | "chatGiven"
   | "chatStopped"
+  | "from"
 > {
   if (row.line_json == null) return { line: lineOf(row) };
+  // As the owner is told it; with a team, each person as `whoseMessages` says.
+  const moved = keptWriter(row);
+  if (moved !== undefined) {
+    const name = writerLabel(moved, "Your");
+    return { line: null, ...(name !== undefined && { from: { name } }) };
+  }
   const line = JSON.parse(String(row.line_json)) as
     | TaskLine
     | NonNullable<
@@ -310,7 +328,10 @@ const toMessage = (
   ...(row.change_json == null
     ? {}
     : { change: JSON.parse(String(row.change_json)) as NonNullable<Message["change"]> }),
-  reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
+  // The original owner's alone: whose the others are is told to an app apart (`own-marks.ts`).
+  reactions: keptReactions(row.reactions_json).filter(
+    (each): each is string => giverOf(each) === null,
+  ),
   commandId: row.command_id == null ? null : String(row.command_id),
   ...(row.quotes_json == null
     ? {}
@@ -385,8 +406,8 @@ const whose = (work = "0") =>
   `CASE WHEN messages.via IS NULL OR (messages.work IS NOT NULL AND ${work})
      THEN messages.person_id ELSE '${SEVERAL}' END`;
 const WHOSE = whose();
-// Kept from the first such message on, as its words may stay in other chats once its own is deleted.
-const HEARD_SERVICE = "heard_service";
+// Its key is kept from the first such message on, as its words may stay in other chats once its own
+// is deleted.
 const SQL_HEARD_SERVICE = `SELECT 1 FROM meta WHERE key = '${HEARD_SERVICE}'`;
 const SQL_VIA = "SELECT via FROM messages WHERE task_id = ? AND via IS NOT NULL LIMIT 1";
 // Whose real work a message started, and whether it still may be: its link still has it on under the
@@ -402,12 +423,13 @@ const SQL_WORK_OF = `SELECT messages.via, messages.person_id, EXISTS (
                  OR EXISTS (SELECT 1 FROM people WHERE people.id = l.person_id
                    AND role = 'owner' AND removed_at IS NULL))) AS holds
            FROM messages WHERE id = ? AND work IS NOT NULL`;
-const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
+const SQL_SPEAKER = `SELECT person_id, ${allowedNow("messages")} AS allowed FROM messages WHERE id = ?`;
 // The turn's own message, every person's message in the turns given, and all its bot was given late:
 // with its message, by the mark they share (`SQL_LATE_REPLIES`); an answer that came back to a call
 // of these turns and was given to a retry's call (`handoff.take`); and one a call waited for. Oldest
 // first, each reply a call waited for at the end, under the id of the task that gave it.
-const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id, allowed, by_client,
+const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id,
+             ${allowedNow("messages")} AS allowed, by_client,
              id <> ?2 AND turn_id IS NULL AS late, ${PRESSED} AS pressed, ordinal,
              ${UNKNOWN_WORDS} AS unknown,
              CASE WHEN ${isChatNote("messages")} THEN json_extract(line_json, '$.said') END AS said
@@ -418,7 +440,7 @@ const SQL_WORDS_OF = `SELECT id, ${whose("id = ?2")} AS person_id, allowed, by_c
                AND (handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
                  OR from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
                    AND source_turn_id IN (SELECT value FROM json_each(?3))))))
-           UNION ALL SELECT task_id, person_id, allowed, 0, 1, 0, NULL,
+           UNION ALL SELECT task_id, person_id, ${allowedNow("handoffs")}, 0, 1, 0, NULL,
              ${UNKNOWN_REPLY}, NULL FROM handoffs
            WHERE reply_back = ${REPLY_GIVEN} AND source_turn_id IN (SELECT value FROM json_each(?3))
            ORDER BY ordinal NULLS LAST`;
@@ -430,6 +452,7 @@ const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM m
            ORDER BY id = ?2, ordinal DESC LIMIT 1`;
 const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
 const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
+const SQL_TEAM_SINCE = "SELECT added_at AS at FROM people ORDER BY rowid LIMIT 1";
 const SQL_SEVERAL = "SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1";
 const SQL_PERSON = "SELECT name, role, removed_at FROM people WHERE id = ?";
 const SQL_PEOPLE =
@@ -474,18 +497,31 @@ const SQL_NOT_FROM = `SELECT 1 FROM messages
            UNION ALL SELECT 1 FROM tasks
            WHERE id = ?1 AND title_person IS NOT NULL AND title_person IS NOT ?2
            LIMIT 1`;
+// Whose words it finds must count in `SQL_PEOPLE_IN` too, which closes the accounts there. The first
+// turn is the one with the lowest row: a queued one that is taken back is gone, and one that another is
+// sent ahead of comes after it. A turn whose agent was given its message is never removed.
+const SQL_BEGUN_BY_OTHER = `SELECT 1 FROM messages
+             JOIN people ON people.id = messages.person_id
+             JOIN tasks ON tasks.id = messages.task_id
+           WHERE messages.id = (SELECT message_id FROM turns WHERE task_id = ?1
+               ORDER BY turns.rowid LIMIT 1)
+             AND messages.task_id = ?1 AND messages.role = 'person' AND messages.via IS NULL
+             AND NOT ${PRESSED} AND (messages.by_client = 1 OR messages.unproven = 0)
+             AND tasks.source IS NULL AND NOT EXISTS (SELECT 1 FROM messages AS brought
+               WHERE brought.task_id = ?1 AND brought.source IS NOT NULL)`;
 const SQL_TITLE = "SELECT title_person, title_source FROM tasks WHERE id = ?";
-const SQL_OWN_CHATS = `SELECT id FROM tasks WHERE person_id = ?1 AND NOT EXISTS (
-             SELECT 1 FROM messages WHERE messages.task_id = tasks.id AND role = 'person'
-               AND from_bot IS NULL AND source IS NULL AND answers_json IS NULL
-               AND ${WHOSE} IS NOT ?1)`;
-const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, ${PERSON_WROTE} AS wrote,
-             ${UNKNOWN_WORDS} AS unknown
+const SQL_REACTIONS = `SELECT id, reactions_json FROM messages
+           WHERE id IN (SELECT value FROM json_each(?)) AND reactions_json IS NOT NULL`;
+const SQL_CHATS_FROM = "SELECT id, person_id FROM tasks WHERE person_id IS NOT NULL";
+// `sent_by`: the person a message is of, also one from Slack or Discord, as its link has it.
+const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, person_id AS sent_by, ${PERSON_WROTE} AS wrote,
+             ${UNKNOWN_WORDS} AS unknown, source, line_json
            FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
-const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1 AND allowed = 'operate'
-             AND NOT ${PRESSED}
+const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1
+             AND ${allowedNow("messages")} = 'operate' AND NOT ${PRESSED}
            UNION SELECT person_id FROM handoffs
-           WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN} AND allowed = 'operate'`;
+           WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
+             AND ${allowedNow("handoffs")} = 'operate'`;
 // The engine's own answer from an "Always allow" before is nobody's.
 const SQL_DECIDED_BY = `SELECT DISTINCT answered_by FROM requests
            WHERE turn_id IN (SELECT value FROM json_each(?)) AND kind = 'approval'
@@ -518,15 +554,18 @@ const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
 
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
- * email's card, by its request's id, which name the account the card itself doesn't.
+ * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
+ * what the programs on other computers list, as those said last.
  */
 export function stateView(
   db: DatabaseSync,
   botsRoot?: string,
   pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
+  modelsThere: ModelsThere = () => undefined,
 ): StateView {
   const turns = turnView(db);
   return {
+    modelsThere,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },
@@ -619,6 +658,10 @@ export function stateView(
       return readMeta(db, LOCAL_PERSON) ?? null;
     },
     team: () => stmt(db, SQL_TEAM).get() !== undefined,
+    teamSince: () => {
+      const at = stmt(db, SQL_TEAM_SINCE).get()?.at;
+      return at == null ? undefined : Number(at);
+    },
     severalPeople: () => stmt(db, SQL_SEVERAL).get() !== undefined,
     person(id) {
       const row = stmt(db, SQL_PERSON).get(id);
@@ -650,6 +693,7 @@ export function stateView(
       stmt(db, SQL_PEOPLE_IN)
         .all(taskId, forWork ? 1 : 0)
         .map((row) => speakerFrom(row).person),
+    begunByOther: (taskId) => stmt(db, SQL_BEGUN_BY_OTHER).get(taskId) !== undefined,
     allFrom: (taskId, person) => stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined,
     namedFrom(taskId, person) {
       const row = stmt(db, SQL_TITLE).get(taskId);
@@ -685,11 +729,19 @@ export function stateView(
       const person = stmt(db, "SELECT person_id FROM tasks WHERE id = ?").get(taskId)?.person_id;
       return person == null ? null : String(person);
     },
-    ownChats: (person) =>
-      new Set(
-        stmt(db, SQL_OWN_CHATS)
-          .all(person)
-          .map((row) => String(row.id)),
+    askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
+    unreadOf: (person) => unreadOf(db, person),
+    reactionsOn: (messageIds) =>
+      new Map(
+        stmt(db, SQL_REACTIONS)
+          .all(JSON.stringify(messageIds))
+          .map((row) => [String(row.id), keptReactions(row.reactions_json)]),
+      ),
+    chatsFrom: () =>
+      new Map(
+        stmt(db, SQL_CHATS_FROM)
+          .all()
+          .map((row) => [String(row.id), String(row.person_id)]),
       ),
     writersOf(messageIds) {
       const owner = readMeta(db, LOCAL_PERSON) ?? null;
@@ -698,8 +750,15 @@ export function stateView(
           .all(JSON.stringify(messageIds))
           .map((row) => {
             const { person } = speakerFrom(row);
-            const sender = person ?? (row.unknown === 1 ? null : owner);
-            return [String(row.id), { person, sender: row.wrote === 1 ? sender : undefined }];
+            const by = row.sent_by == null ? null : String(row.sent_by);
+            const sender = by ?? (row.unknown === 1 ? null : owner);
+            const moved = keptWriter(row);
+            const wrote = row.wrote === 1 || (moved !== undefined && ownersOwn(moved));
+            const owners = person === null ? row.unknown !== 1 : person === owner;
+            return [
+              String(row.id),
+              { person, sender: wrote ? sender : undefined, owners, ...(moved && { moved }) },
+            ];
           }),
       );
     },
@@ -794,7 +853,7 @@ function touchTask(db: DatabaseSync, event: StoredEvent): void {
 }
 
 /**
- * Turn events only a person's command makes: the task they touch is read. Not one a Stop of
+ * Turn events only a person's command makes: the task they touch is read for them. Not one a Stop of
  * another task's turn made (`stoppedFrom`): that task is left read or unread as it was.
  */
 const PERSON_TURN_EVENTS = [
@@ -937,9 +996,7 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof runsUsed === "number" ||
       weekLine !== undefined
     )
-      db.prepare("UPDATE tasks SET unread = 1, marked_unread_at = NULL WHERE id = ?").run(
-        event.taskId,
-      );
+      markNews(db, String(event.taskId));
     // A check-in's message is sent by itself, and one from Slack or Discord is written there: not
     // by a person reading the task.
     const byPerson =
@@ -947,7 +1004,9 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.checkInId === undefined &&
       event.payload.via === undefined &&
       !late;
-    if (byPerson) markRead(db, event);
+    // One a bot sent carries whose words it is from, who didn't read the task.
+    if (byPerson)
+      markRead(db, String(event.taskId), event.payload.byClient === true && event.payload.speaker);
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));
     refreshTask(db, event);
@@ -966,11 +1025,11 @@ export const PROJECTORS: Record<string, Projector> = {
       messageId,
     );
     db.prepare("UPDATE tasks SET last_sequence = ? WHERE id = ?").run(event.sequence, event.taskId);
-    markRead(db, event);
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
-  /** The person's reactions on the message, as they are now; none clears the column. */
+  /** The people's reactions on the message, as they are now; none clears the column. */
   "message.reacted"(db, event) {
-    const reactions = event.payload.reactions as string[];
+    const reactions = event.payload.reactions as KeptReaction[];
     const changed = db
       .prepare("UPDATE messages SET reactions_json = ? WHERE id = ? AND task_id = ?")
       .run(
@@ -1005,7 +1064,8 @@ export const PROJECTORS: Record<string, Projector> = {
       kind,
       (db: DatabaseSync, event: StoredEvent) => {
         TURN_PROJECTORS[kind]?.(db, event);
-        if (typeof event.payload.stoppedFrom !== "string") markRead(db, event);
+        if (typeof event.payload.stoppedFrom !== "string")
+          markRead(db, String(event.taskId), event.payload.speaker);
       },
     ]),
   ),

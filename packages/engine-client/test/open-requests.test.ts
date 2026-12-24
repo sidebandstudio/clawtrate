@@ -156,4 +156,14 @@ describe("open requests", () => {
     expect(kept.asking!.requestId.length).toBeLessThan(long.length);
     expect(kept.openRequests).toEqual([kept.asking!.requestId, "turn-1:q0"]);
   });
+
+  it("#3617: a chat that waits for someone else says so, and nothing it waits on this person for", () => {
+    const theirs = taskOf(
+      row({ status: "running", waitingFor: null, waitsForOthers: true }),
+      undefined,
+    );
+    expect(theirs).toMatchObject({ status: "running", waitsForOthers: true });
+    for (const field of ["waitingFor", "asking"]) expect(theirs).not.toHaveProperty(field);
+    expect(taskOf(row({}), undefined)).not.toHaveProperty("waitsForOthers");
+  });
 });

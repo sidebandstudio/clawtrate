@@ -22,6 +22,8 @@ import {
   type LimitLowered,
   type MissedRun,
   MAX_HISTORY_ITEMS,
+  MAX_REACTION_NAMES,
+  MAX_REACTIONS_PER_MESSAGE,
   MAX_SHOWN_NAME_CHARS,
   MAX_STEP_BODY_CHARS,
   MAX_TEAM_STOPPED,
@@ -336,10 +338,19 @@ export const personOf = ({ name, owner, you, unknown }: PersonShown): PersonShow
   ...(unknown === true && { unknown }),
 });
 
-/** Who sent a person's message, and whether it isn't this person's to change, as the engine says. */
-function whoseOf({ from, cantChange }: Message): Pick<TranscriptItem, "from" | "cantChange"> {
+/** The service a message came through, where this app knows it. */
+export const viaOf = ({ via }: Pick<Message, "via">): Pick<TranscriptItem, "via"> =>
+  via !== undefined && CHAT_SERVICES.includes(via) ? { via } : {};
+
+/**
+ * Who sent a person's message, the service it came through, and whether it isn't this person's to
+ * change, as the engine says.
+ */
+function whoseOf(message: Message): Pick<TranscriptItem, "from" | "via" | "cantChange"> {
+  const { from, cantChange } = message;
   return {
     ...(from && { from: personOf(from) }),
+    ...viaOf(message),
     ...(cantChange === true && { cantChange }),
   };
 }
@@ -608,12 +619,14 @@ const settingChangeOf = ({
   setting,
   undone,
   replacedBy,
+  yours,
 }: NonNullable<Message["change"]>) => ({
   settingChange: {
     changeId,
     setting: settingId(setting),
     undone,
     replaced: replacedBy !== undefined,
+    ...(yours !== undefined && { yours }),
   },
 });
 
@@ -675,9 +688,11 @@ function itemOf(
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
+    ...(message.turnId !== null && (message.status === "steered" || message.answers !== undefined)
+      ? { intoRun: message.turnId }
+      : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
-    ...(message.via !== undefined && CHAT_SERVICES.includes(message.via) && { via: message.via }),
     ...whoseOf(message),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
@@ -1115,14 +1130,31 @@ function gaveBack(
 }
 
 /**
- * The emoji a person put on each message, by the message's id, as a gateway counts them: every one
- * on the engine is the person's own.
+ * With a team, everyone's reactions on a message, counted, with the first others by name. Of more
+ * than the state keeps, one's own stay and then the newest.
+ */
+function everyones({ reactions, reactedBy = [] }: Message): MessageReaction[] {
+  const all = reactedBy.map(({ emoji, by }) => {
+    const others = by.filter((person) => person.you !== true).slice(0, MAX_REACTION_NAMES);
+    const mine = reactions.includes(emoji);
+    return { emoji, count: by.length, mine, ...(others.length > 0 && { others }) };
+  });
+  let over = all.length - MAX_REACTIONS_PER_MESSAGE;
+  return all.filter((each) => each.mine || over-- <= 0);
+}
+
+/**
+ * The emoji people put on each message, by the message's id, as a gateway counts them. With one
+ * person on the engine every one is their own.
  */
 function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
   const reactions: Record<string, MessageReaction[]> = {};
   for (const message of record.messages) {
-    if (message.reactions.length === 0) continue;
-    reactions[message.id] = message.reactions.map((emoji) => ({ emoji, count: 1, mine: true }));
+    const all =
+      message.reactedBy === undefined
+        ? message.reactions.map((emoji) => ({ emoji, count: 1, mine: true }))
+        : everyones(message);
+    if (all.length > 0) reactions[message.id] = all;
   }
   return reactions;
 }

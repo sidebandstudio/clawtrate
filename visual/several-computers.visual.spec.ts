@@ -54,7 +54,7 @@ async function open(page: Page, theme: Theme, machines: string[]) {
     const state = fixture.getState();
     const here: BotHome = {
       id: "home-here",
-      name: "This Mac",
+      name: "this Mac",
       kind: "here",
       current: true,
       connected: true,
@@ -101,7 +101,7 @@ async function open(page: Page, theme: Theme, machines: string[]) {
         ...current.connection,
         status: "connected" as const,
         error: null,
-        computer: "This Mac",
+        computer: "this Mac",
       };
       delete connection.otherComputer;
       return {
@@ -115,7 +115,7 @@ async function open(page: Page, theme: Theme, machines: string[]) {
     fixture.setState((current) => ({
       ...kept(current, names, null),
       botHomeId: here.id,
-      connection: { ...kept(current, names, null).connection, engine: true, computer: "This Mac" },
+      connection: { ...kept(current, names, null).connection, engine: true, computer: "this Mac" },
     }));
     const { invoke, send } = fixture;
     fixture.invoke = async (command) => {
@@ -215,7 +215,7 @@ async function endBox(page: Page, { current, checking }: { current: boolean; che
               status: "error" as const,
               error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
               computer: "box",
-              otherComputer: { name: "box", host: "box", current: true, here: "This Mac" },
+              otherComputer: { name: "box", host: "box", current: true, here: "this Mac" },
             }),
             machine: { ...machine, kept: list[0]!, list, ...(checking && { check }) },
           },
@@ -240,7 +240,7 @@ async function inUse(page: Page, name: string) {
         connection: {
           ...state.connection,
           computer: name,
-          otherComputer: { name, host: name, current: true, here: "This Mac" },
+          otherComputer: { name, host: name, current: true, here: "this Mac" },
           machine: { ...machine, kept: list.find((each) => each.current)!, list },
         },
       };
@@ -595,7 +595,7 @@ async function endStudio(page: Page) {
           name: "studio",
           host: "studio.example.net",
           current: true,
-          here: "This Mac",
+          here: "this Mac",
         },
       },
     }));
@@ -878,7 +878,7 @@ for (const theme of ["dark", "light"] as const) {
         const bots =
           "main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands";
         await expect(line).toHaveText(
-          `Bots here work while This Mac is on · ${bots}${size.name === "phone" ? " Connected" : ""}`,
+          `Bots here work while this Mac is on · ${bots}${size.name === "phone" ? " Connected" : ""}`,
           { useInnerText: true },
         );
         // Its bots not read: nothing follows but its state, at phone width.
@@ -893,8 +893,8 @@ for (const theme of ["dark", "light"] as const) {
         });
         await expect(line).toHaveText(
           size.name === "phone"
-            ? /^Bots here work while This Mac is on · [A-Z]/u
-            : "Bots here work while This Mac is on.",
+            ? /^Bots here work while this Mac is on · [A-Z]/u
+            : "Bots here work while this Mac is on.",
           { useInnerText: true },
         );
       });
@@ -909,7 +909,7 @@ for (const theme of ["dark", "light"] as const) {
         await row(settings, "This Mac").locator(".mh-open").click();
         const detail = settings.getByTestId("machine-page");
         const away = detail.getByTestId("machine-away");
-        await expect(away).toContainText("Bots here work while This Mac is on.");
+        await expect(away).toContainText("Bots here work while this Mac is on.");
         await expect(away.locator("small")).toHaveText(
           "main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands",
         );
@@ -933,7 +933,7 @@ for (const theme of ["dark", "light"] as const) {
             return new Promise(() => {});
           };
         });
-        await away.getByRole("button", { name: "Switch to This Mac", exact: true }).dblclick();
+        await away.getByRole("button", { name: "Switch to this Mac", exact: true }).dblclick();
         expect(await calls(page)).toEqual([{ type: "useBotHome", homeId: "home-here" }]);
       });
 
@@ -1143,7 +1143,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
         await expect(away.getByRole("button")).toHaveText(["Paste a setup code"]);
         await expect(detail.getByRole("button", { name: /^Remove/ })).toHaveText([
-          "Remove studio from This Mac…",
+          "Remove studio from this Mac…",
         ]);
         await expect(away).toContainText(
           "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
@@ -1522,7 +1522,7 @@ for (const theme of ["dark", "light"] as const) {
         await sheet.getByRole("button", { name: "Remove", exact: true }).click();
         await expect(sheet.getByRole("alert")).toHaveText("Couldn't confirm that box was removed.");
         await expect(
-          sheet.getByRole("button", { name: "Only remove it from This Mac", exact: true }),
+          sheet.getByRole("button", { name: "Only remove it from this Mac", exact: true }),
         ).toBeVisible();
         // Close, taller than the title, leaves the message the gap a sheet has under its title.
         const gap = await sheet.evaluate((at) => {
@@ -1531,6 +1531,25 @@ for (const theme of ["dark", "light"] as const) {
         });
         expect(gap).toBeGreaterThanOrEqual(8);
         await picture(page, name("remove-unconfirmed"));
+        // Without that answer, the "i" doesn't say Clawtrate is still there.
+        await sheet.getByRole("button", { name: "About Only remove it from this Mac" }).click();
+        const why = sheet.getByText(
+          "Clawtrate may still be on box. Add it again to remove it from there.",
+          { exact: true },
+        );
+        await expect(why).toBeVisible();
+        // Under the button and as wide as the one over it, not a narrow column beside it.
+        const only = sheet.getByRole("button", {
+          name: "Only remove it from this Mac",
+          exact: true,
+        });
+        const again = sheet.getByRole("button", { name: "Try again" });
+        const [card, button, wide] = await Promise.all(
+          [why, only, again].map(async (each) => (await each.boundingBox())!),
+        );
+        expect(card!.y).toBeGreaterThanOrEqual(button!.y + button!.height);
+        expect(card!.width).toBeCloseTo(wide!.width, 0);
+        await picture(page, name("remove-unconfirmed-info"));
         await sheet.getByRole("button", { name: "Try again" }).click();
         await expect(sheet).toHaveCount(0);
         expect((await calls(page)).map((call) => call.type)).toEqual([
@@ -1550,7 +1569,7 @@ for (const theme of ["dark", "light"] as const) {
           sheet.getByRole("heading", { name: "Remove Clawtrate from mac-mini?" }),
         ).toBeVisible();
         await expect(sheet.locator("#machine-remove-line")).toHaveText(
-          "Clawtrate stops there and This Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
+          "Clawtrate stops there and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
         );
         await picture(page, name("away-remove"));
         await sheet.getByRole("button", { name: "Remove", exact: true }).click();
@@ -2176,7 +2195,7 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
   }) => {
     const settings = await open(page, "dark", MACHINES);
     await row(settings, "studio").locator(".mh-open").click();
-    await settings.getByRole("button", { name: "Remove studio from This Mac…" }).click();
+    await settings.getByRole("button", { name: "Remove studio from this Mac…" }).click();
     const sheet = page.getByTestId("machine-remove");
     await expect(sheet.locator("#machine-remove-line")).toHaveText(
       "Clawtrate and your bots keep running on studio.",
@@ -2185,7 +2204,7 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     await expect(sheet).toHaveCount(0);
     expect(await calls(page)).toEqual([{ type: "otherComputerForget", homeId: "home-studio" }]);
     await expect(settings.getByTestId("machine-removed")).toHaveText(
-      "Removed studio from This Mac.",
+      "Removed studio from this Mac.",
     );
     await expect(row(settings, "studio")).toHaveCount(0);
     await expect(row(settings, "homelab")).toHaveCount(1);
@@ -2297,7 +2316,7 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
           botHomes: [
             {
               id: "home-here",
-              name: "This Mac",
+              name: "this Mac",
               kind: "here",
               current: true,
               connected: true,
@@ -2378,7 +2397,7 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     await sheet.getByRole("button", { name: "Remove", exact: true }).click();
     const remove = { type: "machineRemove", homeId: "home-box" };
     const forget = { type: "machineForget", homeId: "home-box" };
-    const only = sheet.getByRole("button", { name: "Only remove it from This Mac", exact: true });
+    const only = sheet.getByRole("button", { name: "Only remove it from this Mac", exact: true });
     await only.click();
     await expect.poll(() => calls(page)).toEqual([remove, forget]);
     // Another change did run there: the host changed nothing, and the sheet says so.
@@ -2426,7 +2445,7 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     await expect(sheet.getByRole("button", { name: "Try again" })).toHaveCount(0);
     await expect(sheet.getByRole("alert")).toHaveCount(0);
     await expect(sheet.locator("#machine-remove-line")).toHaveText(
-      "Clawtrate stops there and This Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
+      "Clawtrate stops there and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
     );
     expect(await calls(page)).toHaveLength(1);
     await remove.click();

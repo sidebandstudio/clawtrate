@@ -3,7 +3,15 @@
 // engine's entry added and removed through it. Tailscale is the stand-in in
 // `tailscale-stand-in.ts`, in a Program Files folder of the test's own; nothing here reaches the
 // computer's own Tailscale. Skipped elsewhere: the windows job in ci.yml runs it.
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -17,7 +25,7 @@ import {
   TUNNEL_RECORD,
 } from "../src/index.ts";
 import { createTunnel, readTunnelRecord, windowsTailscale } from "../src/tunnel/tunnel.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, freePort, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 import {
   otherEntry,
   running,
@@ -78,6 +86,8 @@ async function engineWith(
     agents: new Map(),
     env: {},
     clock: manualClock(),
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(home) && { port: await freePort() }),
     tunnel: starter,
   });
   onTestFinished(() => engine.close());

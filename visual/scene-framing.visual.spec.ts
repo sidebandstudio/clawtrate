@@ -1,6 +1,7 @@
 // Adjust theme's Scene tab and the scene choices on its Interface tab: framing, composition,
 // the crop, headings, motif, edges and the message box, in the dialog's preview and in the chat.
 import { test, type Locator, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import {
   contextFor,
   enableExtended,
@@ -21,6 +22,7 @@ import {
   choose,
   group,
   html,
+  menuOf,
   opened,
   paintOf,
   press,
@@ -64,7 +66,13 @@ test("a theme without a layout opens on Interface; Scene alone sets strength, fr
     "Light",
     "Wallpaper",
   ]);
-  await expect(sheet(page).getByRole("combobox", { name: "Atmosphere" })).toHaveValue("none");
+  await expect(atmosphere(page)).toHaveAccessibleName("Atmosphere: None");
+  // Escape closes the open list and not the sheet.
+  await atmosphere(page).click();
+  await expect(page.getByRole("menuitemradio", { name: "None", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(atmosphere(page)).toBeFocused();
   await expect(group(page, "Motion").getByRole("button")).toHaveText(["Off", "Gentle", "Lively"]);
   await expect(group(page, "Motion").getByRole("button", { pressed: true })).toHaveText("Gentle");
   await expect(group(page, "Light").getByRole("button")).toHaveText([
@@ -175,7 +183,7 @@ test("a saved layout frames the chat with the scene choices, survives reload, an
   await choose(page, "Composition", "Wide");
   await press(page, "Interface");
   await choose(page, "Headings", "Serif");
-  await sheet(page).getByRole("combobox", { name: "Motif" }).selectOption({ label: "Leaf" });
+  await pickFrom(menuOf(page, "Motif"), "Leaf");
   await choose(page, "Edges", "Etched");
   await choose(page, "Message box", "Artwork");
   const strong = sheet(page).locator(".ap-sample strong");
@@ -814,7 +822,7 @@ test.describe("light and weather", () => {
             ] as const) {
               if (effect === "snow") {
                 await choose(page, "Light", "None");
-                await atmosphere(page).selectOption({ label: "Snow" });
+                await pickFrom(atmosphere(page), "Snow");
               }
               await expect(sample.locator(".scene-motion")).toHaveCount(2);
               await standing(page, ".ap-sample .scene-frame", effect, aura);
@@ -841,8 +849,7 @@ test.describe("light and weather", () => {
           await choose(page, "Light", "None");
           const sample = sheet(page).locator(".ap-sample");
           for (const [row, label, effect, aura] of EACH) {
-            if (row === "Atmosphere")
-              await sheet(page).getByRole("combobox", { name: row }).selectOption({ label });
+            if (row === "Atmosphere") await pickFrom(atmosphere(page), label);
             else await choose(page, row, label);
             const paint = await slowed(page, rate, async () => {
               await standing(page, ".ap-sample .scene-frame", effect, aura);
@@ -859,10 +866,7 @@ test.describe("light and weather", () => {
               right: true,
               under: [0, 0, 0, 0],
             });
-            if (row === "Atmosphere")
-              await sheet(page)
-                .getByRole("combobox", { name: row })
-                .selectOption({ label: "None" });
+            if (row === "Atmosphere") await pickFrom(atmosphere(page), "None");
             else await choose(page, row, "None");
           }
         });
@@ -1008,9 +1012,7 @@ for (const [size, theme] of RECORDS)
       await press(page, "Scene");
       await choose(page, "Framing", "Left");
       await choose(page, "Composition", "Wide");
-      await sheet(page)
-        .getByRole("combobox", { name: "Atmosphere" })
-        .selectOption({ label: "Snow" });
+      await pickFrom(atmosphere(page), "Snow");
       await choose(page, "Light", "Warm");
       await sheet(page).getByText("Fine-tune the crop").click();
       const dialog = sheet(page);
@@ -1024,12 +1026,15 @@ for (const [size, theme] of RECORDS)
       await expect(dialog.getByRole("slider", { name: "Vertical focus" })).toBeVisible();
       await opened(dialog);
       await picture(dialog, `adjust-scene-${theme}-${size.name}.png`);
+      await atmosphere(page).click();
+      await picture(dialog, `adjust-atmosphere-${theme}-${size.name}.png`);
+      await page.keyboard.press("Escape");
       await press(page, "Interface");
       await choose(page, "Edges", "Etched");
       await expect(group(page, "Edges").getByRole("button", { pressed: true })).toHaveText(
         "Etched",
       );
-      await expect(dialog.getByRole("combobox", { name: "Motif" })).toBeVisible();
+      await expect(menuOf(page, "Motif")).toBeVisible();
       // Back to the top of the list, where the tab opens.
       await dialog.locator(".ap-adjust-scroll").evaluate((el) => el.scrollTo({ top: 0 }));
       await expect(group(page, "Typeface")).toBeInViewport();

@@ -53,7 +53,7 @@ import {
 import { launcherFile } from "../src/control-client.ts";
 import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN, pinOf } from "../src/lan/key.ts";
 import { KEY_GONE } from "../src/key-words.ts";
-import { LAN_NO_ADDRESS } from "../src/lan/lan.ts";
+import { LAN_NO_ADDRESS, lanPortTaken } from "../src/lan/lan.ts";
 import type { LanSetUp } from "../src/lan/lan.ts";
 import { exitCodeOf, PORT_TAKEN_EXIT } from "../src/bin.ts";
 import { PortTakenError, startEngine } from "../src/start.ts";
@@ -65,7 +65,16 @@ import {
 } from "../src/tunnel/tunnel.ts";
 import type { ServerOwner } from "../src/server.ts";
 import { FILE_NOT_REMOVED_LINE } from "../src/tools/files.ts";
-import { connect, heldAfter, manualClock, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  freePort,
+  heldAfter,
+  listenOn,
+  manualClock,
+  SECRET,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 import { EARLY_GOOGLE_FILE } from "../src/connections/mac.ts";
 import type { GoogleOptions } from "../src/connections/accounts.ts";
 import { EARLY_BUILD, googleFrom } from "./google-module.ts";
@@ -229,15 +238,6 @@ async function serveIn(
     await serving.closed;
   };
   return { ...serving, out, stop: stopped, launches };
-}
-
-/** A port nothing listens on just now. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise((resolve) => server.close(resolve));
-  return port;
 }
 
 /** The pin of the engine's key in a home. */
@@ -1263,7 +1263,8 @@ describe("the local network through the control socket", () => {
 
   it("lan on listens, pair gives a link with the pin, and lan off and sharing off turn it off", async () => {
     const { personHome, home } = homes();
-    const { lan } = lanStand();
+    // It closes its listener and opens it again on the same port: one no other test's server is given.
+    const lan = { ...lanStand().lan, firstPort: await freePort() };
     await serveHere(personHome, home, { lan });
     const ask = (request: string) =>
       askControl(home, { request } as never, process.platform) as Promise<Record<string, unknown>>;
@@ -1373,6 +1374,101 @@ describe("the local network through the control socket", () => {
       expiresAt: expect.any(String),
       key: onLan.key,
     });
+  });
+
+  it("#5146: pair names the port another program holds, and works once it is closed", async () => {
+    const { personHome, home } = homes();
+    const firstPort = await freePort();
+    const lan = { ...lanStand().lan, firstPort };
+    const first = await serveHere(personHome, home, { lan });
+    await command(runLanOn, personHome, home);
+    await first.stop();
+    const holder = (await listenOn(firstPort))!;
+    onTestFinished(() => void holder.close());
+    await serveHere(personHome, home, { lan });
+    const taken = `Another program on this computer is using port ${firstPort}. Close it, then run this again.`;
+    for (const [way, reason] of [
+      [[], "no-address"],
+      [["--json"], "no-address"],
+      [["--lan"], "lan"],
+    ] as const) {
+      const refused = await pairIn(personHome, ["--home", home, ...way]).catch(
+        (error: unknown) => error,
+      );
+      expect((refused as Refusal).message).toBe(taken);
+      // The word `--json` prints is the one from before.
+      expect(refusalOf(refused)).toBe(reason);
+    }
+    // A host of the person's own needs no port of the engine's.
+    expect(await pairIn(personHome, ["--home", home, "--here"])).toContain("Code: ");
+    // At once, not only when the engine next looks at the port by itself.
+    await new Promise((resolve) => holder.close(resolve));
+    expect(await pairIn(personHome, ["--home", home])).toContain(
+      `Address: 127.0.0.1:${firstPort}\n`,
+    );
+  });
+
+  it("#5146: with --new-key, pair says the key was made, and to run the command without it", async () => {
+    const { personHome } = homes();
+    // The line is one to copy: a folder with a space in its name is one word of it.
+    const home = join(personHome, "my bots");
+    const program = "~/.local/bin/clawtrate-engine";
+    const firstPort = await freePort();
+    const lan = { ...lanStand().lan, firstPort };
+    const first = await serveHere(personHome, home, { lan });
+    await command(runLanOn, personHome, home);
+    await first.stop();
+    const before = keyOf(home);
+    rmSync(join(home, LAN_FOLDER, LAN_KEY_FILE));
+    const holder = (await listenOn(firstPort))!;
+    onTestFinished(() => void holder.close());
+    await serveHere(personHome, home, { lan });
+    const said = () => {
+      const { stream: stdout } = output();
+      const argv = ["--home", home, "--new-key"];
+      return runPair({ argv, personHome, program, platform: process.platform, stdout }).catch(
+        (error: Error) => error.message,
+      );
+    };
+    const taken = `Another program on this computer is using port ${firstPort}. Close it, then run this: ~/.local/bin/clawtrate-engine pair --home '${home}'`;
+    expect(await said()).toBe(`The new key was made. ${taken}`);
+    const made = keyOf(home);
+    expect(made).not.toBe(before);
+    // Given a second time it makes no other key, and doesn't say that it did.
+    expect(await said()).toBe(taken);
+    expect(keyOf(home)).toBe(made);
+    await new Promise((resolve) => holder.close(resolve));
+    expect(await pairIn(personHome, ["--home", home])).toContain(`&key=${made}\n`);
+  });
+
+  it("#5146: with --new-key, lan on says the key was made, and to run the command without it", async () => {
+    const { personHome, home } = homes();
+    const [firstPort, other] = [await freePort(), await freePort()];
+    const lan = { ...lanStand().lan, firstPort };
+    const first = await serveHere(personHome, home, { lan });
+    await first.stop();
+    const before = keyOf(home);
+    rmSync(join(home, LAN_FOLDER, LAN_KEY_FILE));
+    const holders = [(await listenOn(firstPort))!, (await listenOn(other))!];
+    onTestFinished(() => holders.forEach((holder) => void holder.close()));
+    // The local network was never on, so no status says that the key is gone.
+    await serveHere(personHome, home, { lan });
+    const said = (...flags: string[]) =>
+      command(runLanOn, personHome, home, ...flags).catch((error: Error) => error.message);
+    const taken = (port: number) =>
+      `Another program on this computer is using port ${port}. Close it, then run this: clawtrate-engine lan on --home ${home}`;
+    expect(await said("--new-key")).toBe(`The new key was made. ${taken(firstPort)}`);
+    const made = keyOf(home);
+    expect(made).not.toBe(before);
+    // Given a second time it makes no other key, and doesn't say that it did.
+    expect(await said("--new-key", "--port", String(other))).toBe(
+      `${taken(other)} --port ${other}`,
+    );
+    expect(keyOf(home)).toBe(made);
+    // Without it, the words are the engine's own.
+    expect(await said()).toBe(lanPortTaken(firstPort));
+    await Promise.all(holders.map((holder) => new Promise((done) => holder.close(done))));
+    expect(await said()).toContain(`at 127.0.0.1:${firstPort}.\n`);
   });
 
   it("#4124: with the launcher in its place, each line that names a command gives its whole path", async () => {
@@ -2143,6 +2239,14 @@ describe("pair", () => {
     expect(status.text).toBe(
       `The engine ${serving.engine.engineId} listens on 127.0.0.1:${serving.engine.port}.\nSharing is on, with 0 devices.\n`,
     );
+    // #5167: with the last update known, its line comes last.
+    const updated = output();
+    await runStatus({
+      ...{ argv: ["--home", home], personHome, platform: process.platform },
+      stdout: updated.stream,
+      lastUpdate: () => ({ result: "running" }),
+    });
+    expect(updated.text).toBe(`${status.text}An update is running now.\n`);
     const off = output();
     await runSharingOff({
       argv: ["--home", home],
@@ -2173,13 +2277,18 @@ describe("--json", () => {
       });
       return { code, said: JSON.parse(out.text) as unknown, lines: out.text.split("\n").length };
     };
-    expect(await status()).toEqual({ code: 1, said: { running: false, home }, lines: 2 });
+    expect(await status()).toEqual({
+      code: 1,
+      said: { running: false, home, lastUpdate: null },
+      lines: 2,
+    });
     const serving = await serveHere(personHome, home);
     const { engineId, port } = serving.engine;
     const running = { running: true, home, port, engineId, version: ENGINE_VERSION };
+    const lastUpdate = null;
     expect(await status()).toEqual({
       code: 0,
-      said: { ...running, sharing: false, devices: 0, tunnel: null, lan: null },
+      said: { ...running, sharing: false, devices: 0, tunnel: null, lan: null, lastUpdate },
       lines: 2,
     });
     await pairIn(personHome, ["--home", home, "--host", HOST]);
@@ -2189,9 +2298,10 @@ describe("--json", () => {
       devices: 0,
       tunnel: null,
       lan: null,
+      lastUpdate,
     });
     await serving.stop();
-    expect((await status()).said).toEqual({ running: false, home });
+    expect((await status()).said).toEqual({ running: false, home, lastUpdate });
   });
 
   it("pair gives the code, its host and when it ends, and the code lets a device in", async () => {
@@ -2276,7 +2386,9 @@ describe("on Windows", () => {
 
 describe("serve on an engine that holds its record closed", () => {
   it("says it is not open to apps and how to see why, never that it listens or how to pair", async () => {
-    const { personHome, home } = homes();
+    const { personHome } = homes();
+    // The command is one to copy: a folder with a space in its name is one word of it.
+    const home = join(personHome, "my bots");
     mkdirSync(home, { recursive: true, mode: 0o700 });
     const record = join(home, "record.sqlite");
     writeFileSync(record, "", { mode: 0o600 });
@@ -2299,14 +2411,16 @@ describe("serve on an engine that holds its record closed", () => {
     const held = await serveIn(personHome, ["--home", home, "--port", String(port)]);
     expect(held.engine.held).toEqual({ why: "failing" });
     expect(held.out.text).toBe(
-      `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status --home ${home}\`.\n`,
+      `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status --home '${home}'\`.\n`,
     );
   });
 });
 
 describe("status with no engine answering", () => {
   it("says when the engine's service is installed but not loaded or stopped, and what starts it", async () => {
-    const { personHome, home } = homes();
+    const { personHome } = homes();
+    // The command is one to copy: a folder with a space in its name is one word of it.
+    const home = join(personHome, "my bots");
     for (const [service, words] of [
       ["unloaded", "not loaded"],
       ["stopped", "stopped"],
@@ -2321,13 +2435,13 @@ describe("status with no engine answering", () => {
       };
       expect(await runStatus(asked)).toBe(1);
       expect(out.text).toBe(
-        `No engine is running in ${home}: its service is installed but ${words}. To start it, run \`clawtrate-engine service install --home ${home}\`.\n`,
+        `No engine is running in ${home}: its service is installed but ${words}. To start it, run \`clawtrate-engine service install --home '${home}'\`.\n`,
       );
       const json = output();
       expect(
         await runStatus({ ...asked, argv: [...asked.argv, "--json"], stdout: json.stream }),
       ).toBe(1);
-      expect(JSON.parse(json.text)).toEqual({ running: false, home, service });
+      expect(JSON.parse(json.text)).toEqual({ running: false, home, service, lastUpdate: null });
     }
     // With no service of its own, or one running, as before: the refusal that says how to serve.
     await expect(

@@ -94,6 +94,7 @@ const SHARE_FOLDER = "clawtrate-share";
 type NativeShare = {
   share(id: string, uri: string): Promise<{ end: SheetEnd["end"]; activityType: string }>;
   cancel(id: string): Promise<void>;
+  photosOff(): boolean;
 };
 
 /**
@@ -122,12 +123,13 @@ function iosShareSystem(native: NativeShare): ShareSystem {
     },
     sheet: async (id, uri) => {
       const { end, activityType } = await native.share(id, uri);
-      if (end === "completed" || end === "dismissed")
+      if (end === "completed" || end === "dismissed" || end === "failed")
         return { end, activityType: activityType || null };
       return { end } as SheetEnd;
     },
     cancel: (id) => void native.cancel(id).catch(() => {}),
     later: (work) => void setTimeout(work, 2_000),
+    photosOff: () => native.photosOff(),
   };
 }
 

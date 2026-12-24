@@ -337,7 +337,7 @@ it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", 
   const smuggled = { ...draft, to: ["ferry@example.com\r\nBcc: x@example.com"] };
   expect(await s.call("bot-1", "save_gmail_draft", smuggled)).toEqual({
     refused: true,
-    text: "Each address must be a plain address, such as name@example.com.",
+    text: "Each address must be a plain address, such as name@example.com, with at most 20 in To and Cc together.",
   });
   expect(s.fake.drafts).toHaveLength(1);
   // Refused for its own input, on an account it names: logged as blocked, with nothing sent.
@@ -379,7 +379,7 @@ it("#3634: a call refused for its own input, on an account it names, is logged a
     }),
   ).toEqual({
     refused: true,
-    text: "Each address must be a plain address, such as name@example.com.",
+    text: "Each address must be a plain address, such as name@example.com, with at most 20 in To and Cc together.",
   });
   expect(s.fake.api).toEqual([]);
   expect(s.history(desk)).toEqual([
@@ -1463,7 +1463,7 @@ const PHONES: From = { allowed: "manage", owner: false };
 const SOMEONE_ELSE = "someone-else";
 const someoneElse = (what: string) => ({
   refused: true,
-  text: `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here.`,
+  text: `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here. They can ask you in a new chat with you.`,
 });
 
 /** People's words in a task of bot-1's, and its tools called from there. */
@@ -1556,7 +1556,7 @@ it("#3617: the Google tools refuse a turn another known person started, and neve
   );
   expect(await w.call(theirs.taskId, "send_gmail", { account: DESK, ...DRAFT })).toEqual({
     refused: true,
-    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not send Gmail here.",
+    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not send Gmail here. They can ask you in a new chat with you.",
   });
   expect(s.fake.drafts).toHaveLength(0);
   expect(s.history(desk).slice(-3)).toEqual([
@@ -2062,8 +2062,10 @@ it("#3617: with a team, a routine's run from before it began reads as the owner'
 it("#3617: with a team, the new chat of a routine scheduled where two people wrote never uses the owner's accounts", async () => {
   const { s, w, run, schedule, read } = await afterRoutines();
   addPerson(s.db, SOMEONE_ELSE, "manager");
-  const { taskId } = w.turn(PHONES, SOMEONE_ELSE);
-  w.send(taskId, PHONES);
+  // Another person's words are in the owner's chat, and the turn that schedules it is the owner's alone.
+  const { taskId, turnId } = w.turn(PHONES, SOMEONE_ELSE);
+  w.end(turnId);
+  w.begin(w.send(taskId, OWNERS));
   const asked = { botId: "bot-1", taskId, text: "Check again", schedule, target: "new-task" };
   const made = w.commit("checkin.schedule", asked).events;
   const { checkIn } = made.find((event) => event.kind === "checkin.created")!.payload;

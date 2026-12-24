@@ -36,6 +36,7 @@ import {
   isCopyOf,
   isOwnCopy,
   RECORD,
+  isFull,
   restoreRecord,
   roomFor,
   schemaOf,
@@ -220,6 +221,15 @@ export const readBack = (home: string): PendingSwitch | undefined =>
 export const writeBack = (pending: PendingSwitch): void =>
   writeWhole(join(pending.home, BACK_FILE), pending);
 
+/** When the switch in `home`, or its being sent back, was written; undefined for neither. */
+export function switchedAt(home: string): number | undefined {
+  for (const name of [SWITCH_FILE, BACK_FILE]) {
+    const found = statSync(join(home, name), { throwIfNoEntry: false });
+    if (found !== undefined) return Math.floor(found.mtimeMs);
+  }
+  return undefined;
+}
+
 /** Removes the switch sent back in `home` only when it is the one named. Under the update lock alone. */
 export function retireBack(home: string, named: { from: string; to: string }): void {
   const found = readBack(home);
@@ -272,12 +282,6 @@ export class HeldStart extends Error {
   }
 }
 
-/** A disk or quota that is full, as the system or SQLite (`SQLITE_FULL`) says it. */
-const isFull = (error: unknown): boolean => {
-  const { code, errcode } = (error ?? {}) as { code?: unknown; errcode?: unknown };
-  return code === "ENOSPC" || code === "EDQUOT" || errcode === 13;
-};
-
 /** The version this record was opened by is a newer one: `current` names it again, and this start ends. */
 export class NewerVersionError extends Error {
   readonly to: string;
@@ -324,10 +328,11 @@ export interface HomeLock {
  * holds its lock for this process until it is let go of, or the process ends however it ends.
  * Another start, or a restore, in this process or another, is refused `HomeInUseError` meanwhile.
  * Every start takes it before it looks at the record, and keeps it while it runs; every restore
- * happens under it, from its checks to the record's replacement.
+ * happens under it, from its checks to the record's replacement. `file` names another lock taken
+ * the same way (`LINK_LOCK_FILE` in `work.ts`).
  */
-export function takeHomeLock(home: string): HomeLock {
-  const path = join(home, HOME_LOCK);
+export function takeHomeLock(home: string, file = HOME_LOCK): HomeLock {
+  const path = join(home, file);
   if (!existsSync(path)) {
     try {
       writeFileSync(path, "", { flag: "wx", mode: 0o600 });

@@ -1,0 +1,15 @@
+- status
+- region "Allowed without asking":
+  - button "Back to settings"
+  - heading "Allowed without asking" [level=3]
+  - paragraph: Answered with Always allow. Remove one and that bot asks again.
+  - heading "Marlow" [level=4]
+  - list "Marlow":
+    - listitem:
+      - text: Run a command git status Nov 8
+      - 'button "Remove from Marlow: Run a command: git status"': Remove
+  - heading "Pip" [level=4]
+  - list "Pip":
+    - listitem: Use studio
+  - status
+- status

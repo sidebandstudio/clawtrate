@@ -279,15 +279,21 @@ textarea {
   cursor: default;
 }
 
+/* A field of a form has rounded corners, and a button is a pill: what is typed in never looks like
+   what is pressed. A search field is a pill too. */
 .input {
   width: 100%;
   height: 48px;
   padding: 0 18px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
   color: var(--text);
   font-size: var(--text-base);
+}
+
+.input:where([type="search"]) {
+  border-radius: var(--radius-pill);
 }
 
 .input::placeholder {
@@ -1005,6 +1011,23 @@ textarea {
   white-space: nowrap;
   font-size: var(--text-sm);
   color: var(--text-muted);
+}
+
+/* Until when the app's own bots work is never cut: it goes under the name, and the pill grows. */
+.title-pill:has(.title-pill-machine[data-until]) {
+  height: auto;
+  min-height: var(--title-pill-height);
+  padding-block: 2px;
+}
+
+.title-pill-machine[data-until] {
+  max-width: none;
+  overflow: visible;
+  white-space: normal;
+}
+
+.title-pill-machine[data-until] > span {
+  display: inline-block;
 }
 
 .conversation-header .title-pill-task {
@@ -2707,13 +2730,6 @@ button.thread-link:hover {
   }
 }
 
-/* The host's note on where to run the command, one line above it. */
-.approve-note {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
 /* Motion ---------------------------------------------------------------- */
 
 @keyframes pulse {
@@ -3708,16 +3724,14 @@ button.thread-link:hover {
 
 .b-settings .settings-accounts .settings-account-rows .b-choice-title,
 .b-settings .settings-accounts .settings-account-rows .b-choice-title > .b-choice-name,
-.b-settings .settings-accounts .settings-card button.b-open .settings-card-text > span,
-.b-settings .settings-new-bots button.b-open .b-row-main > span {
+.b-settings .settings-accounts .settings-card button.b-open .settings-card-text > span {
   font-size: var(--text-base);
   font-weight: var(--weight-strong);
   line-height: 1.3;
   color: var(--text);
 }
 
-.b-settings .settings-accounts .settings-account-rows .b-choice-sub,
-.b-settings .settings-new-bots small {
+.b-settings .settings-accounts .settings-account-rows .b-choice-sub {
   font-size: var(--text-sm);
   line-height: 1.4;
   color: var(--text-muted);
@@ -4201,7 +4215,7 @@ button.settings-card-open:hover {
   height: 40px;
   padding: 0 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
   font: inherit;
   font-size: var(--text-md);
@@ -4287,42 +4301,6 @@ button.settings-card-open:hover {
   display: none;
 }
 
-/* The consent line above a pairing card's button (setup-effortless.md §2). */
-.consent {
-  margin-top: var(--space-3);
-  font-size: var(--text-sm);
-  text-align: left;
-  color: var(--text-muted);
-}
-
-.consent-line {
-  margin: 0;
-}
-
-.consent-more {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-
-.consent-points {
-  margin: var(--space-2) 0 0;
-  padding-left: 1.2em;
-}
-
-.consent-points[hidden] {
-  display: none;
-}
-
-.consent-points li + li {
-  margin-top: 4px;
-}
-
 .button.device-code {
   min-height: var(--tap-min);
   font-family: var(--font-mono);
@@ -4359,10 +4337,6 @@ button.settings-card-open:hover {
     color: var(--text);
     box-shadow: inset 0 0 0 1px var(--border-strong);
   }
-}
-
-.settings-full {
-  margin-top: var(--space-4);
 }
 
 /* A fenced block in a reply (`ReplyCodeBlock`): one inset that keeps the reply's margins. A block
@@ -4943,6 +4917,18 @@ button.settings-card-open:hover {
 
 .rail .bot:has(.bot-machine) > .presence {
   grid-row: 1 / 3;
+}
+
+/* Until when the app's own bots work has the third line, and wraps rather than being cut. */
+.rail .bot:has(.bot-until) > .presence {
+  grid-row: 1 / 4;
+}
+
+.bot-until {
+  grid-column: 2;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.25;
 }
 
 .bot-machine {
@@ -5765,6 +5751,22 @@ button.settings-card-open:hover {
   font-size: var(--text-sm);
 }
 
+/* No bot can take the problem over (GetHelp.tsx, #1649). */
+.help-none {
+  margin: var(--space-4) 0 0;
+  color: var(--text-muted);
+}
+
+/* A bot's name can be long: the button takes more lines, never more than the panel. */
+.help-ask {
+  max-width: 100%;
+  height: auto;
+  min-height: 40px;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* The recent failed attempts to connect (GetHelp.tsx, F-688): how each failed, its time at the
    right, and its stage and codes in a grey line under it. */
 .b-disclosure.help-attempts {
@@ -5822,6 +5824,7 @@ button.settings-card-open:hover {
 .help-instead {
   color: var(--text-muted);
   font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 /* Studio can offer both Open and Undo. Give a long theme name its own line. */

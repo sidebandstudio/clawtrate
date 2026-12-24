@@ -5,6 +5,8 @@ import {
   emptyActivity,
   initialState,
   type Bot,
+  type BotHome,
+  type BotTeam,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -99,6 +101,8 @@ type Drawn = {
   connection?: Partial<ConnectionState>;
   taskCount?: number;
   firstConversation?: boolean;
+  botHomes?: BotHome[];
+  botTeams?: BotTeam[];
   setupAsk?: { state: "unasked"; ask: () => void; drop: () => void } | null;
 };
 
@@ -117,6 +121,8 @@ function drawn(options: Drawn): string {
     connection,
     discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
     bots: [bot],
+    ...(options.botHomes && { botHomes: options.botHomes }),
+    ...(options.botTeams && { botTeams: options.botTeams }),
     tasksByBot: { otto: shown ? [shown] : [] },
     transcripts: shown && transcript ? { [shown.key]: transcript } : {},
   };
@@ -150,7 +156,6 @@ function drawn(options: Drawn): string {
           connection,
           online: options.online ?? true,
           current: true,
-          granted: false,
           ...(options.firstConversation ? { firstConversation: true } : {}),
           ...(options.setupAsk ? { setupAsk: options.setupAsk } : {}),
         }),
@@ -245,5 +250,60 @@ describe("with no task open, the screen's own words are its one H1", () => {
         { w: words, taskLine: false },
       ]);
     }
+  });
+});
+
+describe("the computer's name under the bot's, where the app shows more than one", () => {
+  const home = (name: string, kind: "here" | "code") => [
+    {
+      id: kind,
+      name,
+      kind,
+      current: true,
+      connected: true,
+      bots: [bot],
+      tasksByBot: {},
+    } as BotHome,
+  ];
+  /** The heading's name as spoken, its tooltip, and the computer it shows. */
+  const pill = (options: Drawn) => {
+    const html = drawn({ transcript: transcriptOf("ready"), ...options });
+    const [, attrs] = /<button([^>]*class="title-pill"[^>]*)>/.exec(html)!;
+    return [
+      /aria-label="([^"]*)"/.exec(attrs!)?.[1],
+      / title="([^"]*)"/.exec(attrs!)?.[1],
+      /<bdi class="title-pill-machine">([^<]*)</.exec(html)?.[1],
+    ];
+  };
+
+  it("#5163: this computer's has a capital there, and a name a person gave stays as it is", () => {
+    expect(pill({ botHomes: home("this Mac", "here") })).toEqual([
+      "Otto, This Mac, Disk space. Show details.",
+      "Otto · This Mac · Disk space",
+      "This Mac",
+    ]);
+    for (const kind of ["here", "code"] as const)
+      expect(pill({ botHomes: home("this old Mac", kind) })).toEqual([
+        "Otto, this old Mac, Disk space. Show details.",
+        "Otto · this old Mac · Disk space",
+        "this old Mac",
+      ]);
+  });
+
+  it("#5163: a team's heading has it too", () => {
+    const team = { id: "team-1", name: "House", leadId: "otto", members: [] } as unknown as BotTeam;
+    const chat = {
+      ...task,
+      teamChat: { teamId: "team-1", route: "lead", botIds: ["otto"] },
+    } as unknown as Task;
+    const on = (botHomes: BotHome[]) => pill({ task: chat, botTeams: [team], botHomes });
+    const [spoken, tooltip, shown] = on(home("this Mac", "here"));
+    expect(spoken).toContain(", This Mac.");
+    expect(tooltip).toMatch(/ · This Mac$/);
+    expect(shown).toBe("This Mac");
+    const [theirs, title, name] = on(home("this old Mac", "code"));
+    expect(theirs).toContain(", this old Mac.");
+    expect(title).toMatch(/ · this old Mac$/);
+    expect(name).toBe("this old Mac");
   });
 });

@@ -47,12 +47,8 @@
           - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
           - button "New task with Quartermaster of the Family Calendar and Errands"
-        - listitem:
-          - button "Pip copy's chats"
-          - button "Pip copy, planning": Pip copy planning
-          - button "New task with Pip copy"
     - listitem:
-      - button "Show all 6 bots": All 6 bots
+      - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
   - button "This Mac, running."
@@ -101,10 +97,7 @@
       - button "Routines"
     - heading "More" [level=3]
     - text: Messages from other bots Any of your other bots can message Pip.
-    - combobox "Messages from other bots":
-      - option "Every bot" [selected]
-      - option "Every bot except…"
-      - option "No bot"
+    - 'button "Messages from other bots: Every bot"': Every bot
     - heading "Skills" [level=3]
     - paragraph: No skills yet.
     - button "Add skill"
@@ -117,9 +110,9 @@
   - banner:
     - heading "Duplicate Pip" [level=2]
     - button "Close"
-  - paragraph: Couldn't confirm creation. This Mac lists a bot called Pip copy. Open it to review it.
+  - paragraph: No answer came from this Mac. Pip copy may have been made.
   - contentinfo:
     - button "Close"
-    - button "Open"
-  - status: Couldn't confirm creation
+    - button "Check again"
+  - status: No answer came from this Mac. Pip copy may have been made.
 - status

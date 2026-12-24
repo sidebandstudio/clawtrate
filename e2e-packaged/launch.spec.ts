@@ -255,11 +255,13 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // `onDifferentiateColor` whether macOS asks for more than colour,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the notification the person chose.
+  // `onAppSetting` hears what a bot asks of the settings this page keeps, and answers it.
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
-  // Only on a Mac, `haptic` asks for a tap on the trackpad and `setUnsent` says whether the window
-  // holds anything unsent. Anything else here is a regression.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad, `setUnsent` says whether the window
+  // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
+  // screen, and opens the page of each in System Settings. Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chooseFolder",
@@ -268,7 +270,9 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
+    ...(process.platform === "darwin" ? ["macPermissions"] : []),
     "notifications",
+    "onAppSetting",
     "onChatLink",
     "onDifferentiateColor",
     "onFullScreen",
@@ -751,12 +755,31 @@ test("#4760: closing and reopening the window keeps the chat and the unsent word
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Juniper(,|$)/ })
     .click();
+  // Its row opens the task it was last in, a new one by now. The bot's reply is in its main chat.
+  await page
+    .getByRole("list", { name: "Juniper's tasks" })
+    .getByRole("button", { name: "Main", exact: true })
+    .click();
   const transcript = page.getByTestId("transcript");
   await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
   const composer = page.getByTestId("composer-input");
   await composer.fill("Words not sent yet");
   const loadedAt = () => page.evaluate(() => performance.timeOrigin);
   const before = await loadedAt();
+  // The app's windows as macOS has them: the page itself says it is visible for as long as this
+  // check drives it.
+  const windows = () =>
+    Number(
+      execFileSync(
+        "/usr/bin/osascript",
+        [
+          "-e",
+          `tell application "System Events" to count windows of (first application process whose unix id is ${APP_PID})`,
+        ],
+        { encoding: "utf8", timeout: 12_000 },
+      ),
+    );
+  expect(windows()).toBe(1);
   // File › Close Window, as the person chooses it: the native menu, through System Events. A
   // question from macOS about permission ends the check at the time limit instead of holding it.
   execFileSync(
@@ -770,7 +793,7 @@ test("#4760: closing and reopening the window keeps the chat and the unsent word
     ],
     { timeout: 12_000 },
   );
-  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+  await expect.poll(windows).toBe(0);
   expect(() => process.kill(APP_PID, 0), "the app still runs").not.toThrow();
   // Opening Clawtrate again, as a second launch does.
   const place = launchPlace(process.env.CLAWTRATE_PACKAGED_PLACE!);
@@ -785,7 +808,7 @@ test("#4760: closing and reopening the window keeps the chat and the unsent word
   ]);
   if (code === "running") again.kill();
   expect(code, "the second launch's exit code").toBe(0);
-  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
+  await expect.poll(windows).toBe(1);
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
   expect(await loadedAt(), "the same page, never loaded again").toBe(before);
   await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();

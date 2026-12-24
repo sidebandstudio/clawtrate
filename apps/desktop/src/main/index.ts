@@ -7,11 +7,13 @@ import {
   parseBridgeCommand,
   crossedRefusal,
   type ClawtrateState,
+  type ClockStyle,
   type HandedFilesSaveResult,
   type HandedSaveResult,
   type HostInfo,
   MAX_HANDED_FILES,
   NOT_OPEN_IN_VIEW,
+  OPEN_LINK,
   PendingSaves,
 } from "@clawtrate/core";
 import {
@@ -76,7 +78,8 @@ import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
 import { speechLanguage, type SpeechLanguage } from "./speech-language.ts";
-import { requestsWith } from "./speech-request.ts";
+import { type Carry, requestsWith } from "./speech-request.ts";
+import { speechKeyAsks } from "./speech-key-asks.ts";
 import { bindSpeechServices, speechServices, type SpeechServiceStore } from "./speech-services.ts";
 import { callSounds } from "./call-sound.ts";
 import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
@@ -85,6 +88,7 @@ import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
+import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
@@ -117,6 +121,7 @@ import {
   startNotifications,
   systemNotifierFor,
 } from "./notifications.ts";
+import { notificationSettings } from "./notification-settings.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import {
   addedOnceFile,
@@ -147,6 +152,7 @@ import {
 } from "./background-engine-commands.ts";
 import type { ThisMac } from "../host/this-mac.ts";
 import { answerPairedDeviceCommand, isPairedDeviceCommand } from "./paired-device-commands.ts";
+import { answerPersonCodeCommand, isPersonCodeCommand } from "./person-code-commands.ts";
 import { answerOwnMarkCommand, isOwnMarkCommand } from "./own-mark-commands.ts";
 import { terminalFiles } from "./open-terminal.ts";
 import { pairedDevicesHost } from "../host/paired-devices.ts";
@@ -177,6 +183,7 @@ import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/ot
 import { dialSameComputer, runsBeside } from "../host/same-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
 import { computerAsking } from "../host/computer-asks.ts";
+import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
@@ -410,6 +417,39 @@ function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">):
   );
 }
 
+/** How this computer writes a time of day, as the times in Settings do. */
+const clockHere = (): ClockStyle => {
+  const locale = app.getSystemLocale();
+  const chosen = (key: string) =>
+    process.platform === "darwin" && systemPreferences.getUserDefault(key, "boolean");
+  return {
+    ...(locale !== "" && { locale }),
+    // 12 or 24 hours where the person chose other than their region's.
+    ...(chosen("AppleICUForce24HourTime")
+      ? { hour12: false }
+      : chosen("AppleICUForce12HourTime") && { hour12: true }),
+  };
+};
+
+/** The window, while it shows a page of the app. */
+const appWindow = () =>
+  window && !window.isDestroyed() && committedPage?.contents === window.webContents ? window : null;
+
+/** The settings the app's page keeps, asked of the page the window shows now. */
+const pageSettingsHere = pageSettings((id, ask) => {
+  const shown = appWindow();
+  shown?.webContents.send("clawtrate:app-setting", id, ask);
+  return shown !== null;
+});
+
+/** Where a bot asked for a speech service's key that the person hasn't added yet (#5132). */
+const keyAsks = speechKeyAsks({
+  services: () => speech?.services.now(),
+  microphone: () => speech?.choice.on() === true,
+  hasPage: () => appWindow() !== null,
+  changed: () => serviceSettings?.tell(),
+});
+
 /**
  * Whether the app's page that made this call is still that page: `fromAppPage`, and no document
  * committed since. Asked when a credential command arrives, at the moment each of its requests
@@ -419,6 +459,13 @@ function stillAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">)
   const commits = pageCommits;
   return () => pageCommits === commits && fromAppPage(event);
 }
+
+/**
+ * Chromium's network, for the system's proxy and the certificates the Mac trusts. A session of its
+ * own, in memory: the page's (`lockDownSession`) reaches no address.
+ */
+const toSpeechService: Carry = (url, init) =>
+  session.fromPartition("speech-services", { cache: false }).fetch(url, init);
 
 /** Whether a command-line switch was given, to Chromium or to the app, before any `--`. */
 function hasSwitch(name: string): boolean {
@@ -512,7 +559,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   });
   if (speech) {
     const { services } = speech;
-    serviceSettings = bindSpeechServices(win, services, stillAppPage);
+    serviceSettings = bindSpeechServices(win, services, stillAppPage, keyAsks);
     dictation = bindDictate(
       win,
       speech.start,
@@ -524,11 +571,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       speech.language,
       () => calling?.stopSample(),
       services,
-      // Chromium's network, for the system's proxy and the certificates the Mac trusts. A session
-      // of its own, in memory: the page's (`lockDownSession`) reaches no address.
-      requestsWith(services.key, (url, init) =>
-        session.fromPartition("speech-services", { cache: false }).fetch(url, init),
-      ),
+      requestsWith(services.key, toSpeechService),
     );
   }
   if (calls) {
@@ -1195,6 +1238,8 @@ async function main(): Promise<void> {
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
+      // Electron says it again once the open windows have closed: how it was is the first time's.
+      if (quitting) return;
       // With no window open, the new version opens none, and has its Dock icon if this one had it.
       // A window put away counts as none: its unsent words held the install until they went.
       if (!window || putAway)
@@ -1281,6 +1326,7 @@ async function startInterface(): Promise<void> {
       app.getPath("userData"),
       () => secureBox,
       () => dictation?.sourceChanged(),
+      toSpeechService,
     );
     const shown = dictateSwitch(kept("dictate"));
     speech = {
@@ -1358,6 +1404,7 @@ async function startInterface(): Promise<void> {
   const { client, info } = engine!;
   const policy = { ...engine!.policy, openService: servicePages.open };
   const userDir = app.getPath("userData");
+  const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
     packaged: app.isPackaged,
@@ -1367,6 +1414,7 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it.
     ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
+    ...(process.platform === "darwin" && { asksPassword }),
     changed(snapshot) {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);
@@ -1409,14 +1457,14 @@ async function startInterface(): Promise<void> {
                 .read?.("devices.list", {})
                 .catch(() => undefined)
             : [],
-          asksPassword: asksForPassword(join(process.resourcesPath, "..", "..")),
+          asksPassword: asksPassword(),
           now: Date.now(),
         }) === null,
       () => idleInstallQuit(thisMac?.state ?? null),
     );
   }
   // The platform, for This Mac in Machines.
-  info.setup = { look: false, pair: false, platform: process.platform };
+  info.setup = { platform: process.platform };
   // An install that connected to an OpenClaw gateway: its first launch on the engine says so, on a
   // person's own launch only, until its first run is skipped or its bots are brought over.
   const gatewayBefore = SETUP.kind === "production" ? readGatewayBefore(userDir) : null;
@@ -1489,6 +1537,9 @@ async function startInterface(): Promise<void> {
     // A device let in to the engine in use, renamed or removed: the same guard, on the list read.
     if (isPairedDeviceCommand(command))
       return answerPairedDeviceCommand(command, pairedDevices, stillAppPage(event));
+    // A code for a person of the engine in use: the same guard.
+    if (isPersonCodeCommand(command))
+      return answerPersonCodeCommand(command, devicesInUse(), stillAppPage(event));
     // This app's own device there, marked as the person's own: the same guard.
     if (isOwnMarkCommand(command))
       return answerOwnMarkCommand(command, ownMark, stillAppPage(event));
@@ -1750,6 +1801,9 @@ async function startInterface(): Promise<void> {
       count,
     );
   });
+  ipcMain.on("clawtrate:app-setting:answer", (event, id: unknown, answer: unknown) => {
+    if (fromAppPage(event)) pageSettingsHere.answered(id, answer);
+  });
   ipcMain.on("clawtrate:unsent", (event, unsent: unknown) => {
     if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
     committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
@@ -1781,7 +1835,9 @@ async function startInterface(): Promise<void> {
     homes: engine!,
     ownEngine: engine!.local.state.connection.gatewayId,
     openedWith,
+    startedAway: atLogin,
     now: () => Date.now(),
+    clock: clockHere,
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     changed(snapshot) {
@@ -1793,7 +1849,19 @@ async function startInterface(): Promise<void> {
       openWindow();
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
     },
+    // Opened as the link from Slack or Discord opens it: the one thing left, else the list.
+    showWaiting() {
+      links.receive(OPEN_LINK);
+      openWindow();
+    },
   });
+  // What a bot the person asked from here changes of the app's own settings (#3873).
+  carryAppSettings(engine!, [
+    pageSettingsHere,
+    notificationSettings(notifications, clockHere, Date.now),
+    updateSettings(updates),
+    keyAsks.part,
+  ]);
   // A question a bot on another computer brings up, while no window is in use to open it in.
   void followAsks(asking, notifications, openWindow);
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
@@ -2060,7 +2128,9 @@ app.on("before-quit", (event) => {
       .then(() => stopping.stop())
       .finally(() => {
         engineStopped = true;
-        app.quit();
+        // Never within this event, where an engine already down would bring it: Electron forgets a
+        // quit asked for before it has this one's answer, and the app stays with no window.
+        setImmediate(() => app.quit());
       });
   }
 });

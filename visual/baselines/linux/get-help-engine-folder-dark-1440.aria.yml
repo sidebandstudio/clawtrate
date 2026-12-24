@@ -18,6 +18,7 @@
     - listitem:
       - text: "Problem: This bot's folder is missing."
       - button "About This bot's folder is missing."
+      - text: Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.
     - listitem:
       - text: "Fine: This Mac has room for the bots' work."
       - button "About This Mac has room for the bots' work."

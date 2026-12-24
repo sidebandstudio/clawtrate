@@ -1,5 +1,5 @@
 import type { BridgeCommand, OutgoingMessage } from "@clawtrate/core";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { command, fieldEscape, keepTakenBack, reachable, ShelfRow } from "./Composer.tsx";
 import { EyeIcon } from "./icons.tsx";
@@ -22,6 +22,17 @@ export type WaitingThere = {
   place: QuotePlace;
   /** Nothing is written now: the connection is away or its chat not caught up. */
   offline: boolean;
+  /** Whether a message may be taken back: not in another person's chat, only cancelled. */
+  takesBack: boolean;
+};
+
+/** What both bars that stand in the composer's place are given. */
+export type InPlace = {
+  bot: string;
+  /** Null while nothing runs there. */
+  stop: StopThere | null;
+  waiting: WaitingThere;
+  onAnnounce: (text: string) => void;
 };
 
 /**
@@ -29,21 +40,41 @@ export type WaitingThere = {
  * (`Bot.cantChat`): why, what still waits there, and Stop while something runs. A draft stays kept
  * for when the composer is back, and so does a message taken back.
  */
-export function ClosedChat({
+export function ClosedChat({ onAnnounce, ...rest }: InPlace) {
+  return (
+    <ChatBar
+      {...rest}
+      runner={useActionRunner(onAnnounce)}
+      onAnnounce={onAnnounce}
+      label="Who can use this bot"
+      testId="closed-chat"
+      words={CANT_ASK_WORDS}
+    />
+  );
+}
+
+/** The bar itself: its words, what waits there, Stop while something runs, and `children` after it. */
+export function ChatBar({
   bot,
   stop,
   waiting,
+  runner,
   onAnnounce,
-}: {
-  bot: string;
-  /** Null while nothing runs there. */
-  stop: StopThere | null;
-  waiting: WaitingThere;
-  onAnnounce: (text: string) => void;
+  label,
+  testId,
+  words,
+  children,
+}: InPlace & {
+  /** What its presses come to is said over it. */
+  runner: ReturnType<typeof useActionRunner>;
+  label: string;
+  testId: string;
+  words: string;
+  children?: ReactNode;
 }) {
   const bridge = useBridge();
   const workMachines = useClawtrateSelector((state) => state.workMachines);
-  const { notice, dismiss, hold, run, tell } = useActionRunner(onAnnounce);
+  const { notice, dismiss, hold, run, tell } = runner;
   const bar = useRef<HTMLElement>(null);
   // A pressed button goes as its press works: the keyboard stays on the bar.
   const toBar = () => bar.current?.focus({ preventScroll: true });
@@ -79,7 +110,7 @@ export function ClosedChat({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [stops, stopIt]);
-  const { messages, scope, place, offline } = waiting;
+  const { messages, scope, place, offline, takesBack } = waiting;
   return (
     <footer className="composer" data-readonly="true">
       <div className="composer-inner">
@@ -98,6 +129,7 @@ export function ClosedChat({
                 engine
                 closed
                 offline={offline}
+                takesBack={takesBack}
                 act={(action) => {
                   const result = action();
                   if (result instanceof Promise) result.catch(() => {});
@@ -119,12 +151,12 @@ export function ClosedChat({
           ref={bar}
           tabIndex={-1}
           className="access-bar"
-          aria-label="Who can use this bot"
-          data-testid="closed-chat"
+          aria-label={label}
+          data-testid={testId}
         >
           <div className="access-row">
             <EyeIcon />
-            <span className="shelf-text">{CANT_ASK_WORDS}</span>
+            <span className="shelf-text">{words}</span>
             {stop && (
               <button
                 type="button"
@@ -134,6 +166,7 @@ export function ClosedChat({
                 onClick={stopIt}
               />
             )}
+            {children}
           </div>
         </section>
       </div>

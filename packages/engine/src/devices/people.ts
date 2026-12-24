@@ -1,16 +1,18 @@
 // The people of a team by name: the name the original owner gives themselves, and what a card says
 // of who answered it and who can. Names are worked out as each is sent, never kept with a card.
 import { readMeta, writeMeta } from "../schema.ts";
+import { handOverMarks } from "../tasks/marks.ts";
 import type { AgentRequest, Decider, Projector, StateView } from "../types.ts";
 import { isDeviceName, type MailSend, type PersonShown, type Scope } from "../wire/frames.ts";
 import { mailNotYours } from "../connections/record.ts";
 import { chatUsesOwners } from "../turns/speaker.ts";
+import { cardAsked, isAsked } from "./accounts.ts";
 import type { Role, Standing } from "./roles.ts";
 
 /** Where the original owner's name is, beside their reference (`LOCAL_PERSON`). */
 export const OWNER_NAME = "owner_name";
 const NOT_A_NAME = "That name can't be used. Try another.";
-const NAME_TAKEN = "Someone here already has that name.";
+export const NAME_TAKEN = "Someone here already has that name.";
 
 /** Characters that draw nothing, or a gap no space makes. */
 const UNSEEN =
@@ -33,6 +35,9 @@ const alike = (name: string): string =>
     .replace(/\s+/gu, " ")
     .trim()
     .toLowerCase();
+
+/** Whether two names read as one. */
+export const sameName = (a: string, b: string): boolean => alike(a) === alike(b);
 
 /**
  * A person's name as it is kept, trimmed, with no character that doesn't show, and held to a device
@@ -75,6 +80,28 @@ export const PEOPLE_DECIDERS: Record<string, Decider> = {
 export const PEOPLE_PROJECTORS: Record<string, Projector> = {
   "owner.named"(db, event) {
     writeMeta(db, OWNER_NAME, String(event.payload.name));
+  },
+  "person.joined"(db, { payload, occurredAt }) {
+    db.prepare("INSERT INTO people (id, name, role, added_at) VALUES (?, ?, ?, ?)").run(
+      String(payload.personId),
+      String(payload.name),
+      String(payload.role),
+      occurredAt,
+    );
+  },
+  "person.role.changed"(db, { payload }) {
+    db.prepare("UPDATE people SET role = ? WHERE id = ?").run(
+      String(payload.role),
+      String(payload.personId),
+    );
+  },
+  /** Their row stays, so what they wrote and reacted keeps their name. */
+  "person.removed"(db, { payload, occurredAt }) {
+    db.prepare("UPDATE people SET removed_at = ? WHERE id = ? AND removed_at IS NULL").run(
+      occurredAt,
+      String(payload.personId),
+    );
+    handOverMarks(db, String(payload.personId));
   },
 };
 
@@ -125,7 +152,7 @@ export const viewerShown = (state: StateView, viewer: Viewer): PersonShown | und
       ? theOwner(state, viewer)
       : shown(state, viewer.person, viewer);
 
-function theOwner(state: StateView, viewer: Viewer): PersonShown {
+export function theOwner(state: StateView, viewer: Viewer): PersonShown {
   const name = state.ownerName();
   return {
     owner: true,
@@ -153,7 +180,8 @@ export const MAIL_UNSEEN =
 /**
  * Why `viewer` can't send an email from `address`, on the engine on `machine`: who can, or on a
  * device that is nobody's, how its own person could. The owner's own device is told so only for an
- * account that isn't known as theirs, which only that computer sends from.
+ * account that isn't known as theirs, which only that computer sends from. With a team, no one else
+ * is told the address.
  */
 export function mailRefused(
   state: StateView,
@@ -163,18 +191,20 @@ export function mailRefused(
 ): string {
   if (viewer.owner) return mailNotYours(address, machine);
   if (claimed(viewer)) return `Only ${state.ownerName() ?? "the owner"} can send this email.`;
-  return (
-    `Only the person who connected ${address} can send this email. If that's you, use Clawtrate ` +
-    `on ${machine?.trim() || "this bot's computer"}, or mark this device as yours there.`
-  );
+  const yours = `If that's you, use Clawtrate on ${machine?.trim() || "this bot's computer"}, or mark this device as yours there.`;
+  const why = state.team()
+    ? isAsked(state, "send_gmail", true)
+    : `Only the person who connected ${address} can send this email.`;
+  return `${why} ${yours}`;
 }
 
 /**
  * With a team, what a request says of people to `viewer`: who answered it; or, while it is open,
  * what they may do with it, and when that isn't to answer it, who could now, the owner first. An
  * open email, or card for the owner alone (`byOwner`), says it without a team too, as it isn't
- * everyone's to allow then either; to a device that is nobody's it doesn't say who can, as that may
- * be the person holding it.
+ * everyone's to allow then either. To a device that is nobody's neither of those says who can, nor
+ * any card about a connected account, as that may be the person holding it. `you.team` tells the two
+ * apart: with no team a card waits for the one person on each of their devices.
  */
 export function peopleOn(
   state: StateView,
@@ -189,13 +219,13 @@ export function peopleOn(
     return answeredBy === undefined ? {} : { answeredBy };
   }
   if (request.status !== "open") return {};
-  const you = may.viewer();
+  const you = { ...may.viewer(), ...(state.team() && { team: true as const }) };
   if (you.answer) {
     const ends =
       request.kind === "question" && !viewer.owner && chatUsesOwners(state, request.taskId);
     return { you, ...(ends && { endsAccountsOf: theOwner(state, viewer) }) };
   }
-  if (theirs && !claimed(viewer)) return { you };
+  if ((theirs || cardAsked(state, request) !== undefined) && !claimed(viewer)) return { you };
   const others = state
     .people()
     .filter((each) => each.id !== viewer.person && may.other(each.role, each.id))

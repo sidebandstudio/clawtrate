@@ -1,8 +1,7 @@
 // A bot that can't control the gateway's screen (#1780, docs/parity.md F-690), in the fixture mode:
-// a `computer` call refused with `COMPUTER_DRIVER_UNAVAILABLE` says so on its card with Get help;
-// Help checks whether the gateway has something that can see and control a screen; and the
-// Computer tab says the same with the steps OpenClaw documents. Dark first, at 1440 and phone
-// width. Every name here is made up.
+// a `computer` call refused with `COMPUTER_DRIVER_UNAVAILABLE` says so on its card with Get help,
+// and Help checks whether the gateway has something that can see and control a screen. Dark first,
+// at 1440 and phone width. Every name here is made up.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
@@ -42,33 +41,6 @@ for (const theme of [...THEMES].reverse()) {
         await settle(page);
         await expect(page).toHaveScreenshot(`screen-control-help-${theme}-${size.name}.png`);
       });
-
-      test("F-690: the Computer tab says so, with Get help and the steps", async ({ page }) => {
-        await openFixture(page, `${SCENE}&panel=open&tab=computer`, theme);
-        const tab = page.getByTestId("computer-no-screen");
-        await expect(tab).toContainText(`${LINE}.`);
-        await expect(tab.getByRole("listitem")).toHaveCount(4);
-        await expect(tab.getByTestId("get-help")).toBeVisible();
-        await settle(page);
-        await expect(page).toHaveScreenshot(`screen-control-tab-${theme}-${size.name}.png`);
-      });
     });
   }
 }
-
-test.describe("behaviour", () => {
-  test.use(contextFor(SIZES[0]!, "dark"));
-
-  test("F-690: the Computer tab's Get help opens the same check", async ({ page }) => {
-    await openFixture(page, `${SCENE}&panel=open&tab=computer`, "dark");
-    await page.getByTestId("computer-no-screen").getByTestId("get-help").click();
-    const panel = page.getByTestId("get-help-panel");
-    await expect(panel.getByTestId("help-desktop")).toBeVisible();
-    const sent = await page.evaluate(() =>
-      (
-        window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
-      ).clawtrateFixture.sent.map((command) => command.type),
-    );
-    expect(sent.filter((type) => type.startsWith("help"))).toEqual(["helpCheck"]);
-  });
-});

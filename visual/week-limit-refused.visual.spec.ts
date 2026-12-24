@@ -542,7 +542,7 @@ async function openRoutines(page: Page, phone: boolean, theme: Theme) {
   await atLimit(page);
   await page.evaluate(() => {
     const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-    clawtrateFixture.setState(({ checkIns: _, ...state }: ClawtrateState) => ({
+    clawtrateFixture.setState((state: ClawtrateState) => ({
       ...state,
       routines: {
         ...state.routines,

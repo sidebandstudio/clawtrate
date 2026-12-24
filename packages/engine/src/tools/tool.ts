@@ -3,7 +3,10 @@ import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
 import type { AskedUpdates } from "../asked-update.ts";
+import type { AskingBot } from "../bots/can-ask.ts";
+import type { OwnSkills } from "../bots/own-skills.ts";
 import { readBotBytes } from "../bots/index.ts";
+import type { AppRequests } from "../app-settings.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import type { PairedDevices } from "../device-changes.ts";
 import type { EngineRecord } from "../record.ts";
@@ -16,11 +19,15 @@ import type {
   StoredEvent,
   Turn,
 } from "../types.ts";
+import type { OwnWords } from "../turns/speaker.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
+import type { OfferedFile } from "../offer.ts";
 import type { OutgoingFile } from "./outgoing.ts";
-import type { FilesRefused, MemoryScope } from "../wire/frames.ts";
+import type { CanAsk, FilesRefused, MemoryScope } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
+import type { HelpReach } from "./check-bot.ts";
+import type { RunChecks } from "./run-checks.ts";
 import type { TurnReads } from "./turn-reads.ts";
 import type { T3CodeReach } from "./t3code.ts";
 
@@ -44,12 +51,24 @@ export interface ToolContext {
    * one, and that app decides. Absent where the engine has none.
    */
   readonly computers?: ComputerRequests;
+  /** The app a person's message came from, for the settings it keeps on its device (#3873). */
+  readonly appSettings?: AppRequests;
   /** The devices paired with the engine and its sharing (#3873), as `places` is found. */
   readonly devices?: PairedDevices | undefined;
   /** The engine's own update (#3873); absent where it has none to make. */
   readonly updates?: AskedUpdates;
+  /** The skills in the bots' own folders here; absent before the engine has opened its library. */
+  readonly skills?: OwnSkills | undefined;
+  /** The engine's time. */
+  now?(): number;
+  /** What `check_bot` looks at besides the programs; undefined until the engine server listens. */
+  help?(): HelpReach | undefined;
+  /** What a run that called `check_bot` is held to from there (`run-checks.ts`). */
+  readonly checks?: RunChecks;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
+  /** What a bot can be made to ask about before each use, as its Rules page offers it. */
+  canAsk?(): (bot: AskingBot) => CanAsk;
   /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */
   readonly t3Code?: T3CodeReach;
   /** Where the bots' folders are. */
@@ -59,6 +78,8 @@ export interface ToolContext {
    * file of the folder here is read for it (`botFile`).
    */
   readonly elsewhere?: true;
+  /** For such a session: the file this call names on that machine, as it offers it (`offer.ts`). */
+  readonly offered?: OfferedFile;
   /** The session is one for real work from a person's private chat (`tools/work.ts`). */
   readonly work?: true;
   /**
@@ -163,6 +184,11 @@ export interface ToolContext {
    * (`turns/speaker.ts`). Absent, or not known, they did not.
    */
   ownersWords?(turnId: string): readonly string[] | undefined;
+  /**
+   * The same when a person, whoever they are, sent every one from an app, and whether anyone else's
+   * words count beside them (`turns/speaker.ts`). Absent, or not known, they did not.
+   */
+  ownWords?(turnId: string): OwnWords | undefined;
   /** The bot asks first, and this call had no card as `Tool.allowed` said it needs none. */
   readonly unasked?: true;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
@@ -587,6 +613,11 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
    * (`madeAlready`): nobody is asked about it, and it isn't counted for a card. It only reads.
    */
   doneBefore?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
+  /**
+   * Whether the call waits for a yes also where its bot doesn't ask before changes: once its run
+   * called `check_bot`. Its card names the bot it is about.
+   */
+  mustAsk?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
   /** It puts up a card of its own for what it does, so no other card is shown for its calls. */
   readonly ownCard?: true;
 }

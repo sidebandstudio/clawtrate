@@ -1,5 +1,6 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
+import { runsIn } from "../devices/writes.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import {
   needsSubscription,
@@ -11,6 +12,7 @@ import { routinePastLimit } from "../turns/run-limit.ts";
 import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
 import { isOffered, NOT_OFFERED_LINE, type ChatService } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { reworded } from "./words.ts";
 import { carriedRoutine, chatOfRoutine, SENDER, SERVICE_NAMES } from "../turns/speaker.ts";
 import type {
   Command,
@@ -71,10 +73,12 @@ const ready = (state: StateView, botId: string): boolean => state.bot(botId)?.st
 /**
  * The task a check-in's runs go on in, while it is open and nothing in it came from Slack or
  * Discord: those words are only ever answered, and a check-in's run does more, with nobody there.
+ * With a team, only one of the person's the routine is from (`runsIn`).
  */
-function openTask(state: StateView, taskId: string | null): Task | undefined {
+function openTask(state: StateView, checkIn: CheckIn, taskId: string | null): Task | undefined {
   const task = taskId === null ? undefined : state.task(taskId);
   if (task === undefined || task.archivedAt !== null) return undefined;
+  if (!runsIn(state, checkIn, task.id)) return undefined;
   return state.chatService(task.id) === undefined ? task : undefined;
 }
 
@@ -83,7 +87,7 @@ function openTask(state: StateView, taskId: string | null): Task | undefined {
  * task it keeps, while open, with that task's own model; else a new task, which has none.
  */
 function whyNotRun(state: StateView, checkIn: CheckIn): string | undefined {
-  const open = checkIn.target === "one-task" ? openTask(state, checkIn.taskId) : undefined;
+  const open = checkIn.target === "one-task" ? openTask(state, checkIn, checkIn.taskId) : undefined;
   return (
     whyNotRunnable(state, { botId: checkIn.botId, model: open?.model ?? null }) ??
     whyCommandRefused(state, checkIn.botId, checkIn.text)
@@ -163,10 +167,10 @@ function missedFields(checkIn: CheckIn, dueAt: number) {
 
 /**
  * One run of a check-in: its record, and what it sends. With `next`, the schedule moves to it
- * (null: no run is left, so it turns off); without, it stays where it was. `away`: the name of the
- * machine its bot works on, which wasn't connected when it came due. `pastLimit`: why its bot's
- * limit skips it, when nothing else does, with the lines that says in the bot's chat; `week`, for
- * its weekly limit.
+ * (null: no run is left, so it turns off); without, it stays where it was. `away`: why the
+ * machine its bot works on couldn't run it when it came due. `pastLimit`: why its bot's limit skips
+ * it, when nothing else does, with the lines that says in the bot's chat; `week`, for its weekly
+ * limit.
  */
 function run(
   state: StateView,
@@ -188,13 +192,13 @@ function run(
     : slot === null
       ? (state.lastRunWithTask(checkIn.id)?.taskId ?? null)
       : null;
-  // A task deleted, archived or written in from Slack or Discord since is left as it is; the run
-  // makes a new one.
-  let taskId = openTask(state, reuse)?.id ?? null;
+  // A task deleted, archived or written in from Slack or Discord since, or one that isn't the
+  // routine's person's, is left as it is; the run makes a new one.
+  let taskId = openTask(state, checkIn, reuse)?.id ?? null;
   const task = (): string => {
     if (taskId !== null) return taskId;
     const made = newId();
-    const from = chatOfRoutine(state, state.checkInSpeaker(checkIn.id));
+    const from = chatOfRoutine(state, state.checkInFrom(checkIn.id));
     const titled = { title: checkIn.name, titleSource: "routine" };
     const payload = { botId: checkIn.botId, ...titled, ...from };
     events.push({ kind: "task.created", taskId: made, payload });
@@ -217,7 +221,12 @@ function run(
   let turnId: string | null = null;
   const last = state.lastSentRun(checkIn.id);
   const lastTurn = last?.turnId == null ? undefined : state.turn(last.turnId);
-  if (slot === null) {
+  if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
+    // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
+    // It comes first, so nothing of it counts as missed either.
+    status = "skipped-no-subscription";
+    reason = unrunnable;
+  } else if (slot === null) {
     status = "skipped-missed";
     reason = "The engine was not running when it was due.";
     // One line for a run of misses.
@@ -238,14 +247,10 @@ function run(
   } else if (tooSoon) {
     status = "skipped-too-soon";
     reason = `It ran less than ${BOT_MIN_EVERY_MS / 60_000} minutes before.`;
-  } else if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
-    // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
-    status = "skipped-no-subscription";
-    reason = unrunnable;
   } else if (away !== undefined) {
     // Nothing is made for it: it would only wait for the machine, and never runs elsewhere.
     status = "skipped-away";
-    reason = `${away} wasn't connected.`;
+    reason = away;
   } else if (lastTurn?.status === "queued" || lastTurn?.status === "running") {
     status = "skipped-busy";
     const waiting =
@@ -467,7 +472,7 @@ function checkInOf(state: StateView, command: Command): CheckIn | undefined {
 }
 
 const GONE = { refused: "That routine does not exist." };
-const CHANGED = { refused: "the routine has changed since." };
+export const CHANGED = { refused: "the routine has changed since." };
 /** Why a put-back is refused once the routine is no longer kept: purged, or past its hour. */
 const NOT_KEPT = { refused: "That routine can't be put back." };
 
@@ -624,21 +629,11 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     };
     const receipt = proposalReceipt(state, command, "changed", after);
     if (receipt !== undefined && "refused" in receipt) return receipt;
-    // Words sent along as they are change nothing of who wrote them (`SENDER`), and neither does
-    // the order of what a brief reads.
-    const plain = (value: unknown) =>
-      JSON.stringify(
-        Array.isArray(value) ? value.map((each) => JSON.stringify(each)).sort() : (value ?? null),
-      );
-    const same = (key: string) =>
-      plain((given as Payload)[key]) === plain((checkIn as unknown as Payload)[key]);
-    const reworded = ["name", "text", "purpose", "reads"].filter(
-      (key) => key in given && !same(key),
-    );
+    const words = reworded(checkIn, given as Payload);
     const event = changed(checkIn, fields);
-    if (reworded.length > 0) {
-      const rest = !(reworded.includes("name") && reworded.includes("text"));
-      const named = reworded.join() === "name";
+    if (words.length > 0) {
+      const rest = !(words.includes("name") && words.includes("text"));
+      const named = words.join() === "name";
       event.payload.speaker = { ...SENDER, ...(rest && { rest }), ...(named && { named }) };
     }
     return { events: [event, ...(receipt ? [receipt.event] : [])], effects: [] };
@@ -767,8 +762,9 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
 
   /**
    * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
-   * connected. Its command id is made from the check-in and the slot, so the same run is decided
-   * once; a slot the schedule has moved past does nothing.
+   * connected, or when `two` computers have connected on its join. Its command id is made from the
+   * check-in and the slot, so the same run is decided once; a slot the schedule has moved past does
+   * nothing.
    */
   "checkin.fire"(state, command, newId) {
     const checkIn = checkInOf(state, command);
@@ -784,7 +780,12 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
     const tooSoon = last !== undefined && isTooSoonAfter(command.at, last.firedAt);
     const next = afterFiring(checkIn, command.at);
-    const away = text(command.payload, "away");
+    const machine = text(command.payload, "away");
+    const away =
+      machine &&
+      (command.payload.two === true
+        ? `Two computers had connected as ${machine}.`
+        : `${machine} wasn't connected.`);
     // What a person runs by hand (`checkin.run`) is never held to the daily limit. With both
     // reached, the week's is said: it holds longer, and a one-time routine's line is there.
     const week = routinePastWeek(state, checkIn, command.at, newId);

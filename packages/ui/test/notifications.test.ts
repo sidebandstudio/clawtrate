@@ -1,6 +1,6 @@
 // A bot's Notifications row and what a chosen notification opens (docs/design/notifications.md),
 // by their exact words.
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -61,8 +61,15 @@ const ON: NotificationsSnapshot = {
 
 const row = (snapshot: NotificationsSnapshot, error: string | null = null) =>
   renderToStaticMarkup(
-    createElement(NotificationsSwitch, { botId: "otto", snapshot, error, onToggle: () => {} }),
+    createElement(NotificationsSwitch, {
+      ...{ botId: "otto", snapshot, error, onToggle: () => {} },
+      ...{ onPause: () => {}, onTime: async () => {}, speak: () => {} },
+    }),
   );
+
+// The choice beside a switch that is off measures its menu against the window.
+beforeAll(() => void vi.stubGlobal("innerHeight", 900));
+afterAll(() => void vi.unstubAllGlobals());
 
 describe("a bot's Notifications row", () => {
   it("F-202 is a switch named Notifications, on for every bot, in a card with no label above it", () => {
@@ -248,7 +255,7 @@ describe("which bot the host is told is on screen", () => {
 describe("quiet hours and a task's own setting, by their exact words", () => {
   it("F-203 F-367 the words behind their i, a change not kept, and a choice refused at the bound", () => {
     expect(QUIET_HOURS_NOTE).toBe(
-      "No notifications from the start to the end time, by this device's clock. Kept on this device.",
+      "No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you. Kept on this device.",
     );
     expect(TASK_NOTIFY_NOTE).toBe(
       "For this task only. Quiet hours still apply. Kept on this device.",

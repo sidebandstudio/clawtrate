@@ -64,7 +64,7 @@ test("#4187: an answer that waits for Slack is found in the list, shown whole in
     );
     await need(page).click();
     const card = cardsIn(page);
-    await expect(transcript(page).getByTestId("message-via")).toHaveText("From Slack");
+    await expect(transcript(page).getByTestId("message-via")).toHaveText("Your Slack account");
     await expect(card.getByRole("heading", { level: 2 })).toHaveText(
       "Post this in #rota on Slack?",
     );

@@ -28,6 +28,7 @@ import {
   type RefObject,
 } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "../bots/MacLevel.tsx";
 import { useAnnouncer } from "../bots/parts.tsx";
@@ -78,15 +79,15 @@ const onOwnMac = ({ connection }: Pick<ClawtrateState, "connection">, host: Host
   connection.scopes.includes("owner") &&
   !connection.otherComputer?.current;
 
-/**
- * Whether Settings lists Computer use: on this Mac's own engine always, and elsewhere where the
- * engine in use offers its Mac to its bots.
- */
+/** On this Mac's own engine always, and elsewhere where the engine in use offers its Mac to its bots. */
+const offersMac = (state: Pick<ClawtrateState, "connection" | "bots">, host: Host): boolean =>
+  state.connection.engine === true && (onOwnMac(state, host) || macBots(state.bots).length > 0);
+
+/** Whether Settings lists Computer use: where there is a Mac to use, for who may change its switches. */
 export const computerUseShown = (
   state: Pick<ClawtrateState, "connection" | "bots">,
   host: Host,
-): boolean =>
-  state.connection.engine === true && (onOwnMac(state, host) || macBots(state.bots).length > 0);
+): boolean => offersMac(state, host) && runsComputer(state.connection);
 
 /** The engine in use has answered, and lets none of its bots use its Mac: the page has nothing to show. */
 export const computerUseGone = (
@@ -95,7 +96,7 @@ export const computerUseGone = (
 ): boolean =>
   state.connection.status === "connected" &&
   (state.bots.length > 0 || botListStamp(state.connection, state.discovery) !== null) &&
-  !computerUseShown(state, host);
+  !offersMac(state, host);
 
 /** The Mac as the page names it: this Mac, or the computer whose engine is in use. */
 const macOf = (connection: ClawtrateState["connection"]): string =>

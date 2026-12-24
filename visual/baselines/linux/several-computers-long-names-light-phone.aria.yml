@@ -10,8 +10,8 @@
     - button "studio Setup code · No bots yet Connected"
     - button "render-farm-north-america-macos-runner-01 SSH · No bots yet Connected"
     - button "render-farm-north-america-macos-runner-02 SSH · No bots yet Connected"
-  - group "Paired with This Mac":
-    - heading "Paired with This Mac" [level=4]
+  - group "Paired with this Mac":
+    - heading "Paired with this Mac" [level=4]
     - button "Phones and other apps Paired": Phones and other apps iPhone Paired
     - paragraph: Open a computer to check its connection or switch to it.
   - link "Get the iPhone app on TestFlight":

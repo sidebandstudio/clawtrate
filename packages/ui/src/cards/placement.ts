@@ -14,6 +14,7 @@
 
 import {
   serviceWaitId,
+  takesAnswer,
   type BotMessageCard,
   type InterSessionMessage,
   type LateQuestion,
@@ -226,7 +227,8 @@ function itemOf(message: InterSessionMessage, items: TranscriptItem[]): string |
 
 /**
  * The oldest pending card this connection can act on, which "Review", ⌘J and "Needs you" go to:
- * an approval only with approval access, a question only with question access.
+ * an approval only with approval access, a question only with question access, and neither where the
+ * engine says it takes no answer from the person here (`takesAnswer`).
  */
 export function oldestPending(
   input: PendingInput,
@@ -241,20 +243,28 @@ type PendingInput = Pick<TaskActivity, "approvals" | "questions"> & {
 };
 
 /** The pending cards this connection can act on, the oldest first, as `oldestPending` picks from. */
-export function pendingCards(
-  input: PendingInput,
+export const pendingCards = (
+  { approvals, questions, ...rest }: PendingInput,
   may: { canApprove: boolean; canAnswer: boolean },
-): CardRef[] {
+): CardRef[] =>
+  openCards({
+    ...rest,
+    approvals: may.canApprove ? approvals.filter(takesAnswer) : [],
+    questions: may.canAnswer ? questions.filter(takesAnswer) : [],
+  });
+
+/** Every pending card, the oldest first, also one that is someone else's to answer. */
+export function openCards(input: PendingInput): CardRef[] {
   return [
     ...input.approvals
-      .filter((card) => may.canApprove && card.status === "pending")
+      .filter((card) => card.status === "pending")
       .map((card) => ({
         at: card.createdAt ?? 0,
         ref: { kind: "approval", id: card.id } as CardRef,
       })),
     ...input.questions
       // A form Clawtrate can't answer stays readable in the transcript, but is no place to send anyone.
-      .filter((card) => may.canAnswer && card.status === "pending" && card.ordinary)
+      .filter((card) => card.status === "pending" && card.ordinary)
       .map((card) => ({
         at: card.createdAt ?? 0,
         ref: { kind: "question", id: card.id } as CardRef,

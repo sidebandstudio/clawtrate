@@ -201,6 +201,7 @@ async function servesAndEnds(home: string, serving: Awaited<ReturnType<typeof se
     devices: 0,
     tunnel: { available: false, on: false, command: expect.any(String) },
     lan: { on: false, listening: false, addresses: [] },
+    lastUpdate: null,
   });
 
   const paired = await run(
@@ -237,7 +238,7 @@ async function servesAndEnds(home: string, serving: Awaited<ReturnType<typeof se
   expect(after.stderr).toContain(`No engine is running in ${home}`);
   expect(await run(["status", "--home", home, "--json"], home)).toEqual({
     code: 1,
-    stdout: `${JSON.stringify({ running: false, home })}\n`,
+    stdout: `${JSON.stringify({ running: false, home, lastUpdate: null })}\n`,
     stderr: "",
   });
   expect(

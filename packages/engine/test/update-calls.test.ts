@@ -12,6 +12,7 @@ import type { ServerOwner } from "../src/server.ts";
 import {
   outcomeOf,
   TURNS_RUNNING,
+  UPDATE_BEGUN,
   updateCallers,
   updateStarter,
   type StartUpdate,
@@ -160,14 +161,30 @@ describe("engine.update", () => {
     expect(await second).toEqual(answer);
   });
 
-  it("answers not-packaged with no way to start the program, and failed when starting it throws", async () => {
+  it("answers not-packaged with no way to start the program, and unexpected when starting it throws", async () => {
     const failed = { value: { result: "failed", reason: "not-packaged" } };
     expect(await callers(undefined)["engine.update"]!({}, signal)).toEqual(failed);
     expect(await callers(undefined)["engine.update.check"]!({}, signal)).toEqual(failed);
     const throws: StartUpdate = () => Promise.reject(new Error("EACCES /engine/home"));
     expect(await callers(throws)["engine.update"]!({}, signal)).toEqual({
-      value: { result: "failed", reason: "failed" },
+      value: { result: "failed", reason: "unexpected" },
     });
+  });
+
+  it("#5164: a disk too full to start the program is told as that", async () => {
+    const full = Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+    const { "engine.update": update } = callers(() => Promise.reject(full));
+    expect(await update!({}, signal)).toEqual({ value: { result: "failed", reason: "disk-full" } });
+  });
+
+  it("#5164: passes on how many bytes are missing, and nothing that is no such number", () => {
+    const failed = { result: "failed", reason: "no-room" };
+    expect(outcomeOf('{"refused":"no-room","missing":1600000000}\n')).toEqual({
+      ...failed,
+      missing: 1_600_000_000,
+    });
+    for (const missing of ["0", "-5", "1.5", '"2 GB"', "null"])
+      expect(outcomeOf(`{"refused":"no-room","missing":${missing}}\n`), missing).toEqual(failed);
   });
 
   it("passes on what the program printed last, and nothing it did not say as an answer", () => {
@@ -186,7 +203,7 @@ describe("engine.update", () => {
       reason: "rolled-back",
     });
     expect(outcomeOf(undefined)).toEqual({ result: "failed", reason: "not-supported" });
-    const failed = { result: "failed", reason: "failed" };
+    const failed = { result: "failed", reason: "unexpected" };
     for (const printed of [
       "",
       "Bootstrap failed\n",
@@ -407,6 +424,27 @@ describe("the program's start", () => {
       }),
     ]);
     expect(readdirSync(home)).toEqual([]);
+  });
+
+  it("#5144: a program ended or crashed after it began is cut off, and one that never began is not", async () => {
+    for (const [does, reason] of [
+      [`process.kill(process.pid, "SIGKILL")`, "cut-off"],
+      [`throw new Error("crashed")`, "cut-off"],
+      [`process.stdout.write('{"refused":"failed"}\\n')`, "failed"],
+      [undefined, "unexpected"],
+    ] as const) {
+      const entry = join(tempDir("update-entry-"), "engine.mjs");
+      const begins = `process.stdout.write(${JSON.stringify(UPDATE_BEGUN)}); ${does};`;
+      writeFileSync(entry, does === undefined ? `throw new Error("no start");` : begins);
+      const { callers } = updateCallers({
+        record: { turnsRunning: () => false },
+        home: tempDir("update-home-"),
+        start: updateStarter(process.execPath, entry, "darwin"),
+      });
+      expect(await callers["engine.update"]!({}, signal), does).toEqual({
+        value: { result: "failed", reason },
+      });
+    }
   });
 
   it("runs it as a scope of its own on Linux, and starts nothing where it can't", async () => {

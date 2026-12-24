@@ -5,6 +5,7 @@
 // values are facts and nothing is offered. A bot's own model and effort stay in its settings.
 
 import {
+  DEFAULT_MODEL,
   FAST_MODE_COST,
   isFast,
   parseModelRef,
@@ -38,6 +39,7 @@ import {
   type PaneRead,
 } from "./task-model.ts";
 import { TASK_TURN_UNREAD } from "@clawtrate/core";
+import { settleTaskModelRequest, useTaskModelRequest } from "./task-model-request.ts";
 import { engineMachine } from "./format.ts";
 
 export { liveRead, rowAfter, shows, UNCONFIRMED } from "./task-model.ts";
@@ -273,6 +275,25 @@ export function TaskModel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listRead]);
 
+  // "Change model" on a run of this chat (#5230): its menu, pressed open as a person would press it
+  // once the models are read. Where it can't open, focus goes to Details. Disconnected, that is at
+  // once: a menu never opens by itself when the connection is back.
+  const asked = useTaskModelRequest();
+  const reading = interactive && read !== null && !busy && models.status === "loading";
+  useEffect(() => {
+    if (!visible || reading || asked?.key !== task.key) return;
+    settleTaskModelRequest(asked);
+    requestAnimationFrame(() => {
+      const details = document.getElementById("work-tabpanel-details");
+      const menu = details?.querySelector<HTMLElement>(
+        '[data-testid="task-model-select"]:not(:disabled)',
+      );
+      menu?.scrollIntoView?.({ block: "nearest" });
+      (menu ?? details)?.focus();
+      menu?.click();
+    });
+  }, [asked, visible, reading, task.key]);
+
   if (!ref) return null;
   // The task's fast mode, as its row says, and where from: the bot's own default or the
   // gateway's is told apart only from a config this device read (its bots' settings).
@@ -343,12 +364,23 @@ export function TaskModel({
       </>
     );
 
+  // The bot's model, where the chat has none of its own and the bot's doesn't count where it runs
+  // now (`modelChoice`): not shown as chosen, so it can be chosen. Nor is it what an agent picks
+  // itself, for one that runs only on a model chosen.
+  const needed = binding?.modelChoice === "needed";
+  const unchosen = task.modelOverride === undefined && needed;
   const list: CatalogModel[] =
-    models.status === "ready" ? models.models.filter((m) => m.provider === ref.provider) : [];
-  const row = list.find((m) => m.id === ref.model);
+    models.status === "ready"
+      ? models.models.filter(
+          (m) =>
+            m.provider === ref.provider &&
+            (binding?.modelChoice === undefined || m.id !== DEFAULT_MODEL),
+        )
+      : [];
+  const row = unchosen ? undefined : list.find((m) => m.id === ref.model);
   const modelChoices = [
     // The chosen model always has a checked row, listed or not.
-    ...(row ? [] : [{ value: ref.model, label: nameOf(ref.model) }]),
+    ...(row || unchosen ? [] : [{ value: ref.model, label: nameOf(ref.model) }]),
     ...list.map((m) => ({
       value: m.id,
       label: (engine && m.name) || m.id,
@@ -362,7 +394,9 @@ export function TaskModel({
   const chosen: TaskModelPatch = status.kind === "saving" ? status.patch : {};
   const shownModel =
     chosen.model === undefined
-      ? ref.model
+      ? unchosen
+        ? "Choose"
+        : ref.model
       : chosen.model === null
         ? (parseModelRef(task.inheritedModel ?? null)?.model ?? ref.model)
         : (parseModelRef(chosen.model)?.model ?? ref.model);
@@ -386,12 +420,13 @@ export function TaskModel({
           value={shownModel}
           choices={modelChoices}
           rows={
-            own
+            // The bot's own is no way on while it needs a model itself.
+            own || (needed && task.modelOverride !== undefined)
               ? []
               : [
                   {
                     label: `Use ${bot.name}'s own`,
-                    close: true,
+                    close: "back",
                     onSelect: () => void save({ model: null, thinkingLevel: null }),
                   },
                 ]
@@ -399,7 +434,8 @@ export function TaskModel({
           disabled={busy || read === null || models.status !== "ready"}
           testId="task-model-select"
           onChoose={(value) => {
-            if (value !== ref.model)
+            if (unchosen) void save(chosenModel(engine, ref.provider, value, undefined));
+            else if (value !== ref.model)
               void save(chosenModel(engine, ref.provider, value, task.inheritedModel));
           }}
         />

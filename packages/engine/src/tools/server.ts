@@ -35,15 +35,18 @@ import type { EngineRecord } from "../record.ts";
 import {
   ownerOnly as isOwnerOnly,
   ownersWords,
+  ownWords,
+  readIn,
   turnAsks,
   wordsCount,
   wordsMayManage,
 } from "../turns/speaker.ts";
 import type { AskedCall, EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import { TASK_FILES_FOLDER } from "../turns/files.ts";
-import type { FilesRefused, RequestAction } from "../wire/frames.ts";
+import type { CanAsk, FilesRefused, RequestAction } from "../wire/frames.ts";
 import type { MacYes, StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import type { AskingBot } from "../bots/can-ask.ts";
 import { BotError } from "../bots/files.ts";
 import { turnsOff } from "../bots/stop-asking.ts";
 import { sentence } from "../bots/record.ts";
@@ -52,8 +55,10 @@ import type { DirectRequest } from "../bots/work.ts";
 import type { ComputerHost } from "../computer.ts";
 import { computerTool } from "./computer.ts";
 import type { GoogleUse } from "../connections/accounts.ts";
-import { googleTools, refusedAccess } from "./google.ts";
+import { googleTools, refusedAccess, withAccount } from "./google.ts";
+import { NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
 import { askQuestion } from "./ask-question.ts";
+import { APP_SETTINGS_TOOLS } from "./app-settings.ts";
 import { listBotTeams, proposeBotTeam } from "./bot-teams.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
@@ -72,10 +77,13 @@ import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
+import { checkBot, REPAIRS_OVER, type HelpReach } from "./check-bot.ts";
+import { createRunChecks } from "./run-checks.ts";
 import { installAgent } from "./install-agent.ts";
-import { DEVICE_TOOLS } from "./devices.ts";
-import { UPDATE_TOOLS } from "./update-clawtrate.ts";
+import { DEVICE_TOOLS, listDevices } from "./devices.ts";
+import { checkForUpdate, UPDATE_TOOLS, updateClawtrate } from "./update-clawtrate.ts";
 import type { AskedUpdates } from "../asked-update.ts";
+import type { OwnSkills } from "../bots/own-skills.ts";
 import type { PairedDevices } from "../device-changes.ts";
 import { renameBot } from "./rename-bot.ts";
 import { keepChanges, lookAt } from "../bots/changes.ts";
@@ -85,18 +93,22 @@ import { setMacLevel } from "./mac-level.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
 import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
-import { SETTING_CHANGE_TOOLS } from "./change-setting.ts";
+import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
+import { listComputers } from "./computers.ts";
 import { COMPUTERS_TOOLS } from "./remove-computer.ts";
+import { removeOwnSkill } from "./remove-skill.ts";
 import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
+import type { AppRequests } from "../app-settings.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
-import { setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
+import { addSubscription, setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
+import type { OfferedFile } from "../offer.ts";
 import { createTurnReads } from "./turn-reads.ts";
-import { allowedAccounts, asksInWork, heldToItsWork, workTools } from "./work.ts";
+import { allowedAccounts, asksInWork, closedToUnnamed, heldToItsWork, workTools } from "./work.ts";
 import {
   RuledOut,
   SESSION_ENDED,
@@ -150,8 +162,10 @@ export const TOOLS: readonly Tool[] = [
   setJob,
   setInstructions,
   setAsking,
+  removeOwnSkill,
   ...RUN_SETTING_TOOLS,
   ...ACCESS_TOOLS,
+  checkBot,
   ...SETTINGS_TOOLS,
   installAgent,
   signInAgent,
@@ -161,13 +175,15 @@ export const TOOLS: readonly Tool[] = [
   ...UPDATE_TOOLS,
   // Offered with or without an app open: the call says what to open or update (#3873).
   ...COMPUTERS_TOOLS,
+  ...APP_SETTINGS_TOOLS,
 ];
 
 /**
- * A session on another machine: only its own model, none of this engine's subscriptions or
- * sign-ins, no make_bot, copy_bot or delete_bot, whose bots are this engine's own, nothing of the bot
- * teams, whose list names every bot and its job, no send_file, which can't take a file from its
- * folder there (`botFile`), and its own memory without the person's profile.
+ * A session on another machine: only its own model, none of this engine's subscriptions,
+ * sign-ins or checks of a bot, no make_bot, copy_bot or delete_bot, whose bots are this engine's own, nothing of the bot
+ * teams, whose list names every bot and its job, no remove_skill, which can't reach its folder
+ * there (`botFile`), and its own memory without the person's profile. `send_file` only where that
+ * machine offers a file (`TOOLS_SENDING`).
  */
 const TOOLS_ELSEWHERE: readonly Tool[] = [
   ...TOOLS.filter(
@@ -176,20 +192,25 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== listBotTeams &&
       tool !== proposeBotTeam &&
       tool !== sendFile &&
+      tool !== checkBot &&
       tool !== installAgent &&
       tool !== signInAgent &&
+      tool !== removeOwnSkill &&
       !SETTING_CHANGE_TOOLS.includes(tool) &&
       !ASKED_BOT_TOOLS.includes(tool) &&
       !(DEVICE_TOOLS as readonly Tool[]).includes(tool) &&
       !(UPDATE_TOOLS as readonly Tool[]).includes(tool) &&
       !ACCESS_TOOLS.includes(tool) &&
       !(COMPUTERS_TOOLS as readonly Tool[]).includes(tool) &&
+      !(APP_SETTINGS_TOOLS as readonly Tool[]).includes(tool) &&
       ![rememberTool, forgetTool, replaceMemoryTool].includes(tool) &&
       !SETTINGS_TOOLS.includes(tool),
   ),
   ...MEMORY_TOOLS_ELSEWHERE,
   setOwnModel,
 ];
+
+const TOOLS_SENDING: readonly Tool[] = [...TOOLS_ELSEWHERE, sendFile];
 
 const asRules = (tools: Iterable<Tool>): readonly string[] =>
   [...tools].map(({ name }) => `mcp__${TOOL_SERVER_NAME}__${name}`);
@@ -199,6 +220,7 @@ export const NOT_ELSEWHERE: readonly string[] = asRules(
     ({ name }) => !TOOLS_ELSEWHERE.some((tool) => tool.name === name),
   ),
 );
+const NOT_SENDING = NOT_ELSEWHERE.filter((name) => !asRules([sendFile]).includes(name));
 /** T3 Code's send and start, named the same way. */
 export const T3_CHANGES: readonly string[] = asRules(T3_CODE_CHANGES);
 /**
@@ -210,11 +232,17 @@ export const givesT3Changes = (deny: readonly string[], known: boolean): boolean
 /**
  * This server's tools a session of the bot hasn't got here, or `elsewhere`, as its rules name them.
  * `says`: what an agent's adapter here can do. `t3Code`: whether T3 Code can be reached from here.
+ * `sends`: the machine it runs on offers the files its bot sends.
  */
 export const notGivenTo =
   (says: (agent: string) => Partial<AgentCapabilities> | undefined, t3Code: boolean) =>
-  (agent: string, rules: BotRules | null | undefined, elsewhere: boolean): readonly string[] => {
-    if (elsewhere) return NOT_ELSEWHERE;
+  (
+    agent: string,
+    rules: BotRules | null | undefined,
+    elsewhere: boolean,
+    sends = false,
+  ): readonly string[] => {
+    if (elsewhere) return sends ? NOT_SENDING : NOT_ELSEWHERE;
     const can = says(agent);
     const known = can?.engineTickets === true || can?.engineReceipts === true;
     return t3Code && givesT3Changes(rules?.deny ?? [], known) ? [] : T3_CHANGES;
@@ -222,7 +250,8 @@ export const notGivenTo =
 
 /**
  * The tools that change a bot's settings or routines, or make a bot: refused to a turn with words
- * said with less than `manage` (`wordsMayManage`).
+ * said with less than `manage` (`wordsMayManage`), and to one that read such words in another chat
+ * (`readIn`).
  */
 export const MANAGING: ReadonlySet<Tool> = new Set([
   renameBot,
@@ -233,11 +262,44 @@ export const MANAGING: ReadonlySet<Tool> = new Set([
   setJob,
   setInstructions,
   setAsking,
+  removeOwnSkill,
   setMacAccess,
   setMacLevel,
   ...RUN_SETTING_TOOLS,
   setBotModel,
   setOwnModel,
+]);
+/**
+ * The tools that change what is the original owner's alone to ask for, whose own checks go by the
+ * words of the turn: refused to a turn that read anyone else's in another chat too (`readIn`). Those
+ * beside them that only read stay out.
+ */
+export const OWNERS_CHANGES: ReadonlySet<Tool> = new Set<Tool>([
+  setMacAccess,
+  setMacLevel,
+  ...ACCESS_TOOLS,
+  ...ASKED_BOT_TOOLS,
+  addSubscription,
+  installAgent,
+  signInAgent,
+  ...SETTING_CHANGE_TOOLS,
+  ...UPDATE_TOOLS.filter((tool) => tool !== checkForUpdate),
+  ...COMPUTERS_TOOLS.filter((tool) => tool !== listComputers),
+  ...DEVICE_TOOLS.filter((tool) => tool !== listDevices),
+  ...T3_CODE_CHANGES,
+]);
+/**
+ * What repairs something `check_bot` found: refused once a look after one of them still found
+ * something wrong, until the person says something (`run-checks.ts`). Each says itself for which
+ * bots it changed something, once it did.
+ */
+const REPAIRS: ReadonlySet<Tool> = new Set([
+  setBotModel,
+  addSubscription,
+  removeSubscription,
+  installAgent,
+  signInAgent,
+  updateClawtrate,
 ]);
 /** The tools that write the bot's own files, each at once: what one changed is its turn's alone. */
 const WRITES_OWN_FILES: ReadonlySet<Tool> = new Set([
@@ -248,8 +310,6 @@ const WRITES_OWN_FILES: ReadonlySet<Tool> = new Set([
   replaceMemoryTool,
   ...MEMORY_TOOLS_ELSEWHERE,
 ]);
-const NOT_MANAGING =
-  "Someone whose words you were given can't change bot settings, so you can't make this change here.";
 /**
  * With a team, or once a message came from Slack or Discord, a call that came while no turn ran has
  * no words to go by.
@@ -261,6 +321,8 @@ export interface ToolEndpointOptions {
   computerHost?: ComputerHost | null;
   /** What a sentence calls the engine's computer now (`computerNames`). */
   computerName?: () => string | undefined;
+  /** What a bot can be made to ask about before each use (`bots/can-ask.ts`). */
+  canAsk?: () => (bot: AskingBot) => CanAsk;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
   record: EngineRecord;
@@ -268,15 +330,23 @@ export interface ToolEndpointOptions {
   programs?: ToolPrograms;
   /** The owner's apps that carry out a change to their computers, for the Computers tools. */
   computers?: ComputerRequests;
+  /** The app a person's message came from, for the settings it keeps on its device. */
+  appSettings?: AppRequests;
   /** The devices paired with the engine and its sharing, once the engine server listens. */
   devices?: () => PairedDevices | undefined;
+  /** What `check_bot` looks at besides the programs, once the engine server listens. */
+  help?: () => HelpReach | undefined;
   /** The engine's own update, for its tools. */
   updates?: AskedUpdates;
+  /** The bots' own skills, once the engine's library is open. */
+  skills?: () => OwnSkills | undefined;
   /** How T3 Code is reached on this computer, for its tools; absent, they aren't offered (#49). */
   t3Code?: T3CodeReach;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
   home: string;
+  /** The file a call from a machine names there, by the word its home put with it (`remote.ts`). */
+  offered?: (word: string) => OfferedFile | undefined;
   /** The store in `home`, when the engine shares it; else the endpoint opens it. */
   files?: FileStore;
   clock?: { now(): number };
@@ -351,6 +421,8 @@ interface Grant {
   ran: number;
   /** The session runs on a machine bots work on, which can call this endpoint on its own. */
   readonly elsewhere: boolean;
+  /** That machine offers the files its bot sends (`offer.ts`). */
+  readonly sendsFiles: boolean;
   readonly waiting: GrantCalls["waiting"];
   readonly saving: GrantCalls["saving"];
   /** The engine asks the person about this session's calls itself (`asking.ts`). */
@@ -370,6 +442,10 @@ interface Grant {
  * turn it was made in, which must still run for the call to.
  */
 export const CALL_TURN_HEADER = "x-clawtrate-turn";
+/** Beside it, when that machine's own limit asks before changes: the call then asks here. */
+export const CALL_ASKS_HEADER = "x-clawtrate-asks";
+/** Beside them, the word for the file the call names there (`ToolEndpointOptions.offered`). */
+export const CALL_OFFER_HEADER = "x-clawtrate-offer";
 /** An id or a name from an agent's program or a machine is kept at most this long. */
 export const NAME_CHARS = 256;
 /** Why a machine's tool call didn't run: the turn it was made in no longer runs. */
@@ -590,6 +666,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   };
   const signIns = createTurnSignIns(record);
   const turnReads = createTurnReads(record);
+  const checks = createRunChecks(record);
   const ownerOnly = (turnId: string): boolean => record.view((state) => isOwnerOnly(state, turnId));
 
   const stillAsks = (turnId: string | undefined): boolean =>
@@ -605,8 +682,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     record,
     ...(options.programs === undefined ? {} : { programs: options.programs }),
     ...(options.computers === undefined ? {} : { computers: options.computers }),
+    ...(options.appSettings === undefined ? {} : { appSettings: options.appSettings }),
     ...(options.devices === undefined ? {} : { devices: options.devices() }),
     ...(options.updates === undefined ? {} : { updates: options.updates }),
+    ...(options.help === undefined ? {} : { help: options.help }),
+    checks,
+    now: () => clock.now(),
+    ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
     ...(grant.work && { work: true }),
@@ -682,7 +764,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     signInsOf: signIns.of,
     ownerOnly,
     ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
+    ownWords: (turnId) => record.view((state) => ownWords(state, turnId)),
     ...(options.computerName && { computerName: options.computerName }),
+    ...(options.canAsk && { canAsk: options.canAsk }),
     ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,
     ...(computer && { endMacUse: () => computer.endOnce(grant.botId) }),
@@ -698,13 +782,16 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const offered = ({
     botId,
     elsewhere,
+    sendsFiles,
     work,
     known,
-  }: Pick<Grant, "botId" | "elsewhere" | "work" | "known">): readonly Tool[] =>
+  }: Pick<Grant, "botId" | "elsewhere" | "sendsFiles" | "work" | "known">): readonly Tool[] =>
     work
       ? workTools(google)
       : elsewhere
-        ? TOOLS_ELSEWHERE
+        ? sendsFiles
+          ? TOOLS_SENDING
+          : TOOLS_ELSEWHERE
         : [
             ...TOOLS,
             ...macTools,
@@ -748,19 +835,21 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   };
 
   /**
-   * What a tool with a card of its own waits on: the card's answer. After a yes the bot's rules are
-   * checked again, as one may have come while the card waited, and a call they refuse then gets
-   * `RuledOut` in place of the answer. A no stays the person's own. `ruledOut` asks the same again
-   * later in the call.
+   * What a tool with a card of its own waits on: the card's answer. After a yes the bot's rules and
+   * whose words the turn has are checked again, as either may have changed while the card waited, and
+   * a call they refuse then gets `RuledOut` in place of the answer. A no stays the person's own.
+   * `ruledOut` asks the same again later in the call.
    */
   const answeredUnderRules = (
     grant: Grant,
-    tool: string,
+    tool: Tool,
     context: ToolContext,
+    turnId: string | undefined,
   ): Required<Pick<ToolContext, "awaitAnswer" | "ruledOut">> => {
     const refused = (): string | undefined => {
       try {
-        heldToRules(grant, tool);
+        heldToRules(grant, tool.name);
+        heldToWords(tool, grant.taskId, turnId);
         return undefined;
       } catch (error) {
         if (error instanceof ToolRefusal) return error.message;
@@ -781,12 +870,20 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   /**
    * Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings, and, with
-   * a team or once a message came from Slack or Discord, one that came while no turn ran.
+   * a team or once a message came from Slack or Discord, one that came while no turn ran. One in
+   * `OWNERS_CHANGES` is refused to a turn that read someone else's words. One in `REPAIRS` is
+   * refused once a look after a repair still found something wrong, also when the run is over.
    */
-  const heldToWords = (tool: Tool, turnId: string | undefined): void => {
+  const heldToWords = (tool: Tool, taskId: string, turnId: string | undefined): void => {
+    if (REPAIRS.has(tool) && checks.over({ taskId, turnId })) throw new ToolRefusal(REPAIRS_OVER);
+    if (OWNERS_CHANGES.has(tool) && record.view((state) => readIn(state, turnId)) !== undefined)
+      throw new ToolRefusal(RUN_READ_OTHERS);
     if (!MANAGING.has(tool)) return;
     if (turnId === undefined && record.view(wordsCount)) throw new ToolRefusal(NO_TURN);
-    if (!record.view((state) => wordsMayManage(state, turnId))) throw new ToolRefusal(NOT_MANAGING);
+    const may = record.view(
+      (state) => wordsMayManage(state, turnId) && readIn(state, turnId) !== "operate",
+    );
+    if (!may) throw new ToolRefusal(NOT_MANAGING);
   };
 
   /** Which `OWN_TASK_TOOLS` call of the turn this one is, let through or asked. */
@@ -796,7 +893,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     return ++grant.starts.count;
   };
 
-  /** `madeIn`: for a session on a machine, the turn its call was made in, as the home says it. */
+  /**
+   * `madeIn`: for a session on a machine, the turn its call was made in, as the home says it.
+   * `limitAsks`: that machine's own limit asks before changes, whatever the bot's setting is now.
+   * `offered`: the file the call names there.
+   */
   const register = (
     server: McpServer,
     tool: Tool,
@@ -804,15 +905,18 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     grant: Grant,
     made: Call,
     madeIn: string | undefined,
+    limitAsks = false,
+    offered?: OfferedFile,
   ): void => {
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: tool.input },
       async (
-        input: Record<string, unknown>,
+        given: Record<string, unknown>,
         extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
       ) => {
         grant.ran += 1;
+        let input = given;
         // A call with its ticket is the engine's own from here, for the item the ticket was made
         // for: it is marked before it runs, whatever it then answers.
         const claim = take(grant.tickets, proofIn(extra._meta, ENGINE_TICKET));
@@ -867,11 +971,32 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           heldToRules(grant, tool.name, input);
           // This call's own turn, so a tool can hold what it does to the turn that asked for it.
           const turnId = claim?.turnId ?? madeIn ?? runningTurnOf(grant.taskId);
+          const heldToWork = () =>
+            record.view((state) =>
+              heldToItsWork(state, grant.work, [turnId, state.runningTurn(grant.taskId)?.id]),
+            );
+          const held = () => {
+            heldToWork();
+            notHandedOff();
+            heldToRules(grant, tool.name, input);
+            heldToWords(tool, grant.taskId, turnId);
+          };
           const call = {
             ...context,
             ...(turnId === undefined ? {} : { turnId }),
+            ...(offered && {
+              offered: {
+                ...offered,
+                // Checked again once it came: a rule may be new since.
+                take: async (signal: AbortSignal) => {
+                  const bytes = await offered.take(signal);
+                  held();
+                  return bytes;
+                },
+              },
+            }),
             ...(tool.ownCard && {
-              ...answeredUnderRules(grant, tool.name, context),
+              ...answeredUnderRules(grant, tool, context, turnId),
               ruleAsked: () => ruleAsks(grant, tool.name),
             }),
             ...((claim === undefined
@@ -885,13 +1010,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                     grant.onCall?.({ ...claim, tool: tool.name, startedTaskId: started }),
                 }),
           };
-          const heldToWork = () =>
-            record.view((state) =>
-              heldToItsWork(state, grant.work, [turnId, state.runningTurn(grant.taskId)?.id]),
-            );
           // Before any card, and again after a yes: words can join the turn while it waits.
           heldToWork();
-          heldToWords(tool, turnId);
+          heldToWords(tool, grant.taskId, turnId);
+          // From here the call is for one account, also while a card waits.
+          if (grant.work) closedToUnnamed(tool, input, call);
+          input = withAccount(tool.name, input, call);
           if (grant.work) {
             await allowedAccounts(tool, input, call, () => {
               heldToWork();
@@ -903,7 +1027,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // It only adds a question: every refusal came before it, and comes again after a yes. A
           // tool with a card of its own asks on that one (`ToolContext.ruleAsked`).
           const ruleAsked = tool.ownCard !== true && ruleAsks(grant, tool.name);
-          if (grant.asks || ruleAsked) {
+          const must = tool.mustAsk?.(input as never, call) === true;
+          if (grant.asks || ruleAsked || must) {
             const done = tool.doneBefore?.(input, call) === true;
             const count =
               !done && OWN_TASK_TOOLS.has(tool.name) ? startsNow(grant, turnId) : undefined;
@@ -912,17 +1037,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             // the run ends.
             const asking =
               grant.asks &&
-              (stillAsks(turnId) || record.view((state) => turnAsks(state, grant.botId, turnId))) &&
+              (limitAsks ||
+                stillAsks(turnId) ||
+                record.view((state) => turnAsks(state, grant.botId, turnId))) &&
               (grant.work ? asksInWork(tool) : asksFirst(tool, count));
-            if (!done && (asking || ruleAsked)) {
-              const held = () => {
-                heldToWork();
-                notHandedOff();
-                heldToRules(grant, tool.name, input);
-                heldToWords(tool, turnId);
-              };
-              unasked = !ruleAsked && tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
+            if (!done && (asking || ruleAsked || must)) {
+              unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
+              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked, must);
             }
           }
           const before = WRITES_OWN_FILES.has(tool)
@@ -1053,8 +1174,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const context = contextFor(grant, call);
     const said = request.headers[CALL_TURN_HEADER];
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
+    const limitAsks = grant.elsewhere && request.headers[CALL_ASKS_HEADER] !== undefined;
+    const word = request.headers[CALL_OFFER_HEADER];
+    const file = grant.elsewhere && typeof word === "string" ? options.offered?.(word) : undefined;
     const tools = offered(grant);
-    for (const tool of tools) register(server, tool, context, grant, call, madeIn);
+    for (const tool of tools) {
+      register(server, tool, context, grant, call, madeIn, limitAsks, file);
+    }
     // A send or a start in T3 Code this session isn't offered, called all the same: it says why not.
     // Real work from a private chat has nothing of T3 Code's, as any tool not on its list.
     if (!grant.elsewhere && !grant.work && options.t3Code !== undefined) {
@@ -1104,6 +1230,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         heard: false,
         ran: 0,
         elsewhere: calls.elsewhere === true,
+        sendsFiles: calls.sendsFiles === true,
         waiting: calls.waiting,
         saving: calls.saving,
         asks: calls.asks === true,
@@ -1164,6 +1291,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       unsubscribe();
       signIns.close();
       turnReads.close();
+      checks.close();
       computer?.close();
       for (const grant of [...grants.values()]) end(grant);
       for (const waiter of [...waiters.values()]) waiter.resolve(undefined);

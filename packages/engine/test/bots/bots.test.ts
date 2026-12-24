@@ -26,6 +26,7 @@ import {
   readBotFile,
   removeBot,
   removeHalfMade,
+  tellsCaseApart,
   purgeRemovedBot,
   restoreBot,
   setPicture,
@@ -301,6 +302,16 @@ describe("bot folders", () => {
       expect((error as BotError).code).toBe("unavailable");
       expect((error as BotError).message).not.toContain(root);
     }
+  });
+
+  it("#2531: says whether the disk its bots are on holds two names that differ only in capitals, and leaves nothing there", () => {
+    const root = tempDir("bots-case-");
+    expect(tellsCaseApart(join(root, "none"))).toBe(false);
+    const said = tellsCaseApart(root);
+    expect(readdirSync(root)).toEqual([]);
+    writeFileSync(join(root, "Notes.md"), "One.");
+    writeFileSync(join(root, "notes.md"), "Two.");
+    expect(readdirSync(root)).toHaveLength(said ? 2 : 1);
   });
 
   it("#4243: clears every half-made bot a stopped engine left, however new, never through a link", () => {

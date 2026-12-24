@@ -126,6 +126,13 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("tidy_folder", { folder: "out", depth: 2 })).toBe("Tidy folder: out");
   });
 
+  it("#2531: names the other computer a file comes from", () => {
+    const file = { path: "out/report.pdf", caption: "The report" };
+    expect(engineToolPrompt("send_file", file, { from: "Studio" })).toBe(
+      'Send you the file "out/report.pdf" from Studio: The report',
+    );
+  });
+
   it("#4345: says when a new routine runs in the Routines page's words, and the city its time is in", () => {
     // The card's words for when, the same whether its text is short or cut.
     const runs = (when: Record<string, unknown>, timeZone?: string) => {
@@ -322,6 +329,18 @@ describe("a card for one of the engine's tools", () => {
     );
   });
 
+  it("#5153: a draft's card line names the account alone, never what the draft says or who it is to", () => {
+    const input = {
+      account: "desk@example.com",
+      to: ["ferry@example.com"],
+      cc: ["dock@example.com"],
+      subject: "Berths for Monday",
+      body: `The quay is free from nine. ${"word ".repeat(200)}`,
+    };
+    expect(engineToolPrompt("save_gmail_draft", input)).toBe("Save gmail draft: desk@example.com");
+    expect(cardText("save_gmail_draft", input)).toBeUndefined();
+  });
+
   it("still says something with its fields missing, and is never the bare title", () => {
     expect(engineToolPrompt("message_bot", {})).toBe("Message a bot");
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");
@@ -395,11 +414,16 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   remember: { scope: "personal", text: "Starts an internship in June." },
   forget: { scope: "bot", item: "Prefers tea." },
   replace_memory: { scope: "bot", item: "Prefers tea.", text: "Prefers green tea." },
+  check_bot: { bot: "Pip" },
   list_subscriptions: {},
   refresh_models: { subscription: "claude" },
   list_computers: {},
   check_for_update: {},
   list_devices: {},
+  read_app_settings: {},
+  change_app_setting: { setting: "appearance", value: "dark" },
+  check_app_update: {},
+  open_voice_settings: { service: "openai" },
   // The engine puts its own card up, which says the computer's address.
   add_computer: { computer: "mini-2" },
   remove_computer: { computer: "c0123456789ab" },
@@ -408,6 +432,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   set_job: { job: "Plans the garden." },
   set_instructions: { text: "Water the beds on Mondays." },
   set_asking: { on: true },
+  remove_skill: { skill: "tide-table" },
   set_mac_access: { without_asking: false },
   set_mac_level: { level: "view_only" },
   list_routines: {},

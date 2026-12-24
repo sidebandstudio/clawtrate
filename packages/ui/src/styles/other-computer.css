@@ -125,7 +125,7 @@
   margin: 0 0 8px;
   padding: 6px 6px 6px 14px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
 }
 
@@ -658,8 +658,14 @@ div.other-added p {
 
 .mh-only {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+}
+
+/* What the "i" says stands under the button, as wide as the sheet. */
+.mh-only .info-tip-card {
+  flex: 0 0 100%;
 }
 
 /* Over the view kept of the machine, after a long wait: one line in line above the composer. */

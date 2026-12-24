@@ -8,6 +8,7 @@ import {
   isDeviceName,
   MAX_SSH_NAME_CHARS,
   removalStop,
+  removalUnsure,
   wayBack,
   type BotHome,
   type ComputerAddStop,
@@ -19,6 +20,7 @@ import {
 } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import type { AskEnd, Change, ComputerAsking } from "./computer-asks.ts";
+import { onEachHome } from "./home-clients.ts";
 import type { MachinesRuntime, MachineTries } from "./machines.ts";
 
 /** Which engine asked: this Mac's own, or one on another computer this app is connected to. */
@@ -36,15 +38,16 @@ export const CARRIED = {
   rename: { fields: ["computer", "name"], may: ["was"], elsewhere: "now" },
   find: { fields: ["found"], may: [], elsewhere: "never" },
   add: { fields: ["found"], may: ["address"], elsewhere: "never" },
-  removal: { fields: ["computer"], may: [], elsewhere: "never" },
+  removal: { fields: ["computer"], may: ["here"], elsewhere: "never" },
   remove: { fields: ["computer", "kind"], may: [], elsewhere: "never" },
+  forget: { fields: ["computer"], may: [], elsewhere: "never" },
   "ask-add": { fields: ["found"], may: [], elsewhere: "asks" },
   "ask-remove": { fields: ["found"], may: ["computer"], elsewhere: "asks" },
 } as const satisfies Record<
   string,
   { fields: readonly Field[]; may: readonly Field[]; elsewhere: "now" | "never" | "asks" }
 >;
-type Field = "computer" | "name" | "was" | "found" | "address" | "kind";
+type Field = "computer" | "name" | "was" | "found" | "address" | "kind" | "here";
 type Action = keyof typeof CARRIED;
 /** A request this app carries, checked: a name is the person's own for it, or null for none. */
 export type Carried =
@@ -53,8 +56,11 @@ export type Carried =
   | { action: "rename"; computer: string; name: string | null; was?: string | null }
   | { action: "find"; found: string }
   | { action: "add"; found: string; address?: string }
-  | { action: "removal"; computer: string }
+  /** `here`: what only taking it off this app's list would do (`forget`). */
+  | { action: "removal"; computer: string; here?: true }
   | { action: "remove"; computer: string; kind: Kind }
+  /** Only off this app's list, with Clawtrate left there. */
+  | { action: "forget"; computer: string }
   /**
    * The computer by the name the bot gave: what it is called here is this app's to say. `computer`:
    * its id in this app's list too, where the bot named one the app listed.
@@ -116,9 +122,20 @@ export type Answer =
   | { outcome: "not-added"; name: string; step: AddStep }
   /**
    * What Remove would do: `ownName`, its own where the person called it something else; `shown`, the
-   * app shows its bots now; `alike`, another computer in Computers is called that too.
+   * app shows its bots now; `alike`, another computer in Computers is called that too; `failed`, only
+   * said where it is asked, its page offers to only take it off the list, as its Remove stopped there:
+   * `unknown` too when an earlier one got no answer (`removalUnsure`).
    */
-  | { removal: { name: string; kind: Kind; ownName?: string; shown?: true; alike?: true } }
+  | {
+      removal: {
+        name: string;
+        kind: Kind;
+        ownName?: string;
+        shown?: true;
+        alike?: true;
+        failed?: RemovalStop;
+      };
+    }
   | { removed: { name: string; kind: Kind } }
   | { outcome: "not-removed"; name: string; stop: RemovalStop }
   /**
@@ -162,6 +179,12 @@ export interface ComputersHere {
   add(name: string): Promise<Answer>;
   /** Removes `home`, as Remove on its page does for a computer of its kind, until that has ended. */
   remove(home: BotHome): Promise<Answer>;
+  /** Whether its page offers to only take `home` off the list: over SSH, once its Remove failed. */
+  offersOnlyHere(home: BotHome): boolean;
+  /** Only takes `home` off the list, as that button does; Clawtrate and its bots stay there. */
+  forget(home: BotHome): Promise<Answer>;
+  /** Whether a removal of `home` got no answer, and none since showed that Clawtrate is there. */
+  mayBeGone(home: BotHome): boolean;
   /** Where the last removal of `home` stopped, as its page says it. */
   stoppedAt(home: BotHome): RemovalStop;
 }
@@ -180,7 +203,7 @@ export function carriedAction(request: unknown): Carried | undefined {
   const given = Object.keys(rest);
   if (!fields.every((field) => given.includes(field))) return undefined;
   if (!given.every((field) => fields.includes(field) || may.includes(field))) return undefined;
-  const { computer, name, was, found, address, kind } = rest;
+  const { computer, name, was, found, address, kind, here } = rest;
   if (given.includes("computer") && (typeof computer !== "string" || !COMPUTER_ID.test(computer)))
     return undefined;
   const isName = (value: unknown) =>
@@ -198,6 +221,7 @@ export function carriedAction(request: unknown): Carried | undefined {
   )
     return undefined;
   if (given.includes("kind") && kind !== "ssh" && kind !== "code") return undefined;
+  if (given.includes("here") && here !== true) return undefined;
   switch (action as Action) {
     case "list":
       return { action: "list" };
@@ -219,9 +243,15 @@ export function carriedAction(request: unknown): Carried | undefined {
         ...(address !== undefined && { address: address as string }),
       };
     case "removal":
-      return { action: "removal", computer: computer as string };
+      return {
+        action: "removal",
+        computer: computer as string,
+        ...(here === true && { here }),
+      };
     case "remove":
       return { action: "remove", computer: computer as string, kind: kind as Kind };
+    case "forget":
+      return { action: "forget", computer: computer as string };
     case "ask-add":
       return { action: "ask-add", found: found as string };
     case "ask-remove":
@@ -428,7 +458,16 @@ async function carriedOut(
   // Only an id of the app's own list: nothing else of the request names a computer.
   const home = homes.find((each) => each.id === carried.computer);
   if (home === undefined) return { refused: "not-found" };
-  if (carried.action === "removal") return { removal: removalOf(here, home) };
+  if (carried.action === "removal") {
+    const offers = carried.here === true && here.offersOnlyHere(home);
+    // Without an answer to any of them, that is what the card has to say.
+    const failed = offers && {
+      failed: here.mayBeGone(home) ? ("unknown" as const) : here.stoppedAt(home),
+    };
+    return { removal: { ...removalOf(here, home), ...failed } };
+  }
+  if (carried.action === "forget")
+    return here.offersOnlyHere(home) ? here.forget(home) : { refused: "changed" };
   // What the person allowed is what Remove does for that kind of computer.
   if (carried.action === "remove")
     return carried.kind === home.kind ? here.remove(home) : { refused: "changed" };
@@ -495,6 +534,7 @@ const TURN_OF: Record<Action, "rename" | "computer" | null> = {
   "connect-again": "computer",
   add: "computer",
   remove: "computer",
+  forget: "computer",
   // One at a time for the whole app (`computerAsking`).
   "ask-add": null,
   "ask-remove": null,
@@ -577,7 +617,7 @@ export function carryOn(
   };
 }
 
-/** Whether a try's failure needs the person: a password, or a key that is new or changed. */
+/** Whether a try's failure needs the person: a password, or a key that is new, changed or gone. */
 const needsPerson = (failed: MachineResult | MachineTries["failed"] | undefined): boolean => {
   if (!failed) return false;
   // Why the app stopped trying by itself: `ssh` can't get in until the person does something.
@@ -586,6 +626,7 @@ const needsPerson = (failed: MachineResult | MachineTries["failed"] | undefined)
     failed.state === "host-unknown" ||
     failed.state === "key-not-kept" ||
     failed.state === "sign-in-failed" ||
+    failed.state === "key" ||
     (failed as { hostKey?: unknown }).hostKey === true
   );
 };
@@ -694,7 +735,7 @@ export function computersHere(
       const home = homeOf(id);
       if (home === undefined) return { refused: "not-found" };
       if (home.connected) return { outcome: "connected", name };
-      if (home.ended) return { outcome: "needs-person", name };
+      if (home.ended || home.keyFound) return { outcome: "needs-person", name };
       // Its client dials no more by itself, so there is nothing to wait for.
       return status() === "error" || status() === "disconnected" ? away() : undefined;
     }, away);
@@ -798,12 +839,12 @@ export function computersHere(
     return needsPerson(result) ? needs : { outcome: "not-added", name, step };
   };
 
-  /** Remove's own function for its kind: once begun it ends, whatever becomes of who asked. */
-  const pressRemove = async ({ id, name, kind }: BotHome): Promise<Answer> => {
-    const ssh = kind === "ssh";
-    const result: MachineResult = await (ssh ? runtime.remove(id) : runtime.forget(id)).catch(
-      () => ({ state: "unconfirmed" }),
-    );
+  /** Waits for a removal's own function: once begun it ends, whatever becomes of who asked. */
+  const removed = async (
+    { name, kind }: BotHome,
+    pressed: Promise<MachineResult>,
+  ): Promise<Answer> => {
+    const result: MachineResult = await pressed.catch(() => ({ state: "unconfirmed" }));
     if (result.state === "removed") return { removed: { name, kind: kind as Kind } };
     if (result.state === "busy") return { refused: "busy" };
     if (result.state === "not-found") return { refused: "not-found" };
@@ -831,7 +872,17 @@ export function computersHere(
       }
     },
     add: pressAdd,
-    remove: pressRemove,
+    remove: (home) =>
+      removed(home, home.kind === "ssh" ? runtime.remove(home.id) : runtime.forget(home.id)),
+    offersOnlyHere({ id, kind }) {
+      const removal = entryOf(id)?.removal;
+      return kind === "ssh" && !!removal && removal.state !== "save-failed";
+    },
+    forget: (home) => removed(home, runtime.forgetHere(home.id)),
+    mayBeGone({ id }) {
+      const removal = entryOf(id)?.removal;
+      return !!removal && removalUnsure(removal);
+    },
     stoppedAt({ id }) {
       const removal = entryOf(id)?.removal;
       return removal ? removalStop(removal) : "unknown";
@@ -864,38 +915,16 @@ export function computersHere(
 export function carryComputers(runtime: MachinesRuntime, asking: ComputerAsking): () => void {
   const here = computersHere(runtime);
   const limit = againLimit();
-  const carrying = new Map<EngineClient, () => void>();
-  const look = () => {
-    const homes = runtime.homeClients();
-    const clients = new Set(homes.values());
-    for (const [client, stop] of carrying)
-      if (!clients.has(client)) {
-        stop();
-        carrying.delete(client);
-      }
-    for (const [id, client] of homes) {
-      if (carrying.has(client)) continue;
-      const elsewhere: Elsewhere = {
-        ...{ asking, limit, id },
-        name: () => here.shown().find((home) => home.id === id)?.name ?? "another computer",
-        whenGone: (gone) =>
-          client.store.subscribe(({ connection }) => {
-            if (connection.status !== "connected") gone();
-          }),
-      };
-      carrying.set(
-        client,
-        client === runtime.local
-          ? carryOn(client, "this-mac", here)
-          : carryOn(client, "elsewhere", here, limit, elsewhere),
-      );
-    }
-  };
-  const unsubscribe = runtime.client.store.subscribe(look);
-  look();
-  return () => {
-    unsubscribe();
-    for (const stop of carrying.values()) stop();
-    carrying.clear();
-  };
+  return onEachHome(runtime, (client, id) => {
+    if (client === runtime.local) return carryOn(client, "this-mac", here);
+    const elsewhere: Elsewhere = {
+      ...{ asking, limit, id },
+      name: () => here.shown().find((home) => home.id === id)?.name ?? "another computer",
+      whenGone: (gone) =>
+        client.store.subscribe(({ connection }) => {
+          if (connection.status !== "connected") gone();
+        }),
+    };
+    return carryOn(client, "elsewhere", here, limit, elsewhere);
+  });
 }

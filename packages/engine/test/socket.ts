@@ -1,4 +1,4 @@
-import { connect as connectTcp, createServer, type Server } from "node:net";
+import { connect as connectTcp } from "node:net";
 import { expect, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -9,17 +9,21 @@ import {
   type ServerClock,
 } from "../src/index.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
+import { listenOn } from "./ports.ts";
+
+export { freePort, listenOn } from "./ports.ts";
 
 export const SECRET = "owner-secret-4f1c-0b7e-49d2-a3c8-5e6f";
 
 export type Frame = Record<string, unknown>;
 
-/** Calls are on here, whatever `CALLS` says, so their tests run while no build has them. */
+/** Calls and people are on here, whatever `CALLS` and `PEOPLE` say, so their tests run while no build has them. */
 export async function serve(
   record: EngineRecord,
   options: Partial<Omit<EngineServerOptions, "record">> = {},
 ) {
-  const server = await startEngineServer({ record, ownerSecret: SECRET, calls: true, ...options });
+  const on = { calls: true, people: true };
+  const server = await startEngineServer({ record, ownerSecret: SECRET, ...on, ...options });
   onTestFinished(() => server.close());
   return server;
 }
@@ -129,34 +133,6 @@ export function rawRequest(port: number, request: string): Promise<string> {
     socket.on("close", () => resolve(text));
     socket.on("error", reject);
   });
-}
-
-/** A server on `port`, or undefined when another program has it. */
-export function listenOn(port: number) {
-  const server = createServer();
-  return new Promise<Server | undefined>((resolve, reject) => {
-    server.once("error", (error: NodeJS.ErrnoException) =>
-      error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
-    );
-    server.listen(port, "127.0.0.1", () => resolve(server));
-  });
-}
-
-// A hundred of its own for each test process: two that began one after the other share none.
-let nextPort = 20_000 + (process.pid % 100) * 100;
-/**
- * A port nothing listens on, another each time, and below every system's range of ports handed out
- * at random, as `DEFAULT_LAN_PORT` is. An engine lets its port go when it closes and takes it again
- * at its next start: one from that range could go to any server a test starts in between (#4261).
- */
-export async function freePort(): Promise<number> {
-  for (;;) {
-    const port = nextPort++;
-    const server = await listenOn(port);
-    if (server === undefined) continue;
-    await new Promise((resolve) => server.close(resolve));
-    return port;
-  }
 }
 
 /**

@@ -3,16 +3,20 @@
 // them), `off` (notifications turned off on this Mac), `system-off` (the system has them off for
 // Clawtrate), `bot-off` (Otto's switch is off), `quiet` (quiet hours on, 22:00 to 08:00),
 // `task-on` or `task-off` (the open task, Heat pump, has its own setting on the fixture's gateway),
+// `paused` (off for a while: Juniper and the open task until tomorrow morning; Pip is off until turned on),
 // `full` (as many tasks have their own setting as the host keeps, none of them the open one) or
-// `failing` (every change fails, as a write the host couldn't make). Without it the fixture has
+// `failing` (every change fails, as a write the host couldn't make; `failing-off` with Otto's switch
+// off). Without it the fixture has
 // none, as the web preview, and a bot's settings show no row.
 
 import {
   MAX_TASK_NOTIFY_CHOICES,
+  offUntil,
   QUIET_HOURS_DEFAULT,
   type DesktopNotifications,
   type NoticeTarget,
   type NotificationsSnapshot,
+  type NotifyTask,
   type TaskNotifyChoice,
 } from "@clawtrate/core";
 
@@ -26,6 +30,8 @@ const PARAMS = [
   "task-off",
   "full",
   "failing",
+  "failing-off",
+  "paused",
 ];
 
 export type FixtureNotifications = DesktopNotifications & {
@@ -44,9 +50,12 @@ export function fixtureNotifications(
 ): FixtureNotifications | undefined {
   if (param === null || !PARAMS.includes(param)) return undefined;
   const own = param === "task-on" || param === "task-off" ? openTask() : null;
+  const paused = param === "paused" ? openTask() : null;
+  const morning = offUntil("morning", new Date(), QUIET_HOURS_DEFAULT);
   let snapshot: NotificationsSnapshot = {
     enabled: param !== "off",
-    off: param === "bot-off" ? ["otto"] : [],
+    off:
+      param === "bot-off" || param === "failing-off" ? ["otto"] : param === "paused" ? ["pip"] : [],
     system: param === "system-off" ? "off" : "on",
     platform: "darwin",
     quiet: { ...QUIET_HOURS_DEFAULT, on: param === "quiet" },
@@ -60,14 +69,26 @@ export function fixtureNotifications(
             on: false,
           }))
         : [],
+    ...(param === "paused" && {
+      forAWhile: {
+        device: null,
+        bots: [{ id: "clawtrate-main-bot", until: morning }],
+        tasks: paused ? [{ ...paused, until: morning }] : [],
+      },
+    }),
   };
-  const failing = param === "failing";
+  const failing = param === "failing" || param === "failing-off";
   const take = (next: NotificationsSnapshot) => {
     if (failing) throw new Error("not kept");
     snapshot = next;
     for (const listener of listeners) listener(snapshot);
     return snapshot;
   };
+  const forAWhile = () => snapshot.forAWhile ?? { device: null, bots: [], tasks: [] };
+  const notThe = (task: NotifyTask) => (each: NotifyTask) =>
+    each.gatewayId !== task.gatewayId ||
+    each.taskKey !== task.taskKey ||
+    each.sessionId !== task.sessionId;
   const listeners = new Set<(snapshot: NotificationsSnapshot) => void>();
   const openers = new Set<(target: NoticeTarget) => void>();
   const stand: FixtureNotifications = {
@@ -75,25 +96,46 @@ export function fixtureNotifications(
     callingTask: null,
     get: async () => snapshot,
     async setEnabled(on) {
-      return take({ ...snapshot, enabled: on });
+      return take({ ...snapshot, enabled: on, forAWhile: { ...forAWhile(), device: null } });
     },
     async setBot(botId, on) {
       const off = snapshot.off.filter((each) => each !== botId);
-      return take({ ...snapshot, off: on ? off : [...off, botId] });
+      const bots = forAWhile().bots.filter((each) => each.id !== botId);
+      return take({
+        ...snapshot,
+        off: on ? off : [...off, botId],
+        forAWhile: { ...forAWhile(), bots },
+      });
     },
     async setQuiet(quiet) {
       return take({ ...snapshot, quiet });
     },
     async setTask(task, choice) {
-      const others = snapshot.tasks.filter(
-        (each) =>
-          each.gatewayId !== task.gatewayId ||
-          each.taskKey !== task.taskKey ||
-          each.sessionId !== task.sessionId,
-      );
+      const others = snapshot.tasks.filter(notThe(task));
       return take({
         ...snapshot,
         tasks: choice === "bot" ? others : [...others, { ...task, on: choice === "on" }],
+        forAWhile: { ...forAWhile(), tasks: forAWhile().tasks.filter(notThe(task)) },
+      });
+    },
+    async setOffFor(what, offFor) {
+      const until = offUntil(offFor, new Date(), snapshot.quiet);
+      const now = forAWhile();
+      if (what === "device")
+        return take({ ...snapshot, enabled: true, forAWhile: { ...now, device: until } });
+      if ("botId" in what) {
+        const bots = now.bots.filter((each) => each.id !== what.botId);
+        return take({
+          ...snapshot,
+          off: snapshot.off.filter((each) => each !== what.botId),
+          forAWhile: { ...now, bots: [...bots, { id: what.botId, until }] },
+        });
+      }
+      const others = now.tasks.filter(notThe(what.task));
+      return take({
+        ...snapshot,
+        tasks: snapshot.tasks.filter((each) => each.on || notThe(what.task)(each)),
+        forAWhile: { ...now, tasks: [...others, { ...what.task, until }] },
       });
     },
     subscribe(listener) {

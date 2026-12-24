@@ -50,7 +50,13 @@ const listed = (key: string, botId: string, status: TaskStatus) =>
   ({ key, botId, title: key, status, updatedAt: T0 }) as unknown as Task;
 
 /** Otto's conversation with `text` sent to Marlow, `answer` come back, and Marlow's task `status`. */
-function drawn(given: { text?: string; answer?: string; status?: TaskStatus; links?: unknown[] }) {
+function drawn(given: {
+  text?: string;
+  answer?: string;
+  status?: TaskStatus;
+  links?: unknown[];
+  via?: string;
+}) {
   let sequence = 0;
   const sent = (payload: Record<string, unknown>): StoredEvent => ({
     sequence: ++sequence,
@@ -78,6 +84,7 @@ function drawn(given: { text?: string; answer?: string; status?: TaskStatus; lin
       text: given.text ?? "Check the disk.",
       byClient: true,
       links: given.links ?? [],
+      ...(given.via && { via: given.via }),
       handedTo: { botId: "marlow", taskId: THEIRS, state: "open" },
     }),
     ...(given.answer
@@ -126,7 +133,6 @@ function drawn(given: { text?: string; answer?: string; status?: TaskStatus; lin
       connection: state.connection,
       online: true,
       current: true,
-      granted: false,
     });
     const links = {
       gatewayId: ENGINE,
@@ -175,6 +181,13 @@ describe("the card of a message sent straight to another bot (#4324)", () => {
     }
     for (const status of ["queued", "waiting"] as const)
       expect(drawn({ status }).summary, status).toContain("Working");
+  });
+
+  it("#4187: the card of a message from Slack names the account it came from", () => {
+    const { card, summary } = drawn({ via: "slack" });
+    expect(summary).toContain("Your Slack account messaged");
+    expect(card).toContain("<b>Your Slack account</b>");
+    expect(drawn({}).card).toContain("<b>You</b>");
   });
 
   it("#4324: a linked task is a chip in the card, never its address, and the closed row shows the words", () => {

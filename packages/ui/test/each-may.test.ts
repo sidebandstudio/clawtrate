@@ -18,7 +18,7 @@ import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { until, type Peer } from "../../engine-client/test/engine.ts";
+import { connected, peer, until, type Peer } from "../../engine-client/test/engine.ts";
 import { alone, row, team } from "../../engine-client/test/team.ts";
 import { BridgeProvider, useBridge } from "../src/bridge.tsx";
 import { CANT_ASK_REFUSED } from "../../engine/src/devices/roles.ts";
@@ -29,6 +29,8 @@ import { Menu, type MenuEntry } from "../src/Menu.tsx";
 import { MessageProvider, ThreadView } from "../src/Messages.tsx";
 import { Settings, type SettingsSection } from "../src/Settings.tsx";
 import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
+import { GeneralPage } from "../src/settings/GeneralPage.tsx";
+import { ROUTINES_HOME, RoutinesView } from "../src/routines/RoutinesView.tsx";
 import { PlanLimits } from "../src/settings/UsagePage.tsx";
 import { ShortcutList } from "../src/Shortcuts.tsx";
 import { settingEntries } from "../src/search/SearchPalette.tsx";
@@ -175,6 +177,46 @@ describe("#3617: the sidebar offers each person what they may do", () => {
     const got = await offered(sam, botId, { Mine: own });
     expect(got.newTask).toBe(false);
     expect(got.bot).not.toContain("New task");
+  });
+
+  it("#3617: on a device nobody marked the sidebar offers only to read: no new chat, name, pin, Settle or Delete", async () => {
+    const { address, unmarked, owner, botId, key, own } = await team();
+    await until(owner.client, (state) => row(state, own));
+    const nobody = await peer(address, { credential: unmarked });
+    await connected(nobody.client);
+    await until(nobody.client, (state) => row(state, own));
+    const got = await offered(nobody, botId, { Plan: key, Mine: own });
+    const reads = { menu: ["Copy link"], circle: false, renames: false };
+    expect([got.chats.Plan, got.chats.Mine, got.newTask]).toEqual([reads, reads, false]);
+    const every = (await offered(owner, botId, { Plan: key })).bot;
+    expect(every).toContain("New task");
+    const kept = every.filter((each) => each !== "New task" && !each.startsWith("Mark as"));
+    expect(got.bot).toEqual(kept);
+    expect(kept).toHaveLength(every.length - 2);
+    const routines = ({ client }: Peer) => {
+      const read = { ...client.state.routines, status: "loaded" as const };
+      const state = { ...client.state, routines: read };
+      const page = createElement(RoutinesView, {
+        ...{ state, owner: state.connection.gatewayId, nav: ROUTINES_HOME },
+        ...{ onNav() {}, onClose() {}, onOpenTask() {}, narrow: false, phone: false },
+      });
+      return markup(page, state);
+    };
+    expect(routines(owner)).toContain("New routine");
+    expect(routines(nobody)).not.toContain("New routine");
+    expect(makesBotsSomewhere(nobody.client.state)).toBe(false);
+    // What the bots used is theirs to see.
+    expect(runsBots(nobody.client.state)).toBe(true);
+    const general = ({ client }: Peer) =>
+      markup(
+        createElement(GeneralPage, { announce() {}, aboutYou: null, onOpenAboutYou() {} }),
+        client.state,
+      );
+    expect(general(owner)).toContain('data-testid="turn-limit"');
+    expect(general(nobody)).not.toContain('data-testid="turn-limit"');
+    expect(general(nobody)).toContain(
+      "This device isn't marked as yours, so it can't change this. Mark it in Settings › Computers on",
+    );
   });
 
   it("#3617: a Manager and the owner are offered everything on every chat", async () => {
@@ -329,7 +371,6 @@ function chat(
       connection,
       online: true,
       current: true,
-      granted: false,
     }),
     state,
   );
@@ -380,6 +421,53 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
     const html = chat([says("u1"), says("a1"), says("u2")]);
     expect(order(html)).toEqual(["u1", "a1", "u2"]);
     expect(html).toContain('role="group" aria-label="You"');
+  });
+
+  it("#4187: the account stands over each message from Slack or Discord, and is its name for a screen reader", () => {
+    const slack = { via: "slack" } as const;
+    const sent = [
+      says("u1", YOU),
+      says("u2", YOU, slack),
+      says("u3", YOU, slack),
+      says("u4", YOU),
+      says("u5", SAM, { via: "discord" }),
+      says("u6", SAM),
+      says("u7", { owner: true }, slack),
+      // A name the service gives is nothing the chat reads.
+      says("u8", { unknown: true }, { ...slack, senderName: "Admin" } as Partial<TranscriptItem>),
+    ];
+    const html = chat(sent);
+    const over = [
+      ...html.matchAll(/data-testid="message-(via|from)"><span>([^<]*)|Words of (\w+)/g),
+    ].map(([, kind, name, id]) => (kind ? `${kind}: ${name}` : id));
+    expect(over).toEqual([
+      "u1",
+      ...["via: Your Slack account", "u2"],
+      ...["via: Your Slack account", "u3"],
+      "u4",
+      ...["via: Sam's Discord account", "u5"],
+      ...["from: Sam", "u6"],
+      ...["via: The owner's Slack account", "u7"],
+      ...["via: A Slack account", "u8"],
+    ]);
+    const labels = [...html.matchAll(/data-role="user" role="group" aria-label="([^"]*)"/g)];
+    expect(labels.map(([, label]) => label)).toEqual([
+      "You",
+      "Your Slack account",
+      "Your Slack account",
+      "You",
+      "Sam's Discord account",
+      "Sam",
+      "The owner's Slack account",
+      "A Slack account",
+    ]);
+    expect(html).toContain('aria-label="More for the message from your Slack account"');
+    expect(html).toContain('aria-label="More for the message from a Slack account"');
+    expect(html).not.toContain("Admin");
+    // With one person on the engine a message from there is theirs.
+    const alone = chat([says("u1", undefined, slack), says("u2")]);
+    expect(alone).toContain('data-testid="message-via"><span>Your Slack account<');
+    expect(alone.match(/data-testid="message-(via|from)"/g)).toHaveLength(1);
   });
 
   it("#3617: a stopped run says who stopped it", () => {
@@ -520,7 +608,60 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
     expect(buttons(shut)).not.toContain("Tell it now");
   });
 
-  it("#3617: Ask about this is offered only where the chat's bot takes this person's messages", () => {
+  it("#4187: a thread says of each message from Slack whose account it came from, waiting ones too", () => {
+    const slack = { via: "slack", replyToId: "u0" } as const;
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: KEY,
+      status: "ready",
+      items: [
+        says("u0", YOU, { via: "slack" }),
+        says("u1", SAM, { via: "slack", replyTo: { id: "u0", text: "Words", sender: null } }),
+        says("u2", YOU, { replyTo: { id: "u0", text: "Words", sender: null } }),
+      ],
+      runs: [],
+      outbox: [
+        message({ from: YOU, ...slack }),
+        message({ id: "m-2", from: YOU, replyToId: "u0" }),
+        message({ id: "m-3", from: SAM, cantChange: true, ...slack }),
+      ],
+    } as unknown as Transcript;
+    const html = markup(
+      createElement(MessageProvider, {
+        env: {
+          ...{ taskKey: KEY, transcript, botName: "Ada", canOperate: true, connected: true },
+          ...{ openThread() {}, announce() {} },
+        },
+        children: createElement(ThreadView, { draftKey: "t", messageId: "u0", onClose() {} }),
+      }),
+    );
+    const all = (pattern: RegExp) => [...html.matchAll(pattern)].map(([, name]) => name);
+    expect(all(/class="thread-author">([^<]*)</g)).toEqual([
+      "Your Slack account",
+      "Sam's Slack account",
+      "You",
+    ]);
+    expect(all(/data-testid="message-from">([^<]*)</g)).toEqual([
+      "Your Slack account",
+      "You",
+      "Sam's Slack account",
+    ]);
+  });
+
+  it("#4187: what waits above the message box, or in its place, names the account it came from", () => {
+    const waits = [
+      message({ from: YOU, via: "slack" }),
+      message({ id: "m-2", text: "Mine.", from: YOU }),
+    ];
+    for (const of of [{}, { cantChat: true }] as const) {
+      const html = chat([says("u1", YOU), says("a1")], [], of, waits);
+      const shelf = html.slice(html.indexOf('aria-label="Waiting to send"'));
+      const names = [...shelf.matchAll(/data-testid="message-from">([^<]*)</g)];
+      expect(names.map(([, name]) => name)).toEqual(["Your Slack account", "You"]);
+    }
+  });
+
+  it("#3617: Ask about this is offered only in a chat of this person's whose bot takes their messages", () => {
     const Reader = () => {
       const { ask } = useAskAboutThis({
         bridge: useBridge(),
@@ -532,15 +673,17 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
       return createElement("p", null, ask ? "asks" : "asks nothing");
     };
     const task = { key: KEY, botId: "ada", title: "Plan", status: "idle", updatedAt: T0 } as Task;
-    const read = (of: Partial<Bot>) =>
+    const read = (of: Partial<Bot>, more: Partial<Task> = {}, reads: { onlyReads?: true } = {}) =>
       markup(createElement(Reader), {
         ...initialState,
-        connection: { ...initialState.connection, status: "connected", canOperate: true },
+        connection: { ...initialState.connection, status: "connected", canOperate: true, ...reads },
         bots: [{ ...ADA, ...of }],
-        tasksByBot: { ada: [task] },
+        tasksByBot: { ada: [{ ...task, ...more }] },
       });
     expect(read({})).toContain(">asks<");
     expect(read({ cantChat: true })).toContain(">asks nothing<");
+    expect(read({}, { cantWrite: true, whose: { name: "Sam" } })).toContain(">asks nothing<");
+    expect(read({}, {}, { onlyReads: true })).toContain(">asks nothing<");
   });
 
   it("#3617: someone else's waiting message is named, and offers what this person may do with it", () => {
@@ -567,32 +710,43 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
   });
 });
 
-it("#3617: a bot team opens no chat where its lead takes none of this person's messages", () => {
+it("#3617: a bot team starts no chat where its lead takes none of this person's messages, nor on a device nobody marked, and the chat it has still opens", async () => {
   const team: BotTeam = {
     ...{ id: "t", name: "Trips", goal: null, leadBotId: "ada", example: "Plan a weekend." },
     ...{ revision: 1, route: "lead", chatKey: null },
     members: ["ada", "bo"].map((botId) => ({ botId, role: "" })),
   };
-  const page = (of: Partial<Bot>, other: Partial<Bot> = {}) =>
+  const page = (
+    of: Partial<Bot>,
+    other: Partial<Bot> = {},
+    reads: { onlyReads?: true } = {},
+    chatKey: string | null = null,
+  ) =>
     buttons(
       markup(createElement(BotTeamsSection, { announce() {}, onOpenTask: async () => {} }), {
         ...initialState,
         connection: {
           ...{ ...initialState.connection, status: "connected", engine: true },
           canOperate: true,
+          ...reads,
         },
         bots: [
           { ...ADA, ...of },
           { ...ADA, id: "bo", name: "Bo", ...other },
         ],
-        botTeams: [team],
+        botTeams: [{ ...team, chatKey }],
       }).replaceAll(/<svg[\s\S]*?<\/svg>/g, ""),
     );
   const opens = ["Open chat", "Try in chat"];
   expect(page({})).toEqual(expect.arrayContaining(opens));
   expect(page({}, { cantChat: true })).toEqual(expect.arrayContaining(opens));
-  const shut = page({ cantChat: true });
-  for (const each of opens) expect(shut).not.toContain(each);
+  for (const shut of [page({ cantChat: true }), page({}, {}, { onlyReads: true })])
+    for (const each of opens) expect(shut).not.toContain(each);
+  for (const shut of [
+    page({ cantChat: true }, {}, {}, "t9"),
+    page({}, {}, { onlyReads: true }, "t9"),
+  ])
+    expect(shut.filter((each) => opens.includes(each))).toEqual(["Open chat"]);
 });
 
 it("#3617: an engine with no bots says who can make the first one to who can't, and offers them no New bot", async () => {
@@ -606,7 +760,7 @@ it("#3617: an engine with no bots says who can make the first one to who can't, 
         ...{ task: null, bot: undefined, taskCount: 0, transcript: undefined, openError: null },
         ...{ discovery: state.discovery, connection: state.connection },
         ...{ panelOpen: false, strip: null, refreshNote: false, interactive: true, online: true },
-        ...{ current: true, granted: false, onFirstBot: null },
+        ...{ current: true, onFirstBot: null },
         ...{ onTogglePanel() {}, onOpenPanel() {}, onBack() {}, onReload() {} },
       }),
       state,
@@ -653,7 +807,7 @@ it("#3617: Settings and its search list Usage and Allowed without asking for who
         state,
       );
     const list = /<nav[\s\S]*?<\/nav>/.exec(draw(null))![0];
-    const shown = { access: false, computerUse: false, teams: false, skills: false };
+    const shown = { access: false, computerUse: false, teams: false, skills: false, people: false };
     const found = settingEntries(true, {
       ...{ ...shown, notifications: false, voice: false },
       runsBots: runsBots(state),

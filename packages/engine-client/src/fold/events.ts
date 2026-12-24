@@ -131,7 +131,10 @@ const asking = (item: WorkItem, { asked, askedBot, askedFiles }: Payload): WorkI
  */
 const engineCallOf = (
   payload: Payload,
-): Pick<WorkItem, "engineTool" | "engineTitle" | "existed" | "refused" | "refusedFiles"> => {
+): Pick<
+  WorkItem,
+  "engineTool" | "engineTitle" | "existed" | "mayBeSaved" | "refused" | "refusedFiles"
+> => {
   const tool = payload.engineTool;
   if (typeof tool !== "string" || !ENGINE_TOOL_NAME.test(tool)) return {};
   const title = payload.engineTitle;
@@ -141,12 +144,15 @@ const engineCallOf = (
     engineTool: tool,
     ...(titled ? { engineTitle: title } : {}),
     ...(payload.engineExisted === true ? { existed: true } : {}),
+    ...(payload.mayBeSaved === true ? { mayBeSaved: true } : {}),
     ...(payload.engineRefused === true ? { refused: true } : {}),
     ...(payload.engineRefused === true && payload.refusedFiles !== undefined
       ? { refusedFiles: payload.refusedFiles as FilesRefused }
       : {}),
   };
 };
+
+const MAIL_STATES = ["sending", "sent", "not-sent", "unconfirmed"] as const;
 
 const T3_OUTCOMES: ReadonlySet<unknown> = new Set<T3CallOutcome>([
   "unknown",
@@ -398,6 +404,7 @@ export const PROJECT: Record<string, Projector> = {
       ...callOf(payload.call),
       ...handedToOf(payload.handedTo),
       ...(payload.from != null && { from: payload.from as NonNullable<Message["from"]> }),
+      ...(payload.via != null && { via: payload.via as NonNullable<Message["via"]> }),
       ...(payload.cantChange === true && { cantChange: true as const }),
     };
     const at =
@@ -408,16 +415,21 @@ export const PROJECT: Record<string, Projector> = {
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },
-  /** The emoji a person put on a message, all of them as they are now. */
+  /** The emoji a person put on a message, and with a team everyone's, all of them as they are now. */
   "message.reacted"(record, event) {
     const { payload } = event;
     const reactions = Array.isArray(payload.reactions) ? (payload.reactions as string[]) : [];
+    const reactedBy = payload.reactedBy as Message["reactedBy"];
     return {
       ...record,
       messages: change(
         record.messages,
         (message) => message.id === text(payload, "messageId"),
-        (message) => ({ ...message, reactions }),
+        ({ reactedBy: _, ...message }) => ({
+          ...message,
+          reactions,
+          ...(reactedBy && { reactedBy }),
+        }),
       ),
     };
   },
@@ -483,6 +495,7 @@ export const PROJECT: Record<string, Projector> = {
         line: null,
         reactions: [],
         commandId: null,
+        ...(each.from != null && { from: each.from as NonNullable<Message["from"]> }),
         createdAt: Number(each.at),
         ordinal: Number(each.ordinal),
       };
@@ -924,6 +937,7 @@ export const PROJECT: Record<string, Projector> = {
       checkInId: known?.checkInId ?? null,
       line: known?.line ?? null,
       reactions: known?.reactions ?? [],
+      ...(known?.reactedBy && { reactedBy: known.reactedBy }),
       commandId: null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
@@ -989,6 +1003,11 @@ export const PROJECT: Record<string, Projector> = {
           engine.engineTool === item.engineTool &&
           engine.existed === true
             ? { existed: true as const }
+            : {}),
+          ...(item.engineTool !== undefined &&
+          engine.engineTool === item.engineTool &&
+          engine.mayBeSaved === true
+            ? { mayBeSaved: true as const }
             : {}),
           ...(item.engineTool !== undefined &&
           engine.engineTool === item.engineTool &&
@@ -1090,6 +1109,10 @@ export const PROJECT: Record<string, Projector> = {
       // The setting it asks about was changed elsewhere, which closed it.
       next = editRequest(record, payload, (request) => ({ ...request, stopAsking: "changed" }));
     }
+    // And of one from an account that isn't this person's: its state alone.
+    const mailState = MAIL_STATES.find((state) => state === payload.mailState);
+    if (mailState !== undefined)
+      next = editRequest(next, payload, (request) => ({ ...request, mailState }));
     // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
     const status = text(payload, "status");
     if (status !== "answered" && status !== "dismissed") return next;

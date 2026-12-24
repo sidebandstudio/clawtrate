@@ -34,7 +34,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
-import { GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
+import { Select, useAnnouncer } from "../bots/parts.tsx";
 import {
   canManage,
   DeleteRoutine,
@@ -59,6 +59,7 @@ import {
   TrashIcon,
 } from "../icons.tsx";
 import { BotFiles } from "../BotFiles.tsx";
+import { editorEntry } from "../others-chat-words.ts";
 import { Pictures } from "../Pictures.tsx";
 import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -856,7 +857,6 @@ export function RoutinesView({
   }, [filteredBotMissing, nav, onNav]);
   // Every way into a write passes here: below admin nothing opens.
   const admin = canManage(state.connection);
-  const granted = useGranted(state.connection);
   // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
   const notices = useActionRunner(announce);
   const actions = useRoutineActions(
@@ -1089,17 +1089,21 @@ export function RoutinesView({
       },
     });
     return [
-      item("Edit routine", <EditIcon />, () => edit({ mode: "edit", routine })),
-      {
-        kind: "item",
-        label: routine.enabled ? "Run now" : "Run once now",
-        icon: <RunIcon />,
-        note: "Sends its instruction to the bot now, for real.",
-        onSelect: () => {
-          setMenu(null);
-          void actions.runNow(routine);
-        },
-      },
+      item(editorEntry(routine), <EditIcon />, () => edit({ mode: "edit", routine })),
+      ...(routine.cantReword
+        ? []
+        : [
+            {
+              kind: "item" as const,
+              label: routine.enabled ? "Run now" : "Run once now",
+              icon: <RunIcon />,
+              note: "Sends its instruction to the bot now, for real.",
+              onSelect: () => {
+                setMenu(null);
+                void actions.runNow(routine);
+              },
+            },
+          ]),
       item("Duplicate", <CopyIcon />, () => duplicate(routine)),
       item("Delete routine", <TrashIcon />, () => remove(routine), "danger"),
     ];
@@ -1302,21 +1306,17 @@ export function RoutinesView({
                     </button>
                   ))}
                 </div>
-                <span className="r-filter" data-set={nav.bot !== null || undefined}>
-                  <select
-                    aria-label="Bots"
-                    value={nav.bot ?? ""}
-                    onChange={(event) => onNav({ ...nav, bot: event.target.value || null })}
-                  >
-                    <option value="">All bots</option>
-                    {botOptions.map((each) => (
-                      <option key={each.id} value={each.id}>
-                        {each.name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronIcon />
-                </span>
+                <Select
+                  label="Bots"
+                  labelShown={false}
+                  field={{ className: "r-filter", "data-set": nav.bot !== null || undefined }}
+                  value={nav.bot ?? ""}
+                  choices={[
+                    { value: "", label: "All bots" },
+                    ...botOptions.map((each) => ({ value: each.id, label: each.name })),
+                  ]}
+                  onChoose={(bot) => onNav({ ...nav, bot: bot || null })}
+                />
               </div>
             )}
             {store.omitted > 0 && (
@@ -1445,11 +1445,6 @@ export function RoutinesView({
           </>
         )}
       </div>
-      {granted && (
-        <div className="r-foot">
-          <GrantedBar />
-        </div>
-      )}
       {announcer}
       {menu && (
         <Menu
@@ -1552,15 +1547,17 @@ function PageActions({
   const pending = routine.id in actions.pending;
   return (
     <div className="r-actions" data-testid="routine-actions">
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        disabled={starting}
-        onClick={() => void actions.runNow(routine)}
-      >
-        {starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
-      </button>
+      {!routine.cantReword && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          disabled={starting}
+          onClick={() => void actions.runNow(routine)}
+        >
+          {starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
+        </button>
+      )}
       {!narrow && (
         <>
           <button

@@ -1790,7 +1790,7 @@
   max-width: calc(100% - 2 * 340px);
 }
 
-.reading-pill .title-pill {
+.reading-pill button.title-pill {
   cursor: pointer;
 }
 

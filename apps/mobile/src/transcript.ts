@@ -39,8 +39,10 @@ import {
   textBlockCut,
   type Thought,
   type ActionCall,
+  type ChatServiceName,
   type FeedEntry,
   type InterSessionMessage,
+  type PersonShown,
   type ReadingContext,
   type ChatFile,
   type ChatPicture,
@@ -106,6 +108,12 @@ export type ChatRow =
       question?: string;
       /** The passages of the bot's replies it quotes, as the engine recorded them. */
       quotes?: ReplyQuote[];
+      /** With a team, who sent it (`TranscriptItem.from`). */
+      from?: PersonShown;
+      /** The service it came through (`TranscriptItem.via`). */
+      via?: ChatServiceName;
+      /** Someone else's name over the first of theirs in a row, or its account (`withTeam`). */
+      named?: string;
     }
   | {
       kind: "bot";
@@ -613,6 +621,8 @@ function rowsOf(
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         ...(item.answers ? { question: item.answers.question } : {}),
         ...(item.quotes?.length ? { quotes: item.quotes } : {}),
+        ...(item.from ? { from: item.from } : {}),
+        ...(item.via ? { via: item.via } : {}),
       });
     rows.push(...noteRow(item));
     return rows;

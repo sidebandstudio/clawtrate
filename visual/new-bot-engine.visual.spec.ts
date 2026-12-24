@@ -225,6 +225,49 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`new-bot-engine-dark-${size.name}.png`);
     });
 
+    test("#5148: New bot's jobs open in the app's own menu, by letters, arrows and Escape", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await onEngine(page);
+      await page.keyboard.press("ControlOrMeta+n");
+      const jobs = newBot(page).getByRole("button", { name: /^Choose a job: / });
+      const job = newBot(page).getByRole("textbox", { name: "What is it for?" });
+      const row = (name: string) => page.getByRole("menuitemradio", { name, exact: true });
+      await job.fill("Keeps my notes in order.");
+      await jobs.focus();
+      // A letter opens the list on the job it starts; a space goes on with the word.
+      await page.keyboard.press("m");
+      await expect(row("Meeting prep")).toBeFocused();
+      await page.keyboard.type("eeting p");
+      await expect(row("Meeting prep")).toBeFocused();
+      await expect(job).toHaveValue("Keeps my notes in order.");
+      // Escape closes the list alone.
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(newBot(page)).toBeVisible();
+      await expect(jobs).toBeFocused();
+      await page.keyboard.press("ArrowUp");
+      await expect(row("Write my own")).toBeFocused();
+      await page.keyboard.press("ArrowUp");
+      await expect(row("Daily brief")).toBeFocused();
+      // The whole list stands inside the dialog.
+      const list = (await page.getByRole("menu", { name: "Choose a job" }).boundingBox())!;
+      const sheet = (await newBot(page).boundingBox())!;
+      expect(list.x).toBeGreaterThanOrEqual(sheet.x);
+      expect(list.x + list.width).toBeLessThanOrEqual(sheet.x + sheet.width);
+      expect(list.y + list.height).toBeLessThanOrEqual(sheet.y + sheet.height);
+      await settle(page);
+      await picture(page, `new-bot-jobs-open-dark-${size.name}.png`);
+      await page.keyboard.press("Enter");
+      await expect(jobs).toHaveAccessibleName("Choose a job: Daily brief");
+      await expect(jobs).toBeFocused();
+      await expect(job).toHaveValue(/Ask before setting up a recurring brief/);
+      await jobs.click();
+      await row("Write my own").click();
+      await expect(job).toHaveValue("Keeps my notes in order.");
+    });
+
     test("#4119: a long subscription name wraps whole on New bot's Runs on step", async ({
       page,
     }) => {
@@ -475,7 +518,8 @@ async function chooseMachine(
         botHomes: [
           {
             id: "local",
-            name: "This Mac",
+            name: "this Mac",
+            kind: "here",
             current: true,
             connected: true,
             gatewayId,

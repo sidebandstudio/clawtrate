@@ -1,10 +1,25 @@
 // With a team, what the engine says this person can't do with a bot, and who sent a message: read
 // from the record's own fields (`cantChat`, `from`), never from a role. A chat's are in its menu's
-// one list (`task-menu.ts`). With one person nothing here applies.
-import type { Bot, BotHome, ClawtrateState, PersonShown, Transcript } from "@clawtrate/core";
+// one list (`task-menu.ts`). With one person only what names a message from Slack or Discord applies.
+import type {
+  Bot,
+  BotHome,
+  ChatServiceName,
+  ClawtrateState,
+  ConnectionState,
+  PersonShown,
+  Transcript,
+} from "@clawtrate/core";
+import { SERVICE_NAMES } from "./connections/service-words.ts";
 
 /** Whether the bot takes a new chat, or a message, of this person's. */
 export const takesChats = (bot: Pick<Bot, "cantChat">): boolean => bot.cantChat !== true;
+
+/** Whether a new chat with it may be started from here: never on a device nobody marked. */
+export const startsChats = (
+  { onlyReads }: Pick<ConnectionState, "onlyReads">,
+  bot: Pick<Bot, "cantChat">,
+): boolean => onlyReads !== true && takesChats(bot);
 
 /** Why it takes none, in the engine's own words. */
 export const CANT_ASK_WORDS =
@@ -35,10 +50,14 @@ export const makesBotsSomewhere = (
 
 /**
  * Whether Settings lists what every bot used and what is allowed without asking: not where the
- * engine tells this person nothing of a plan's use, or lets them make no bot.
+ * engine tells this person nothing of a plan's use, or lets them make no bot. A device nobody marked
+ * makes none and is told both.
  */
-export const runsBots = (state: Pick<ClawtrateState, "bots" | "cantMakeBots" | "usage">): boolean =>
-  makesBots(state) && !state.usage?.limits.providers.some((each) => each.notTold === true);
+export const runsBots = (
+  state: Pick<ClawtrateState, "bots" | "cantMakeBots" | "usage" | "connection">,
+): boolean =>
+  (state.connection.onlyReads === true || makesBots(state)) &&
+  !state.usage?.limits.providers.some((each) => each.notTold === true);
 
 /** Who sent a message that is someone else's, by name where it is known; null for one's own. */
 export const sentBy = (from: PersonShown | undefined): string | null =>
@@ -54,19 +73,41 @@ export const sentByInside = (from: PersonShown | undefined): string | null => {
   return by === null || from?.name !== undefined ? by : by.charAt(0).toLowerCase() + by.slice(1);
 };
 
-/** The name over a waiting message: someone else's, on the first of theirs in a row. */
-export const namedAfter = (
-  message: { from?: PersonShown | undefined },
-  before: { from?: PersonShown | undefined } | undefined,
-): string | null => {
-  const by = sentBy(message.from);
-  return by === sentBy(before?.from) ? null : by;
+/** What a person's message says of where it is from: who sent it, and the service it came through. */
+export type Sent = { from?: PersonShown | undefined; via?: ChatServiceName | undefined };
+
+const written = ({ from, via }: Sent, by: string | null, own: string, nobodys: string) =>
+  via === undefined
+    ? by
+    : `${by === null ? own : from?.unknown === true ? nobodys : `${by}'s`} ${SERVICE_NAMES[via]} account`;
+
+/**
+ * Who a person's message says wrote it. One from Slack or Discord names the account it came from,
+ * one's own too, and never by the name that service gives. Null for one's own from Clawtrate.
+ */
+export const writtenBy = (sent: Sent): string | null =>
+  written(sent, sentBy(sent.from), "Your", "A");
+
+/** The same inside a sentence. */
+export const writtenByInside = (sent: Sent): string | null =>
+  written(sent, sentByInside(sent.from), "your", "a");
+
+/**
+ * The name over a waiting message: someone else's, on the first of theirs in a row, and the account
+ * on each from Slack or Discord. One's own from Clawtrate right after such a one says so.
+ */
+export const namedAfter = (message: Sent, before: Sent | undefined): string | null => {
+  const by = writtenBy(message);
+  if (message.via !== undefined) return by;
+  if (by === null) return before?.via === undefined ? null : "You";
+  return by === writtenBy(before ?? {}) ? null : by;
 };
 
 /** Such a message, inside a sentence. */
-export const messageOfWords = (from: PersonShown | undefined): string => {
-  const by = sentByInside(from);
-  return by === null ? "your message" : `${by}'s message`;
+export const messageOfWords = (sent: Sent): string => {
+  const by = writtenByInside(sent);
+  if (by === null) return "your message";
+  return sent.via === undefined ? `${by}'s message` : `the message from ${by}`;
 };
 
 /** Whether the message a run answers is someone else's: only its own sender is offered it again. */

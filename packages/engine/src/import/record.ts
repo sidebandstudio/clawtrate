@@ -7,7 +7,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { checkPicture } from "../bots/bot.ts";
 import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
+import { othersWrote } from "../chat/tables.ts";
+import { localPerson } from "../connections/record.ts";
+import { landedWriter, type KeptWriter } from "../moved-writer.ts";
 import { TASK_DECIDERS } from "../tasks/commands.ts";
+import { SEVERAL } from "../turns/speaker.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
 import {
   CHAT_CHANGED,
@@ -144,7 +148,15 @@ export interface ImportRow {
 
 /** One thing a chat's page brings: a message, a tool call, or a call's result. */
 export type ChatEntry =
-  | { type: "message"; source: string; role: "person" | "bot"; text: string; at: number }
+  | {
+      type: "message";
+      source: string;
+      role: "person" | "bot";
+      text: string;
+      at: number;
+      /** In a chat that moves, who wrote a message in the person's place (`moved-writer.ts`). */
+      by?: unknown;
+    }
   | { type: "call"; id: string; title: string; at: number }
   | { type: "result"; id: string; title: string; text: string; failed: boolean; at: number };
 
@@ -156,6 +168,8 @@ export interface ImportView {
    * bot work has settled, so a bot still being removed or put back holds it.
    */
   botOfSource(source: string): string | undefined;
+  /** A bot here, not removed, whose source ends so. */
+  botWithSourceEnd(end: string): string | undefined;
   /** The task brought over from `source`, while its bot holds its source. */
   taskOfSource(source: string): string | undefined;
   /** Whether the task is an imported chat's own, rather than one a person talks in that holds one. */
@@ -222,6 +236,12 @@ export function importView(db: DatabaseSync): ImportView {
     },
     botOfSource: (source) =>
       one(`SELECT id FROM bots WHERE source = ? AND ${HOLDS_SOURCE}`, source)?.id as string,
+    botWithSourceEnd: (end) =>
+      one(
+        "SELECT id FROM bots WHERE status <> 'removed' AND substr(source, ?) = ?",
+        -end.length,
+        end,
+      )?.id as string | undefined,
     taskOfSource: (source) =>
       one(
         `SELECT tasks.id FROM tasks JOIN bots ON bots.id = tasks.bot_id
@@ -564,6 +584,9 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     // Into a task whose bot a newer build made on an agent this one doesn't offer: nothing.
     if (!isOffered(state.bot(task.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const carry = (command.payload.carry ?? {}) as Carry;
+    // A moved chat's: the computer it is from, and whether others than its owner wrote in it.
+    const from = command.payload.from as { computer?: string; others: boolean } | undefined;
+    const shared = state.severalPeople();
     const { placed, end } = newEntries(
       state,
       taskId,
@@ -606,6 +629,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
           status,
           ordinal: ++ordinal,
           turnId: person ? null : turn,
+          ...(from && person && { writer: landedWriter(entry.by, from.computer, shared) }),
         });
         continue;
       }
@@ -628,7 +652,8 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     // Where the next page goes on from, with the turn this page started as its id.
     const open = end.open?.startsWith(NEW_TURN) ? started.get(end.open) : end.open;
     const next: Carry = { ...end, ...(open === undefined ? {} : { open }) };
-    const payload = { turns, messages, items, results, carry: next };
+    const others = from?.others === true && { others: true };
+    const payload = { turns, messages, items, results, carry: next, ...others };
     const events: NewEvent[] = [{ kind: "import.messages", taskId, payload }];
     // The page that ends a main chat carries its line, in the same commit.
     const ends = command.payload.line as LineFor | undefined;
@@ -765,13 +790,18 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
       turn.run(String(each.id), taskId, String(each.messageId), at, at, at);
     }
     const message = db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal, source,
+         line_json, person_id, allowed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
+    let others = event.payload.others === true;
     let last = 0;
     for (const each of messages ?? []) {
       const at = Number(each.at);
       const turnId = each.turnId === null ? null : String(each.turnId);
+      const writer = each.writer as KeptWriter | undefined;
+      const owners = writer?.by?.owners === true;
+      if (writer !== undefined && !owners) others = true;
       message.run(
         String(each.id),
         taskId,
@@ -782,10 +812,15 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
         at,
         Number(each.ordinal),
         String(each.source),
+        writer === undefined ? null : JSON.stringify(writer),
+        writer === undefined ? null : owners ? localPerson(db) : SEVERAL,
+        // Any but the owner's is a Member's, whoever wrote it.
+        writer === undefined || owners ? null : "operate",
       );
       if (turnId !== null) ended.run(at, turnId);
       last = Math.max(last, at);
     }
+    if (others) othersWrote(db, String(taskId));
     const item = db.prepare(
       `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
        VALUES (?, ?, ?, 'tool_call', 'completed', ?, 'null',

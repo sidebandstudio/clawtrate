@@ -15,7 +15,13 @@ import type { TurnClock } from "./turns/runner.ts";
 import { ownersTurn } from "./turns/speaker.ts";
 import type { Command, Decider, NewEvent, StateView } from "./types.ts";
 import { UPDATE_KEY, type EngineUpdates, type UpdateOutcome } from "./update-calls.ts";
-import { UPDATE_REASONS, updateBusy } from "./update-words.ts";
+import {
+  UPDATE_REASONS,
+  updateBusy,
+  updateDiskFull,
+  updateNoRoom,
+  updateUnfinished,
+} from "./update-words.ts";
 import { compareVersions } from "./version.ts";
 import type { SettingChange } from "./wire/frames.ts";
 
@@ -31,9 +37,13 @@ const at = (computer: string | undefined) => (computer === undefined ? "" : ` on
 /**
  * Why an update wasn't made, by the word `clawtrate-engine update` refuses with; the ones that name
  * the engine say Clawtrate, as the iPhone's update sheet does. `inApp`: the desktop app runs this
- * engine, and updates it.
+ * engine, and updates it. `missing`: with `no-room`, the bytes more that have to be free.
  */
-function why(reason: string, computer: string | undefined, inApp = false): string {
+function why(
+  reason: string,
+  computer: string | undefined,
+  { missing, inApp = false }: { missing?: number | undefined; inApp?: boolean } = {},
+): string {
   const on = computer === undefined ? "there" : `on ${computer}`;
   if (Object.hasOwn(UPDATE_REASONS, reason))
     return UPDATE_REASONS[reason as keyof typeof UPDATE_REASONS];
@@ -45,7 +55,12 @@ function why(reason: string, computer: string | undefined, inApp = false): strin
     case "busy":
       return updateBusy(on);
     case "no-room":
-      return "There isn't enough free space there for a backup first.";
+      return updateNoRoom("there", missing);
+    case "disk-full":
+      return updateDiskFull("there");
+    // The engine asked runs: it is an earlier update that is neither finished nor undone.
+    case "not-running":
+      return updateUnfinished("there");
     case "root":
       return `Clawtrate runs as an administrator account ${on}, so it can't update itself.`;
     case "not-supported":
@@ -60,7 +75,7 @@ function why(reason: string, computer: string | undefined, inApp = false): strin
     case "failed":
       return `A file of Clawtrate's ${on} couldn't be changed.`;
     default:
-      return "Something went wrong while updating.";
+      return "Something went wrong with the update there. Try again in a minute.";
   }
 }
 
@@ -85,6 +100,9 @@ export const UPDATE_WORDS = {
   notUpdated: (computer: string | undefined, to: string, version: string, because = "") =>
     `The update to ${to} didn't go through.${because === "" ? "" : ` ${because}`} ` +
     `Clawtrate${at(computer)} is still on ${version}.`,
+  /** Its program ended before it was done; the next update finishes it. */
+  cutOff: (computer: string | undefined) =>
+    `The update of Clawtrate${at(computer)} was cut off. Ask again to finish it.`,
   /** The new version didn't start, and the update put `version` back. */
   wentBack: (computer: string | undefined, to: string, version: string) =>
     `Clawtrate ${to} didn't start${at(computer)}, so it went back to ${version}.`,
@@ -118,8 +136,9 @@ function endedWords(
   }
   if (ended.result === "called-off") return W.calledOff(computer, version, ended.stopped);
   if (ended.result === "updated") return W.atNextStart(computer, ended.to);
+  if (ended.result === "failed" && ended.reason === "cut-off") return W.cutOff(computer);
   if (ended.result === "failed")
-    return W.notUpdated(computer, to, version, why(ended.reason, computer));
+    return W.notUpdated(computer, to, version, why(ended.reason, computer, ended));
   return W.newest(computer, version);
 }
 
@@ -237,7 +256,7 @@ export interface AskedUpdates {
   /** Whether the feed offers a newer engine, as the app's own check asks it. */
   check(): Promise<UpdateOutcome>;
   /** Why that check, or an update, failed. */
-  why(reason: string): string;
+  why(failed: Extract<UpdateOutcome, { result: "failed" }>): string;
   /**
    * An update asked for that waits for the bots, or one whose program was started: `left` when the
    * engine before this start began it, and its program still runs; else none.
@@ -278,7 +297,7 @@ export function askedUpdates(options: {
     const answer = await updates.callers[kind]!(payload, signal);
     return "value" in answer
       ? (answer.value as UpdateOutcome)
-      : { result: "failed", reason: "failed" };
+      : { result: "failed", reason: "unexpected" };
   };
   let asked: { turnId: string; now: boolean; begun: boolean } | undefined;
   let looking = false;
@@ -327,7 +346,7 @@ export function askedUpdates(options: {
   };
   return {
     check: () => call("engine.update.check", {}),
-    why: (reason) => why(reason, computer(), inApp),
+    why: ({ reason, missing }) => why(reason, computer(), { missing, inApp }),
     standing() {
       if (stopLooking !== undefined) return "left";
       return asked === undefined ? undefined : asked.begun ? "begun" : "waiting";

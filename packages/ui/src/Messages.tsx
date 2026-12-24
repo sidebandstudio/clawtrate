@@ -12,8 +12,8 @@ import {
   namesOutgoing,
   refusedWeekLimit,
   saidErrorRows,
+  type MessageReaction,
   type OutgoingMessage,
-  type PersonShown,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
@@ -39,13 +39,14 @@ import { copyText } from "./clipboard.ts";
 import { wordsShown } from "./cards/question-draft.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
-import { messageOfWords, namedAfter, sentBy } from "./whose.ts";
+import { messageOfWords, namedAfter, writtenBy, type Sent } from "./whose.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { ShelfRow } from "./Composer.tsx";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { MessageWords } from "./MessageBoundary.tsx";
 import { NewerNote } from "./search/found.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
 import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
@@ -86,9 +87,12 @@ type MessageEnv = {
   taskKey: string;
   transcript: Transcript;
   botName: string;
-  /** The connection may write: reacting and replying are offered. */
+  /** This person may write in the chat: reacting and replying are offered. */
   canOperate: boolean;
-  /** They may react though they can't write in it: its bot takes none of their messages. */
+  /**
+   * They may react though they can't write in it: the chat is another person's, or its bot takes
+   * none of their messages.
+   */
   canReact?: boolean | undefined;
   /** Connected and caught up: a reply on its way is not waiting for a reconnect. */
   connected: boolean;
@@ -829,6 +833,16 @@ export function MessageActions({
     return () => document.removeEventListener("pointerdown", onDown);
   }, [held, turnRef, measure]);
 
+  // On a narrow screen the bar can stand so far right that its menu would pass the screen's edge.
+  useLayoutEffect(() => {
+    if (menu === null) return;
+    const opened = bar.current?.querySelector<HTMLElement>(".msg-actions-menu");
+    if (!opened) return;
+    opened.style.left = "";
+    const past = opened.getBoundingClientRect().right + 8 - document.documentElement.clientWidth;
+    if (past > 0) opened.style.left = `${-past}px`;
+  }, [menu, place]);
+
   if (!env || (filesOnly && !files)) return null;
   const messageId = id;
   const answers = env.canOperate && !filesOnly;
@@ -844,7 +858,7 @@ export function MessageActions({
     event.currentTarget.querySelectorAll<HTMLButtonElement>(":scope > button")[next]?.focus();
   };
   const tab = (name: string) => (inside && order.indexOf(name) === at ? 0 : -1);
-  const whose = role === "user" ? messageOfWords(message?.from) : `${env.botName}'s message`;
+  const whose = role === "user" ? messageOfWords(message ?? {}) : `${env.botName}'s message`;
 
   const reactEntries: MenuEntry[] = REACTIONS.map(({ emoji, name }) => ({
     kind: "item",
@@ -880,7 +894,13 @@ export function MessageActions({
       act();
     },
   });
-  const moreEntries = [
+  // A touch has nothing to point with: who gave each reaction stands in the menu there.
+  const touch =
+    typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
+  const givers = message && touch ? badgesOf(message, env).filter(({ others }) => others) : [];
+  const moreEntries: MenuEntry[] = [
+    ...givers.map((each) => ({ kind: "line" as const, text: reactionName(each, false) })),
+    ...(givers.length > 0 ? [{ kind: "rule" as const }] : []),
     ...(message
       ? [
           more("Copy text", () => void copyWhole(message)),
@@ -966,17 +986,38 @@ export function MessageActions({
   );
 }
 
+/**
+ * The reactions drawn as badges. A draft's card shows its discard reaction as its state, not as a
+ * badge; only where it draws.
+ */
+function badgesOf(message: MessageRef, env: Pick<MessageControls, "reactions">): MessageReaction[] {
+  const card = drawsDraftCard(message);
+  return (env.reactions?.[message.messageId] ?? []).filter(
+    (reaction) => reaction.emoji !== DRAFT_DISCARD_EMOJI || !card,
+  );
+}
+
+/**
+ * Puts who gave a reaction below the badges, or above them where the chat ends too soon for it, once
+ * a badge the keyboard came to is scrolled into view.
+ */
+function placeTip({ currentTarget: badge }: { currentTarget: HTMLElement }) {
+  requestAnimationFrame(() => {
+    const tip = badge.querySelector<HTMLElement>(".reaction-tip");
+    const scroller = badge.closest<HTMLElement>(".transcript");
+    if (!tip || !scroller) return;
+    const under = badge.parentElement!.getBoundingClientRect().bottom + 8 + tip.offsetHeight;
+    tip.toggleAttribute("data-below", under <= shownOf(scroller).bottom);
+  });
+}
+
 /** The reactions on a message, as small emoji badges under it. */
 function Reactions({ message, inside }: { message: MessageRef; inside: boolean }) {
   const env = useMessageEnv();
   const bridge = useBridge();
   if (!env) return null;
   const messageId = message.messageId;
-  // A draft's card shows its discard reaction as its state, not as a badge; only where it draws.
-  const card = drawsDraftCard(message);
-  const list = (env.reactions?.[messageId] ?? []).filter(
-    (reaction) => reaction.emoji !== DRAFT_DISCARD_EMOJI || !card,
-  );
+  const list = badgesOf(message, env);
   if (list.length === 0) return null;
   return (
     <div
@@ -986,17 +1027,32 @@ function Reactions({ message, inside }: { message: MessageRef; inside: boolean }
       role="group"
       aria-label="Reactions"
     >
-      {list.map((reaction) =>
-        env.canReact ? (
+      {list.map((reaction) => {
+        const name = reactionName(reaction, env.canReact === true);
+        const badge = (
+          <>
+            <span aria-hidden="true">{reaction.emoji}</span>
+            <span aria-hidden="true">{reaction.count}</span>
+            {reaction.others && (
+              <span className="reaction-tip" aria-hidden="true">
+                {name}
+              </span>
+            )}
+          </>
+        );
+        return env.canReact ? (
           <button
             key={reaction.emoji}
             type="button"
             className="reaction"
             aria-pressed={reaction.mine}
-            aria-label={reactionName(reaction, true)}
-            title={reactionName(reaction, true)}
+            aria-label={name}
+            // Who gave it shows on keyboard focus too, which a title doesn't.
+            title={reaction.others ? undefined : name}
             tabIndex={inside ? 0 : -1}
             data-testid="reaction"
+            onPointerEnter={placeTip}
+            onFocus={placeTip}
             onClick={() =>
               void bridge
                 .invoke({
@@ -1012,22 +1068,24 @@ function Reactions({ message, inside }: { message: MessageRef; inside: boolean }
                 )
             }
           >
-            <span aria-hidden="true">{reaction.emoji}</span>
-            <span aria-hidden="true">{reaction.count}</span>
+            {badge}
           </button>
         ) : (
           <span
             key={reaction.emoji}
             className="reaction"
             role="img"
-            aria-label={reactionName(reaction, false)}
+            aria-label={name}
+            // Nothing to press, but the keyboard comes to it for who gave it.
+            tabIndex={reaction.others && (inside ? 0 : -1)}
             data-testid="reaction"
+            onPointerEnter={placeTip}
+            onFocus={placeTip}
           >
-            <span aria-hidden="true">{reaction.emoji}</span>
-            <span aria-hidden="true">{reaction.count}</span>
+            {badge}
           </span>
-        ),
-      )}
+        );
+      })}
     </div>
   );
 }
@@ -1038,13 +1096,14 @@ const accepted = (message: OutgoingMessage) =>
 
 type Replies = {
   // Each with its cut mark (#1257): a reply drawn in part says so in the thread too.
-  history: Array<{
-    key: string;
-    role: "user" | "assistant";
-    text: string;
-    from?: PersonShown | undefined;
-    cut?: CutRef | undefined;
-  }>;
+  history: Array<
+    {
+      key: string;
+      role: "user" | "assistant";
+      text: string;
+      cut?: CutRef | undefined;
+    } & Sent
+  >;
   pending: OutgoingMessage[];
   count: number;
 };
@@ -1074,6 +1133,7 @@ function threadsOf(transcript: Transcript) {
         role: "user",
         text: itemText(item),
         from: item.from,
+        via: item.via,
         cut: userCut(item),
       });
     if (item.role !== "assistant") continue;
@@ -1365,12 +1425,12 @@ export function ThreadView({
       role: string;
       text: string;
       author?: string;
-      from?: PersonShown | undefined;
       cut?: CutRef | undefined;
-    },
+    } & Sent,
     key: string,
   ) => {
     const role = item.role === "user" ? "user" : "assistant";
+    const inBubble = (words: ReactNode) => <div className="bubble">{words}</div>;
     return (
       <div
         className="thread-msg"
@@ -1381,19 +1441,15 @@ export function ThreadView({
         data-testid="thread-message"
       >
         <p className="thread-author">
-          {item.author ?? (role === "user" ? (sentBy(item.from) ?? "You") : env.botName)}
+          {item.author ?? (role === "user" ? (writtenBy(item) ?? "You") : env.botName)}
         </p>
-        {role === "user" ? (
-          <PersonText
-            text={item.text}
-            cut={item.cut}
-            bubble={(words) => <div className="bubble">{words}</div>}
-          />
-        ) : (
-          <div className="bubble">
-            <CutMarkdown text={item.text} cut={item.cut} role={role} />
-          </div>
-        )}
+        <MessageWords text={item.text} person={role === "user"} bubble={inBubble}>
+          {role === "user" ? (
+            <PersonText text={item.text} cut={item.cut} bubble={inBubble} />
+          ) : (
+            inBubble(<CutMarkdown text={item.text} cut={item.cut} role={role} />)
+          )}
+        </MessageWords>
         <CutNotice text={item.text} cut={item.cut} role={role} />
       </div>
     );
@@ -1459,7 +1515,7 @@ export function ThreadView({
                 key={message.id}
                 message={message}
                 by={namedAfter(message, pending[index - 1])}
-                closed={env.canReact === true && !env.canOperate}
+                closed={!env.canOperate}
                 machines={workMachines}
                 taskKey={env.taskKey}
                 stopping={stopping}

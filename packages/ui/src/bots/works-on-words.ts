@@ -37,7 +37,7 @@ export const WORKS_ON_WORDS = {
   seen: (when: string) => `last seen ${when}`,
   movedNote: (bot: string, machine: string) => `${bot} works on ${machine} from its next task`,
   needsSubscription: (bot: string, machine: string) =>
-    `${bot} needs a subscription on ${machine} before it can work there`,
+    `${bot} needs a subscription on ${machine} before it can work`,
   choose: "Choose…",
   waitingFor: (machine: string) => `Waiting for ${machine}`,
   removed:

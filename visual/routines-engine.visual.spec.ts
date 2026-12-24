@@ -18,12 +18,6 @@ async function onEngine(page: Page, scene?: RunScene) {
         setState(change: (state: ClawtrateState) => ClawtrateState): void;
       };
     };
-    // The engine doesn't answer a bot's own check-ins: its check-ins are these routines.
-    const send = clawtrateFixture.send.bind(clawtrateFixture);
-    clawtrateFixture.send = ((command: { type: string }) =>
-      command.type === "refreshCheckIns"
-        ? Promise.reject(new Error("This isn't available yet."))
-        : send(command as never)) as ClawtrateBridge["send"];
     // A run as the engine's client gives it: when, how it went and why, and nothing more.
     const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
     clawtrateFixture.invoke = (async (command: { type: string }) => {
@@ -119,8 +113,7 @@ async function onEngine(page: Page, scene?: RunScene) {
         })),
       };
     }) as ClawtrateBridge["invoke"];
-    // The engine's check-ins are its routines: no bot has check-ins of its own.
-    clawtrateFixture.setState(({ checkIns: _, ...state }) => ({
+    clawtrateFixture.setState((state) => ({
       ...state,
       bots: state.bots.map((bot) =>
         scene === "folder" && bot.id === "pip"

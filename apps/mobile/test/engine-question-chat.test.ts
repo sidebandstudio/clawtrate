@@ -6,7 +6,7 @@
 // and files sent while the question is open go with their message, which the engine keeps queued
 // behind the turn until the card is answered. Every name and text is invented.
 
-import { toBase64 } from "@clawtrate/core";
+import { toBase64, type ConnectionState, type Task } from "@clawtrate/core";
 import { notificationAsync } from "expo-haptics";
 import { cloneElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -16,6 +16,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
+import type { Runtime } from "../src/runtime.ts";
 import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
 import { sleep, until } from "./fixtures/waits.ts";
 
@@ -175,8 +176,14 @@ function fakePickers() {
  * The bot answered your first message, and asks in the turn of your second; the chat is drawn
  * with its card open. With `reply`, the second is a reply to the bot's answer, sent from another
  * client, so the answer has a thread. With `file`, the chat opens with a file already attached.
+ * `more` gives the chat more props and the runtime more of its parts.
  */
-async function asked(steps = ASKING, reply = false, file = false) {
+async function asked(
+  steps = ASKING,
+  reply = false,
+  file = false,
+  more: { props?: object; runtime?: Partial<Runtime> } = {},
+) {
   const chat = await engineChat([ANSWERED, steps, AFTER]);
   const transcript = () => chat.me.client.state.transcripts[chat.key]!;
   const send = (text: string, replyToId?: string) =>
@@ -197,6 +204,7 @@ async function asked(steps = ASKING, reply = false, file = false) {
   const runtime = chat.runtime({
     pickers: pickers as Pickers,
     attached: createAttached(chat.files, pickers),
+    ...more.runtime,
   });
   if (file) {
     const draft = runtime.drafts.place(chat.me.client.state.connection, chat.key).key;
@@ -208,8 +216,9 @@ async function asked(steps = ASKING, reply = false, file = false) {
     chat,
     (state) =>
       split === undefined
-        ? screen(state)
+        ? cloneElement(screen(state), more.props)
         : cloneElement(screen(state), {
+            ...more.props,
             duo: true,
             backSwipe: { page: "home", left: split ? 320 : 0 },
             sidebar: split ? { hidden: false, toggle: () => {} } : undefined,
@@ -1047,6 +1056,130 @@ describe("a reply in a thread while a question is open, on the engine", () => {
     expect(chat.sent("message.send")[2]).toMatchObject({
       text: "And the ridge?",
       replyTo: parentOf(transcript),
+    });
+  });
+});
+
+describe("#3617: whose chat it is, on the engine", () => {
+  /** The chat as an engine several people share lists it to this app, with `task` and `connection`. */
+  const listed = (
+    chat: Awaited<ReturnType<typeof asked>>["chat"],
+    task: Partial<Task>,
+    connection: Partial<ConnectionState> = {},
+  ) =>
+    act(async () =>
+      chat.me.client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, ...connection },
+        tasksByBot: {
+          ...state.tasksByBot,
+          [chat.botId]: state.tasksByBot[chat.botId]!.map((each) =>
+            each.key === chat.key ? { ...each, ...task } : each,
+          ),
+        },
+      })),
+    );
+
+  it("#3617: someone else's chat says whose it is with New chat and Stop where the message box was, offers no Cancel, and its question is only read", async () => {
+    const onNewChat = vi.fn();
+    const { chat, renderer, transcript } = await asked(ASKING, false, false, {
+      props: { onNewChat, onOwnMark: () => {} },
+    });
+    // A message that waits behind the question, Cancel offered while the chat is this person's.
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "Then the coast",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settle(() => all(renderer, "outgoing-cancelQueued").length === 1);
+    await listed(chat, { cantWrite: true, whose: { name: "Sam" } });
+    await settle(() => all(renderer, "others-chat").length === 1);
+    expect(textOf(one(renderer, "others-chat-words"))).toBe(
+      "This is Sam's chat. Only Sam can write here.",
+    );
+    for (const gone of ["composer-field", "read-only", "others-chat-mark", "outgoing-cancelQueued"])
+      expect(all(renderer, gone), gone).toHaveLength(0);
+    // At large text only the words scroll, as the message box's do: New chat stays in view.
+    const scrolls = (node: ReactTestInstance) => {
+      for (let at = node.parent; at && at.props.testID !== "others-chat"; at = at.parent)
+        if ((at.type as unknown) === "ScrollView") return true;
+      return false;
+    };
+    expect(scrolls(one(renderer, "others-chat-words"))).toBe(true);
+    expect(scrolls(one(renderer, "others-chat-new"))).toBe(false);
+    expect(all(renderer, "read-only-scroll")).toHaveLength(0);
+    await press(one(renderer, "others-chat-new"));
+    expect(onNewChat).toHaveBeenCalledOnce();
+    // Reactions and Copy stay.
+    expect(heldOn(one(renderer, "turn-bot")).titles).toEqual(["React", "Copy", "Select Text"]);
+    // The card can be read, with nothing to press and no field; the line below says why.
+    for (const gone of [
+      "question-dismiss",
+      "question-own",
+      "question-read-only",
+      "question-access",
+    ])
+      expect(all(renderer, gone), gone).toHaveLength(0);
+    expect(one(renderer, "question-option-A").props.accessibilityState).toMatchObject({
+      disabled: true,
+    });
+    await press(one(renderer, "stop"));
+    await settle(() => transcript().runs[1]?.state === "stopped");
+    expect(chat.sent("request.answer")).toEqual([]);
+  });
+
+  it("#3617: in someone else's chat Select Text keeps Copy and offers no Quote or Add to Chat", async () => {
+    const { chat, renderer } = await asked(ASKING, false, false, {
+      props: { onNewChat: () => {}, onOwnMark: () => {} },
+    });
+    const selected = async () => {
+      await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+      await act(async () =>
+        one(renderer, "select-text-field").props.onSelectionChange({
+          nativeEvent: { selection: { start: 0, end: 5 } },
+        }),
+      );
+      return ["select-quote", "add-to-chat", "select-copy"].map((id) => all(renderer, id).length);
+    };
+    expect(await selected()).toEqual([1, 1, 1]);
+    await press(one(renderer, "select-text-done"));
+    await listed(chat, { cantWrite: true, whose: { name: "Sam" } });
+    await settle(() => all(renderer, "others-chat").length === 1);
+    expect(await selected()).toEqual([0, 0, 1]);
+  });
+
+  it("#3617: on an iPhone nobody marked the chat says so with Mark as yours, which opens its row, and offers no New chat or reactions", async () => {
+    const onOwnMark = vi.fn();
+    const { chat, renderer } = await asked(ASKING, false, false, {
+      props: { onNewChat: () => {}, onOwnMark },
+      // This device's row in Settings can show the code it is marked with.
+      runtime: {
+        ownMark: { call: async () => ({ mine: false, terminal: "no", app: true }) } as never,
+      },
+    });
+    await listed(chat, { cantWrite: true }, { onlyReads: true });
+    await settle(() => all(renderer, "others-chat-mark").length === 1);
+    expect(textOf(one(renderer, "others-chat-words"))).toBe(
+      "This device isn't marked as yours, so it can't write here.",
+    );
+    expect(all(renderer, "others-chat-new")).toHaveLength(0);
+    expect(all(renderer, "composer-field")).toHaveLength(0);
+    expect(heldOn(one(renderer, "turn-bot")).titles).toEqual(["Copy", "Select Text"]);
+    await press(one(renderer, "others-chat-mark"));
+    expect(onOwnMark).toHaveBeenCalledOnce();
+  });
+
+  it("#3617: with one person on the engine the chat keeps its message box and its question's choices", async () => {
+    const { renderer } = await asked(ASKING, false, false, {
+      props: { onNewChat: () => {}, onOwnMark: () => {} },
+    });
+    expect(all(renderer, "others-chat")).toHaveLength(0);
+    expect(all(renderer, "composer-field")).toHaveLength(1);
+    expect(all(renderer, "question-dismiss")).toHaveLength(1);
+    expect(one(renderer, "question-option-A").props.accessibilityState).toMatchObject({
+      disabled: false,
     });
   });
 });

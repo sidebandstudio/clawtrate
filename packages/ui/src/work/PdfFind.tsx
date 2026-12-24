@@ -4,17 +4,18 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
+  drawnPlaces,
   PdfSearch,
   searchCount,
   searchedText,
-  searchedQuery,
   searchNote,
   stepMatch,
   type PageRead,
+  type PdfMatch,
   type SearchState,
 } from "./pdf-find.ts";
 import { readText, type PdfFile } from "./pdf.ts";
-import { bringIntoView, findMatches } from "./reader-find.ts";
+import { bringIntoView } from "./reader-find.ts";
 import { CURRENT_MARK, FindBar, MARKS, type PdfFindControl } from "./ReaderFind.tsx";
 
 type Highlights = { set(name: string, value: unknown): void; delete(name: string): void };
@@ -45,6 +46,25 @@ function pageReader(file: PdfFile): (page: number) => PageRead {
       },
     };
   };
+}
+
+/** Each of a page's matches in its drawn text; null for one past the text drawn. */
+function rangesOf(layer: Element, matches: readonly PdfMatch[]): Array<Range | null> {
+  const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const nodes: Node[] = [];
+  const parts: string[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType !== Node.TEXT_NODE && node.nodeName !== "BR") continue;
+    nodes.push(node);
+    parts.push(node.nodeValue ?? "\n");
+  }
+  return drawnPlaces(parts, matches).map((place) => {
+    if (!place) return null;
+    const range = document.createRange();
+    range.setStart(nodes[place.start[0]]!, place.start[1]);
+    range.setEnd(nodes[place.end[0]]!, place.end[1]);
+    return range;
+  });
 }
 
 export function PdfFind({
@@ -84,13 +104,11 @@ export function PdfFind({
     if (queryRef.current.trim()) search.run(queryRef.current, setState);
   }, [open, fieldRef, search]);
 
-  const matches = useMemo(() => state?.matches ?? [], [state]);
-  // Pages, from 0, the search says it didn't search: one it couldn't read or left out. Its words
-  // aren't counted, so they aren't marked either.
-  const unsearched = useMemo(
-    () => new Set([...(state?.unread ?? []), ...(state?.leftOut ?? [])].map((page) => page - 1)),
-    [state],
-  );
+  // The matches of the words in the field now, none before their search has said anything.
+  const matches = useMemo(() => (state?.query === query ? state.matches : []), [state, query]);
+  // What is marked is what the search counted, page by page: a page it didn't search, or hasn't
+  // reached yet, has no marks.
+  const byPage = useMemo(() => Map.groupBy(matches, (match) => match.page), [matches]);
   const match = matches[current];
   // The view moves to a match only when the person asks (a new query's first match, a step, a
   // step that wraps round to the same one included), never because more pages were read: each
@@ -109,7 +127,7 @@ export function PdfFind({
     const scroller = scrollerRef.current;
     const registry = highlights();
     if (!scroller || !registry || !HighlightClass) return;
-    if (!open || !query.trim() || matches.length === 0) {
+    if (!open || byPage.size === 0) {
       registry.delete(MARKS);
       registry.delete(CURRENT_MARK);
       return;
@@ -119,16 +137,12 @@ export function PdfFind({
       let currentRange: Range | null = null;
       for (const item of scroller.querySelectorAll<HTMLElement>(".pdf-page")) {
         const text = item.querySelector(".pdf-text");
-        if (!text || !text.firstChild) continue;
-        const page = Number(item.dataset.page);
-        if (unsearched.has(page)) continue;
-        const ranges = findMatches(text, searchedQuery(query)).ranges;
-        all.push(...ranges);
-        if (match && page === match.page) {
-          // The current match is the same one among its page's matches, as far as the text drawn
-          // holds them.
-          const before = matches.slice(0, current).filter((each) => each.page === page).length;
-          currentRange = ranges[Math.min(before, ranges.length - 1)] ?? null;
+        const found = byPage.get(Number(item.dataset.page));
+        if (!found || !text?.firstChild) continue;
+        for (const [at, range] of rangesOf(text, found).entries()) {
+          if (!range) continue;
+          all.push(range);
+          if (found[at] === match) currentRange = range;
         }
       }
       registry.set(MARKS, new HighlightClass!(...all));
@@ -143,7 +157,7 @@ export function PdfFind({
     const observer = new MutationObserver(mark);
     observer.observe(scroller, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [open, query, matches, unsearched, match, current, ask, scrollerRef]);
+  }, [open, byPage, match, ask, scrollerRef]);
 
   useEffect(
     () => () => {
@@ -160,7 +174,7 @@ export function PdfFind({
       barRef={barRef}
       fieldRef={fieldRef}
       query={query}
-      count={searchCount(state, current)}
+      count={searchCount(state?.query === query ? state : null, current)}
       total={total}
       note={searchNote(state)}
       onQuery={(words) => {

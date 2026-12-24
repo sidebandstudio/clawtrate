@@ -55,6 +55,7 @@ const CODE = {
   code: "PICTURESONLYABCDEFGH",
   expiresAt: NOW.getTime() + 5 * 60_000,
   host: "mac-mini.example.invalid",
+  key: "PicturesOnlyPicturesOnlyPicturesOnlyPicturE",
   engineId: "engine-pictures-only",
 };
 
@@ -94,7 +95,7 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true)
         connection: {
           ...state.connection,
           engine: true,
-          computer: owner ? "This Mac" : "Mac mini",
+          computer: owner ? "this Mac" : "Mac mini",
           scopes: owner
             ? [...state.connection.scopes, "owner"]
             : state.connection.scopes.filter((scope) => scope !== "owner"),
@@ -154,8 +155,12 @@ for (const theme of ["dark", "light"] as const) {
         await add.getByRole("button", { name: "Make a code" }).click();
         await expect(add.getByTestId("work-code-text")).toHaveText("PICTURESONLYABCDEFGH");
         await expect(add).toContainText("Good once, until 5:45 PM.");
+        // Read before the command that joins.
         await expect(add).toContainText(
-          "clawtrate-engine work on && clawtrate-engine work join --address wss://mac-mini.example.invalid --engine engine-pictures-only",
+          /Whoever controls this Mac can then do anything on the other computer that you can\.\s*On the other computer, run this/,
+        );
+        await expect(add).toContainText(
+          "clawtrate-engine work on && clawtrate-engine work join --address 'wss://mac-mini.example.invalid#key=PicturesOnlyPicturesOnlyPicturesOnlyPicturE' --engine engine-pictures-only",
         );
         await picture(page, name("add"));
       });
@@ -171,7 +176,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByTestId("work-machine-bots")).toContainText("Marlow");
         await expect(shown.getByTestId("work-machine-bots")).toContainText("Pip");
         await expect(
-          shown.getByRole("button", { name: "Remove MacBook Pro from This Mac…" }),
+          shown.getByRole("button", { name: "Remove MacBook Pro from this Mac…" }),
         ).toBeVisible();
         await picture(page, name("page"));
       });
@@ -192,13 +197,13 @@ for (const theme of ["dark", "light"] as const) {
       }) => {
         const settings = await open(page, theme);
         await workRow(settings, "MacBook Air").locator(".mh-open").click();
-        await settings.getByRole("button", { name: "Remove MacBook Air from This Mac…" }).click();
+        await settings.getByRole("button", { name: "Remove MacBook Air from this Mac…" }).click();
         const sheet = page.getByTestId("work-machine-remove");
         await expect(
-          sheet.getByRole("heading", { name: "Remove MacBook Air from This Mac?" }),
+          sheet.getByRole("heading", { name: "Remove MacBook Air from this Mac?" }),
         ).toBeVisible();
         await expect(sheet).toContainText(
-          "Juniper and Otto need a subscription on This Mac before they can work there. Their working folders stay on MacBook Air.",
+          "Juniper and Otto need a subscription on this Mac before they can work there. Their working folders stay on MacBook Air.",
         );
         const bots = sheet.getByTestId("work-remove-bots");
         await expect(bots).toContainText("JuniperNo subscription chosen");
@@ -210,7 +215,7 @@ for (const theme of ["dark", "light"] as const) {
           { type: "workMachineRemove", machineId: "machine-air" },
         ]);
         await expect(settings.getByTestId("machine-removed")).toContainText(
-          "Removed MacBook Air from This Mac.",
+          "Removed MacBook Air from this Mac.",
         );
         await expect(settings.locator('[data-machine="work"]')).toHaveCount(1);
         await picture(page, name("removed"));
@@ -267,14 +272,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, name("list"));
       await pro.locator(".mh-open").click();
       const shown = settings.getByTestId("work-machine-page");
-      await expect(shown).toHaveText("ConnectedRemove MacBook Pro from This Mac…");
+      await expect(shown).toHaveText("ConnectedRemove MacBook Pro from this Mac…");
       await picture(page, name("page"));
       await shown.getByRole("button", { name: /^Remove MacBook Pro/ }).click();
       const sheet = page.getByTestId("work-machine-remove");
       await expect(sheet.getByRole("paragraph")).toHaveCount(0);
       await sheet.getByRole("button", { name: "Remove", exact: true }).click();
       await expect(settings.getByTestId("machine-removed")).toContainText(
-        "Removed MacBook Pro from This Mac.",
+        "Removed MacBook Pro from this Mac.",
       );
       await expect(pro).toHaveCount(0);
     });

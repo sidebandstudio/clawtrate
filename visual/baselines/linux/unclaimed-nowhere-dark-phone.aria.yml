@@ -1,0 +1,19 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - heading "This Mac has joined studio" [level=2]
+  - paragraph: It shows your bots once it's marked as yours.
+  - paragraph: Open Clawtrate on studio, then get a code here.
+  - button "Try again"
+  - button "Remove studio from this Mac…"
+  - status
+  - button "studio, running."
+  - button "Settings"
+- status

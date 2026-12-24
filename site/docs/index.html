@@ -590,8 +590,10 @@
             <div class="rail-fold">
               <ol class="rail-tasks">
                 <li><a href="#where-settings-live">Where settings live</a></li>
+                <li><a href="#notifications">Choose when Clawtrate notifies you</a></li>
                 <li><a href="#ask-a-bot-to-change">Ask a bot to change settings</a></li>
                 <li><a href="#ask-first">Choose what a bot asks about first</a></li>
+                <li><a href="#always-allowed">See what a bot may do without asking</a></li>
                 <li><a href="#weekly-limit">Set a bot’s weekly limit</a></li>
                 <li><a href="#share-a-skill">Share a skill</a></li>
                 <li><a href="#dictate-language">Dictate in another language</a></li>
@@ -1589,10 +1591,25 @@
                 <b>Phones and other apps</b> and choose <b>Make a code</b>.
               </li>
               <li>
+                Pick a way for your iPhone to reach your Mac. <b>On the same Wi-Fi</b> connects your
+                iPhone when it is on the same Wi-Fi as your Mac. <b>With Tailscale</b> connects your
+                iPhone from anywhere if you have Tailscale installed and signed in on your Mac and
+                your iPhone. For the way you pick, choose <b>Turn on</b> the first time, or
+                <b>Make a code</b> once it is on.
+              </li>
+              <li>
                 In Clawtrate on your iPhone, tap <b>Scan a setup code</b> and point the camera at
                 the setup code on your Mac.
               </li>
             </ol>
+            <p>
+              Turning on <b>With Tailscale</b> adds one secure address for your Mac to Tailscale.
+              Only devices on your Tailscale network can reach that address, and each still needs a
+              setup code. Under <b>Sharing</b> on the same page, <b>Turn off Tailscale…</b> stops
+              phones that connect with Tailscale from reaching your Mac until you turn Tailscale on
+              again. Turning Tailscale off does not remove them. <b>Turn off sharing…</b> removes
+              every phone and computer paired with your Mac.
+            </p>
           </section>
           <section class="sec" id="update-mac" aria-labelledby="update-mac-title">
             <h3 id="update-mac-title">
@@ -1610,7 +1627,10 @@
             <p>
               <b>Updates</b> also lists each computer with its engine’s version under
               <b>Your computers</b>. Clawtrate shows the version while it’s connected to that
-              computer. Click a computer to open its page in <b>Settings</b> → <b>Computers</b>.
+              computer. Click a computer to open its page in <b>Settings</b> → <b>Computers</b>. In
+              <b>Updates</b>, choose <b>Update engine</b> when a newer engine version is out for the
+              computer you’re connected to. If the update doesn’t go through, <b>Updates</b> says
+              why.
             </p>
           </section>
         </article>
@@ -1850,6 +1870,11 @@
               <b>Computer use</b>. For a Mac you added, the switch has that Mac’s name.
             </p>
             <p>
+              You can also tell the bot in your own words, for example “You don’t have to ask before
+              you use my Mac.” It shows a card, and the switch turns on only when you choose
+              <b>Allow</b>.
+            </p>
+            <p>
               To let a bot look at the screen but not click or type, choose <b>View only</b> for it
               in either place. The default is <b>View and control</b>. If you choose
               <b>View and control</b> again later, the bot asks before it controls the Mac.
@@ -1923,7 +1948,8 @@
               To stop a bot, choose <b>Stop computer use</b> from the Clawtrate menu bar icon on the
               bot’s Mac. It can’t use the Mac again in that run. To make a bot ask again, turn off
               <b>Can use this Mac</b> on the bot’s page, or turn the bot off in <b>Settings</b> →
-              <b>Computer use</b>.
+              <b>Computer use</b>. Or tell it in chat, for example “Stop using my Mac.” It stops
+              computer use in all its chats and asks before it uses the Mac again.
             </p>
             <p>
               While a bot uses This Mac, <b>Settings</b> → <b>Computer use</b> shows which one and
@@ -2186,9 +2212,9 @@
                     <td><b>Preferences</b></td>
                     <td>
                       <b>General</b> (what your bots remember about you, and how long a reply may
-                      run), <b>Appearance</b>, <b>Notifications</b> (this device's notifications and
-                      quiet hours) and <b>Voice</b> (Dictate, what turns your speech into text, the
-                      language it listens for, and <b>Where speech goes</b>)
+                      run), <b>Appearance</b>, <b>Notifications</b> (this device’s notifications,
+                      each bot’s, and quiet hours) and <b>Voice</b> (Dictate, what turns your speech
+                      into text, the language it listens for, and <b>Where speech goes</b>)
                     </td>
                   </tr>
                   <tr>
@@ -2204,7 +2230,8 @@
                     <td>
                       <b>Connections</b> (whether your bots may use T3 Code),
                       <b>Computer use</b> (which bots may use this Mac without asking, and which may
-                      only look) and <b>Allowed without asking</b>
+                      only look) and <b>Allowed without asking</b> (what each bot may do without
+                      asking, with <b>Remove</b>)
                     </td>
                   </tr>
                   <tr>
@@ -2223,14 +2250,60 @@
             <p>Change <b>Appearance</b> in <b>Settings</b> → <b>Appearance</b>.</p>
             <ul>
               <li>
-                Open <b>Theme</b> to change the window palette. <b>Dark</b> is the default. You can
-                also pick <b>Light</b> or <b>Match the system</b>.
+                Choose <b>System</b>, <b>Light</b> or <b>Dark</b> beside the page’s title.
+                <b>Dark</b> is the default. Under <b>Themes</b>, pick a theme for the colors.
               </li>
               <li>
-                Open <b>Your messages</b> to change your message color. <b>Accent</b> is the
-                default, alongside <b>Neutral</b>.
+                Under <b>Your messages</b>, choose <b>Accent</b> or <b>Neutral</b>. <b>Accent</b> is
+                the default.
+              </li>
+              <li>
+                Under <b>Sidebar pictures</b>, choose <b>Small</b>, <b>Medium</b> or <b>Large</b>.
               </li>
             </ul>
+          </section>
+          <section class="sec" id="notifications" aria-labelledby="notifications-title">
+            <h3 id="notifications-title">
+              Choose when Clawtrate notifies you<a
+                class="mark"
+                href="#notifications"
+                aria-label="Link to Choose when Clawtrate notifies you"
+                >#</a
+              >
+            </h3>
+            <p>
+              Open <b>Settings</b> → <b>Notifications</b>. <b>Notifications on this Mac</b> turns
+              them all on or off. Under <b>Bots</b>, each bot has its own switch. Even when
+              notifications are off, a bot that needs you still shows in Clawtrate.
+            </p>
+            <p>
+              For one task, open <b>Details</b> in the Work pane and choose <b>On</b> or
+              <b>Off</b> under <b>Notifications</b>. The choice with the bot’s name, such as
+              <b>Otto’s own</b>, follows the bot’s switch again.
+            </p>
+            <p>
+              Turn on <b>Quiet hours</b> to pause notifications every day between two times you set.
+            </p>
+            <p>
+              To pause notifications for a while, turn off <b>Notifications on this Mac</b> or a
+              bot’s switch, then choose <b>Off for a while</b> beside it. Pick <b>For an hour</b>,
+              <b>Until tomorrow morning</b> or <b>Until…</b> with a time. Morning is 8 AM, or the
+              end of your quiet hours if that’s in the morning. Notifications come on again by
+              themselves, or sooner if you turn the switch on.
+            </p>
+            <p>
+              In a task’s <b>Details</b>, the <b>Notifications</b> menu has the same choices, and
+              <b>Turn on now</b> turns notifications on sooner.
+            </p>
+            <p>
+              When quiet hours end or notifications come on again by themselves, you get one
+              notification for what still waits for your answer. If several things wait, it shows
+              how many and opens <b>Needs you</b>.
+            </p>
+            <p>
+              An iPhone keeps its own notification settings, in Clawtrate’s <b>Settings</b> on the
+              phone.
+            </p>
           </section>
           <section class="sec" id="ask-a-bot-to-change" aria-labelledby="ask-a-bot-to-change-title">
             <h3 id="ask-a-bot-to-change-title">
@@ -2242,8 +2315,9 @@
               >
             </h3>
             <p>
-              Ask in your own words, such as “Rename my work Mac to Office” or “Make a copy of my
-              Writer bot.” A line in the chat says what changed. On a computer, that line has
+              Ask in your own words, such as “Rename my work Mac to Office”, “Make a copy of my
+              Writer bot” or “Switch to light mode.” A line in the chat says what changed. On a
+              computer, that line has
               <b>Undo</b> when the table below allows it. Where the table says <b>Sometimes</b>, a
               card asks first if the bot asks before changes or if your own message didn’t start the
               run, as in a routine.
@@ -2277,6 +2351,11 @@
                     <td>Yes</td>
                   </tr>
                   <tr>
+                    <td>Remove one of the bot’s own skills, or bring back a removed one</td>
+                    <td>If the bot asks before changes</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
                     <td>Copy a bot</td>
                     <td>Sometimes</td>
                     <td>Yes, until someone uses the copy</td>
@@ -2305,14 +2384,55 @@
                   </tr>
                   <tr>
                     <td>
+                      Change how Clawtrate looks on the computer you’re writing from: light or dark,
+                      the theme, <b>Your messages</b> or <b>Sidebar pictures</b>. Or turn
+                      <b>Show commands</b> or <b>Show thinking</b> on or off there
+                    </td>
+                    <td>No</td>
+                    <td>Yes, while Clawtrate is open there</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Turn notifications on or off on the computer you’re writing from: all of them,
+                      one bot or this chat. Turn them off for a while, or set
+                      <b>Quiet hours</b> there
+                    </td>
+                    <td>No</td>
+                    <td>Yes, while Clawtrate is open there</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Check for an update to the Clawtrate app on the computer you’re writing from,
+                      or download it
+                    </td>
+                    <td>No</td>
+                    <td>No</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Have the bot ask you each time before it runs programs, browses the web, uses
+                      a connected tool or does something in Clawtrate, such as messaging another bot
+                    </td>
+                    <td>No</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>
                       Have the bot stop taking messages from your other bots, stop reading
-                      <b>About you</b>, or ask again before something you always allowed
+                      <b>About you</b> in <b>Settings</b> → <b>General</b>, ask again before
+                      computer use on its Mac, or ask again before actions you set to
+                      <b>Always allow</b>
                     </td>
                     <td>Only in a routine</td>
                     <td>Yes</td>
                   </tr>
                   <tr>
                     <td>Let the bot take messages or read <b>About you</b> again</td>
+                    <td>Always</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>Let the bot start computer use on its Mac without asking</td>
                     <td>Always</td>
                     <td>Yes</td>
                   </tr>
@@ -2361,6 +2481,30 @@
               </table>
             </div>
             <p>
+              A bot changes how Clawtrate looks, notifications, <b>Quiet hours</b>,
+              <b>Show commands</b> or <b>Show thinking</b>, or checks for an app update, only when
+              you ask in your own message, never in a routine. It changes only the app you’re
+              writing from. If you ask on an iPhone, nothing changes, and the bot tells you to look
+              in <b>Settings</b> in the app there.
+            </p>
+            <p>
+              A bot also removes one of its skills or adds to what it asks about first only when you
+              ask in your own message, never in a routine.
+            </p>
+            <p>
+              Ask, for example, “No notifications from this chat until tomorrow morning.”
+              Notifications come on again by themselves. If you ask for longer than a day, the bot
+              turns them off until you or a bot turns them on again. For a bot on another computer,
+              check in <b>Settings</b> → <b>Updates</b> that Clawtrate’s engine there is up to date.
+            </p>
+            <p>
+              A bot can download an app update, but it never restarts Clawtrate. When the update is
+              ready, choose <b>Restart to Update</b> in <b>Settings</b> → <b>Updates</b>. If you
+              turned on <b>Download updates in the background</b> and
+              <b>Install while this Mac is idle</b> there, the update installs by itself. Only you
+              can change those two switches.
+            </p>
+            <p>
               A bot can ask with a card to switch back to <b>View and control</b> only if your own
               message started the run. In a routine, it shows no card and tells you to choose
               <b>View and control</b> in <b>Settings</b> → <b>Computer use</b> instead.
@@ -2392,8 +2536,8 @@
             </p>
             <p>
               Updating the engine doesn’t update the Clawtrate app. For bots listed under
-              <b>This Mac</b>, the engine is part of the app. Update the app in <b>Settings</b> →
-              <b>Updates</b> instead.
+              <b>This Mac</b>, the engine is part of the app. Ask the bot to check for an app
+              update, or open <b>Settings</b> → <b>Updates</b>.
             </p>
           </section>
           <section class="sec" id="ask-first" aria-labelledby="ask-first-title">
@@ -2406,41 +2550,88 @@
               >
             </h3>
             <p>
-              You can have a bot ask you before each use of a tool, even if it does everything else
-              without asking. Open the bot, choose <b>Bot settings</b> in the Work pane, then
-              <b>Rules</b>. Under <b>Add a rule</b>, pick a tool and one of these:
+              You can have a bot ask first each time it runs a program, goes online or uses a tool,
+              even if it does everything else without asking. Open the bot, choose
+              <b>Bot settings</b> in the Work pane, then <b>Rules</b>. Under <b>Add a rule</b>, pick
+              what the rule is about and one of these:
             </p>
             <ul>
-              <li><b>Can’t use</b>: the tool is turned off for this bot.</li>
+              <li><b>Can’t use</b>: it’s turned off for this bot.</li>
               <li><b>Ask first</b>: the bot asks you before each use.</li>
             </ul>
             <p>
               A tool without a rule works as usual. To take a rule away, choose <b>Remove</b> beside
-              it.
+              it. You can also tell the bot in chat to ask you first, for example “Ask me before you
+              message another bot.” The bot can only add to its own list, so only you can take
+              something off it.
             </p>
             <p>
-              You can pick things a bot does in Clawtrate, such as messaging another bot, changing
-              routines or sending you a file. You can also pick a connected tool, or everything from
-              one service at once.
+              <b>Run programs on this computer</b> covers commands and scripts.
+              <b>Browse the web</b> covers searches, pages and the bot’s other online tools. You can
+              also pick things a bot does in Clawtrate, such as messaging another bot, changing
+              routines or sending you a file. You can pick a connected tool, or everything from one
+              service at once.
             </p>
             <p>
-              When the bot wants to use such a tool, a card says “Otto asks before each use of
-              this.” <b>Allow</b> covers that one use, so there’s no <b>Always allow</b>. A routine
-              waits until you answer.
+              When the bot wants to do something set to <b>Ask first</b>, a card says “Otto asks
+              before each use of this.” <b>Allow</b> covers that one use, so there’s no
+              <b>Always allow</b>. A routine waits until you answer.
             </p>
             <p>
-              To ask before a connected tool, the bot needs Claude Code 2.1.337 or later. On Codex
-              you can only turn a connected tool off. <b>Rules</b> offers what works for that bot.
-              If you move the bot to an agent that can’t ask first, Clawtrate says so before you do.
+              While <b>Run programs on this computer</b> or <b>Browse the web</b> is on
+              <b>Ask first</b>, the bot asks again before commands, searches and pages you set to
+              <b>Always allow</b> earlier. Remove the rule, and they’re allowed again.
             </p>
             <p>
-              <b>Ask first</b> is about the tool. A bot that can run programs on that computer may
-              do the same thing another way. To prevent that too, set
-              <b>Run programs on this computer</b> to <b>Can’t use</b>.
+              To ask before running programs, browsing the web or using a connected tool, the bot
+              needs Claude Code 2.1.337 or later. On Codex you can only turn those off. With
+              <b>Ask before changes</b> on, a bot on Codex still asks before a command that changes
+              something. <b>Rules</b> offers what works for that bot. If you move the bot to an
+              agent that can’t ask first, Clawtrate says so before you do. If something needs an
+              update first, <b>Rules</b> says what.
             </p>
             <p>
-              On an iPhone you can answer these cards. To see or change what a bot asks about first,
-              use Clawtrate on a computer.
+              <b>Rules</b> marks a rule <b>Bypassable</b> when it doesn’t fully hold yet, and says
+              what makes it hold. For example, it may say “Holds once Otto has Only these files.”
+              You can choose <b>Only these files</b> at the bottom of the same page.
+            </p>
+            <p>
+              Hooks you set up in Claude Code don’t run for a bot while it has an
+              <b>Ask first</b> rule for programs, the web or a connected tool. A new
+              <b>Ask first</b> rule for any of those applies from the bot’s next run.
+            </p>
+            <p>
+              On an iPhone you can answer these cards, or tell a bot in chat to ask you first. To
+              see its list or take something off, use Clawtrate on a computer.
+            </p>
+          </section>
+          <section class="sec" id="always-allowed" aria-labelledby="always-allowed-title">
+            <h3 id="always-allowed-title">
+              See what a bot may do without asking<a
+                class="mark"
+                href="#always-allowed"
+                aria-label="Link to See what a bot may do without asking"
+                >#</a
+              >
+            </h3>
+            <p>
+              Open <b>Settings</b> → <b>Allowed without asking</b>. Under each bot, the page lists
+              what you set to <b>Always allow</b>, and its Mac if the bot may use it without asking.
+              Choose <b>Remove</b> beside an item, and the bot asks again next time.
+            </p>
+            <p>
+              A bot with <b>Ask before changes</b> off doesn’t ask before changes, whatever is on
+              its list. The page names those bots at the end.
+            </p>
+            <p>
+              Older versions of Clawtrate left <b>Always allow</b> choices to Claude Code, which
+              kept them in the bot’s folder. They appear under the same bot, below “Kept by Claude
+              Code in Otto’s folder, from an older Clawtrate or written there by hand.” Each has its
+              own <b>Remove</b>. When you remove one, the change applies from the bot’s next run.
+            </p>
+            <p>
+              If Clawtrate can’t show everything Claude Code kept, it says “Claude Code may also
+              keep things you always allowed Otto in an older Clawtrate. They aren’t listed here.”
             </p>
           </section>
           <section class="sec" id="weekly-limit" aria-labelledby="weekly-limit-title">
@@ -2504,7 +2695,9 @@
             <p>
               When bots keep the same skill as their own, choose <b>Join them</b> and they follow
               one text. To remove a shared skill, open it and choose <b>Delete skill</b>; for up to
-              30 days, <b>Bring back</b> under <b>Deleted</b> returns it.
+              30 days, <b>Bring back</b> under <b>Deleted</b> returns it. A bot can remove only its
+              own skills. To turn off a shared skill for a bot, use the bot’s switch under
+              <b>On these bots</b>.
             </p>
           </section>
           <section class="sec" id="dictate-language" aria-labelledby="dictate-language-title">
@@ -2536,6 +2729,21 @@
               instead with your own API key. Open <b>Settings</b> → <b>Voice</b> →
               <b>Transcribe with</b>, pick the service, paste your key and choose
               <b>Use OpenAI</b> or <b>Use ElevenLabs</b>.
+            </p>
+            <p>
+              You can also tell a bot in chat, for example “I want to dictate with my OpenAI
+              account.” A line appears in the chat with <b>Open Voice settings</b>, which opens the
+              page for that key. Paste your key on that page, never in the chat. The bot then tells
+              you whether the key works.
+            </p>
+            <p>
+              To see the Dictate button beside Send, turn on <b>Show microphone</b> in
+              <b>Settings</b> → <b>Voice</b>.
+            </p>
+            <p>
+              Clawtrate tries a new key once, with a second of silence. If the service refuses the
+              key, Clawtrate doesn’t save it, and you can paste another. If Clawtrate can’t check
+              the key or your account is out of credit, it saves the key and says so.
             </p>
             <p>
               Your recording then goes from this Mac straight to that service. The service bills
@@ -3206,6 +3414,10 @@
                   <tr>
                     <td>“Clawtrate’s engine is from another version”</td>
                     <td>Quit Clawtrate and open it again.</td>
+                  </tr>
+                  <tr>
+                    <td>“The update on mini was cut off.”</td>
+                    <td>Choose <b>Try again</b>, and Clawtrate finishes the update.</td>
                   </tr>
                   <tr>
                     <td>“This code has expired. Make a new one on that computer.”</td>

@@ -15,12 +15,14 @@ import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
 import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
+import type { KeptWriter } from "./moved-writer.ts";
 import type { SettingChangeView } from "./setting-changes.ts";
 import type { AskedUpdateView } from "./asked-update.ts";
 import type { SettingsView } from "./settings.ts";
 import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
+import type { KeptReaction } from "./tasks/marks.ts";
 import type { Retry } from "./turns/retry.ts";
 import type { From, SaidThere, Speaker } from "./turns/speaker.ts";
 import type {
@@ -33,6 +35,8 @@ import type {
   Message,
   Payload,
   RefusalKind,
+  ShellAsking,
+  ShellModel,
   StoredEvent,
   TargetEnd,
   Task,
@@ -161,6 +165,9 @@ export interface MacYes {
   chats: Record<string, number>;
 }
 
+/** The models `agent`'s program lists on another computer, as it last said; undefined until then. */
+export type ModelsThere = (machineId: string, agent: string) => readonly ShellModel[] | undefined;
+
 export interface StateView
   extends
     BotView,
@@ -182,6 +189,7 @@ export interface StateView
     SettingChangeView,
     AskedUpdateView {
   readonly engineId: string;
+  modelsThere: ModelsThere;
   task(id: string): Task | undefined;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own
@@ -246,6 +254,8 @@ export interface StateView
   ownerPerson(): string | null;
   /** Whether this engine has a team: it does from the first person added, also once they are gone. */
   team(): boolean;
+  /** When its first person was added; undefined with no team. */
+  teamSince(): number | undefined;
   /** Whether anyone beside the original owner uses it now: they joined, and weren't removed. */
   severalPeople(): boolean;
   /** A person of the team besides the original owner, as they are now; one removed stays known. */
@@ -306,21 +316,46 @@ export interface StateView
    * other than a message there; undefined while nothing did, and for any other chat.
    */
   outside(taskId: string): Outside | undefined;
+  /**
+   * Whether the task's first run was begun by the words of a person of the team other than the
+   * original owner, as the record knows them now. Not where it was several people's words, nobody's
+   * known, or a message from Slack or Discord, nor in a chat anything was brought into from
+   * elsewhere. The connected accounts are never used in a chat that holds such words, so none is in
+   * one that began with them.
+   */
+  begunByOther(taskId: string): boolean;
   /** Who started the chat; null for the original owner, and for one several people's words did. */
   chatFrom(taskId: string): string | null;
   /**
-   * The chats that are the person's own: they started each, and nobody else has sent a message
-   * there, by a routine either. An answer to a question isn't one.
+   * With a team, the chats unread for a person besides the original owner, by id, each with when they
+   * marked it so themselves, else null.
    */
-  ownChats(person: string | null): ReadonlySet<string>;
+  unreadOf(person: string): ReadonlyMap<string, number | null>;
+  /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
+  reactionsOn(messageIds: readonly string[]): ReadonlyMap<string, readonly KeptReaction[]>;
+  /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */
+  chatsFrom(): ReadonlyMap<string, string>;
+  /** The first open request of the task that `takes` says yes to, as the list carries it. */
+  askingFrom(
+    taskId: string,
+    takes: (turnId: string, requestId: string) => boolean,
+  ): ShellAsking | undefined;
   /**
    * Of each of these messages, by its id, whose words it holds (`speakerOf`) and who sent it: null
-   * for nobody's device, undefined for a message no person sent. One with no person from before
-   * the team began is the original owner's, as in `wordsOf`.
+   * for nobody's device, undefined for a message no person sent. One from Slack or Discord holds
+   * several people's words, and who linked the bot there sent it. One with no person from before
+   * the team began is the original owner's, as in `wordsOf`. `owners`: its words are the original
+   * owner's. `moved`: who wrote it in a chat moved here, as its computer said.
    */
-  writersOf(
-    messageIds: readonly string[],
-  ): ReadonlyMap<string, { person: string | null; sender: string | null | undefined }>;
+  writersOf(messageIds: readonly string[]): ReadonlyMap<
+    string,
+    {
+      person: string | null;
+      sender: string | null | undefined;
+      owners: boolean;
+      moved?: KeptWriter;
+    }
+  >;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
   membersIn(taskId: string): (string | null)[];
   /**
@@ -345,6 +380,8 @@ export interface StateView
   runningTurn(taskId: string): Turn | undefined;
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
+  /** The tasks with a turn running or queued, or a retry that hasn't run. */
+  tasksAtWork(): string[];
   /**
    * The bot's tasks not archived, newest first by their last message, else by when each was made,
    * at most `limit` from those after `before`: each with that time and its row, which order them,
@@ -407,6 +444,8 @@ export interface StateView
   handoffOf(taskId: string): Handoff | undefined;
   /** How the run a `message_bot` call started in `taskId` ended, as the call's item says it. */
   targetEnd(taskId: string): TargetEnd | undefined;
+  /** The step `itemId` of the turn, as kept. */
+  item(turnId: string, itemId: string): WorkItem | undefined;
   /**
    * The call an item's agent program gave, as kept: undefined when none was kept, null when it did
    * not fit.
@@ -444,6 +483,11 @@ export interface StateView
    * while it ran, or an answer to its question. With `after`, only what came later than that time.
    */
   personSpokeIn(turnId: string, after?: number): boolean;
+  /**
+   * The bot's run that failed last, across its tasks, whether one that began later finished, and
+   * the ids of those begun later that are still going.
+   */
+  newestFailed(botId: string): { id: string; since: boolean; going: string[] } | undefined;
   /** The bot's open card asking to turn its Ask before changes off, in any of its tasks. */
   stopAskingCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */
@@ -456,6 +500,8 @@ export interface StateView
   answeredBy(turnId: string, id: string): string | null;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
+  /** Every chat's open requests, one of a running turn before others, then oldest first. */
+  everyOpenRequest(): AgentRequest[];
   /** Every request of the turn, in the order they came. */
   requestsOf(turnId: string): AgentRequest[];
   /** The cards of the emails the turn's calls asked to send, oldest first. */
@@ -651,6 +697,7 @@ export interface FollowCursor {
 export type Reader = (
   db: DatabaseSync,
   payload: Payload,
+  state: StateView,
 ) => { value: unknown } | { refused: string };
 
 export type FollowResult =

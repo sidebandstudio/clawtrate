@@ -48,16 +48,18 @@ export type TaskMenuItem = "rename" | "pin" | "mark" | "copy" | "archive" | "del
  * A listed task's menu, in order: Rename, Pin and Mark as unread or read where the connection
  * writes; Copy link always; Settle and Delete where it writes, but never for a bot's
  * main task, which the gateway neither archives nor deletes (F-424). With a team, what the engine
- * says this person can't do with the chat is left out.
+ * says this person can't do with the chat is left out, and a device that is nobody's yet, which every
+ * chat tells without whose it is, marks nothing.
  */
 export function taskMenuItems(
-  task: Pick<Task, "isMain" | "cantChange" | "cantDelete">,
+  task: Pick<Task, "isMain" | "cantChange" | "cantDelete" | "cantWrite" | "whose">,
   writes: boolean,
 ): TaskMenuItem[] {
   const changes = writes && !task.cantChange;
+  const marks = writes && !(task.cantWrite && !task.whose);
   return [
     ...(changes ? (["rename", "pin"] as const) : []),
-    ...(writes ? (["mark"] as const) : []),
+    ...(marks ? (["mark"] as const) : []),
     "copy",
     ...(changes && !task.isMain ? (["archive"] as const) : []),
     ...(writes && !task.isMain && !task.cantDelete ? (["delete"] as const) : []),

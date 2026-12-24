@@ -1086,6 +1086,69 @@ describe("the subscription a failed turn ran on", () => {
     expect(e.record.snapshot(onA).turns.map((turn) => turn.subscriptionId)).toEqual([a.id, b.id]);
   });
 
+  it("#2561: a bot moved to another subscription during a run: the run and its limit stay on the first", async () => {
+    const resetsAt = "2026-12-07T20:00:00.000Z";
+    const paused = Promise.withResolvers<void>();
+    const proceed = Promise.withResolvers<void>();
+    const limited = new ScriptedAgent({
+      turns: [
+        [
+          { type: "pause", ms: 1 },
+          { type: "end", outcome: "failed", failure: { kind: "usage_limit", resetsAt } },
+        ],
+      ],
+      clock: {
+        sleep: () => {
+          paused.resolve();
+          return proceed.promise;
+        },
+      },
+    });
+    const scripts: Scripts = {};
+    const byHome = agentByHome(scripts);
+    let workHome: string | undefined;
+    const e = engine(scripts, {
+      ...byHome.adapter,
+      openSession: (input) =>
+        (input.home === workHome ? limited : byHome.adapter).openSession(input),
+    });
+    const work = e.subscription("Work");
+    const side = e.subscription("Side");
+    workHome = work.home;
+    scripts[side.home] = [[SAY]];
+    const taskId = await e.bot("Ada", work.id);
+    const botId = e.record.snapshot(taskId).task!.botId;
+    const running = e.turn(taskId);
+    await paused.promise;
+    try {
+      expect(refusal(commit(e.record, "bot.update", { botId, subscription: side.id }))).toBeNull();
+      expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
+        status: "running",
+        subscriptionId: work.id,
+      });
+    } finally {
+      proceed.resolve();
+    }
+    await running;
+    const first = e.record.snapshot(taskId).turns.at(-1)!;
+    expect(first).toMatchObject({ failureKind: "usage-limit", subscriptionId: work.id });
+    expect(carried(e, taskId, first.id)).toEqual([
+      ["turn.began", work.id],
+      ["turn.ended", work.id],
+    ]);
+    const outOf = (id: string) =>
+      e.record.shell(e.clock.now()).subscriptions.find((each) => each.id === id)?.out;
+    expect(outOf(work.id)).toEqual({ until: Date.parse(resetsAt) });
+    expect(outOf(side.id)).toBeNull();
+
+    await e.turn(taskId);
+    expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
+      status: "finished",
+      subscriptionId: side.id,
+    });
+    expect(outOf(work.id)).toEqual({ until: Date.parse(resetsAt) });
+  });
+
   it("an engine restart's end keeps it; a turn that never began names none", async () => {
     const e = engine();
     const work = e.subscription("Work");
@@ -1110,7 +1173,7 @@ describe("the subscription a failed turn ran on", () => {
 });
 
 describe("migration 34", () => {
-  it("keeps every turn as it was, naming no subscription, and takes a moved folder's kind", () => {
+  it("#2561: keeps every turn as it was, one that runs or waits too, naming no subscription, and takes a moved folder's kind", () => {
     const path = recordPath();
     testRecord(path).close();
     const db = new DatabaseSync(path);
@@ -1146,11 +1209,24 @@ describe("migration 34", () => {
         VALUES
           ('u1', 't1', 'm1', 'failed', 1, 0, 1, 2, 3, 'usage-limit', 'Out.', 4000, NULL, NULL),
           ('u2', 't1', 'm2', 'stopped', 0, 1, 5, 6, 7, NULL, NULL, NULL, 'limit', NULL),
-          ('u3', 't1', 'm3', 'failed', 0, 0, 8, 9, 10, 'model-refused', 'No.', NULL, NULL, 'x');
+          ('u3', 't1', 'm3', 'failed', 0, 0, 8, 9, 10, 'model-refused', 'No.', NULL, NULL, 'x'),
+          ('u4', 't1', 'm4', 'running', 1, 0, 11, 12, NULL, NULL, NULL, NULL, NULL, NULL),
+          ('u5', 't1', 'm5', 'queued', 0, 0, 13, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+      INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+        VALUES
+          ('u1', 'r', 't1', 'action', 'completed', 'Read', '{}', 1),
+          ('u4', 'w', 't1', 'action', 'running', 'Write', '{}', 1);
+      INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
+        VALUES ('u4', 'q', 't1', 'question', 'Which?', '[]', 'open', 12);
       ALTER TABLE bots DROP COLUMN model_subscription;
       UPDATE meta SET value = '33' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM turns ORDER BY id").all();
+    const ofTurns = (on: DatabaseSync) =>
+      ["items", "requests"].map((table) =>
+        on.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
+      );
+    const others = ofTurns(db);
     db.close();
 
     testRecord(path).close();
@@ -1171,6 +1247,10 @@ describe("migration 34", () => {
         files_before: null,
       })),
     );
+    // What names a turn still does, one that runs or waits included.
+    expect(others.map((rows) => rows.length)).toEqual([2, 1]);
+    expect(ofTurns(after)).toMatchObject(others);
+    expect(after.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     after
       .prepare(
         "UPDATE turns SET failure_kind = 'home-changed', subscription_id = 'w' WHERE id = 'u1'",

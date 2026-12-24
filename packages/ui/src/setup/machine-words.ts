@@ -6,11 +6,13 @@
 // `here` is this computer as the app says it: "this Mac", or "this PC".
 import {
   COMPUTERS_BUSY,
+  type KeyFound,
   type MachineCall,
   type MachineResult,
   type MachineRun,
   removalStop,
 } from "@clawtrate/core";
+import { ENGINE_PROGRAM } from "../background-engine.ts";
 import { namesInLine } from "../bots/runs-on-words.ts";
 import { JOIN_WORDS } from "../join-words.ts";
 
@@ -141,6 +143,37 @@ const W = MACHINE_WORDS;
 
 /** The steps, in the package's order (`StepId`). */
 export const MACHINE_STEPS = ["connected", "installing", "keep-running", "connect"] as const;
+
+/**
+ * A listed computer whose engine didn't show the key the app knows it by: `list`, at its row's end;
+ * `words`, on its page and wherever the app says why it isn't connected; `sheet`, for a setup code.
+ */
+export const KEY_FOUND = {
+  list: { other: "Key changed", none: "No key" },
+  /** `atStart`: the name as listed, for the head of a sentence. */
+  words: (found: KeyFound, name: string, ssh: boolean, atStart = name) =>
+    found === "other"
+      ? {
+          title: `${atStart} shows a new key`,
+          line: `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on ${name}, ${ssh ? "press Connect again" : "make a setup code there and paste it here"}. If not, another computer may be answering at its address, so don't connect.`,
+        }
+      : {
+          title: `${atStart} has no key to show`,
+          line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${ssh ? "press Connect again" : "paste a new setup code here"}.`,
+          code: `${ENGINE_PROGRAM} pair --new-key`,
+        },
+  sheet: {
+    other: (host: string) => ({
+      line: `${host} shows another key than the one in this code.`,
+      reason: "The code wasn't sent. Make a new one on that computer and paste it here.",
+    }),
+    none: (host: string) => ({
+      line: `${host} has no key to show.`,
+      reason:
+        "The code wasn't sent. Update and restart Clawtrate on that computer, then make a new code there.",
+    }),
+  },
+} as const;
 
 /** A part of a stop's line: words, or the machine's command to run in Terminal, in its face. */
 export type LinePart = string | { command: string };
@@ -293,6 +326,11 @@ export function stopWords(
     // Connect again's own (`KeptMachineEntry.failed`).
     case "no-session":
       return { title: notRunning, line: [W.signInThere(name)], ...tryAgain };
+    case "key": {
+      const { found } = result as MachineResult & { found: KeyFound };
+      const { line, ...words } = KEY_FOUND.words(found, name, true);
+      return { ...words, line: [line] };
+    }
     case "other-version":
       return { title: W.otherVersion(name), line: [W.otherVersionLine], ...tryAgain };
     case "check-ended":
@@ -397,8 +435,9 @@ export const MACHINES_WORDS = {
   unconfirmed: (name: string) => `Couldn't confirm that ${name} was removed.`,
   tryAgain: "Try again",
   onlyHere: (here: string) => `Only remove it from ${here}`,
-  onlyHereInfo: (name: string) =>
-    `Clawtrate stays on ${name}. Add it again to remove it from there.`,
+  /** `unsure`: nobody knows whether it is still there (`removalUnsure`). */
+  onlyHereInfo: (name: string, unsure: boolean) =>
+    `Clawtrate ${unsure ? "may still be" : "stays"} on ${name}. Add it again to remove it from there.`,
   // Removing a computer added with a setup code.
   removeCode: (name: string, here: string) => `Remove ${name} from ${here}…`,
   removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,
@@ -471,6 +510,9 @@ export const MACHINES_WORDS = {
   makeCode: "Make a code",
   making: "Making a code…",
   goodOnce: (time: string) => `Good once, until ${time}.`,
+  /** Read before the command that joins. */
+  controls: (home: string) =>
+    `Whoever controls ${home} can then do anything on the other computer that you can.`,
   joinThere: "On the other computer, run this, then paste the code:",
   noAddress: (home: string) =>
     `${home} has no address another computer can reach yet, over Tailscale or the same Wi-Fi.`,
@@ -479,10 +521,13 @@ export const MACHINES_WORDS = {
   sshLine: "Or connect one with a setup code. Its bots live there.",
 } as const;
 
-/** What a removal that failed says, by where it stopped (`removalStop`). */
-export const removeFailed = (result: MachineResult, name: string) =>
+/**
+ * What a removal that failed says, by where it stopped (`removalStop`). `atStart`: the name at the
+ * head of a sentence.
+ */
+export const removeFailed = (result: MachineResult, name: string, atStart = name) =>
   ({
-    list: MACHINES_WORDS.saveFailed,
+    list: () => MACHINES_WORDS.saveFailed(atStart),
     unknown: MACHINES_WORDS.unconfirmed,
     reach: MACHINES_WORDS.cantReach,
     half: MACHINES_WORDS.halfRemoved,

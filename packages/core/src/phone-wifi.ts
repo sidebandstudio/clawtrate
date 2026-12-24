@@ -24,6 +24,12 @@ export type LanState = {
  */
 export type KeyMissing = { kind: "no-key"; why: "gone" | "unreadable" };
 
+/**
+ * No code is made: several people use the engine, and no device can be marked as the owner's there
+ * (`OwnMark`), so one that joined would wait for good.
+ */
+export type MarkMissing = { kind: "no-mark"; why: "unconfirmable" | "not-administrator" };
+
 /** Make a new key: made; `by-hand`, the command that moves the old one, which the engine can't. */
 export type EngineKeyRenewal =
   | { kind: "made" }
@@ -35,8 +41,11 @@ export type EngineKeyRenewal =
  * the pin is nowhere else. Or why none was made, as a kind: never the engine's words.
  */
 export type PhoneWifiCode =
-  /** `codeId`, the code's own id and not the code, once the engine gives one. */
-  | { kind: "made"; link: string; expiresAtMs: number; codeId?: string }
+  /**
+   * `codeId`, the code's own id and not the code, once the engine gives one. `waitsForMark`: a phone
+   * that joins with it shows nothing until it is marked as the owner's.
+   */
+  | { kind: "made"; link: string; expiresAtMs: number; codeId?: string; waitsForMark?: true }
   /** Another program holds the port the engine keeps there. */
   | { kind: "port-taken"; port: number }
   /** The engine listens, and this computer has no private address. */

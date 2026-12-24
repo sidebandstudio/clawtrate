@@ -1066,9 +1066,9 @@ for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
       await restart.click();
       const dialog = page.getByRole("alertdialog", { name: "Restart to update?" });
       await expect(dialog).toContainText(
-        "Restart asks Clawtrate to install version 1.1.0 and reopen.",
+        "Clawtrate closes, installs version 1.1.0 and opens again.",
       );
-      const mac = "If macOS stages the update, it can install the next time Clawtrate quits.";
+      const mac = "If that doesn't finish, it may install the next time you quit.";
       if (mode !== "manual") await expect(dialog).toContainText(mac);
       else await expect(dialog).not.toContainText(mac);
       await expect(cancel).toBeFocused();

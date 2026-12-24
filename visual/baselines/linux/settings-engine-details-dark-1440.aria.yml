@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "Details":
-  - button "Back to This Mac"
+  - button "Back to this Mac"
   - heading "Details" [level=3]
   - term: Version
   - definition: 0.1.0

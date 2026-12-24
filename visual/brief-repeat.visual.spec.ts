@@ -10,7 +10,8 @@ import type {
   Routine,
   TranscriptItem,
 } from "../packages/core/src/index.ts";
-import { expect, NOW, type Theme } from "./fixture.ts";
+import { expect, NOW, picture, type Theme } from "./fixture.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 const SCENE = "briefs=on&access=admin&routines=on&bot=marlow&task=agent:marlow:main";
 const CHAT = "agent:marlow:main";
@@ -504,7 +505,9 @@ test.describe("Repeat this brief", () => {
     await change(page, "partial");
     await run(page, 800);
     await openCard(page);
-    expect.soft(await card(page).getByLabel("Time zone").inputValue()).toBe("auto");
+    await expect
+      .soft(card(page).getByLabel("Time zone"))
+      .toHaveAccessibleName(/^Time zone: Auto-detect /);
     await turnOn(page);
     await expect(page.getByTestId("repeat-on")).toBeVisible();
     await change(page, "partial");
@@ -1127,7 +1130,7 @@ test.describe("Repeat this brief", () => {
     );
     await openCard(page);
     // The brief's own bot, chosen from every bot.
-    await expect(card(page).getByLabel("Bot")).toHaveValue("marlow");
+    await expect(card(page).getByLabel("Bot")).toHaveAccessibleName("Bot: Marlow");
     await expect(card(page).getByText("This chat", { exact: true })).toBeVisible();
     await expect(card(page).getByRole("button", { name: "Monday" })).toHaveAttribute(
       "aria-pressed",
@@ -1335,7 +1338,7 @@ test.describe("Repeat this brief", () => {
     await open(page, "dark", SIZES[0]);
     await change(page, "no-routine");
     await openCard(page);
-    await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+    await pickFrom(card(page).getByLabel("Bot"), "Otto");
     await expect(card(page).getByText("Otto's chat", { exact: true })).toBeVisible();
     await expect(card(page).getByTestId("repeat-first")).toContainText("from Otto to Otto's chat");
     await turnOn(page);
@@ -1358,7 +1361,7 @@ test.describe("Repeat this brief", () => {
     await openCard(page);
     await turnOn(page);
     await run(page, 1_000);
-    await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+    await pickFrom(card(page).getByLabel("Bot"), "Otto");
     await turnOn(page);
     expect(await writes(page)).toEqual(["createBriefRoutine", "createBriefRoutine"]);
     expect((await sentOf(page))[1]).toMatchObject({ input: { botId: "otto" } });
@@ -1515,6 +1518,48 @@ test.describe("Repeat this brief", () => {
     );
   });
 
+  for (const size of SIZES)
+    test(`#5148: the card's choices open whole over the chat, keep their place as it scrolls, and close alone, ${size.name}`, async ({
+      page,
+    }) => {
+      await open(page, "dark", size);
+      await change(page, "no-routine");
+      await openCard(page);
+      const bot = card(page).getByRole("button", { name: /^Bot: / });
+      const menu = page.getByRole("menu");
+      /** Whether the menu stands right over or under its field, no wider than the window. */
+      const placed = async () => {
+        const list = (await menu.boundingBox())!;
+        const field = (await bot.boundingBox())!;
+        const gap = Math.max(list.y - (field.y + field.height), field.y - (list.y + list.height));
+        return gap > 0 && gap < 20 && list.x >= 0 && list.x + list.width <= size.width;
+      };
+      await bot.click();
+      expect(await placed()).toBe(true);
+      // Nothing cuts a row off or covers it.
+      const rows = await menu.getByRole("menuitemradio").all();
+      expect(rows.length).toBeGreaterThan(3);
+      for (const row of rows) await row.click({ trial: true });
+      await picture(page, `brief-repeat-bot-open-dark-${size.name}.png`);
+      const before = (await bot.boundingBox())!.y;
+      const chat = (await page.getByTestId("transcript").boundingBox())!;
+      await page.mouse.move(chat.x + 4, chat.y + chat.height / 2);
+      await page.mouse.wheel(0, -30);
+      await expect.poll(async () => (await bot.boundingBox())!.y).not.toBe(before);
+      await expect.poll(placed).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(card(page)).toBeVisible();
+      await expect(bot).toBeFocused();
+      // Out of sight, the field takes its list with it.
+      await page.setViewportSize({ width: size.width, height: 600 });
+      await bot.click();
+      await expect(menu).toBeVisible();
+      await page.getByTestId("transcript").evaluate((each) => each.scrollTo({ top: 0 }));
+      await expect(bot).not.toBeInViewport();
+      await expect(menu).toHaveCount(0);
+    });
+
   test("nothing leaves the card or the line at 390 px with the longest names", async ({ page }) => {
     const longest = "Marlow-the-Morning-Briefing-Bot-For-Everything";
     for (const started of [false, true]) {
@@ -1525,12 +1570,13 @@ test.describe("Repeat this brief", () => {
       await openCard(page);
       for (const day of ["Saturday", "Sunday"])
         await card(page).getByRole("button", { name: day }).click();
-      await card(page).getByLabel("Time zone").selectOption("America/Bahia_Banderas");
+      await pickFrom(card(page).getByLabel("Time zone"), "Bahia Banderas");
       if (started) await expect(card(page)).toContainText(`${longest}'s chat`);
       else
-        await card(page)
-          .getByLabel("Bot")
-          .selectOption({ label: "Quartermaster of the Family Calendar and Errands" });
+        await pickFrom(
+          card(page).getByLabel("Bot"),
+          "Quartermaster of the Family Calendar and Errands",
+        );
       expect(await pastEdge(page, "repeat-card")).toEqual([]);
       await turnOn(page);
       expect(await pastEdge(page, "repeat")).toEqual([]);
@@ -1551,7 +1597,7 @@ test.describe("Repeat this brief", () => {
       await change(page, "no-routine");
       if (older) await change(page, "no-guards");
       await openCard(page);
-      await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+      await pickFrom(card(page).getByLabel("Bot"), "Otto");
       await turnOn(page);
       await expect(card(page).getByTestId("repeat-first")).toContainText("Not confirmed.");
       const reads = (await sentOf(page, true)).filter((each) => each.type === "readBotRoutines");
@@ -1679,7 +1725,7 @@ test.describe("Repeat this brief", () => {
         await open(page, "dark", SIZES[0], "&briefon=omitted-pause");
         await change(page, "no-routine");
         await openCard(page);
-        await card(page).getByLabel("Bot").selectOption({ label: name });
+        await pickFrom(card(page).getByLabel("Bot"), name);
         await turnOn(page);
         await expect(card(page).getByTestId("repeat-first")).toContainText("Not confirmed.");
         await run(page, 1_000);
@@ -1701,7 +1747,7 @@ test.describe("Repeat this brief", () => {
       page,
     }) => {
       await otherBot(page, "lost");
-      await card(page).getByLabel("Bot").selectOption({ label: "Marlow" });
+      await pickFrom(card(page).getByLabel("Bot"), "Marlow");
       await turnOn(page);
       await expect(notice(page)).toContainText("Next brief tomorrow at 1:40 PM.");
       const [first, next] = await creates(page);
@@ -1717,11 +1763,11 @@ test.describe("Repeat this brief", () => {
       await otherBot(page, "unlisted");
       await run(page, 1_000);
       const bot = card(page).getByLabel("Bot");
-      await bot.selectOption({ label: "Marlow" });
+      await pickFrom(bot, "Marlow");
       await turnOn(page);
       await expect(card(page)).toContainText("Not confirmed.");
       await run(page, 1_000);
-      await bot.selectOption({ label: "Otto" });
+      await pickFrom(bot, "Otto");
       await turnOn(page);
       await expect(notice(page)).toContainText("in Otto's chat.");
       expect((await creates(page)).map((each) => each.input.botId)).toEqual(["otto", "marlow"]);
@@ -1870,7 +1916,7 @@ test.describe("Repeat this brief", () => {
         await open(page, "dark", SIZES[0], `&briefon=${mode}`);
         await change(page, "no-routine");
         await openCard(page);
-        await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+        await pickFrom(card(page).getByLabel("Bot"), "Otto");
         await card(page).getByRole("button", { name: "Turn on" }).click();
         await run(page, 350);
         expect(await creates(page)).toHaveLength(1);
@@ -1895,7 +1941,7 @@ test.describe("Repeat this brief", () => {
       await open(page, "dark", SIZES[0]);
       await change(page, "no-routine");
       await openCard(page);
-      await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+      await pickFrom(card(page).getByLabel("Bot"), "Otto");
       await card(page).getByRole("button", { name: "Turn on" }).click();
       await run(page, 350);
       await page.evaluate((chat) => {
@@ -1924,7 +1970,7 @@ test.describe("Repeat this brief", () => {
       await run(page, 100);
       await change(page, "new-brief");
       await page.getByRole("button", { name: "Repeat this brief" }).click();
-      await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+      await pickFrom(card(page).getByLabel("Bot"), "Otto");
       await card(page).getByRole("button", { name: "Turn on" }).click();
       await run(page, 1500);
       const sent = await creates(page);
@@ -1945,7 +1991,7 @@ test.describe("Repeat this brief", () => {
       await run(page, 300);
       await expect(card(page)).toHaveCount(0);
       await openCard(page);
-      await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+      await pickFrom(card(page).getByLabel("Bot"), "Otto");
       await turnOn(page);
       const sent = await creates(page);
       expect(sent).toHaveLength(2);
@@ -1960,7 +2006,7 @@ test.describe("Repeat this brief", () => {
       await open(page, "dark", SIZES[0], "&briefon=lost");
       await change(page, "no-routine");
       await openCard(page);
-      await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+      await pickFrom(card(page).getByLabel("Bot"), "Otto");
       await card(page).getByRole("button", { name: "Turn on" }).click();
       await card(page).getByLabel("Bot").focus();
       await page.keyboard.press("Escape");

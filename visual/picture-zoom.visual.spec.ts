@@ -3,7 +3,7 @@
 // 1440 and phone width. The scene is `artifact-picture` (apps/desktop/src/fixture/bot-files.ts),
 // its screenshot made up and drawn in the fixture (bot-screenshot.ts). A picture handed over as a
 // file is a gateway's (`gateway=on`): the engine draws one in the conversation.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -281,6 +281,97 @@ test.describe("picture zoom reopened", () => {
       "aria-pressed",
       "true",
     );
+  });
+});
+
+test.describe("picture zoom held", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  /** The picture's scale and corner, as drawn. */
+  const place = async (picture: Locator) => {
+    const [x, y, scale] = (await picture.evaluate((img) => img.style.transform))
+      .match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g)!
+      .map(Number);
+    return { x: x!, y: y!, scale: scale! };
+  };
+
+  test("#1512: zoomed by a key while it is held, the picture goes on from where it is", async ({
+    page,
+  }) => {
+    await inPane(page);
+    await body(page).focus();
+    await page.keyboard.press("Enter");
+    await viewer(page).getByRole("button", { name: "Actual size" }).click();
+    await expect(level(page, "viewer")).toHaveText("100%");
+    const frame = (await viewer(page).locator(".picture-zoom-frame").boundingBox())!;
+    const [x, y] = [frame.x + frame.width / 2, frame.y + frame.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 20, y, { steps: 4 });
+    await page.keyboard.press("+");
+    await expect(level(page, "viewer")).toHaveText("150%");
+    const picture = viewer(page).getByRole("img", { name: NAME });
+    const before = await place(picture);
+    await page.mouse.move(x + 30, y + 5);
+    await expect.poll(async () => (await place(picture)).x).toBeCloseTo(before.x + 10, 0);
+    const after = await place(picture);
+    expect(after.y).toBeCloseTo(before.y + 5, 0);
+    expect(after.scale).toBe(1.5);
+    await page.mouse.up();
+  });
+
+  test("#1512: let go outside its frame, the picture doesn't follow the pointer back in", async ({
+    page,
+  }) => {
+    await inPane(page);
+    await body(page).getByRole("button", { name: "Actual size" }).click();
+    await expect(level(page, "body")).toHaveText("100%");
+    const picture = body(page).locator("img");
+    const zoomFrame = body(page).locator(".picture-zoom-frame");
+    const box = (await zoomFrame.boundingBox())!;
+    const y = box.y + box.height / 2;
+    const before = await place(picture);
+    await page.mouse.move(box.x + 2, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 60, y);
+    await page.mouse.up();
+    await page.mouse.move(box.x + 40, y, { steps: 3 });
+    await page.mouse.move(box.x + 120, y + 30, { steps: 5 });
+    await settle(page);
+    expect(await place(picture)).toEqual(before);
+    await expect(zoomFrame).not.toHaveAttribute("data-dragging", "true");
+  });
+
+  test("#1512: after a pinch, the first press beside the picture closes the large view", async ({
+    page,
+  }) => {
+    await inPane(page);
+    await body(page).focus();
+    await page.keyboard.press("Enter");
+    const zoomFrame = viewer(page).locator(".picture-zoom-frame");
+    await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeVisible();
+    // Two fingers down and up again: the browser sends no click after them.
+    await zoomFrame.evaluate((frame) => {
+      const { left, top, width, height } = frame.getBoundingClientRect();
+      for (const type of ["pointerdown", "pointerup"])
+        for (const finger of [101, 102])
+          frame.dispatchEvent(
+            new PointerEvent(type, {
+              bubbles: true,
+              pointerId: finger,
+              pointerType: "touch",
+              clientX: left + width / 2 + (finger - 101) * 80,
+              clientY: top + height / 2,
+            }),
+          );
+    });
+    const [frame, picture] = [
+      (await zoomFrame.boundingBox())!,
+      (await viewer(page).getByRole("img", { name: NAME }).boundingBox())!,
+    ];
+    expect(picture.x - frame.x).toBeGreaterThan(8);
+    await page.mouse.click(frame.x + 4, frame.y + frame.height / 2);
+    await expect(viewer(page)).toHaveCount(0);
   });
 });
 

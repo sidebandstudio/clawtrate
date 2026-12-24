@@ -483,7 +483,6 @@ export function buildDesktopNotices(root = REPO_ROOT): NoticeEntry[] {
   const fontSet = new Set<string>(DESKTOP_FONT_PACKAGES.map((font) => font.pkg));
   const highlightedNames = new Set<string>([
     "pdfjs-dist",
-    "@novnc/novnc",
     "highlight.js",
     "lowlight",
     "@ungap/structured-clone",
@@ -513,13 +512,7 @@ export function buildDesktopNotices(root = REPO_ROOT): NoticeEntry[] {
       text: sanitizeText(note.text),
     }));
 
-  const highlightedOrder = [
-    "pdfjs-dist",
-    "lowlight",
-    "highlight.js",
-    "@novnc/novnc",
-    "@ungap/structured-clone",
-  ];
+  const highlightedOrder = ["pdfjs-dist", "lowlight", "highlight.js", "@ungap/structured-clone"];
   const highlightedEntries: NoticeEntry[] = [];
   for (const pkgName of highlightedOrder) {
     const pkg = allPackages.find((item) => item.name === pkgName);
@@ -527,9 +520,7 @@ export function buildDesktopNotices(root = REPO_ROOT): NoticeEntry[] {
     const displayName =
       pkg.name === "pdfjs-dist"
         ? `pdf.js (pdfjs-dist ${pkg.version})`
-        : pkg.name === "@novnc/novnc"
-          ? `noVNC ${pkg.version}`
-          : `${pkg.name} ${pkg.version}`;
+        : `${pkg.name} ${pkg.version}`;
     highlightedEntries.push({
       name: displayName,
       category: "libraries",

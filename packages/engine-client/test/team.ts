@@ -26,24 +26,38 @@ export async function say(who: Peer, key: string, text: string) {
 }
 
 /**
- * The same engine with a team: the owner's app, and Sam's, a Member or a Manager, whose own chat is
+ * The same engine with a team: the owner's app, and Sam's, in the role given, whose own chat is
  * `own`. With `asks` false the bot's program can't be held to ask first, so no Member can use it.
+ * `before`: a message in the owner's chat from a device nobody marked, sent before the team, or what
+ * changes the record while no engine has it open.
  */
-export async function team(asks = true, role: "member" | "manager" = "member") {
+export async function team(
+  asks = true,
+  role: "member" | "manager" | "owner" = "member",
+  before?: string | ((db: DatabaseSync, botId: string, home: string) => void),
+) {
   const { e, me, botId, key } = await alone();
   me.client.stop();
   await e.close();
   const path = join(e.home, "record.sqlite");
   const record = testRecord(path);
   const db = new DatabaseSync(path);
+  if (typeof before === "string") {
+    const { at } = db.prepare("SELECT max(occurred_at) AS at FROM events").get() as { at: number };
+    record.commit({
+      ...{ id: "before", kind: "message.send", payload: { taskId: key, text: before } },
+      ...{ at: at + 1, from: { allowed: "manage", owner: false } },
+    });
+  }
   addPerson(db, "sam", role);
   const credential = addDevice(record, db, "sam", [
     "read",
     "operate",
-    ...(role === "manager" ? (["manage"] as const) : []),
+    ...(role === "member" ? [] : (["manage"] as const)),
   ]);
   /** One of the owner's kind of devices, from before the team, that nobody was given. */
-  const unmarked = addDevice(record, db, null, ["read", "operate"]);
+  const unmarked = addDevice(record, db, null, ["read", "operate", "manage"]);
+  if (typeof before === "function") before(db, botId, e.home);
   db.close();
   record.close();
   const agent = { clock: { sleep }, capabilities: { asksEveryTime: asks } };
@@ -52,7 +66,7 @@ export async function team(asks = true, role: "member" | "manager" = "member") {
   await connected(owner.client);
   await connected(sam.client);
   const { key: own } = await sam.apply({ type: "newTask", botId, label: "Mine" });
-  await until(sam.client, (state) => row(state, own));
+  for (const { client } of [sam, owner]) await until(client, (state) => row(state, own));
   return { address: shared.address, owner, sam, credential, unmarked, botId, key, own };
 }
 

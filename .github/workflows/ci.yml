@@ -297,6 +297,16 @@ jobs:
       - run: pnpm package:mac
         env:
           CLAWTRATE_PACKAGE_HOST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
+      # The launch check builds its own app, signed ad hoc, and walks its window.
+      - run: pnpm check:packaged
+        timeout-minutes: 15
+      # What a failed check saw: Playwright's error context for each failed test.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-packaged-results
+          path: test-results/
+          retention-days: 3
 
   # A single spec or a website-only run needs one runner. Main uses five for the light
   # scenes left by a verified queue run. Full runs check the text records and rule checks,

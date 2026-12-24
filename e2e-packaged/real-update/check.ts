@@ -3,24 +3,37 @@
 // starts a real signed Clawtrate, which writes to the login keychain, and lets it replace
 // itself. It drives the app's own Settings → Updates calls over the Chrome DevTools
 // protocol, the one way in that a release build's fuses leave open, and checks that the
-// app downloads the feed's offer, inspects it, and restarts into it in place.
+// app downloads the feed's offer, inspects it, restarts into it in place, and has its window
+// open again.
 //
 //   node e2e-packaged/real-update/check.ts --app /Applications/Clawtrate.app --out <dir>
-//     [--expect <version>] [--probe <running-signature-probe binary>]
+//     [--expect <version>] [--probe <running-signature-probe binary>] [--window-closed]
+//
+// With --window-closed it closes the window before the restart, and the updated app has to come
+// back without one, its Dock icon as it was.
 //
 // It writes <out>/result.json and the app's output. Its `verdict` is `passed` when the app at
 // --app was replaced in place by the offered version, `inconclusive` when the feed offered a
-// newer release than --expect (a release published mid-run, say), and `failed` otherwise, any
-// other offer included.
-// It exits 1 only for `failed`.
+// newer release than --expect (a release published mid-run, say) or the check couldn't tell
+// whether the window is as it was, and `failed` otherwise, any other offer included.
+// It exits 1 only for `failed`, and not for the one that is a `warning` (`closedVerdict`).
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
-import { offerVerdict, remaining, withinLimit, type Verdict } from "./verdict.ts";
+import { closeWindow, dockIcon, listWindows } from "./mac.ts";
+import {
+  closedVerdict,
+  lookForWindow,
+  offerVerdict,
+  remaining,
+  updateVerdict,
+  withinLimit,
+  type Verdict,
+} from "./verdict.ts";
 
 // The app it restarts into is an ordinary launch, with the person's own folders.
 if (
@@ -39,6 +52,7 @@ const { values } = parseArgs({
     out: { type: "string" },
     expect: { type: "string" },
     probe: { type: "string" },
+    "window-closed": { type: "boolean", default: false },
   },
 });
 if (!values.app || !values.out) throw new Error("--app and --out are required");
@@ -47,6 +61,12 @@ const out = values.out;
 mkdirSync(out, { recursive: true });
 const executable = join(app, "Contents", "MacOS", "Clawtrate");
 const APP_ID = "dev.clawtrate.desktop";
+/**
+ * The folder a person's app keeps its data in, and the one the updated app is reopened in. The
+ * previous version gets it by name, since a debugging port alone would give it a temporary one:
+ * the updated app reads there how it was closed.
+ */
+const userData = join(homedir(), "Library", "Application Support", "Clawtrate");
 
 const result: Record<string, unknown> = { startedAt: new Date().toISOString() };
 const save = () => writeFileSync(join(out, "result.json"), JSON.stringify(result, null, 2) + "\n");
@@ -79,6 +99,15 @@ function mainPid(): number | null {
     appProcesses().find((p) => p.command === executable || p.command.startsWith(executable + " "))
       ?.pid ?? null
   );
+}
+
+/** Whether process `pid` holds the data folder, as the lock Chromium keeps there says. */
+function holdsData(pid: number): boolean {
+  try {
+    return readlinkSync(join(userData, "SingletonLock")).endsWith(`-${pid}`);
+  } catch {
+    return false;
+  }
 }
 
 async function until<T>(what: string, ms: number, probe: () => Promise<T | null> | T | null) {
@@ -183,8 +212,7 @@ async function main(): Promise<Verdict> {
     app,
   ]);
 
-  const userData = mkdtempSync(join(tmpdir(), "clawtrate-real-update-"));
-  // Through Launch Services, as a person opens it, with its own data folder and a debugging port.
+  // Through Launch Services, as a person opens it, with a debugging port.
   execFileSync("/usr/bin/open", [
     "-n",
     "-a",
@@ -301,6 +329,15 @@ async function drive(page: Page, pid: number): Promise<Verdict> {
   // The previous release's own requirement, which the replacement must meet.
   const requirement = /designated => (.+)/.exec(run("/usr/bin/codesign", ["-d", "-r-", app]))?.[1];
   result.previousRequirement = requirement ?? null;
+  // The app comes back with its window only where it had one.
+  const windowBefore = await lookForWindow(listWindows, pid, Date.now());
+  result.windowBefore = windowBefore;
+  // Closed, the app and the page this check speaks to run on.
+  const closedBefore =
+    values["window-closed"] && windowBefore.shown && (await closeWindow(pid))
+      ? { dock: dockIcon(pid) }
+      : null;
+  if (values["window-closed"]) result.closedBefore = closedBefore;
   log("restarting to update");
   const asked = Date.now();
   await page
@@ -330,6 +367,13 @@ async function drive(page: Page, pid: number): Promise<Verdict> {
   ]);
   const reopened = await until("the updated app to reopen", 60_000, mainPid).catch(() => null);
   result.reopened = reopened !== null;
+  // Before anything else is done with it: pressing or activating it could bring a window back.
+  const windowAfter =
+    reopened === null ? null : await lookForWindow(listWindows, reopened, Date.now());
+  result.windowAfter = windowAfter;
+  const dockAfter = values["window-closed"] && reopened !== null ? dockIcon(reopened) : null;
+  if (values["window-closed"]) result.dockAfter = dockAfter;
+  if (windowAfter) log(`window ${windowAfter.shown ? "shown" : "missing"} at ${windowAfter.ms} ms`);
   // The reopened process runs the replacement's code, not a copy started before the swap.
   const cdhash = (target: string) =>
     /^CDHash=([0-9a-f]+)$/m.exec(run("/usr/bin/codesign", ["-dvvv", target]))?.[1] ?? null;
@@ -339,19 +383,29 @@ async function drive(page: Page, pid: number): Promise<Verdict> {
     await sleep(5000);
     // The updated app got through its startup: the same process is still running.
     result.reopenedStayedOpen = mainPid() === reopened;
+    result.reopenedInSameData = holdsData(reopened);
     // A runner is discarded afterwards; still, stop only what this check started.
     for (const p of appProcesses()) spawnSync("/bin/kill", [String(p.pid)]);
   }
   // Passing needs the replacement, its signature meeting the previous release's requirement,
-  // and the updated app open again, running the replacement's code, and still open after startup.
-  const ok =
+  // and the updated app open again, running the replacement's code, still open after startup, and
+  // with its window as it was.
+  const inPlace =
     result.installedVersion === offered.state.version &&
     !!requirement &&
     (result.replacedSignature as string).includes("\nexit 0\n") &&
     result.reopenedRunsReplacement === true &&
     result.reopenedStayedOpen === true;
-  result.outcome = ok ? "updated in place" : "not updated in place";
-  return ok ? "passed" : "failed";
+  const update = { inPlace, pid: reopened, sameData: result.reopenedInSameData === true };
+  const answer = values["window-closed"]
+    ? closedVerdict({
+        ...update,
+        before: closedBefore,
+        after: windowAfter && { look: windowAfter, dock: dockAfter },
+      })
+    : updateVerdict({ ...update, before: windowBefore, after: windowAfter });
+  Object.assign(result, answer);
+  return answer.verdict;
 }
 
 main()
@@ -362,7 +416,7 @@ main()
     result.finishedAt = new Date().toISOString();
     save();
     log(`${verdict}: ${String(result.outcome)}`);
-    process.exitCode = verdict === "failed" ? 1 : 0;
+    process.exitCode = verdict === "failed" && result.warning !== true ? 1 : 0;
   })
   .catch((error: unknown) => {
     // Whatever this check opened is stopped by PID.

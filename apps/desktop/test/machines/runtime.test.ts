@@ -53,6 +53,7 @@ import {
   PHONE_HOST,
   PKG,
   seedBox,
+  showingNoKey,
   stampOf,
   tellsOfWait,
   until,
@@ -130,7 +131,7 @@ async function app(
     revokeWaitMs: 2_000,
     retryFirstMs,
     quietRetryMs: QUIET_MS,
-    ...(open ? { open } : {}),
+    open: showingNoKey(open),
     ...(restartRetryMs === undefined ? {} : { restartRetryMs }),
     ...(joinWaitMs === undefined ? {} : { joinWaitMs }),
     ...(giveUpMs === undefined ? {} : { giveUpMs }),
@@ -1695,6 +1696,16 @@ describe("a machine reached over SSH", () => {
       });
       fake.say.phone = { code: 1, stdout: '{"refused":"key-gone"}\n' };
       expect(await ask(runtime)).toEqual({ kind: "no-key", why: "gone" });
+    });
+
+    it("#3617: says that the phone will wait to be marked, and why there is no code where none can be", async () => {
+      const { fake, runtime } = await inUse();
+      fake.say.phone = {
+        stdout: `${JSON.stringify({ code: PHONE_CODE, host: PHONE_HOST, expiresAt: "2026-12-10T12:05:00.000Z", waitsForMark: true })}\n`,
+      };
+      expect(await ask(runtime)).toMatchObject({ kind: "made", waitsForMark: true });
+      fake.say.phone = { code: 1, stdout: '{"refused":"mark-unconfirmable"}\n' };
+      expect(await ask(runtime)).toEqual({ kind: "no-mark", why: "unconfirmable" });
     });
 
     it("keeps the engine running first on Try again, which makes its Tailscale entry, then asks again", async () => {

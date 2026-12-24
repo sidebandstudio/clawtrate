@@ -770,7 +770,6 @@ test.describe("the status line", () => {
           ...state,
           connection: {
             ...state.connection,
-            fullPairing: true,
             scopes: ["operator.read", "operator.questions"],
             canOperate: false,
             canApprove: false,
@@ -1921,65 +1920,7 @@ test("F-467: Cmd/Ctrl+/ shows every keyboard shortcut; Escape closes the list an
 });
 
 test.describe("access", () => {
-  test("F-456: Request access asks once, shows the host's command and request id, and is never made silently", async ({
-    page,
-  }) => {
-    await open(page, "main", "&gateway=on");
-    const bar = page.getByRole("region", { name: "Access" });
-    await expect(bar).toContainText(
-      "Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.",
-    );
-    await expect(page.getByTestId("composer-input")).toHaveCount(0);
-    await bar.getByRole("button", { name: "Request access" }).click();
-    await expect(bar).toContainText("Waiting for the gateway's owner.");
-    await expect(bar.locator(".command code")).toHaveText(
-      "openclaw devices approve 7c41d09e-52b3-4e8a-9f10-3d6b2a7e9c41",
-    );
-    await expect(bar).toContainText("Request 7c41d09e");
-    // The gateway's answer is waited for continuously: no countdown, Check now or Cancel.
-    await expect(bar.getByTestId("access-wait")).toHaveText(
-      "This changes by itself as soon as the owner approves or denies the request, or it expires.",
-    );
-    await expect(bar.getByRole("button", { name: /Check now|Cancel request/ })).toHaveCount(0);
-    await expect(bar.getByRole("button", { name: "Copy approve command" })).toBeVisible();
-    await expect(bar.getByRole("button", { name: "Copy request id" })).toBeVisible();
-    await expect(announcer(page)).toHaveText("Access requested");
-  });
-
-  test("F-456: denied and expired requests keep the read tier and offer to ask again", async ({
-    page,
-  }) => {
-    await open(page, "access-denied");
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "The request was denied. Nothing changed. This device can still read.",
-    );
-    await expect(page.getByRole("button", { name: "Request again" })).toBeVisible();
-    await open(page, "access-expired");
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "The request expired before it was approved.",
-    );
-    await expect(page.getByRole("button", { name: "Request again" })).toBeVisible();
-  });
-
-  test("F-456: when access arrives the composer takes the bar's place and the strip says Access granted", async ({
-    page,
-  }) => {
-    await open(page, "access-granted");
-    // The scene grants access 300 ms after it opens, and the request's controls go with
-    // it. Focus one if it is still there; on a loaded machine it may already be gone.
-    await page
-      .getByRole("button", { name: "Copy request id" })
-      .focus({ timeout: 200 })
-      .catch(() => {});
-    await expect(page.getByTestId("status-strip")).toContainText(
-      "Access granted· you can send, stop and answer",
-    );
-    await expect(page.getByRole("region", { name: "Access" })).toHaveCount(0);
-    await expect(field(page)).toBeVisible();
-    await expect(announcer(page)).toHaveText("You can now send, stop and answer");
-  });
-
-  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for; Request access is the strip's", async ({
+  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for", async ({
     page,
   }) => {
     await open(page, "read-wait", "&gateway=on");
@@ -1994,15 +1935,8 @@ test.describe("access", () => {
       return note.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING;
     });
     expect(order).toBeTruthy();
-    // The note asks for nothing itself: the read-only strip under the chat carries Request access.
+    // The note asks for nothing.
     await expect(note.getByRole("button")).toHaveCount(0);
-    await page
-      .getByRole("region", { name: "Access" })
-      .getByRole("button", { name: "Request access" })
-      .click();
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "Waiting for the gateway's owner.",
-    );
   });
 
   test("#4212: on the engine, a read-only device is told it can read a bot's approvals and questions but not answer them", async ({

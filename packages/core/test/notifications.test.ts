@@ -14,6 +14,8 @@ import {
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
   taskNotifies,
+  waitingNotices,
+  waitingWords,
   type NoticeState,
   type NoticeView,
   type QuietHours,
@@ -965,5 +967,78 @@ describe("notifications on this device (F-788)", () => {
     notifier.update(state(one(A, running())), true);
     notifier.update(state(one(A, task(A, { status: "waiting", waitingFor: "question" }))), true);
     expect(shown.map((each) => each.event)).toEqual(["question"]);
+  });
+});
+
+describe("#3617: another person's chat on an engine several share", () => {
+  const asking = { requestId: "r1", kind: "question" as const, prompt: "Which?", createdAt: 1 };
+  const own = task("agent:marlow:a", { status: "running" });
+  const running: Task = { ...own, cantWrite: true };
+  const told = (before: Task, after: Task) =>
+    noticesBetween(state({ marlow: [before] }), state({ marlow: [after] }), VIEW).map(
+      ({ event }) => event,
+    );
+
+  it("#3617: how a run ended there notifies nobody else, and what waits there for someone else neither", () => {
+    for (const status of ["done", "failed"] as const)
+      expect(told(running, { ...running, status })).toEqual([]);
+    const theirs: Task = { ...running, waitsForOthers: true };
+    expect(told(running, theirs)).toEqual([]);
+    expect(told(theirs, { ...theirs, status: "idle" })).toEqual([]);
+    // One's own chat, on the same engine.
+    expect(told(own, { ...own, status: "done" })).toEqual(["finished"]);
+    expect(told(own, { ...own, status: "failed" })).toEqual(["failed"]);
+    expect(told(own, { ...own, status: "waiting", waitingFor: "question", asking })).toEqual([
+      "question",
+    ]);
+  });
+
+  it("#3617: an approval there notifies whoever may give it, also after a question that isn't theirs", () => {
+    const approval = { ...asking, requestId: "r2", kind: "approval" as const };
+    const mine: Task = { ...running, status: "waiting", waitingFor: "approval", asking: approval };
+    expect(told(running, mine)).toEqual(["approval"]);
+    expect(told({ ...running, waitsForOthers: true }, mine)).toEqual(["approval"]);
+    // Its end after their yes is news for the person whose chat it is.
+    expect(told(mine, { ...running, status: "done" })).toEqual([]);
+  });
+
+  it("#3617: a question that becomes this person's own notifies them, its run still going or over", () => {
+    const mine: Task = { ...own, status: "waiting", waitingFor: "question", asking };
+    for (const status of ["running", "idle"] as const)
+      expect(told({ ...running, status, waitsForOthers: true }, mine)).toEqual(["question"]);
+  });
+});
+
+describe("what waits for the person now", () => {
+  const asking = { requestId: "q1", kind: "question", prompt: "Which?", createdAt: 7 } as const;
+  const waits = task(A, { status: "waiting", waitingFor: "question", asking });
+  const slack = { serviceWaits: [{ seq: 4, stands: "post", at: 3 }] } as unknown as Partial<Task>;
+
+  it("#5081: open requests and what waits from Slack or Discord, the longest first, each with today's own words", () => {
+    const over = [
+      task("agent:pip:c", { status: "done" }),
+      task("agent:pip:d", { status: "failed" }),
+    ];
+    const all = state({ marlow: [waits], pip: [task(B, slack), running("agent:pip:e"), ...over] });
+    const waiting = waitingNotices(all)!;
+    expect(waiting.map(({ at }) => at)).toEqual([3, 7]);
+    const [live] = noticesBetween(state({ marlow: [running()] }), state({ marlow: [waits] }), VIEW);
+    expect(waiting[1]!.notice).toEqual(live);
+    expect(waiting[0]!.notice).toMatchObject({
+      ...{ title: "Pip", body: `Plan the launch\n${NOTICE_WORDS.approval}` },
+      ...{ card: "approval", requestId: "service-4", taskKey: B },
+    });
+  });
+
+  it("#5081: unknown until the tasks are read on the connection open now", () => {
+    expect(waitingNotices(state({ marlow: [waits] }, { status: "disconnected" }))).toBeNull();
+    const before = { gatewayId: GATEWAY, connectedAt: 1 };
+    expect(waitingNotices(state({ marlow: [waits] }, { connectedAt: 2, read: before }))).toBeNull();
+    expect(waitingNotices(state({}))).toEqual([]);
+  });
+
+  it("#5081: several say how many, and on how many computers past one", () => {
+    expect(waitingWords(3, 1)).toBe("3 things need you.");
+    expect(waitingWords(3, 2)).toBe("3 things need you on 2 computers.");
   });
 });

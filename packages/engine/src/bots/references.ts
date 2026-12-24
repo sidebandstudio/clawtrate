@@ -25,6 +25,7 @@ import {
   BOT_FILE_MAX_BYTES,
   FILE_UNREADABLE,
   hasForbiddenControlCharacter,
+  REFERENCE_THERE,
   type ReferenceRead,
   type ReferenceNow,
   type ReferenceOrigin,
@@ -345,13 +346,16 @@ export function* copiedFiles(folder: string): Generator<void, CopiedReference[]>
  * past `BOT_FILE_MAX_BYTES`, a name of a file the person gave that the bot still has (`files`), in
  * any case or Unicode form, or one file too many of those it has. A file of that name the bot no
  * longer has as given, or one the person never gave, is replaced: the folder is theirs to give from.
- * One that can't be read is refused as a name taken: what it holds may still be the person's.
+ * One that can't be read is refused as a name taken: what it holds may still be the person's. With
+ * `onlyNew` nothing is ever replaced: whatever has that name there, whoever put it there, stays, and
+ * this one is refused with `REFERENCE_THERE`.
  */
 export function addReferenceFile(
   folder: string,
   name: string,
   text: string,
   files: readonly ReferenceFile[],
+  onlyNew = false,
 ): { hash: string; size: number } {
   if (!isName(name) || !isNewPlainName(name)) {
     throw new BotError("invalid", asMessage(REFERENCE_NAME_REFUSED));
@@ -362,6 +366,7 @@ export function addReferenceFile(
   if (size > BOT_FILE_MAX_BYTES) {
     throw new BotError("too-large", asMessage(REFERENCE_TOO_LARGE));
   }
+  if (onlyNew) refuseIfThere(folderOf(folder, true)!, name);
   const had = files.filter((file) => !file.missing);
   if (had.some((file) => foldedName(file.name) === foldedName(name))) {
     throw new BotError("exists", asMessage(referenceTaken(name)));
@@ -370,8 +375,16 @@ export function addReferenceFile(
     throw new BotError("invalid", asMessage(REFERENCE_TOO_MANY));
   const folders = folderOf(folder, true)!;
   keepWhatMayBeTheirs(folders, name);
-  writeFile(folders, name, text);
+  // Looked at again just before it takes its place: the bot may be writing there too.
+  writeFile(folders, name, text, onlyNew ? () => refuseIfThere(folders, name) : undefined);
   return { hash: hashText(text), size };
+}
+
+/** Refuses a file under `name` while anything has that name in `folders`, by how a folder compares. */
+function refuseIfThere(folders: Folder[], name: string): void {
+  const there = readdirSync(folders.at(-1)!.path);
+  if (there.some((each) => foldedName(each) === foldedName(name)))
+    throw new BotError("exists", asMessage(REFERENCE_THERE));
 }
 
 /**

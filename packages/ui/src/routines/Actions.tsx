@@ -16,7 +16,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { Note } from "../bots/parts.tsx";
+import { Note, Select } from "../bots/parts.tsx";
 import { type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { draftOf } from "./draft.ts";
@@ -151,8 +151,9 @@ export function useRoutineActions(
     [bridge, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
+  /** Whether the run started. */
   const runNow = useCallback(
-    async (routine: Routine, pastWeek = false) => {
+    async (routine: Routine, pastWeek = false): Promise<boolean> => {
       putRun(routine.id, { status: "starting" });
       let result: RoutineRunNow;
       try {
@@ -170,7 +171,7 @@ export function useRoutineActions(
         putRun(routine.id, null);
         queued.current.add(routine.id);
         announce(`Queued ${routine.name}`);
-        return;
+        return true;
       }
       putRun(
         routine.id,
@@ -191,6 +192,7 @@ export function useRoutineActions(
           setTimeout(() => putRun(routine.id, null), 4000),
         );
       }
+      return false;
     },
     [bridge, announce, listedOn, gatewayId, target, connectedAt],
   );
@@ -255,7 +257,7 @@ export function routineEntries(
         void actions.setEnabled(routine, !routine.enabled);
       },
     });
-  if (want("run"))
+  if (want("run") && !routine.cantReword)
     entries.push({
       kind: "item",
       label: routine.enabled ? "Run now" : "Run once now",
@@ -739,21 +741,21 @@ function ZoneDialog({
           )}
           <div className="r-field">
             <label htmlFor="r-zone">Time zone</label>
-            <select
-              className="b-select"
-              id="r-zone"
-              data-b-focus=""
+            <Select
+              label="Time zone"
+              labelShown={false}
+              field={{ id: "r-zone", "data-b-focus": "" }}
               value={zone}
               disabled={busy || !!result}
-              onChange={(event) => setZone(event.target.value)}
-            >
-              <option value="auto">Auto-detect ({zoneCity(viewerZone())})</option>
-              {Intl.supportedValuesOf("timeZone").map((each) => (
-                <option key={each} value={each}>
-                  {zoneCity(each)} ({each})
-                </option>
-              ))}
-            </select>
+              choices={[
+                { value: "auto", label: `Auto-detect (${zoneCity(viewerZone())})` },
+                ...Intl.supportedValuesOf("timeZone").map((each) => ({
+                  value: each,
+                  label: `${zoneCity(each)} (${each})`,
+                })),
+              ]}
+              onChoose={setZone}
+            />
           </div>
           <p className="r-hint">
             {changes.length > 0

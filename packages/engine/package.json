@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./control": "./src/control-client.ts",
     "./calls": "./src/calls/on.ts",
+    "./people": "./src/devices/people-on.ts",
     "./computer": "./src/computer.ts",
     "./computer-name": "./src/computer-name.ts",
     "./computer-stop-words": "./src/computer-stop-words.ts",
@@ -18,6 +19,7 @@
     "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
     "./subscription-name": "./src/wire/subscription-name.ts",
+    "./key-check": "./src/key-check.ts",
     "./key-words": "./src/key-words.ts",
     "./schedule-words": "./src/checkins/schedule-words.ts",
     "./version": "./src/version.ts",
@@ -29,6 +31,7 @@
     "./file-not-removed": "./src/tools/file-not-removed.ts",
     "./safe-file-name": "./src/safe-file-name.ts",
     "./delete-words": "./src/bots/delete-words.ts",
+    "./ask-words": "./src/bots/ask-words.ts",
     "./update-words": "./src/update-words.ts"
   },
   "scripts": {

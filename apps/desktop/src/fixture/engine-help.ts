@@ -3,7 +3,13 @@
 // Asked about a bot, its Claude Code is signed out and the run failed for it; asked about none,
 // Claude Code is ready and Codex isn't installed. `enginehelp=<state>` in the address answers with
 // one other state instead (`ENGINE_HELP_STATES`). Every name here is made up.
-import type { ClawtrateState, HelpCheck, HelpState, HelpSubject } from "@clawtrate/core";
+import {
+  chatsOwnModel,
+  type ClawtrateState,
+  type HelpCheck,
+  type HelpState,
+  type HelpSubject,
+} from "@clawtrate/core";
 import type { HelpAnswer } from "@clawtrate/engine/wire";
 // Only Get help's words: the client's whole index would load the engine's wire, which needs
 // Intl.Segmenter as it loads, and some scenes take that away.
@@ -20,6 +26,7 @@ export const ENGINE_HELP_STATES = [
   "gone",
   "moved",
   "folder",
+  "model",
   "away",
   "there-signed-out",
   "elsewhere",
@@ -44,6 +51,7 @@ const CLAUDE = {
 } as const;
 const SUBSCRIPTION = { id: "claude", name: "Claude Code", homeChanged: false, out: null };
 const LAPTOP = "Spare laptop";
+const MISSING_FOLDER = "/Volumes/Work/Clawtrate/bots/otto";
 
 /** The answer about a bot for `state`: its program and subscription as that state has them. */
 function botAnswer(subject: HelpSubject, state: EngineHelpState | null): HelpAnswer {
@@ -56,6 +64,7 @@ function botAnswer(subject: HelpSubject, state: EngineHelpState | null): HelpAns
       status: "failed" as const,
       failureKind: "not-signed-in" as const,
       resetsAt: null,
+      elsewhere: false,
     },
   };
   switch (state) {
@@ -81,6 +90,13 @@ function botAnswer(subject: HelpSubject, state: EngineHelpState | null): HelpAns
       };
     case "folder":
       return { agents: [ready], bot: { ...bot, folderMissing: true }, lowOnSpace: false };
+    case "model":
+      return {
+        agents: [ready],
+        bot,
+        lowOnSpace: false,
+        ...(turn && { turn: { ...turn.turn, failureKind: "model-refused" as const } }),
+      };
     case "away":
       return {
         agents: [there],
@@ -124,6 +140,7 @@ export function engineHelp(
 ): HelpState {
   const asked = stateOf();
   const viewer = helpViewer(state.connection);
+  const bot = state.bots.find((each) => each.id === subject?.botId);
   const checks: HelpCheck[] =
     asked === "older"
       ? [olderEngineCheck(viewer.computer)]
@@ -140,6 +157,8 @@ export function engineHelp(
                 }
               : botAnswer(subject, asked),
             viewer,
+            bot && (asked === "folder" ? { ...bot, missingFolder: MISSING_FOLDER } : bot),
+            chatsOwnModel(state, subject?.botId, subject?.run?.key),
           );
   return {
     status: "ready",

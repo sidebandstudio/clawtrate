@@ -82,6 +82,8 @@ export function questionCard(request: AgentRequest): QuestionCard {
     ordinary: true,
     sent: null,
     settledBy: [],
+    ...(request.you !== undefined && { you: request.you }),
+    ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),
   };
 }
 
@@ -241,6 +243,12 @@ function shownAction(request: AgentRequest, action: RequestAction): ApprovalActi
   return { ...rest, mail: { ...words, ...(shown && { files: shown }) } };
 }
 
+/** The computer an "Always allow" was given on, when it was another than the engine's own. */
+function givenOn({ answer }: AgentRequest): { on?: string } {
+  const on = (answer as { on?: unknown } | null)?.on;
+  return typeof on === "string" ? { on } : {};
+}
+
 export function approvalCard(request: AgentRequest, botId: string | null): ApprovalCard {
   const no = request.byOwner === true ? optionFor(request, "deny") : undefined;
   const asked = settingAsked(request.id);
@@ -285,10 +293,16 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       pluginId: null,
       toolName: null,
     },
-    ...(request.action === undefined ? {} : { action: shownAction(request, request.action) }),
+    // A draft is what its card shows; the request is any engine tool's otherwise, with no action.
+    ...(request.action?.draft !== undefined
+      ? { draft: request.action.draft }
+      : request.action && {
+          action: { ...shownAction(request, request.action), ...givenOn(request) },
+        }),
     ...(request.ownerOnly === true && { ownerOnly: true }),
     ...(request.accountsClosed === true && { accountsClosed: true }),
     ...(request.byOwner === true && { byOwner: true }),
+    ...(request.mailState !== undefined && { mailState: request.mailState }),
     ...(request.ruleAsked === true && { ruleAsked: true }),
     ...asked,
     ...(declineLabel !== undefined && { declineLabel }),

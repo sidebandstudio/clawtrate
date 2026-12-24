@@ -11,20 +11,25 @@ import {
   type EngineUpdateState,
   type FoundMachine,
   type KeptMachineEntry,
+  type KeyFound,
   type KeyMissing,
+  type MarkMissing,
   type MachineCheck,
   type MachineResult,
   type OtherComputer,
   type OtherComputerAnswer,
   type OtherComputerPhoneCode,
+  removalUnsure,
   wayBack,
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { letsPhonesIn, runsComputer } from "../access.ts";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import {
+  marksOnOf,
   PhoneCodeSheet,
   PhoneQr,
   PHONE_SHEET_WORDS,
@@ -41,8 +46,9 @@ import {
   useJoinedPhone,
 } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
+import { homeInside, otherInside } from "../computer-title.ts";
 import { BringOverRow } from "../import/BringParts.tsx";
-import { hereOf } from "../format.ts";
+import { atStart, hereOf } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { JoinButtons, JoinWaiting } from "../JoinWait.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
@@ -52,6 +58,7 @@ import {
   againOf,
   type Again,
   EndedCard,
+  endedLineOf,
   OtherPhone,
   otherState,
   OTHER_WORDS,
@@ -66,20 +73,23 @@ import {
   useOpenOtherComputer,
   useSetupElsewhere,
   useCancelAgain,
+  unreachedWords,
   useTurnedAway,
   WaitCard,
 } from "../OtherComputer.tsx";
+import { unmarkedListWords } from "../others-chat-words.ts";
 import { CommandLine } from "../ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf, type KeyWords } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { OwnMark } from "./OwnMark.tsx";
+import { cannotMark } from "./own-mark-words.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
 import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
-import { MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
+import { KEY_FOUND, MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
 import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
@@ -105,6 +115,8 @@ export type Machine = {
   state: "connected" | "trying" | "ended" | "offline" | null;
   /** Its session ended because another engine answers there now. */
   replaced?: true;
+  /** Not connected: its engine didn't show its key (`BotHome.keyFound`). */
+  keyFound?: KeyFound;
   /** Not connected yet, and still tried after its setup code (`BotHome.connecting`). */
   connecting?: true;
   /** This Mac's background engine, listed beside the app's own (`BotHome.thisMac`). */
@@ -119,7 +131,7 @@ export type Machine = {
 
 /** Its name as a row's title. */
 export const titleOf = (machine: Machine) =>
-  machine.kind === "here" ? sentence(machine.name) : machine.name;
+  machine.kind === "here" ? atStart(machine.name) : machine.name;
 
 /**
  * The focused machine comes first.
@@ -196,6 +208,7 @@ export function machinesOf(
               ? existing.state
               : "offline",
         ...(home.replaced && { replaced: home.replaced }),
+        ...(home.keyFound && { keyFound: home.keyFound }),
         ...(home.connecting && { connecting: home.connecting }),
         ...(home.thisMac && { thisMac: home.thisMac }),
         ...(kind === "here" && beside && { beside: true as const }),
@@ -257,6 +270,8 @@ export function stateOf(
   waiting: string | null,
 ): { tone?: "ok" | "danger"; word: string } | null {
   if (machine.state === "connected") return { tone: "ok", word: W.connectedWord };
+  if (machine.keyFound && machine.state !== "ended")
+    return { word: KEY_FOUND.list[machine.keyFound] };
   if (machine.state === "trying")
     return waiting === W.notConnected
       ? { tone: "danger", word: W.notConnected }
@@ -437,10 +452,17 @@ function AwayCard({
   const cancelAgain = useCancelAgain(machine.kind === "code");
   const enterLink = useEnterLink();
   const ended = machine.state === "ended";
-  const failed = ended && onConnectAgain ? again.failed : null;
+  const stopped = ended || machine.keyFound !== undefined;
+  const failed = stopped && onConnectAgain ? again.failed : null;
   const own = useCheckLine(connection, check);
   // Its check that ended is what failed: said once, with Connect again's own button.
   const checked = failed === null ? own : null;
+  /** Its engine didn't show its key: it takes the same button, and says why in its own words. */
+  const keyed =
+    machine.keyFound && !ended && !again.connecting && !checked && !failed
+      ? KEY_FOUND.words(machine.keyFound, homeInside(machine), machine.kind === "ssh", machine.name)
+      : null;
+  const command = failed ? failed.code : keyed && "code" in keyed ? keyed.code : undefined;
   // This Mac's background side, beside the app's own: what its bots do (#4124).
   const line = machine.thisMac
     ? `${W.keepsWorking}.`
@@ -471,7 +493,7 @@ function AwayCard({
     ? button(checked.label, checked.press)
     : again.connecting
       ? null
-      : ended
+      : stopped
         ? onConnectAgain &&
           (machine.kind === "code"
             ? button(OTHER_WORDS.pasteCode, onConnectAgain)
@@ -485,17 +507,19 @@ function AwayCard({
               () => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! }),
             )
           : switchable
-            ? button(W.switch, () => switchTo(machine), `${W.switch} to ${machine.name}`)
+            ? button(W.switch, () => switchTo(machine), `${W.switch} to ${homeInside(machine)}`)
             : null;
   // Beside Cancel, or under why it failed, the buttons have a row of their own.
-  const under = again.cancels || failed !== null;
+  const under = again.cancels || failed !== null || keyed !== null;
   return (
     <div className="facts settings-card" data-testid="machine-away">
       <div className="settings-card-row mh-away">
         <span className="settings-card-text">
-          {line && (
-            <span className={`settings-card-title${machine.kind === "here" ? " other-wrap" : ""}`}>
-              {line}
+          {(keyed || line) && (
+            <span
+              className={`settings-card-title${keyed || machine.kind === "here" ? " other-wrap" : ""}`}
+            >
+              {keyed?.title ?? line}
             </span>
           )}
           {bots !== null && <small>{bots}</small>}
@@ -504,6 +528,7 @@ function AwayCard({
           {ended && why !== null && !checked && !failed && !again.connecting && (
             <small>{why}</small>
           )}
+          {keyed && <small>{keyed.line}</small>}
           {failed && <AgainFailed words={failed} />}
         </span>
         <span className="mh-away-end">
@@ -520,12 +545,12 @@ function AwayCard({
           {!under && main}
         </span>
       </div>
-      {failed?.code && (
+      {command && (
         <div className="other-code">
-          <CommandLine command={failed.code} label="Copy command" />
+          <CommandLine command={command} label="Copy command" />
         </div>
       )}
-      {again.join && <JoinWaiting join={again.join} computer={machine.name} />}
+      {again.join && <JoinWaiting join={again.join} computer={homeInside(machine)} />}
       {under && (
         <div className="settings-card-row other-actions">
           {again.cancels &&
@@ -539,7 +564,8 @@ function AwayCard({
               onEnter={(link) =>
                 enterLink("otherComputerCancel", link, {
                   homeId: machine.homeId!,
-                  name: machine.name,
+                  name: homeInside(machine),
+                  listed: machine.name,
                   thisMac: machine.thisMac,
                 })
               }
@@ -592,10 +618,14 @@ function TerminalCard({
   );
 }
 
-/** A code the machine's engine didn't make: the package's `state`, or that its key is missing. */
+/**
+ * A code the machine's engine didn't make: the package's `state`, or that its key is missing, or
+ * that no device can be marked as the owner's there.
+ */
 export type Refused =
   | Extract<OtherComputerPhoneCode, { kind: "refused" }>["state"]
-  | `key-${KeyMissing["why"]}`;
+  | `key-${KeyMissing["why"]}`
+  | `mark-${MarkMissing["why"]}`;
 
 /**
  * What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install
@@ -620,6 +650,10 @@ export const refusalOf = (
       return { line: [key.gone(name)], button: "again", command: key.command } as const;
     case "key-unreadable":
       return { line: [key.unreadable(name)], button: "again", command: key.command } as const;
+    case "mark-unconfirmable":
+      return { line: [cannotMark("unconfirmable", name)], button: "again" } as const;
+    case "mark-not-administrator":
+      return { line: [cannotMark("not-administrator", name)], button: "again" } as const;
     default:
       return { line: [W.phoneFailed], button: "again" } as const;
   }
@@ -757,7 +791,9 @@ function MachinePhone({
             ? answer.state
             : answer.kind === "no-key"
               ? `key-${answer.why}`
-              : "failed",
+              : answer.kind === "no-mark"
+                ? `mark-${answer.why}`
+                : "failed",
       );
     };
     bridge
@@ -796,7 +832,7 @@ function MachinePhone({
           testId="machine-phone-sheet"
         >
           <PhoneCodeSheet
-            code={machineCode(code, target)}
+            code={{ ...machineCode(code, target), marksOn: marksOnOf(code, connection) }}
             machine={name}
             joined={joined}
             making={asking}
@@ -841,6 +877,7 @@ export function MachinePage({
   onGone,
   onClose,
   announce = null,
+  ownMark = false,
   phoneAsk,
   onPhoneAsked,
 }: {
@@ -864,6 +901,8 @@ export function MachinePage({
   onClose: () => void;
   /** Settings' announcer, for Paired devices and for what a press on its card did. */
   announce?: ((text: string) => void) | null;
+  /** Opened for this device's own row there (`OwnMark`). */
+  ownMark?: boolean;
   /** Settings › Your iPhone: press Connect a phone's Make a code (`usePressOnAsk`). */
   phoneAsk: number;
   onPhoneAsked: () => void;
@@ -877,10 +916,18 @@ export function MachinePage({
   const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
   // On this Mac's background bots: a command for what only the engine's own computer can do.
   const { sharingOff, letIn } = notYetOf(connection, botHomes);
-  const phoneTo = machine.kind === "code" ? other : sharingOff === null ? null : { name: here };
+  const phoneTo =
+    machine.kind === "code"
+      ? other && otherInside(other, connection.computer)
+      : sharingOff === null
+        ? null
+        : { name: here };
   const codes = machine.kind === "code" || connection.phoneCodes === true;
+  const runs = runsComputer(connection);
+  // Who may let no phone in is offered none here.
+  const lets = letsPhonesIn(connection);
   const phoneRow =
-    !live || letIn !== null
+    !live || !lets || letIn !== null
       ? null
       : codes && phoneTo
         ? "code"
@@ -894,7 +941,7 @@ export function MachinePage({
     if (phoneAsk !== 0 && phoneRow === null) onPhoneAsked();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phoneAsk, phoneRow]);
-  const card = { name: machine.name, here };
+  const card = { name: homeInside(machine), here };
   // The check the card of the computer in use reads: only its own.
   const own = ownCheck(connection);
   const entry =
@@ -918,13 +965,19 @@ export function MachinePage({
         : machine.state === "ended" && again.failed
           ? again.failed.title
           : machine.connecting
-            ? OTHER_WORDS.stillConnecting(machine.name)
+            ? OTHER_WORDS.stillConnecting(homeInside(machine))
             : (stateOf(machine, null)?.word ?? null),
     rests: !waits && !again.connecting && !machine.connecting && machine.state !== "trying",
     place: () => document.querySelector<HTMLElement>("#b-section-title"),
     announce,
   });
-  const nameRow = useComputerName({ computer: machine, announce, onGone });
+  const nameRow = useComputerName({
+    computer: { ...machine, name: homeInside(machine) },
+    announce,
+    onGone,
+  });
+  const unreached = machine.keyFound ? unreachedWords(connection) : null;
+  const keyed = unreached?.key ? unreached : null;
   const state = !machine.current ? (
     <AwayCard
       machine={machine}
@@ -935,9 +988,7 @@ export function MachinePage({
       why={
         machine.kind === "here" || entry?.removal || entry?.unfinished
           ? null
-          : (machine.kind === "code" ? OTHER_WORDS : W)[
-              machine.replaced ? "replacedLine" : "endedLine"
-            ]
+          : endedLineOf({ ...machine, ssh: machine.kind === "ssh" })
       }
       onConnectAgain={onlyRemove || machine.kind === "here" ? null : onConnectAgain}
       onInstall={onInstall}
@@ -958,7 +1009,7 @@ export function MachinePage({
       {live && <MoveBotsRow here={here} />}
       {live && <AllowMovesRow here={here} />}
     </div>
-  ) : machine.state === "trying" && other ? (
+  ) : machine.state === "trying" && other && !keyed ? (
     // A computer by setup code never reads a check over SSH.
     <WaitCard
       connection={connection}
@@ -966,9 +1017,10 @@ export function MachinePage({
       check={own}
       nameRow={nameRow}
     />
-  ) : machine.state === "ended" ? (
+  ) : machine.state === "ended" || keyed ? (
     <EndedCard
       other={card}
+      keyed={machine.state === "ended" ? null : keyed}
       ssh={machine.kind === "ssh"}
       connection={connection}
       check={own}
@@ -992,8 +1044,8 @@ export function MachinePage({
       </div>
       {nameRow}
       {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
-      {live && <BringOverRow name={machine.name} onClose={onClose} />}
-      {live && <AllowMovesRow here={machine.name} />}
+      {live && <BringOverRow name={homeInside(machine)} onClose={onClose} />}
+      {live && <AllowMovesRow here={homeInside(machine)} />}
     </div>
   ) : machine.state === "offline" && machine.homeId ? (
     <div className="facts settings-card">
@@ -1019,17 +1071,23 @@ export function MachinePage({
         <OwnMark
           key={machine.homeId ?? ""}
           here={here}
-          there={machine.thisMac || machine.kind === "here" ? here : machine.name}
+          there={isThisMac(machine) ? here : machine.name}
+          network={
+            isThisMac(machine)
+              ? shownComputer(connection.gatewayName ?? "") || undefined
+              : undefined
+          }
           // The app's only computer is in no list: its id is said alone.
           homeId={machine.homeId ?? botHomeId}
           connectedOn={
             live ? `${connection.gatewayId} ${connection.target} ${connection.hello}` : null
           }
           told={connection.marksTold}
+          opened={ownMark}
           announce={announce}
         />
       )}
-      {live && (
+      {live && lets && (
         <>
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
           {letIn !== null ? (
@@ -1078,20 +1136,24 @@ export function MachinePage({
               under={BACKGROUND_WORDS.sharingOffBack}
             />
           )}
-          <PairedDevices
-            machine={machine.kind === "here" ? here : machine.name}
-            canManage={connection.canManage}
-            botsSend={
-              connections?.accounts.some(({ bots }) =>
-                bots.some(({ send }) => send !== undefined),
-              ) === true
-            }
-            computer={shownComputer(connection.gatewayName ?? "") || undefined}
-            connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
-            needsWayBack={joining !== undefined && isThisMac(machine)}
-            announce={announce}
-          />
         </>
+      )}
+      {live && (runs || connection.canManage || connection.onlyReads) && (
+        <PairedDevices
+          machine={machine.kind === "here" ? here : homeInside(machine)}
+          canManage={connection.canManage}
+          unmarked={connection.onlyReads ? unmarkedListWords(connection) : undefined}
+          botsSend={
+            connections?.accounts.some(({ bots }) =>
+              bots.some(({ send }) => send !== undefined),
+            ) === true
+          }
+          computer={shownComputer(connection.gatewayName ?? "") || undefined}
+          connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
+          needsWayBack={joining !== undefined && isThisMac(machine)}
+          joined={connection.joined?.deviceId}
+          announce={announce}
+        />
       )}
       {onDetails && (
         <div className="facts settings-card">
@@ -1131,20 +1193,25 @@ export function MachinePage({
 const removesThisMac = ({ backgroundEngine: engine }: ConnectionState) =>
   engine?.app === "on" && engine.offer === undefined;
 /** Whether a machine's page offers Remove: this Mac's only while the bots live there. */
-const removable = (machine: Machine, connection: ConnectionState) =>
+export const removable = (machine: Machine, connection: ConnectionState) =>
   machine.kind !== "here" || (machine.current && removesThisMac(connection));
 /** Whether Remove takes this Mac's background engine from this app. */
 const isThisMac = (machine: Machine) => machine.thisMac === true || machine.kind === "here";
-/** What Remove calls it: this computer as a sentence names it, at the head of one. */
-const calledOf = (machine: Machine, here: string) =>
-  machine.kind === "here" ? sentence(here) : machine.name;
+/**
+ * What Remove calls it: this computer as a sentence names it, `start` at the head of one; any other,
+ * and one the person named, by its name.
+ */
+export const calledOf = (machine: Machine, here: string, start = false) => {
+  if (!isThisMac(machine) || machine.called !== undefined) return machine.name;
+  return start ? atStart(here) : here;
+};
 /** Where Remove takes it from: this app, for this Mac's background engine. */
-const fromOf = (machine: Machine, here: string) => (isThisMac(machine) ? W.thisApp : here);
+export const fromOf = (machine: Machine, here: string) => (isThisMac(machine) ? W.thisApp : here);
 
 /** What the bots run on, the first run's page, opened again. */
 function AgentsRow({ agents, onClose }: { agents: number; onClose: () => void }) {
   const { connection } = useClawtrateState();
-  if (!connection.canManage || agents === 0) return null;
+  if (!connection.canManage || !runsComputer(connection) || agents === 0) return null;
   return (
     <div>
       <button
@@ -1369,7 +1436,7 @@ export function RemoveSheet({
         )}
         {failed ? (
           <p id="machine-remove-line" className="form-error" role="alert">
-            {removeFailed(failed, name)}
+            {removeFailed(failed, name, calledOf(machine, here, true))}
           </p>
         ) : (
           <p id="machine-remove-line">
@@ -1405,7 +1472,7 @@ export function RemoveSheet({
                   {W.onlyHere(here)}
                 </button>
                 <InfoTip id={infoId} about={W.onlyHere(here)} />
-                <InfoCard id={infoId}>{W.onlyHereInfo(name)}</InfoCard>
+                <InfoCard id={infoId}>{W.onlyHereInfo(name, removalUnsure(failed))}</InfoCard>
               </span>
             )}
           </div>
@@ -1444,16 +1511,21 @@ export const entryKey = (machine: Machine) =>
  * connected yet is never said to be. `plain`: its name with no short code, as the answer names one.
  */
 export const anotherLine = (
-  { name: other, was, connecting }: Extract<OtherComputerAnswer, { kind: "another" }>,
+  {
+    name: other,
+    listed = other,
+    was,
+    connecting,
+  }: Extract<OtherComputerAnswer, { kind: "another" }>,
   name: string,
   plain = name,
 ) => {
-  const alike = other === plain;
-  if (was === "new") return alike ? W.codeAddedAlike(other) : W.codeAdded(other, name);
-  if (connecting) return alike ? W.codeUsedAlike(other) : W.codeUsed(other, name);
+  const alike = other === plain || listed === plain;
+  if (was === "new") return alike ? W.codeAddedAlike(plain) : W.codeAdded(other, name);
+  if (connecting) return alike ? W.codeUsedAlike(plain) : W.codeUsed(other, name);
   if (was === "connected")
-    return alike ? W.codeConnectedAlike(other) : W.codeConnected(other, name);
-  return alike ? W.codeReconnectedAlike(other) : W.codeReconnected(other, name);
+    return alike ? W.codeConnectedAlike(plain) : W.codeConnected(other, name);
+  return alike ? W.codeReconnectedAlike(plain) : W.codeReconnected(other, name);
 };
 
 type At =
@@ -1476,6 +1548,8 @@ type At =
        * the machine apart only where it has no id.
        */
       phone?: { ask: number; name: string };
+      /** Opened for this device's own row, which takes the keyboard. */
+      ownMark?: true;
     };
 
 /**
@@ -1490,6 +1564,7 @@ export function useEngineMachines({
   onClose,
   announce = null,
   initialMachine = null,
+  initialOwnMark = false,
   phoneAsk,
   onPhone,
   machineAsk = null,
@@ -1503,6 +1578,8 @@ export function useEngineMachines({
   announce?: ((text: string) => void) | null;
   /** Open directly on this machine's page when present in the list. */
   initialMachine?: Machine["kind"] | null;
+  /** Open on the page of the computer the bots live on, at this device's own row (`OwnMark`). */
+  initialOwnMark?: boolean;
   /** Your iPhone's presses, counted: each opens the bots' machine's page and its code. */
   phoneAsk: number;
   /** Your iPhone pressed on the list: Settings counts it. */
@@ -1559,9 +1636,21 @@ export function useEngineMachines({
   const canWork =
     connection.engine === true &&
     connection.canManage &&
+    runsComputer(connection) &&
     connection.status === "connected" &&
     botsElsewhere === true;
   const [removingWork, setRemovingWork] = useState(false);
+  // No longer for this person: what was open for it closes.
+  if (!runsComputer(connection) && (at.page === "add" || removingWork)) {
+    if (at.page === "add") setAt({ page: "list", added: true });
+    setRemovingWork(false);
+  }
+  const [toOwnMark, setToOwnMark] = useState(initialOwnMark);
+  if (toOwnMark) {
+    setToOwnMark(false);
+    const { kind, homeId } = machines.find((each) => each.current)!;
+    setAt({ page: "machine", kind, homeId, ownMark: true });
+  }
   const [phoneAsked, setPhoneAsked] = useState(phoneAsk);
   if (phoneAsked !== phoneAsk) {
     setPhoneAsked(phoneAsk);
@@ -1610,7 +1699,9 @@ export function useEngineMachines({
   const adds = at.page === "add" && botsElsewhere === true;
   const page = shown || working || adds ? at : ({ page: "list" } as const);
   const living = machines.find((each) => each.current)!;
-  const home = living.kind === "here" ? sentence(here) : living.name;
+  // A sentence names this computer "this Mac", raised only at its head; another by its name as it is.
+  const home = isThisMac(living) ? here : living.name;
+  const homeAtStart = isThisMac(living) ? atStart(here) : living.name;
   // A computer connected with a setup code is the one in use now: Add is done, so the list shows it.
   // Only once its sheets are closed, or Add could not take the keyboard back behind them.
   const livingKey = living.homeId ?? living.kind;
@@ -1642,7 +1733,9 @@ export function useEngineMachines({
             : was,
         );
       },
-      homeId ? { homeId, name: machine.name, thisMac: machine.thisMac } : undefined,
+      homeId
+        ? { homeId, name: homeInside(machine), listed: machine.name, thisMac: machine.thisMac }
+        : undefined,
     );
   };
   if (
@@ -1671,7 +1764,7 @@ export function useEngineMachines({
   const onGone = () => {
     if (!shown) return;
     setRemoving(null);
-    setRemoved({ line: W.gone(calledOf(shown, here)), lingerOffCommand: null });
+    setRemoved({ line: W.gone(calledOf(shown, here, true)), lingerOffCommand: null });
     setAt({ page: "list" });
   };
   const sheets = (
@@ -1770,7 +1863,7 @@ export function useEngineMachines({
       foot: null,
       body: (
         <>
-          <AddPage home={home} onSsh={openSetup} />
+          <AddPage home={home} homeAtStart={homeAtStart} onSsh={openSetup} />
           {refusal}
           {sheets}
         </>
@@ -1807,13 +1900,13 @@ export function useEngineMachines({
           ),
         };
   if (page.page === "list" || !shown) return list;
-  const name = shown.kind === "here" ? sentence(shown.name) : shown.name;
+  const name = shown.kind === "here" ? atStart(shown.name) : shown.name;
   const version = shown.current ? connection.serverVersion : null;
   // Only the computer in use has details: once it isn't, its page is shown.
   if (page.page === "details" && shown.current)
     return {
       title: W.details,
-      back: back({ page: "machine", kind: shown.kind, homeId: shown.homeId }, name),
+      back: back({ page: "machine", kind: shown.kind, homeId: shown.homeId }, homeInside(shown)),
       foot: null,
       body: (
         <dl className="facts" data-testid="gateway-facts">
@@ -1879,6 +1972,7 @@ export function useEngineMachines({
           onGone={onGone}
           onClose={onClose}
           announce={announce}
+          ownMark={page.ownMark === true}
           phoneAsk={page.phone?.ask ?? 0}
           onPhoneAsked={() => setAt({ page: "machine", kind: shown.kind, homeId: shown.homeId })}
         />

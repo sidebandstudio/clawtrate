@@ -136,7 +136,7 @@ import {
   workingBots,
   type UpdatePress,
 } from "../presentation/engine-update.ts";
-import { Usage, USAGE_TITLE } from "./Usage.tsx";
+import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
@@ -832,13 +832,7 @@ function GatewayDetails({
       {marking?.row && <OwnMarkRow row={marking.row} onPress={press} />}
       <Hosted>
         <View style={{ gap: S["space-5"] }}>
-          <Access
-            connection={connection}
-            testID="settings-access"
-            cleartextShown
-            stamp={stamp}
-            briefReadOnly
-          />
+          <Access connection={connection} testID="settings-access" briefReadOnly />
           {engineSession && <ForgetComputer computer={machine!} destructive />}
           {marking?.sheet && (
             <OwnMarkSheet sheet={marking.sheet} onPress={press} onClose={() => press("close")} />
@@ -916,6 +910,7 @@ export function Settings({
   layout,
   fullScreen = false,
   onStack = false,
+  atOwnMark = false,
   stackComputer,
 }: {
   appearance: Appearance;
@@ -937,6 +932,8 @@ export function Settings({
   fullScreen?: boolean;
   /** A sheet screen on the app's stack, not a modal of its own. */
   onStack?: boolean;
+  /** Opened at this device's own row: the page of the computer its chats are on (`OthersChat`). */
+  atOwnMark?: boolean;
   stackComputer?: RefObject<Runtime | null>;
   visible: boolean;
   onClose: () => void;
@@ -949,6 +946,13 @@ export function Settings({
   const [choice, setChoice] = useState<Runtime | null>(null);
   const { c, scheme } = useTheme();
   const [route, setRoute] = useState<string[]>([]);
+  const atMark = visible && atOwnMark;
+  const [shownAtMark, setShownAtMark] = useState(false);
+  if (atMark !== shownAtMark) {
+    setShownAtMark(atMark);
+    // The path the Computers row and this computer's row would take, so Back goes through them.
+    if (atMark) setRoute(["gateways", multiple ? `machine-${home.generation}` : "gateway"]);
+  }
   const pathEnd = route.at(-1) ?? null;
   const detail = machines.find((each) => pathEnd === `machine-${each.generation}`);
   const machinePage = pathEnd?.startsWith("machine-");
@@ -1704,6 +1708,18 @@ export function Settings({
         accessibilityViewIsModal={inline}
         onAccessibilityEscape={inline ? close : undefined}
       >
+        {/* iOS makes the app's first hosted page and first Gauge slowly, over several frames, and a
+          plan page pushed meanwhile slides in blank. Once Settings is on screen, so its opening
+          doesn't wait for them, it makes both out of sight (#3220). */}
+        {laidOut > 0 && (
+          <View
+            accessibilityElementsHidden
+            pointerEvents="none"
+            style={{ position: "absolute", width: 1, height: 1, opacity: 0 }}
+          >
+            <Host style={{ flex: 1 }}>{hosted(<Bar width={0} limit />)}</Host>
+          </View>
+        )}
         {/* The bar keeps the last items it was given, so Settings fills it whenever it shows, and
           again each time a SwiftUI stack appears or resizes, which clears them. A page's Back is
           its stack's own. */}

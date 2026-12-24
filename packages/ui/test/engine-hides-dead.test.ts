@@ -1,6 +1,6 @@
 // The main window and a task on the engine: what only a gateway answers is not drawn (the Computer
-// tab, Request access, the full-control offer, the rail button's "Open the gateway menu."), and on a
-// gateway everything is as it was.
+// tab, Request access, the rail button's "Open the gateway menu."), and on a gateway everything is
+// as it was.
 import {
   emptyActivity,
   initialState,
@@ -11,12 +11,14 @@ import {
   type Run,
   type TaskFileList,
   type Transcript,
+  type WorkMachine,
 } from "@clawtrate/core";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { stampTime } from "../src/format.ts";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { settingEntries } from "../src/search/SearchPalette.tsx";
 import { SETTINGS_SECTIONS } from "../src/Settings.tsx";
@@ -61,8 +63,6 @@ function stateOn(engine: boolean, may: { write: boolean }): ClawtrateState {
       canAnswer: may.write,
       canApprove: may.write,
       canManage: may.write,
-      // A gateway's one-time offer; the engine never makes one, and its screen doesn't draw it.
-      fullOffer: "offer",
       ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
     },
     discovery: { ...initialState.discovery, status: "ready", partial: false },
@@ -255,10 +255,6 @@ describe("the main window and a task on the engine", () => {
     expect(text(draw(false))).toContain('aria-label="Change Ada\'s picture"');
   });
 
-  it("draws no full-control offer", () => {
-    expect(draw(true)).not.toContain("full control");
-  });
-
   it("offers no Request access on a connection that only reads", () => {
     const html = draw(true, { write: false });
     expect(html).toContain('data-testid="access-bar"');
@@ -309,10 +305,9 @@ describe("the same on a gateway", () => {
     expect(html).toContain('id="work-tabpanel-computer"');
   });
 
-  it("keeps the rail's gateway menu and Request access", () => {
+  it("keeps the rail's gateway menu", () => {
     expect(draw(false)).toContain('aria-label="127.0.0.1:1, connected. Open the gateway menu."');
     expect(draw(false)).toContain("<strong>127.0.0.1:1</strong><span>Connected</span>");
-    expect(draw(false, { write: false })).toContain("Request access");
   });
 });
 
@@ -366,7 +361,6 @@ describe("a task's turn errors and file changes on the engine", () => {
       expect(html).not.toContain("Request admin access");
     }
     expect(notRunCard(false, true)).toContain("Turn off Computer Use on this gateway");
-    expect(notRunCard(false, false)).toContain("Request admin access");
   });
 
   it("says the engine's words for a turn its agent wouldn't run on its model, once", () => {
@@ -496,8 +490,16 @@ describe("a task's Files tab", () => {
 });
 
 describe("a file opened from the Files tab on the engine", () => {
-  const reading = (source: ReaderSource, list: TaskFileList | null = null) => {
-    const state = stateOn(true, { write: true });
+  const reading = (
+    source: ReaderSource,
+    list: TaskFileList | null = null,
+    workMachines?: WorkMachine[],
+    /** The other computer the bot works on now. */
+    worksOn?: string,
+  ) => {
+    const on = stateOn(true, { write: true });
+    const bots = on.bots.map((bot) => ({ ...bot, ...(worksOn && { worksOn }) }));
+    const state = { ...on, bots, ...(workMachines && { workMachines }) };
     const bridge = {
       invoke: () => new Promise(() => {}),
       getState: () => state,
@@ -561,6 +563,71 @@ describe("a file opened from the Files tab on the engine", () => {
     expect(html).not.toContain("no longer exists");
     // Nothing is opening: the file is never asked for.
     expect(html).not.toContain('aria-label="Opening');
+  });
+
+  const studio = { id: "m1", name: "Studio", connected: true, lastSeenAt: 1 };
+  const there = {
+    kind: "task",
+    key: TASK,
+    path: "report.md",
+    name: "report.md",
+    folder: null,
+    worksOn: "m1",
+    botId: "ada",
+  } as const;
+
+  it("#2531: a file the bot changed on another computer says it is there, and to ask the bot to send it", () => {
+    // Connected or away, and before that computer has said whether it can send files.
+    for (const machine of [
+      studio,
+      { ...studio, sendsFiles: true },
+      { ...studio, sendsFiles: true, connected: false },
+    ]) {
+      const html = reading(there, null, [machine], "m1");
+      expect(html).toContain("report.md is on Studio. Ask Ada to send it.");
+      expect(html).not.toContain("workspace");
+      expect(html).not.toContain('aria-label="Opening');
+    }
+  });
+
+  it("#2531: ...and where Clawtrate is too old there to send files, to update it", () => {
+    const html = reading(there, null, [{ ...studio, sendsFiles: false }], "m1");
+    expect(html).toContain("Update Clawtrate on Studio to get files from there.");
+    expect(html).not.toContain("Ask Ada");
+    expect(html).not.toContain("workspace");
+  });
+
+  it("#2531: one there with the name of a file at home shows when it was changed there", () => {
+    const row = { path: "report.md", name: "report.md", kind: "modified", missing: false };
+    const at = Date.UTC(2026, 10, 9, 12);
+    const files = [
+      { ...row, workspacePath: "report.md", size: 5, updatedAt: at },
+      { ...row, workspacePath: null, size: null, updatedAt: at + 86_400_000, worksOn: "m1" },
+    ];
+    const list = { files } as unknown as TaskFileList;
+    expect(reading(there, list, [studio], "m1")).toContain(stampTime(at + 86_400_000));
+  });
+
+  it("#2531: ...and once the bot works at home or on a third computer, that it can't be opened here", () => {
+    // Before "Update Clawtrate", which wouldn't help either.
+    for (const machine of [studio, { ...studio, sendsFiles: false }])
+      for (const now of [undefined, "m2"]) {
+        const html = reading(there, null, [machine, { ...studio, id: "m2", name: "Mini" }], now);
+        expect(html).toContain("report.md is on Studio, so it can&#x27;t be opened here.");
+        expect(html).not.toContain("Update Clawtrate");
+        expect(html).not.toContain("workspace");
+      }
+  });
+
+  it("#2531: a file on a computer the app doesn't know is on another computer", () => {
+    for (const machines of [undefined, [], [{ ...studio, id: "m2" }]])
+      for (const now of [undefined, "m1", "m2"]) {
+        const html = reading(there, null, machines, now);
+        expect(html).toContain(
+          "report.md is on another computer, so it can&#x27;t be opened here.",
+        );
+        expect(html).not.toContain("workspace");
+      }
   });
 
   it("says why it can't show a file in its own words", () => {

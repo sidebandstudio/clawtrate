@@ -19,20 +19,24 @@ import {
   writeSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
 import {
+  ASK_LABEL_MAX_CHARS,
+  ASK_PROMPT_MAX_CHARS,
   CantAskEveryTimeError,
   checkAskFirst,
   checkRules,
+  COMMAND_TEXT_MAX_CHARS,
   engineToolPrompt,
   OWN_SETTINGS_FOLDERS,
   OwnSettings,
   RulesNotHeldError,
   TOOL_SERVER_NAME,
+  TOOLS_MAX,
 } from "@clawtrate/agents";
 import type {
   AgentAdapter,
@@ -45,13 +49,25 @@ import type {
   RequestAnswer,
   SteerInput,
   TurnChoice,
+  TurnFile,
   TurnInput,
   TurnLink,
 } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
-import { isDeviceName as isWindowsDevice, walk } from "./bots/files.ts";
+import { partsInside } from "./bots/index.ts";
+import { hashText, isDeviceName as isWindowsDevice, readSteadyBytes, walk } from "./bots/files.ts";
+import { RECEIVED_FOLDER, receiveFiles } from "./bots/received.ts";
+import {
+  type CarriedFile,
+  carriedFilesOf,
+  NotCarriedError,
+  receiveParts,
+  type Receiving,
+  writeFailed,
+} from "./carry.ts";
 import { CANT_ASK_REFUSED } from "./devices/roles.ts";
-import { prepareHome } from "./home.ts";
+import { HomeInUseError, prepareHome } from "./home.ts";
+import { keyedSocket, keyUrl, showsKey } from "./key-check.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
 import {
   MOVE_LOST,
@@ -62,11 +78,15 @@ import {
   type Moved,
   type OwnBots,
 } from "./move.ts";
+import { notOffered, type Offer, offerFile } from "./offer.ts";
+import { type HomeLock, takeHomeLock } from "./record-switch.ts";
 import { Refusal } from "./refusal.ts";
 import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
-import { startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
+import { messagesOf, startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
 import { engineCard } from "./tools/message-bot.ts";
 import { setEffort } from "./tools/run-settings.ts";
+import { shellModels, type KeptModel } from "./agents/models.ts";
+import { sendFile } from "./tools/send-file.ts";
 import { processStartedAt } from "./update.ts";
 import { ENGINE_PROTOCOL, isDeviceName, isOffered } from "./wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
@@ -90,6 +110,12 @@ export const BUSY = "Another clawtrate-engine work is changing this computer's p
  * each take the home's turns and moves on the same session.
  */
 export const HOLDER_FILE = "work.pid";
+/**
+ * The lock that program holds until its link has closed, taken as the engine's own is
+ * (`takeHomeLock`): the system lets it go when the program ends. `work.pid` stays beside it, for a
+ * version that only looks there.
+ */
+export const LINK_LOCK_FILE = "link.lock";
 export const WORK_HELD =
   "Another program on this computer, such as Clawtrate moving bots, is already working for the engine it joined. Try again once it stops.";
 /** A dial, or an answer on it, that has not come by then is given up. */
@@ -113,6 +139,10 @@ export const SWITCH_OFF =
 export const NOT_JOINED = "The machine this bot works on hasn't joined another engine.";
 const ADDRESS_LINE =
   "The home's address is wss:// with its host, or ws:// with this computer's own 127.0.0.1, localhost or [::1] and a port, as an SSH forward gives it.";
+const NOT_THE_CODES =
+  "That address answered as another engine than the code's. Nothing was joined.";
+const JOINED_MEANWHILE = "This computer joined another engine meanwhile. Nothing else was joined.";
+const NOT_THE_JOINED = "The engine there is not the one this computer joined; it was not linked.";
 const LEAVE = JSON.stringify({ t: "leave" });
 const PING = JSON.stringify({ t: "ping" });
 
@@ -121,8 +151,13 @@ export interface Joined {
   address: string;
   /** The home's engine id, which every welcome must carry. */
   engineId: string;
-  /** The home's key, for an address on the local network: no authority vouches for it there. */
+  /** The home's key, for an address on the local network: the connection itself shows it there. */
   pin?: string;
+  /**
+   * The home's key, for any other address but this computer's own: checked at the home's `/key`.
+   * None from a program before this, or for a home that shows none.
+   */
+  key?: string;
   id: string;
   token: string;
   /** Left here and not yet confirmed there: `work` tells the home when it next reaches it. */
@@ -130,6 +165,9 @@ export interface Joined {
   /** The home's computer, as its engine named it in its welcome; none from an engine not told. */
   name?: string;
 }
+
+/** How the home is reached: its address, and its key where that is known. */
+type Reached = Pick<Joined, "address" | "pin" | "key">;
 
 export interface WorkState {
   /** "Let ‹home› run bots here". */
@@ -185,6 +223,15 @@ export const TOO_MANY_SESSIONS = `The machine this bot works on runs at most ${M
 export const CONVERSATIONS_FILE = "conversations.json";
 /** Each bot's newest this many are kept. */
 const CONVERSATIONS_KEPT = 64;
+/**
+ * The name each file sent with a message was given in its bot's `received/` here, by bot and file,
+ * so one whose message is sent again finds its copy.
+ */
+export const PLACED_FILE = "placed.json";
+/** Each bot's newest this many are kept: those of ten messages with the most files. */
+const PLACED_KEPT = 100;
+/** The folder of this home files come into from the home, a folder of its own for each message. */
+export const INCOMING_FOLDER = "incoming";
 /** How a value the agent's program was told to hide shows in what goes home. */
 const HIDDEN = "[hidden]";
 
@@ -213,6 +260,11 @@ interface Serving {
   mode?: PermissionMode | undefined;
   /** Its bot's name, as the home sent it with its last turn; none from a home before that. */
   botName?: string;
+  readonly botId: string;
+  /** The bot's copies of the next turn's files, by the home's id for each. */
+  files?: ReadonlyMap<string, TurnFile>;
+  /** The files offered to the home with calls it hasn't answered yet, by the number of each offer. */
+  readonly offers: Map<string, { turnId: string; offer: Offer }>;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -251,6 +303,40 @@ function keepConversation(home: string, botId: string, id: string): void {
   }
 }
 
+/** The names kept for the files each bot was sent, as `[file, name]`; none when unreadable. */
+function placedNames(home: string): Record<string, [string, string][]> {
+  const isPlaced = (each: unknown) =>
+    Array.isArray(each) &&
+    each.length === 2 &&
+    isText(each[0]) &&
+    isText(each[1]) &&
+    basename(each[1]) === each[1];
+  try {
+    return (
+      readKept<Record<string, [string, string][]>>(join(home, PLACED_FILE), (kept) =>
+        Object.values(kept).every((files) => Array.isArray(files) && files.every(isPlaced)),
+      ) ?? {}
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** Keeps `name` as the one the file `fileId` is given in the folder of the bot `whose`. */
+function keepPlaced(home: string, whose: string, fileId: string, name: string): void {
+  try {
+    locked(home, () => {
+      const kept = placedNames(home);
+      const files = (kept[whose] ?? []).filter(([id]) => id !== fileId);
+      files.push([fileId, name]);
+      writeKept(join(home, PLACED_FILE), { ...kept, [whose]: files.slice(-PLACED_KEPT) });
+    });
+  } catch {
+    // Busy or unwritable: the message still goes. Sent again after a cut link, the file gets a
+    // second copy.
+  }
+}
+
 const linksOf = (value: unknown): TurnLink[] => {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new Said(REFUSED);
@@ -273,12 +359,18 @@ const choiceOf = (value: unknown): TurnChoice => {
 };
 
 /**
- * A turn as the home sends it, taken field by field. It carries no file: a path the home names is
- * never one here.
+ * A turn as the home sends it, taken field by field. It names each of its files by the home's id
+ * alone, one of `placed`, which this computer put in the bot's folder: a path is never the home's
+ * to name.
  */
-function turnInputOf(value: unknown): TurnInput {
+function turnInputOf(value: unknown, placed?: ReadonlyMap<string, TurnFile>): TurnInput {
   if (!isObject(value) || !isText(value.turnId) || !isText(value.text)) throw new Said(REFUSED);
-  if (!Array.isArray(value.files) || value.files.length > 0) throw new Said(REFUSED);
+  if (!Array.isArray(value.files)) throw new Said(REFUSED);
+  const files = value.files.map((file: unknown) => {
+    const found = isObject(file) && isText(file.id) ? placed?.get(file.id) : undefined;
+    if (found === undefined) throw new Said(REFUSED);
+    return found;
+  });
   const { context, history, command, choice } = value;
   if (!(context === undefined || isText(context))) throw new Said(REFUSED);
   if (!(history === undefined || isText(history))) throw new Said(REFUSED);
@@ -287,7 +379,7 @@ function turnInputOf(value: unknown): TurnInput {
   return {
     turnId: value.turnId,
     text: value.text,
-    files: [],
+    files,
     ...(links.length > 0 && { links }),
     ...(context !== undefined && { context }),
     ...(history !== undefined && { history }),
@@ -342,32 +434,91 @@ function changesWork(settings: OwnSettings, action: RequestAction | undefined): 
 }
 
 /**
- * An event as the home is sent it: a file a work item names inside the bot's folder here is named
- * from that folder, and the folder is taken out of its detail. No path here names the home's.
+ * Makes an event as the home is sent it: a file a work item names inside the bot's folder here is
+ * named from that folder, and the folder is "." in its detail, in a message, a question, a failed
+ * turn's words, a warning, and what a command says of itself. A question's option keeps its id,
+ * which the answer names. An approval stays exact, and so do a work item's title and input: they
+ * are what ran. No path here names the home's.
  */
-function outward(event: AgentEvent, folders: readonly (string | undefined)[]): AgentEvent {
-  if (event.type !== "work_item") return event;
-  const named = (path: string): string => {
+function outwardFrom(given: readonly (string | undefined)[]): (event: AgentEvent) => AgentEvent {
+  // The longer first: one can end with the other.
+  const folders = given
+    .filter((folder) => folder !== undefined)
+    .sort((one, other) => other.length - one.length);
+  // Another bot's folder can go on from this one's name, in what a bot's id is made of.
+  const without = (text: string): string =>
+    folders.reduce(
+      (said, folder) =>
+        said.replaceAll(folder, (found, at: number) =>
+          /[A-Za-z0-9-]/.test(said.charAt(at + folder.length)) ? found : ".",
+        ),
+      text,
+    );
+  /** The same of a text that may go on: an end that can be the folder's, or its start, is left out. */
+  const soFar = (text: string): string => {
+    const ends = folders.map((folder) => {
+      let length = Math.min(folder.length, text.length);
+      while (!text.endsWith(folder.slice(0, length))) length -= 1;
+      return length;
+    });
+    return without(text.slice(0, text.length - Math.max(0, ...ends)));
+  };
+  /** One that a program's adapter cuts at `max` may be cut; its last space went with the cut. */
+  const asked = (text: string, max: number): string =>
+    text.length < max - 1 ? without(text) : soFar(text) || ".";
+  const inside = (path: string): string => {
     if (!isAbsolute(path)) return path;
     for (const folder of folders) {
-      if (folder === undefined) continue;
-      const inside = relative(folder, path);
-      if (inside !== "" && !inside.startsWith("..") && !isAbsolute(inside)) return inside;
+      const from = relative(folder, path);
+      if (from !== "" && !from.startsWith("..") && !isAbsolute(from)) return from;
     }
     return path;
   };
-  // What it read is this computer's, and the home reads nothing of it.
-  const { reads: _reads, ...rest } = event;
-  let { detail } = rest;
-  for (const folder of folders) {
-    if (folder !== undefined && detail !== undefined) detail = detail.replaceAll(folder, ".");
-  }
-  return {
-    ...rest,
-    ...(detail !== undefined && { detail }),
-    ...(event.changes && {
-      changes: event.changes.map((change) => ({ ...change, path: named(change.path) })),
-    }),
+  return (event) => {
+    if (event.type === "message") {
+      return { ...event, text: (event.streaming ? soFar : without)(event.text) };
+    }
+    if (event.type === "request" && event.kind === "question") {
+      return {
+        ...event,
+        prompt: asked(event.prompt, ASK_PROMPT_MAX_CHARS),
+        options: event.options.map((option) => ({
+          ...option,
+          label: asked(option.label, ASK_LABEL_MAX_CHARS),
+        })),
+        ...(event.text !== undefined && { text: without(event.text) }),
+      };
+    }
+    if (event.type === "turn_ended" && event.outcome === "failed") {
+      const { message } = event.failure;
+      if (message === undefined) return event;
+      return { ...event, failure: { ...event.failure, message: without(message) } };
+    }
+    if (event.type === "notice" && event.notice.kind === "warning") {
+      return { ...event, notice: { ...event.notice, text: without(event.notice.text) } };
+    }
+    if (event.type === "commands") {
+      const said = (text: string) => asked(text, COMMAND_TEXT_MAX_CHARS);
+      return {
+        ...event,
+        commands: event.commands.map((command) => ({
+          ...command,
+          ...(command.description !== undefined && { description: said(command.description) }),
+          ...(command.hint !== undefined && { hint: said(command.hint) }),
+        })),
+      };
+    }
+    if (event.type !== "work_item") return event;
+    // What it read is this computer's, and the home reads nothing of it.
+    const { reads: _reads, ...rest } = event;
+    const thought = event.kind === "thinking" && event.status === "running";
+    return {
+      ...rest,
+      ...(rest.detail !== undefined && { detail: (thought ? soFar : without)(rest.detail) }),
+      ...(event.changes && {
+        changes: event.changes.map((change) => ({ ...change, path: inside(change.path) })),
+      }),
+    };
   };
 }
 
@@ -447,11 +598,15 @@ function running(pid: number, startedAt: number | undefined): boolean {
   return now === undefined || Math.abs(now - startedAt!) <= 2_000;
 }
 
+/** This process's own links, by their work folder, each until it has closed or the next has it. */
+const ownLinks = new Map<string, { lock: HomeLock; signal: AbortSignal; done: Promise<void> }>();
+
 /**
- * Takes this computer's link for this process (`HOLDER_FILE`), under `work.lock`: refused while
- * another program that still runs holds it. Gives what lets it go.
+ * Takes this computer's link for this process (`LINK_LOCK_FILE`, `HOLDER_FILE`) and keeps it while
+ * `run` does: refused while another program holds it, or another `startWork` here that wasn't told
+ * to stop. One here that is closing hands its lock on, and `run` waits until it has closed.
  */
-function holdLink(home: string): () => void {
+function holdLink(home: string, signal: AbortSignal): (run: () => Promise<void>) => Promise<void> {
   const path = join(home, HOLDER_FILE);
   const holder = (): { pid: number; startedAt?: number } | undefined => {
     try {
@@ -465,19 +620,43 @@ function holdLink(home: string): () => void {
       return undefined;
     }
   };
-  locked(home, () => {
-    const held = holder();
-    if (held !== undefined && held.pid !== process.pid && running(held.pid, held.startedAt))
-      throw new Said(WORK_HELD);
-    const startedAt = processStartedAt(process.pid);
-    writeKept(path, { pid: process.pid, ...(startedAt !== undefined && { startedAt }) });
-  });
-  return () => {
-    try {
-      locked(home, () => holder()?.pid === process.pid && rmSync(path, { force: true }));
-    } catch {
-      // Left for the next to take over, as one this process held or whose process ended.
-    }
+  const before = ownLinks.get(home);
+  if (before?.signal.aborted === false) throw new Said(WORK_HELD);
+  let lock: HomeLock;
+  try {
+    lock = before?.lock ?? takeHomeLock(home, LINK_LOCK_FILE);
+  } catch (error) {
+    throw error instanceof HomeInUseError ? new Said(WORK_HELD) : error;
+  }
+  try {
+    locked(home, () => {
+      const held = holder();
+      if (held !== undefined && held.pid !== process.pid && running(held.pid, held.startedAt))
+        throw new Said(WORK_HELD);
+      const startedAt = processStartedAt(process.pid);
+      writeKept(path, { pid: process.pid, ...(startedAt !== undefined && { startedAt }) });
+    });
+  } catch (error) {
+    if (before === undefined) lock.release();
+    throw error;
+  }
+  return (run) => {
+    const own = { lock, signal, done: Promise.resolve() };
+    ownLinks.set(home, own);
+    own.done = (before?.done ?? own.done)
+      .catch(() => {})
+      .then(run)
+      .finally(() => {
+        if (ownLinks.get(home) !== own) return;
+        ownLinks.delete(home);
+        try {
+          locked(home, () => holder()?.pid === process.pid && rmSync(path, { force: true }));
+        } catch {
+          // Left for the next to take over, as one this process held or whose process ended.
+        }
+        lock.release();
+      });
+    return own.done;
   };
 }
 
@@ -496,10 +675,25 @@ function socketUrl(address: string, pin?: string): string {
   return new URL("/ws", url).href;
 }
 
+const isPin = (value: unknown): value is string =>
+  typeof value === "string" && PIN_PATTERN.test(value);
+
+/**
+ * An address as `work join` is given it, with the home's key after `#key=`. A program from before
+ * the key reads the address alone, and keeps both.
+ */
+function withKey(given: string): { address: string; key?: string } {
+  const [address = "", key] = given.split("#key=", 2);
+  return { address, ...(key !== undefined && { key }) };
+}
+
+/** Whether an address is this computer's own, whose engine is known without its key. */
+const isOwn = (address: string): boolean => LOOPBACK.has(new URL(address).hostname);
+
 const isJoined = (kept: Record<string, unknown>): boolean => {
-  const { address, engineId, pin, id, token, leaving } = kept;
+  const { address, engineId, pin, key, id, token, leaving } = kept;
   if (typeof address !== "string" || !isId(engineId) || !isId(id) || !isToken(token)) return false;
-  if (pin !== undefined && !(typeof pin === "string" && PIN_PATTERN.test(pin))) return false;
+  if ((pin !== undefined && !isPin(pin)) || (key !== undefined && !isPin(key))) return false;
   if (leaving !== undefined && leaving !== true) return false;
   try {
     socketUrl(address, pin);
@@ -525,23 +719,31 @@ const readSwitch = (home: string): Pick<WorkState, "on" | "limit"> => {
 
 function readJoined(home: string): Joined | undefined {
   const kept = readKept<Joined>(join(home, JOINED_FILE), isJoined);
+  if (kept === undefined) return undefined;
   // A name that doesn't read leaves the join as it is, unnamed.
-  if (kept?.name !== undefined && !isDeviceName(kept.name)) delete kept.name;
-  return kept;
+  if (kept.name !== undefined && !isDeviceName(kept.name)) delete kept.name;
+  const { address, key } = withKey(kept.address);
+  const named = kept.pin === undefined && isPin(key) && !isOwn(address) ? { key } : {};
+  return { ...named, ...kept, address };
 }
 
-/** Keeps the home's name as its engine says it now, while the join kept is still `joined`. */
-function rename(home: string, joined: Joined, name: string): void {
+/** Keeps what the home's engine says now, while the join kept is still `joined`. */
+function keepSaid(home: string, joined: Joined, said: Pick<Joined, "name" | "key">): void {
   try {
     locked(home, () => {
       const kept = readJoined(home);
-      if (sameJoin(kept, joined) && kept!.name !== name)
-        writeKept(join(home, JOINED_FILE), { ...kept, name });
+      if (kept === undefined || !sameJoin(kept, joined)) return;
+      // A key is for the address it was shown at, and never takes another's place.
+      if (said.key !== undefined && (kept.address !== joined.address || knownKey(kept))) return;
+      writeKept(join(home, JOINED_FILE), { ...kept, ...said });
     });
   } catch {
-    // Unreadable, or busy: the next welcome names it.
+    // Unreadable, or busy: the next welcome says it again.
   }
 }
+
+/** The key the home is checked against, on whichever way in; none while it isn't known. */
+const knownKey = ({ pin, key }: { pin?: string; key?: string }): string | undefined => pin ?? key;
 
 /** What this computer keeps; switched off, at no limit and joined to nothing when it keeps nothing. */
 export function readWork(home: string): WorkState {
@@ -588,13 +790,19 @@ export function stricter(
 }
 
 /**
- * A socket to the home. At an address with a pin, the key the home shows is checked against it
- * before anything is sent, and another key ends the socket.
+ * A socket to the home. Where its key is known, the key the home shows is checked before anything is
+ * sent, and another key ends the socket: with a pin, the one the connection itself shows; else the
+ * one at the home's `/key`. `other` is called for another key there.
  */
-function socketTo(address: string, pin: string | undefined): WebSocket {
-  const socket = new WebSocket(socketUrl(address, pin), {
-    handshakeTimeout: DIAL_MS,
-    maxPayload: HARD_FRAME_BYTES,
+function socketTo({ address, pin, key }: Reached, other?: () => void): WebSocket {
+  const options = { handshakeTimeout: DIAL_MS, maxPayload: HARD_FRAME_BYTES };
+  const url = socketUrl(address, pin);
+  if (pin === undefined && key !== undefined) {
+    const carrier = new WebSocket(keyUrl(url), options);
+    return keyedSocket(carrier, key, (found) => found === "other" && other?.(), options);
+  }
+  const socket = new WebSocket(url, {
+    ...options,
     ...(pin !== undefined && { rejectUnauthorized: false }),
   });
   // Every failure also closes the socket, which is where each is handled.
@@ -638,11 +846,12 @@ function endedThere(frame: Record<string, unknown> | undefined, joined: Joined):
  * socket ends whenever `signal` aborts.
  */
 function dial(
-  at: { address: string; pin?: string | undefined },
+  at: Reached,
   hello: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<{ socket: WebSocket; answer: Record<string, unknown> }> {
-  const socket = socketTo(at.address, at.pin);
+  let said = "The home didn't answer.";
+  const socket = socketTo(at, () => (said = NOT_THE_CODES));
   const stop = (): void => socket.terminate();
   signal?.addEventListener("abort", stop, { once: true });
   socket.once("close", () => signal?.removeEventListener("abort", stop));
@@ -658,7 +867,7 @@ function dial(
     });
     socket.once("close", () => {
       clearTimeout(late);
-      reject(signal?.aborted ? signal.reason : new Error("The home didn't answer."));
+      reject(signal?.aborted ? signal.reason : new Error(said));
     });
   });
 }
@@ -690,7 +899,10 @@ async function closed(socket: WebSocket): Promise<void> {
   await shut;
 }
 
-/** Where the home is, as its work code came: the engine's id, and the pin of its key on the local network. */
+/**
+ * Where the home is, as its work code came: its address, with its key after `#key=`, the engine's
+ * id, and the pin of its key on the local network.
+ */
 export interface HomeAddress {
   address: string;
   engineId: string;
@@ -698,10 +910,42 @@ export interface HomeAddress {
 }
 
 /**
+ * Whether the home, which has a new key and took a new code, still takes the session kept here too:
+ * it then goes on with that key, in the place it had. One the home refuses, or a Leave that waited
+ * and is told now, leaves the place to the session the code made.
+ */
+async function goesOn(
+  home: string,
+  joined: Joined,
+  at: Reached,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const hello = { t: "hello", protocol: ENGINE_PROTOCOL, credential: joined.token };
+  const { socket, answer } = await dial(at, hello, signal);
+  try {
+    if (!fromHome(answer, joined.engineId)) return false;
+    if (joined.leaving) {
+      await told(socket, LEAVE);
+      return false;
+    }
+    locked(home, () => {
+      const kept = readJoined(home);
+      if (kept === undefined || !sameJoin(kept, joined)) throw new Error(JOINED_MEANWHILE);
+      const { pin: _pin, key: _key, ...session } = kept;
+      writeKept(join(home, JOINED_FILE), { ...session, ...at });
+    });
+    return true;
+  } finally {
+    await closed(socket);
+  }
+}
+
+/**
  * Joins the home with a work code its person made, once this computer's switch is on: both are
  * needed. The home must answer as the engine the code came from. A computer works for one home at a
- * time. Resolves with whether the home confirmed the session kept; unconfirmed, it stays kept, and
- * `work` links it, or forgets it once the home says it ended.
+ * time; one that joined already takes a code only from that home, and only with a new key of its.
+ * Resolves with whether the home confirmed the session kept; unconfirmed, it stays kept, and `work`
+ * links it, or forgets it once the home says it ended.
  */
 export async function joinHome(
   home: string,
@@ -710,52 +954,66 @@ export async function joinHome(
   name: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  socketUrl(at.address, at.pin);
-  if (!isId(at.engineId)) throw new Refusal("Give the home's engine id with --engine.", "usage");
-  if (at.pin !== undefined && !PIN_PATTERN.test(at.pin)) {
+  const { engineId, pin } = at;
+  const { address, key } = withKey(at.address);
+  socketUrl(address, pin);
+  if (!isId(engineId)) throw new Refusal("Give the home's engine id with --engine.", "usage");
+  if ([pin, key].some((each) => each !== undefined && !isPin(each))) {
     throw new Refusal("That is not an engine's pin.", "usage");
   }
+  const reached: Reached = {
+    address,
+    ...(pin !== undefined ? { pin } : key !== undefined && { key }),
+  };
+  // This computer's own address keeps no key: it is checked for the code alone.
+  const kept: Reached = isOwn(address) && pin === undefined ? { address } : reached;
   const state = readWork(home);
   if (!state.on) throw new Error(`${SWITCH_OFF} Turn it on first: clawtrate-engine work on`);
   if (state.home !== undefined) {
-    throw new Error("This computer works for another engine already. Leave it first.");
+    const known = knownKey(state.home);
+    const given = knownKey(kept);
+    const renewed = known !== undefined && given !== undefined && given !== known;
+    if (state.home.engineId !== engineId || !renewed) {
+      throw new Error("This computer works for another engine already. Leave it first.");
+    }
   }
   const { socket, answer } = await dial(
-    at,
+    reached,
     { t: "hello", protocol: ENGINE_PROTOCOL, join: { code, name } },
     signal,
   );
   try {
     const machine = (answer.machine ?? {}) as Record<string, unknown>;
-    if (!fromHome(answer, at.engineId) || !isId(machine.id) || !isToken(machine.token)) {
+    if (!fromHome(answer, engineId) || !isId(machine.id) || !isToken(machine.token)) {
       // A session another engine gave is not kept there either.
       if (answer.t === "welcome") await told(socket, LEAVE);
       throw new Error(
         answer.t === "welcome"
-          ? "That address answered as another engine than the code's. Nothing was joined."
+          ? NOT_THE_CODES
           : "The home didn't take that code. A work code is good once, for 5 minutes.",
       );
     }
-    const { address, engineId, pin } = at;
     const host = (answer.computer as Record<string, unknown> | undefined)?.host;
     const joined: Joined = {
-      address,
+      ...kept,
       engineId,
-      ...(pin !== undefined && { pin }),
       id: machine.id,
       token: machine.token,
       ...(isDeviceName(host) && { name: host }),
     };
     try {
       prepareHome(home);
+      // The home showed the new key and took the code: the session the code made isn't needed.
+      if (state.home !== undefined && (await goesOn(home, state.home, kept, signal))) {
+        await told(socket, LEAVE);
+        return true;
+      }
       // Checked again as it is kept: the switch may have turned off, or another join been kept.
       locked(home, () => {
         const now = readWork(home);
         if (!now.on) throw new Error(`${SWITCH_OFF} Nothing was joined.`);
-        if (now.home !== undefined) {
-          throw new Error(
-            "This computer joined another engine meanwhile. Nothing else was joined.",
-          );
+        if (now.home !== undefined && !(state.home && sameJoin(now.home, state.home))) {
+          throw new Error(JOINED_MEANWHILE);
         }
         writeKept(join(home, JOINED_FILE), joined);
       });
@@ -846,6 +1104,8 @@ export interface WorkSessionAsked {
   rules?: BotRules;
   /** The tools the bot asks about before each use; the engine's own are asked about at its home. */
   askFirst?: string[];
+  /** The engine's own tools its home asks about itself, while the bot asks before changes. */
+  homeAsks?: string[];
 }
 
 /** What only this computer gives a session: its own tool proxy, and the secret no event may show. */
@@ -907,15 +1167,16 @@ export interface Work {
 }
 
 /**
- * Each offered agent's own sign-in on this computer, as a look of its program finds it, by kind:
- * an agent whose adapter can't look is left out. A look never rejects.
+ * Each offered agent's own sign-in on this computer, and the models its program lists, as a look of
+ * it finds them, by kind: an agent whose adapter can't look is left out, and one that gave no list
+ * has no `models`. A look never rejects.
  */
-async function signInsHere(
+async function looksHere(
   agents: ReadonlyMap<string, AgentAdapter>,
   env: Readonly<Record<string, string>>,
   cwd: string,
   signal: AbortSignal,
-): Promise<Record<string, string>> {
+): Promise<{ signIns: Record<string, string>; models: Record<string, KeptModel[]> }> {
   const looks = [...agents]
     .filter(([kind, adapter]) => isOffered(kind) && adapter.look !== undefined)
     .map(async ([kind, adapter]) => {
@@ -929,9 +1190,15 @@ async function signInsHere(
             : look.signedIn === false
               ? "not-signed-in"
               : "unknown";
-      return [kind, state] as const;
+      return { kind, state, models: "models" in look ? shellModels(look.models) : null };
     });
-  return Object.fromEntries(await Promise.all(looks));
+  const seen = await Promise.all(looks);
+  return {
+    signIns: Object.fromEntries(seen.map(({ kind, state }) => [kind, state])),
+    models: Object.fromEntries(
+      seen.flatMap(({ kind, models }) => (models === null ? [] : [[kind, models]])),
+    ),
+  };
 }
 
 /**
@@ -945,11 +1212,18 @@ export function startWork(options: WorkOptions): Work {
   const { botsRoot } = prepareHome(home);
   const workFiles = [
     home,
-    ...[WORK_FILE, JOINED_FILE, LOCK_FILE, HOLDER_FILE, CONVERSATIONS_FILE].map((name) =>
-      join(home, name),
-    ),
+    ...[
+      ...[WORK_FILE, JOINED_FILE, LOCK_FILE, HOLDER_FILE, LINK_LOCK_FILE],
+      ...[CONVERSATIONS_FILE, PLACED_FILE],
+    ].map((name) => join(home, name)),
   ];
-  const letGo = holdLink(home);
+  const holding = holdLink(home, signal);
+  try {
+    // What an earlier process was sent and didn't finish: the home sends it again from the start.
+    rmSync(join(home, INCOMING_FOLDER), { recursive: true, force: true });
+  } catch {
+    // Tried again at the next start: each message's files come into a folder of their own.
+  }
   /** Every session open here, until it closes, with the mode it opened at. */
   const sessions = new Map<AgentSession, PermissionMode | undefined>();
   /** Sessions still opening, for any link: each holds its place among the most there may be. */
@@ -969,6 +1243,8 @@ export function startWork(options: WorkOptions): Work {
         askFirst: boolean;
         /** Which of `MOVED_LIMITS` it said a bot moved to it arrives with. */
         movesLimits: readonly unknown[];
+        /** And that its disk holds two files whose names differ only in capitals. */
+        tellsCaseApart: boolean;
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -980,10 +1256,18 @@ export function startWork(options: WorkOptions): Work {
    * events back, and its tool requests through this computer's proxy. Every session it opened ends
    * with the link.
    */
-  const serve = (out: (body: object) => void, joined: Joined): Served => {
+  const serve = (out: (body: object) => void, joined: Joined, homeTakesFiles: boolean): Served => {
     const opened = new Map<string, Serving>();
     const toolCalls = new Map<string, { sid: string; resolve: (answer: ToolAnswer) => void }>();
     const moving = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
+    /** The files of a message coming in now, for the session its turn starts in: one at a time. */
+    let incoming: { held: Serving; files: readonly CarriedFile[]; parts: Receiving } | undefined;
+    /** Removes what has come of a message's files: `held`'s, or any. */
+    const dropIncoming = (held = incoming?.held): void => {
+      if (incoming === undefined || incoming.held !== held) return;
+      incoming.parts.drop();
+      incoming = undefined;
+    };
     let ended = false;
     /**
      * A session's own frames, either way, pass only while it may act: the switch on and its mode
@@ -1010,6 +1294,9 @@ export function startWork(options: WorkOptions): Work {
               error instanceof Said || error instanceof RulesNotHeldError
                 ? error.message
                 : otherwise,
+            ...(error instanceof NotCarriedError && {
+              notCarried: { why: error.why, fileId: error.fileId },
+            }),
             // Beside the same reason, which a home from before reads as it always did.
             ...(error instanceof RulesNotHeldError && {
               rulesNotHeld: true,
@@ -1026,9 +1313,44 @@ export function startWork(options: WorkOptions): Work {
         out({ kind: "tool", id, sid, ...request });
       });
 
+    /**
+     * Offers the file a call of `send_file` names (`offer.ts`), for the turn it was made in; or says
+     * why there is none. Undefined for any other request.
+     */
+    const offerIn = (held: Serving, { turnId, body }: ToolRequest) => {
+      const [call, ...more] = messagesOf(body) ?? [];
+      const { name, arguments: given } = isObject(call?.params) ? call.params : {};
+      if (call?.method !== "tools/call" || more.length > 0 || name !== sendFile.name)
+        return undefined;
+      const path = isObject(given) && isText(given.path) ? given.path : "";
+      try {
+        const offer = offerFile(botsRoot, [joined.engineId, held.botId, ...partsInside(path)]);
+        held.offers.set(offer.file.id, { turnId: turnId!, offer });
+        return { said: offer.file, id: offer.file.id };
+      } catch (error) {
+        return { said: { why: notOffered(error) } };
+      }
+    };
+    /** The next part of a file on offer, by its number: only in the turn it was offered in. */
+    const partOffered = (held: Serving, input: unknown) => {
+      const { id, offset } = isObject(input) ? input : {};
+      const found = isText(id) ? held.offers.get(id) : undefined;
+      if (found === undefined || found.turnId !== held.turnId) throw new Said(REFUSED);
+      // Once a part isn't given, the number is good for nothing more.
+      held.offers.delete(found.offer.file.id);
+      const bytes = Buffer.from(found.offer.part(offset)).toString("base64");
+      held.offers.set(found.offer.file.id, found);
+      return { bytes };
+    };
+
+    /** Whether `held` is sent a message's files now, whose turn starts next. */
+    const takes = (held: Serving): boolean => incoming?.held === held;
     /** Makes room for another session: the oldest that runs no turn is closed. */
     const closeOldestIdle = async (): Promise<void> => {
-      const idle = [...opened].find(([, each]) => each.session && each.turnId === undefined);
+      const idle = [...opened].find(
+        ([, each]) =>
+          each.session && each.turnId === undefined && each.files === undefined && !takes(each),
+      );
       if (idle === undefined) return;
       const [sid, { session }] = idle;
       opened.delete(sid);
@@ -1074,25 +1396,50 @@ export function startWork(options: WorkOptions): Work {
         if ("refused" in askFirst) throw new Said(REFUSED);
         asked.askFirst = askFirst;
       }
+      const { homeAsks } = body;
+      if (homeAsks !== undefined) {
+        if (!Array.isArray(homeAsks) || homeAsks.length > TOOLS_MAX || !homeAsks.every(isText)) {
+          throw new Said(REFUSED);
+        }
+        asked.homeAsks = homeAsks;
+      }
       // Its id is taken before anything waits, so a second open with it is refused.
-      const held: Serving = { turnId: undefined, requests: new Map() };
+      const held: Serving = { turnId: undefined, requests: new Map(), botId, offers: new Map() };
       opened.set(sid, held);
       let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
       // Its program reached this proxy, and hasn't another server under the engine's name: until
       // then a call by that name is asked about here, as it may never come to the home.
       let reached = false;
       let shadowed = false;
-      // Those of the engine's own tools on its list: the home asks before each use of one.
+      // The engine's own tools the home asks about: those it named, and those on the bot's list.
       const own = `mcp__${TOOL_SERVER_NAME}__`;
-      const atHome = (asked.askFirst ?? [])
+      const listed = (asked.askFirst ?? [])
         .filter((pattern) => pattern.startsWith(own))
         .map((pattern) => pattern.slice(own.length));
+      const atHome = [...new Set([...(asked.homeAsks ?? []), ...listed])];
+      // Its bot may be set not to ask while its program still leaves these to the home. A limit here
+      // below full access holds all the same, so each call says so.
+      const limitAsks = () =>
+        asked.homeAsks !== undefined && pastLimit("full-access", now()?.limit ?? null);
       let made: Awaited<ReturnType<Work["open"]>>;
       try {
         // The engine's tools only when the home gave the session them, through a proxy made here.
         if (names !== undefined) {
           proxy = await startToolProxy(
-            (request) => ((reached = true), forward(sid, request)),
+            async (request) => {
+              reached = true;
+              const offer = homeTakesFiles ? offerIn(held, request) : undefined;
+              const asks = limitAsks() && { asks: true as const };
+              try {
+                return await forward(sid, {
+                  ...request,
+                  ...asks,
+                  ...(offer && { offer: offer.said }),
+                });
+              } finally {
+                if (offer?.id !== undefined) held.offers.delete(offer.id);
+              }
+            },
             () => held.turnId,
           );
         }
@@ -1130,7 +1477,7 @@ export function startWork(options: WorkOptions): Work {
       }
       const { session, folder, workSettings } = made;
       held.session = session;
-      const folders = [folder, realFolder(folder)];
+      const outward = outwardFrom([folder, realFolder(folder)]);
       const secret = proxy?.server.bearerToken;
       // Its program waits on what the home never heard: the turn ends, and the session with it.
       const stopFor = (turnId: string, message: string): void => {
@@ -1161,6 +1508,7 @@ export function startWork(options: WorkOptions): Work {
         }
         if (event.type === "session" && event.status === "closed") {
           proxy?.close();
+          dropIncoming(held);
           opened.delete(sid);
           // The home needs the close even when the session may no longer send its details.
           return send({ kind: "event", sid, event: { type: "session", status: "closed" } });
@@ -1178,7 +1526,7 @@ export function startWork(options: WorkOptions): Work {
             held.requests.set(event.id, allowed);
           } else held.requests.delete(event.id);
         }
-        if (sendEvent(sid, hide(outward(event, folders))) || event.type !== "request") return;
+        if (sendEvent(sid, hide(outward(event))) || event.type !== "request") return;
         stopFor(event.turnId, ASKED_TOO_MUCH);
       });
       // The link ended while it opened.
@@ -1208,21 +1556,106 @@ export function startWork(options: WorkOptions): Work {
       return true;
     };
 
+    /**
+     * The files that came, put in their bot's `received/` as copies of its own (`receiveFiles`):
+     * this computer names them. Each is read back, and its hash goes to the home.
+     */
+    const place = (): { id: string; hash: string }[] => {
+      const { held, files, parts } = incoming!;
+      /** The file being placed or read back: the one it is about when that fails. */
+      let about = files[0]!.id;
+      try {
+        const read = parts.whole();
+        const whose = `${joined.engineId}/${held.botId}`;
+        const names = new Map(placedNames(home)[whose]);
+        const coming = files.map((file) => ({
+          ...file,
+          from: () => read((about = file.id)),
+          placed: names.get(file.id),
+        }));
+        const within = [joined.engineId, held.botId];
+        const folder = walk(botsRoot, within, false)!.at(-1)!.path;
+        // Whole copies an earlier try put there stay: only this one's go when it fails.
+        const at = receiveFiles(folder, coming, true, ({ id }, name) =>
+          keepPlaced(home, whose, id, name),
+        );
+        const received = walk(botsRoot, [...within, RECEIVED_FOLDER], false)!;
+        const placed = files.map(({ id, size }, n) => {
+          about = id;
+          const bytes = readSteadyBytes(received, basename(at[n]!), size);
+          return { id, hash: bytes === undefined ? "" : hashText(bytes) };
+        });
+        held.files = new Map(
+          files.map(({ id, name, type }, n) => [
+            id,
+            { path: at[n]!, name, mimeType: type, inBotFolder: true as const },
+          ]),
+        );
+        return placed;
+      } catch (error) {
+        throw writeFailed(error, "not-placed", about);
+      }
+    };
+
+    /** A message's files, ahead of the turn they go with. Nothing here waits: each is in order. */
+    const takeFiles = (held: Serving, call: string, input: unknown): unknown => {
+      const said = isObject(input) ? input : {};
+      if (call === "files") {
+        const files = carriedFilesOf(said.files);
+        const free = held.turnId === undefined && (incoming === undefined || takes(held));
+        if (files === undefined || !free) throw new Said(REFUSED);
+        dropIncoming(held);
+        delete held.files;
+        try {
+          const folders = walk(home, [INCOMING_FOLDER, randomUUID()], true)!;
+          const parts = receiveParts(folders, files);
+          incoming = { held, files, parts };
+        } catch (error) {
+          throw writeFailed(error, "not-placed", files[0]!.id);
+        }
+        return undefined;
+      }
+      if (incoming === undefined || !takes(held)) throw new Said(REFUSED);
+      try {
+        if (call === "files.part") return incoming.parts.part(said.id, said.offset, said.bytes);
+        const placed = place();
+        dropIncoming(held);
+        return placed;
+      } catch (error) {
+        dropIncoming(held);
+        throw error;
+      }
+    };
+
     const callFor = async (held: Serving, call: unknown, input: unknown) => {
       const { session } = held;
       if (session === undefined) throw new Said(REFUSED);
       // A turn, a steer or an answer only while this computer lets the home run bots here.
-      const stopping = call === "interrupt" || call === "close";
+      const stopping = call === "interrupt" || call === "close" || call === "files.drop";
       const state = stopping ? undefined : now();
-      if (!stopping && state?.on !== true) throw new Said(SWITCH_OFF);
+      if (!stopping && state?.on !== true) {
+        dropIncoming(held);
+        throw new Said(SWITCH_OFF);
+      }
       // Read as each turn, steer or answer comes, whether or not the folder was watched.
       if (state !== undefined && pastLimit(held.mode, state.limit)) {
+        dropIncoming(held);
         void session.close().catch(() => {});
         throw new Said(LIMIT_LOWERED);
       }
       switch (call) {
+        case "files":
+        case "files.part":
+        case "files.end":
+          return takeFiles(held, call, input);
+        case "files.drop":
+          delete held.files;
+          return dropIncoming(held);
+        case "file.part":
+          return partOffered(held, input);
         case "start": {
-          const turn = turnInputOf(input);
+          const turn = turnInputOf(input, held.files);
+          delete held.files;
           held.turnId = turn.turnId;
           const { botName } = input as Record<string, unknown>;
           if (isText(botName)) held.botName = botName;
@@ -1245,6 +1678,7 @@ export function startWork(options: WorkOptions): Work {
           return session.respond(response);
         }
         case "close":
+          dropIncoming(held);
           return session.close();
         default:
           throw new Said(REFUSED);
@@ -1266,6 +1700,8 @@ export function startWork(options: WorkOptions): Work {
           out({ ...body, kind: "move", id });
         }),
       receive(body) {
+        // Nothing more is taken once the link has ended, whatever its socket still gives.
+        if (ended) return;
         const { kind, id, sid } = body;
         if (kind === "move.answer") {
           const waiting = isText(id) ? moving.get(id) : undefined;
@@ -1298,8 +1734,8 @@ export function startWork(options: WorkOptions): Work {
             id,
             async () => {
               if (held === undefined) throw new Said(REFUSED);
-              await callFor(held, body.call, body.input);
-              return undefined;
+              const value = await callFor(held, body.call, body.input);
+              return isObject(value) || Array.isArray(value) ? value : undefined;
             },
             PROGRAM_REFUSED,
           );
@@ -1307,6 +1743,7 @@ export function startWork(options: WorkOptions): Work {
       },
       close() {
         ended = true;
+        dropIncoming();
         for (const { resolve } of toolCalls.values()) resolve({ status: 502, body: "" });
         toolCalls.clear();
         for (const { reject } of moving.values()) reject(new Said(MOVE_LOST));
@@ -1380,27 +1817,44 @@ export function startWork(options: WorkOptions): Work {
     }
   };
 
-  /** Waits `ms`, or less if this computer's rules change or the work aborts. */
-  const pause = (ms: number): Promise<void> =>
+  /**
+   * Waits `ms`, or less if this computer's rules change or the work aborts. Gives whether it waited
+   * all of it.
+   */
+  const pause = (ms: number): Promise<boolean> =>
     new Promise((resolve) => {
       let cancel = (): void => {};
-      const done = (): void => {
+      const done = (all: boolean): void => {
         cancel();
-        signal.removeEventListener("abort", done);
+        signal.removeEventListener("abort", early);
         wake = () => {};
-        resolve();
+        resolve(all);
       };
-      cancel = clock.after(ms, done);
-      signal.addEventListener("abort", done, { once: true });
-      wake = done;
+      const early = (): void => done(false);
+      cancel = clock.after(ms, () => done(true));
+      signal.addEventListener("abort", early, { once: true });
+      wake = early;
     });
+
+  /**
+   * Keeps the key the home's welcome named, for a computer that joined before it was told: only
+   * once a second connection at the same address, which says nothing, shows that key.
+   */
+  const learnKey = async (joined: Joined, key: string): Promise<void> => {
+    const socket = socketTo({ address: joined.address, key });
+    const stop = (): void => socket.terminate();
+    signal.addEventListener("abort", stop, { once: true });
+    const shows = await showsKey(socket);
+    signal.removeEventListener("abort", stop);
+    if (shows && !signal.aborted) keepSaid(home, joined, { key });
+  };
 
   /** One link: `ended` when the home ended this computer's session, `lost` for any other close. */
   const linkTo = (joined: Joined, welcomed: () => void): Promise<"ended" | "lost"> =>
     new Promise((resolve) => {
       let socket: WebSocket;
       try {
-        socket = socketTo(joined.address, joined.pin);
+        socket = socketTo(joined, () => log?.(NOT_THE_JOINED));
       } catch {
         return resolve("lost");
       }
@@ -1452,15 +1906,17 @@ export function startWork(options: WorkOptions): Work {
         }
         // Its first answer must be the home's, as it was when this computer joined.
         if (frame === undefined || !fromHome(frame, joined.engineId)) {
-          log?.("The engine there is not the one this computer joined; it was not linked.");
+          log?.(NOT_THE_JOINED);
           return socket.terminate();
         }
         // Every frame of work out passes here, as every one in passes above.
         const out = (body: object): void =>
           refusal(joined) === undefined ? sendWork(socket, body) : check();
         const host = (frame.computer as Record<string, unknown> | undefined)?.host;
-        if (isDeviceName(host) && host !== joined.name) rename(home, joined, host);
-        serving = serve(out, joined);
+        if (isDeviceName(host) && host !== joined.name) keepSaid(home, joined, { name: host });
+        if (knownKey(joined) === undefined && isPin(frame.key) && !isOwn(joined.address))
+          learnKey(joined, frame.key).catch(() => {});
+        serving = serve(out, joined, frame.takesFiles === true);
         link = {
           socket,
           joined,
@@ -1470,6 +1926,7 @@ export function startWork(options: WorkOptions): Work {
           movesWeekLimit: frame.movesWeekLimit === true,
           askFirst: typeof frame.askFirst === "object",
           movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
+          tellsCaseApart: frame.tellsCaseApart === true,
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
         // Read each time it is said: what a program can be held to goes by its last look.
@@ -1480,18 +1937,21 @@ export function startWork(options: WorkOptions): Work {
               .map(([kind, adapter]) => [kind, adapter.capabilities()]),
           );
         // This computer tells its program to ask when the home's `open` says so (`asksEveryTime`).
-        const asksWhenTold = true;
-        out({ kind: "agents", agents: offered(), asksWhenTold });
+        // It takes the files of a message (`takeFiles`), and offers a file its bot sends (`offerIn`).
+        // It closes one link before it dials the next, whichever program here does (`holdLink`).
+        const does = { asksWhenTold: true, takesFiles: true, sendsFiles: true, oneLink: true };
+        out({ kind: "agents", agents: offered(), ...does });
         // Then what each one's own sign-in here is, once looked at, and again whenever the home
-        // asks: it moves a bot here only onto one signed in (#2534). One look at a time.
+        // asks: it moves a bot here only onto one signed in (#2534). With them the models each
+        // lists, which a bot here is held to. One look at a time.
         let looking = false;
         look = () => {
           if (looking) return;
           looking = true;
-          void signInsHere(agents, env, home, signal).then((signIns) => {
+          void looksHere(agents, env, home, signal).then(({ signIns, models }) => {
             looking = false;
             if (link?.socket === socket && Object.keys(signIns).length > 0)
-              out({ kind: "agents", agents: offered(), asksWhenTold, signIns });
+              out({ kind: "agents", agents: offered(), ...does, signIns, models });
           });
         };
         look();
@@ -1531,8 +1991,8 @@ export function startWork(options: WorkOptions): Work {
         return;
       }
       if (signal.aborted) return;
-      await pause(wait);
-      wait = Math.min(wait * 2, RECONNECT_MAX_MS);
+      // A change here is dialled at once, and leaves the next wait as long as this one.
+      if (await pause(wait)) wait = Math.min(wait * 2, RECONNECT_MAX_MS);
     }
   };
 
@@ -1543,11 +2003,12 @@ export function startWork(options: WorkOptions): Work {
   } catch {
     // Read again on each of the home's pings instead.
   }
-  const done = run().finally(() => {
-    watcher?.close();
-    closeSessions();
-    letGo();
-  });
+  const done = holding(() =>
+    run().finally(() => {
+      watcher?.close();
+      closeSessions();
+    }),
+  );
 
   const work: Work = {
     done,
@@ -1571,6 +2032,7 @@ export function startWork(options: WorkOptions): Work {
         linked.movesWeekLimit,
         linked.askFirst,
         linked.movesLimits,
+        linked.tellsCaseApart,
       );
     },
     async open(asked, own = {}, link) {
@@ -1694,6 +2156,10 @@ export function startWork(options: WorkOptions): Work {
   return work;
 }
 
+/** What joining means for this computer, said before its code is asked for. */
+export const JOIN_MEANS =
+  "Whoever controls that computer can then do anything on this one that you can.";
+
 /** The first line of `stdin`, where a work code is given: never an argument, which others may see. */
 async function firstLine(stdin: Readable): Promise<string> {
   let text = "";
@@ -1777,6 +2243,7 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
     const { address, engine, pin, name = hostname() } = given;
     if (address === undefined || engine === undefined) throw new Refusal(USAGE, "usage");
     if (!isDeviceName(name)) throw new Refusal("Give this computer a name with --name.", "usage");
+    say(JOIN_MEANS);
     const code = await firstLine(addAbortSignal(options.signal, options.stdin));
     if (code === "") throw new Refusal("Give the work code on standard input.", "usage");
     const confirmed = await joinHome(

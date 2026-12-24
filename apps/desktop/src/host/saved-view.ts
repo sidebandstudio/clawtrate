@@ -6,6 +6,7 @@
 // source of every chat: a record is a copy to read while it answers, never live state.
 
 import {
+  CHAT_SERVICES,
   choiceFromPicture,
   emptyActivity,
   GATEWAY_CUT_NOTE,
@@ -13,6 +14,7 @@ import {
   MAX_PICTURE_CHARS,
   textBlockCut,
   type Bot,
+  type ChatServiceName,
   type ClawtrateState,
   type PersonShown,
   type ReadingPlace,
@@ -68,6 +70,8 @@ export type SavedView = {
    */
   draftsPerEngine?: true;
   bots: Bot[];
+  /** This person makes no bot there (`ClawtrateState.cantMakeBots`): with none, nothing else says so. */
+  cantMakeBots?: true;
   tasksByBot: Record<string, Task[]>;
   /** The task open when it was kept, and its text, when that was kept too. */
   selected: string | null;
@@ -115,6 +119,8 @@ type SavedItem = {
   cut?: string[];
   /** With a team, who sent a person's message, as the live chat names them. */
   from?: PersonShown;
+  /** The service a person's message came through (`TranscriptItem.via`). */
+  via?: ChatServiceName;
 };
 
 /**
@@ -153,6 +159,7 @@ export function visibleItems(transcript: Transcript): SavedItem[] {
         blocks,
         ...(cut.length > 0 ? { cut } : {}),
         ...(item.from ? { from: item.from } : {}),
+        ...(item.via ? { via: item.via } : {}),
       });
   }
   return kept;
@@ -347,6 +354,7 @@ function readItem(value: unknown): SavedItem | null {
     )
   )
     return null;
+  const via = CHAT_SERVICES.find((each) => each === value.via);
   return {
     id: value.id,
     role: value.role,
@@ -354,6 +362,7 @@ function readItem(value: unknown): SavedItem | null {
     blocks,
     ...(cut === undefined ? {} : { cut: [...(cut as string[])] }),
     ...(isObject(value.from) ? { from: readPerson(value.from) } : {}),
+    ...(via === undefined ? {} : { via }),
   };
 }
 
@@ -540,7 +549,10 @@ export function savedViews(
         }),
       );
     let tasksByBot = tasksOf(perBot);
-    const sidebar = () => ({ engine, url: connection.gatewayUrl, bots, tasksByBot, selected });
+    const sidebar = () => ({
+      ...{ engine, url: connection.gatewayUrl, bots, tasksByBot, selected },
+      ...(state.cantMakeBots && { cantMakeBots: true }),
+    });
     while (JSON.stringify(sidebar()).length > SAVED_TASK_GUARD && perBot > 1)
       tasksByBot = tasksOf((perBot = Math.floor(perBot / 2)));
     const path = join(folder, SIDEBAR);
@@ -683,6 +695,7 @@ export function savedViews(
         url: (kept.url as string | null) ?? null,
         ...(kept.drafts === PER_ENGINE ? { draftsPerEngine: true as const } : {}),
         bots,
+        ...(kept.cantMakeBots === true && { cantMakeBots: true as const }),
         tasksByBot,
         selected,
         chat,

@@ -160,10 +160,7 @@
       - button "Routines"
     - heading "More" [level=3]
     - text: Messages from other bots Bots switched off can't message Otto.
-    - combobox "Messages from other bots":
-      - option "Every bot"
-      - option "Every bot except…" [selected]
-      - option "No bot"
+    - 'button "Messages from other bots: Every bot except…"': Every bot except…
     - text: Juniper
     - switch "Juniper"
     - text: Marlow

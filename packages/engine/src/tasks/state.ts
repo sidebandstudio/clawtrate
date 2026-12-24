@@ -29,6 +29,7 @@ import { titlePerson } from "../turns/speaker.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
+import { markAs, markRead } from "./marks.ts";
 import { ANYONES, LAST_SHOWN } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
@@ -158,8 +159,8 @@ function askedPrompt(prompt: string, action: RequestAction | undefined): string 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
 function askedAction(action: RequestAction | undefined): RequestAction | undefined {
   // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly`,
-  // `byOwner` and `stopAsking`.
-  if (action?.kind === undefined) return undefined;
+  // `byOwner` and `stopAsking`. A draft's words are for its card alone.
+  if (action?.kind === undefined || action.draft !== undefined) return undefined;
   const paths = action.paths ?? [];
   return {
     kind: action.kind,
@@ -215,38 +216,59 @@ function openRequests(db: DatabaseSync): {
     if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
   }
   const asks = new Map<string, ShellAsking>();
-  for (const [taskId, { row, running }] of picked) {
-    const kept =
-      row.action_json == null
-        ? undefined
-        : (JSON.parse(String(row.action_json)) as RequestAction & {
-            ownerOnly?: true;
-            byOwner?: true;
-            stopAsking?: string;
-          });
-    const action = askedAction(kept);
-    const approval = row.kind === "approval";
-    const prompt = String(row.prompt);
-    asks.set(taskId, {
-      requestId: String(row.id),
-      turnId: String(row.turn_id),
-      kind: approval ? "approval" : "question",
-      // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
-      prompt: asksInLines(String(row.id), kept, prompt)
-        ? ownersQuestion(prompt)
-        : approval
-          ? askedPrompt(prompt, action)
-          : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
-      ...(!approval && { inWords: true }),
-      createdAt: Number(row.created_at),
-      ...(action === undefined ? {} : { action }),
-      ...(kept?.ownerOnly === true && { ownerOnly: true }),
-      ...(kept?.byOwner === true && { byOwner: true }),
-      ...(running && { live: true }),
-      ...(kept?.stopAsking !== undefined && { stopAsking: true }),
-    });
-  }
+  for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
   return { asks, open };
+}
+
+/** An open request as the list carries it, from its row; `running` while its turn still is. */
+function askingOf(row: Row, running: boolean): ShellAsking {
+  const kept =
+    row.action_json == null
+      ? undefined
+      : (JSON.parse(String(row.action_json)) as RequestAction & {
+          ownerOnly?: true;
+          byOwner?: true;
+          stopAsking?: string;
+        });
+  const action = askedAction(kept);
+  const approval = row.kind === "approval";
+  const prompt = String(row.prompt);
+  return {
+    requestId: String(row.id),
+    turnId: String(row.turn_id),
+    kind: approval ? "approval" : "question",
+    // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
+    prompt: asksInLines(String(row.id), kept, prompt)
+      ? ownersQuestion(prompt)
+      : approval
+        ? askedPrompt(prompt, action)
+        : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
+    ...(!approval && { inWords: true }),
+    createdAt: Number(row.created_at),
+    ...(action === undefined ? {} : { action }),
+    ...(kept?.ownerOnly === true && { ownerOnly: true }),
+    ...(kept?.byOwner === true && { byOwner: true }),
+    ...(running && { live: true }),
+    ...(kept?.stopAsking !== undefined && { stopAsking: true }),
+  };
+}
+
+/** The first open request of the task that `takes` says yes to, its running turn's before others'. */
+export function askingFrom(
+  db: DatabaseSync,
+  taskId: string,
+  takes: (turnId: string, requestId: string) => boolean,
+): ShellAsking | undefined {
+  const rows = db
+    .prepare(
+      `SELECT requests.*, turns.status = 'running' AS running
+       FROM requests JOIN turns ON turns.id = requests.turn_id
+       WHERE requests.task_id = ? AND requests.status = 'open'
+       ORDER BY running DESC, requests.rowid`,
+    )
+    .all(taskId);
+  const row = rows.find((each) => takes(String(each.turn_id), String(each.id)));
+  return row && askingOf(row, row.running === 1);
 }
 
 /**
@@ -394,19 +416,11 @@ export function withArchivedTasks<T extends { id: string }>(
   });
 }
 
-/** What a person's command does to the task it touches. */
-export function markRead(db: DatabaseSync, event: StoredEvent): void {
-  db.prepare("UPDATE tasks SET unread = 0 WHERE id = ?").run(event.taskId);
-}
-
 /** Sets the task's columns and notes the event on it. */
 function setTask(db: DatabaseSync, event: StoredEvent, columns: Record<string, unknown>): void {
-  const names = Object.keys(columns);
+  const names = [...Object.keys(columns), "updated_at", "last_sequence"];
   const changed = db
-    .prepare(
-      `UPDATE tasks SET ${names.map((name) => `${name} = ?`).join(", ")}, updated_at = ?,
-         last_sequence = ? WHERE id = ?`,
-    )
+    .prepare(`UPDATE tasks SET ${names.map((name) => `${name} = ?`).join(", ")} WHERE id = ?`)
     .run(
       ...(Object.values(columns) as (string | number | null)[]),
       event.occurredAt,
@@ -423,26 +437,27 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
       source: string;
       titledBy?: unknown;
     };
-    // A person's name is the person's doing: the task is read.
-    const read = source === "person" ? { unread: 0 } : {};
     const title_person = titlePerson(db, titledBy);
-    setTask(db, event, { title, title_source: source, title_person, ...read });
+    setTask(db, event, { title, title_source: source, title_person });
+    // A person's name is the person's doing: the task is read for them.
+    if (source === "person") markRead(db, String(event.taskId), titledBy);
   },
   "task.pinned"(db, event) {
-    setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0, unread: 0 });
+    setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0 });
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
   "task.marked"(db, event) {
     const marked = event.payload.unread === true && event.payload.byPerson === true;
-    setTask(db, event, {
-      unread: event.payload.unread === true ? 1 : 0,
-      marked_unread_at: marked ? event.occurredAt : null,
-    });
+    setTask(db, event, {});
+    markAs(db, String(event.taskId), event.payload, marked ? event.occurredAt : null);
   },
   "task.archived"(db, event) {
-    setTask(db, event, { archived_at: event.occurredAt, unread: 0 });
+    setTask(db, event, { archived_at: event.occurredAt });
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
   "task.restored"(db, event) {
-    setTask(db, event, { archived_at: null, unread: 0 });
+    setTask(db, event, { archived_at: null });
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
   /** What its turns run on, from its next one: each field given, null being the bot's. */
   "task.model.set"(db, event) {
@@ -483,6 +498,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
       "setting_changes",
       "conversation_usage",
       "t3_calls",
+      "unread_chats",
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
@@ -625,7 +641,7 @@ export const TASK_READERS: Record<string, Reader> = {
     const scanned = withFold(db)
       .prepare(
         `SELECT messages.id, messages.task_id, messages.role, messages.created_at,
-           messages.check_in_id, messages.from_bot, tasks.bot_id, tasks.title,
+           messages.check_in_id, messages.from_bot, messages.via, tasks.bot_id, tasks.title,
            ${BRIEF} AS brief,
            CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit
          FROM messages JOIN tasks ON tasks.id = messages.task_id
@@ -672,6 +688,8 @@ export const TASK_READERS: Record<string, Reader> = {
       ...(row.check_in_id == null && row.from_bot != null && row.from_bot !== row.bot_id
         ? { fromBot: String(row.from_bot) }
         : {}),
+      // The service a person's message came through.
+      ...(row.via == null ? {} : { via: String(row.via) }),
       createdAt: Number(row.created_at),
       ...excerptOf(row),
     }));

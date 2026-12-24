@@ -4,11 +4,59 @@ import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
 import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "../src/types.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#4223: asks for the files of one name sent before a message, both named or neither", () => {
+    const stamp = { gatewayId: "engine-a", target: 1 };
+    const command = { type: "listHandedFiles", key: "agent:pip:main", stamp };
+    expect(parseBridgeCommand(command)).toEqual(command);
+    const named = { title: "report.csv", before: "m1" };
+    expect(parseBridgeCommand({ ...command, named: { ...named, more: 1 } })).toEqual({
+      ...command,
+      named,
+    });
+    const until = { ...command, named: { ...named, until: "m2" } };
+    expect(parseBridgeCommand(until)).toEqual(until);
+    expect(() => parseBridgeCommand({ ...command, named: { title: "report.csv" } })).toThrow(
+      "invalid message id",
+    );
+    expect(() => parseBridgeCommand({ ...command, named: { before: "m1" } })).toThrow(
+      "invalid file name",
+    );
+  });
+
   it("#3873: takes a yes or a no to the question a bot elsewhere brought up, for one question", () => {
     const command = { type: "answerComputerAsk", askId: "ask-1", yes: true };
     expect(parseBridgeCommand({ ...command, name: "pi" })).toEqual(command);
     expect(() => parseBridgeCommand({ ...command, yes: "yes" })).toThrow("invalid answer");
     expect(() => parseBridgeCommand({ ...command, askId: "" })).toThrow("invalid question id");
+  });
+
+  it("#4124: a press on this Mac's bots carries every state and offer their card can draw", () => {
+    const drawn = [
+      ...["open", "starting", "held", "stopped", "gone", "too-old", "too-new", "no-answer"].map(
+        (state) => ({ state, offer: "let-in" }),
+      ),
+      ...[
+        "device-removed",
+        "computer-removed",
+        "session-unreadable",
+        "no-secure-storage",
+        "unfinished",
+        "sharing-off",
+        "opened-without",
+        "let-in",
+      ].map((offer) => ({ state: "open", offer })),
+    ];
+    for (const each of drawn)
+      for (const app of ["on", "beside"]) {
+        const command = { type: "backgroundEngineConnect", drawn: { ...each, app }, sharing: true };
+        expect(parseBridgeCommand(command)).toEqual(command);
+      }
+    const press = { type: "backgroundEngineRemove", drawn: { state: "open", app: "on" } };
+    expect(parseBridgeCommand(press)).toEqual(press);
+    for (const offer of ["toString", "", 1])
+      expect(() => parseBridgeCommand({ ...press, drawn: { ...press.drawn, offer } })).toThrow(
+        "invalid offer",
+      );
   });
 
   it("#3889: the bridge rejects retired gateway setup commands", () => {
@@ -372,6 +420,18 @@ describe("parseBridgeCommand for a bot's lists", () => {
     }
   });
 
+  it("#2531: takes an allowed action off by itself, with the computer it was allowed on when it names one", () => {
+    const action = { kind: "command", command: "git status" };
+    const remove = { type: "removeAllowedAction", botId: "otto", action, stamp };
+    const there = { ...remove, action: { ...action, on: "studio" } };
+    expect(parseBridgeCommand(remove)).toStrictEqual(remove);
+    expect(parseBridgeCommand(there)).toStrictEqual(there);
+    for (const wrong of [{ on: 1 }, { on: null }, { path: "/notes.md" }])
+      expect(() => parseBridgeCommand({ ...remove, action: { ...action, ...wrong } })).toThrow(
+        "invalid",
+      );
+  });
+
   it("#4320: takes what goes on and off a bot's Ask first list, alone or with its rules, and refuses a wrong one", () => {
     const list = { type: "setBotAskFirst", botId: "otto", add: ["mcp__mail"], remove: [], stamp };
     expect(parseBridgeCommand({ ...list, more: 1 })).toStrictEqual(list);
@@ -484,9 +544,6 @@ describe("parseBridgeCommand for the live conversation", () => {
   const key = "agent:otto:disk-space";
 
   it("accepts the conversation commands and normalizes their fields", () => {
-    expect(parseBridgeCommand({ type: "requestAccess", scopes: ["operator.admin"] })).toEqual({
-      type: "requestAccess",
-    });
     expect(parseBridgeCommand({ type: "sendMessage", key, text: "hi", mode: "steer" })).toEqual({
       type: "sendMessage",
       key,

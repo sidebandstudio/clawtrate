@@ -30,6 +30,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { Select } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
 import { machineName } from "../format.ts";
@@ -675,18 +676,16 @@ export function RepeatCard({
             {botName}
           </span>
         ) : (
-          <select
-            className="b-select rrepeat-bot"
-            id={`${ids}-bot`}
+          <Select
+            label="Bot"
+            labelShown={false}
+            field={{ id: `${ids}-bot` }}
+            overPage
             value={choice.botId}
-            onChange={(event) => set({ botId: event.target.value })}
-          >
-            {bots.map((each) => (
-              <option key={each.id} value={each.id}>
-                {each.name}
-              </option>
-            ))}
-          </select>
+            none={botName}
+            choices={bots.map((each) => ({ value: each.id, label: each.name }))}
+            onChoose={(botId) => set({ botId })}
+          />
         )}
       </div>
       <div className="rrepeat-field">
@@ -748,10 +747,9 @@ export function RepeatCard({
             onChange={(event) => event.target.value && set({ time: event.target.value })}
           />
           <ZoneSelect
-            className="b-select rrepeat-zone"
             id={`${ids}-tz`}
+            overPage
             disabled={held}
-            label="Time zone"
             value={choice.tz}
             botName={botName}
             zones={botZones(routines, choice.botId)}
@@ -1575,7 +1573,7 @@ function RepeatHere({
             )}
           </div>
         )
-      ) : admin && offered && !proposed && (!unverified || press === "down") ? (
+      ) : admin && offered && !env.othersChat && !proposed && (!unverified || press === "down") ? (
         <div className="rrepeat-offer" data-testid="repeat-offer">
           <p>
             {Number(start.time.slice(0, 2)) < 12

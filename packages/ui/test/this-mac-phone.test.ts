@@ -17,6 +17,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import {
   JoinedPanel,
   PhoneCodeSheet,
+  marksOnOf,
   PHONE_SHEET_WORDS,
   type ShownPhoneCode,
 } from "../src/PhoneCodeSheet.tsx";
@@ -214,6 +215,27 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(html).toContain(">Remove</button>");
     expect(html).toContain(">Done</button>");
     expect(html).not.toContain(PHONE_SHEET_WORDS.scan);
+  });
+
+  it("#3617: a phone that will wait is told where to mark it, by the name it lists this computer by; any other keeps its words", () => {
+    const phone = { deviceId: "device-1", name: "iPhone" };
+    const waits = { ...wifiCode, marksOn: marksOnOf({ waitsForMark: true }, owner()) };
+    const code = sheet(waits);
+    expect(code).toContain(
+      "Once it has joined, open Settings › Computers › homelab on the iPhone and tap Mark as yours.",
+    );
+    const joined = sheet(waits, phone);
+    expect(joined).toContain(
+      "It shows your bots once it's marked as yours. On the iPhone, open Settings › Computers › homelab and tap Mark as yours.",
+    );
+    expect(joined).not.toContain("It can do everything");
+    // A computer that told no name is left out of the way there.
+    const unnamed = { ...waits, marksOn: marksOnOf({ waitsForMark: true }, { gatewayName: null }) };
+    expect(sheet(unnamed)).toContain("open Settings › Computers on the iPhone and tap");
+    // An engine that says nothing, as one before this, leaves the sheet as it is.
+    const plain = { ...wifiCode, marksOn: marksOnOf({}, owner()) };
+    for (const html of [sheet(plain), sheet(plain, phone)]) expect(html).not.toContain("as yours");
+    expect(sheet(plain, phone)).toContain("It can do everything in Clawtrate on this Mac.");
   });
 
   it("shows Sharing while the Wi-Fi is on, with Turn off sharing…, and none while it's off", () => {

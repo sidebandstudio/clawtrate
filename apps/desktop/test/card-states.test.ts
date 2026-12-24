@@ -813,7 +813,7 @@ describe("the approval says what the request carries, as it carries it", () => {
     }
     expect(mayDispatch({ type: "answerQuestion" }, none)).toBe(false);
     expect(mayDispatch({ type: "dismissQuestion" }, none)).toBe(false);
-    expect(mayDispatch({ type: "requestAccess" }, none)).toBe(true);
+    expect(mayDispatch({ type: "readApprovalText" }, none)).toBe(true);
     expect(mayDispatch({ type: "resolveApproval" }, { canApprove: true, canAnswer: false })).toBe(
       true,
     );

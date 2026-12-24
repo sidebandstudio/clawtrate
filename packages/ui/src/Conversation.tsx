@@ -2,6 +2,7 @@ import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/Theme
 import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
 import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import type {
+  ApprovalCard,
   ReadingContext,
   Bot,
   ConnectionState,
@@ -27,7 +28,6 @@ import {
   provenLegacyScope,
 } from "./legacy-drafts.ts";
 import {
-  browserUse,
   cutRow,
   echoesError,
   gatewayStamp,
@@ -39,6 +39,7 @@ import {
   noReplyWords,
   openServiceWaits,
   readingContextOf,
+  runWaits,
   saidErrorRows,
   serviceWaitId,
   starterAsk,
@@ -80,6 +81,7 @@ import {
 import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
 import { ClosedChat, type StopThere } from "./ClosedChat.tsx";
+import { OthersChat } from "./OthersChat.tsx";
 import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
@@ -104,6 +106,8 @@ import {
   type UnsentDraft,
 } from "./bots/first-request.ts";
 import { TEAM_CHAT_WORDS, TeamHeading } from "./TeamChat.tsx";
+import { namesHomes } from "./computer-title.ts";
+import { TitleHome } from "./TitleHome.tsx";
 import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
@@ -129,11 +133,11 @@ import {
 } from "./cards/index.ts";
 import { waitTitle } from "./cards/service-card-words.ts";
 import type { ShownWait } from "./cards/service-waits.ts";
-import { SERVICE_NAMES } from "./connections/service-words.ts";
 import { approvalView, questionName } from "./cards/model.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
   Composer,
+  draftHome,
   followDraft,
   onComposerSent,
   reachable,
@@ -190,12 +194,14 @@ import {
   contextWords,
   daysAgo,
   fullDate,
+  homeLabel,
   machineName,
   sentence,
   stampTime,
 } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
-import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
+import { VoiceKeyLines } from "./VoiceKeyLine.tsx";
+import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { RunsUsedLine } from "./bots/RunLimit.tsx";
@@ -220,10 +226,10 @@ import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
 import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
-import { NO_BOTS_WORDS, sentBy, takesChats } from "./whose.ts";
-import { citedPlace } from "./work/cited-place.ts";
-import type { Handed } from "./work/reader-steps.ts";
+import { NO_BOTS_WORDS, takesChats, writtenBy } from "./whose.ts";
+import { citedAnswers } from "./work/cited-answers.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
+import { keptApart, MessageBoundary, MessageWords } from "./MessageBoundary.tsx";
 import { ChatDocuments, ChatDocumentsContext } from "./BotFiles.tsx";
 import { FilesSaved, MessageFilesProvider } from "./MessageFiles.tsx";
 import { messageFiles, type MessageFiles } from "./message-files.ts";
@@ -307,7 +313,7 @@ const Turn = memo(function Turn({
     return <BriefTurn text={itemText(item)} messageId={item.messageId} starter={starter} />;
   const role = item.role === "user" ? "user" : "assistant";
   const time = role === "user" && item.timestamp !== null ? fullDate(item.timestamp) : undefined;
-  const by = sentBy(item.from);
+  const by = writtenBy(item);
   return (
     <div
       className="turn"
@@ -323,14 +329,13 @@ const Turn = memo(function Turn({
     >
       {item.replyTo && <ReplyQuote item={item} />}
       {item.answers && <QuestionQuote item={item} />}
-      {named && by !== null && (
-        <div className="msg-caption" data-over="" data-testid="message-from">
+      {(named || item.via) && by !== null && (
+        <div
+          className="msg-caption"
+          data-over=""
+          data-testid={item.via ? "message-via" : "message-from"}
+        >
           <span>{by}</span>
-        </div>
-      )}
-      {item.via && (
-        <div className="msg-caption" data-over="" data-testid="message-via">
-          <span>From {SERVICE_NAMES[item.via]}</span>
         </div>
       )}
       {role === "assistant" ? (
@@ -354,12 +359,15 @@ const Turn = memo(function Turn({
                   text: itemText(item),
                   cut: userCut(item),
                   from: item.from,
+                  via: item.via,
                 }
               : null
           }
         >
           {item.quotes && (
-            <SentReplyQuotes messageKey={item.idempotencyKey ?? item.id} quotes={item.quotes} />
+            <MessageBoundary shows={item.quotes}>
+              <SentReplyQuotes messageKey={item.idempotencyKey ?? item.id} quotes={item.quotes} />
+            </MessageBoundary>
           )}
           <SentFiles
             taskKey={taskKey}
@@ -378,28 +386,27 @@ const Turn = memo(function Turn({
                 {item.blocks.map((block, i) => {
                   if (block.kind !== "text" || !block.text.trim()) return null;
                   const cut = cutOf(item, i);
+                  const inBubble = (words: ReactNode) => (
+                    // Named for a screen reader by who wrote it; to the eye its side says it.
+                    <div
+                      className="msg"
+                      data-role={role}
+                      role="group"
+                      aria-label={by ?? "You"}
+                      tabIndex={-1}
+                    >
+                      <div className="bubble" title={time}>
+                        {to !== undefined && i === 0 && <NamedBot botId={to} />}
+                        {words}
+                      </div>
+                    </div>
+                  );
                   return (
                     <Fragment key={i}>
                       {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
-                      <PersonText
-                        text={block.text}
-                        cut={cut}
-                        bubble={(words) => (
-                          // Named for a screen reader by who wrote it; to the eye its side says it.
-                          <div
-                            className="msg"
-                            data-role={role}
-                            role="group"
-                            aria-label={by ?? "You"}
-                            tabIndex={-1}
-                          >
-                            <div className="bubble" title={time}>
-                              {to !== undefined && i === 0 && <NamedBot botId={to} />}
-                              {words}
-                            </div>
-                          </div>
-                        )}
-                      />
+                      <MessageWords text={block.text} person bubble={inBubble}>
+                        <PersonText text={block.text} cut={cut} bubble={inBubble} />
+                      </MessageWords>
                       <CutNotice text={block.text} cut={cut} />
                     </Fragment>
                   );
@@ -914,6 +921,8 @@ const TranscriptView = memo(function TranscriptView({
   }, [firstDrawn]);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
+  // What each finished answer offers to open, kept while nothing it depends on changes.
+  const [offers] = useState(() => citedAnswers());
   const newActivity = !atEnd && activity !== seenActivity;
   // A screen or more from the end, the way back shows even with nothing new (#3006).
   const [farFromEnd, setFarFromEnd] = useState(false);
@@ -1389,20 +1398,10 @@ const TranscriptView = memo(function TranscriptView({
     const answers = new Map<string, string>();
     for (const item of items)
       if (item.role === "assistant" && item.runId) answers.set(item.runId, item.id);
-    /** The person's last message so far, with the files handed over before it. */
-    let question: { text: string; before: Handed[] } | null = null;
-    const handed: Handed[] = [];
-    // The files the loaded conversation holds, by id: a press tells the older ones from them.
-    const held = new Set(
-      items.flatMap((item) => (item.files ?? []).flatMap((file) => file.artifactId ?? [])),
-    );
+    const citedIn = offers(items, transcript.runs, !hasMore);
     /** Who sent the row before, when that was someone else's message. */
     let lastBy: string | null = null;
     for (const [index, item] of items.entries()) {
-      // A message sent straight to another bot asked this task's bot nothing.
-      if (item.role === "user" && !item.handedTo)
-        question = { text: itemText(item), before: handed.slice() };
-      for (const file of item.files ?? []) handed.push({ file, sentAt: item.timestamp });
       const start = rows.length;
       starts.set(item.id, start);
       if (exchanges.length) addExchanges(index);
@@ -1460,7 +1459,7 @@ const TranscriptView = memo(function TranscriptView({
       }
       if (at !== null) previous = at;
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
-      const by = item.handedTo ? null : sentBy(item.from);
+      const by = item.handedTo ? null : writtenBy(item);
       const named = by !== lastBy;
       if (!live.echoes.has(item.id)) lastBy = by;
       rows.push(
@@ -1474,7 +1473,7 @@ const TranscriptView = memo(function TranscriptView({
           ) : item.handedTo && !item.team ? (
             <HandedCard item={item} handed={item.handedTo} />
           ) : item.missedRun ? (
-            <MissedRunLine line={item.missedRun} />
+            <MissedRunLine line={item.missedRun} announce={onAnnounce} />
           ) : item.runsUsed !== undefined ? (
             <RunsUsedLine
               botId={bot.id}
@@ -1541,18 +1540,15 @@ const TranscriptView = memo(function TranscriptView({
         rows.push(
           <AnswerFiles key={`read-${item.id}`} botId={bot.id} files={answered.filesRead} />,
         );
-      const cited = answered
-        ? citedPlace(
-            itemText(item),
-            question?.text ?? null,
-            question?.before ?? [],
-            handed.map((each) => each.file.name),
-            !hasMore,
-          )
-        : null;
+      const cited = answered ? citedIn(item, answered.id) : null;
       if (cited)
         rows.push(
-          <CitedOpen key={`cited-${item.id}`} taskKey={task.key} cited={cited} held={held} />,
+          <CitedOpen
+            key={`cited-${item.id}`}
+            taskKey={task.key}
+            cited={cited}
+            answerId={item.id}
+          />,
         );
     }
     const trailing = endingsBefore.get(null);
@@ -1560,7 +1556,7 @@ const TranscriptView = memo(function TranscriptView({
     callRows(calls.after);
     changeLines(Infinity);
     addExchanges(items.length);
-    return { rows, starts };
+    return { rows: rows.map(keptApart), starts };
   }, [
     withFiles,
     heldCalls,
@@ -1571,6 +1567,7 @@ const TranscriptView = memo(function TranscriptView({
     items,
     changes,
     live,
+    offers,
     transcript.runs,
     exchanges,
     now,
@@ -1641,9 +1638,10 @@ const TranscriptView = memo(function TranscriptView({
                     jumps={jumps}
                   >
                     {visible}
-                    <BudgetLine bot={bot} />
+                    {keptApart(<BudgetLine bot={bot} />)}
                     <TrailingCards except={live.drawsCards} />
-                    {live.foot}
+                    <VoiceKeyLines taskId={task.key} />
+                    {Array.isArray(live.foot) ? live.foot.map(keptApart) : live.foot}
                     {teamView ? (
                       <TeamBand current={liveOptions.current} onReview={live.onReview} />
                     ) : (
@@ -1917,12 +1915,13 @@ type LiveOptions = {
   /** What the task shows is this connection's (`statusLineFor`): otherwise live work is last seen. */
   current: boolean;
   interactive: boolean;
-  /** Reacting to a message, where it isn't `interactive` that says so: with a bot closed to them. */
+  /**
+   * Reacting to a message, where it isn't `interactive` that says so: in another person's chat, or
+   * with a bot closed to them.
+   */
   mayReact?: boolean;
   /** What this connection may act on: "Needs you" points only at a card it can answer. */
   may: { canApprove: boolean; canAnswer: boolean };
-  /** Ask for the interactive tier; null where the host never asks (pinned read-only). */
-  onRequestAccess: (() => void) | null;
   /** What waits for the person here from Slack and Discord (`openWaits`). */
   services?: ReturnType<typeof openWaits>;
   /** Bring the running action's card into view; false when there is none. */
@@ -2247,6 +2246,15 @@ export function buildLive(
   };
 }
 
+/** An approval's own title, or `otherwise`: one that can't be read never takes the chat with it. */
+function approvalTitle(card: ApprovalCard, bots: Bot[], bot: Bot, otherwise: string): string {
+  try {
+    return approvalView(card, bots, bot).title;
+  } catch {
+    return otherwise;
+  }
+}
+
 /** The oldest card that needs the person, which "Review" and ⌘J go to: the cards' own choice. */
 function needsYouOf(
   bot: Bot,
@@ -2269,10 +2277,9 @@ function needsYouOf(
       const title = card.plugin?.title ?? "";
       return { line: null, title: card.action.computer === "consent" ? macAsk(title, on) : title };
     }
+    const plain = `${bot.name} needs your approval`;
     const text =
-      card.kind === "plugin" && !card.action
-        ? `${bot.name} needs your approval`
-        : approvalView(card, bots, bot).title;
+      card.kind === "plugin" && !card.action ? plain : approvalTitle(card, bots, bot, plain);
     return { line: { kind: "approval", text }, title: text };
   }
   if (oldest?.kind === "question") {
@@ -2358,6 +2365,7 @@ export function Conversation({
   onBack,
   onReload,
   onDeleteBot,
+  onNewChat,
   toggleRef,
   strip,
   refreshNote,
@@ -2366,8 +2374,6 @@ export function Conversation({
   online,
   current,
   inert = false,
-  granted,
-  onShowComputer,
   updatingWords = null,
   onFirstBot,
   firstConversation = false,
@@ -2430,12 +2436,17 @@ export function Conversation({
   /** Reload the open task's transcript. */
   onReload: () => void;
   onDeleteBot?: (bot: Bot) => void;
+  /** Start and open a chat of one's own with the bot, from one that is another person's. */
+  onNewChat?: (bot: Bot) => Promise<void>;
   toggleRef?: RefObject<HTMLButtonElement | null>;
   /** The status strip, rendered first so it is centred on the conversation. */
   strip: ReactNode;
   /** The open task failed to refresh, and that is the conversation's news, not the strip's. */
   refreshNote: boolean;
-  /** This connection may send, stop and answer (`canOperate`), with a bot this person may use. */
+  /**
+   * This connection may send, stop and answer (`canOperate`), with a bot this person may use, in a
+   * chat that is theirs.
+   */
   interactive: boolean;
   connection: ConnectionState;
   /** The gateway is connected, so a task without a transcript can load. */
@@ -2447,10 +2458,6 @@ export function Conversation({
   current: boolean;
   /** Set while the Work drawer covers the conversation, so focus cannot land behind it. */
   inert?: boolean;
-  /** Access arrived a moment ago. */
-  granted: boolean;
-  /** Open the Work pane on Computer, focusing its tab (work-pane.md, section 15). */
-  onShowComputer?: () => void;
   /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
   updatingWords?: string | null;
 }) {
@@ -2493,8 +2500,6 @@ export function Conversation({
     if (text) add(text, []);
     // Each bot's own words, placed only once each.
   }, [unsentReady, unsentDraft]);
-  // The computer button: once the task used the browser tool; its dot while a call runs (F-139).
-  const computerUse = browserUse(transcript);
   const sectionRef = useRef<HTMLElement>(null);
   // The open task's transcript's wrap, kept through its states (`TaskTranscript`).
   const [transcriptWrap, setTranscriptWrap] = useState<HTMLDivElement | null>(null);
@@ -2618,7 +2623,12 @@ export function Conversation({
   const firstRun = !!onFirstBot && (!task || (task.isMain === true && taskCount === 0));
   // A bot that takes none of this person's messages: read here, with why in the composer's place.
   const closed = !!bot && !takesChats(bot);
-  const interactive = operates && !closed;
+  // Another person's chat on an engine several share: read here too, with whose it is there. On a
+  // device nobody marked that is every chat, a bot's first one too. The engine refuses what is
+  // written there anyway.
+  const { onlyReads } = connection;
+  const othersChat = task?.cantWrite === true || onlyReads === true;
+  const interactive = operates && !closed && !othersChat;
   // The bot's main conversation is the bot: its name alone. A task adds its title.
   // The view kept of the machine, shown while it answers: Send waits until this task's own read.
   const { saved } = connection;
@@ -2675,8 +2685,8 @@ export function Conversation({
   const shown = task ? `${draftScope ?? ""}|${task.key}` : null;
   const arrival = standIn !== null && standIn !== task!.key ? shown : null;
   // The key the composer was drawn for: the stand-in's composer stays as the conversation arrives,
-  // so its words, caret, focus, files and chips are as they were, but only when its draft moved. A
-  // draft kept for the listed conversation already stays its own, and the stand-in's stays apart.
+  // so its words, caret, focus, files and chips are as they were, but only when its draft moved as it
+  // is. Joined to one kept for the listed conversation already, both show in a composer drawn anew.
   const [drawn, setDrawn] = useState(() => {
     if (arrival !== null) followDraft(draftScope, connection.gatewayId, standIn!, task!.key);
     return { shown, composer: task?.key, carried: false };
@@ -2697,18 +2707,20 @@ export function Conversation({
     setDrawn({ shown, composer: carried ? drawn.composer : task?.key, carried });
   }
   // The stand-in's files no longer wait in its own composer once they moved: a restart counts them
-  // once. Files that stayed with the stand-in keep their warning.
+  // once. Files that stayed with the stand-in, or are kept there for want of room, keep their warning.
   useEffect(() => {
-    if (drawn.carried) holdFiles(`${draftScope ?? ""}|${standIn}`, 0);
+    const from = `${draftScope ?? ""}|${standIn}`;
+    if (drawn.carried && draftHome(from) !== from) holdFiles(from, 0);
   }, [drawn.carried, draftScope, standIn]);
-  const homeName = useClawtrateSelector(
-    (state) => state.botHomes?.find((home) => home.current)?.name,
-  );
+  const onHome = useClawtrateSelector((state) => {
+    const home = namesHomes(state.botHomes) && state.botHomes?.find((each) => each.current);
+    return home ? homeLabel(home) : undefined;
+  });
   // The team of a team's chat: absent for any other task, and once the team is removed.
   const botTeams = useClawtrateSelector((state) => state.botTeams);
   const team = botTeams?.find((each) => each.id === task?.teamChat?.teamId);
   const [measureName, nameClipped] = useClippedText(bot?.name);
-  const who = homeName ? `${bot?.name}, ${homeName}` : bot?.name;
+  const who = onHome ? `${bot?.name}, ${onHome}` : bot?.name;
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
@@ -2717,8 +2729,8 @@ export function Conversation({
       : `${who}, no task selected. Show details.`
     : "";
 
-  const pillTitle = homeName
-    ? [bot?.name, homeName, task && !task.isMain && !firstRun ? task.title : null]
+  const pillTitle = onHome
+    ? [bot?.name, onHome, task && !task.isMain && !firstRun ? task.title : null]
         .filter(Boolean)
         .join(" · ")
     : task && !firstRun && task.isMain !== true
@@ -2730,7 +2742,8 @@ export function Conversation({
         : undefined;
 
   const active = currentRun(transcript);
-  const { canApprove, canAnswer } = connection;
+  const { canApprove } = connection;
+  const canAnswer = connection.canAnswer && !othersChat;
   // What waits here from Slack and Discord, beside the run's own requests (#4187).
   const serviceLinks = useClawtrateSelector((s) => s.serviceLinks);
   const cantMakeBots = useClawtrateSelector((s) => s.cantMakeBots === true);
@@ -2804,18 +2817,14 @@ export function Conversation({
 
   // The status line leaves with a short fade when its run ends.
   const ended = !active ? transcript?.runs.findLast((run) => run.state !== "queued") : undefined;
-  const mayRequestAccess = !connection.fullPairing && !connection.engine;
   const liveOptions = useMemo<LiveOptions>(
     () => ({
       connected: online,
       current,
       interactive,
-      mayReact: operates,
+      mayReact: operates && !onlyReads,
       may: { canApprove, canAnswer },
       services,
-      onRequestAccess: mayRequestAccess
-        ? () => void send({ type: "requestAccess" }).catch(() => {})
-        : null,
       onShowAction,
       onReview: review,
       leaving:
@@ -2829,11 +2838,10 @@ export function Conversation({
       current,
       interactive,
       operates,
+      onlyReads,
       canApprove,
       canAnswer,
       services,
-      mayRequestAccess,
-      send,
       onShowAction,
       review,
       ended,
@@ -2860,7 +2868,9 @@ export function Conversation({
       serviceWaits.waits,
     );
   // A bot team's open chat says its own: who answered and who is still at it (`useOpenChat`).
-  const lifecycle = bot && !openTeam ? lifecycleWords(bot, active, ended, needs?.title) : null;
+  const waits = active && transcript ? runWaits(active, transcript) : undefined;
+  const lifecycle =
+    bot && !openTeam ? lifecycleWords(bot, active, ended, needs?.title, waits) : null;
   const waiting = useMemo(
     () => bots.filter((each) => tasksByBot[each.id]?.some(waitsForPerson)),
     [bots, tasksByBot],
@@ -2904,11 +2914,6 @@ export function Conversation({
       ? (updatingWords ?? "Reconnecting")
       : connection.status === "connected"
         ? "Connected"
-        : null,
-    granted
-      ? "You can now send, stop and answer"
-      : connection.upgrade.status === "pending"
-        ? "Access requested"
         : null,
     // No run waits on it, so the run's own words never say it.
     oldestCard?.kind === "service" ? (needs?.title ?? null) : null,
@@ -3220,7 +3225,7 @@ export function Conversation({
     );
   } else if (itemCount === 0 && !hasLive && openTeam && team) {
     body = <TeamStart team={team} chat={task.teamChat!} />;
-  } else if (itemCount === 0 && !hasLive && closed) {
+  } else if (itemCount === 0 && !hasLive && (closed || othersChat)) {
     body = <EmptyState under bot={bot} title="Nothing here yet" body={null} />;
   } else if (itemCount === 0 && !hasLive && task.isMain === true && !firstConversation) {
     body = <MainEmpty bot={bot} connection={connection} />;
@@ -3293,7 +3298,8 @@ export function Conversation({
 
   // As the composer offers it: what runs there now, or anyone still at work in a bot team's chat.
   const stopsThere = (): StopThere | null => {
-    if (!task || !bot || !closed || !operates || !online || held !== null) return null;
+    if (!task || !bot || !(closed || othersChat) || !operates || !online || held !== null)
+      return null;
     const { key } = task;
     if (team)
       return task.teamChat?.atWork
@@ -3302,7 +3308,27 @@ export function Conversation({
     const run = composerFor(transcript, { bot: bot.name, connected: true, chosen: null }).stoppable;
     return run && { name: `Stop ${bot.name}`, command: { type: "stopRun", key, runId: run.id } };
   };
-  const hasComposer = !firstRun && !closed && (interactive || saved || reconnecting !== null);
+  const hasComposer =
+    !firstRun && !closed && !othersChat && (interactive || saved || reconnecting !== null);
+  // What stands in the composer's place where it is away for good.
+  const inPlace = task &&
+    bot &&
+    (closed || othersChat) && {
+      bot: bot.name,
+      stop: stopsThere(),
+      waiting: {
+        messages: shelfMessages(transcript),
+        scope: draftScope,
+        place: {
+          gatewayId: connection.gatewayId,
+          taskKey: task.key,
+          sessionId: transcript?.sessionId || undefined,
+        },
+        offline: !online || held !== null,
+        takesBack: !othersChat,
+      },
+      onAnnounce,
+    };
   const notes = task && !firstRun && bot && (
     <>
       <UsageNotes bot={bot} />
@@ -3391,7 +3417,7 @@ export function Conversation({
             team={team}
             chat={task!.teamChat!}
             lead={bot}
-            machine={homeName}
+            machine={onHome}
             savedAt={saved?.at ?? null}
           />
         ) : bot ? (
@@ -3406,11 +3432,8 @@ export function Conversation({
             onClick={onOpenPanel}
           >
             <Avatar bot={bot} />
-            {homeName ? (
-              <span className="title-pill-home">
-                <bdi className="title-pill-name">{bot.name}</bdi>
-                <bdi className="title-pill-machine">{homeName}</bdi>
-              </span>
+            {onHome ? (
+              <TitleHome name={bot.name} home={onHome} />
             ) : (
               <bdi ref={measureName} className="title-pill-name">
                 {bot.name}
@@ -3430,19 +3453,6 @@ export function Conversation({
           <span />
         )}
         <div className="header-side" data-side="end">
-          {bot && task && !firstRun && onShowComputer && computerUse.used && (
-            <button
-              type="button"
-              className="icon-button computer-button"
-              data-active={computerUse.active}
-              aria-label={`${bot.name}'s computer${computerUse.active ? ", in use" : ""}. Show the computer`}
-              title="Computer"
-              data-testid="computer-button"
-              onClick={onShowComputer}
-            >
-              <ScreenIcon />
-            </button>
-          )}
           {bot && (
             <button
               ref={toggleRef}
@@ -3565,25 +3575,20 @@ export function Conversation({
       {task &&
         !firstRun &&
         bot &&
-        closed &&
-        (operates || saved || reconnecting !== null || awayFromOwn) && (
-          <ClosedChat
+        inPlace &&
+        (operates || saved || reconnecting !== null || awayFromOwn) &&
+        // Where both hold, only why the bot can't be used: a new chat with it couldn't be either.
+        (closed ? (
+          <ClosedChat key={task.key} {...inPlace} />
+        ) : (
+          <OthersChat
             key={task.key}
-            bot={bot.name}
-            stop={stopsThere()}
-            waiting={{
-              messages: shelfMessages(transcript),
-              scope: draftScope,
-              place: {
-                gatewayId: connection.gatewayId,
-                taskKey: task.key,
-                sessionId: transcript?.sessionId || undefined,
-              },
-              offline: !online || held !== null,
-            }}
-            onAnnounce={onAnnounce}
+            task={task}
+            connection={connection}
+            onNewChat={() => onNewChat?.(bot) ?? Promise.resolve()}
+            {...inPlace}
           />
-        )}
+        ))}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>

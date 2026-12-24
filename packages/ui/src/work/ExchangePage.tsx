@@ -30,7 +30,7 @@ import { CUT_WORDS } from "../message-words.ts";
 import { shownStamp } from "../stamp.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
 import type { ArtifactRequest } from "./artifact-request.ts";
-import { WorkLinksContext, type WorkLinks } from "./links.tsx";
+import { choose, WorkLinksContext, type WorkLinks } from "./links.tsx";
 import { useFocusAfterLoss } from "./open-focus.ts";
 import { ReadingContext } from "./reading.ts";
 import "./exchange.css";
@@ -152,6 +152,7 @@ export function ExchangePage({
       back: null,
       goBack: nothing,
       openArtifact: (asked) => {
+        choose();
         const row = document.getElementById(asked.rowId);
         const pressed = document.activeElement;
         const from = pressed instanceof HTMLElement && row?.contains(pressed) ? pressed : row;

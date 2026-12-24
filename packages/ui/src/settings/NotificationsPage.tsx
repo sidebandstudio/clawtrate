@@ -4,18 +4,25 @@
 
 import {
   gatewayBotHidden,
+  OFF_FOR_A_WHILE,
   type Bot,
   type ConnectionState,
+  type OffFor,
   type PairedDevicesRead,
   type QuietHours,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useMinuteClock } from "../cards/context.tsx";
+import { OffForAWhile, OffUntilTime, useUntilField } from "../bots/OffForAWhile.tsx";
 import { BellIcon, MoonIcon, PhoneIcon, WarnIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
+  botNotifyOff,
+  botOffUntil,
   clockText,
+  deviceNotifyOff,
   DEVICE_NOTIFY_LINE,
   DEVICE_NOTIFY_NOTE,
   NOT_KEPT,
@@ -24,6 +31,8 @@ import {
   notificationsDeviceLabel,
   notificationsNote,
   notificationsOffLine,
+  offUntilAnnouncement,
+  onDevice,
   parseClockText,
   QUIET_HOURS_NOTE,
   useNotificationsSnapshot,
@@ -78,6 +87,18 @@ function usePairedPhone(connection: ConnectionState): boolean | null {
   return read !== null && read.bound === bound ? read.paired : null;
 }
 
+/** This device among what a time field can be of, the others by their bot's id. */
+const DEVICE = "";
+
+/** A row's parts with the row's switch, for the keyboard to go back to. */
+function SwitchRow({
+  children,
+}: {
+  children: (toggle: RefObject<HTMLButtonElement | null>) => ReactNode;
+}) {
+  return children(useRef<HTMLButtonElement>(null));
+}
+
 export function NotificationsPage({
   bots,
   connection,
@@ -95,13 +116,22 @@ export function NotificationsPage({
   const [pending, setPending] = useState<QuietHours | null>(null);
   const [failed, setFailed] = useState(false);
   const [botError, setBotError] = useState<{ botId: string; text: string } | null>(null);
+  const now = new Date(useMinuteClock());
+  const deviceSwitch = useRef<HTMLButtonElement>(null);
+  const field = useUntilField((whose) => {
+    if (!snapshot) return null;
+    if (whose === DEVICE) return snapshot.forAWhile?.device ?? null;
+    return bots.some((bot) => bot.id === whose) ? botOffUntil(snapshot, whose) : undefined;
+  });
   // Only the newest change puts a row back or clears what it shows.
   const enabledChanges = useRef(0);
   const changes = useRef(0);
   if (!host || !snapshot) return null;
+  const { clock } = snapshot;
   // The gateway's own bot stays out of this list as out of every other (F-562).
   const listed = bots.filter((bot) => !gatewayBotHidden(bot, bots, showGatewayBot));
-  const enabled = pendingEnabled ?? snapshot.enabled;
+  const enabled = pendingEnabled ?? !deviceNotifyOff(snapshot);
+  const deviceUntil = enabled ? null : (snapshot.forAWhile?.device ?? null);
   const quiet = pending ?? snapshot.quiet;
   const deviceLabel = notificationsDeviceLabel(snapshot.platform);
   const offLine = notificationsOffLine(snapshot.platform);
@@ -109,6 +139,7 @@ export function NotificationsPage({
   const saveEnabled = (next: boolean) => {
     const n = ++enabledChanges.current;
     setFailed(false);
+    field.close();
     setPendingEnabled(next);
     void host.setEnabled(next).then(
       () => {
@@ -140,16 +171,47 @@ export function NotificationsPage({
       },
     );
   };
+  const botFailed = (bot: Bot) => (failure: unknown) =>
+    setBotError({
+      botId: bot.id,
+      text: `Couldn't keep this for ${bot.name}: ${failure instanceof Error ? failure.message : String(failure)}`,
+    });
+  /** Says one off for a while: once it is kept, or, with its time field open, on leaving that. */
+  const speak = (bot: Bot | null) => (until: number) =>
+    announce(
+      offUntilAnnouncement(bot ? `for ${bot.name}` : onDevice(snapshot.platform), until, clock),
+    );
+  /** One off for a while, a bot or this device (null); its end, or null where it wasn't kept. */
+  const pause = (bot: Bot | null, offFor: OffFor): Promise<number | null> => {
+    setFailed(false);
+    setBotError(null);
+    return host.setOffFor(bot ? { botId: bot.id } : "device", offFor).then(
+      (kept) => (bot ? botOffUntil(kept, bot.id) : (kept.forAWhile?.device ?? null)),
+      (failure: unknown) => {
+        field.refused();
+        if (bot) botFailed(bot)(failure);
+        else setFailed(true);
+        return null;
+      },
+    );
+  };
+  const choose = (bot: Bot | null) => (offFor: OffFor, timed: boolean) => {
+    if (timed) field.open(bot?.id ?? DEVICE);
+    else field.close();
+    void pause(bot, offFor).then((until) => {
+      if (!timed && until !== null) speak(bot)(until);
+    });
+  };
   const saveBot = (bot: Bot, on: boolean) => {
     setBotError(null);
-    void host.setBot(bot.id, on).then(
-      () => announce(on ? `Notifications on for ${bot.name}` : `Notifications off for ${bot.name}`),
-      (failure: unknown) =>
-        setBotError({
-          botId: bot.id,
-          text: `Couldn't keep this for ${bot.name}: ${failure instanceof Error ? failure.message : String(failure)}`,
-        }),
-    );
+    field.close();
+    void host
+      .setBot(bot.id, on)
+      .then(
+        () =>
+          announce(on ? `Notifications on for ${bot.name}` : `Notifications off for ${bot.name}`),
+        botFailed(bot),
+      );
   };
   const time = (which: "from" | "to", label: string) => (
     <label className="quiet-hours-time">
@@ -177,7 +239,7 @@ export function NotificationsPage({
       <SettingsPage>
         <SettingsGroup heading={notificationsDeviceHeading(snapshot.platform)}>
           <SettingsCard testId="quiet-hours">
-            {/* The switches here are described by their "i" alone, as before the page. */}
+            {/* The switches here are described by their "i", and this one by until when it is off. */}
             <SettingsRow
               icon={<BellIcon />}
               title={<span id="device-notify-label">{deviceLabel}</span>}
@@ -189,16 +251,40 @@ export function NotificationsPage({
                   <InfoTip id="device-notify-note" about={deviceLabel} />
                 </>
               }
-              line={DEVICE_NOTIFY_LINE}
+              line={
+                deviceUntil === null ? (
+                  DEVICE_NOTIFY_LINE
+                ) : (
+                  <span id="device-notify-until">
+                    {OFF_FOR_A_WHILE.off(deviceUntil, now, clock)}
+                  </span>
+                )
+              }
               testId="device-notifications"
+              beside={
+                !enabled && (
+                  <OffForAWhile
+                    name={deviceLabel}
+                    quiet={quiet}
+                    clock={clock}
+                    toggle={deviceSwitch}
+                    onChoose={choose(null)}
+                  />
+                )
+              }
             >
               <button
+                ref={deviceSwitch}
                 type="button"
                 className="b-switch"
                 role="switch"
                 aria-checked={enabled}
                 aria-labelledby="device-notify-label"
-                aria-describedby="device-notify-note"
+                aria-describedby={
+                  deviceUntil === null
+                    ? "device-notify-note"
+                    : "device-notify-until device-notify-note"
+                }
                 data-testid="device-notify-switch"
                 onClick={() => saveEnabled(!enabled)}
               />
@@ -206,6 +292,17 @@ export function NotificationsPage({
             <InfoCard id="device-notify-note">
               {notificationsNote({ ...snapshot, enabled }, DEVICE_NOTIFY_NOTE)}
             </InfoCard>
+            {deviceUntil !== null && field.isOf(DEVICE) && (
+              <OffUntilTime
+                name={deviceLabel}
+                until={deviceUntil}
+                quiet={quiet}
+                field={field}
+                control={deviceSwitch}
+                onSet={(time) => pause(null, time)}
+                speak={speak(null)}
+              />
+            )}
             <SettingsRow
               icon={<MoonIcon />}
               title={<span id="quiet-hours-label">Quiet hours</span>}
@@ -254,25 +351,59 @@ export function NotificationsPage({
         {listed.length > 0 && (
           <SettingsGroup heading={NOTIFICATIONS_PAGE_WORDS.bots}>
             <SettingsCard testId="notify-bots">
-              {listed.map((bot) => (
-                <Fragment key={bot.id}>
-                  <SettingsSwitchRow
-                    icon={<Avatar bot={bot} />}
-                    title={bot.name}
-                    testId="notify-bot-switch"
-                    on={!snapshot.off.includes(bot.id)}
-                    disabled={!enabled}
-                    // Off on this device: quiet hours' line says so, once for the page.
-                    describedBy={enabled ? undefined : "quiet-hours-line"}
-                    onToggle={() => saveBot(bot, snapshot.off.includes(bot.id))}
-                  />
-                  {botError?.botId === bot.id && (
-                    <p className="b-field-error" role="alert">
-                      {botError.text}
-                    </p>
-                  )}
-                </Fragment>
-              ))}
+              {listed.map((bot) => {
+                const off = botNotifyOff(snapshot, bot.id);
+                // Off on this device: every row is as its switch alone.
+                const until = enabled ? botOffUntil(snapshot, bot.id) : null;
+                return (
+                  <SwitchRow key={bot.id}>
+                    {(toggle) => (
+                      <>
+                        <SettingsSwitchRow
+                          switchRef={toggle}
+                          icon={<Avatar bot={bot} />}
+                          title={bot.name}
+                          testId="notify-bot-switch"
+                          line={until !== null && OFF_FOR_A_WHILE.off(until, now, clock)}
+                          beside={
+                            enabled &&
+                            off && (
+                              <OffForAWhile
+                                name={bot.name}
+                                quiet={quiet}
+                                clock={clock}
+                                toggle={toggle}
+                                onChoose={choose(bot)}
+                              />
+                            )
+                          }
+                          on={!off}
+                          disabled={!enabled}
+                          // Off on this device: quiet hours' line says so, once for the page.
+                          describedBy={enabled ? undefined : "quiet-hours-line"}
+                          onToggle={() => saveBot(bot, off)}
+                        />
+                        {until !== null && field.isOf(bot.id) && (
+                          <OffUntilTime
+                            name={bot.name}
+                            until={until}
+                            quiet={quiet}
+                            field={field}
+                            control={toggle}
+                            onSet={(time) => pause(bot, time)}
+                            speak={speak(bot)}
+                          />
+                        )}
+                        {botError?.botId === bot.id && (
+                          <p className="b-field-error" role="alert">
+                            {botError.text}
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </SwitchRow>
+                );
+              })}
             </SettingsCard>
           </SettingsGroup>
         )}

@@ -13,7 +13,7 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { LINK_WORDS } from "../src/chat-links.ts";
@@ -24,6 +24,12 @@ import { useSelection } from "../src/selection.ts";
 import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
 import type { NeedsYouRow } from "../src/needs-you/words.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
+
+// No page here: what goes over the window is drawn in place, in a "portal" of its own.
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: ReactNode) => createElement("portal", null, children),
+}));
 
 setUpRailWorld();
 
@@ -130,6 +136,9 @@ function windowOn(
   };
 }
 
+/** What a test makes of each state the host moves the window to. */
+let moved = (state: ClawtrateState) => state;
+
 /** A host whose state the test steps, which moves the window to a machine when asked. */
 function scriptedHost(first: ClawtrateState) {
   let state = first;
@@ -146,9 +155,8 @@ function scriptedHost(first: ClawtrateState) {
       const studio = state.botHomes?.find((home) => home.id === "studio");
       if (!studio?.connected) return false;
       const lab = state.botHomes?.find((home) => home.id === "lab");
-      set(
-        windowOn("studio", "connected", lab ? (lab.connected ? "connected" : "connecting") : null),
-      );
+      const labIs = lab ? (lab.connected ? "connected" : "connecting") : null;
+      set(moved(windowOn("studio", "connected", labIs)));
       return true;
     }
     return undefined;
@@ -190,6 +198,10 @@ function scriptedHost(first: ClawtrateState) {
 const waitingShown: (string | null)[] = [];
 /** The sidebar is inert, as under the Work drawer or a whole-window file. Read as Rail draws. */
 let railInert = false;
+/** The window shows one pane at a time, as on a phone. */
+let railOnePane = false;
+/** Bots can be worked with from the sidebar. */
+let railInteractive = true;
 
 function RailOnState() {
   const state = useClawtrateState();
@@ -204,7 +216,7 @@ function RailOnState() {
     connection: state.connection,
     catchingUp: false,
     selection,
-    onePane: false,
+    onePane: railOnePane,
     onOpen: () => {},
     onShowList: () => {},
     onShowWaiting: (only: NeedsYouRow | null) => {
@@ -214,7 +226,7 @@ function RailOnState() {
     onOpenSettings: () => {},
     onNewBot: () => {},
     inert: railInert,
-    interactive: true,
+    interactive: railInteractive,
     sidebar: state.sidebar,
   });
 }
@@ -335,6 +347,7 @@ describe("A chat link taken while another computer connects", () => {
     page.clear();
     waitingShown.length = 0;
     railInert = false;
+    railOnePane = false;
     vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: unknown) => {
       page.set(type, (page.get(type) ?? new Set()).add(listener as EventListener));
     });
@@ -643,7 +656,7 @@ describe("A chat link taken while another computer connects", () => {
     const own = await launch(hereOffline("connected"));
     await own.link(1, link(HERE, "text=Hi"));
     await own.settle();
-    expect(own.notices()).toEqual([LINK_WORDS.waiting("This PC")]);
+    expect(own.notices()).toEqual([LINK_WORDS.waiting("this PC")]);
     await own.wait(IDENTITY_WAIT_MS);
     expect(own.notices()).toEqual([LINK_WORDS.offline("This PC")]);
     await own.step(windowOn("here", "connected"));
@@ -847,4 +860,220 @@ describe("A chat link taken while another computer connects", () => {
     await app.settle();
     expect(app.said()).toBe("");
   });
+
+  it("#4977: in one pane, a link's wait and its offer are each said once, and one offered under Work as Work closes", async () => {
+    railOnePane = true;
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, TASK_LINK);
+    await app.settle();
+    expect(app.said()).toBe(WAITING);
+    // The announcer floats with the line, outside a sidebar that isn't drawn beside a chat.
+    const floating = app.tree.root.findAll((node) => node.type === "portal");
+    expect(
+      floating.flatMap((card) =>
+        card.findAllByProps({ className: "visually-hidden", role: "status" }),
+      ),
+    ).toHaveLength(1);
+    const line = () =>
+      app.tree.root.findAllByProps({ "data-testid": "rail-notice" })[0]!.props.role;
+    expect(line(), "the wait's line").toBeUndefined();
+    await app.wait(2000);
+
+    // Work covers the chat, and Studio connects under it.
+    await touch();
+    railInert = true;
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.notices()).toEqual([READY]);
+    expect(app.said(), "not where it can't be heard").toBe("");
+    expect(line(), "the offer's line").toBeUndefined();
+
+    railInert = false;
+    await app.step(windowOn("here", "connected", null, 2));
+    await app.settle();
+    expect(app.said()).toBe(LINK_WORDS.ready("Studio"));
+    await app.wait(2000);
+    await app.step(windowOn("here", "connected", null, 3));
+    await app.settle();
+    expect(app.said()).toBe("");
+  });
+
+  it("#4977: a newer link that waits for another computer is said, and so is a link's wait after one was dismissed", async () => {
+    // Lab said its engine's id before, and is offline now.
+    const state = windowOn("here", "connecting", "connecting");
+    const app = await launch({
+      ...state,
+      botHomes: state.botHomes!.map((home) =>
+        home.id === "lab" ? { ...home, gatewayId: LAB } : home,
+      ),
+    });
+    await app.link(1, TASK_LINK);
+    await app.settle();
+    expect(app.said()).toBe(WAITING);
+    await app.wait(2000);
+
+    await app.link(2, link(LAB, "text=Second"));
+    await app.settle();
+    expect(app.notices()).toEqual([LINK_WORDS.waiting("Lab")]);
+    expect(app.said()).toBe(LINK_WORDS.waiting("Lab"));
+    await app.wait(2000);
+
+    await app.press("Dismiss notice");
+    expect(app.notices()).toEqual([]);
+    await app.link(3, TASK_LINK);
+    await app.settle();
+    expect(app.notices()).toEqual([WAITING]);
+    expect(app.said()).toBe(WAITING);
+  });
+});
+
+describe("This computer's name in the sidebar", () => {
+  afterEach(() => stopListening());
+
+  /** `state` as the host names the computers: this one "this Mac", and Studio as its person did. */
+  const named = (state: ClawtrateState): ClawtrateState => ({
+    ...state,
+    botHomes: state.botHomes!.map((home) => ({
+      ...home,
+      name: home.kind === "here" ? "this Mac" : "this old Mac",
+    })),
+  });
+  /** Every name and tooltip the sidebar gives a computer in. */
+  const labels = (tree: Renderer) =>
+    tree.root
+      .findAll((node) => typeof node.type === "string")
+      .flatMap((node) => [node.props["aria-label"], node.props.title])
+      .filter((label): label is string => typeof label === "string" && / Mac\b/.test(label));
+
+  it("#5163: it has a capital under a bot and in each label, and a name a person gave stays as it is", async () => {
+    const garden = [...hereTasks.otto, task("garden", "otto", "Garden plan")];
+    const state = named({ ...windowOn("here", "connected"), tasksByBot: { otto: garden } });
+    const { tree } = await launch(state);
+    const said = labels(tree);
+    expect(said).toContain("Otto's chats, This Mac");
+    expect(said).toContain("Otto's tasks, This Mac");
+    expect(said).toContain("New task with Otto, This Mac");
+    expect(said).toContain("More for Otto, This Mac");
+    expect(said.filter((label) => label.includes("Garden plan"))).toEqual([
+      "Garden plan, This Mac",
+      "Settle Garden plan, This Mac",
+      "More for Garden plan, This Mac",
+    ]);
+    expect(said).toContain("Otto's chats, this old Mac");
+    expect(said.filter((label) => /, this Mac|This old Mac/.test(label))).toEqual([]);
+    const under = tree.root.findAllByProps({ className: "bot-machine" }).map(textOf);
+    expect(new Set(under)).toEqual(new Set(["This Mac", "this old Mac"]));
+  });
+
+  it("#5163: it has a capital where it begins the line that says it is offline, and none inside a sentence", async () => {
+    const app = await launch(named(hereOffline("connected")));
+    const row = app.tree.root.findAllByProps({ className: "rail-offline" })[0]!;
+    expect(textOf(row)).toContain("This Mac offline");
+    const retry = row.findAll((node) => node.type === "button")[0]!;
+    expect(retry.props.title).toBe("This Mac offline. Retry");
+    expect(retry.props["aria-label"]).toBe("Retry this Mac");
+    // A name the person gave this Mac's background engine, the one in use alone there.
+    const state = hereOffline("connected");
+    const old = (home: BotHome) =>
+      home.kind === "here" ? { ...home, name: "this old Mac" } : home;
+    const given = await launch({ ...state, botHomes: state.botHomes!.map(old) });
+    const line = given.tree.root.findAllByProps({ className: "rail-offline" })[0]!;
+    expect(textOf(line)).toContain("this old Mac offline");
+  });
+});
+
+describe("A press on a computer listed beside this Mac's own bots", () => {
+  /** All the window says now: its rows, its notices and what is announced. */
+  const words = (tree: Renderer) =>
+    tree.root
+      .findAll((node) => typeof node.type === "string")
+      .map(textOf)
+      .join("\n");
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => {
+    vi.useRealTimers();
+    stopListening();
+    moved = (state) => state;
+    railInteractive = true;
+  });
+
+  /** This Mac's background engine beside the app's own, and one the person called "This Mac". */
+  const COMPUTERS = [
+    [{ name: "This Mac", thisMac: true as const }, "this Mac"],
+    [{ name: "This Mac", called: "This Mac" }, "This Mac"],
+    [{ name: "this old Mac", called: "this old Mac" }, "this old Mac"],
+  ] as const;
+
+  it.each(COMPUTERS)("#5163: %o is %s in each line that says it can't", async (names, said) => {
+    const named = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      botHomes: state.botHomes!.map((home) => ({
+        ...home,
+        ...(home.kind === "here" ? { name: "This Mac, while Clawtrate is open" } : names),
+      })),
+    });
+    /** The window on the app's own bots, and a press on the last of the other computer's buttons. */
+    const pressed = async (labels: string[], change: (state: ClawtrateState) => ClawtrateState) => {
+      moved = (state) => named(change(state));
+      const app = await launch(named(windowOn("here", "connected")));
+      for (const label of labels) {
+        const [button] = app.tree.root.findAll(
+          (node) =>
+            node.type === "button" && node.props["aria-label"] === `${label}, ${names.name}`,
+        );
+        const event = { currentTarget: {}, preventDefault() {}, stopPropagation() {} };
+        await act(async () => (button!.props.onClick as (event: object) => void)(event));
+      }
+      return app;
+    };
+    const shown = async (app: Awaited<ReturnType<typeof launch>>) => {
+      await app.settle();
+      return words(app.tree);
+    };
+    const create = ["New task with Otto"];
+
+    const noBot = await pressed(create, (state) => ({ ...state, bots: [], tasksByBot: {} }));
+    expect(await shown(noBot)).toContain(`Otto is no longer on ${said}.`);
+    const noTask = await pressed(["Otto's chats", "Settle Studio storage"], (state) => ({
+      ...state,
+      tasksByBot: hereTasks,
+    }));
+    expect(await shown(noTask)).toContain(`That task is no longer on ${said}.`);
+    const closed = await pressed(create, (state) => {
+      railInteractive = false;
+      return state;
+    });
+    expect(await shown(closed)).toContain(`Can't make changes on ${said}.`);
+    railInteractive = true;
+
+    const still = { ...windowOn("studio", "connected").discovery, tasksRead: null };
+    const late = await pressed(create, (state) => ({ ...state, discovery: still }));
+    await late.wait(IDENTITY_WAIT_MS);
+    expect(await shown(late)).toContain(`Couldn't open ${said}.`);
+    const gone = await pressed(create, (state) => ({
+      ...state,
+      botHomes: state.botHomes!.map((home) => ({ ...home, connected: home.kind === "here" })),
+    }));
+    expect(await shown(gone)).toContain(`Couldn't open ${said}.`);
+  });
+
+  it.each(COMPUTERS)(
+    "#5163: %o offline is %s on Retry, and when that fails",
+    async (names, said) => {
+      const state = windowOn("here", "connected");
+      const app = await launch({
+        ...state,
+        botHomes: state.botHomes!.map((home) =>
+          home.kind === "here" ? home : { ...home, ...names, connected: false },
+        ),
+      });
+      app.bridge.send = () => Promise.reject(new Error("no answer"));
+      const row = app.tree.root.findAllByProps({ className: "rail-offline" })[0]!;
+      const retry = row.findAll((node) => node.type === "button")[0]!;
+      expect(retry.props["aria-label"]).toBe(`Retry ${said}`);
+      await act(async () => (retry.props.onClick as () => void)());
+      await app.settle();
+      expect(words(app.tree)).toContain(`Couldn't reconnect to ${said}`);
+    },
+  );
 });

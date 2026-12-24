@@ -2,6 +2,7 @@
 // routines already use, then every zone, each named by its city. The Routines editor and the card
 // that repeats a brief offer the same list.
 import type { Routine } from "@clawtrate/core";
+import { Select } from "../bots/parts.tsx";
 import { viewerZone, zoneCity } from "./schedule.ts";
 
 /** The zones the bot's routines are written in, each once, in the order they are listed. */
@@ -17,56 +18,40 @@ export function botZones(routines: readonly Routine[], botId: string): string[] 
 
 export function ZoneSelect({
   id,
-  className,
-  label,
   value,
   botName,
   zones,
   disabled,
+  overPage = false,
   onChange,
 }: {
   id: string;
-  className: string;
-  /** Its name when no label names it. */
-  label?: string;
   value: string;
   botName: string;
   zones: string[];
   disabled?: boolean;
+  /** In a card in a chat. */
+  overPage?: boolean;
   onChange: (tz: string) => void;
 }) {
   const all = Intl.supportedValuesOf("timeZone");
+  const rest = all.filter((zone) => !zones.includes(zone));
+  if (value !== "auto" && !all.includes(value) && !zones.includes(value)) rest.push(value);
+  const named = (zone: string, group: string) => ({ value: zone, label: zoneCity(zone), group });
   return (
-    <select
-      className={className}
-      id={id}
-      aria-label={label}
-      disabled={disabled}
+    <Select
+      label="Time zone"
+      labelShown={false}
+      field={{ id }}
+      disabled={disabled ?? false}
+      overPage={overPage}
       value={value}
-      onChange={(event) => onChange(event.target.value)}
-    >
-      <option value="auto">Auto-detect ({zoneCity(viewerZone())})</option>
-      {zones.length > 0 && (
-        <optgroup label={`${botName}'s routines`}>
-          {zones.map((zone) => (
-            <option key={zone} value={zone}>
-              {zoneCity(zone)}
-            </option>
-          ))}
-        </optgroup>
-      )}
-      <optgroup label="Every zone">
-        {all
-          .filter((zone) => !zones.includes(zone))
-          .map((zone) => (
-            <option key={zone} value={zone}>
-              {zoneCity(zone)}
-            </option>
-          ))}
-        {value !== "auto" && !all.includes(value) && !zones.includes(value) && (
-          <option value={value}>{zoneCity(value)}</option>
-        )}
-      </optgroup>
-    </select>
+      choices={[
+        { value: "auto", label: `Auto-detect (${zoneCity(viewerZone())})` },
+        ...zones.map((zone) => named(zone, `${botName}'s routines`)),
+        ...rest.map((zone) => named(zone, "Every zone")),
+      ]}
+      onChoose={onChange}
+    />
   );
 }

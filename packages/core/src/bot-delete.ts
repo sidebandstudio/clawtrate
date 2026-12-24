@@ -73,6 +73,8 @@ export type BotDeleteRead = BotDeleteReview & {
   leads?: { team: string; chats: number }[];
   /** Deleted with its folder kept, `restoreBot` can put the bot back. Absent when it can't. */
   restorable?: true;
+  /** Its move here from another computer hasn't ended, so the other copy may be gone. */
+  arriving?: true;
   /** With `restorable`: what Undo doesn't bring back, beside the bot's work. Absent: not known. */
   ends?: BotEnds;
 };

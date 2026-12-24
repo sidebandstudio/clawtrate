@@ -27,6 +27,7 @@ import {
   type BotReferences,
   type BotRuns,
   type BotWeek,
+  type KeptRules,
   type ReferenceNow,
   type SharedSkill,
   type MemoryEntry,
@@ -38,6 +39,7 @@ import {
 import {
   BOT_EFFORT_CHANGED,
   BOT_NAME_CHANGED,
+  CHOICE_REQUIRED,
   isKnown,
   KNOWN_AGENTS,
   type BotAgent,
@@ -49,12 +51,15 @@ import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
+import { hiddenIn } from "../fold/record.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { sharedSkills } from "./shared-skills.ts";
 
 /** A write refused because the file changed since it was read, in the words screens look for. */
 export const CHANGED_SINCE_READ = "This file changed since it was read.";
+/** The same, of a bot's settings file whose entries a page lists: it lists them again. */
+const FILE_CHANGED = "That file has just changed. This is what's in it now.";
 /** The engine's reason for that refusal. */
 const STALE = "stale";
 /** A bot's job is its `SOUL.md`, which ends with a line break. */
@@ -125,12 +130,14 @@ export function pictureOf(avatar: string | null): { bytes: string } | null {
 
 /**
  * Resolves with the bot once the engine's shell shows `done` of it (undefined once it is gone).
- * The connection ending first leaves what happened unknown.
+ * The connection ending first leaves what happened unknown; with `now`, so does one that is only
+ * away, for a caller that can ask again.
  */
 export function untilBot(
   client: EngineClient,
   botId: string,
   done: (bot: ShellBot | undefined) => boolean,
+  now = false,
 ): Promise<ShellBot | undefined> {
   return new Promise((resolve, reject) => {
     const stop = () => {
@@ -139,7 +146,8 @@ export function untilBot(
     };
     const check = () => {
       const { status } = client.state.connection;
-      if (status === "error" || status === "disconnected" || status === "idle") {
+      const ended = status === "error" || status === "disconnected" || status === "idle";
+      if (ended || (now && status !== "connected")) {
         stop();
         reject(new OutcomeUnknownError());
       } else if (done(client.bot(botId))) {
@@ -156,11 +164,18 @@ export function untilBot(
 /**
  * Resolves once the engine has made the bot, or rejects when it failed to or was removed since.
  * `at`, when the engine's receipt says when it made the bot (#4268): then one not listed was
- * deleted for good, and one listed under its id as made at another time is another bot.
+ * deleted for good, and one listed under its id as made at another time is another bot. `now`: as
+ * for `untilBot`.
  */
-export async function made(client: EngineClient, botId: string, at?: number): Promise<void> {
+export async function made(
+  client: EngineClient,
+  botId: string,
+  at?: number,
+  now = false,
+): Promise<void> {
   const other = (bot: ShellBot) => at !== undefined && bot.createdAt !== at;
-  const bot = await untilBot(client, botId, (now) => now?.status !== "creating" || other(now));
+  const done = (each?: ShellBot) => each?.status !== "creating" || other(each);
+  const bot = await untilBot(client, botId, done, now);
   if (bot === undefined ? at !== undefined : bot.status === "removed" || other(bot)) {
     throw new Error(MADE_THEN_REMOVED);
   }
@@ -318,17 +333,42 @@ export const BOT_COMMANDS = {
   },
   async removeAllowedAction(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, action } = command;
+    const { botId } = command;
+    const pressed = JSON.stringify(command.action);
+    // The page shows this device's own credential hidden: the engine is sent what it keeps, every
+    // action that reads as the one pressed, so the bot asks again for all the person sees in it.
+    const kept = (client.bot(botId)?.allowed ?? []).filter(
+      (each) => JSON.stringify(hiddenIn(each, client.hideOwn)) === pressed,
+    );
+    const remove = kept.length > 0 ? kept : [command.action];
     if (client.state.connection.botEdits === true) {
-      const edit: BotEdit = { allowed: { remove: [action] } };
+      // Each always with where it was given, so it never means the same action given elsewhere.
+      const edit: BotEdit = {
+        allowed: { remove: remove.map((each) => ({ ...each, on: each.on ?? null })) },
+      };
       return void (await client.command("bot.update", { botId, edit }));
     }
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("This bot no longer exists.");
-    const allowed = (bot.allowed ?? []).filter(
-      (each) => JSON.stringify(each) !== JSON.stringify(action),
-    );
+    const gone = new Set(remove.map((each) => JSON.stringify(each)));
+    const allowed = (bot.allowed ?? []).filter((each) => !gone.has(JSON.stringify(each)));
     await client.command("bot.update", { botId, allowed });
+  },
+  async listKeptRules({ botId }, { client }) {
+    const kept = await client.read("bot.kept-always", { botId });
+    return hiddenIn(kept, client.hideOwn) as KeptRules | null;
+  },
+  async removeKeptRule(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, index, hash } = command;
+    try {
+      const left = await client.call("bot.kept-always.remove", { botId, index, hash });
+      return hiddenIn(left, client.hideOwn) as unknown as KeptRules | null;
+    } catch (error) {
+      if (!(error instanceof EngineRefusal)) throw error;
+      const line = error.reason === STALE ? FILE_CHANGED : CHANGE_NOT_SAVED;
+      throw new Error(line, { cause: error });
+    }
   },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
@@ -375,7 +415,10 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     const { botId, effort } = command;
     const on = runsOn(client, command.account, command.provider);
-    await client.command("bot.update", { botId, ...on, model: modelOf(command.model), effort });
+    const model = modelOf(command.model);
+    // With none named, the engine starts the bot on the subscription's own (#2988), as it needs one.
+    const starts = model === null && CHOICE_REQUIRED[on.agent];
+    await client.command("bot.update", { botId, ...on, ...(!starts && { model }), effort });
   },
 
   async moveBot(command, { client }) {

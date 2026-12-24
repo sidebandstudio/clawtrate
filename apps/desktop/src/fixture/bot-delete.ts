@@ -120,6 +120,7 @@ export function botDeleteCommands(params: BotDeleteParams) {
           )
         : { name: null, nameDigest: null, confirm: confirmTargetOf(null, botId) }),
       createdAt: self && !params.noRecord ? (now.createdAt ?? created(botId)) : null,
+      ...(self?.arriving === true && { arriving: true }),
       // On the engine, a delete that keeps the folder can be undone.
       ...(self &&
         state.connection.engine === true && {

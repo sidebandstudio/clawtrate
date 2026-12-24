@@ -28,8 +28,21 @@ const ALLOWED: Record<string, string> = {
     "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
   "apps/desktop/src/host/computer-requests.ts:carryOn>running":
     "at most one entry for each kind of change (TURN_OF), out again once it has ended",
-  "apps/desktop/src/host/computer-requests.ts:carryComputers>carrying":
+  "apps/desktop/src/host/home-clients.ts:onEachHome>attached":
     "one entry for each engine client the app holds, gone with that client",
+  // What the app keeps of its own settings a bot changes (#3873).
+  "apps/desktop/src/host/app-settings.ts:carryOn>kept":
+    "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
+  "apps/desktop/src/host/app-settings.ts:pageSettings>waiting":
+    "one entry for each request the page was asked, gone once it answered or its time was over",
+  "packages/core/src/app-settings.ts:PAGE_SETTINGS":
+    "static, the settings the app's page changes for a bot",
+  "apps/desktop/src/main/notification-settings.ts:NOTIFICATION_SETTINGS":
+    "static, the notification settings a bot changes",
+  "apps/desktop/src/main/update/update-settings.ts:UPDATE_SETTINGS":
+    "static, the one setting of the app's updates a bot changes",
+  "apps/desktop/src/main/speech-key-asks.ts:speechKeyAsks>lines":
+    "one line for a chat and a speech service, gone with a key for it or as the person closes it",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
@@ -53,6 +66,7 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request may have",
   "apps/desktop/src/host/computer-requests.ts:ADD_CALLS":
     "static, the calls an add makes, in order",
+  "packages/core/src/people.ts:PERSON_ROLES": "static, the three roles a person can have",
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
   "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
     "static, the answers to what waits from Slack and Discord",
@@ -63,6 +77,10 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.fields":
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.forget.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.forget.may":
     "static, the fields a request may have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.fields":
     "static, the fields a request must have",
@@ -79,17 +97,9 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/computer-asks.ts:computerAsking>listeners":
     "one per follower, removed by its unfollow",
   "apps/desktop/src/main/notifications.ts:startNotifications>own":
-    "the notification of the one question that waits, gone with that question, and all at stop",
+    "the notification of the one question that waits, gone with that question, those in `several`, and all at stop",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
-  "packages/core/src/des.ts:IP": "static, DES's initial permutation",
-  "packages/core/src/des.ts:FP": "static, DES's final permutation",
-  "packages/core/src/des.ts:E": "static, DES's expansion",
-  "packages/core/src/des.ts:P": "static, DES's round permutation",
-  "packages/core/src/des.ts:PC1": "static, DES's first key permutation",
-  "packages/core/src/des.ts:PC2": "static, DES's second key permutation",
-  "packages/core/src/des.ts:SHIFTS": "static, DES's key shifts",
-  "packages/core/src/des.ts:S": "static, DES's eight S-boxes",
   "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
   "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
@@ -143,11 +153,6 @@ const ALLOWED: Record<string, string> = {
     "static, the gateway's five createdVia values for other tools",
   "packages/core/src/origins.ts:OTHER_TOOL_CLASS":
     "static, the gateway's eleven route classes of other surfaces",
-  "packages/core/src/computer.ts:BUSY_REASONS": "static, the plugin's five busy codes",
-  "packages/core/src/computer-words.ts:SCREEN_CONTROL_STEPS":
-    "static, the four steps that turn on screen control",
-  "packages/core/src/desktop.ts:VIEW_ONLY_MESSAGES":
-    "static, the RFB client messages a watching viewer may send",
   "packages/core/src/stop-words.ts:STOP_NOW": "static, the three ways of typing Stop now",
   "packages/core/src/file-paths.ts:FILE_TOOLS": "static, four tool names",
   "packages/core/src/file-paths.ts:CHANGE_TOOLS": "static, three tool names",
@@ -185,13 +190,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/scopes.ts:READ_SCOPES": "static, one scope",
   "packages/core/src/scopes.ts:INTERACTIVE_SCOPES": "static, four scopes",
   "packages/core/src/scopes.ts:ADMIN_SCOPES": "static, five scopes",
-  "packages/core/src/scopes.ts:FULL_SCOPES": "static, six scopes",
   "packages/core/src/accounts.ts:SIGN_IN_BILLING":
     "static, the gateway's sign-ins known to be a plan or per token",
-  "packages/core/src/machines.ts:DEFAULTS_CHOICES":
-    "static, the four choices of a machine's defaults",
-  "packages/core/src/machines.ts:KNOWN_HOSTS": "static, the four exec hosts",
-  "packages/core/src/machines.ts:PLACEMENT_PARTS": "static, the five parts of a bot's placement",
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
   "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
   "packages/core/src/chat-service.ts:CHAT_SERVICES": "static, the two services a bot can answer in",
@@ -213,7 +213,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/runs.ts:emptyActivity.outbox": "static, an empty list copied on write",
   "packages/core/src/runs.ts:emptyActivity.questions": "static, an empty list copied on write",
   "packages/core/src/runs.ts:emptyActivity.approvals": "static, an empty list copied on write",
-  "packages/core/src/types.ts:initialScopeUpgrade.scopes": "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.scopes":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.gatewayRequestedScopes":
@@ -230,18 +229,6 @@ const ALLOWED: Record<string, string> = {
     "static, the outbox statuses still on their way",
   "packages/core/src/types.ts:initialState.openQuestions.open":
     "static, an empty list copied on write",
-  "packages/core/src/types.ts:initialState.computer.control":
-    "static, an empty list copied on write",
-  "packages/core/src/computer.ts:initialComputerState.control":
-    "static, an empty list copied on write",
-  "packages/core/src/computer.ts:readTabs>tabs":
-    "one answer; the tabs it lists, cut to `MAX_COMPUTER_TABS` before they are kept in the pane",
-  "packages/core/src/computer.ts:readNativeTabs>tabs":
-    "one answer of the gateway's own route; the task's tabs it lists, cut to `MAX_COMPUTER_TABS` before they are kept in the pane",
-  "packages/core/src/computer.ts:stopTask>sent.runIds":
-    "the empty list while the stop is sent; the answer replaces it, never grows it",
-  "packages/core/src/computer.ts:stopTask>stop.runIds":
-    "one answer; the runs it names, cut to `MAX_STOPPED_RUNS` before they are kept in the pane",
   "packages/core/src/notifications.ts:createNotifier>told":
     "at most `MAX_REQUESTS_TOLD` requests told of, each with its engine and task, the oldest let go first; cleared on stop",
   "packages/core/src/notifications.ts:createNotifier>held":
@@ -252,6 +239,10 @@ const ALLOWED: Record<string, string> = {
     "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
   "apps/desktop/src/main/speech-request.ts:TOO_FAST":
     "static, the services' codes for a pace that is too fast",
+  "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.bots":
+    "static, an empty list copied on write",
+  "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.tasks":
+    "static, an empty list copied on write",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
@@ -264,6 +255,10 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes; kept through stop",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
+  "apps/desktop/src/main/notifications.ts:startNotifications>several":
+    "at most `MAX_NOTICES_SHOWN` notifications for several things, the oldest closed first; each goes when chosen, once nothing it counts waits, or when a later one covers what does",
+  "apps/desktop/src/main/notifications.ts:startNotifications>toldAt":
+    "when each of the last `MAX_REQUESTS_KEPT` requests was told of, the oldest let go first",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
     "one notifier per home client, stopped and dropped when that home goes away or the host stops",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
@@ -285,10 +280,6 @@ const ALLOWED: Record<string, string> = {
     "static, an empty list copied on write",
   "packages/core/src/accounts.ts:initialAccountsState.modelsRefused":
     "static, an empty list copied on write",
-  "packages/core/src/gateway-settings.ts:CLOSED_SUBTREES":
-    "static, the three subtrees All OpenClaw settings never changes",
-  "packages/core/src/gateway-settings.ts:REACH_SETTINGS":
-    "static, the one setting outside them that decides who can reach OpenClaw",
   "packages/core/src/usage.ts:initialUsage.budgets": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.limits.providers":
@@ -483,6 +474,8 @@ describe("the source keeps no collection outside the registry", () => {
   found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
   found.push(...scanFile(`${root}apps/desktop/src/host/computer-requests.ts`, root));
   found.push(...scanFile(`${root}apps/desktop/src/host/computer-asks.ts`, root));
+  found.push(...scanFile(`${root}apps/desktop/src/host/home-clients.ts`, root));
+  found.push(...scanFile(`${root}apps/desktop/src/host/app-settings.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {

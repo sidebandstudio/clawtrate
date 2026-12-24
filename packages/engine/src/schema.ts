@@ -52,6 +52,10 @@ export const CHANNEL_READ_MIGRATION = 118;
  * given here alone.
  */
 export const DELETED_BOTS_MIGRATION = 119;
+/** Whose a routine of several people's words is (`checkins/state.ts`). Its number is given here alone. */
+export const KEPT_FOR_MIGRATION = 120;
+/** What is unread for each person but the original owner (`tasks/marks.ts`). */
+export const UNREAD_CHATS_MIGRATION = 121;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2333,6 +2337,29 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE bot_changes ADD COLUMN device_id TEXT NOT NULL DEFAULT '';
       ALTER TABLE bot_changes ADD COLUMN device_name TEXT NOT NULL DEFAULT '';
       ALTER TABLE bot_changes ADD COLUMN devices_differ INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: KEPT_FOR_MIGRATION,
+    // With a team, whose a routine of several people's words is (`forRoutine`); null for any other.
+    sql: "ALTER TABLE check_ins ADD COLUMN kept_for TEXT;",
+  },
+  {
+    version: UNREAD_CHATS_MIGRATION,
+    // With a team, each chat that is unread for someone besides the original owner, whose mark is the
+    // chat's own (`tasks/marks.ts`), and when they marked it so themselves, null when they didn't.
+    // What is unread already is so for the person whose chat it is, and what is read stays read.
+    sql: `
+      CREATE TABLE unread_chats (
+        person_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        marked_at INTEGER,
+        PRIMARY KEY (person_id, task_id)
+      );
+      INSERT INTO unread_chats SELECT person_id, id, marked_unread_at FROM tasks
+        WHERE unread = 1 AND person_id IN (SELECT id FROM people WHERE removed_at IS NULL);
+      UPDATE tasks SET unread = 0, marked_unread_at = NULL
+        WHERE id IN (SELECT task_id FROM unread_chats);
     `,
   },
 ];

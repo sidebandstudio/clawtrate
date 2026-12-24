@@ -776,6 +776,15 @@ button.status-line[data-tool]:hover > .status-meter {
   justify-content: flex-end;
 }
 
+/* That a message is its plain text: at the message's own edge, as a reply has no bubble around it. */
+.msg[data-role="assistant"] + .msg-caption[data-plain] {
+  padding: 0;
+}
+
+.turn[data-role="user"] .msg-caption[data-plain] {
+  justify-content: flex-end;
+}
+
 /* Where a message came from, over it. */
 .msg-caption[data-over] {
   margin: 0 0 4px;
@@ -1639,10 +1648,6 @@ button.status-line[data-tool]:hover > .status-meter {
   font-size: var(--text-md);
 }
 
-.access-bar[data-tone="danger"] {
-  background: var(--danger-soft);
-}
-
 .access-row {
   display: flex;
   flex-wrap: wrap;
@@ -1673,16 +1678,6 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .access-bar .copy-status:empty {
   display: none;
-}
-
-.access-id {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-  padding-bottom: 4px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
 }
 
 .icon-button.copy {
@@ -1951,10 +1946,6 @@ button.status-line[data-tool]:hover > .status-meter {
   animation: none !important;
 }
 
-.access-id .mono {
-  font-size: var(--text-sm);
-}
-
 /* The list of keyboard shortcuts, opened with ⌘/. */
 .shortcuts {
   position: fixed;
@@ -2093,12 +2084,6 @@ button.status-line[data-tool]:hover > .status-meter {
   gap: 4px;
 }
 
-.access-wait {
-  margin: 2px 0 6px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
 /* What a person can do with a message: react, reply and more (F-066, F-067, F-283). */
 .turn,
 .msg-unit {
@@ -2194,6 +2179,8 @@ button.status-line[data-tool]:hover > .status-meter {
   width: var(--msg-action-size);
   height: var(--msg-action-size);
   color: var(--text-muted);
+  /* The browser's own is square, and stays while the menu is open. */
+  -webkit-tap-highlight-color: transparent;
 }
 
 .msg-actions .icon-button:hover,
@@ -2214,6 +2201,7 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 .reactions {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -2246,6 +2234,78 @@ button.reaction {
   border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--text);
+}
+
+/* With a team, who gave it: on pointing after a moment, on keyboard focus at once. Below the badges
+   where it has room (`placeTip`, Messages.tsx), else above them. */
+.reaction-tip {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 4px);
+  left: 0;
+  width: max-content;
+  max-width: min(320px, 100%);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inverse);
+  color: var(--text-inverse);
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.13s ease,
+    visibility 0.13s;
+}
+
+.reaction-tip[data-below] {
+  top: calc(100% + 4px);
+  bottom: auto;
+}
+
+.reactions[data-side="user"] .reaction-tip {
+  right: 0;
+  left: auto;
+}
+
+/* On touch the same words stand in the message's menu. */
+.msg-actions-menu .menu-line {
+  max-width: 260px;
+  padding: 6px 10px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Over the messages after it, also where the next section of the history starts. */
+.history-section:has(.reaction:is(:hover, :focus-visible), .msg-actions-menu) {
+  position: relative;
+  z-index: 1;
+}
+
+/* A message's menu can reach further past its section than the section shows; as strong as the rule in
+   app.css that skips a distant one. */
+.history-section.history-section:has(.msg-actions-menu) {
+  content-visibility: visible;
+  contain: layout style;
+}
+
+.reaction:is(:hover, :focus-visible) > .reaction-tip {
+  opacity: 1;
+  visibility: visible;
+}
+
+.reaction:hover:not(:focus-visible) > .reaction-tip {
+  transition-delay: 0.3s;
+}
+
+/* A touch neither points nor has the keyboard. */
+[data-input="touch"] .reaction-tip {
+  display: none;
 }
 
 .reply-quote,
@@ -2563,6 +2623,17 @@ button.reaction {
   overflow-wrap: anywhere;
 }
 
+/* Run now, at the end of a missed run's line. */
+.engine-line-run {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+/* How that went, under the line. */
+.engine-line-note {
+  text-align: center;
+}
+
 .engine-line code {
   font-family: var(--font-mono);
   font-size: 0.92em;
@@ -2757,6 +2828,14 @@ button.reaction {
   overflow-wrap: anywhere;
 }
 
+/* What a bot's change still lacks to hold, under it. */
+.name-line-more {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .name-line-actions {
   display: flex;
   gap: 4px;
@@ -2857,6 +2936,8 @@ button.reaction {
 
 .picture:hover .picture-more,
 .picture:focus-within .picture-more,
+.reader-svg:hover .picture-more,
+.reader-svg:focus-within .picture-more,
 [data-input="touch"] .picture-more {
   opacity: 1;
 }
@@ -2864,6 +2945,14 @@ button.reaction {
 /* Its menu sits over everything, the picture's view included. */
 .picture-menu {
   z-index: 60;
+}
+
+/* What the menu couldn't do, where it was. */
+.picture-failed {
+  padding: 10px 12px;
+  font-size: var(--text-sm);
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 
 /* The files you sent, above your words and on their side (#451). */

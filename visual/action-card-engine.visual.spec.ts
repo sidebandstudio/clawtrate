@@ -309,6 +309,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     }
 
+    test("#3617: a command someone else has to allow offers no Allow and says who can", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+      held.requests = [
+        {
+          ...exactApproval("open", null),
+          you: { answer: false, decline: true, team: true },
+          canAnswer: [{ owner: true, name: "Robin" }],
+        },
+      ];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "operate"], canManage: false },
+        }));
+      });
+      await turnIs(page, held);
+      const card = transcript(page).getByTestId("approval-card");
+      await expect(card).toContainText("Only Robin can allow this.");
+      await expect(card.locator('.request-actions[data-row="main"] button')).toHaveText([
+        "Don't allow",
+      ]);
+      await picture(card, `approval-engine-someone-elses-dark-${size.name}.png`);
+    });
+
     test("#4187: a command that would close the person's accounts in the chat says so before Allow", async ({
       page,
     }) => {
@@ -638,6 +669,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           ),
         )
         .toMatchObject({ approvalId: "turn-1:reinstall", decision: "deny" });
+      // #3617: a Manager, whose no the engine takes and whose yes it doesn't.
+      await pairedMac(page);
+      await show({
+        you: { answer: false, decline: true, team: true },
+        canAnswer: [{ owner: true, name: "Robin" }],
+      });
+      await expect(card.locator(".request-ended")).toHaveText("Only Robin can allow this.");
+      await expect(card.locator(".request-actions button")).toHaveText(["Stop"]);
+      await picture(card, `mac-paired-reinstall-stop-dark-${size.name}.png`);
     });
 
     test("F-721 the Mac asks once in the chat and offers the missing permission", async ({

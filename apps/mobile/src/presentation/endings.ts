@@ -38,6 +38,7 @@ import {
   type RunEnding,
   type TurnErrorEnding,
 } from "../../../../packages/ui/src/live.ts";
+import { isElses } from "../../../../packages/ui/src/whose.ts";
 import { createKept } from "./kept.ts";
 
 /** The note a stop leaves, or a finish that beat Stop (section 16). */
@@ -80,6 +81,8 @@ export type TurnErrorRow = {
   releases: boolean;
   /** On the engine, Get help is offered: it says what the engine knows of why the run failed. */
   help: boolean;
+  /** On the engine, when a usage limit that stopped the run resets, as reported; said while ahead. */
+  resetsAt: number | null;
 };
 
 /** "Worked for 1m 12s · 14 actions · 1 failed" (7.7). */
@@ -229,7 +232,9 @@ function stopNote(
  * What a failed turn's card says and sends, as the desktop's (`RunEnding`). On the engine, Try
  * again sends the run's own message again, with its links and files, from what the engine holds:
  * what this device still holds of it doesn't matter there (`again`). A routine's message, or another
- * bot's, is not the person's to send again (`isPersonsOwn`, as the engine client refuses it).
+ * bot's, is not the person's to send again (`isPersonsOwn`, as the engine client refuses it), and
+ * with a team neither is someone else's (`isElses`), as the desktop offers it only to its sender.
+ * Nor does a bot that takes no message of this person's (`withTeam`).
  */
 export function turnErrorPlan(
   run: Run,
@@ -243,9 +248,9 @@ export function turnErrorPlan(
   // Only the person's own message: a routine's or another bot's is never sent again as theirs.
   const anchor = transcript.items.find((item) => item.id === run.anchorItemId);
   const again = on !== undefined && anchor && isPersonsOwn(anchor, []) ? anchor.id : null;
-  return again === null
-    ? said
-    : { ...said, resend: { kind: "again", messageId: again } as const, retry: null };
+  if (again === null) return said;
+  const resend = isElses(transcript, again) ? null : ({ kind: "again", messageId: again } as const);
+  return { ...said, resend, retry: null };
 }
 
 /** A failed turn's card, as the desktop's says it; null where it draws none. */
@@ -316,6 +321,10 @@ function turnError(
       on !== undefined &&
       !run.retryGatewayChanged &&
       (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout"),
+    // The desktop says it only for a run that names no subscription, as its used-up card says the
+    // rest; the phone has no used-up card, so every such run says it here.
+    resetsAt:
+      on !== undefined && run.error?.kind === "usage-limit" ? (run.error.resetsAt ?? null) : null,
   };
 }
 

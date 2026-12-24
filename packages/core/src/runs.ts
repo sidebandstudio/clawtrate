@@ -311,6 +311,11 @@ export type Step = {
    */
   existed?: true;
   /**
+   * With `engineTool`: a failed draft of someone else's account that Gmail may have saved all the
+   * same. This person isn't told who it is to, so there is no `engineTitle`.
+   */
+  mayBeSaved?: true;
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge
@@ -450,6 +455,11 @@ export type RunError = {
    * `subscription`), as the record kept it when the run began. Not there when it isn't known.
    */
   subscription?: string;
+  /**
+   * On the engine, for a `not-found` or `not-signed-in` run: the machine it ran on, by its id
+   * (`WorkMachine`), whatever its bot has moved to since. Not there for the engine's own computer.
+   */
+  worksOn?: string;
   /**
    * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
    * It is about that choice alone; no subscription is signed out by it. For a `model-refused` run:
@@ -940,6 +950,8 @@ export type OutgoingMessage = {
   waitsFor?: string;
   /** On the engine, with a team, a waiting message's: who sent it (`TranscriptItem.from`). */
   from?: TranscriptItem["from"];
+  /** On the engine, the service a waiting message came through (`TranscriptItem.via`). */
+  via?: TranscriptItem["via"];
   /** On the engine, with a team, to a Member: a waiting message that isn't theirs to change. */
   cantChange?: true;
   /**
@@ -1059,6 +1071,9 @@ export type QuestionCard = {
   sent: SentRequest | null;
   /** The records the gateway sent that settled it, by source: `question.resolved`, the reply. */
   settledBy: SettlingRecord[];
+  /** On the engine with a team, who can answer it, as an approval says it (`ApprovalCard`). */
+  you?: ApprovalCard["you"];
+  canAnswer?: ApprovalCard["canAnswer"];
   /** Paths of fields cut to their bound. A cut option label is answered with its full text, read again. */
   cut?: string[];
 };

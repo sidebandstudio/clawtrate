@@ -12,6 +12,7 @@ import {
   MAX_ROUTINE_RUNS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
+  onlyOthers,
   ROUTINE_FAILURES,
   sameStamp,
   savedAs,
@@ -60,7 +61,7 @@ type Schedule =
   | { kind: "once"; at: number }
   | { kind: "every"; ms: number; anchor: number }
   | { kind: "cron"; expression: string; timeZone: string };
-interface CheckIn {
+export interface CheckIn {
   changeId?: string;
   id: string;
   botId: string;
@@ -84,6 +85,9 @@ interface CheckIn {
   purpose?: "brief";
   reads?: BriefRead[];
   deliver?: BriefDelivery;
+  /** On an engine several people share: its words are another person's, and whose. */
+  cantReword?: true;
+  whose?: { name?: string; owner?: true };
 }
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
 type Turn = {
@@ -108,12 +112,12 @@ interface CheckInRun {
 }
 /** A run as `checkins.runs` gives it: with its check-in's bot and name. */
 type HistoryRun = CheckInRun & { botId: string; name: string };
-type Cursor = { at: number; id: string };
-type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
+export type Cursor = { at: number; id: string };
+export type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
 
 const NO_FIELDS = { expr: null, tz: null, everyMs: null, at: null, name: null };
 
-function scheduleOf(schedule: Schedule): RoutineSchedule {
+export function scheduleOf(schedule: Schedule): RoutineSchedule {
   if (schedule.kind === "cron")
     return { ...NO_FIELDS, kind: "cron", expr: schedule.expression, tz: schedule.timeZone };
   if (schedule.kind === "every")
@@ -239,6 +243,8 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
     ...briefFieldsOf(checkIn),
+    ...(checkIn.cantReword === true && { cantReword: true as const }),
+    ...(checkIn.cantReword === true && checkIn.whose && { whose: checkIn.whose }),
     runningAt: null,
     deleteAfterRun: false,
     gated: false,
@@ -678,7 +684,7 @@ export const ROUTINE_COMMANDS = {
       message: asked.text,
       messageCut: false,
       items,
-      waiting: turn?.state === "waiting",
+      waiting: turn?.state === "waiting" && !onlyOthers(turn, transcript),
       actions,
       omitted: 0,
     };

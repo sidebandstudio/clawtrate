@@ -19,7 +19,7 @@ import { DECLINE } from "../turns/commands.ts";
 import { isOffered } from "../wire/frames.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
-import { refusedAccess } from "./google.ts";
+import { draftAsked, refusedAccess } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import type { OutgoingFile } from "./outgoing.ts";
@@ -65,6 +65,7 @@ export const asksFirst = (tool: Tool, count?: number): boolean =>
  * A card's words for the call, with each name as it is now: the bot a message goes to, the bot
  * whose effort changes, the subscription a bot moves to, or the bot's own routine a change is for or
  * task a message goes to; or the subscription whose sign-in opens, or the computer connected again.
+ * `names`: the bot that moves is named, also when it is the caller itself.
  */
 function cardWords(
   state: StateView,
@@ -73,6 +74,8 @@ function cardWords(
   input: Record<string, unknown>,
   computers: ComputerRequests | undefined,
   asks: boolean,
+  from: string | undefined,
+  names: boolean,
 ): string {
   if (tool === "connect_computer_again") {
     // An id no list gave was refused before this.
@@ -102,10 +105,18 @@ function cardWords(
         : undefined;
   const subscription =
     tool === "set_bot_model" ? state.subscription(String(input.subscription)) : undefined;
-  return engineToolPrompt(tool, input, {
+  // A move is named by whose it is, also the bot's own and one the call names by its id.
+  const moved =
+    names && tool === "set_bot_model"
+      ? input.bot === undefined
+        ? state.bot(botId)
+        : botNamed(state.bots(), String(input.bot))
+      : undefined;
+  return engineToolPrompt(tool, moved ? { ...input, bot: moved.name } : input, {
     // The zone the engine runs in, and tells the bot the time in.
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     asks,
+    ...(from !== undefined && { from }),
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
     ...(subscription && { subscriptionName: subscriptionName(subscription) }),
@@ -116,7 +127,8 @@ function cardWords(
 /**
  * What the card's words stand for, where the record can change it and leave the words the same: the
  * bot a name is, as a name can pass to another bot, and how the bot that `make_bot` makes will ask,
- * as it takes that from its maker. A routine or a task needs none: a call names it by its id.
+ * as it takes that from its maker; or the draft a call would save and the account it is on, which can
+ * be renamed. A routine or a task needs none: a call names it by its id.
  */
 function standsFor(
   state: StateView,
@@ -125,6 +137,8 @@ function standsFor(
   input: Record<string, unknown>,
 ): string | undefined {
   if (tool === "make_bot") return state.bot(botId)?.permissions;
+  const asked = draftAsked(state, tool, input);
+  if (asked !== undefined) return JSON.stringify(asked);
   if (tool !== "message_bot" && tool !== "set_bot_model") return undefined;
   return typeof input.bot === "string" ? botNamed(state.bots(), input.bot)?.id : undefined;
 }
@@ -135,7 +149,8 @@ function standsFor(
  * reason that isn't the tool's own. The card closes with the call, the turn or a Stop, and an answer
  * after that is refused. The request names the call's work item when the call came with its ticket.
  * Returns the files the call would send, as the card listed them: the yes is for those alone.
- * `ruleAsked`: the bot asks about this tool before each use, whatever its other settings.
+ * `ruleAsked`: the bot asks about this tool before each use, whatever its other settings. `names`:
+ * its card names the bot that moves (`Tool.mustAsk`).
  */
 export async function askPerson(
   tool: Tool,
@@ -143,6 +158,7 @@ export async function askPerson(
   context: ToolContext,
   held: () => void,
   ruleAsked: boolean,
+  names = false,
 ): Promise<readonly OutgoingFile[] | undefined> {
   const { record, botId, signal } = context;
   /** A call that ran nothing and had no card: a try on an account all the same. */
@@ -173,12 +189,15 @@ export async function askPerson(
         context.computers,
         // A bot it makes asks as it does itself, now or to the end of this run.
         state.bot(botId)?.permissions === "ask" || context.stillAsks?.(turnId) === true,
+        context.offered?.from,
+        names,
       ),
       meant: standsFor(state, botId, tool.name, input),
     }));
   };
 
   const { prompt, meant } = checked();
+  const draft = record.view((state) => draftAsked(state, tool.name, input))?.draft;
   const details = cardDetails(tool.name, input);
   if (details?.textCut) return refuse(TOO_LONG);
   const requestId = `${ENGINE_CARD}${randomUUID()}`;
@@ -192,6 +211,7 @@ export async function askPerson(
     // Only a call known by its item from its start: a receipt comes with the answer, too late here.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
     ...details,
+    ...(draft !== undefined && { action: { kind: "access", draft } }),
     ...(ruleAsked && { ruleAsked }),
     ...(tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team())
       ? { ownerOnly: true }

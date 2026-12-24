@@ -1,5 +1,6 @@
 // Each fold alone: the engine's frames in, the state's part out.
 import {
+  allowedActionOf,
   callFromStep,
   cutRow,
   engineRowTitle,
@@ -124,6 +125,26 @@ describe("the task record", () => {
     expect(shown(sent).items[0]?.quotes).toEqual(masked);
     expect(sent.messages[0]?.quotes?.[0]?.text).toBe(own);
     expect(shownRecord(sent, (text) => text)).toBe(sent);
+  });
+
+  it("#4187: keeps the service a message came through while it waits and after, and none it doesn't know", () => {
+    const came = (via: string) =>
+      applyEvents(empty, [
+        event("message.sent", {
+          ...{ messageId: "m1", role: "person", ordinal: 1, text: "Hello", startsTurn: "u1" },
+          ...{ via, from: { name: "Sam" } },
+        }),
+      ]);
+    const began = (record: TaskRecord) =>
+      applyEvents(record, [event("turn.began", { turnId: "u1", canSteer: false })]);
+    const slack = came("slack");
+    expect(transcriptOf("t1", slack, 5).outbox).toMatchObject([
+      { id: "m1", via: "slack", from: { name: "Sam" } },
+    ]);
+    expect(transcriptOf("t1", began(slack), 5).items).toMatchObject([{ id: "m1", via: "slack" }]);
+    const other = came("elsewhere");
+    expect(transcriptOf("t1", other, 5).outbox[0]).not.toHaveProperty("via");
+    expect(transcriptOf("t1", began(other), 5).items[0]).not.toHaveProperty("via");
   });
 
   it("applies each event once, and ends what a turn left open with it", () => {
@@ -288,6 +309,67 @@ describe("the task record", () => {
     const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
     const calls = record.items.map((item) => callFromStep(stepOf(item), run));
     expect(calls.map(({ existed }) => existed)).toEqual([true, undefined, undefined]);
+  });
+
+  it("#3617: keeps that a failed draft of someone else's account may be there, only with its tool", () => {
+    const draft = (itemId: string, more: Record<string, unknown>) =>
+      event("item.changed", {
+        ...{ turnId: "u1", itemId, kind: "tool_call", title: "clawtrate: save_gmail_draft" },
+        ...{ status: "failed", detail: null },
+        ...more,
+      });
+    const engineTool = "save_gmail_draft";
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      draft("i1", { status: "running", engineTool }),
+      draft("i1", { engineTool, mayBeSaved: true }),
+      draft("i2", { engineTool, mayBeSaved: true }),
+      draft("i3", { engineTool }),
+      draft("i4", { mayBeSaved: true }),
+    ]);
+    const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+    const calls = record.items.map((item) => callFromStep(stepOf(item), run));
+    expect(calls.map(({ mayBeSaved }) => mayBeSaved)).toEqual([true, true, undefined, undefined]);
+  });
+
+  it("#3617: an open chat's card of someone else's email takes each state the engine tells, and nothing for one it doesn't know", () => {
+    const said = (more: Record<string, unknown>) =>
+      event("request.changed", {
+        ...{ turnId: "u1", requestId: "mail", kind: "approval", status: "answered" },
+        ...{ prompt: "Robin was asked about an email.", options: [] },
+        ...more,
+      });
+    let record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      said({
+        ...{ status: "open", prompt: "Robin is asked about an email.", byOwner: true },
+        options: [{ id: "decline", label: "Don't send" }],
+      }),
+    ]);
+    const card = () => transcriptOf("t1", record, 5).approvals[0]!;
+    expect(card()).toMatchObject({ status: "pending", byOwner: true });
+    expect(card()).not.toHaveProperty("mailState");
+    for (const mailState of ["sending", "sent", "not-sent", "unconfirmed"]) {
+      record = applyEvents(record, [said({ mailState })]);
+      expect(card().mailState).toBe(mailState);
+      expect(card().action).toBeUndefined();
+    }
+    record = applyEvents(record, [said({ mailState: "lost" })]);
+    expect(card().mailState).toBe("unconfirmed");
   });
 
   it("#3190: hides what the display filter hides in the title of the record an engine call acted on", () => {
@@ -1116,6 +1198,22 @@ describe("approvals", () => {
   });
   const o = (...ids: string[]) => ids.map((id) => ({ id, label: id }));
 
+  it("#5153: a draft a bot asks to save is its card's own, with Allow and Decline and no action", () => {
+    const draft = {
+      from: "desk@example.com",
+      to: ["ferry@example.com"],
+      cc: [],
+      subject: "Berths",
+      body: "From nine.",
+    };
+    const asked = ask(o("allow_once", "decline"), { action: { kind: "access", draft } });
+    const card = approvalCard(asked, null);
+    expect(card.draft).toEqual(draft);
+    expect(card).not.toHaveProperty("action");
+    expect(card.allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(approvalCard(ask(o("allow_once", "decline")), null)).not.toHaveProperty("draft");
+  });
+
   it("offers only the decisions an agent's own options have, and sends that option", () => {
     const codex = ask(o("accept", "acceptForSession", "decline", "cancel"));
     expect(approvalCard(codex, null).allowedDecisions).toEqual(["allow-once", "deny"]);
@@ -1170,6 +1268,17 @@ describe("approvals", () => {
     });
     const record: TaskRecord = { ...empty, requests: [standing] };
     expect(transcriptOf("t1", record, 1).approvals).toEqual([]);
+  });
+
+  it("#2531: an Always allow given on another computer keeps which one, for the chat's line", () => {
+    const action = { kind: "command" as const, command: "git status", exact: true as const };
+    const given = (answer: object) =>
+      approvalCard(ask(o("accept", "decline"), { action, status: "answered", answer }), null);
+    const always = { optionId: "accept", always: true };
+    expect(allowedActionOf(given({ ...always, on: "studio" }).action)).toEqual({
+      ...{ kind: "command", command: "git status", on: "studio" },
+    });
+    expect(given(always).action).toEqual(action);
   });
 
   it("shows allowed or denied from the option chosen", () => {
@@ -1283,6 +1392,19 @@ describe("the shell and the connection", () => {
       foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
     expect(folded({ allowed, allowedAt: [5] })).toMatchObject({ allowed, allowedAt: [5] });
     expect(folded({ allowed })).not.toHaveProperty("allowedAt");
+  });
+
+  it("#2531: an action allowed on another computer carries which one, and one from the engine's own names none", () => {
+    const frame = shell("Garden");
+    const action = { kind: "command" as const, command: "git status" };
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    const allowed = [action, action];
+    expect(folded({ allowed, allowedOn: [null, "studio"] }).allowed).toEqual([
+      action,
+      { ...action, on: "studio" },
+    ]);
+    expect(folded({ allowed }).allowed).toEqual(allowed);
   });
 
   it("#4315: carries which programs may keep an always of their own, and nothing where none does", () => {
@@ -1521,6 +1643,17 @@ describe("the shell and the connection", () => {
     expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
     // An engine that moves no bots of this computer, as another computer's, gives no `work`.
     expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
+  });
+
+  it("#1649: says whether a bot can check another, as each welcome does", () => {
+    const welcome = {
+      ...{ t: "welcome" as const, protocol: 1, engineId: "engine", startId: "s" },
+      ...{ version: "0.0.0", scopes: [] },
+    };
+    const on = welcomed(initialState.connection, { ...welcome, checksBots: true }, 9);
+    expect(on.checksBots).toBe(true);
+    // An engine from before it says nothing, and leaves none from the one before.
+    expect(welcomed(on, welcome, 10).checksBots).toBe(false);
   });
 
   it("says what the engine let this device do, or why it refused", () => {

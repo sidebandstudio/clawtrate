@@ -14,6 +14,7 @@ import { askControl } from "../../engine/src/control.ts";
 import { CLOSED_MS } from "../../engine/src/record-switch.ts";
 import { SCHEMA_VERSION } from "../../engine/src/schema.ts";
 import { BEFORE_LAST_MIGRATION } from "../../engine/test/helpers.ts";
+import { freePort } from "../../engine/test/socket.ts";
 import { bot, connected, manualClock, peer, SECRET, until } from "./engine.ts";
 
 const addressOf = (engine: { port: number }) => `ws://127.0.0.1:${engine.port}/ws`;
@@ -41,7 +42,9 @@ describe("a client through an update whose new version never opened", () => {
     };
 
     // Open, with a bot, a task and a message.
-    const first = await startEngine({ ...base, clock: manualClock(), version: "1.0.0" });
+    // On a port no other test's server is given while it is closed.
+    const port = await freePort();
+    const first = await startEngine({ ...base, port, clock: manualClock(), version: "1.0.0" });
     const me = await peer(addressOf(first));
     const botId = await bot(me);
     const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });

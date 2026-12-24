@@ -177,6 +177,7 @@ describe("the plan", () => {
     const updates = "e2e-updates/updates.spec.ts";
     const launch = "e2e-packaged/console-close.spec.ts";
     const tests = { macos: true, windows: true, "macos-package": false, "windows-package": false };
+    const installers = { "macos-package": true, "windows-package": true };
     for (const event of ["pull_request", "merge_group", "push"]) {
       const on = (...files: string[]) => plan({ event, files }).plan;
       for (const file of [
@@ -202,30 +203,28 @@ describe("the plan", () => {
         ...tests,
         macos: false,
         windows: false,
-        "windows-package": true,
+        ...installers,
       });
-      expect(on(updates, launch)).toMatchObject({ ...tests, "windows-package": true });
-      expect(on("e2e-packaged/desktop-driver.ts")).toMatchObject({
-        ...tests,
-        "windows-package": true,
-      });
+      expect(on(updates, launch)).toMatchObject({ ...tests, ...installers });
+      expect(on("e2e-packaged/desktop-driver.ts")).toMatchObject({ ...tests, ...installers });
       for (const file of [
         "apps/desktop/src/main/index.ts",
         "packages/engine/src/index.ts",
         "pnpm-lock.yaml",
         "unknown/file.ts",
       ])
-        expect(on(updates, file), file).toMatchObject({
-          ...tests,
-          "macos-package": true,
-          "windows-package": true,
-        });
+        expect(on(updates, file), file).toMatchObject({ ...tests, ...installers });
     }
   });
 
-  it("#2761: the installed app checks run on Windows and shared update inputs keep both platforms", () => {
+  it("#2761: the installed app checks run on both platforms, and shared update inputs keep both", () => {
     for (const file of ["e2e-packaged/console-close.spec.ts", "e2e-packaged/launch.spec.ts"]) {
-      expect(pr([file])).toEqual({ ...UNIT_ONLY, code: true, "windows-package": true });
+      expect(pr([file])).toEqual({
+        ...UNIT_ONLY,
+        code: true,
+        "macos-package": true,
+        "windows-package": true,
+      });
       expect(pr([file, "apps/desktop/src/main/index.ts"]).macos).toBe(true);
     }
     for (const file of [

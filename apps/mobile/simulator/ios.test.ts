@@ -400,6 +400,11 @@ const scrollToChat = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000)
   still,
 ];
 /**
+ * A swipe down that takes a page near its top to the top, where it only bounces. Scrolling up stops
+ * once a row counts as in view, which it can do under the header.
+ */
+const pullDown: Step = { swipe: { start: "50%,35%", end: "50%,85%", duration: 400 } };
+/**
  * Where the element `id` stands, from Maestro's `raw` hierarchy, and from where to where its list is
  * shown: what is around it as wide as the screen ends where that list does. Null when it isn't there.
  */
@@ -2516,12 +2521,12 @@ describe("the iOS app", () => {
     },
   );
 
-  async function tapFastSwitch(id: string) {
+  async function switchPoint(id: string): Promise<Selector> {
     const boxes = (await layout()).get(id);
     expect(boxes).toHaveLength(1);
     const { x2, y1, y2 } = boxes![0]!;
     // The switch ends its box: a switch's own box, or a system toggle's whole row.
-    return tap({ point: `${Math.round(x2 - 25)},${Math.round((y1 + y2) / 2)}` });
+    return { point: `${Math.round(x2 - 25)},${Math.round((y1 + y2) / 2)}` };
   }
 
   it(
@@ -4285,7 +4290,16 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("notifications-words-off");
-      await steps("notifications-words-on", [await tapFastSwitch("notifications-words"), still]);
+      // The flow's first tap, which on a hosted runner has at times changed nothing. A press the
+      // switch took shows at once, so it is made again only when none showed.
+      await steps("notifications-words-on", [
+        ...tapUntilShown(
+          await switchPoint("notifications-words"),
+          { id: "notifications-words", checked: true },
+          "Turn on Show what bots say",
+        ),
+        still,
+      ]);
       await shoot("notifications-words-on");
     },
   );
@@ -8427,7 +8441,10 @@ describe("the iOS app", () => {
         see({ id: "bot-job-field", text: lit(draft) }),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(job);
-      await steps("engine-new-bot-job-typed", [typeInto("bot-job-field", changed), still]);
+      // Maestro aims a tap from the screen as it read it before waiting for it to stop moving. On a
+      // hosted Mac the profile moved after that read, and the tap meant for the field opened How it
+      // works below it, which closes the field. Waiting first aims from the profile at rest.
+      await steps("engine-new-bot-job-typed", [still, typeInto("bot-job-field", changed), still]);
       await aboveKeyboard("typing");
       // One press, with the keyboard up.
       await steps("engine-new-bot-job-save", [
@@ -9067,7 +9084,6 @@ describe("the iOS app", () => {
       const prune = { text: lit("prune, Cuts back what has overgrown.") };
       // The profile's very top. Scrolling up stops once the name counts as in view, which it can
       // do under the header; two more swipes down take it to the top, where they only bounce.
-      const pullDown: Step = { swipe: { start: "50%,35%", end: "50%,85%", duration: 400 } };
       const profileTop: Step[] = [
         scrollTo({ id: "profile-name" }, "UP", SETTINGS_SCROLL_MS),
         pullDown,
@@ -9322,7 +9338,15 @@ describe("the iOS app", () => {
           expect(shown!.at.top, words).toBeGreaterThanOrEqual(shown!.list.top);
           expect(shown!.at.bottom, words).toBeLessThanOrEqual(shown!.list.bottom);
           await picturedSteps(`engine-fast-refused-${tag}`, [
-            tap({ ...fast, enabled: true }),
+            // The flow's first tap, which on a hosted runner has at times changed nothing. A press
+            // the switch took turns it on and holds it at once, so it is made again only while it
+            // is still off and free. The refusal can come later than that, and it takes the switch
+            // away, so it isn't what the presses wait for.
+            ...tapUntilGone(
+              { ...fast, checked: false, enabled: true },
+              { ...fast, checked: false, enabled: true },
+              "Turn on fast mode",
+            ),
             waitFor(refused, 30_000),
             notSee(fast),
             still,
@@ -9428,10 +9452,16 @@ describe("the iOS app", () => {
           ...toFast,
           see({ ...fast, checked: false }),
           see(cost),
-          tap({ ...fast, checked: false, enabled: true }),
+          // The flow's first tap, which on a hosted runner has at times changed nothing. A press
+          // the switch took shows at once, so it is made again only when none showed.
+          ...tapUntilShown(
+            { ...fast, checked: false, enabled: true },
+            { ...fast, checked: true },
+            "Turn on fast mode",
+          ),
         ]);
-        // The engine first: a press that never registered fails here, and a switch that shows an
-        // older reading fails in the next steps.
+        // The engine first: a press the switch showed but never sent fails here, and a switch that
+        // shows an older reading fails in the next steps.
         await until("the engine keeps fast mode on", async () => (await kept()).fast);
         await steps("engine-fast-shown", [
           waitFor({ ...fast, checked: true, enabled: true }, 30_000),
@@ -9458,7 +9488,14 @@ describe("the iOS app", () => {
         // Read again from the engine after a relaunch while fast mode is on, which a new bot never shows.
         textSize("large");
         await reread("default", true);
-        await steps("engine-fast-off", [tap({ ...fast, checked: true, enabled: true })]);
+        await steps(
+          "engine-fast-off",
+          tapUntilShown(
+            { ...fast, checked: true, enabled: true },
+            { ...fast, checked: false },
+            "Turn off fast mode",
+          ),
+        );
         await until("the engine keeps fast mode off", async () => !(await kept()).fast);
         await steps("engine-fast-off-shown", [
           waitFor({ ...fast, checked: false, enabled: true }, 30_000),
@@ -9529,15 +9566,18 @@ describe("the iOS app", () => {
         scrollTo({ id: "profile-rule-add-mcp__course" }, "DOWN", SETTINGS_SCROLL_MS),
         still,
         capture("engine-rules"),
-        scrollTo({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
-        still,
+        ...scrollToChat({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
         ...tapUntilShown({ id: "profile-rule-add-web" }, cantUse, "Open web's choices"),
         tap(cantUse),
       ]);
       await until("the engine keeps No web", async () => (await kept()).includes("web"));
       await steps("engine-rules-remove", [
         scrollTo({ id: "profile-rule-web" }, "UP", SETTINGS_SCROLL_MS),
+        // A swipe starts at the row's middle, which can be under the header. Mail is the first rule,
+        // so at the top it is clear of the header, and too high to centre.
         scrollTo(mail, "UP", SETTINGS_SCROLL_MS),
+        pullDown,
+        still,
         { swipe: { from: mail, direction: "LEFT" } },
         tap("Remove"),
         waitGone(mail, 30_000),
@@ -9631,7 +9671,16 @@ describe("the iOS app", () => {
       ]);
       expect(await kept()).toBeUndefined();
       await steps("engine-bot-messages-left-out", [
-        await tapFastSwitch(chicorySwitch.id),
+        // The flow's first tap, which on a hosted runner has at times changed nothing. The switch
+        // shows off once the engine keeps the change, so the press is made again only when it
+        // hasn't; until then a press lands on a held switch. Each wait is 10 s, so the three wait
+        // as long for the engine as the single 30 s wait before them did.
+        ...tapUntilShown(
+          await switchPoint(chicorySwitch.id),
+          { ...chicorySwitch, checked: false },
+          "Leave out Chicory",
+          { ms: 10_000 },
+        ),
         waitFor({ ...chicorySwitch, checked: false, enabled: true }, 30_000),
         still,
       ]);
@@ -9854,10 +9903,16 @@ describe("the iOS app", () => {
           see({ ...toggle, checked: false }),
         ]);
         await shoot("engine-task-fast-off", "dark");
+        // Each press is its flow's first tap, which on a hosted runner has at times changed
+        // nothing. A press the switch took shows at once, so it is made again only when none
+        // showed.
         await steps("engine-task-fast-on", [
           waitFor({ ...toggle, enabled: true }),
-          await tapFastSwitch(toggle.id),
-          waitFor({ ...toggle, checked: true }, 30_000),
+          ...tapUntilShown(
+            await switchPoint(toggle.id),
+            { ...toggle, checked: true },
+            "Turn on fast mode",
+          ),
         ]);
         await until("the engine keeps the task's fast mode on", async () => (await kept()).fast);
         await steps("engine-task-fast-on-confirmed", [
@@ -9867,7 +9922,11 @@ describe("the iOS app", () => {
         await shoot("engine-task-fast-on", "dark");
         await steps("engine-task-fast-off", [
           waitFor({ ...toggle, enabled: true }),
-          await tapFastSwitch(toggle.id),
+          ...tapUntilShown(
+            await switchPoint(toggle.id),
+            { ...toggle, checked: false },
+            "Turn off fast mode",
+          ),
           waitFor({ ...toggle, checked: false, enabled: true }, 30_000),
         ]);
         // Off is the task's own choice now, not its bot's.
@@ -11096,7 +11155,7 @@ describe("the iOS app", () => {
       const bot = [
         ...row("engine", "Fine", "Clawtrate is connected to your bots' engine."),
         ...row("program", "Fine", "Codex is installed and signed in."),
-        ...row("subscription", "Fine", "Default isn't at a usage limit."),
+        ...row("subscription", "Fine", "Codex isn't at a usage limit."),
         ...row("folder", "Fine", "This bot's folder is in place."),
       ];
       const failed = "Codex wouldn't run this bot's model.";
@@ -12211,7 +12270,9 @@ describe("the iOS app", () => {
           start: await layout(),
           toward: "above",
           most: 16,
-          perFlow: 4,
+          // One drag a flow: more carry the chat past the title to its top, where the card is out
+          // of view and the Jump to latest pill sits on the down drags' start, so they move nothing.
+          perFlow: 1,
           shown,
           done: (at) => {
             const title = at.get("question-title")?.[0];
@@ -12664,8 +12725,18 @@ describe("the iOS app", () => {
       const changeProfile = async (on: boolean) => {
         const name = on ? "memory-profile-on" : "memory-profile-off";
         try {
-          await steps(name + "-tap", [await tapFastSwitch(usesProfile.id)]);
-          // Check the saved choice first so a missed tap and a stale switch fail separately.
+          // The flow's first tap, which on a hosted runner has at times changed nothing. A press
+          // the switch took shows at once, so it is made again only when none showed.
+          await steps(
+            name + "-tap",
+            tapUntilShown(
+              await switchPoint(usesProfile.id),
+              { ...usesProfile, checked: on },
+              on ? "Turn on Uses your profile" : "Turn off Uses your profile",
+            ),
+          );
+          // Check the saved choice first so a press the switch showed but never sent and a stale
+          // switch fail separately.
           await until(
             "the engine keeps Uses your profile " + (on ? "on" : "off"),
             async () => (await profile()) === on,

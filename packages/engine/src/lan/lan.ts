@@ -7,7 +7,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { DirectCall } from "../server.ts";
 import type { TurnClock } from "../turns/runner.ts";
-import { lanPortTaken, type ShellLan } from "../wire/frames.ts";
+import { LAN_NO_ADDRESS, lanPortTaken, type ShellLan } from "../wire/frames.ts";
 import { LAN_ADDRESS_LOOK_MS, privateAddresses } from "./addresses.ts";
 import { BONJOUR_TYPE, bonjourName, type Bonjour, type BonjourPublished } from "./bonjour.ts";
 import { KEY_GONE, KEY_UNREADABLE } from "../key-words.ts";
@@ -20,13 +20,12 @@ import { LAN_NOT_ON_WINDOWS, type EngineKey, type LanMaterial } from "./key.ts";
 export const LAN_HOST = "(local network)";
 
 export const LAN_NOT_AVAILABLE = { refused: "This engine does not listen on the local network." };
-export const LAN_NO_ADDRESS = "This computer has no address on the local network now.";
 export const LAN_FAILED = "The engine could not listen on the local network.";
 /** Said once a publish on Bonjour fails: the engine still listens. */
 export const LAN_BONJOUR_FAILED_LINE = "The engine could not be published on Bonjour.";
 
 /** The local network's port is taken: it does not move, since a device points at it. */
-export { lanPortTaken };
+export { LAN_NO_ADDRESS, lanPortTaken };
 export const LAN_BAD_PORT = "The port is a number from 1024 to 65535.";
 /** How long a peer may take over its TLS handshake and its request: the server's hello deadline. */
 export const LAN_HANDSHAKE_MS = 10_000;
@@ -100,6 +99,8 @@ export interface Lan {
    * withdrawal from Bonjour goes on in the background.
    */
   off(): void;
+  /** While another program holds the kept port, tries it once more: the port, if it is still held. */
+  retry(): Promise<number | undefined>;
   readonly callers: Readonly<Record<string, DirectCall>>;
   close(): Promise<void>;
 }
@@ -344,22 +345,40 @@ export function createLan(options: LanOptions): Lan {
   /** The kept port, tried again on the address timer while another program holds it. */
   const retryLater = (): void => {
     cancelRetry?.();
+    cancelRetry = clock.after(LAN_ADDRESS_LOOK_MS, () => void tryAgain());
+  };
+
+  let trying: Promise<boolean> | undefined;
+  /**
+   * One try of the kept port. Asked for while one is under way, it is that one. It never rejects:
+   * false when it couldn't be tried, as when the record can't be read, and it is tried again later.
+   */
+  const tryAgain = (): Promise<boolean> => {
+    if (trying !== undefined) return trying;
+    cancelRetry?.();
+    cancelRetry = undefined;
     const mine = epoch;
-    cancelRetry = clock.after(LAN_ADDRESS_LOOK_MS, () => {
-      cancelRetry = undefined;
-      void inTurn(async () => {
-        const { on, port } = record.lanKept();
-        if (mine !== epoch || !on || listening !== undefined || port === undefined) return;
-        const material = kept();
-        if ("refused" in material) return changed();
-        const opened = await open(material, port);
-        // Turned off while it opened: what it opened goes.
-        if (mine !== epoch) return void (typeof opened === "string" ? undefined : stop());
-        if (opened === "taken") retryLater();
-        else if (opened === "failed") reason = "failed";
-        changed();
-      });
-    });
+    trying = inTurn(async () => {
+      const { on, port } = record.lanKept();
+      if (mine !== epoch || !on || listening !== undefined || port === undefined) return;
+      const material = kept();
+      if ("refused" in material) return changed();
+      const opened = await open(material, port);
+      // Turned off while it opened: what it opened goes.
+      if (mine !== epoch) return void (typeof opened === "string" ? undefined : stop());
+      if (opened === "taken") retryLater();
+      else if (opened === "failed") reason = "failed";
+      changed();
+    })
+      .then(
+        () => true,
+        () => {
+          if (mine === epoch && !closing.signal.aborted) retryLater();
+          return false;
+        },
+      )
+      .finally(() => (trying = undefined));
+    return trying;
   };
 
   /** `mine`: the turns off so far when it was asked for; one after it lets go of what it made. */
@@ -444,6 +463,15 @@ export function createLan(options: LanOptions): Lan {
       return () => listeners.delete(listener);
     },
     off,
+    async retry() {
+      if (reason !== "port-taken" || !(await tryAgain()) || reason !== "port-taken")
+        return undefined;
+      try {
+        return record.lanKept().port;
+      } catch {
+        return undefined;
+      }
+    },
     callers: {
       async "lan.on"(payload) {
         try {

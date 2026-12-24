@@ -1,0 +1,16 @@
+- status
+- region "People":
+  - button "Back to settings"
+  - heading "People" [level=3]
+  - status:
+    - text: Mia joined as a Member, on Mia's iPad.
+    - button "OK"
+  - text: You Owner Studio Mac, Ana's iPhone Sam Member Sam's iPhone
+  - button "Add a device for Sam": Add a device
+  - button "More for Sam"
+  - text: Mia Member Mia's iPad
+  - button "Add a device for Mia": Add a device
+  - button "More for Mia"
+  - button "Invite someone": Invite someone They can use your bots, with their own code.
+  - status
+- status

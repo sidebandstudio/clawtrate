@@ -1,7 +1,7 @@
 import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
-import { computerTitle } from "./computer-title.ts";
+import { computerTitle, otherInside } from "./computer-title.ts";
 import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { taskInSync, type SyncPhase } from "./live-flags.ts";
@@ -87,9 +87,10 @@ export type Strip = {
   detail?: string | null;
   /**
    * `tryAgain`: the host stopped trying, and a press starts it again; `restart`: this computer's
-   * own engine stopped responding, and a press starts it again at once.
+   * own engine stopped responding, and a press starts it again at once; `computer`: what to do is on
+   * the page of the computer in use, which a press opens.
    */
-  action: "retry" | "reload" | "reconnect" | "tryAgain" | "restart" | null;
+  action: "retry" | "reload" | "reconnect" | "tryAgain" | "restart" | "computer" | null;
   /** Show the host's retry countdown in the text. */
   countdown: boolean;
   /** The wait for the engine: its bot at work beside the line, in place of the dot. */
@@ -113,8 +114,18 @@ export function stripFor(
   // The view kept of a machine says it syncs in the rail once it is connected, with no warning
   // over it; while it is away, the wait is said over it as over any chat.
   if (connection.saved && connection.status === "connected") return null;
+  const { otherComputer } = connection;
+  const other = otherComputer?.current ? otherInside(otherComputer, connection.computer) : null;
   // Another machine the host stopped trying: what stopped it, and the one thing that fixes it.
   const unreached = connection.engine ? unreachedWords(connection) : null;
+  if (unreached?.key)
+    return {
+      tone: "danger",
+      text: unreached.title,
+      more: null,
+      action: "computer",
+      countdown: false,
+    };
   if (unreached)
     return {
       tone: "danger",
@@ -196,12 +207,11 @@ export function stripFor(
       // Another computer that ended its session: the window's card says so, and no retry can work.
       if (connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED")
         return null;
-      if (connection.wait?.stopped && connection.otherComputer?.current) {
-        const name = connection.otherComputer.name;
+      if (connection.wait?.stopped && other) {
         return {
           tone: "danger",
-          text: OTHER_WORDS.failed(name),
-          short: OTHER_WORDS.failed(name),
+          text: OTHER_WORDS.failed(other.name),
+          short: OTHER_WORDS.failed(other.name),
           more: OTHER_WORDS.removeAndAddAgain,
           action: null,
           countdown: false,
@@ -209,7 +219,7 @@ export function stripFor(
       }
       return {
         tone: "danger",
-        text: `Can't reach ${computerTitle(connection)}`,
+        text: `Can't reach ${other?.name ?? computerTitle(connection)}`,
         short: connection.engine
           ? `Can't reach ${machineName(connection)}`
           : "Can't reach the gateway",
@@ -271,6 +281,7 @@ export function StatusStrip({
   retryAt,
   onRetry,
   onReload,
+  onOpenComputer,
   detailOpen = false,
   figure = null,
 }: {
@@ -278,6 +289,8 @@ export function StatusStrip({
   retryAt: number | null;
   onRetry: () => void;
   onReload: () => void;
+  /** Opens the page of the computer in use (`computer`). */
+  onOpenComputer?: (() => void) | undefined;
   /** Whether the gateway's message starts open. */
   detailOpen?: boolean;
   /** For a wait (`scene`): the bot at work, in place of the dot. */
@@ -359,7 +372,13 @@ export function StatusStrip({
           <button
             type="button"
             className="button"
-            onClick={strip.action === "reload" ? onReload : onRetry}
+            onClick={
+              strip.action === "reload"
+                ? onReload
+                : strip.action === "computer"
+                  ? onOpenComputer
+                  : onRetry
+            }
           >
             {strip.action === "retry"
               ? "Retry now"
@@ -367,7 +386,9 @@ export function StatusStrip({
                 ? "Reconnect"
                 : strip.action === "restart"
                   ? OTHER_WORDS.restartEngine
-                  : OTHER_WORDS.tryAgain}
+                  : strip.action === "computer"
+                    ? OTHER_WORDS.openMachineSettings
+                    : OTHER_WORDS.tryAgain}
           </button>
         )}
       </div>

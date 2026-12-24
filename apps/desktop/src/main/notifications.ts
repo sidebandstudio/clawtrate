@@ -21,18 +21,29 @@ import {
   MAX_TASK_NOTIFY_CHOICES,
   noticeStillOpens,
   notifyTaskListed,
+  offUntil,
   QUIET_HOURS_DEFAULT,
+  quietEnds,
   requestSettled,
+  stillOff,
+  taskNotifies,
+  waitingNotices,
+  waitingWords,
+  type ClockStyle,
   type ClockTime,
   type Notifier,
   type NoticeState,
   type NoticeTarget,
   type NotificationsSnapshot,
   type NotifyTask,
+  type OffFor,
+  type OffForAWhile,
+  type OffWhat,
   type QuietHours,
   type SystemNotifications,
   type TaskNotice,
   type TaskNotifyChoice,
+  type WaitingNotice,
 } from "@clawtrate/core";
 
 /**
@@ -263,20 +274,64 @@ const sameQuiet = (a: QuietHours, b: QuietHours) =>
 const sameTask = (a: NotifyTask, b: NotifyTask) =>
   a.gatewayId === b.gatewayId && a.taskKey === b.taskKey && a.sessionId === b.sessionId;
 
-/** What the file keeps: the device-wide switch, the bots switched off, quiet hours and the tasks' own settings. */
+/** Untrusted, from the renderer: an hour, tomorrow morning or a time of day; null for anything else. */
+export function parseOffFor(raw: unknown): OffFor | null {
+  return raw === "hour" || raw === "morning" ? raw : parseClockTime(raw);
+}
+
+/** Untrusted, from the renderer: this device, a bot or a task; null for anything else. */
+export function parseOffWhat(raw: unknown): OffWhat | null {
+  if (raw === "device") return raw;
+  const { botId, task: rawTask } = (raw ?? {}) as { botId?: unknown; task?: unknown };
+  const id = parseBotId(botId);
+  const task = parseNotifyTask(rawTask);
+  return id !== null ? { botId: id } : task !== null ? { task } : null;
+}
+
+/** An untrusted end from the file: a moment in milliseconds, or null. */
+const parseEnd = (raw: unknown): number | null =>
+  Number.isSafeInteger(raw) && (raw as number) > 0 ? (raw as number) : null;
+
+/**
+ * What the file keeps: the device-wide switch, the bots switched off, quiet hours and the tasks' own
+ * settings; and what is off for a while over them, its bots as in `off`, absent when nothing is.
+ */
 export type NotificationSettings = {
   enabled: boolean;
   off: string[];
   quiet: QuietHours;
   tasks: TaskNotifyChoice[];
+  forAWhile?: OffForAWhile;
+  /** Until when what waited at the end of quiet hours has been said; kept only while they are on. */
+  quietSaid?: number;
 };
+
+const NONE_FOR_A_WHILE: OffForAWhile = { device: null, bots: [], tasks: [] };
+
+/** `settings` with `next` off for a while: without the field when that is nothing. */
+const withForAWhile = (
+  { forAWhile: _, ...settings }: NotificationSettings,
+  next: OffForAWhile,
+): NotificationSettings =>
+  next.device === null && next.bots.length === 0 && next.tasks.length === 0
+    ? settings
+    : { ...settings, forAWhile: next };
+
+/** What of `forAWhile` still stands at `now`. */
+const standing = (forAWhile: OffForAWhile, now: number): OffForAWhile => ({
+  device: forAWhile.device !== null && stillOff(forAWhile.device, now) ? forAWhile.device : null,
+  bots: forAWhile.bots.filter(({ until }) => stillOff(until, now)),
+  tasks: forAWhile.tasks.filter(({ until }) => stillOff(until, now)),
+});
+const countOf = ({ device, bots, tasks }: OffForAWhile) =>
+  (device === null ? 0 : 1) + bots.length + tasks.length;
 
 /**
  * The settings as the file has them, each field on its own: a field that is missing, unknown, of
  * the wrong kind or out of range is as its default (or left out, for a bot id or a task's
  * entry), never the whole file. A missing, damaged or too long file is the defaults: notifications
  * on, every bot on, quiet hours off, no task's own setting. An older file without `enabled` reads
- * as on.
+ * as on. What is off for a while has fields an app from before it leaves out, so there it is on.
  */
 export function readNotificationFile(text: string | null): NotificationSettings {
   const settings: NotificationSettings = {
@@ -292,21 +347,25 @@ export function readNotificationFile(text: string | null): NotificationSettings 
   } catch {
     return settings;
   }
-  const { enabled, off, quiet, tasks } = (value ?? {}) as {
-    enabled?: unknown;
-    off?: unknown;
-    quiet?: unknown;
-    tasks?: unknown;
-  };
+  const { enabled, off, quiet, quietSaid, tasks, until, offFor } = (value ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const forAWhile: OffForAWhile = { device: parseEnd(until), bots: [], tasks: [] };
   if (typeof enabled === "boolean") settings.enabled = enabled;
   if (Array.isArray(off))
     for (const raw of off) {
-      const id =
-        typeof raw === "string" && /^[a-f0-9]{32}:/.test(raw) && parseBotId(raw.slice(33))
-          ? raw
-          : parseBotId(raw);
+      const id = parseBotKey(raw);
       if (id !== null && !settings.off.includes(id) && settings.off.length < MAX_NOTIFICATIONS_OFF)
         settings.off.push(id);
+    }
+  if (Array.isArray(offFor))
+    for (const raw of offFor) {
+      const { bot, until } = (raw ?? {}) as Record<string, unknown>;
+      const [id, end] = [parseBotKey(bot), parseEnd(until)];
+      if (id === null || end === null || forAWhile.bots.some((each) => each.id === id)) continue;
+      if (settings.off.length + forAWhile.bots.length < MAX_NOTIFICATIONS_OFF)
+        forAWhile.bots.push({ id, until: end });
     }
   if (typeof quiet === "object" && quiet !== null) {
     const { on, from, to } = quiet as { on?: unknown; from?: unknown; to?: unknown };
@@ -315,17 +374,33 @@ export function readNotificationFile(text: string | null): NotificationSettings 
       from: parseClockTime(from) ?? QUIET_HOURS_DEFAULT.from,
       to: parseClockTime(to) ?? QUIET_HOURS_DEFAULT.to,
     };
+    const said = parseEnd(quietSaid);
+    if (settings.quiet.on && said !== null) settings.quietSaid = said;
   }
   if (Array.isArray(tasks))
     for (const raw of tasks) {
-      const { gateway, key, session, on } = (raw ?? {}) as Record<string, unknown>;
+      const { gateway, key, session, on, until } = (raw ?? {}) as Record<string, unknown>;
       const task = parseNotifyTask({ gatewayId: gateway, taskKey: key, sessionId: session });
-      if (task === null || typeof on !== "boolean") continue;
-      if (settings.tasks.some((each) => sameTask(each, task))) continue;
-      if (settings.tasks.length < MAX_TASK_NOTIFY_CHOICES) settings.tasks.push({ ...task, on });
+      const end = parseEnd(until);
+      if (task === null || (typeof on !== "boolean" && end === null)) continue;
+      const kept = [...settings.tasks, ...forAWhile.tasks];
+      if (kept.some((each) => sameTask(each, task))) continue;
+      if (tasksKept(settings.tasks, forAWhile.tasks) >= MAX_TASK_NOTIFY_CHOICES) continue;
+      if (typeof on === "boolean") settings.tasks.push({ ...task, on });
+      if (end !== null) forAWhile.tasks.push({ ...task, until: end });
     }
-  return settings;
+  return withForAWhile(settings, forAWhile);
 }
+
+/** A bot as the file names it: its id, after its home's id and a colon where it is one home's. */
+const parseBotKey = (raw: unknown): string | null =>
+  typeof raw === "string" && /^[a-f0-9]{32}:/.test(raw) && parseBotId(raw.slice(33))
+    ? raw
+    : parseBotId(raw);
+
+/** How many tasks the file has an entry for: one with a setting and an end has one. */
+const tasksKept = (tasks: readonly NotifyTask[], ended: readonly NotifyTask[]): number =>
+  tasks.length + ended.filter((each) => !tasks.some((own) => sameTask(own, each))).length;
 
 /** The bots switched off, as the file has them: none when it is missing, damaged or too long. */
 export function readOff(text: string | null): string[] {
@@ -334,16 +409,28 @@ export function readOff(text: string | null): string[] {
 
 /** The file's text for `settings`: switches, times and ids, nothing else. */
 export function notificationFileText(settings: NotificationSettings): string {
+  const { device, bots, tasks } = settings.forAWhile ?? NONE_FOR_A_WHILE;
+  const named = ({ gatewayId, taskKey, sessionId }: NotifyTask) => ({
+    gateway: gatewayId,
+    key: taskKey,
+    session: sessionId,
+  });
   return JSON.stringify({
     enabled: settings.enabled,
     off: settings.off,
     quiet: settings.quiet,
-    tasks: settings.tasks.map((each) => ({
-      gateway: each.gatewayId,
-      key: each.taskKey,
-      session: each.sessionId,
-      on: each.on,
-    })),
+    ...(settings.quiet.on && settings.quietSaid !== undefined && { quietSaid: settings.quietSaid }),
+    tasks: [
+      ...settings.tasks.map((each) => {
+        const until = tasks.find((other) => sameTask(other, each))?.until;
+        return { ...named(each), on: each.on, ...(until !== undefined && { until }) };
+      }),
+      ...tasks
+        .filter((each) => !settings.tasks.some((own) => sameTask(own, each)))
+        .map((each) => ({ ...named(each), until: each.until })),
+    ],
+    ...(device !== null && { until: device }),
+    ...(bots.length > 0 && { offFor: bots.map(({ id, until }) => ({ bot: id, until })) }),
   });
 }
 
@@ -369,6 +456,31 @@ export const MAX_CHOICE_WAIT_MS = 15_000;
 export const LATE_LOOKS = 4;
 export const LATE_LOOK_MS = 1_000;
 
+/** The longest between two looks at the clock while something is off for a while, in milliseconds. */
+export const LOOK_AT_ENDS_MS = 60_000;
+
+/**
+ * How long after an end what waits is said, in milliseconds: ends that come together are said once,
+ * and after a sleep each computer has a moment to say what was answered meanwhile. One that hasn't
+ * answered by then is waited for until `SAY_WAITING_BY_MS`, and is left out after that.
+ */
+export const SAY_WAITING_MS = 15_000;
+export const SAY_WAITING_BY_MS = 120_000;
+
+/** What came on again by the clock, and whose waiting is still to be said. */
+type Owed = {
+  /** The first of these ends: a request told of since then had its own notification. */
+  since: number;
+  all: boolean;
+  bots: string[];
+  tasks: NotifyTask[];
+  /** Said once every computer has answered, or by whichever has. */
+  due: "not yet" | "all answered" | "any answered";
+};
+
+/** A notification for several things, with the requests it counts. */
+type Several = { requests: RequestOf[]; end: () => void };
+
 export function startNotifications(options: {
   system: SystemNotifier;
   file: NotificationFile;
@@ -390,6 +502,8 @@ export function startNotifications(options: {
   openedWith?: string | null;
   /** This device's clock, in milliseconds: quiet hours go by it, in its own time zone. */
   now(): number;
+  /** How this device writes a time of day. */
+  clock?(): ClockStyle;
   /** Whether a task's end is still being checked. */
   settling?(taskKey: string): boolean;
   setTimer(run: () => void, ms: number): unknown;
@@ -398,12 +512,29 @@ export function startNotifications(options: {
   changed(snapshot: NotificationsSnapshot): void;
   /** The person chose a notification: bring the window forward; it takes the target. */
   chosen(): void;
+  /** The app started with no window: what ended while it was closed is said then too. */
+  startedAway?: boolean;
+  /** The person chose the one for several things that wait: bring the window forward, with them. */
+  showWaiting?(): void;
 }) {
   let enabled = true;
   let off: string[] = [];
   let quiet: QuietHours = QUIET_HOURS_DEFAULT;
   // At most `MAX_TASK_NOTIFY_CHOICES`; a choice beyond it is refused.
   let tasks: TaskNotifyChoice[] = [];
+  // What is off for a while, as kept: `offNow` has what of it still stands.
+  let forAWhile = NONE_FOR_A_WHILE;
+  // Until when the ends of quiet hours are dealt with: at first, what this launch didn't see.
+  let quietSaid = options.now();
+  let lookAtEnds: unknown = null;
+  let owed: Owed | null = null;
+  let sayTimer: unknown = null;
+  // Those for several things that are up. A later one takes the place of each whose requests it
+  // covers; at most `MAX_NOTICES_SHOWN`, the oldest closed first.
+  let several: Several[] = [];
+  // When this launch told of each request, also once its notification is gone: the last
+  // `MAX_REQUESTS_KEPT`.
+  const toldAt = new Map<string, number>();
   let system: SystemNotifications = "unknown";
   let showing: string | null = null;
   let calling: string | null = null;
@@ -432,20 +563,48 @@ export function startNotifications(options: {
   const windows = platform === "win32";
   const mac = platform === "darwin";
   // Older switches apply to every home until the person changes one.
-  const offFor = (homeId: string | undefined) =>
-    off.flatMap((id) => {
-      const colon = id.indexOf(":");
-      if (colon < 0) return [id];
-      return id.slice(0, colon) === homeId ? [id.slice(colon + 1)] : [];
-    });
-  const snapshot = (): NotificationsSnapshot => ({
-    enabled,
-    off: offFor(options.current().botHomeId),
-    system,
-    platform,
-    quiet,
-    tasks: [...tasks],
-  });
+  const inHome = (key: string, homeId: string | undefined): string[] => {
+    const colon = key.indexOf(":");
+    if (colon < 0) return [key];
+    return key.slice(0, colon) === homeId ? [key.slice(colon + 1)] : [];
+  };
+  const offFor = (homeId: string | undefined) => off.flatMap((id) => inHome(id, homeId));
+  /** What is off for a while now, its bots those of the home `homeId`, by their ids there. */
+  const offNow = (homeId: string | undefined): OffForAWhile => {
+    const now = standing(forAWhile, options.now());
+    const bots = now.bots.flatMap(({ id, until }) =>
+      inHome(id, homeId).map((bot) => ({ id: bot, until })),
+    );
+    return { ...now, bots };
+  };
+  /** The bots and tasks with a setting of their own now, those of the home `homeId`. */
+  const settingsNow = (homeId: string | undefined) => {
+    const now = offNow(homeId);
+    return {
+      off: [...offFor(homeId), ...now.bots.map((bot) => bot.id)],
+      // Off for a while goes before the task's own setting, which is what it is afterwards.
+      tasks: [...now.tasks.map((task) => ({ ...task, on: false })), ...tasks],
+    };
+  };
+  /** Off on this device as a whole, for a while or until it is turned on. */
+  const deviceOff = () => !enabled || standing(forAWhile, options.now()).device !== null;
+  /** Whether the bot and the task a notification is of have theirs on now. */
+  const notifies = ({ homeId, gatewayId, botId, taskKey: key, sessionId }: RequestOf) =>
+    taskNotifies(settingsNow(homeId), gatewayId, botId, { key, sessionId });
+  const snapshot = (): NotificationsSnapshot => {
+    const { botHomeId } = options.current();
+    const now = offNow(botHomeId);
+    return {
+      enabled,
+      off: offFor(botHomeId),
+      system,
+      platform,
+      quiet,
+      tasks: [...tasks],
+      ...(countOf(now) > 0 && { forAWhile: now }),
+      ...(options.clock && { clock: options.clock() }),
+    };
+  };
   const setSystem = (next: SystemNotifications) => {
     if (system === next) return;
     system = next;
@@ -519,14 +678,22 @@ export function startNotifications(options: {
   // longer counts: whatever order the system makes them in, no more than the limit stay up.
   const keepRequests = () => {
     const outside = shown.filter((each) => !bounded(each.notice));
-    for (const kept of outside.slice(0, Math.max(0, outside.length - MAX_REQUESTS_KEPT))) {
+    takeAway(outside.slice(0, Math.max(0, outside.length - MAX_REQUESTS_KEPT)));
+  };
+  /** Takes these away: one not made yet once it is, since a close before then misses it. */
+  const takeAway = (some: Kept[]) => {
+    for (const kept of some) {
       forget(kept);
       if (kept.made) close(kept);
       else endWhenMade(kept);
     }
   };
   const next = () => {
-    while (waiting.length > 0 && room(waiting[0]!)) show(waiting.shift()!);
+    while (waiting.length > 0 && room(waiting[0]!)) {
+      const notice = waiting.shift()!;
+      // Its bot or its task turned off, or quiet hours begun, while it waited its turn.
+      if (!silent() && notifies(notice)) show(notice);
+    }
   };
 
   // The choice of an earlier launch's notification, made before its computer answered this launch:
@@ -590,15 +757,20 @@ export function startNotifications(options: {
   };
 
   const show = (notice: HomeNotice) => {
-    if (stopped || !enabled) return;
+    if (stopped || deviceOff()) return;
     if (notice.homeId && !options.homes?.homeClients().has(notice.homeId)) return;
+    const request = requestIdOf(notice);
+    if (request !== undefined) {
+      toldAt.delete(request);
+      toldAt.set(request, options.now());
+      if (toldAt.size > MAX_REQUESTS_KEPT) toldAt.delete(toldAt.keys().next().value!);
+    }
     if (!room(notice)) {
       waiting.push(notice);
       if (waiting.length > MAX_NOTICES_SHOWN) waiting.shift();
       return;
     }
     // One request, one notification: an earlier launch's gives way to this one.
-    const request = requestIdOf(notice);
     for (const each of shown.filter((one) => one.earlier && requestIdOf(one.notice) === request)) {
       forget(each);
       each.handle!.close();
@@ -651,6 +823,53 @@ export function startNotifications(options: {
     trim();
   };
 
+  /**
+   * One about the app itself, no bot or task: under this device's own switch and quiet hours, and
+   * only while no window has the keyboard. What it returns takes it away; null for none shown.
+   */
+  const showOwn = (body: string, chosen: () => void): (() => void) | null => {
+    if (stopped || !loaded || silent() || options.focused()) return null;
+    const id = mac ? `${OWN_ID}${randomUUID()}` : undefined;
+    let handle: { close(): void } | null = null;
+    let [made, over, gone] = [false, false, false];
+    const end = () => {
+      over = true;
+      own.delete(end);
+      // One not made yet is closed once it is (`shown`): a close now would miss it.
+      if (made && !gone) close({ handle, id });
+    };
+    const done = () => {
+      gone = true;
+      own.delete(end);
+    };
+    // The events can come before `show` returns.
+    handle = options.system.show(
+      { title: "Clawtrate", body, ...(id !== undefined && { id }) },
+      {
+        chosen: () => {
+          done();
+          if (!over && !stopped) chosen();
+        },
+        shown: () => {
+          made = true;
+          if (over) close({ handle, id });
+          else setSystem("on");
+        },
+        failed: () => {
+          done();
+          if (!stopped) setSystem("off");
+        },
+        // On Windows a banner that goes leaves its toast in Action Center.
+        closed: () => {
+          if (!windows) done();
+        },
+      },
+    );
+    if (handle === null || gone) return null;
+    own.add(end);
+    return end;
+  };
+
   // On macOS and Windows a question's or an approval's notification goes once its request no
   // longer waits in the home it came from (`requestSettled`): answered here or on another device,
   // refused, withdrawn, or its task moved past it. Only that one, by its own handle; on macOS one
@@ -665,11 +884,7 @@ export function startNotifications(options: {
     if (mac)
       for (let at = waiting.length - 1; at >= 0; at -= 1)
         if (settled(waiting[at]!)) waiting.splice(at, 1);
-    for (const kept of shown.filter((each) => settled(each.notice))) {
-      forget(kept);
-      if (kept.made) close(kept);
-      else endWhenMade(kept);
-    }
+    takeAway(shown.filter((each) => settled(each.notice)));
   };
 
   // What is still in Notification Center from an earlier launch, on macOS: a question's or an
@@ -725,12 +940,11 @@ export function startNotifications(options: {
         view: () => {
           const current = !id || options.current().botHomeId === id;
           return {
-            enabled,
+            enabled: !deviceOff(),
             onScreenBot: current ? showing : null,
             calling: current ? calling : null,
             focused: options.focused(),
-            off: offFor(id),
-            tasks,
+            ...settingsNow(id),
             quiet: clockSaysQuiet(),
           };
         },
@@ -743,6 +957,136 @@ export function startNotifications(options: {
     notifier.update(state, live);
     withdraw(id, state);
   };
+
+  // What waits is said once when something comes on again by the clock (#5081) or quiet hours end
+  // (#95), and nothing silences this device any more: one notification, of what notifies by the
+  // person's settings then and was silent before. Turned on by hand, nothing is said.
+  const silent = () => deviceOff() || clockSaysQuiet();
+  const owe = (ended: Pick<Owed, "since" | "all" | "bots" | "tasks">) => {
+    owed = {
+      since: Math.min(ended.since, owed?.since ?? ended.since),
+      all: ended.all || owed?.all === true,
+      bots: [...new Set([...(owed?.bots ?? []), ...ended.bots])].slice(-MAX_NOTIFICATIONS_OFF),
+      tasks: [
+        ...(owed?.tasks ?? []).filter((each) => !ended.tasks.some((one) => sameTask(one, each))),
+        ...ended.tasks,
+      ].slice(-MAX_TASK_NOTIFY_CHOICES),
+      due: "not yet",
+    };
+    sayIn(SAY_WAITING_MS, "all answered");
+  };
+  const sayIn = (ms: number, due: Owed["due"]) => {
+    if (sayTimer !== null) options.clearTimer(sayTimer);
+    sayTimer = options.setTimer(() => {
+      sayTimer = null;
+      if (owed === null) return;
+      owed.due = due;
+      sayWaiting();
+      if (owed && owed.due === "all answered")
+        sayIn(SAY_WAITING_BY_MS - SAY_WAITING_MS, "any answered");
+    }, ms);
+  };
+  const oweNothing = () => {
+    owed = null;
+    if (sayTimer !== null) options.clearTimer(sayTimer);
+    sayTimer = null;
+  };
+  /** What waits on each computer, by its home's id; null for one that hasn't answered. */
+  const waitingNow = () => {
+    const states: [string, NoticeState][] = options.homes
+      ? [...options.homes.homeClients()].map(([id, client]) => [id, client.state])
+      : [["", options.current()]];
+    return states.map(([homeId, state]) => ({ homeId, things: waitingNotices(state) }));
+  };
+  const sayWaiting = () => {
+    if (owed === null || owed.due === "not yet" || stopped) return;
+    if (silent()) {
+      // The end of that has its own moment.
+      owed.due = "not yet";
+      return;
+    }
+    const homes = waitingNow();
+    const answered = homes.flatMap(({ homeId, things }) => (things ? [{ homeId, things }] : []));
+    // With none answered in time, the first that does says it.
+    if (answered.length < (owed.due === "all answered" ? homes.length : 1)) return;
+    const { since, all, bots, tasks: ended } = owed;
+    oweNothing();
+    // In front of the person, the window shows what waits.
+    if (options.focused()) return;
+    const silenced = (homeId: string, { notice }: WaitingNotice) => {
+      const { gatewayId, botId, taskKey, sessionId } = notice;
+      const task = { gatewayId, taskKey, sessionId };
+      if (!notifies({ ...notice, homeId })) return false;
+      // It came after the end, and had its own.
+      if ((toldAt.get(requestIdOf({ ...notice, homeId })!) ?? -Infinity) >= since) return false;
+      return (
+        all ||
+        ended.some((each) => sameTask(each, task)) ||
+        (bots.some((key) => inHome(key, homeId).includes(botId)) &&
+          !tasks.some((each) => sameTask(each, task)))
+      );
+    };
+    const news = answered.flatMap(({ homeId, things }) => {
+      const first = things.filter((thing) => silenced(homeId, thing));
+      return first.length === 0 ? [] : [{ homeId, things, first }];
+    });
+    const [only, ...more] = news.flatMap(({ homeId, first }) =>
+      first.map(({ notice }) => ({ ...notice, homeId })),
+    );
+    if (only === undefined) return;
+    // The number is of all that Needs you lists there: what opens has as many.
+    const said =
+      more.length === 0
+        ? [only]
+        : news.flatMap(({ homeId, things }) => things.map(({ notice }) => ({ ...notice, homeId })));
+    for (const { homeId } of news)
+      notifiers.get(homeId)?.notifier.told(said.filter((each) => each.homeId === homeId));
+    // An earlier one stays while something waits that this one doesn't cover.
+    endSeveral((each) => said.some((one) => requestIdOf(one) === requestIdOf(each)));
+    if (more.length === 0) {
+      takeAway(shown.filter((each) => requestIdOf(each.notice) === requestIdOf(only)));
+      show(only);
+      return;
+    }
+    const homeIds = news.map(({ homeId }) => homeId);
+    const end = showOwn(waitingWords(said.length, news.length), () => {
+      several = several.filter((each) => each.requests !== said);
+      openWaiting(homeIds);
+    });
+    if (end === null) return;
+    several.push({ requests: said, end });
+    if (several.length > MAX_NOTICES_SHOWN) several.shift()!.end();
+  };
+  /**
+   * Opens what waits on the computers a notification counted, or on another once nothing waits
+   * there: the one in the window if it is one of them, else the one with what waits the longest.
+   */
+  const openWaiting = (homeIds: string[]) => {
+    const homes = waitingNow().flatMap(({ homeId, things }) =>
+      things?.[0] ? [{ homeId, since: things[0].at }] : [],
+    );
+    const counted = homes.filter(({ homeId }) => homeIds.includes(homeId));
+    const among = counted.length > 0 ? counted : homes;
+    const here = options.current().botHomeId;
+    if (options.homes && !among.some(({ homeId }) => homeId === here)) {
+      const [first] = among.sort((a, b) => a.since - b.since);
+      if (first) options.homes.useBotHome(first.homeId);
+    }
+    options.showWaiting?.();
+  };
+  /** One for several goes once none of them waits any more, but for those `covered`. */
+  const endSeveral = (covered: (each: RequestOf) => boolean = () => false) => {
+    const states = options.homes?.homeClients();
+    const settled = (each: RequestOf) => {
+      const state = states ? states.get(each.homeId ?? "")?.state : options.current();
+      return state === undefined || requestSettled(each, state);
+    };
+    several = several.filter(({ requests, end }) => {
+      const stays = requests.some((each) => !covered(each) && !settled(each));
+      if (!stays) end();
+      return stays;
+    });
+  };
   let showingHome: string | undefined;
   const follow = (state: NoticeState, live: boolean) => {
     if (stopped) {
@@ -754,6 +1098,8 @@ export function startNotifications(options: {
     if (!options.homes) {
       update("", state, live);
       openWaitingChoice();
+      sayWaiting();
+      endSeveral();
       return;
     }
     const focused = options.current().botHomeId;
@@ -770,14 +1116,94 @@ export function startNotifications(options: {
     }
     for (const [id, client] of homes) update(id, client.state, client.handlingEvent());
     openWaitingChoice();
+    sayWaiting();
+    endSeveral();
   };
 
   const takeSettings = (settings: NotificationSettings) => {
     enabled = settings.enabled;
-    if (!enabled) waiting.splice(0);
     off = settings.off;
     tasks = settings.tasks;
     quiet = settings.quiet;
+    forAWhile = settings.forAWhile ?? NONE_FOR_A_WHILE;
+    if (settings.quietSaid !== undefined) quietSaid = settings.quietSaid;
+    if (deviceOff()) waiting.splice(0);
+    watchEnds();
+  };
+
+  // While anything is off for a while or quiet hours are on, the clock is looked at when the next end
+  // is due, and at least every `LOOK_AT_ENDS_MS`: a timer stands still while the computer sleeps, and
+  // a clock can be set. What is over is off no more from that moment on (`standing`); the look tells
+  // the window, and takes it out of the file.
+  const watchEnds = () => {
+    if (lookAtEnds !== null) options.clearTimer(lookAtEnds);
+    lookAtEnds = null;
+    const now = options.now();
+    const hours = quietEnds(quiet, new Date(now));
+    const kept = countOf(forAWhile);
+    if (stopped || (kept === 0 && hours === null)) return;
+    const left = standing(forAWhile, now);
+    const ends = [left.device ?? [], left.bots, left.tasks, hours?.next ?? []]
+      .flat()
+      .map((each) => (typeof each === "number" ? each : each.until));
+    const next = countOf(left) < kept ? 0 : Math.min(...ends) - now;
+    lookAtEnds = options.setTimer(look, Math.min(next, LOOK_AT_ENDS_MS));
+  };
+  /** Whether anything ended by the clock since the last look; what waits is then to be said, if `say`. */
+  const takeEnds = (say: boolean): boolean => {
+    const now = options.now();
+    const left = standing(forAWhile, now);
+    // A clock that has been set back since: nothing ended later than now.
+    quietSaid = Math.min(quietSaid, now);
+    const last = quietEnds(quiet, new Date(now))?.last ?? 0;
+    const quietOver = last > quietSaid;
+    if (!quietOver && countOf(left) === countOf(forAWhile)) return false;
+    const device = left.device === null ? forAWhile.device : null;
+    const bots = forAWhile.bots.filter((each) => !left.bots.includes(each));
+    const tasks = forAWhile.tasks.filter((each) => !left.tasks.includes(each));
+    const ends = [
+      quietOver ? last : [],
+      device ?? [],
+      [...bots, ...tasks].map((each) => each.until),
+    ];
+    if (say)
+      owe({
+        since: Math.min(...ends.flat()),
+        all: quietOver || device !== null,
+        bots: bots.map(({ id }) => id),
+        tasks,
+      });
+    forAWhile = left;
+    if (quietOver) quietSaid = last;
+    return true;
+  };
+  const look = () => {
+    lookAtEnds = null;
+    // In its turn: a change being written would put back what is over.
+    switching = switching
+      .then(() => {
+        if (!stopped && takeEnds(true)) keepEnds();
+      })
+      // Whatever goes wrong here, the clock is looked at again and the next press is taken.
+      .catch(() => {})
+      .then(watchEnds);
+  };
+  // What is over is over also when the file can't be written: a next launch finds it over too.
+  const keepEnds = () => {
+    keep();
+    options.changed(snapshot());
+  };
+  const keep = () => void change((now) => now).catch(() => {});
+  /**
+   * The settings of a file just read, and what ended while the app was closed: with a window the
+   * person has what waits before them. Until when quiet hours are dealt with is kept from the
+   * first start on, or a file from an app before that would never say so.
+   */
+  const takeFile = (text: string | null) => {
+    const settings = readNotificationFile(text);
+    takeSettings(settings);
+    const ended = takeEnds(options.startedAway === true);
+    if (ended || (quiet.on && settings.quietSaid === undefined)) keep();
   };
 
   // Nothing is compared until the switches are read: a bot switched off stays off from the start.
@@ -790,7 +1216,7 @@ export function startNotifications(options: {
     if (loaded) return;
     loaded = true;
     options.clearTimer(deadline);
-    takeSettings(readNotificationFile(text));
+    takeFile(text);
     if (early) follow(early, false);
     early = null;
     loadedNow();
@@ -815,7 +1241,7 @@ export function startNotifications(options: {
           return;
         }
         const shown = quiet;
-        takeSettings(readNotificationFile(text));
+        takeFile(text);
         if (!sameQuiet(shown, quiet)) quietRead += 1;
         options.changed(snapshot());
       },
@@ -860,10 +1286,15 @@ export function startNotifications(options: {
       }
       if (unread)
         throw new Error("The notification settings saved on this device couldn't be read.");
-      const settings = next({ enabled, off, quiet, tasks });
+      // What ended before the press is over first, or the press would take it out unsaid.
+      if (takeEnds(true)) keepEnds();
+      const settings = next(withForAWhile({ enabled, off, quiet, tasks, quietSaid }, forAWhile));
       if (settings !== null) {
         await options.file.write(notificationFileText(settings));
+        const before = silent();
         takeSettings(settings);
+        // Turned on by hand: the person is at it, and nothing is said of what waited.
+        if (before && !silent()) oweNothing();
         options.changed(snapshot());
       }
       return snapshot();
@@ -872,9 +1303,98 @@ export function startNotifications(options: {
     return done;
   };
 
+  /** The bots off once `id` is on or off in the home `homeId`; null when it is that already. */
+  const offAfter = (off: string[], id: string, on: boolean, homeId: string | undefined) => {
+    const key = botKey(id, homeId);
+    const muted = off.includes(key) || off.includes(id);
+    if (muted === !on) return null;
+    const next = off.filter((each) => each !== key && each !== id);
+    if (!on) next.push(key);
+    else if (homeId && off.includes(id) && options.homes) {
+      for (const other of options.homes.homeClients().keys())
+        if (other !== homeId) next.push(`${other}:${id}`);
+    }
+    return next;
+  };
+  const botKey = (id: string, homeId: string | undefined) => (homeId ? `${homeId}:${id}` : id);
+
+  /** `now` with one off until `until`, or no longer off for a while (null); its switches as they are. */
+  const withEnd = (
+    now: NotificationSettings,
+    what: "device" | { key: string } | { task: NotifyTask },
+    until: number | null,
+  ): NotificationSettings => {
+    // What is over by now goes with it.
+    const kept = standing(now.forAWhile ?? NONE_FOR_A_WHILE, options.now());
+    if (what === "device") return withForAWhile(now, { ...kept, device: until });
+    if ("key" in what) {
+      const bots = kept.bots.filter(({ id }) => id !== what.key);
+      if (until !== null) bots.push({ id: what.key, until });
+      if (now.off.length + bots.length > MAX_NOTIFICATIONS_OFF)
+        throw new Error("Too many bots have notifications off on this device.");
+      return withForAWhile(now, { ...kept, bots });
+    }
+    const tasks = kept.tasks.filter((each) => !sameTask(each, what.task));
+    if (until !== null) tasks.push({ ...what.task, until });
+    if (tasksKept(now.tasks, tasks) > MAX_TASK_NOTIFY_CHOICES) throw new Error(TASK_CHOICES_FULL);
+    return withForAWhile(now, { ...kept, tasks });
+  };
+
+  /**
+   * `now` with `what` off until `until`: a bot of the home `homeId`, or a task `state` lists. A task's
+   * own setting stays where it is on, or is as `on` says.
+   */
+  const paused = (
+    now: NotificationSettings,
+    what: OffWhat,
+    until: number,
+    { homeId, state, on }: { homeId: string | undefined; state: NoticeState; on?: boolean },
+  ): NotificationSettings => {
+    if (what === "device") return withEnd({ ...now, enabled: true }, what, until);
+    if ("botId" in what) {
+      const off = offAfter(now.off, what.botId, true, homeId) ?? now.off;
+      return withEnd({ ...now, off }, { key: botKey(what.botId, homeId) }, until);
+    }
+    const { task } = what;
+    if (!notifyTaskListed(task, state))
+      throw new Error("That task isn't listed on the gateway connected now.");
+    const own = on ?? now.tasks.find((each) => sameTask(each, task))?.on === true;
+    const others = now.tasks.filter((each) => !sameTask(each, task));
+    const tasks = own ? [...others, { ...task, on: true }] : others;
+    return withEnd({ ...now, tasks }, what, until);
+  };
+
+  /** A bot's switch in the home `homeId`; it ends a bot's off for a while too. */
+  const switchBot = (id: string, on: boolean, homeId: string | undefined) => {
+    const key = botKey(id, homeId);
+    return change((now) => {
+      const next = offAfter(now.off, id, on, homeId);
+      const ends = now.forAWhile?.bots.some((each) => each.id === key) === true;
+      if (next === null && !ends) return null;
+      return withEnd({ ...now, off: next ?? now.off }, { key }, null);
+    });
+  };
+
   return {
     ready,
     choose,
+    /** The bots of the home `homeId` whose switch is off, whichever home the window shows. */
+    offIn: (homeId: string): readonly { id: string; until: number | null }[] => [
+      ...offFor(homeId).map((id) => ({ id, until: null })),
+      ...offNow(homeId).bots,
+    ],
+    /** A bot's switch in any home the app is connected to, for a bot asked from here (#3873). */
+    setBotIn: (homeId: string, botId: string, on: boolean) => switchBot(botId, on, homeId),
+    /** One off until a moment, a bot or a task of any home (#5081); `on` is a task's own setting then. */
+    setOffUntilIn: (
+      { id, state }: { id: string; state: NoticeState },
+      what: OffWhat,
+      until: number,
+      on?: boolean,
+    ) =>
+      change((now) =>
+        paused(now, what, until, { homeId: id, state, ...(on !== undefined && { on }) }),
+      ),
     /** Each new state of the engine; `live` when a gateway event made it (`createNotifier`). */
     update(state: NoticeState, live: boolean): void {
       if (loaded) follow(state, live);
@@ -888,27 +1408,18 @@ export function startNotifications(options: {
     /** Notifications on this device as a whole: kept in the file first, leaving bots, tasks and quiet hours as they were. */
     async setEnabled(rawOn: unknown): Promise<NotificationsSnapshot> {
       if (typeof rawOn !== "boolean") throw new Error("invalid notification switch");
-      return change((now) => (now.enabled === rawOn ? null : { ...now, enabled: rawOn }));
+      return change((now) =>
+        now.enabled === rawOn && (now.forAWhile?.device ?? null) === null
+          ? null
+          : withEnd({ ...now, enabled: rawOn }, "device", null),
+      );
     },
     /** A bot's switch: kept in the file first, then taken; a write that fails changes nothing. */
     async setBot(rawId: unknown, rawOn: unknown, homeId?: unknown): Promise<NotificationsSnapshot> {
       const id = parseBotId(rawId);
       if (id === null || typeof rawOn !== "boolean" || homeId !== options.current().botHomeId)
         throw new Error("invalid notification switch");
-      const key = homeId ? `${homeId}:${id}` : id;
-      return change((now) => {
-        const muted = now.off.includes(key) || now.off.includes(id);
-        if (muted === !rawOn) return null;
-        const next = now.off.filter((each) => each !== key && each !== id);
-        if (!rawOn) next.push(key);
-        else if (homeId && now.off.includes(id) && options.homes) {
-          for (const other of options.homes.homeClients().keys())
-            if (other !== homeId) next.push(`${other}:${id}`);
-        }
-        if (next.length > MAX_NOTIFICATIONS_OFF)
-          throw new Error("Too many bots have notifications off on this device.");
-        return { ...now, off: next };
-      });
+      return switchBot(id, rawOn, options.current().botHomeId);
     },
     /** Quiet hours, from the window: taken only whole and valid (F-203). */
     async setQuiet(raw: unknown): Promise<NotificationsSnapshot> {
@@ -918,81 +1429,63 @@ export function startNotifications(options: {
       return change((now) => {
         if (quietRead !== seen)
           throw new Error("Your saved quiet hours just loaded. Check them and try again.");
-        return { ...now, quiet: next };
+        return { ...now, quiet: next, quietSaid: options.now() };
       });
     },
     /**
      * A task's own setting (F-367): taken only for a task the engine lists now, read on the
      * connection open now of the gateway it names. At the bound a new one is refused, and no
-     * earlier one is dropped.
+     * earlier one is dropped. `state` is the home's it is in, the one the window shows otherwise.
      */
-    async setTask(rawTask: unknown, rawChoice: unknown): Promise<NotificationsSnapshot> {
+    async setTask(
+      rawTask: unknown,
+      rawChoice: unknown,
+      state?: NoticeState,
+    ): Promise<NotificationsSnapshot> {
       const task = parseNotifyTask(rawTask);
       if (task === null || (rawChoice !== "bot" && rawChoice !== "on" && rawChoice !== "off"))
         throw new Error("invalid task notification setting");
       return change((now) => {
-        if (!notifyTaskListed(task, options.current()))
+        if (!notifyTaskListed(task, state ?? options.current()))
           throw new Error("That task isn't listed on the gateway connected now.");
         const others = now.tasks.filter((each) => !sameTask(each, task));
         const had = now.tasks.find((each) => sameTask(each, task));
-        if (rawChoice === "bot") return had === undefined ? null : { ...now, tasks: others };
-        const on = rawChoice === "on";
-        if (had?.on === on) return null;
-        if (had === undefined && others.length >= MAX_TASK_NOTIFY_CHOICES)
-          throw new Error(TASK_CHOICES_FULL);
-        return { ...now, tasks: [...others, { ...task, on }] };
+        const ends = now.forAWhile?.tasks.some((each) => sameTask(each, task)) === true;
+        const same = rawChoice === "bot" ? had === undefined : had?.on === (rawChoice === "on");
+        if (same) return ends ? withEnd(now, { task }, null) : null;
+        const next =
+          rawChoice === "bot" ? others : [...others, { ...task, on: rawChoice === "on" }];
+        return withEnd({ ...now, tasks: next }, { task }, null);
       });
+    },
+    /**
+     * One off for a while (#5081), by this device's clock: over its switch, which says what it is
+     * afterwards. One that was off is on then, and a task follows its bot. A bot is one of the home the
+     * window shows, and a task one listed there, as for their switches.
+     */
+    async setOffFor(
+      rawWhat: unknown,
+      rawFor: unknown,
+      homeId?: unknown,
+    ): Promise<NotificationsSnapshot> {
+      const what = parseOffWhat(rawWhat);
+      const offFor = parseOffFor(rawFor);
+      const state = options.current();
+      const { botHomeId } = state;
+      if (what === null || offFor === null) throw new Error("invalid end for notifications");
+      if (what !== "device" && "botId" in what && homeId !== botHomeId)
+        throw new Error("invalid notification switch");
+      return change((now) =>
+        paused(now, what, offUntil(offFor, new Date(options.now()), now.quiet), {
+          ...{ homeId: botHomeId, state },
+        }),
+      );
     },
     /** The bot whose conversation is on screen, from the window; anything else is none. */
     showing(raw: unknown): void {
       showing = raw === null ? null : parseBotId(raw);
     },
-    /**
-     * One about the app itself, no bot or task: under this device's own switch and quiet hours, and
-     * only while no window has the keyboard. What it returns takes it away; null for none shown.
-     */
-    showOwn(body: string, chosen: () => void): (() => void) | null {
-      if (stopped || !loaded || !enabled || options.focused() || clockSaysQuiet()) return null;
-      const id = mac ? `${OWN_ID}${randomUUID()}` : undefined;
-      let handle: { close(): void } | null = null;
-      let [made, over, gone] = [false, false, false];
-      const end = () => {
-        over = true;
-        own.delete(end);
-        // One not made yet is closed once it is (`shown`): a close now would miss it.
-        if (made && !gone) close({ handle, id });
-      };
-      const done = () => {
-        gone = true;
-        own.delete(end);
-      };
-      // The events can come before `show` returns.
-      handle = options.system.show(
-        { title: "Clawtrate", body, ...(id !== undefined && { id }) },
-        {
-          chosen: () => {
-            done();
-            if (!over && !stopped) chosen();
-          },
-          shown: () => {
-            made = true;
-            if (over) close({ handle, id });
-            else setSystem("on");
-          },
-          failed: () => {
-            done();
-            if (!stopped) setSystem("off");
-          },
-          // On Windows a banner that goes leaves its toast in Action Center.
-          closed: () => {
-            if (!windows) done();
-          },
-        },
-      );
-      if (handle === null || gone) return null;
-      own.add(end);
-      return end;
-    },
+    showOwn,
     /** The task the window has a call on, from the window; anything else is none. */
     calling(raw: unknown): void {
       calling = raw === null ? null : parseNotifyId(raw, MAX_NOTIFY_TASK_ID_CHARS);
@@ -1018,6 +1511,8 @@ export function startNotifications(options: {
         return left();
       }
       stopped = true;
+      if (lookAtEnds !== null) options.clearTimer(lookAtEnds);
+      oweNothing();
       dropChoice();
       early = null;
       waiting.splice(0);
@@ -1055,7 +1550,7 @@ export function followEngine<State extends NoticeState>(
 }
 
 /**
- * The seven channels the window uses. Each answers only the app's own page (`fromAppPage`):
+ * The eight channels the window uses. Each answers only the app's own page (`fromAppPage`):
  * anything else gets nothing and changes nothing.
  */
 export function serveNotifications<Caller>(
@@ -1080,6 +1575,9 @@ export function serveNotifications<Caller>(
   );
   ipc.handle("clawtrate:notifications:task", (caller, task, choice) =>
     fromAppPage(caller) ? notifications.setTask(task, choice) : null,
+  );
+  ipc.handle("clawtrate:notifications:off-for", (caller, what, offFor, homeId) =>
+    fromAppPage(caller) ? notifications.setOffFor(what, offFor, homeId) : null,
   );
   ipc.on("clawtrate:notifications:showing", (caller, botId) => {
     if (fromAppPage(caller)) notifications.showing(botId);
@@ -1124,7 +1622,7 @@ export function notificationFileAt(path: string): NotificationFile {
     async write(text) {
       const bytes = Buffer.from(text, "utf8");
       if (bytes.length > MAX_NOTIFICATION_FILE_BYTES)
-        throw new Error("Too many bots have notifications off on this device.");
+        throw new Error("Too many notification settings are kept on this device.");
       await rm(staged, { force: true });
       await writeFile(staged, bytes, { flag: "wx", mode: 0o600 });
       await rename(staged, path);

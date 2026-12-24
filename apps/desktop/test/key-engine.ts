@@ -53,6 +53,7 @@ export async function engineWithKey(
   const { port } = server.address() as AddressInfo;
   return {
     key: pinOf(publicKey),
+    port,
     heard,
     dial: () => new WebSocket(`ws://127.0.0.1:${port}/key`) as unknown as EngineSocket,
   };

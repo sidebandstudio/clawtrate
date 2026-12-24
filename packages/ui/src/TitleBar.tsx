@@ -10,7 +10,12 @@ import { useClawtrateSelector } from "./bridge.tsx";
 import { CheckIcon, ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import { keyKept } from "./undo-shortcut.ts";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { keepWorkingLine, restartCapability, restartStopsLine } from "./update-restart.ts";
+import {
+  OR_LEAVE_IT,
+  keepWorkingLine,
+  restartCapability,
+  restartStopsLine,
+} from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
 import { EngineUpdate, useEngineResult } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
@@ -126,7 +131,12 @@ function UpdatePanel({
           )}
           <div className="update-panel-foot">
             {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
-            {stops && <p className="update-panel-keep">{stops}</p>}
+            {stops && (
+              <p className="update-panel-keep">
+                {stops}
+                {s.installsByItself && ` ${OR_LEAVE_IT}`}
+              </p>
+            )}
             <button
               ref={action}
               type="button"
@@ -177,7 +187,10 @@ export function UpdateButton({
     reading.snapshot,
     reading.pending,
     // A check made from its open panel that finds no newer engine still says so there.
-    (!!reading.engine && (!reading.engineNewest || openPanel === "engine")) || reading.engineFailed,
+    (!!reading.engine &&
+      !reading.engineKept &&
+      (!reading.engineNewest || openPanel === "engine")) ||
+      reading.engineFailed,
     reading.engineUpdating,
     result !== null,
     reading.engineWaits,
@@ -252,7 +265,7 @@ export function UpdateButton({
           fallbackFocus={button}
           title="Restart to update?"
           action="Restart"
-          text={`Restart asks Clawtrate to install version ${s.state.version} and reopen.${capability.completesOnQuit ? " If macOS stages the update, it can install the next time Clawtrate quits." : ""}`}
+          text={`Clawtrate closes, installs version ${s.state.version} and opens again.${capability.completesOnQuit ? " If that doesn't finish, it may install the next time you quit." : ""}`}
           details={waitingMessages}
           onCancel={() => setConfirmId(null)}
           onAction={() => {
@@ -273,7 +286,7 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   const entry = updateEntry(
     reading.snapshot,
     reading.pending,
-    (!!reading.engine && !reading.engineNewest) || reading.engineFailed,
+    (!!reading.engine && !reading.engineKept && !reading.engineNewest) || reading.engineFailed,
     reading.engineUpdating,
     false,
     reading.engineWaits,

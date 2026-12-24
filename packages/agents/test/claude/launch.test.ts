@@ -95,6 +95,56 @@ describe("how Claude Code is started", () => {
     expect(options.hooks?.PreSkillShellCommand?.[0]?.hooks).toContain(beforeTool);
   });
 
+  it.each([
+    {
+      what: "with Ask first on",
+      more: { permissionMode: "full-access", askFirst: ["web"] },
+    },
+    {
+      what: "kept to the bot's folder",
+      more: { permissionMode: "ask", asksEveryTime: true, ownFolderOnly: true },
+    },
+  ] as const)(
+    "#4187 #5080: $what, a hook that throws stops the call: WebFetch doesn't run",
+    async (each) => {
+      const beforeTool = async (): Promise<never> => {
+        throw new Error("The hook failed.");
+      };
+      const options = queryOptions({ ...INPUT, ...each.more }, "/bin/claude", {
+        ...callbacks,
+        beforeTool,
+      });
+      const input = {
+        hook_event_name: "PreToolUse",
+        session_id: "s",
+        transcript_path: "/nowhere",
+        cwd: INPUT.cwd,
+        tool_name: "WebFetch",
+        tool_input: { url: "https://example.com/menu", prompt: "What is on it?" },
+        tool_use_id: "tool-1",
+      } as const;
+      // Claude Code before a call, as the SDK has `onFailure`: a hook that fails lets the call run
+      // unless its matcher says "block".
+      const runs = async (event: "PreToolUse" | "PreSkillShellCommand") => {
+        for (const { matcher, hooks, onFailure } of options.hooks?.[event] ?? []) {
+          if (matcher !== undefined && !new RegExp(matcher, "u").test(input.tool_name)) continue;
+          for (const hook of hooks) {
+            const signal = new AbortController().signal;
+            const failed = await hook(input, "tool-1", { signal }).then(
+              () => false,
+              () => true,
+            );
+            if (failed && onFailure === "block") return false;
+          }
+        }
+        return true;
+      };
+      expect(await runs("PreToolUse")).toBe(false);
+      expect(await runs("PreSkillShellCommand")).toBe(false);
+      expect(options.settings).toMatchObject({ disableAllHooks: true });
+    },
+  );
+
   it("maps asking to Claude Code's own asking mode and refuses modes it does not enforce", () => {
     const asking = queryOptions({ ...INPUT, permissionMode: "ask" }, "/bin/claude", callbacks);
     expect(asking.permissionMode).toBe("default");
@@ -125,6 +175,11 @@ describe("how Claude Code is started", () => {
       settingSources: ["project", "local"],
       verbatimPrompts: true,
       strictMcpConfig: true,
+      // All it has of the program's own, a helper's name before included.
+      tools: [
+        ...["Read", "Write", "Edit", "Glob", "Grep", "Bash", "PowerShell", "WebFetch"],
+        ...["WebSearch", "ToolSearch", "AskUserQuestion", "Skill", "Agent", "Task"],
+      ],
       skills: ["menus"],
       env: {
         CLAUDE_CODE_DISABLE_CRON: "1",
@@ -153,6 +208,7 @@ describe("how Claude Code is started", () => {
     expect(asking).not.toHaveProperty("verbatimPrompts");
     expect(asking).not.toHaveProperty("strictMcpConfig");
     expect(asking).not.toHaveProperty("skills");
+    expect(asking).not.toHaveProperty("tools");
     expect(Object.keys(asking.env!).toSorted()).toEqual([
       "CLAUDE_CODE_DISABLE_CRON",
       "CLAUDE_CODE_STARTUP_FAILURE_RESULTS",

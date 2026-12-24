@@ -418,7 +418,7 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
       timestamp: AT,
     };
     const run = (state: Run["state"]) =>
-      ({ id: "run-x", state, outcomeKnown: true, error: null }) as unknown as Run;
+      ({ id: "run-x", state, outcomeKnown: true, error: null, pendingCards: [] }) as unknown as Run;
     const env = { ...ENV, bot: MARLOW };
     const working = receivedView(message, run("running"), env);
     expect(working).toMatchObject({
@@ -451,6 +451,39 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     const line = receivedView(message, undefined, env);
     expect(line).toMatchObject({ verb: "Message from", state: null, first: "", open: null });
     expect(line.spoken).toBe("Message from Otto");
+  });
+
+  it("#3617: the card of a message whose run waits for someone else says whom, in its state and its note; one that waits for you reads as before", () => {
+    const message: InterSessionMessage = {
+      itemId: "i1:0",
+      text: "Please check the route",
+      sourceSessionKey: "agent:otto:plans",
+      sourceTool: "sessions_send",
+      senderLabel: null,
+      senderAgentId: null,
+      timestamp: AT,
+    };
+    const waiting = run("run-x", {
+      state: "waiting",
+      pendingCards: [{ kind: "question", id: "q1", since: AT }],
+    });
+    const asked = (you: object, canAnswer?: object[]) => ({
+      ...ENV,
+      bot: MARLOW,
+      questions: [{ id: "q1", runId: "run-x", status: "pending", you, canAnswer } as never],
+    });
+    const robins = asked({ answer: false, decline: false, team: true }, [{ name: "Robin" }]);
+    expect(receivedView(message, waiting, robins)).toMatchObject({
+      state: { word: "Waiting for Robin" },
+      spoken: "Message from Otto: Please check the route Waiting for Robin.",
+      back: { text: "Marlow is waiting for Robin." },
+    });
+    const yours = asked({ answer: true, decline: true, team: true });
+    expect(receivedView(message, waiting, yours)).toMatchObject({
+      state: { word: "Waiting for you" },
+      spoken: "Message from Otto: Please check the route Waiting for you.",
+      back: { text: "Marlow asked you a question below." },
+    });
   });
 
   it("F-440: Copy raw copies Raw as it shows, under its labels, scrubbed: the call, its arguments, its result and its ids", () => {

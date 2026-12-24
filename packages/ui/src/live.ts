@@ -19,6 +19,11 @@ import {
   type TranscriptItem,
   actionWords,
   callFromStep,
+  insideWords,
+  onlyOthers,
+  runWaits,
+  takesAnswer,
+  waitsForAnother,
   kindOf,
   kindPhrase,
   lineOf,
@@ -38,6 +43,7 @@ import {
   isTerminal,
   nothingNewWords,
   runningRunId,
+  folderWords,
   questionPending,
   saidErrorRows,
   ATTEMPT_FAILURE_WORDS,
@@ -47,7 +53,7 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
-import type { HandoffStop, RecoveryReason } from "@clawtrate/core";
+import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { machineName, sentence } from "./format.ts";
 
@@ -67,20 +73,8 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
   return transcript ? activeRun(transcript) : undefined;
 }
 
-export { questionPending };
-
-export type FolderWords = { title: string; reason: string };
-
-/** A missing folder's words, the same as the engine's refusals (`missingFolderWords` in its frames). */
-export function folderWords(
-  bot: Pick<Bot, "name" | "missingFolder"> | undefined,
-): FolderWords | undefined {
-  if (bot?.missingFolder === undefined) return undefined;
-  return {
-    title: `${bot.name}'s folder is missing.`,
-    reason: `Put it back at ${bot.missingFolder}, or remove ${bot.name}.`,
-  };
-}
+export { folderWords, questionPending };
+export type { FolderWords };
 
 /**
  * A refusal the bot's one missing-folder card already explains. In the desktop app it arrives after
@@ -167,6 +161,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["start_brief", ["gather your brief", "Gathering your brief", "Gathered your brief"]],
   ["publish_brief", ["write your brief", "Writing your brief", "Wrote your brief"]],
   ["propose_brief", ["propose a brief", "Proposing a brief", "Proposed a brief"]],
+  ["check_bot", ["check a bot", "Checking a bot", "Checked a bot"]],
   [
     "list_subscriptions",
     ["list the subscriptions", "Listing the subscriptions", "Listed the subscriptions"],
@@ -194,6 +189,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["set Clawtrate to update", "Setting Clawtrate to update", "Set Clawtrate to update"],
   ],
   ["cancel_update", ["call off the update", "Calling off the update", "Called off the update"]],
+  ["remove_skill", ["change its skills", "Changing its skills", "Changed its skills"]],
   ["list_computers", ["list your computers", "Listing your computers", "Listed your computers"]],
   [
     "connect_computer_again",
@@ -202,6 +198,22 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["rename_computer", ["rename a computer", "Renaming a computer", "Renamed a computer"]],
   ["add_computer", ["add a computer", "Adding a computer", "Added a computer"]],
   ["remove_computer", ["remove a computer", "Removing a computer", "Removed a computer"]],
+  [
+    "read_app_settings",
+    ["read the app's settings", "Reading the app's settings", "Read the app's settings"],
+  ],
+  [
+    "change_app_setting",
+    ["change an app setting", "Changing an app setting", "Changed an app setting"],
+  ],
+  [
+    "check_app_update",
+    ["look for an app update", "Looking for an app update", "Looked for an app update"],
+  ],
+  [
+    "open_voice_settings",
+    ["wait for a speech key", "Waiting for a speech key", "Waited for a speech key"],
+  ],
   [
     "list_devices",
     ["list your paired devices", "Listing your paired devices", "Listed your paired devices"],
@@ -329,6 +341,9 @@ export function clawtrateToolRow(
       failed: `Tried to ${action} to ${to}`,
       title: to,
     };
+  // Someone else's draft, which may be there too: who it is to is not said here.
+  if (call.mayBeSaved === true)
+    return { action, running, done, failed: `Tried to ${action}`, title: null };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
   // A call that found what it makes already there says so: the row made nothing.
@@ -409,6 +424,7 @@ const TOOL_NOUNS: Record<string, string> = {
   start_brief: "Your brief",
   publish_brief: "Your brief",
   propose_brief: "Your brief",
+  check_bot: "A bot",
   install_agent: "An agent",
   check_for_update: "Clawtrate",
   update_clawtrate: "Clawtrate",
@@ -495,6 +511,8 @@ export type StatusLineView = {
    * text of the reasoning the run ends on, while nothing has come after it.
    */
   thought?: string | null;
+  /** It waits for someone else, whom the phrase says. */
+  waitsForAnother?: true;
   /** How long the run has sent nothing, once that is long enough to say (F-642); absent otherwise. */
   nothingNew?: string;
 };
@@ -564,6 +582,7 @@ export function statusLineFor(
   const call = found && options.readCall ? options.readCall(found) : found;
   // Only for the iPhone, which has no switches: the Mac's note stands in the chat, right above.
   const note = options.quiet === undefined ? liveNote(run, transcript) : null;
+  const waits = runWaits(run, transcript);
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -573,12 +592,17 @@ export function statusLineFor(
       startedAt: null,
       callId: null,
     };
-  } else if (run.state === "waiting" && !options.interactive) {
-    // The gateway reports the wait, but this tier is not sent the card.
+  } else if (
+    waits === undefined
+      ? run.state === "waiting" && !options.interactive
+      : waits !== actionWords.PHRASES.waitingForYou
+  ) {
+    // Someone else's to answer; or the wait is reported, but this tier is not sent the card.
     view = {
       state: "thinking",
       badge: "blocked",
-      phrase: "Waiting for an answer",
+      phrase: waits ?? actionWords.PHRASES.waitingForAnswer,
+      ...(waits !== undefined && { waitsForAnother: true as const }),
       tone: "muted",
       startedAt: null,
       callId: null,
@@ -729,9 +753,10 @@ export function sendingLineFor(transcript: Transcript, connected: boolean): Stat
  */
 export function statusLineName(
   bot: Pick<Bot, "name">,
-  view: Pick<StatusLineView, "state" | "phrase">,
+  view: Pick<StatusLineView, "state" | "phrase" | "waitsForAnother">,
   shows: boolean,
 ): string {
+  if (view.waitsForAnother) return `${bot.name}, ${insideWords(view.phrase)}.`;
   const words = view.state === "waiting" ? "waiting for you" : view.state;
   // On the iPhone the phrase can be a note's first line, often with its stop.
   const phrase = sentence(view.phrase);
@@ -745,11 +770,13 @@ export function lifecycleWords(
   run: Run | undefined,
   last: Run | undefined,
   waitingTitle?: string,
+  /** Whom the run waits for (`runWaits`). */
+  waits?: string,
 ): string | null {
   if (run) {
     if (run.state === "stopping") return "Stopping";
     if (run.state === "waiting" || run.pendingCards.length > 0)
-      return waitingTitle || `${bot.name} is waiting for you`;
+      return waitingTitle || (waitsForAnother(bot.name, waits) ?? `${bot.name} is waiting for you`);
     return `${bot.name} is working`;
   }
   // An ending nothing established is not announced as one.
@@ -847,15 +874,21 @@ export function composerFor(
   // Offline, a held message still waits for the reconnect, as before.
   const open =
     held && options.canAnswer && !offline
-      ? (transcript?.questions.find((card) => card.status === "pending" && card.ordinary) ?? null)
+      ? (transcript?.questions.find(
+          (card) => card.status === "pending" && card.ordinary && takesAnswer(card),
+        ) ?? null)
       : null;
   const typed = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
   const answers = options.wordsOnly === false ? null : typed;
+  // Nothing above is the person's here to answer. The iPhone reads "Answer above" word for word.
+  const forOthers = !!run && !!transcript && onlyOthers(run, transcript);
   const asking = open
     ? typed
       ? "Type your answer, or pick one above"
       : "Pick an answer above"
-    : `Answer above, or message ${options.bot}`;
+    : forOthers
+      ? `Message ${options.bot}`
+      : `Answer above, or message ${options.bot}`;
   const holdWord = answers ? "Answer" : "Wait";
   if (!run || !transcript) {
     return {

@@ -67,6 +67,42 @@ describe("an agent that needs a chosen model", () => {
   });
 });
 
+describe("a bot moved to a subscription whose models aren't known, of an agent that needs one chosen", () => {
+  /** The bot `botId` as the shell has it, and why a message to it is refused, if it is. */
+  const after = (made: EngineRecord, botId: string) => {
+    const bot = made.shell().bots.find((each) => each.id === botId)!;
+    const taskId = madeId(commit(made, "task.create", { botId, title: "Plan" }));
+    return { bot, why: refusal(commit(made, "message.send", { taskId, text: "Hello" })) };
+  };
+  const there = { known: true, runs: true, connected: true, reported: true, ready: ["opencode"] };
+
+  it.each([
+    ["bot.update", { agent: "opencode", subscription: "opencode" }],
+    ["bot.relocate", { worksOn: "machine-1", subscription: "opencode", there }],
+  ])("#5230: %s from another agent keeps none of that agent's model", (kind, move) => {
+    const made = testRecord(undefined, { newId: randomUUID });
+    const botId = "bot-1";
+    expect(refusal(commit(made, "bot.update", { botId, model: "gpt-x" }))).toBeNull();
+    expect(refusal(commit(made, kind, { botId, ...move }))).toBeNull();
+    const { bot, why } = after(made, botId);
+    expect(bot).toMatchObject({ agent: "opencode", subscription: "opencode", model: null });
+    expect(why).toBe(CHOICE_NEEDED_LINE);
+  });
+
+  it("#5230: a move to another subscription of the same agent asks again, whatever was chosen before", () => {
+    const { record: made, db, choose } = record();
+    db.prepare(
+      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('B', 'opencode', 'B', ?, 1)",
+    ).run(tempDir("opencode-B-"));
+    choose("small", "opencode");
+    expect(after(made, "oc").why).toBeNull();
+    expect(refusal(commit(made, "bot.update", { botId: "oc", subscription: "B" }))).toBeNull();
+    const { bot, why } = after(made, "oc");
+    expect(bot).toMatchObject({ subscription: "B" });
+    expect(why).toBe(CHOICE_NEEDED_LINE);
+  });
+});
+
 describe("a turn of an agent that needs a chosen model, started as the bot changes", () => {
   /**
    * A record with that bot on subscription A, its model chosen there, and a runner over a scripted

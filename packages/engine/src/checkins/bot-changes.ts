@@ -3,6 +3,7 @@
 // `.update` or `.remove`), so it makes that same write; the line goes in the bot's task in the
 // same commit. Undo is decided by the command that reverses it (`checkin.enable`, `.disable`,
 // `.update` or `.restore`), guarded by the change it undoes, and marks the line in the same commit.
+import { routinePerson } from "../devices/writes.ts";
 import { personBegan } from "../turns/run-limit.ts";
 import type { Decider, Decision, NewEvent, Payload, StateView } from "../types.ts";
 import {
@@ -21,7 +22,7 @@ import {
   type Schedule,
 } from "./schedule.ts";
 import { MAX_BOT_CHECKINS, REMOVED_KEEP_MS, type CheckIn, type KeptUndo } from "./state.ts";
-import { besideSender, carriedFrom, keptSpeaker } from "../turns/speaker.ts";
+import { besideSender, forRoutine, keptSpeaker, turnPerson } from "../turns/speaker.ts";
 import { MOVED_DURING_RUN } from "../tools/tool.ts";
 import { ownWritten, writtenFrom } from "../tools/written.ts";
 
@@ -29,6 +30,9 @@ type Line = Extract<TaskLine, { kind: "routine-changed" }>;
 
 export const NOT_YOUR_ROUTINE =
   "That routine isn't one of yours. list_routines lists yours, with their ids.";
+/** With a team, a routine whose words are another person's than this turn's. */
+export const SOMEONE_ELSES =
+  "That routine is someone else's, so you can't change what it says here. Say so in your reply.";
 export const ALREADY_PAUSED = "That routine is already paused.";
 export const ALREADY_ON = "That routine is already on.";
 /** One an import brought over with its bot stays off until a person has looked at it. */
@@ -239,6 +243,14 @@ function changeOf(
 const isChange = (value: unknown): value is RoutineChange =>
   ROUTINE_CHANGES.includes(value as RoutineChange);
 
+/** The words that Undo of a bot's own line would put back, and in which routine; undefined for none. */
+export function wordsPutBack(state: StateView, messageId: unknown): Payload | undefined {
+  const line = typeof messageId === "string" ? state.message(messageId)?.line : undefined;
+  if (line?.kind !== "routine-changed" || UNDOES[line.change] !== "checkin.update")
+    return undefined;
+  return undoOf(state, line);
+}
+
 /** The payload that puts `line`'s change back, guarded by it, or undefined when nothing is kept. */
 function undoOf(state: StateView, line: Line): Payload | undefined {
   const guarded = { checkInId: line.checkInId, ifChange: line.changeId };
@@ -295,10 +307,12 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
     if (changeId === undefined) return { refused: "Nothing changed." };
     // New words are the bot's turn's, as one it schedules is; nobody's when none of it was recorded.
     // A change of only the schedule, a pause or a removal keeps who wrote them.
-    const speaker = carriedFrom(state, turn?.id) ?? {};
+    const speaker = forRoutine(state, turn?.id) ?? {};
     const reworded = made.events.some(
       (event) => event.kind === "checkin.changed" && event.payload.speaker !== undefined,
     );
+    if (reworded && state.team() && turnPerson(state, turn?.id) !== routinePerson(state, checkIn))
+      return { refused: SOMEONE_ELSES };
     // A new time is a person's only when their message began this run.
     const askedFor = personBegan(state, state.runningTurn(task.id));
     const events: NewEvent[] = made.events.map((event) =>

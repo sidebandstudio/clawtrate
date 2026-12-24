@@ -82,11 +82,6 @@ import {
   MAX_SIGNIN_METHODS,
   type AccountsState,
   type AccountWrite,
-  type DefaultsChange,
-  MAX_BACKUPS_SOURCE_CHARS,
-  MAX_DEFAULT_BACKUPS_JSON,
-  type DefaultsValues,
-  type ModelDefaults,
   type ModelAllowed,
   type RefusedBotModel,
   type BotBinding,
@@ -105,18 +100,6 @@ import {
   type SignInStep,
   type StoredOrder,
 } from "./accounts.ts";
-import {
-  MAX_SETTING_ISSUE_CHARS,
-  MAX_SETTING_LABEL_CHARS,
-  MAX_SETTING_PATH_CHARS,
-  MAX_SETTING_REVISION_CHARS,
-  MAX_SETTING_VALUE_CHARS,
-  MAX_STAGED_SETTINGS,
-  type GatewaySettingsState,
-  type ReadValue,
-  type SettingsSave,
-  type StagedSetting,
-} from "./gateway-settings.ts";
 import {
   BRIEF_READS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
@@ -205,47 +188,8 @@ import {
   type SidebarState,
 } from "./sidebar.ts";
 import type { Digest } from "./bounds.ts";
-import {
-  MAX_COMPUTER_PANES,
-  MAX_COMPUTER_TABS,
-  MAX_COMPUTER_TEXT,
-  MAX_CONTROL_RECORDS,
-  MAX_STOPPED_RUNS,
-} from "./computer-limits.ts";
-import type {
-  ComputerControl,
-  ComputerLease,
-  ComputerPane,
-  ComputerState,
-  ComputerStop,
-  ComputerTab,
-  ComputerView,
-  ControlRecord,
-} from "./computer.ts";
+import { MAX_COMPUTER_PANES, type ComputerPane, type ComputerState } from "./computer.ts";
 import type { DesktopPane } from "./desktop.ts";
-import type { ThisMacPane } from "./this-mac.ts";
-import {
-  MAX_LOOK_OTHER_CHARS,
-  MAX_LOOK_OTHERS,
-  MAX_REMOVAL_ITEMS,
-  MAX_SETUP_CODE_HOST_CHARS,
-  type InstallFailure,
-  type SetupFailure,
-  type SetupCodeUse,
-  type SetupInstall,
-  type SetupRemoval,
-  type SetupLook,
-  type SetupState,
-} from "./setup.ts";
-import {
-  MAX_CHECKIN_KEPT,
-  MAX_CHECKIN_PROMPT_CHARS,
-  type CheckInDefaults,
-  type CheckInJob,
-  type CheckInSave,
-  type CheckInSetting,
-  type CheckInsState,
-} from "./check-ins.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
@@ -260,7 +204,6 @@ import type {
   ClawtrateState,
   ConnectionError,
   ConnectionState,
-  GatewayStamp,
   ListedRow,
   MachineWait,
   QuietEnd,
@@ -291,7 +234,6 @@ import type {
   PersonShown,
   ReplyReference,
   AnsweredQuestion,
-  ScopeUpgradeState,
   SendLimits,
   Task,
   TaskAsking,
@@ -437,8 +379,6 @@ export const MAX_OPEN_REQUEST_IDS = 16;
 export const MAX_SERVICE_WAITS = 8;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
-/** The longest setup id or device id kept from the gateway. */
-export const MAX_PHONE_CODE_ID_CHARS = 128;
 
 // Counts ---------------------------------------------------------------------------
 
@@ -613,6 +553,8 @@ export const MAX_REPLY_PREVIEW_CHARS = 512;
 export const MAX_REACTED_MESSAGES = MAX_HISTORY_ITEMS;
 /** Distinct emoji kept per message, the most counted first. */
 export const MAX_REACTIONS_PER_MESSAGE = 12;
+/** Others named on one of them: past three people a badge names two and counts the rest. */
+export const MAX_REACTION_NAMES = 3;
 /** One emoji: the gateway accepts one grapheme of at most 32 code points. */
 export const MAX_EMOJI_CHARS = 66;
 
@@ -709,6 +651,7 @@ export const STEP: Bound = flagged<Step>()({
   engineTool: id(66),
   engineTitle: text(128),
   existed: FLAG,
+  mayBeSaved: FLAG,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
@@ -727,6 +670,7 @@ const runError = object<RunError>()({
   reason: ENUM,
   resetsAt: NUMBER,
   subscription: ID,
+  worksOn: ID,
   choice: ID,
   rules: FLAG,
   detail: text(MAX_ERROR_JSON_CHARS),
@@ -880,6 +824,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   unmarked: FLAG,
   gatewayId: ID,
   from: person,
+  via: ENUM,
   cantChange: FLAG,
 });
 const questionOption = object<QuestionOption>()({
@@ -918,6 +863,8 @@ export const QUESTION: Bound = flagged<QuestionCard>()({
   error: text(MAX_ERROR_JSON_CHARS),
   raw: json(MAX_RECORD_CHARS),
   ordinary: FLAG,
+  you: json(MAX_RECORD_CHARS),
+  canAnswer: json(MAX_RECORD_CHARS),
   sent: sentRequest,
   settledBy: list(MAX_SETTLING_RECORDS, settlingRecord),
 });
@@ -981,9 +928,11 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   plugin: pluginDetail,
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
+  draft: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
   accountsClosed: FLAG,
   byOwner: FLAG,
+  mailState: ENUM,
   ruleAsked: FLAG,
   setting: ENUM,
   declineLabel: NAME,
@@ -1452,6 +1401,7 @@ const item = flagged<TranscriptItem>()({
   updateNoticeWrittenAt: NUMBER,
   steered: FLAG,
   steerWaiting: FLAG,
+  intoRun: ID,
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
@@ -1470,6 +1420,7 @@ const item = flagged<TranscriptItem>()({
     setting: ENUM,
     undone: FLAG,
     replaced: FLAG,
+    yours: FLAG,
   }),
   followsCall: ID,
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
@@ -1506,6 +1457,7 @@ const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),
   count: NUMBER,
   mine: FLAG,
+  others: list(MAX_REACTION_NAMES, person),
 });
 const interSession = flagged<InterSessionMessage>()({
   itemId: ID,
@@ -1603,15 +1555,7 @@ const connectionError = object<ConnectionError>()({
   message: text(MAX_MESSAGE_LINE_CHARS),
   hint: text(MAX_MESSAGE_LINE_CHARS),
   protocol: object<NonNullable<ConnectionError["protocol"]>>()({ gateway: NUMBER, client: NUMBER }),
-});
-const upgrade = object<ScopeUpgradeState>()({
-  status: ENUM,
-  scopes: list(MAX_SCOPES, NAME),
-  requestId: ID,
-  approveCommand: text(MAX_MESSAGE_LINE_CHARS),
-  approveNote: text(MAX_MESSAGE_LINE_CHARS),
-  error: text(MAX_MESSAGE_LINE_CHARS),
-  stopped: FLAG,
+  removed: FLAG,
 });
 const joinWait = object<JoinWait>()({
   expiresAt: NUMBER,
@@ -1637,6 +1581,7 @@ const connection = object<ConnectionState>()({
   botTeamOpen: FLAG,
   routineRestore: FLAG,
   routineGuards: FLAG,
+  checksBots: FLAG,
   macComputer: FLAG,
   macAccessOnly: FLAG,
   virtualScreen: FLAG,
@@ -1658,9 +1603,6 @@ const connection = object<ConnectionState>()({
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,
-  fullPairing: FLAG,
-  fullOffer: ENUM,
-  upgrade,
   deviceId: ID,
   pairing,
   error: connectionError,
@@ -1731,6 +1673,10 @@ const connection = object<ConnectionState>()({
     ours: FLAG,
   }),
   ownersDevice: FLAG,
+  cantSetTurnLimit: FLAG,
+  cantRunComputer: FLAG,
+  ownersAlone: FLAG,
+  onlyReads: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: joinWait,
   wait: object<MachineWait>()({
@@ -1802,6 +1748,7 @@ const bot = flagged<Bot>()({
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
+  arriving: FLAG,
   cantChat: FLAG,
   cantStartMain: FLAG,
 });
@@ -1999,6 +1946,9 @@ const task = flagged<Task>()({
   mayUseMac: FLAG,
   cantChange: FLAG,
   cantDelete: FLAG,
+  cantWrite: FLAG,
+  waitsForOthers: FLAG,
+  whose: object<NonNullable<Task["whose"]>>()({ name: NAME, owner: FLAG }),
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -2065,54 +2015,6 @@ const providerLimit = object<ProviderLimit>()({
   endedAt: NUMBER,
   notTold: FLAG,
 });
-/** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
-const settingText = text(MAX_SETTING_PATH_CHARS + 2);
-const settingLabel = text(MAX_SETTING_LABEL_CHARS + 2);
-const settingValue = json(MAX_SETTING_VALUE_CHARS);
-const readValue = object<ReadValue>()({ value: settingValue, set: FLAG, other: FLAG });
-export const GATEWAY_SETTINGS: Bound = object<GatewaySettingsState>()({
-  gatewayId: ID,
-  staged: list(
-    MAX_STAGED_SETTINGS,
-    object<StagedSetting>()({
-      path: settingText,
-      label: settingLabel,
-      value: settingValue,
-      baseline: readValue,
-      since: readValue,
-      issue: text(MAX_SETTING_ISSUE_CHARS + 2),
-    }),
-  ),
-  save: object<SettingsSave>()({
-    id: ID,
-    status: ENUM,
-    written: list(
-      MAX_STAGED_SETTINGS,
-      object<SettingsSave["written"][number]>()({
-        path: settingText,
-        label: settingLabel,
-        value: settingValue,
-      }),
-    ),
-    restart: FLAG,
-    current: list(
-      MAX_STAGED_SETTINGS,
-      object<SettingsSave["current"][number]>()({
-        path: settingText,
-        label: settingLabel,
-        value: settingValue,
-        set: FLAG,
-        other: FLAG,
-      }),
-    ),
-    acknowledged: FLAG,
-    revision: text(MAX_SETTING_REVISION_CHARS + 2),
-    error: text(MAX_SETTING_ISSUE_CHARS + 2),
-    at: NUMBER,
-    gatewayId: ID,
-  }),
-});
-
 export const USAGE: Bound = object<UsageState>()({
   budgetsStatus: ENUM,
   budgets: list(MAX_BUDGETS, budget),
@@ -2144,67 +2046,9 @@ const retentionAlarm = object<ClawtrateState["retention"]>()({
   near: FLAG,
 });
 
-/** The Computer tab (`computer.ts`): codes, plain facts and short strings, never a ticket or a frame. */
-const COMPUTER_TEXT = text(MAX_COMPUTER_TEXT);
-const computerTab = object<ComputerTab>()({
-  targetId: ID,
-  url: COMPUTER_TEXT,
-  title: COMPUTER_TEXT,
-  lease: object<ComputerLease>()({ state: ENUM, holder: ENUM }),
-});
-const computerView = object<ComputerView>()({
-  n: NUMBER,
-  targetId: ID,
-  status: ENUM,
-  end: ENUM,
-  error: COMPUTER_TEXT,
-  url: COMPUTER_TEXT,
-  title: COMPUTER_TEXT,
-  frame: NUMBER,
-  width: NUMBER,
-  height: NUMBER,
-  framesTooLarge: NUMBER,
-  capturedAt: NUMBER,
-  frameAt: NUMBER,
-});
-const computerControl = object<ComputerControl>()({
-  status: ENUM,
-  key: ID,
-  botId: ID,
-  targetId: ID,
-  endCause: ENUM,
-  busyReason: ENUM,
-  busyCount: NUMBER,
-  renewWithinMs: NUMBER,
-  outOfSight: FLAG,
-  stillHeld: FLAG,
-  outcome: ENUM,
-  questionGone: ENUM,
-  answerQueued: FLAG,
-  released: FLAG,
-  refusal: COMPUTER_TEXT,
-});
+/** The gateway's own computer on the iPhone (`computer.ts`): codes and plain facts, never a ticket. */
 const computerPane = object<ComputerPane>()({
-  viewer: ID,
   key: ID,
-  botId: ID,
-  availability: ENUM,
-  route: ENUM,
-  error: COMPUTER_TEXT,
-  browser: ENUM,
-  tabs: list(MAX_COMPUTER_TABS, computerTab),
-  tabsOmitted: NUMBER,
-  checkedAt: NUMBER,
-  shown: ID,
-  view: computerView,
-  control: computerControl,
-  stop: object<ComputerStop>()({
-    sending: FLAG,
-    runIds: list(MAX_STOPPED_RUNS, ID),
-    runsOmitted: NUMBER,
-    aborted: FLAG,
-    error: COMPUTER_TEXT,
-  }),
   desktop: object<DesktopPane>()({
     status: ENUM,
     asks: ENUM,
@@ -2213,25 +2057,9 @@ const computerPane = object<ComputerPane>()({
     n: NUMBER,
   }),
 });
-const controlRecord = object<ControlRecord>()({
-  agentId: ID,
-  profile: COMPUTER_TEXT,
-  targetId: ID,
-  holder: ENUM,
-  state: ENUM,
-  generation: ID,
-  reason: COMPUTER_TEXT,
-  at: NUMBER,
-});
-/** The Computer tab's part of the state. */
 export const COMPUTER = object<ComputerState>()({
-  plugin: FLAG,
-  native: FLAG,
-  takeable: FLAG,
   desktop: FLAG,
-  control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
-  thisMac: object<ThisMacPane>()({ status: ENUM, bot: NAME }),
 });
 // Provider accounts (accounts.ts). Nothing here holds a credential or anything typed.
 const account = object<GatewayAccount>()({
@@ -2311,6 +2139,7 @@ const binding = object<BotBinding>()({
   primary: ID,
   provider: ID,
   model: ID,
+  modelChoice: ENUM,
   account: ID,
   mode: ENUM,
   fallbacks: list(MAX_FALLBACKS, ID),
@@ -2389,41 +2218,6 @@ const accountWrite = object<AccountWrite>()({
   error: text(MAX_MESSAGE_LINE_CHARS),
   at: NUMBER,
 });
-const defaultsValues = object<DefaultsValues>()({
-  primary: ID,
-  fallbacks: list(MAX_FALLBACKS, ID),
-  thinking: ENUM,
-});
-const modelDefaults = object<ModelDefaults>()({
-  primary: ID,
-  fallbacks: { kind: "json", max: MAX_DEFAULT_BACKUPS_JSON },
-  backupsUnread: FLAG,
-  backupsFrom: object<NonNullable<ModelDefaults["backupsFrom"]>>()({
-    kind: ENUM,
-    from: text(MAX_BACKUPS_SOURCE_CHARS),
-  }),
-  thinking: ENUM,
-  fast: ENUM,
-  reloadOff: FLAG,
-});
-const defaultsChange = flagged<DefaultsChange>()({
-  id: ID,
-  canPutBack: FLAG,
-  backupEdit: object<NonNullable<DefaultsChange["backupEdit"]>>()({
-    operation: ENUM,
-    model: ID,
-  }),
-  status: ENUM,
-  before: defaultsValues,
-  after: defaultsValues,
-  // A read-back can find more backups than an edit writes: past 16, `cut` says so.
-  current: defaultsValues,
-  restart: FLAG,
-  putBack: FLAG,
-  error: text(MAX_MESSAGE_LINE_CHARS),
-  at: NUMBER,
-  gatewayId: ID,
-});
 const refusedBotModel = object<RefusedBotModel>()({
   botId: ID,
   provider: ID,
@@ -2450,9 +2244,6 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   readOn: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
   labels: FLAG,
   defaultModel: ID,
-  defaults: modelDefaults,
-  defaultsChange,
-  defaultModelAccounts: list(MAX_ACCOUNTS, ID),
   mainShared: FLAG,
   accounts: list(MAX_ACCOUNTS, account),
   methods: list(MAX_SIGNIN_METHODS, signInMethod),
@@ -2482,107 +2273,6 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
     ),
     claudeCode: ID,
   }),
-});
-
-/** Setting up on the host's computer (`setup.ts`): fixed facts and a few short names. */
-const setupLook = object<SetupLook>()({
-  outcome: ENUM,
-  reason: ENUM,
-  version: NAME,
-  profile: NAME,
-  listens: ENUM,
-  service: ENUM,
-  canStart: FLAG,
-  port: NUMBER,
-  authMode: ENUM,
-  access: ENUM,
-  others: list(MAX_LOOK_OTHERS, text(MAX_LOOK_OTHER_CHARS)),
-  leftover: FLAG,
-});
-const setup = object<SetupState>()({
-  phase: ENUM,
-  step: NUMBER,
-  slow: FLAG,
-  unasked: FLAG,
-  look: setupLook,
-  failure: object<SetupFailure>()({ kind: ENUM, exitCode: NUMBER, port: NUMBER, reason: ENUM }),
-  install: object<SetupInstall>()({
-    recovery: ENUM,
-    foldersTrashed: FLAG,
-    recoveryLocation: ENUM,
-    version: NAME,
-    step: NUMBER,
-    nodeChecked: FLAG,
-    failure: object<InstallFailure>()({
-      kind: ENUM,
-      step: NUMBER,
-      exitCode: NUMBER,
-      classification: ENUM,
-      retry: FLAG,
-      cleanup: ENUM,
-    }),
-  }),
-  // A pasted code's connect: its phase, why it ended, and the host name read from the code.
-  code: object<SetupCodeUse>()({
-    phase: ENUM,
-    host: text(MAX_SETUP_CODE_HOST_CHARS),
-    failure: ENUM,
-  }),
-  // Removing the OpenClaw Clawtrate set up: fixed words only, and one line per item it reports.
-  removal: object<SetupRemoval>()({
-    phase: ENUM,
-    step: NUMBER,
-    keepData: FLAG,
-    refusal: ENUM,
-    failure: ENUM,
-    report: list(
-      MAX_REMOVAL_ITEMS,
-      object<SetupRemoval["report"][number]>()({ item: ENUM, state: ENUM }),
-    ),
-    forget: text(MAX_GATEWAY_URL_CHARS),
-  }),
-});
-
-// Check-ins (check-ins.ts): one job and one setting per bot, the default and the one save under way.
-const checkInJob = object<CheckInJob>()({
-  botId: ID,
-  enabled: FLAG,
-  everyMs: NUMBER,
-  nextRunAtMs: NUMBER,
-});
-// A prompt code unit can take six characters when escaped in JSON.
-const checkInPrompt = text(6 * MAX_CHECKIN_PROMPT_CHARS + 2);
-const checkInSetting = object<CheckInSetting>()({
-  botId: ID,
-  every: NAME,
-  prompt: checkInPrompt,
-  promptCut: FLAG,
-});
-const checkInDefaults = object<CheckInDefaults>()({
-  inherited: list(MAX_CHECKIN_KEPT + 1, ID),
-  inheritedCut: FLAG,
-  every: NAME,
-  everyCut: FLAG,
-  prompt: checkInPrompt,
-  promptCut: FLAG,
-});
-const checkInSave = object<CheckInSave>()({
-  id: ID,
-  botId: ID,
-  status: ENUM,
-  error: text(MAX_MESSAGE_LINE_CHARS),
-});
-export const CHECK_INS: Bound = object<CheckInsState>()({
-  status: ENUM,
-  error: text(MAX_MESSAGE_LINE_CHARS),
-  stamp: object<GatewayStamp>()({ gatewayId: ID, target: NUMBER }),
-  model: ENUM,
-  scheduler: FLAG,
-  readBotIds: list(MAX_BOTS, ID),
-  jobs: list(MAX_BOTS, checkInJob),
-  settings: list(MAX_BOTS, checkInSetting),
-  defaults: checkInDefaults,
-  save: checkInSave,
 });
 
 // Routines (routines.ts): the list only; runs and their conversations are never kept.
@@ -2628,6 +2318,8 @@ const routine = object<Routine>()({
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
   deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),
+  cantReword: FLAG,
+  whose: object<NonNullable<Routine["whose"]>>()({ name: NAME, owner: FLAG }),
   runningAt: NUMBER,
   deleteAfterRun: FLAG,
   gated: FLAG,
@@ -2725,9 +2417,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     open: list(MAX_OPEN_QUESTIONS, object<OpenQuestion>()({ key: ID, session: ID, since: NUMBER })),
   }),
   computer: COMPUTER,
-  setup,
   help: HELP,
-  checkIns: CHECK_INS,
   computerUseUndo: object<ComputerUseUndo>()({
     taskKey: ID,
     runId: ID,
@@ -2771,6 +2461,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         object<NonNullable<WorkMachine["agents"]>[number]>()({ agent: ENUM, state: ENUM }),
       ),
       bringing: FLAG,
+      sendsFiles: FLAG,
     }),
   ),
   botsElsewhere: FLAG,
@@ -2900,6 +2591,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     chats: object<EngineImport["chats"]>()({ done: NUMBER, total: NUMBER }),
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
   }),
+  people: NUMBER,
   joining: object<Joining>()({
     letIn: FLAG,
     requests: list(
@@ -2992,13 +2684,15 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       phase: ENUM,
       reason: ENUM,
       asked: FLAG,
+      cutOff: FLAG,
+      detail: ENUM,
+      missing: NUMBER,
     }),
   }),
   showChannelChats: FLAG,
   showOtherToolSessions: FLAG,
   showGatewayBot: FLAG,
   usage: USAGE,
-  gatewaySettings: GATEWAY_SETTINGS,
   botNames: list(MAX_BOTS, nameLine),
   botRequests: list(MAX_NEW_BOT_LINES, newBotLine),
   botRequestRuns: list(

@@ -154,7 +154,7 @@
     - paragraph: Otto asks each time, and your yes is for that one use. A routine waits until you answer.
     - list "What Otto asks about first":
       - listitem:
-        - text: Use mail to send
+        - text: Use mail to send Bypassable Holds once Otto has Only these files and asks before running programs.
         - 'button "Remove Ask first: Use mail to send"': Remove
     - heading "Add a rule" [level=4]
     - 'button "Rule to add: Choose…" [expanded]': Choose…

@@ -11,7 +11,7 @@ import { useClawtrateSelector } from "../bridge.tsx";
 import { linkPieces } from "../hand-to.ts";
 import { itemText } from "../message-words.ts";
 import { SentLinksContext, ThreadLinkChip } from "../ThreadLink.tsx";
-import { sentBy } from "../whose.ts";
+import { writtenBy } from "../whose.ts";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
 import { useCardEnv, type CardEnv } from "./context.tsx";
 import { BotWords, LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
@@ -87,7 +87,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
   const titles = pieces.flatMap((piece) => (typeof piece === "string" ? [] : [piece.title]));
   const first = firstLineOf(words) || titles.join(" ");
   // With a team, someone else's message names them where the person's own says You.
-  const sender = sentBy(item.from) ?? HANDED_WORDS.you;
+  const sender = writtenBy(item) ?? HANDED_WORDS.you;
   const domId = `card-handed-${item.id.replace(/[^\w-]/g, "_")}`;
   const waiting = key === "question" || key === "approval";
   const { ref, open, onToggle } = useOpenWhile(waiting, env.taskKey, `handed:${item.id}`);

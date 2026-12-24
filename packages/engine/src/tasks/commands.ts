@@ -1,10 +1,13 @@
 import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
+import { chatPerson } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
+import { senderOf } from "../turns/sender.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
+import { marksOf } from "./marks.ts";
 import type {
   Command,
   Decider,
@@ -180,11 +183,18 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     const unread = flag(command, "unread");
     if (unread === undefined) return { refused: "Say whether it is unread." };
-    if (unread === task.unread) return NOTHING;
+    // The engine's own mark is for the person whose chat it is.
+    const team = state.team();
+    const person =
+      command.from === undefined ? chatPerson(state, task.id) : marksOf(team, senderOf(command));
+    if (person === undefined) return NOTHING;
+    const was = person === null ? task.unread : state.unreadOf(person).has(task.id);
+    if (unread === was) return NOTHING;
     if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
     // The engine's own mark, for a reply nobody saw, is a report; any other is a person's.
     const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);
-    const payload = { unread, ...(byPerson ? { byPerson } : {}) };
+    const speaker = person === null ? { owner: true } : { person };
+    const payload = { unread, ...(byPerson ? { byPerson } : {}), ...(team && { speaker }) };
     return { events: [{ kind: "task.marked", taskId: task.id, payload }], effects: [] };
   },
 

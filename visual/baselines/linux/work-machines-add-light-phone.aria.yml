@@ -5,8 +5,8 @@
   - text: Run your bots on another computer Good once, until 5:45 PM.
   - code: PICTURESONLYABCDEFGH
   - button "Copy"
-  - text: "On the other computer, run this, then paste the code:"
-  - code: clawtrate-engine work on && clawtrate-engine work join --address wss://mac-mini.example.invalid --engine engine-pictures-only
+  - text: "Whoever controls this Mac can then do anything on the other computer that you can. On the other computer, run this, then paste the code:"
+  - code: clawtrate-engine work on && clawtrate-engine work join --address 'wss://mac-mini.example.invalid#key=PicturesOnlyPicturesOnlyPicturesOnlyPicturE' --engine engine-pictures-only
   - button "Copy"
   - button "Set up over SSH Or connect one with a setup code. Its bots live there."
   - status

@@ -55,6 +55,7 @@ import {
   replyQuoteWords,
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
+import { writtenBy } from "../../../../packages/ui/src/whose.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { addQuote, quotesAt } from "../../../../packages/ui/src/quotes.ts";
@@ -186,6 +187,7 @@ export function useMessageActions({
   opened,
   covered,
   replies,
+  composer,
 }: {
   taskKey: string;
   transcript: Transcript | undefined;
@@ -196,6 +198,8 @@ export function useMessageActions({
    * top, where a reply would go unseen or be sent as the answer.
    */
   replies: boolean;
+  /** The chat has its message box, for Add to Chat and Quote: not in someone else's chat. */
+  composer: boolean;
   /** The connection, whose gateway the composer's draft belongs to, and whether it takes quotes. */
   connection: Pick<ConnectionState, "gatewayId" | "target" | "status" | "replyQuotes">;
   /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
@@ -466,10 +470,16 @@ export function useMessageActions({
     if ("text" in whole) setSelecting({ ...selection, result: whole });
     else if (whole.current()) readSelection(selection, whole);
   };
-  // Quote (#3224): a bot's reply, on an engine that takes quotes, in a chat that writes.
+  // Quote (#3224): a bot's reply, on an engine that takes quotes, in a chat with its message box.
   const quoteIn = (at: Selection) => {
     const message = transcript && messageOf(transcript, at.messageId, at.bubbleKey);
-    if (at.incoming || message?.role !== "assistant" || !writes || !connection.replyQuotes)
+    if (
+      at.incoming ||
+      message?.role !== "assistant" ||
+      !writes ||
+      !composer ||
+      !connection.replyQuotes
+    )
       return null;
     const place = { gatewayId: connection.gatewayId, taskKey };
     const reply = (passage: Passage, comment: string) => ({
@@ -618,7 +628,7 @@ export function useMessageActions({
         canUse={open.whole?.current ?? (() => !!messageAtPress(open.messageId, open.bubbleKey))}
         onRetry={retry && (() => readSelection(open, retry))}
         onAddToChat={
-          writes
+          writes && composer
             ? (words) => drafts.set(open.draft, withQuote(drafts.get(open.draft), words))
             : null
         }
@@ -950,7 +960,7 @@ export function ReplyQuote({
   if (parent && env) {
     const words = threadRowWords(parent, redact, redactExcerpt);
     text = words.text || words.files.join(", ") || null;
-    sender ??= parent.item.role === "user" ? "You" : env.botName;
+    sender ??= parent.item.role === "user" ? (writtenBy(parent.item) ?? "You") : env.botName;
   }
   const words = replyQuoteWords({ text, sender: sender && redactExcerpt(sender) });
   return <QuoteLine words={words} onPress={() => env?.openThread(reference.id)} />;

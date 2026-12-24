@@ -30,9 +30,10 @@ export const canChangeBots = (connection: Pick<ConnectionState, "status" | "canM
 /**
  * What this view's Undo of a line came to: running (`refused` null), or refused in these words;
  * `again` when pressing it again may work: once what is in its way is deleted
- * (`refusedUndoBlocked`), or as it is (`refusedUndoUnfinished`); and `at`, when that answer came.
+ * (`refusedUndoBlocked`), or as it is (`refusedUndoUnfinished`); `whole` when the words stand by
+ * themselves (`refusedUndoUnknown`); and `at`, when that answer came.
  */
-export type LineUndo = { refused: string | null; again?: boolean; at?: number };
+export type LineUndo = { refused: string | null; again?: boolean; whole?: boolean; at?: number };
 
 type Made = Extract<EngineLine, { kind: "bot-made" }>;
 type Renamed = Extract<EngineLine, { kind: "bot-renamed" }>;

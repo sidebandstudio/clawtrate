@@ -13,7 +13,7 @@ import type {
 } from "@clawtrate/core";
 import { machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
-import { sentBy, sentByInside } from "../whose.ts";
+import { writtenBy, writtenByInside } from "../whose.ts";
 import { plural, type IndexedLink } from "./match.ts";
 
 /** Asked after typing pauses (search.md §6). */
@@ -342,11 +342,15 @@ export const taskRowName = (title: string, bot: string, when: string) =>
  * Who sent a message hit: the person, the bot, a routine in the person's place, or another bot in
  * it (`MessageHit.fromBot`), named by `name` as the chat names it. A message the task's own bot sent
  * is that bot's. Without `name`, another bot's message is the person's role. With a team, someone
- * else is named as the chat names them, `inside` a sentence too.
+ * else is named as the chat names them, `inside` a sentence too, and so is the `account` a message
+ * from Slack or Discord came from.
  */
-export type HitSender = MessageHit["role"] | "routine" | { name: string; inside: string };
+export type HitSender =
+  | MessageHit["role"]
+  | "routine"
+  | { name: string; inside: string; account?: true };
 export const hitSender = (
-  hit: Pick<MessageHit, "role" | "routine" | "fromBot" | "botId" | "from">,
+  hit: Pick<MessageHit, "role" | "routine" | "fromBot" | "botId" | "from" | "via">,
   name?: (id: string) => string,
 ): HitSender => {
   if (hit.routine) return "routine";
@@ -355,8 +359,9 @@ export const hitSender = (
     const bot = name(hit.fromBot);
     return { name: bot, inside: bot };
   }
-  const by = hit.role === "user" ? sentBy(hit.from) : null;
-  return by === null ? hit.role : { name: by, inside: sentByInside(hit.from)! };
+  const by = hit.role === "user" ? writtenBy(hit) : null;
+  if (by === null) return hit.role;
+  return { name: by, inside: writtenByInside(hit)!, ...(hit.via && { account: true as const }) };
 };
 
 /**
@@ -398,7 +403,7 @@ export const openedSaid = (
   bot: string,
   timestamp: number | null,
 ) =>
-  `Opened ${title}, at ${typeof sender === "object" ? `${sender.inside}'s message` : sender === "routine" ? "the routine's message" : sender === "user" ? "the user message" : `${bot}'s reply`}${timestamp !== null ? ` of ${dayAndTime(timestamp)}` : ""}`;
+  `Opened ${title}, at ${typeof sender === "object" ? (sender.account ? `the message from ${sender.inside}` : `${sender.inside}'s message`) : sender === "routine" ? "the routine's message" : sender === "user" ? "the user message" : `${bot}'s reply`}${timestamp !== null ? ` of ${dayAndTime(timestamp)}` : ""}`;
 
 /** For a task the list doesn't hold whose history lacks the message, why it can't open. */
 export function unheldLine(

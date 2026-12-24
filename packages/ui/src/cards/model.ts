@@ -33,6 +33,7 @@ import {
   ownersLines,
   shownExactly,
   startedTaskOf,
+  waitsForAnother,
   WEB_ASK_CHARS,
   webAsk,
 } from "@clawtrate/core";
@@ -266,6 +267,8 @@ export function approvalView(
     };
     const label = { command: "Command", file_change: "Files", tool: "Request", access: "Request" };
     exact = { label: label[card.action!.kind], text: command ?? headline.call };
+    // The card shows its first lines over the command.
+    if (command && card.action?.reason) rows.push({ label: "Reason", value: card.action.reason });
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
   } else if (asks || question) {
     summary = {
@@ -434,16 +437,27 @@ export function allowLabel(view: Pick<ApprovalView, "always">): string {
 /**
  * Who can allow a card the engine takes no yes for from this device (`you.answer`): the owner of a
  * card for the owner alone (`byOwner`, `ownerOnly`), the one person who can now, or else anyone whose
- * role may. `machine` is where the owner's own app is.
+ * role may: for the use of the bots' computer any Owner, never a Manager. `machine` is where the
+ * owner's own app is.
  */
 export function whoAllows(
-  { canAnswer = [], byOwner, ownerOnly }: ApprovalCard,
+  {
+    canAnswer = [],
+    byOwner,
+    ownerOnly,
+    action,
+  }: Pick<ApprovalCard, "canAnswer" | "byOwner" | "ownerOnly" | "action">,
   machine: string,
 ): string {
   const owners = byOwner === true || ownerOnly === true;
   const [who] = owners || canAnswer.length === 1 ? canAnswer : [];
   if (who && !who.you) return `Only ${who.name ?? "the owner"} can allow this.`;
-  if (!owners) return "Only a Manager or the owner can allow this.";
+  if (!owners)
+    return action?.computer !== undefined ||
+      action?.installClawtrate === true ||
+      action?.macControl !== undefined
+      ? "Only an Owner can allow this."
+      : "Only a Manager or the owner can allow this.";
   // A device the owner marked still can't allow this one: only their own app can.
   if (!byOwner) return `This can only be allowed in Clawtrate on ${machine}.`;
   return `Only the owner can allow this. If that's you, use Clawtrate on ${machine}, or mark this device as yours there.`;
@@ -1378,12 +1392,17 @@ export function receivedNote(
   me: string,
   pending: "approval" | "question" | null,
   run: Pick<Run, "error"> | undefined,
+  /** Whom the run waits for (`runWaits`). */
+  waits?: string,
 ): string {
   switch (state) {
-    case "waiting":
+    case "waiting": {
+      const another = waitsForAnother(me, waits);
+      if (another !== undefined) return `${another}.`;
       return pending === "approval"
         ? `${me} needs your approval below.`
         : `${me} asked you a question below.`;
+    }
     case "completed":
       return "This run has finished.";
     case "failed":

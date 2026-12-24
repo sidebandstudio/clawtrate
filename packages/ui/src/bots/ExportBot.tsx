@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useBridge } from "../bridge.tsx";
 import { CloseIcon, ChevronIcon } from "../icons.tsx";
 import { newestOnly } from "./delete-words.ts";
+import { pictureAgain } from "./AvatarPicker.tsx";
 import { Dialog } from "./Dialog.tsx";
 import {
   CHANGED_SINCE,
@@ -77,6 +78,18 @@ const textsOf = (given: Given) =>
     .sort((a, b) => (a.name < b.name ? -1 : 1));
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** What was read, with the bot's picture drawn again: what is shown is what the file will hold. */
+async function withPictureAgain(read: BotExportRead): Promise<BotExportRead> {
+  const { picture } = read;
+  if (picture?.kind !== "inline" && picture?.kind !== "large") return read;
+  const again = await pictureAgain(picture.url);
+  if (typeof again !== "string") return { ...read, picture: { kind: "inline", ...again } };
+  return {
+    ...read,
+    picture: { kind: "unfit", ...(again === "too-large" ? { tooLarge: true as const } : {}) },
+  };
+}
 
 /** The picture's type and decoded size, from the page's own decoder; null when it doesn't decode. */
 function decodePicture(read: BotExportRead): Promise<Picture> {
@@ -141,7 +154,8 @@ export function ExportBot({
       const newest = beginRead();
       const latest = new Map([...given.keys()].map((name) => [name, beginGiven(name)] as const));
       bridge.invoke({ type: "readBotExport", botId: bot.id }).then(
-        async (read) => {
+        async (raw) => {
+          const read = await withPictureAgain(raw);
           const picture = await decodePicture(read);
           // The chosen files the bot still has, read again; one that can't be read isn't chosen.
           const again = await Promise.all(
@@ -257,6 +271,8 @@ export function ExportBot({
   };
 
   const save = (read: BotExportRead, picture: Picture, bytes: Uint8Array) => {
+    // What is shown is what is saved: a reload still on its way changes nothing any more.
+    beginRead();
     setPhase({ at: "saving", read, picture, bytes });
     const name = botFileName(read.name);
     const done = (result: SaveResult | "download") => {

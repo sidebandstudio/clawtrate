@@ -13,11 +13,15 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
 import { freezeBrief } from "../src/briefs/state.ts";
 import { localPerson } from "../src/connections/record.ts";
-import { createToolEndpoint, TOOLS } from "../src/index.ts";
+import { briefOf } from "../src/devices/brief.ts";
+import { createToolEndpoint, ENGINE_PROTOCOL, TOOLS } from "../src/index.ts";
+import { CHANGED } from "../src/tools/asking.ts";
+import { googleTools } from "../src/tools/google.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
-import { addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { owner, serve, type Frame } from "./socket.ts";
+import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { moveTo, otherComputer } from "./moved.ts";
+import { connect, owner, serve, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const CLUB = "club@example.com";
@@ -28,6 +32,9 @@ const OWNERS: From = { allowed: "owner", owner: true };
 const UNKNOWN: From = { allowed: "manage", owner: false };
 /** Someone else's of the team, once `addPerson` made one. */
 const SAMS: From = { allowed: "operate", owner: false, person: "sam" };
+/** A bot that moved here goes on to work here, asking before changes. */
+const HERE =
+  "UPDATE bots SET works_on = NULL, subscription_chosen = 1, permissions = 'ask' WHERE id = ?";
 const DRAFT = { to: ["ferry@example.com"], subject: "Plans", body: "Hello" };
 
 const READS = [
@@ -149,8 +156,10 @@ async function setup() {
           resolve(String(requestId));
         });
       });
-    const answer = (requestId: string, optionId: string) => {
-      commit("request.answer", { turnId, requestId, answer: { optionId } }, OWNERS);
+    /** `digest`: that of the email the owner saw. */
+    const answer = (requestId: string, optionId: string, digest?: string) => {
+      const given = { turnId, requestId, answer: { optionId }, ...(digest && { digest }) };
+      commit("request.answer", given, OWNERS);
       endpoint.answer(turnId, requestId, { optionId });
     };
     /** Whether a call there puts up a card, which the owner then allows. */
@@ -163,7 +172,10 @@ async function setup() {
       return requestId !== undefined;
     };
     const asksToRead = () => asksTo("read_calendar");
-    return { taskId, turnId, call, cards, card, answer, asksTo, asksToRead };
+    /** The answer a socket took, passed on as the engine does. */
+    const passOn = (requestId: string, optionId: string) =>
+      endpoint.answer(turnId, requestId, { optionId });
+    return { taskId, turnId, call, cards, card, answer, passOn, asksTo, asksToRead };
   };
   /** The turn `messageId` starts, running. */
   const started = (messageId: string, asks = true) => {
@@ -217,8 +229,9 @@ async function setup() {
       .reverse();
   };
   return {
-    ...{ ...remote, record, db, commit, grant, idOf, history, guesses },
-    ...{ signIn, send, join, session, begin, end, chat, next, from, start },
+    ...{ ...remote, record, db, commit, grant, idOf, history, guesses, use: accounts.use! },
+    botsRoot: home,
+    ...{ signIn, send, join, session, begin, end, chat, next, from, start, started },
   };
 }
 
@@ -699,6 +712,52 @@ it("#4249: a chat with words from Slack is not the owner's alone, and an account
   expect(cards()).toEqual([]);
 });
 
+it("#2531: a moved chat still knows who wrote each message once its bot works here", async () => {
+  const s = await setup();
+  const there = await otherComputer();
+  for (const [title, set] of [
+    ["mine"],
+    ["slack", "via = 'slack'"],
+    ["someone", "person_id = 'several'"],
+    ["routine", "check_in_id = 'gone', by_client = 0"],
+    ["others", "from_bot = 'gone', by_client = 0, person_id = 'several'"],
+  ] as const)
+    there.say(there.chat(title), "Hello", set);
+  const { botId, chatOf } = await moveTo(s, there);
+  s.db.prepare(HERE).run(botId);
+  s.grant("calendar-read", "allow", DESK, botId);
+  const reads: Frame = {};
+  for (const title of ["mine", "slack", "someone", "routine", "others"]) {
+    const { call, card, answer } = await s.started(s.send(chatOf(title)));
+    const opened = card();
+    const reply = call("read_calendar");
+    const requestId = await Promise.race([opened, reply.then(() => undefined)]);
+    if (requestId !== undefined) answer(requestId, "allow_once");
+    reads[title] = (await reply).refused ? "refused" : requestId ? "asked" : "read";
+  }
+  const asked = { mine: "asked", routine: "asked" };
+  expect(reads).toEqual({ ...asked, slack: "refused", someone: "refused", others: "refused" });
+});
+
+it("#2531: a moved chat whose computer doesn't say who wrote it keeps that it isn't known", async () => {
+  const s = await setup();
+  const there = await otherComputer();
+  there.say(there.chat("mine"));
+  const { botId, chatOf } = await moveTo(s, there, "MacBook", (body) => {
+    for (const entry of (body.entries as Frame[] | undefined) ?? []) delete entry.by;
+  });
+  s.db.prepare(HERE).run(botId);
+  s.grant("calendar-read", "allow", DESK, botId);
+  const { call, cards } = await s.started(s.send(chatOf("mine")));
+  expect(await call("read_calendar")).toEqual({
+    refused: true,
+    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here. They can ask you in a new chat with you.",
+  });
+  expect(cards()).toEqual([]);
+  const other = taskIdOf(s.commit("task.create", { botId, title: "" }, OWNERS));
+  expect(await (await s.started(s.send(other))).asksToRead()).toBe(false);
+});
+
 it("#4249: a chat whose run read words from Slack before the update asks before a read", async () => {
   const s = await setup();
   s.grant("calendar-read");
@@ -755,9 +814,10 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["rename_bot", "set_bot_picture", "send_file", "preview_page", "render_page"],
     ...["message_task", "schedule_check_in", "make_bot", "publish_brief", "propose_brief"],
     ...["remember", "forget", "replace_memory", "set_job", "set_instructions", "set_asking"],
+    "remove_skill",
     ...["set_effort", "set_fast_mode", "set_run_limit", "set_week_limit"],
-    ...["set_messages_from", "set_reads_about_you", "ask_again"],
-    ...["list_subscriptions", "set_bot_model"],
+    ...["set_messages_from", "set_reads_about_you", "ask_again", "ask_before_each_use"],
+    ...["check_bot", "list_subscriptions", "set_bot_model"],
     ...["add_subscription", "refresh_models", "install_agent", "sign_in_agent"],
     ...["set_new_bots_start", "rename_subscription", "remove_subscription", "set_run_time_limit"],
     "copy_bot",
@@ -766,6 +826,7 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["check_for_update", "update_clawtrate", "cancel_update"],
     ...["list_computers", "connect_computer_again", "rename_computer", "add_computer"],
     "remove_computer",
+    ...["read_app_settings", "change_app_setting", "check_app_update", "open_voice_settings"],
     // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
     ...["list_bot_teams", "propose_bot_team"],
   ];
@@ -860,7 +921,7 @@ it("#4249: with a team, a read is refused with no card once someone else wrote i
   s.send(taskId, SAMS);
   expect(await call("read_calendar")).toEqual({
     refused: true,
-    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here.",
+    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here. They can ask you in a new chat with you.",
   });
   expect(cards()).toHaveLength(1);
   expect(s.history()).toEqual([
@@ -950,6 +1011,241 @@ it.each(ALL)(
     );
   },
 );
+
+/** A call that leaves the account out. */
+const UNNAMED = { account: undefined };
+const modeOf = (capability: string) => (capability === "send" ? "ask" : "allow");
+
+it.each(ALL)(
+  "#5135: $tool that names no account uses the one open to the bot, and its card and Activity name it",
+  async ({ tool, capability, input }) => {
+    const s = await setup();
+    s.grant(capability, modeOf(capability), CLUB);
+    // The stand-in answers for the account that signed in last: club.
+    const { call, card, cards, answer } = await s.chat();
+    const asks = capability === "draft" || capability === "send";
+    const opened = asks ? card() : undefined;
+    const reply = call(tool, { ...input, ...UNNAMED });
+    if (opened !== undefined) {
+      const requestId = await opened;
+      const { prompt, action } = cards()[0]!;
+      if (capability === "send") {
+        expect(action).toMatchObject({ mail: { from: CLUB, ...DRAFT } });
+        // Sent only for whoever the engine saw approve it, as over the owner's own socket.
+        s.record.pendingMail.get(requestId)!.approvedBy = "owner";
+        answer(requestId, "send", action!.mail!.digest);
+      } else {
+        expect(prompt).toBe(`Save gmail draft: ${CLUB}`);
+        answer(requestId, "allow_once");
+      }
+    }
+    const done = await reply;
+    expect(done.refused).toBe(false);
+    expect(done.text).toContain(CLUB);
+    expect(s.fake.sent).toHaveLength(capability === "send" ? 1 : 0);
+    expect(cards()).toHaveLength(asks ? 1 : 0);
+    expect(s.history(CLUB)).toEqual([[capability, "ok"]]);
+    expect(s.history()).toEqual([]);
+    expect(s.guesses()).toEqual([]);
+  },
+);
+
+it.each(ALL)(
+  "#5135: $tool that names no account is told which to name when several are open, and uses none of them",
+  async ({ tool, capability, input }) => {
+    const s = await setup();
+    for (const address of [DESK, CLUB]) s.grant(capability, modeOf(capability), address);
+    const { call, cards } = await s.chat();
+    const which = await call(tool, { ...input, ...UNNAMED });
+    expect(which.refused).toBe(true);
+    expect(which.text).toMatch(/^Name the Google account by its address\./);
+    for (const each of [DESK, CLUB]) expect(which.text).toContain(each);
+    expect(cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+    expect(s.fake.sent).toHaveLength(0);
+    // It was asked which, and refused neither.
+    expect([s.history(), s.history(CLUB), s.guesses()]).toEqual([[], [], []]);
+  },
+);
+
+it.each(READS)(
+  "#5135: $tool that names one of several accounts open to the bot uses that one",
+  async ({ tool, capability }) => {
+    const s = await setup();
+    for (const address of [DESK, CLUB]) s.grant(capability, "allow", address);
+    const { call } = await s.chat();
+    // The stand-in answers for the account that signed in last: club.
+    expect(await call(tool, {}, CLUB)).toMatchObject({ refused: false });
+    expect([s.history(), s.history(CLUB)]).toEqual([[], [[capability, "ok"]]]);
+  },
+);
+
+it.each(ALL)(
+  "#5135: $tool that names no account, with none open to the bot, is told only that, and Activity lists it",
+  async ({ tool, capability, what, input }) => {
+    const s = await setup();
+    // Another bot's access is nothing to this one.
+    s.grant(capability, modeOf(capability), DESK, "bot-2");
+    const { call, cards } = await s.chat();
+    const none = await call(tool, { ...input, ...UNNAMED });
+    expect(none).toEqual({
+      refused: true,
+      text: expect.stringMatching(new RegExp(`^No Google account lets you ${what}\\.`)),
+    });
+    for (const each of [DESK, CLUB]) expect(none.text).not.toContain(each);
+    expect(cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+    for (const each of [DESK, CLUB]) expect(s.history(each)).toEqual([[capability, "blocked"]]);
+    // With no account connected, it is a try on one that isn't.
+    s.db.exec("UPDATE connections SET state = 'disconnected'");
+    expect((await call(tool, { ...input, ...UNNAMED })).refused).toBe(true);
+    expect(s.guesses()).toEqual([[BOT, capability, "blocked"]]);
+  },
+);
+
+it.each(READS)(
+  "#5135: $tool that names no account uses the one open to the bot, beside one whose access no longer counts",
+  async ({ tool, capability }) => {
+    const s = await setup();
+    s.grant(capability);
+    const { call } = await s.chat();
+    // The bot was set up again since.
+    s.db.exec("UPDATE bots SET grant_since = (SELECT MAX(since) + 1 FROM connection_grants)");
+    s.grant(capability, "allow", CLUB);
+    expect(await call(tool, UNNAMED)).toMatchObject({ refused: false });
+    expect([s.history(), s.history(CLUB)]).toEqual([[], [[capability, "ok"]]]);
+  },
+);
+
+it("#5135: a draft that names no account is for the one with drafts on, beside one with only Send on", async () => {
+  const s = await setup();
+  s.grant("send", "ask", DESK);
+  s.grant("draft", "allow", CLUB);
+  const { call, card, cards, answer } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", { ...DRAFT, ...UNNAMED });
+  answer(await opened, "allow_once");
+  expect(await reply).toMatchObject({ refused: false });
+  expect(cards()[0]).toMatchObject({ prompt: `Save gmail draft: ${CLUB}` });
+  // One a rule refuses was a try there alone too.
+  s.commit("bot.update", { botId: BOT, rules: { deny: ["mcp__clawtrate__save_gmail_draft"] } });
+  s.db.exec("UPDATE bots SET pending = 0, bot_sequence = 0, grant_since = 0");
+  expect((await call("save_gmail_draft", { ...DRAFT, ...UNNAMED })).refused).toBe(true);
+  expect(s.history()).toEqual([]);
+  expect(s.history(CLUB)).toEqual([
+    ["draft", "ok"],
+    ["draft", "blocked"],
+  ]);
+});
+
+it("#5135: a call that names no account and that a rule refuses, with none open, is in Activity only where the bot has access", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  s.commit("bot.update", { botId: BOT, rules: { deny: ["mcp__clawtrate__read_calendar"] } });
+  const { call } = await s.chat();
+  // The bot was set up again since, so what it had on desk no longer counts.
+  s.db.exec("UPDATE bots SET grant_since = (SELECT MAX(since) + 1 FROM connection_grants)");
+  expect((await call("read_calendar", UNNAMED)).text).toMatch(/^Not allowed for this bot/);
+  expect(s.history()).toEqual([["calendar-read", "blocked"]]);
+  expect([s.history(CLUB), s.guesses()]).toEqual([[], []]);
+});
+
+it("#5135: with a team, a run that was only told which account to name can still read someone else's chat", async () => {
+  const s = await setup();
+  addPerson(s.db);
+  for (const address of [DESK, CLUB]) s.grant("calendar-read", "allow", address);
+  const sams = taskIdOf(createTask(s.record, randomUUID(), 4000));
+  s.send(sams, SAMS);
+  const { call } = await s.chat();
+  expect((await call("read_calendar", UNNAMED)).text).toContain(DESK);
+  expect(await call("read_task", { task_id: sams })).toMatchObject({ refused: false });
+});
+
+it("#5135: with a team, a run that read someone else's chat is told no address, whether it names no account or a wrong one", async () => {
+  const s = await setup();
+  addPerson(s.db);
+  for (const address of [DESK, CLUB]) s.grant("calendar-read", "allow", address);
+  const sams = taskIdOf(createTask(s.record, randomUUID(), 4000));
+  s.send(sams, SAMS);
+  const { call } = await s.chat();
+  expect(await call("read_task", { task_id: sams })).toMatchObject({ refused: false });
+  const refused = {
+    refused: true,
+    text: "This run read a chat sam wrote in, so it can't use the owner's connected accounts. The next message can.",
+  };
+  expect(await call("read_calendar", UNNAMED)).toEqual(refused);
+  for (const address of [DESK, CLUB])
+    expect(s.history(address)).toEqual([["calendar-read", "blocked"]]);
+  expect(await call("read_calendar", {}, NOBODY)).toEqual(refused);
+  expect(s.guesses()).toEqual([[BOT, "calendar-read", "blocked"]]);
+});
+
+it("#5135: a named account the bot may not use is refused, and the one open to it isn't used in its place", async () => {
+  const s = await setup();
+  s.grant("calendar-read", "allow", CLUB);
+  const { call } = await s.chat();
+  for (const address of [DESK, NOBODY])
+    expect((await call("read_calendar", {}, address)).refused).toBe(true);
+  expect(s.fake.api).toEqual([]);
+  expect(s.history(CLUB)).toEqual([]);
+});
+
+it("#5135: a call that names no account keeps the one its card showed, whatever is open once the person answers", async () => {
+  const s = await setup();
+  s.grant("draft", "allow", CLUB);
+  const { call, card, cards, answer } = await s.chat();
+  let opened = card();
+  let reply = call("save_gmail_draft", { ...DRAFT, ...UNNAMED });
+  let requestId = await opened;
+  // Another opens beside it: the draft still goes to the one on the card.
+  s.grant("draft", "allow", DESK);
+  answer(requestId, "allow_once");
+  expect(await reply).toMatchObject({ refused: false, text: expect.stringContaining(CLUB) });
+  expect(s.fake.drafts).toHaveLength(1);
+  // The one on the card is closed, and another is the only one open: nothing moves there.
+  s.grant("draft", "off", DESK);
+  opened = card();
+  reply = call("save_gmail_draft", { ...DRAFT, subject: "Later", ...UNNAMED });
+  requestId = await opened;
+  expect(cards().at(-1)).toMatchObject({ prompt: `Save gmail draft: ${CLUB}` });
+  s.grant("draft", "off", CLUB);
+  s.grant("draft", "allow", DESK);
+  answer(requestId, "allow_once");
+  expect((await reply).refused).toBe(true);
+  expect(s.fake.drafts).toHaveLength(1);
+  expect(s.history()).toEqual([]);
+  expect(s.history(CLUB)).toEqual([
+    ["draft", "ok"],
+    ["draft", "blocked"],
+  ]);
+});
+
+it("#5135: a call that names no account is told no address where the chat's words may not use one", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  addPerson(s.db, "sam");
+  const { call, cards } = await s.chat(SAMS);
+  const refused = await call("read_calendar", UNNAMED);
+  expect(refused).toEqual({
+    refused: true,
+    text: expect.stringMatching(/^Not everything said in this task is known to be from the person/),
+  });
+  expect(refused.text).not.toContain(DESK);
+  expect(cards()).toEqual([]);
+  expect(s.fake.api).toEqual([]);
+  expect(s.history()).toEqual([["calendar-read", "blocked"]]);
+});
+
+it("#5135: a call that names no account and that a rule refuses is in Activity under the account it was for", async () => {
+  const s = await setup();
+  s.grant("calendar-read", "allow", CLUB);
+  s.commit("bot.update", { botId: BOT, rules: { deny: ["mcp__clawtrate__read_calendar"] } });
+  s.db.exec("UPDATE bots SET pending = 0, bot_sequence = 0, grant_since = 0");
+  const { call } = await s.chat();
+  expect((await call("read_calendar", UNNAMED)).text).toMatch(/^Not allowed for this bot/);
+  expect(s.history(CLUB)).toEqual([["calendar-read", "blocked"]]);
+  expect([s.history(), s.guesses()]).toEqual([[], []]);
+});
 
 it.each(ALL)(
   "#4249: $tool called once the bot's turn is over is refused with no card, and Activity lists it",
@@ -1061,6 +1357,25 @@ for (const [state, sql] of Object.entries(STATES))
     },
   );
 
+it.each(READS)(
+  "#5239: where someone else wrote, $tool is refused with the way out, also in a chat the bot starts from there, and a new chat may use it",
+  async ({ tool, capability, what }) => {
+    const s = await setup();
+    addPerson(s.db);
+    s.grant(capability);
+    const there = await s.chat();
+    s.send(there.taskId, SAMS);
+    const text = `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here. They can ask you in a new chat with you.`;
+    expect(await there.call(tool)).toEqual({ refused: true, text });
+    const started = await s.start(there, BOT);
+    expect(started.taskId).not.toBe(there.taskId);
+    expect(await started.call(tool)).toEqual({ refused: true, text });
+    expect(started.cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+    expect(await (await s.chat()).asksTo(tool)).toBe(true);
+  },
+);
+
 it.each(ALL)(
   "#4249: where someone else wrote, $tool answers alike for an account the bot may use and for a guess",
   async ({ tool, capability, what, input }) => {
@@ -1069,7 +1384,7 @@ it.each(ALL)(
     s.grant(capability, capability === "send" ? "ask" : "allow");
     const { taskId, call, cards } = await s.chat();
     s.send(taskId, SAMS);
-    const text = `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here.`;
+    const text = `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here. They can ask you in a new chat with you.`;
     for (const address of [DESK, CLUB, NOBODY])
       expect(await call(tool, input, address)).toEqual({ refused: true, text });
     expect(cards()).toEqual([]);
@@ -1090,4 +1405,290 @@ it("#4249: a bot hears that an account needs the owner to reconnect it only for 
   expect((await call("read_gmail")).text).toBe(
     "No Google account lets you read Gmail. The owner can turn it on in Settings › Connections.",
   );
+});
+
+const WHOLE = {
+  to: ["ferry@example.com", "harbour.office@example.com"],
+  cc: ["dock@example.com"],
+  subject: "Berths for Monday",
+  body: "Hello,\n\nThe quay is free from nine.\n\nOtto",
+};
+/** Words only the draft holds. */
+const DRAFT_WORDS = ["harbour.office@", "dock@", "Berths for Monday", "The quay is free"];
+
+it("#5153: the card of a draft holds the whole draft and the account it is for, also when the call named none", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const { cc: _cc, ...uncopied } = WHOLE;
+  for (const [account, draft, cc] of [
+    [DESK, WHOLE, WHOLE.cc],
+    [` ${DESK.toUpperCase()} `, WHOLE, WHOLE.cc],
+    [undefined, uncopied, []],
+  ] as const) {
+    const opened = card();
+    const reply = call("save_gmail_draft", { ...draft, account });
+    const requestId = await opened;
+    expect(cards().at(-1)!.action).toEqual({ kind: "access", draft: { from: DESK, ...draft, cc } });
+    answer(requestId, "decline");
+    expect((await reply).refused).toBe(true);
+  }
+  expect(s.fake.drafts).toEqual([]);
+});
+
+it("#5153: the card of a draft shows each field the tool takes, so a new one can't be left off it", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  const { from: _from, ...shown } = cards()[0]!.action!.draft!;
+  const { input } = googleTools(s.use).find(({ name }) => name === "save_gmail_draft")!;
+  // `account` is the card's `from`.
+  expect(["account", ...Object.keys(shown)].sort()).toEqual(Object.keys(input).sort());
+  answer(requestId, "decline");
+  await reply;
+});
+
+/** The draft Gmail was given, read back from its message. */
+function savedDraft(raw: string) {
+  const message = Buffer.from(raw, "base64url").toString();
+  const at = message.indexOf("\r\n\r\n");
+  const fields = message
+    .slice(0, at)
+    .replaceAll("\r\n ", " ")
+    .split("\r\n")
+    .map((line) => line.split(/: (.*)/s).slice(0, 2) as [string, string]);
+  const of = (name: string) => fields.find(([each]) => each === name)?.[1];
+  const words = [...(of("Subject") ?? "").matchAll(/=\?UTF-8\?B\?([^?]+)\?=/g)];
+  return {
+    names: fields.map(([name]) => name),
+    to: of("To")!.split(", "),
+    cc: of("Cc")?.split(", ") ?? [],
+    subject: words.length
+      ? words.map(([, word]) => Buffer.from(word!, "base64").toString()).join("")
+      : of("Subject"),
+    body: Buffer.from(message.slice(at + 4), "base64").toString(),
+  };
+}
+
+it("#5153: what is saved is what the card showed, to the character, with nothing in it that is never drawn", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const written = {
+    ...WHOLE,
+    // A direction override and a zero-width space, as escapes: neither is ever drawn.
+    subject: "Prix d\u2019\u00e9t\u00e9 \u202e\ud83c\udf0a\nMonday",
+    body: "Hello\u200b,\r\n\r\n\tNine  to five.  \nIt\u2019s \u20ac40 \ud83c\udf0a\u202e.\n",
+  };
+  const opened = card();
+  const reply = call("save_gmail_draft", written);
+  const requestId = await opened;
+  const { from, ...shown } = cards()[0]!.action!.draft!;
+  expect(from).toBe(DESK);
+  expect(shown).toEqual({
+    ...WHOLE,
+    subject: "Prix d\u2019\u00e9t\u00e9 \ud83c\udf0a Monday",
+    body: "Hello,\n\n\tNine  to five.  \nIt\u2019s \u20ac40 \ud83c\udf0a.\n",
+  });
+  answer(requestId, "allow_once");
+  expect(await reply).toMatchObject({ refused: false });
+  expect(s.fake.drafts).toHaveLength(1);
+  expect(savedDraft(s.fake.drafts[0]!)).toEqual({
+    ...shown,
+    // An email's lines end in CRLF.
+    body: shown.body.replaceAll("\n", "\r\n"),
+    names: ["To", "Cc", "Subject", "MIME-Version", "Content-Type", "Content-Transfer-Encoding"],
+  });
+});
+
+it("#5153: a bot with Full access saves a draft with no card", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, cards } = await s.chat(OWNERS, false);
+  expect(await call("save_gmail_draft", WHOLE)).toMatchObject({ refused: false });
+  expect(cards()).toEqual([]);
+  expect(savedDraft(s.fake.drafts[0]!)).toMatchObject({
+    to: WHOLE.to,
+    cc: WHOLE.cc,
+    subject: WHOLE.subject,
+  });
+});
+
+it.each([
+  { what: "something that is no plain address", cc: ["Dock <dock@example.com>"] },
+  {
+    what: "more people than Gmail is given at once",
+    cc: Array.from({ length: 20 }, (_, n) => `berth${n}@example.com`),
+  },
+])("#5153: a draft to $what is refused with no card, and Activity lists it", async ({ cc }) => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, cards } = await s.chat();
+  expect(await call("save_gmail_draft", { ...WHOLE, cc })).toEqual({
+    refused: true,
+    text: "Each address must be a plain address, such as name@example.com, with at most 20 in To and Cc together.",
+  });
+  expect(cards()).toEqual([]);
+  expect(s.fake.drafts).toEqual([]);
+  expect(s.history()).toEqual([["draft", "blocked"]]);
+});
+
+it("#5153: a skipped card saves nothing", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { turnId, call, card, cards, passOn } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  s.commit("request.skip", { turnId, requestId }, OWNERS);
+  passOn(requestId, "decline");
+  expect((await reply).refused).toBe(true);
+  expect(cards()[0]!.status).not.toBe("open");
+  expect(s.fake.drafts).toEqual([]);
+});
+
+it("#5153: a yes saves nothing once the address on the card is another account's", async () => {
+  const s = await setup();
+  for (const address of [DESK, CLUB]) s.grant("draft", "allow", address);
+  const [desk, club] = [s.idOf(DESK), s.idOf(CLUB)];
+  const { call, card, answer } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  const rename = s.db.prepare("UPDATE connections SET address = ? WHERE id = ?");
+  rename.run(NOBODY, desk);
+  rename.run(DESK, club);
+  s.fake.api.length = 0;
+  answer(requestId, "allow_once");
+  expect(await reply).toEqual({ refused: true, text: CHANGED });
+  expect(s.fake.api).toEqual([]);
+});
+
+/** An app that says it shows `shows`, following the chat. */
+async function following(port: number, credential: string, taskId: string, shows: Frame) {
+  const peer = await connect(port);
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+  expect(await peer.call("connection.understands", shows)).toMatchObject({
+    ok: true,
+    value: shows,
+  });
+  peer.send({ t: "follow", stream: "task", taskId });
+  return peer;
+}
+/** The request as `peer` is sent it, in a snapshot or in an event. */
+async function sentOf(peer: Peer, requestId: string): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    const { requests = [], events = [] } = frame as {
+      requests?: Frame[];
+      events?: { kind: string; payload: Frame }[];
+    };
+    const found =
+      requests.find(({ id }) => id === requestId) ??
+      events.find(
+        ({ kind, payload }) => kind === "request.changed" && payload.requestId === requestId,
+      )?.payload;
+    if (found !== undefined) return found;
+  }
+}
+
+const BOTH = { mail: true, drafts: true };
+
+it("#5153: a draft's words go where an email's do: to each app of their person in the chat that shows both, as the card opens and in a later snapshot, and to no other", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const marked = addDevice(s.record, s.db, null, ["read", "operate", "manage"], true);
+  const { port } = await serve(s.record);
+  const { taskId, call, card, cards, answer } = await s.chat();
+  const join = async () => ({
+    seeing: [
+      await following(port, SECRET, taskId, BOTH),
+      await following(port, marked, taskId, BOTH),
+    ],
+    older: [
+      await following(port, SECRET, taskId, {}),
+      await following(port, marked, taskId, { mail: true }),
+      await following(port, marked, taskId, { drafts: true }),
+      await following(port, marked, taskId, { mail: false, drafts: true }),
+    ],
+  });
+  const before = await join();
+  for (const peer of [...before.seeing, ...before.older])
+    while ((await peer.next()).t !== "task.snapshot");
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  const action = { kind: "access", draft: { from: DESK, ...WHOLE } };
+  const { prompt } = cards()[0]!;
+  expect(prompt).toBe(`Save gmail draft: ${DESK}`);
+  for (const { seeing, older } of [before, await join()]) {
+    for (const peer of seeing)
+      expect(await sentOf(peer, requestId)).toMatchObject({ prompt, action });
+    for (const peer of older) {
+      // As before drafts had a card of their own: the same words, with Allow and Decline.
+      const told = await sentOf(peer, requestId);
+      expect(told).toMatchObject({
+        prompt,
+        status: "open",
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Decline" },
+        ],
+      });
+      expect(told).not.toHaveProperty("action");
+      for (const words of DRAFT_WORDS) expect(peer.texts.join("\n")).not.toContain(words);
+    }
+  }
+  // Nor is a draft in the list of chats, which every app has.
+  const listed = JSON.stringify(s.record.shell());
+  expect(listed).toContain(requestId);
+  for (const words of [...DRAFT_WORDS, '"kind":"access"']) expect(listed).not.toContain(words);
+  answer(requestId, "decline");
+  await reply;
+});
+
+it("#5153: an app that isn't sent the draft can still allow it", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { port } = await serve(s.record);
+  const { taskId, turnId, call, card, passOn } = await s.chat();
+  const older = await following(port, SECRET, taskId, {});
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  older.send({
+    t: "command",
+    id: randomUUID(),
+    kind: "request.answer",
+    payload: { turnId, requestId, answer: { optionId: "allow_once" } },
+  });
+  let taken: Frame;
+  do taken = await older.next();
+  while (taken.t !== "result");
+  expect(taken).toMatchObject({ ok: true });
+  passOn(requestId, "allow_once");
+  expect(await reply).toMatchObject({ refused: false });
+  expect(s.fake.drafts).toHaveLength(1);
+});
+
+it("#5153: a push about a draft says none of its words", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const heard: string[] = [];
+  const stop = s.record.subscribe((event) => {
+    if (event.kind === "request.changed" && (event.payload as Frame).status === "open")
+      heard.push(String(s.record.view((state) => briefOf(event, state, "approval"))));
+  });
+  onTestFinished(stop);
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  expect(cards()).toHaveLength(1);
+  expect(heard).toEqual(["Needs your approval."]);
+  answer(requestId, "decline");
+  await reply;
 });

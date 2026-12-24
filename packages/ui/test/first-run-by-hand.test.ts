@@ -154,3 +154,18 @@ describe("More agents", () => {
     expect(foldedAgents(rows({ kiro: "ready" }), { kiro: false })).toEqual([]);
   });
 });
+
+it("#5255: with no program on the computer, the welcome says which plans bots run on; with one there, or a look still going, it doesn't", () => {
+  const none = { claude: "not-found", codex: "not-found" } as const;
+  expect(page("not-found", true, none)).toContain(W.leadNone);
+  expect(page("not-found", true, none)).not.toContain(W.lead);
+  for (const html of [
+    page("not-found", true, { ...none, codex: "not-signed-in" }),
+    page("ready", true, none),
+    page("looking", true, none),
+    page("not-found", true, { ...none, claude: "unchecked" }),
+  ]) {
+    expect(html).toContain(W.lead);
+    expect(html).not.toContain(W.leadNone);
+  }
+});

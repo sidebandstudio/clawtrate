@@ -7,6 +7,7 @@ import {
   type ClawtrateBridge,
   type WebSocketLike,
 } from "@clawtrate/core";
+import { desktopServices } from "../preload/speech-services.ts";
 
 /**
  * Bridge over a WebSocket to the web preview host. The host keeps the gateway
@@ -14,7 +15,43 @@ import {
  */
 export async function createWebBridge(): Promise<ClawtrateBridge> {
   const bridge = await remoteBridge();
-  return import.meta.env.MODE === "engine-test" ? withScriptedCall(bridge) : bridge;
+  return import.meta.env.MODE === "engine-test"
+    ? withSpeechHost(withAskedSettings(withScriptedCall(bridge)))
+    : bridge;
+}
+
+/** An end-to-end check asks this page's own settings through a global, as the desktop's main does. */
+function withAskedSettings(bridge: ClawtrateBridge): ClawtrateBridge {
+  const page = globalThis as { clawtrateAppSetting?: unknown };
+  bridge.onAppSetting = (answer) => {
+    page.clawtrateAppSetting = answer;
+    return () => delete page.clawtrateAppSetting;
+  };
+  return bridge;
+}
+
+/**
+ * The page's side of the speech services, as the desktop's preload has it, on a page whose
+ * end-to-end check runs the main process's side (`clawtrateSpeechHost`). Nothing here listens.
+ */
+function withSpeechHost(bridge: ClawtrateBridge): ClawtrateBridge {
+  const page = globalThis as {
+    clawtrateSpeechHost?: (...args: unknown[]) => Promise<unknown>;
+    clawtrateSpeechSaid?: (now: unknown) => void;
+  };
+  const host = page.clawtrateSpeechHost;
+  if (!host) return bridge;
+  const ipc = {
+    invoke: (_channel: string, ...args: unknown[]) => host(...args),
+    on: (_channel: string, heard: (event: null, now: unknown) => void) =>
+      (page.clawtrateSpeechSaid = (now) => heard(null, now)),
+  } as unknown as Parameters<typeof desktopServices>[0];
+  bridge.speech = {
+    ...scriptedCallSpeech({}),
+    choice: { on: () => false, set: () => {}, subscribe: () => () => {} },
+    services: desktopServices(ipc, () => true),
+  };
+  return bridge;
 }
 
 /**

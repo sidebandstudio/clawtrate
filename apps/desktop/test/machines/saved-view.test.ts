@@ -404,6 +404,20 @@ describe("the saved views on disk", () => {
     ]);
   });
 
+  it("#4187: keeps the service a message came through, so a kept chat names its account as the live one does", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const items: TranscriptItem[] = [
+      { ...text("u0", "user", "Hello"), via: "slack" },
+      { ...text("u1", "user", "Hi"), via: "elsewhere" as "slack" },
+      text("u2", "user", "Hm"),
+    ];
+    views.keep(PAIRING, live({ a: chat("a", items) }), "a", new Map([["a", null]]));
+    await views.flush();
+    const kept = (await savedViews(dir, testBox()).load(PAIRING))!.chat!.items;
+    expect(kept.map((each) => each.via)).toEqual(["slack", undefined, undefined]);
+  });
+
   it("#3617: keeps that a bot takes none of the person's messages, so its chat opens without the box", async () => {
     const dir = tempDir("views-");
     const views = savedViews(dir, testBox(), { writeMs: 5 });
@@ -420,6 +434,24 @@ describe("the saved views on disk", () => {
       ["shut", true],
       ["open", undefined],
     ]);
+  });
+
+  it("#3617: keeps that this person makes no bot, so an engine with none offers them no New bot at start", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const opening = {
+      ...initialState,
+      connection: { ...initialState.connection, status: "connecting" as const },
+    };
+    const none = { ...live({}, []), bots: [], tasksByBot: {} };
+    const shown = async (state: ClawtrateState) => {
+      views.keep(PAIRING, state, null);
+      await views.flush();
+      const kept = (await savedViews(dir, testBox()).load(PAIRING))!;
+      return [kept.cantMakeBots, withSaved(opening, kept)!.cantMakeBots];
+    };
+    expect(await shown({ ...none, cantMakeBots: true })).toEqual([true, true]);
+    expect(await shown(none)).toEqual([undefined, undefined]);
   });
 
   it("F-104 moves a chat's start only once it was written", async () => {

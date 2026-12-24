@@ -2,6 +2,8 @@
 // and replaced only by a new one, the old one staying as an ordinary task.
 import { randomUUID } from "node:crypto";
 import type { EngineRecord } from "../record.ts";
+import { lineIn } from "../turns/commands.ts";
+import { nextMain } from "../turns/speaker.ts";
 import type { Decider, NewEvent } from "../types.ts";
 
 /** Why a main task is not archived or deleted. */
@@ -16,7 +18,10 @@ export const mainTaskCreated = (botId: string, taskId: string): NewEvent => ({
 });
 
 export const MAIN_TASK_DECIDERS: Record<string, Decider> = {
-  /** The bot's main task becomes an ordinary one, with all it had, and a new one is made. */
+  /**
+   * The bot's main task becomes an ordinary one, with all it had, and a new one is made, which with a
+   * team stays the same person's (`nextMain`).
+   */
   "task.main.new"(state, command, newId) {
     const { botId } = command.payload;
     const bot = typeof botId === "string" ? state.bot(botId) : undefined;
@@ -25,7 +30,12 @@ export const MAIN_TASK_DECIDERS: Record<string, Decider> = {
     const old = state.mainTask(bot.id);
     const demoted: NewEvent[] =
       old === undefined ? [] : [{ kind: "task.demoted", taskId: old.id, payload: {} }];
-    return { events: [...demoted, mainTaskCreated(bot.id, newId())], effects: [] };
+    const { whose, said } = nextMain(state, old?.id, command.from);
+    const taskId = newId();
+    const { payload, ...made } = mainTaskCreated(bot.id, taskId);
+    const line = said === undefined ? [] : [lineIn(state, taskId, said, newId())];
+    const events = [...demoted, { ...made, payload: { ...payload, ...whose } }, ...line];
+    return { events, effects: [] };
   },
 
   /** The engine's own, at start: every bot without a main task gets one. */

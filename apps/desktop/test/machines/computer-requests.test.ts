@@ -36,6 +36,7 @@ import {
   engineBox,
   PKG,
   seedBox,
+  showingNoKey,
   until,
   type Say,
 } from "./engine-box.ts";
@@ -102,6 +103,9 @@ const standHere = (
   rename: async () => ({ refused: "not-allowed" }),
   add,
   remove: async () => ({ refused: "not-allowed" }),
+  offersOnlyHere: () => false,
+  forget: async () => ({ refused: "not-allowed" }),
+  mayBeGone: () => false,
   stoppedAt: () => "unknown",
 });
 
@@ -132,7 +136,17 @@ describe("#3873: the requests the Mac app carries out", () => {
     expect(carriedAction({ requestId: id, action: "remove", computer, kind: "code" })).toEqual({
       ...{ action: "remove", computer, kind: "code" },
     });
+    expect(carriedAction({ requestId: id, action: "removal", computer, here: true })).toEqual({
+      ...{ action: "removal", computer, here: true },
+    });
+    expect(carriedAction({ requestId: id, action: "forget", computer })).toEqual({
+      ...{ action: "forget", computer },
+    });
     for (const refused of [
+      { requestId: id, action: "removal", computer, here: false },
+      { requestId: id, action: "remove", computer, kind: "ssh", here: true },
+      { requestId: id, action: "forget" },
+      { requestId: id, action: "forget", computer, kind: "ssh" },
       { requestId: id, action: "removal" },
       { requestId: id, action: "removal", computer, kind: "ssh" },
       { requestId: id, action: "remove", computer, kind: "here" },
@@ -180,7 +194,7 @@ describe("#3873: the requests the Mac app carries out", () => {
       home("home-1", "mini-2", "ssh"),
     ];
     carryOn(stand.client, "this-mac", standHere(homes, again));
-    expect(await stand.ask({ requestId: "r1", action: "forget", computer: "home-1" })).toEqual({
+    expect(await stand.ask({ requestId: "r1", action: "move", computer: "home-1" })).toEqual({
       refused: "not-allowed",
     });
     // Its name, an address, or either entry of This Mac: none is in the list it names computers from.
@@ -539,6 +553,20 @@ describe("#3873: a computer brought back as its page does it, when a bot asks", 
     expect(code.presses).toEqual({ connectAgain: 0, cancel: 0, retry: 0 });
   });
 
+  it("#4551: a computer that didn't show its key needs the person, however it was added", async () => {
+    const keyFound = "other" as const;
+    const byCode = { ...home("home-2", "pi", "code"), keyFound };
+    const listed = { ...standRuntime(byCode).runtime, homeClients: () => new Map() };
+    expect(await computersHere(listed, 5_000).connectAgain(byCode, unheard)).toEqual({
+      outcome: "needs-person",
+      name: "pi",
+    });
+    const { runtime, triedOnce } = standRuntime(away);
+    const said = computersHere(runtime, 5_000).connectAgain(away, unheard);
+    triedOnce({ why: "key", found: "other" }, true);
+    expect(await said).toEqual({ outcome: "needs-person", name: "mini-2" });
+  });
+
   it("#3873: it says the app keeps trying only while it does, and that a computer didn't answer only when it didn't", async () => {
     for (const [failed, goOn, answered] of [
       [{ state: "unreachable" }, false, false],
@@ -684,6 +712,7 @@ async function besideBox(say: Say = {}, boxed?: Parameters<typeof engineBox>[0])
     pkg: PKG,
     deviceName: "Studio Mac",
     retryFirstMs: 50,
+    open: showingNoKey(),
   });
   onTestFinished(() => runtime.close());
   return { runtime, fake, box };
@@ -1133,6 +1162,81 @@ describe("#3873: a bot's removal of a computer, as the app makes it", () => {
     forget.mockRejectedValueOnce(new Error("closed"));
     expect(await here.remove(CODE)).toEqual({
       ...{ outcome: "not-removed", name: "Studio", stop: "unknown" },
+    });
+  });
+
+  it("#3873: one is only taken off the list where its page offers that, looked at again when it is done, and never for another computer's engine", async () => {
+    const here = standHere([SSH, CODE]);
+    let offered = true;
+    here.offersOnlyHere = ({ id }) => offered && id === "home-1";
+    here.forget = async ({ name, kind }) => ({ removed: { name, kind: kind as "ssh" } });
+    const [forget, remove] = [vi.spyOn(here, "forget"), vi.spyOn(here, "remove")];
+    const [own, away] = [standClient(), standClient()];
+    carryOn(own.client, "this-mac", here);
+    carryOn(away.client, "elsewhere", here);
+    let sent = 0;
+    const asks = (stand: typeof own, asked: object) =>
+      stand.ask({ requestId: `r${(sent += 1)}`, computer: "home-1", ...asked });
+    const removal = { name: "Office", kind: "ssh" };
+    here.stoppedAt = () => "reach";
+    // Where it failed is said only where that is asked.
+    expect(await asks(own, { action: "removal" })).toEqual({ removal });
+    expect(await asks(own, { action: "removal", here: true })).toEqual({
+      removal: { ...removal, failed: "reach" },
+    });
+    // An earlier try got no answer: that one couldn't be reached since doesn't say it is there.
+    here.mayBeGone = () => true;
+    expect(await asks(own, { action: "removal", here: true })).toEqual({
+      removal: { ...removal, failed: "unknown" },
+    });
+    for (const asked of [{ action: "removal", here: true }, { action: "forget" }])
+      expect(await asks(away, asked)).toEqual({ refused: "elsewhere" });
+    const changed = { refused: "changed" };
+    expect(await asks(own, { action: "forget", computer: "home-2" })).toEqual(changed);
+    offered = false;
+    expect(await asks(own, { action: "removal", here: true })).toEqual({ removal });
+    expect(await asks(own, { action: "forget" })).toEqual(changed);
+    expect(forget).not.toHaveBeenCalled();
+    offered = true;
+    expect(await asks(own, { action: "forget" })).toEqual({ removed: removal });
+    expect(forget).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("#3873: its page offers that for one over SSH whose Remove failed, and it is the page's own button", async () => {
+    const { runtime, set } = standRuntime(SSH);
+    const forgetHere = vi.fn(async () => ({ state: "removed" }));
+    const here = computersHere(Object.assign(runtime, { forgetHere }));
+    const last = (id: string, removal: object | null) =>
+      set((now) => ({
+        ...now,
+        connection: {
+          ...now.connection,
+          machine: { ...now.connection.machine!, list: [{ id, removal } as KeptMachineEntry] },
+        },
+      }));
+    expect(here.offersOnlyHere(SSH)).toBe(false);
+    for (const [removal, offered, stop, unsure] of [
+      [null, false, "unknown", false],
+      [{ state: "remove-failed", at: "reach" }, true, "reach", false],
+      [{ state: "remove-failed", at: "reach", unsure: true }, true, "reach", true],
+      [{ state: "remove-failed", at: "no-answer" }, true, "unknown", true],
+      [{ state: "unconfirmed" }, true, "unknown", true],
+      // Only the list couldn't be written: its page has only the same try again.
+      [{ state: "save-failed" }, false, "list", false],
+    ] as const) {
+      last("home-1", removal);
+      expect(here.offersOnlyHere(SSH), JSON.stringify(removal)).toBe(offered);
+      expect(here.stoppedAt(SSH), JSON.stringify(removal)).toBe(stop);
+      expect(here.mayBeGone(SSH), JSON.stringify(removal)).toBe(unsure);
+    }
+    last("home-2", { state: "remove-failed", at: "reach" });
+    expect(here.offersOnlyHere(CODE)).toBe(false);
+    expect(await here.forget(SSH)).toEqual({ removed: { name: "Office", kind: "ssh" } });
+    expect(forgetHere.mock.calls).toEqual([["home-1"]]);
+    forgetHere.mockResolvedValueOnce({ state: "save-failed" });
+    expect(await here.forget(SSH)).toEqual({
+      ...{ outcome: "not-removed", name: "Office", stop: "list" },
     });
   });
 

@@ -3,6 +3,7 @@
 // line in the new bot's chat while that request wasn't sent and the chat already holds messages.
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useClippedText } from "../clipped-text.ts";
 import {
   FILL_EXAMPLE,
@@ -47,13 +48,6 @@ export function FirstRequestField({
     if (given && document.activeElement === field.current)
       line.current?.scrollIntoView?.({ block: "nearest" });
   }, [request, given]);
-  // First setup's field is one line until more is typed: it takes the height of its words.
-  useLayoutEffect(() => {
-    const typed = field.current;
-    if (!grow || !typed) return;
-    typed.style.height = "auto";
-    typed.style.height = `${typed.scrollHeight}px`;
-  }, [grow, request]);
   // Arriving with a request already written, as on again from the step before: its line in view.
   useLayoutEffect(() => {
     if (given) line.current?.scrollIntoView?.({ block: "nearest" });
@@ -71,16 +65,14 @@ export function FirstRequestField({
             data-size="sm"
             disabled={disabled}
             onClick={() => {
-              onChange(FIRST_REQUEST_EXAMPLE);
+              flushSync(() => onChange(FIRST_REQUEST_EXAMPLE));
               // Ready to edit, at its end.
-              requestAnimationFrame(() => {
-                const filled = field.current;
-                if (!filled) return;
-                filled.focus();
-                filled.setSelectionRange(filled.value.length, filled.value.length);
-                // The line under it says what each button sends: keep it in view too.
-                line.current?.scrollIntoView?.({ block: "nearest" });
-              });
+              const filled = field.current;
+              if (!filled) return;
+              filled.focus();
+              filled.setSelectionRange(filled.value.length, filled.value.length);
+              // The line under it says what each button sends: keep it in view too.
+              line.current?.scrollIntoView?.({ block: "nearest" });
             }}
           >
             {FILL_EXAMPLE}

@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { BotHome, ConnectionState } from "@clawtrate/core";
 import { LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
+import { homeInside } from "./computer-title.ts";
+import { homeLabel } from "./format.ts";
 import { IDENTITY_WAIT_MS } from "./stamp.ts";
 
 /** The window's machines, as the sidebar has them; `botHomes` is undefined while there is one. */
@@ -44,7 +46,7 @@ export function chatLinkWaitsFor(
   const home = botHomes?.find((each) => each.gatewayId === delivery.link.gateway);
   if (!chatLinkWaits(delivery, botHomes) && (read || (home && (!home.current || home.ended))))
     return undefined;
-  if (home) return home.name;
+  if (home) return homeInside(home);
   return !botHomes && connection.gatewayId === delivery.link.gateway ? LINK_WORDS.here : null;
 }
 
@@ -63,7 +65,7 @@ export function chatLinkUnready(
     // `chatLinkTarget` says that it isn't connected.
     if (!home.connected) return null;
     const listed = home.current ? read : home.bots.length > 0;
-    return listed ? null : LINK_WORDS.unread(home.name);
+    return listed ? null : LINK_WORDS.unread(homeLabel(home));
   }
   if (botHomes)
     return botHomes.some((each) => !each.gatewayId && !each.ended) ? LINK_WORDS.unknown : null;

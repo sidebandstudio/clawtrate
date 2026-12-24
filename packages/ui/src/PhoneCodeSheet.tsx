@@ -4,12 +4,15 @@
 // one: the page that holds the code makes it, and says when a phone joined with it, so this
 // computer's sheet and a machine's page draw the same sheet. Drawn inside a `Dialog`.
 
+import type { ConnectionState } from "@clawtrate/core";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toQR } from "toqr";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
+import { OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 
 /** The QR code as one SVG path, with a quiet zone of four modules, drawn here on the device. */
 export function PhoneQr({
@@ -52,7 +55,18 @@ export type ShownPhoneCode = {
   qr: string;
   leads: PhoneCodeLeads;
   expiresAtMs: number;
+  /**
+   * The phone waits to be marked as the owner's once it has joined: the computer as that phone
+   * lists it, "" where it has told no name.
+   */
+  marksOn?: string | undefined;
 };
+
+/** `marksOn` of a code, on the engine that made it. */
+export const marksOnOf = (
+  code: { waitsForMark?: true },
+  connection: Pick<ConnectionState, "gatewayName">,
+): string | undefined => code.waitsForMark && shownComputer(connection.gatewayName ?? "");
 
 /** The phone that joined with the code on screen, as the engine named it. */
 export type JoinedPhone = { deviceId: string; name: string };
@@ -125,7 +139,7 @@ export function PhoneSheetHead({
 }
 
 /** Whether `expiresAtMs` has passed, told the moment it does. */
-function useExpired(expiresAtMs: number): boolean {
+export function useExpired(expiresAtMs: number): boolean {
   const [passed, setPassed] = useState<number | null>(null);
   useEffect(() => {
     const timer = setTimeout(() => setPassed(expiresAtMs), Math.max(0, expiresAtMs - Date.now()));
@@ -212,6 +226,11 @@ export function PhoneCodeSheet({
           <p className="phone-sheet-line" data-testid="phone-leads">
             {W.leads(code.leads, code.expiresAtMs)}
           </p>
+          {code.marksOn !== undefined && (
+            <p className="phone-sheet-line" data-testid="phone-marks">
+              {OWN_MARK_WORDS.onceJoined(code.marksOn)}
+            </p>
+          )}
           <div className="b-actions phone-sheet-foot">
             <CopyCode link={code.link} />
             {newCode(false)}
@@ -231,6 +250,7 @@ export function PhoneCodeSheet({
           <JoinedPanel
             phone={joined}
             machine={machine}
+            marksOn={code.marksOn}
             removal={removal}
             onRemove={() => {
               // Asked first once; after a failure, Try again removes at once.
@@ -262,12 +282,15 @@ export function PhoneCodeSheet({
 export function JoinedPanel({
   phone,
   machine,
+  marksOn,
   removal,
   onRemove,
   onDone,
 }: {
   phone: JoinedPhone;
   machine: string;
+  /** As its code had it (`ShownPhoneCode`). */
+  marksOn?: string | undefined;
   removal: "removing" | "failed" | null;
   onRemove: () => void;
   onDone: () => void;
@@ -279,7 +302,9 @@ export function JoinedPanel({
           <CheckIcon />
         </span>
         <p className="phone-sheet-scan">{W.joined(phone.name)}</p>
-        <p className="phone-sheet-line">{W.joinedLine(machine)}</p>
+        <p className="phone-sheet-line">
+          {marksOn === undefined ? W.joinedLine(machine) : OWN_MARK_WORDS.onIPhone(marksOn)}
+        </p>
       </div>
       {removal === "failed" ? (
         <p className="phone-stop" role="alert" data-testid="phone-remove-failed">

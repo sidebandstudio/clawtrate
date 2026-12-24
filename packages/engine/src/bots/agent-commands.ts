@@ -5,7 +5,9 @@
 // up each time the list differs.
 import type { DatabaseSync } from "node:sqlite";
 import { agentCommands, isCommandName, type AgentCommand } from "@clawtrate/agents";
+import { settingWritten } from "../setting-written.ts";
 import type { Decider, Payload, Projector, Reader, StateView } from "../types.ts";
+import { ownSkillKey, skillGone } from "./skill-changes.ts";
 
 /** What the list was reported under: the bot's agent and subscription. */
 export const underOf = (agent: string, subscription: string): string =>
@@ -45,7 +47,11 @@ export const BOT_COMMANDS_DECIDERS: Record<string, Decider> = {
     }
     const touched = state.madeDepth(botId) > 0 ? [{ kind: "bot.touched", payload: { botId } }] : [];
     return {
-      events: [{ kind: "bot.skill.archived", payload: { botId, name } }, ...touched],
+      events: [
+        skillGone(botId, name),
+        ...settingWritten(state, ownSkillKey(botId, name), command.id),
+        ...touched,
+      ],
       effects: [],
     };
   },

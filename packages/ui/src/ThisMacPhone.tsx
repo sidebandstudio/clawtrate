@@ -26,6 +26,7 @@ import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { machineName } from "./format.ts";
 import { isTailscaleHost } from "./OtherComputer.tsx";
 import {
+  marksOnOf,
   PhoneCodeSheet,
   PhoneSheetHead,
   usePressOnAsk,
@@ -616,6 +617,7 @@ export function ThisMacPhoneSheet({
                   host: screen.host,
                 },
           expiresAtMs: screen.code.expiresAtMs,
+          marksOn: marksOnOf(screen.code, connection),
         }
       : null;
   const joined = useJoinedPhone(

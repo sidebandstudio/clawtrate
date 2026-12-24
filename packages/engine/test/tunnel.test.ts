@@ -1,6 +1,7 @@
 // The tunnel: a look at Tailscale, an entry added for the engine's port and removed again, and the
 // port kept between starts. Tailscale is always a stand-in here, written from its documentation.
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -35,6 +36,7 @@ import { PORT_TAKEN_EXIT } from "../src/bin.ts";
 import { createTunnel, readTunnelRecord, TUNNEL_REQUEST_MS } from "../src/tunnel/tunnel.ts";
 import {
   connect,
+  freePort,
   heldAfter,
   listenOn,
   manualClock,
@@ -524,6 +526,8 @@ async function engineWith(state?: Stand, home = join(tempDir("engine-"), "home")
     agents: new Map(),
     env: {},
     clock: manualClock(),
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(home) && { port: await freePort() }),
     ...(state && { tunnel: state.starter }),
   });
   onTestFinished(() => engine.close());

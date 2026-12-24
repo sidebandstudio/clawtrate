@@ -46,6 +46,7 @@ import type {
   FollowCursor,
   FollowResult,
   Message,
+  ModelsThere,
   NewEvent,
   Payload,
   Projector,
@@ -137,6 +138,8 @@ export class EngineRecord {
       stop?: () => void;
     }
   >();
+  /** The models an agent's program lists on another computer (`MachineHub.models`). */
+  modelsThere: ModelsThere = () => undefined;
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -275,11 +278,7 @@ export class EngineRecord {
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
-        tasks: withTeamChats(
-          this.#db,
-          stateView(this.#db, this.#botsRoot, this.pendingMail),
-          shellTasks(this.#db, computer),
-        ),
+        tasks: withTeamChats(this.#db, this.#state(this.#db), shellTasks(this.#db, computer)),
         bots: withLastUse(
           this.#db,
           withArchivedTasks(
@@ -312,7 +311,8 @@ export class EngineRecord {
     return Object.fromEntries(
       Object.entries(READERS).map(([kind, reader]) => [
         kind,
-        (payload: Payload) => transaction(this.#db, () => reader(this.#db, payload), "DEFERRED"),
+        (payload: Payload) =>
+          transaction(this.#db, () => reader(this.#db, payload, this.#state(this.#db)), "DEFERRED"),
       ]),
     );
   }
@@ -343,10 +343,30 @@ export class EngineRecord {
 
   /**
    * The device sessions and the sharing switch, which no command or event touches; a mark is
-   * written with what it turns off (`markDevice`).
+   * written with what it turns off (`markDevice`), and a person who joins with their first device.
    */
   deviceRows(): DeviceRows {
-    return { ...deviceRows(this.#db), setOwnerDevice: (id, mine) => this.markDevice(id, mine) };
+    const rows = deviceRows(this.#db);
+    return {
+      ...rows,
+      setOwnerDevice: (id, mine) => this.markDevice(id, mine),
+      insert: (row, joins) => {
+        if (joins === undefined) return rows.insert(row);
+        const refused = new Error("They can't join.");
+        const { id, personId, createdAt: at } = row;
+        const payload = { personId, ...joins };
+        try {
+          this.#commit({ id: `person-join:${id}`, kind: "person.join", payload, at }, (result) => {
+            if (result.receipt.status !== "accepted") throw refused;
+            rows.insert(row);
+          });
+        } catch (error) {
+          if (error === refused) return false;
+          throw error;
+        }
+        return true;
+      },
+    };
   }
 
   /**
@@ -562,12 +582,17 @@ export class EngineRecord {
       .run(botId, name, at);
   }
 
-  /** The machines bots work on that some bot works on, by their sessions' ids. */
+  /** The machines some bot works on, or was allowed something for good on, by their sessions' ids. */
   machinesWorkedOn(): string[] {
     return this.#db
-      .prepare("SELECT DISTINCT works_on FROM bots WHERE works_on IS NOT NULL")
+      .prepare(
+        `SELECT works_on AS id FROM bots WHERE works_on IS NOT NULL
+         UNION
+         SELECT json_extract(value, '$.on') FROM bots, json_each(bots.allowed_json)
+         WHERE json_extract(value, '$.on') IS NOT NULL`,
+      )
       .all()
-      .map((row) => String(row.works_on));
+      .map((row) => String(row.id));
   }
 
   /** The port the engine keeps between starts, once a device or a tunnel points at it. */
@@ -636,11 +661,7 @@ export class EngineRecord {
 
   /** Reads the state as a decider sees it, in one read. */
   view<T>(read: (state: StateView) => T): T {
-    return transaction(
-      this.#db,
-      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail)),
-      "DEFERRED",
-    );
+    return transaction(this.#db, () => read(this.#state(this.#db)), "DEFERRED");
   }
 
   /**
@@ -749,6 +770,11 @@ export class EngineRecord {
     if (this.#db.isOpen) this.#db.close();
   }
 
+  /** The rows of `db` to read, with what only a running engine knows. */
+  #state(db: DatabaseSync): StateView {
+    return stateView(db, this.#botsRoot, this.pendingMail, this.modelsThere);
+  }
+
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
     const { result, queued } = transaction(this.#db, () => {
       const written = this.#write(command);
@@ -797,7 +823,7 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const state = stateView(db, this.#botsRoot, this.pendingMail);
+    const state = this.#state(db);
     const decision = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);
@@ -842,8 +868,9 @@ export class EngineRecord {
       ...botsDeleted(state, command, decision.events),
     ];
     // Who sent a client's messages and routines is the server's word, never the payload's.
+    const team = state.team();
     const events = [...decision.events, ...changed].map((event) =>
-      this.#append(command, stamped(command.kind, command.from, event)),
+      this.#append(command, stamped(command.kind, command.from, event, team)),
     );
     // A line about words taken back goes as a waiting message does, so every app drops it.
     for (const { kind, taskId } of decision.events) {

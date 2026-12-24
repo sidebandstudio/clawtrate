@@ -20,7 +20,7 @@ import { useBridge } from "../bridge.tsx";
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { Note } from "../bots/parts.tsx";
+import { Note, Select } from "../bots/parts.tsx";
 import {
   draftOf,
   AT_A_TIME,
@@ -45,6 +45,7 @@ import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
+import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
@@ -165,6 +166,11 @@ export function Editor({
     initial ? fieldsOf(initial) : null,
   );
   const [accepted, setAccepted] = useState(initial);
+  // On an engine several people share, another person's routine: its words are only read here, and
+  // on a device that is nobody's yet all of it is.
+  const kept = mode.mode === "edit" ? (live ?? mode.routine) : undefined;
+  const theirs = kept?.cantReword === true;
+  const readOnly = theirs && kept.whose === undefined;
   // A bot's usual zone is read only from a list that holds all of its routines (F-196).
   const complete = store.omitted === 0;
   const [draft, setDraft] = useState<Draft>(() =>
@@ -548,7 +554,7 @@ export function Editor({
           <strong>This routine was deleted</strong> while you were editing.
         </p>
         <div className="b-actions">
-          {admin && accepted?.canRecreate && (
+          {admin && !readOnly && accepted?.canRecreate && (
             <button
               type="button"
               className="button"
@@ -573,6 +579,8 @@ export function Editor({
 
   const described = (field: keyof Problems) =>
     errors[field] ? { "aria-invalid": true as const, "aria-describedby": `e-${field}-error` } : {};
+  /** The words of another person's routine, to read; the keyboard starts at when it runs. */
+  const asRead = theirs ? { readOnly: true, "aria-describedby": "e-theirs" } : {};
 
   // The zone of a time-of-day kind, or of a cron expression typed under More: named by the time
   // and changeable under it before Save (F-196). Every has no zone and Once is read in this
@@ -581,7 +589,6 @@ export function Editor({
   const tzField = zoned && (
     <Field id="e-tz" label="Time zone" error={undefined}>
       <ZoneSelect
-        className="b-select"
         id="e-tz"
         value={draft.tz}
         botName={botName}
@@ -620,8 +627,9 @@ export function Editor({
           {words.written ? <code>{words.text}</code> : words.text}
           {draft.locked.tz && `, ${zoneCity(draft.locked.tz)}`}
           <br />
-          This schedule can&apos;t be changed in this editor. You can rename the routine and change
-          its instruction here. To run it at other times, make a new routine and delete this one.
+          This schedule can&apos;t be changed in this editor.{" "}
+          {!theirs && "You can rename the routine and change its instruction here. "}
+          To run it at other times, make a new routine and delete this one.
         </div>
       </div>
     );
@@ -657,22 +665,20 @@ export function Editor({
         <div className="r-pair">
           <div className="r-field">
             <label htmlFor="e-when">Repeats</label>
-            <select
-              className="b-select"
-              id="e-when"
-              data-field="when"
+            <Select
+              label="Repeats"
+              labelShown={false}
+              field={{
+                id: "e-when",
+                "data-field": "when",
+                "data-b-focus": theirs ? "" : undefined,
+                ...(errors.when ? { "aria-invalid": true } : {}),
+              }}
+              {...(errors.when ? { describedBy: "e-when-error" } : {})}
               value={draft.when}
-              onChange={(event) =>
-                setDraft((each) => withKind(each, event.target.value as WhenKind))
-              }
-              {...described("when")}
-            >
-              {SCHEDULE_KINDS.map(([kind, label]) => (
-                <option key={kind} value={kind}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              choices={SCHEDULE_KINDS.map(([kind, label]) => ({ value: kind, label }))}
+              onChoose={(kind) => setDraft((each) => withKind(each, kind as WhenKind))}
+            />
           </div>
           {draft.when === "every" ? (
             <div className="r-field">
@@ -686,15 +692,17 @@ export function Editor({
                   value={draft.count}
                   onChange={(event) => set({ count: event.target.value })}
                 />
-                <select
-                  className="b-select r-unit"
-                  aria-label="Unit"
+                <Select
+                  label="Unit"
+                  labelShown={false}
+                  field={{ className: "r-unit" }}
                   value={draft.unit}
-                  onChange={(event) => set({ unit: event.target.value as Draft["unit"] })}
-                >
-                  <option value="minutes">minutes</option>
-                  <option value="hours">hours</option>
-                </select>
+                  choices={[
+                    { value: "minutes", label: "minutes" },
+                    { value: "hours", label: "hours" },
+                  ]}
+                  onChoose={(unit) => set({ unit: unit as Draft["unit"] })}
+                />
               </div>
             </div>
           ) : (
@@ -782,18 +790,14 @@ export function Editor({
         )}
         {mode.mode === "new" ? (
           <Field id="e-target" label="Runs in" error={undefined}>
-            <select
-              className="b-select"
-              id="e-target"
+            <Select
+              label="Runs in"
+              labelShown={false}
+              field={{ id: "e-target" }}
               value={draft.target}
-              onChange={(event) => set({ target: event.target.value as Draft["target"] })}
-            >
-              {ENGINE_TARGETS.map(([value, words]) => (
-                <option key={value} value={value}>
-                  {words}
-                </option>
-              ))}
-            </select>
+              choices={ENGINE_TARGETS.map(([value, words]) => ({ value, label: words }))}
+              onChoose={(target) => set({ target: target as Draft["target"] })}
+            />
           </Field>
         ) : (
           <div className="r-field">
@@ -832,7 +836,7 @@ export function Editor({
     else then();
   };
   const close = () => leave(onClose);
-  const title = mode.mode === "new" ? "New routine" : "Edit routine";
+  const title = mode.mode === "new" ? "New routine" : readOnly ? "Routine" : "Edit routine";
   if (asking)
     return (
       <Dialog kind="confirm" labelledBy="r-discard-title" onClose={close} testId="routine-editor">
@@ -876,42 +880,41 @@ export function Editor({
         </header>
         <div className="b-body" ref={bodyRef}>
           {notes}
-          <fieldset className="r-fields" disabled={busy} aria-busy={saving || undefined}>
+          <fieldset
+            className="r-fields"
+            disabled={busy || readOnly}
+            aria-busy={saving || undefined}
+          >
             <div className="r-pair r-ident">
               <Field id="e-name" label="Routine name" error={errors.name}>
                 <input
                   className="input"
                   id="e-name"
                   data-field="name"
-                  data-b-focus=""
+                  data-b-focus={theirs ? undefined : ""}
                   maxLength={MAX_NAME_CHARS}
                   autoComplete="off"
                   placeholder="Morning briefing"
                   value={draft.name}
                   onChange={(event) => set({ name: event.target.value })}
                   {...described("name")}
+                  {...asRead}
                 />
               </Field>
               {mode.mode === "new" ? (
                 <Field id="e-bot" label="Bot" error={undefined}>
                   <span className="r-bot-pick">
                     {bot && <Avatar bot={bot} />}
-                    <select
-                      className="b-select"
-                      id="e-bot"
+                    <Select
+                      label="Bot"
+                      labelShown={false}
+                      field={{ id: "e-bot" }}
                       value={draft.botId}
-                      onChange={(event) =>
-                        setDraft((each) =>
-                          forBot(each, event.target.value, store.routines, complete),
-                        )
+                      choices={offered.map((each) => ({ value: each.id, label: each.name }))}
+                      onChoose={(botId) =>
+                        setDraft((each) => forBot(each, botId, store.routines, complete))
                       }
-                    >
-                      {offered.map((each) => (
-                        <option key={each.id} value={each.id}>
-                          {each.name}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </span>
                 </Field>
               ) : (
@@ -934,7 +937,13 @@ export function Editor({
                 value={draft.text}
                 onChange={(event) => set({ text: event.target.value })}
                 {...described("text")}
+                {...asRead}
               />
+              {theirs && (
+                <p className="r-hint" id="e-theirs">
+                  {othersRoutineWords(kept.whose, connection)}
+                </p>
+              )}
             </Field>
             <div className="r-timing">
               {when}
@@ -994,9 +1003,9 @@ export function Editor({
                 aria-disabled={saving || undefined}
                 onClick={close}
               >
-                Cancel
+                {readOnly ? "Close" : "Cancel"}
               </button>
-              {save.status !== "unknown" && !deleted && !changed && (
+              {save.status !== "unknown" && !deleted && !changed && !readOnly && (
                 <button
                   type="button"
                   className="button r-primary"

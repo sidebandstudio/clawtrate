@@ -31,6 +31,7 @@ import {
   phonesLineOf,
   refusalOf,
   RemoveSheet,
+  stateOf,
   type Machine,
   type Refused,
 } from "../src/setup/MachinesSection.tsx";
@@ -546,6 +547,63 @@ describe("#3973: several computers over SSH", () => {
     expect(office).not.toContain(why);
   });
 
+  it.each([
+    ["code", "other"],
+    ["code", "none"],
+    ["ssh", "other"],
+    ["ssh", "none"],
+  ] as const)(
+    "#4551: a computer added by %s that showed %s in place of its key says so in the list and on its page, in use or not, with what to do",
+    (kind, found) => {
+      const way =
+        kind === "code" ? "make a setup code there and paste it here" : "press Connect again";
+      const then = kind === "code" ? "paste a new setup code here" : "press Connect again";
+      const [word, title, line] =
+        found === "other"
+          ? [
+              "Key changed",
+              "studio shows a new key",
+              `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on studio, ${way}. If not, another computer may be answering at its address, so don't connect.`,
+            ]
+          : [
+              "No key",
+              "studio has no key to show",
+              `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on studio first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${then}.`,
+            ];
+      const wait = { since: 1, failed: 1, gaveUp: { why: "key", found } } as const;
+      const entry = {
+        id: "studio",
+        target: "studio",
+        name: "studio",
+        revoked: false,
+        removal: null,
+      };
+      for (const current of [false, true]) {
+        const kept = { ...entry, current };
+        const connection: ConnectionState = {
+          ...(current ? onCode({ status: "disconnected", wait }) : base),
+          ...(kind === "ssh" && { machine: { kept, list: [kept], run: null } }),
+        };
+        const home = {
+          ...sshHome("studio", "studio", false),
+          ...{ kind, current, keyFound: found },
+        };
+        const row = machinesOf(connection, [], "darwin", [hereHome, home]).find(
+          (each) => each.name === "studio",
+        )!;
+        expect(stateOf(row, null)).toEqual({ word });
+        const html = page(connection, row);
+        expect(html).toContain(`${title}<`);
+        expect(html).toContain(`${line}<`);
+        expect(html).toContain(kind === "code" ? ">Paste a setup code<" : ">Connect again<");
+        const command = "clawtrate-engine pair --new-key";
+        expect(html.replace(/<[^>]*>/g, "").includes(command)).toBe(found === "none");
+        for (const button of [">Retry<", ">Try now<", ">Try again<", ">Switch<"])
+          expect(html).not.toContain(button);
+      }
+    },
+  );
+
   it("#4082: a code for another computer says which, whether it was added, connected already or connected again, and that this one still isn't", () => {
     const said = (was: "new" | "connected" | "away") =>
       anotherLine({ kind: "another", name: "office", was }, "studio");
@@ -574,6 +632,16 @@ describe("#3973: several computers over SSH", () => {
         "That code was for another Clawtrate, also called studio. It's connected again. This one still isn't.",
       );
     }
+    // This Mac's background engine, on the page of another computer that is called as it is listed
+    // or as a sentence has it; and on any other page.
+    const mine = { kind: "another", name: "this Mac", listed: "This Mac", was: "new" } as const;
+    for (const name of ["This Mac", "this Mac"])
+      expect(anotherLine(mine, name)).toBe(
+        `That code was for another Clawtrate, also called ${name}. It was added to the list. This one still isn't connected.`,
+      );
+    expect(anotherLine(mine, "studio")).toBe(
+      "That code was for this Mac, so this Mac was added. studio still isn't connected.",
+    );
   });
 
   it("#4269: a code for another computer that isn't connected yet never says it is", () => {
@@ -701,6 +769,7 @@ describe("#4082: removing any computer", () => {
     removal: MachineResult | null,
     names: Partial<Machine> = {},
     state: Partial<ClawtrateState> = {},
+    here = "this Mac",
   ) =>
     renderToStaticMarkup(
       createElement(BridgeProvider, {
@@ -720,7 +789,7 @@ describe("#4082: removing any computer", () => {
             state: "ended",
             ...names,
           },
-          here: "this Mac",
+          here,
           removal,
           onRemoved() {},
           onGone() {},
@@ -728,6 +797,19 @@ describe("#4082: removing any computer", () => {
         }),
       }),
     ).replaceAll("&#x27;", "'");
+
+  it("#3873: the page says Clawtrate may still be on it once a Remove got no answer, also after one that couldn't reach it", () => {
+    const about = (removal: object) =>
+      /Clawtrate (?:stays|may still be) on homelab\. Add it again to remove it from there\./u.exec(
+        sheet(removal as MachineResult),
+      )?.[0];
+    const stays = "Clawtrate stays on homelab. Add it again to remove it from there.";
+    const mayBe = "Clawtrate may still be on homelab. Add it again to remove it from there.";
+    expect(about({ state: "remove-failed", at: "no-answer" })).toBe(mayBe);
+    expect(about({ state: "remove-failed", at: "reach", unsure: true })).toBe(mayBe);
+    expect(about({ state: "remove-failed", at: "reach" })).toBe(stays);
+    expect(about({ state: "remove-failed", at: "program" })).toBe(stays);
+  });
 
   it("#4124: removing this Mac from this app says beforehand what lets it back in, where a device waits", () => {
     const back =
@@ -739,6 +821,32 @@ describe("#4082: removing any computer", () => {
     // Another computer's bots are shown: what is known is that one's.
     expect(sheet(null, { thisMac: true, kind: "code" }, { joining })).not.toContain(back);
     expect(sheet(null, { current: true }, { joining })).not.toContain(back);
+  });
+
+  it("#5163: this Mac is small in the question, and has its capital where it begins a sentence", () => {
+    const app = { state: "open", app: "on" } as const;
+    const own = { kind: "here", name: "this Mac", state: "connected", current: true } as const;
+    const beside = { kind: "code", name: "This Mac", ownName: "This Mac", thisMac: true } as const;
+    expect(page({ ...base, backgroundEngine: app })).toContain("Remove this Mac from this app…");
+    expect(page(base, { ...own, how: "code", ...beside })).toContain(
+      "Remove this Mac from this app…",
+    );
+    for (const each of [own, beside]) {
+      expect(sheet(null, each)).toContain("Remove this Mac from this app?");
+      const failed = sheet({ state: "save-failed" }, each);
+      expect(failed).toContain("This Mac is still on it.");
+    }
+    // A name the person gave it stays as it is.
+    const named = sheet(null, { ...beside, name: "This old Mac", called: "This old Mac" });
+    expect(named).toContain("Remove This old Mac from this app?");
+    const old = sheet(
+      { state: "save-failed" },
+      { ...own, name: "this old Mac" },
+      {},
+      "this old Mac",
+    );
+    expect(old).toContain("Remove this old Mac from this app?");
+    expect(old).toContain("this old Mac is still on it.");
   });
 
   it("#4082: a removal whose write here failed says the computer is still listed, with Try again only", () => {
