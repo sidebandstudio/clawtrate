@@ -15,6 +15,7 @@ import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
 import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
+import type { KeptWriter } from "./moved-writer.ts";
 import type { SettingChangeView } from "./setting-changes.ts";
 import type { AskedUpdateView } from "./asked-update.ts";
 import type { SettingsView } from "./settings.ts";
@@ -338,11 +339,18 @@ export interface StateView
    * Of each of these messages, by its id, whose words it holds (`speakerOf`) and who sent it: null
    * for nobody's device, undefined for a message no person sent. One from Slack or Discord holds
    * several people's words, and who linked the bot there sent it. One with no person from before
-   * the team began is the original owner's, as in `wordsOf`.
+   * the team began is the original owner's, as in `wordsOf`. `owners`: its words are the original
+   * owner's. `moved`: who wrote it in a chat moved here, as its computer said.
    */
-  writersOf(
-    messageIds: readonly string[],
-  ): ReadonlyMap<string, { person: string | null; sender: string | null | undefined }>;
+  writersOf(messageIds: readonly string[]): ReadonlyMap<
+    string,
+    {
+      person: string | null;
+      sender: string | null | undefined;
+      owners: boolean;
+      moved?: KeptWriter;
+    }
+  >;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
   membersIn(taskId: string): (string | null)[];
   /**
@@ -470,6 +478,11 @@ export interface StateView
    * while it ran, or an answer to its question. With `after`, only what came later than that time.
    */
   personSpokeIn(turnId: string, after?: number): boolean;
+  /**
+   * The bot's run that failed last, across its tasks, whether one that began later finished, and
+   * the ids of those begun later that are still going.
+   */
+  newestFailed(botId: string): { id: string; since: boolean; going: string[] } | undefined;
   /** The bot's open card asking to turn its Ask before changes off, in any of its tasks. */
   stopAskingCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */
@@ -482,6 +495,8 @@ export interface StateView
   answeredBy(turnId: string, id: string): string | null;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
+  /** Every chat's open requests, one of a running turn before others, then oldest first. */
+  everyOpenRequest(): AgentRequest[];
   /** Every request of the turn, in the order they came. */
   requestsOf(turnId: string): AgentRequest[];
   /** The cards of the emails the turn's calls asked to send, oldest first. */

@@ -3,7 +3,7 @@
 // Its questions and approvals are read through its task held open to look at, as a brief answers a
 // question. An email and access to a Mac open that task. The card opens by itself while that bot
 // waits and folds once it is answered, unless the person opened or folded it.
-import type { ApprovalCard, Bot } from "@clawtrate/core";
+import { takesAnswer, waitsForWords, type ApprovalCard, type Bot } from "@clawtrate/core";
 import {
   useLayoutEffect,
   useRef,
@@ -14,11 +14,12 @@ import {
 import { useView } from "../actions/view-state.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { useHeldTask } from "../brief/BriefReply.tsx";
-import { engineMachine } from "../format.ts";
+import { allowedOn, engineMachine, machineName } from "../format.ts";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "./context.tsx";
 import { mailShown, mailWords, mayDecline, maySend } from "./mail-words.ts";
-import { cardDomId, pendingCards, refKey } from "./placement.ts";
+import { whoAllows } from "./model.ts";
+import { cardDomId, openCards, refKey } from "./placement.ts";
 import { QuestionCardView } from "./QuestionCard.tsx";
 import { RequestBoundary } from "./RequestBoundary.tsx";
 
@@ -91,7 +92,7 @@ export function BotRequests({
     runOf: (id) => transcript.runs.find((run) => run.id === id),
   };
   // All of them, as in a chat: one this connection may not answer says so itself.
-  const refs = pendingCards(transcript, { canApprove: true, canAnswer: true });
+  const refs = openCards(transcript);
   return (
     <CardEnvContext.Provider value={asking}>
       {refs.map((ref) => {
@@ -105,6 +106,7 @@ export function BotRequests({
               shows={question ?? approval}
               asks={ref.kind === "question" ? "question" : "approval"}
               bot={bot.name}
+              waits={waitsForWords((question ?? approval)!)}
               domId={domId}
               elsewhere
             >
@@ -136,8 +138,12 @@ const answeredThere = (card: ApprovalCard): boolean =>
  */
 function thereLine(card: ApprovalCard, bot: Bot, env: CardEnv): string {
   const mail = card.action?.mail;
-  if (!mail || maySend(env.connection.scopes, card)) return needsApproval(bot.name);
   const machine = engineMachine(env.connection);
+  if (!mail)
+    return takesAnswer(card)
+      ? needsApproval(bot.name)
+      : whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection));
+  if (maySend(env.connection.scopes, card)) return needsApproval(bot.name);
   const shown = mailShown(card, mail);
   const { line } = mailWords(shown, mail, bot.name, false, machine, card);
   return shown === "waiting" && mayDecline(card, false, env.connection.canApprove)

@@ -2,6 +2,7 @@
 // refuses the task's files, the same read failing on a gateway, and the line under the title.
 // React Native's components are host elements that keep their props, as in settings.test.ts.
 
+import { readFileSync } from "node:fs";
 import { initialState, type Bot, type BridgeCommand, type ClawtrateState } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { createElement } from "react";
@@ -178,18 +179,19 @@ describe("Task details", () => {
       (node) => String(node.type) === "Pressable" && node.props.accessibilityLabel === "Preview",
     );
 
+  const machine: ClawtrateState = {
+    ...state,
+    connection: {
+      ...state.connection,
+      engine: true,
+      virtualScreen: true,
+      scopes: ["manage"],
+      computer: "Garden",
+      hello: 7,
+    },
+  };
+
   it("#3764: Watch screen requests only live pictures while this task is open in front", async () => {
-    const machine: ClawtrateState = {
-      ...state,
-      connection: {
-        ...state.connection,
-        engine: true,
-        virtualScreen: true,
-        scopes: ["manage"],
-        computer: "Garden",
-        hello: 7,
-      },
-    };
     const screen = await draw(TASK, listed([]), true, machine);
     const shots = () => byId(screen, "virtual-screen-picture");
     const open = () => byId(screen, "virtual-screen-open");
@@ -225,6 +227,25 @@ describe("Task details", () => {
     expect(open()).toHaveLength(0);
     await screen.redraw(state);
     expect(open()).toHaveLength(0);
+  });
+
+  it("#2185: the app switcher covers the computer screen being watched", async () => {
+    const screen = await draw(TASK, listed([]), true, machine);
+    screen.send.mockResolvedValueOnce({ status: "frame", jpeg: "picture" });
+    await act(async () =>
+      byId(screen, "virtual-screen-open")[0]!.props.onPress({ nativeEvent: {} }),
+    );
+    const picture = screen.root.find(
+      (node) =>
+        String(node.type) === "Image" && node.props.accessibilityLabel === "Desktop of Garden",
+    );
+    // The scene delegate finds the screens it covers by these testIDs as the app leaves the front.
+    const swift = readFileSync(
+      new URL("../config/switcher-privacy.swift", import.meta.url),
+      "utf8",
+    );
+    const covered = swift.match(/privateViews: Set<String> = \[([^\]]*)\]/)![1];
+    expect(covered).toContain(`"${picture.props.testID}"`);
   });
 
   it("#4316: on the engine, a row names the computer the bot works on and whether it's connected, with when it was last seen", async () => {
@@ -357,6 +378,59 @@ describe("Task details", () => {
       expect(buttons(renderer).filter((label) => label === "Try again")).toEqual(offered);
     },
   );
+
+  it("#2531: two files called report.md, one changed on another computer, keep their own rows, marks and words", async () => {
+    const row = { path: "report.md", name: "report.md", kind: "modified", missing: false };
+    const files = () =>
+      Promise.resolve({
+        key: TASK.key,
+        files: [
+          { ...row, workspacePath: "report.md", size: 5, updatedAt: 1 },
+          { ...row, workspacePath: null, size: null, updatedAt: 2, worksOn: "m1" },
+        ],
+        omitted: 0,
+        checkedAt: 2,
+      });
+    const write = { kind: "tool", toolName: "write", status: "running" };
+    // The one here is being written now.
+    const writing = {
+      items: [],
+      runs: [
+        {
+          state: "running",
+          steps: [{ ...write, files: { paths: ["report.md"], changed: null, created: null } }],
+        },
+      ],
+    };
+    const studio = { id: "m1", name: "Studio", connected: true, lastSeenAt: 1 };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const renderer = await draw(
+        TASK,
+        files,
+        true,
+        { ...state, workMachines: [studio] },
+        writing,
+        undefined,
+        { ...BOT, worksOn: "m1" },
+      );
+      const rows = fileRows(renderer);
+      expect(rows).toHaveLength(2);
+      expect(rows.filter((label) => label.endsWith("Writing…"))).toHaveLength(1);
+      const keys = errors.mock.calls.filter(([said]) => String(said).includes("the same key"));
+      expect(keys).toEqual([]);
+      const there = byId(renderer, "task-file-row").find(
+        (each) => !String(each.props.accessibilityLabel).endsWith("Writing…"),
+      );
+      await act(async () => there!.props.onPress({ nativeEvent: {} }));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(textOf(byId(renderer, "task-files-error")[0]!)).toContain(
+        "report.md is on Studio. Ask Ada to send it.",
+      );
+    } finally {
+      errors.mockRestore();
+    }
+  });
 
   it("F-446: with no files, shows only No files yet and the workspace, with no sort, Refresh or Checked line (#2432)", async () => {
     const renderer = await draw(TASK, listed([]), false);

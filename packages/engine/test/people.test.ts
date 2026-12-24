@@ -5,9 +5,12 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot } from "../src/bots/index.ts";
+import type { ToldWay } from "../src/devices/mark.ts";
+import { MARK_WORDS } from "../src/devices/mark-words.ts";
+import { SUDO_KEEP_MS } from "../src/devices/sudo-check.ts";
 import { PEOPLE, PEOPLE_OFF, PEOPLE_REQUESTS } from "../src/devices/people-on.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { asksForWords, willAskForWords, type From } from "../src/turns/speaker.ts";
@@ -342,6 +345,7 @@ it("#3617: once there is a team, a device that joins with a code that names nobo
     tasks: [],
     bots: [],
     subscriptions: [],
+    cantMakeBots: true,
   });
   mine.peer.send({ t: "follow", stream: "task", taskId });
   expect(await until(mine.peer, (frame) => frame.t === "task.snapshot")).toMatchObject({
@@ -385,6 +389,63 @@ it("#3617: once there is a team, a device that joins with a code that names nobo
   });
 });
 
+it("#3617: a code says that its device will wait to be marked, by the rule it then waits by", async () => {
+  const { port, me, joins, people } = await engine();
+  const plain = async () => (await ask(me, "call", "device.code.create")).value as Frame;
+  // Alone, a new device has all the owner's may do at once.
+  const alone = await plain();
+  expect(alone).not.toHaveProperty("waitsForMark");
+  expect((await pair(port, alone.code)).first).toMatchObject({ scopes: DEVICES });
+  await joins("Noor", "owner");
+  const shared = await plain();
+  expect(shared).toMatchObject({ waitsForMark: true });
+  expect((await pair(port, shared.code)).first).toMatchObject({ scopes: [] });
+  // One for a person is theirs as it joins, and a computer for work is nobody's device.
+  const { id: personId } = (await people()).people[1]!;
+  for (const [kind, payload] of [
+    ["person.device.code", { personId }],
+    ["machine.code.create", {}],
+  ] as const)
+    expect((await ask(me, "call", kind, payload)).value, kind).not.toHaveProperty("waitsForMark");
+});
+
+it("#3617: with several people, no phone's code is made where it is sure that no device can be marked, unless the owner's app is open there", async () => {
+  let terminal: ToldWay = "unconfirmable";
+  const sudo = async () => (terminal === "not-administrator" ? "yes" : terminal);
+  const clock = manualClock();
+  const { port, me, joins } = await engine({
+    clock,
+    markTerminal: sudo,
+    markAdministrator: async () => terminal !== "not-administrator",
+  });
+  // The owner's other computer, marked while the app was open.
+  const { value } = await ask(me, "call", "device.code.create");
+  const mac = await pair(port, (value as Frame).code, "Laptop");
+  const { code } = (await ask(mac.peer, "call", "device.owner.ask")).value as Frame;
+  await ask(me, "call", "device.owner.set", { deviceId: mac.id, ownerDevice: true, code });
+  const make = (payload = {}) => ask(mac.peer, "call", "device.code.create", payload);
+  await joins("Noor", "owner");
+  // The app there takes a code itself.
+  expect(await make()).toMatchObject({ value: { waitsForMark: true } });
+  me.socket.close();
+  await me.closed;
+  const refusals = [
+    ["unconfirmable", MARK_WORDS.unconfirmable],
+    ["not-administrator", MARK_WORDS.notAdministrator],
+  ] as const;
+  for (const [way, reason] of refusals) {
+    terminal = way;
+    clock.jump(SUDO_KEEP_MS);
+    await vi.waitFor(async () => expect(await make()).toMatchObject({ ok: false, reason }));
+  }
+  // Not sure of it, or able to confirm it: the code is made.
+  for (const way of ["no", "yes"] as const) {
+    terminal = way;
+    clock.jump(SUDO_KEEP_MS);
+    expect(await make(), way).toMatchObject({ value: { waitsForMark: true } });
+  }
+});
+
 it("#3617: a device from before anyone joined keeps what it had, and the owner is told how many aren't marked", async () => {
   const { port, me, old, joins, people } = await engine();
   expect((await people()).unmarked).toBe(1);
@@ -419,6 +480,35 @@ it("#3617: a device counts as one from before the team only when it joined befor
   expect((await welcomed(port, { credential: before.token })).first).toMatchObject({
     scopes: DEVICES,
   });
+});
+
+it("#3617: the owner's list says which device waits to be marked: one that joined since there was a team", async () => {
+  const { port, me, joins } = await engine();
+  const code = async () => ((await ask(me, "call", "device.code.create")).value as Frame).code;
+  const listed = async (peer: Peer = me) => {
+    const { value } = await ask(peer, "read", "devices.list");
+    return (value as Frame[]).map(({ name, mayMark, waits }) => [name, mayMark, waits]);
+  };
+  await pair(port, await code(), "Tablet");
+  // Alone on the engine, nothing waits.
+  expect(await listed()).toEqual([
+    [expect.any(String), "alone", undefined],
+    ["Tablet", "alone", undefined],
+  ]);
+  const noor = await joins("Noor", "owner");
+  const laptop = await pair(port, await code(), "Laptop");
+  expect(await listed()).toEqual([
+    [expect.any(String), "team", undefined],
+    ["Tablet", "team", undefined],
+    ["Noor's phone", undefined, undefined],
+    ["Laptop", "team", true],
+  ]);
+  // To the owner's own app alone.
+  expect((await listed(noor.peer)).map(([, , waits]) => waits)).toEqual(Array(4).fill(undefined));
+  const { code: shown } = (await ask(laptop.peer, "call", "device.owner.ask")).value as Frame;
+  const mark = { deviceId: laptop.id, ownerDevice: true, code: shown };
+  expect(await ask(me, "call", "device.owner.set", mark)).toMatchObject({ ok: true });
+  expect((await listed()).at(-1)).toEqual(["Laptop", undefined, undefined]);
 });
 
 it("#3617: a computer that bots work on joins a shared engine as before", async () => {
@@ -581,6 +671,40 @@ it("#3617: nobody can remove the original owner or give them another role", asyn
       ok: false,
     });
   expect((await people()).people[0]).toEqual({ ...owner, you: true });
+});
+
+it("#3617: an open card says anew who can answer it as the owner gives themselves another name, and as someone's last device goes or their first joins", async () => {
+  const { me, port, joins, chat, send, commit } = await engine();
+  const sam = await joins("Sam", "member");
+  const kit = await joins("Kit", "manager");
+  const taskId = chat(OWNERS);
+  const { turnId } = send(taskId, OWNERS);
+  const options = [{ id: "allow_once", label: "Allow" }];
+  const card = { kind: "approval", prompt: "Run it?", options, status: "open" };
+  commit("turn.request", { turnId, requestId: "r1", ...card });
+  sam.peer.send({ t: "follow", stream: "task", taskId });
+  /** The names on the card of the next whole chat Sam's app is sent. */
+  const named = async () => {
+    const { requests } = await until(sam.peer, (frame) => frame.t === "task.snapshot");
+    return (requests as { canAnswer: Frame[] }[])[0]!.canAnswer.map(({ name }) => name);
+  };
+  expect(await named()).toEqual([undefined, "Kit"]);
+  await ask(me, "command", "owner.name.set", { name: "Robin" });
+  expect(await named()).toEqual(["Robin", "Kit"]);
+  expect(await ask(me, "call", "device.revoke", { deviceId: kit.id })).toMatchObject({
+    ok: true,
+  });
+  expect(await named()).toEqual(["Robin"]);
+  const { value } = await ask(me, "call", "person.device.code", { personId: kit.person });
+  const again = await pair(port, (value as Frame).code, "Kit's PC");
+  expect(again.first.t).toBe("welcome");
+  expect(await named()).toEqual(["Robin", "Kit"]);
+  // Another device of somebody who has one changes nothing of it, so nothing is sent.
+  const { value: more } = await ask(me, "call", "person.device.code", { personId: kit.person });
+  const from = sam.peer.texts.length;
+  await pair(port, (more as Frame).code, "Kit's tablet");
+  await ask(sam.peer, "read", "checkins.list");
+  expect(sam.peer.texts.slice(from).filter((text) => text.includes("task.snapshot"))).toEqual([]);
 });
 
 it("#3617: removing someone ends their devices, the runs that are theirs alone and what they sent that waits; chats stay", async () => {

@@ -311,7 +311,7 @@ function SheetBody({
 }
 
 /** The code, and where it is typed. */
-function CodePanel({
+export function CodePanel({
   code: { code, expiresAt, by, app, name, command, opens },
   here,
   there,

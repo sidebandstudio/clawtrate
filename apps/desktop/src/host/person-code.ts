@@ -6,7 +6,7 @@ import type { CodeFor, PersonCode } from "@clawtrate/core";
 import { EngineRefusal, engineLink, keyMissing, parseEngineLink } from "@clawtrate/engine-client";
 import { LAN_NO_ADDRESS } from "@clawtrate/engine/wire";
 import type { DevicesOn } from "./paired-devices.ts";
-import { wifiOn, type OwnerCalls } from "./phone-wifi.ts";
+import { takenPort, wifiOn, type OwnerCalls } from "./phone-wifi.ts";
 
 const FAILED = { kind: "failed" } as const;
 
@@ -33,10 +33,18 @@ function madeCode(made: unknown): PersonCode {
   };
 }
 
-/** Why no code was made: the key's own answer, the engine's words for a refusal, else failed. */
-const whyNot = (error: unknown): PersonCode =>
-  keyMissing(error) ??
-  (error instanceof EngineRefusal ? { kind: "refused", reason: error.reason } : FAILED);
+/**
+ * Why no code was made: the port another program holds, the key's own answer, the engine's words for
+ * any other refusal, else failed.
+ */
+const whyNot = (error: unknown): PersonCode => {
+  const port = takenPort(error);
+  if (port !== undefined) return { kind: "port-taken", port };
+  return (
+    keyMissing(error) ??
+    (error instanceof EngineRefusal ? { kind: "refused", reason: error.reason } : FAILED)
+  );
+};
 
 /**
  * A code for `person`, in place of the open code `instead`, while `caller` is still the page that

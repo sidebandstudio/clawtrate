@@ -1,0 +1,28 @@
+- status
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other apps" [level=4]
+  - text: Connecting a phone isn't available yet.
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: iPad Last seen Wed, Nov 11 5:40 PM · Joined Nov 4, 5:40 PM
+    - button "Rename iPad": Rename
+    - button "Remove iPad": Remove
+    - text: Laptop Waiting to be marked as yours · Connected · Joined Nov 14, 5:40 PM
+    - 'button "This is mine: Laptop"': This is mine
+    - button "Rename Laptop": Rename
+    - button "Remove Laptop": Remove
+    - dialog "Is Laptop yours?":
+      - heading "Is Laptop yours?" [level=2]
+      - paragraph: Say yes only if nobody else uses it. It can do what only you can, such as approve emails your bots write and connect your other computers. It can also have your bots read the accounts you connected, and manage your team and bots as you.
+      - textbox "Code from Laptop"
+      - paragraph: Laptop shows the code. If it doesn't, go to Settings › Computers there, choose Studio and press Mark as yours.
+      - button "Cancel"
+      - button "Yes, it's mine"
+  - button "Details"
+  - status
+- status

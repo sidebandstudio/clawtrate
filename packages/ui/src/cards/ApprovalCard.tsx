@@ -421,7 +421,11 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             Use Screen Sharing if you’re away from {remote}.
           </p>
         )}
-        {mac && <ComputerActions card={card} remote={remote} install={install} />}
+        {card.you?.answer === false ? (
+          <p className="request-ended">{whoAllows(card, machine)}</p>
+        ) : (
+          mac && <ComputerActions card={card} remote={remote} install={install} />
+        )}
       </section>
     );
   }
@@ -625,17 +629,18 @@ function PendingApproval({
   const phase = decisionPhase(card);
   // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
   const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
-  // A card for the owner on any device of theirs: the engine says whether it takes this one's yes.
+  // With several people, or a card for the owner, the engine says whether it takes the yes, and the
+  // no, of the person here. One that says nothing takes a card for the owner from them alone.
   const owner = env.connection.scopes.includes("owner");
-  const notOwners = card.byOwner === true && !(card.you?.answer ?? owner);
-  const mayDecline = card.byOwner !== true || card.you?.decline !== false;
+  const others = !(card.you?.answer ?? (card.byOwner !== true || owner));
+  const mayDecline = card.you?.decline !== false;
   // What a bot asks to change is one of its settings: only who may change that may allow it.
   const mayChange = card.action?.macControl
     ? availableMac(env.connection) !== undefined
     : env.connection.canManage;
   const notHere = view.ownSetting && !mayChange ? view.ownSetting.notHere : null;
   const sendable: ReadonlySet<ApprovalDecision> =
-    elsewhere || notHere || notOwners
+    elsewhere || notHere || others
       ? new Set(mayDecline ? ["deny"] : [])
       : sendableDecisions(card, whole !== null && fullOpen, env.connection);
   const name = env.bot?.name ?? "The bot";
@@ -943,7 +948,7 @@ function PendingApproval({
             <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
           )}
           {notHere && <p className="request-ended">{notHere}</p>}
-          {notOwners && (
+          {others && !elsewhere && !notHere && (
             <p className="request-ended">
               {whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
             </p>

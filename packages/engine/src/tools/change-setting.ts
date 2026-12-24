@@ -249,13 +249,18 @@ export const removeSubscription = defineTool({
   async run({ subscription }, context) {
     if (context.record.view((state) => state.subscription(subscription)) === undefined)
       return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
-    return changeSetting(
+    const on = context.record.view((state) =>
+      state.bots().flatMap((bot) => (bot.subscription === subscription ? [bot.id] : [])),
+    );
+    const removed = await changeSetting(
       context,
       "subscription-removed",
       subscription,
       "gone",
       SUBSCRIPTION_REFUSALS.noSubscription,
     );
+    context.checks?.repaired(context.turnId, (bot) => on.includes(bot.id));
+    return removed;
   },
 });
 

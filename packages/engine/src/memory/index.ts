@@ -5,7 +5,7 @@
 // whenever the engine looks: as a turn starts and ends, as a tool or the app writes, and as the app
 // lists them. A change seen at a turn's end is that turn's.
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   addMemoryItem,
@@ -125,6 +125,35 @@ function memoryFileAt(path: string): MemoryFile | undefined {
   const bot = BOT_FILES.find((file) => file.path === path);
   if (bot !== undefined) return bot;
   const taskId = /^memory\/tasks\/(.+)\.md$/.exec(path)?.[1];
+  return taskId === undefined ? undefined : notesOf(taskId);
+}
+
+/** Whether both paths lead to one file now. */
+function isSameFile(a: string, b: string): boolean {
+  try {
+    const [one, other] = [a, b].map((path) =>
+      statSync(path, { bigint: true, throwIfNoEntry: false }),
+    );
+    return one !== undefined && one.dev === other?.dev && one.ino === other.ino;
+  } catch {
+    // No path a file can have.
+    return false;
+  }
+}
+
+/** The chat's notes a path in a bot's folder leads to, which only who may change the chat changes. */
+function chatNotesAt(place: MemoryPlace, botId: string, path: string): MemoryFile | undefined {
+  // A task's id has small letters only.
+  const plain = path.normalize("NFKC").toLowerCase().toUpperCase().toLowerCase();
+  if (!plain.startsWith("memory/")) return undefined;
+  const folder = join(place.botsRoot, botId);
+  const notes = join(folder, "memory", "tasks");
+  const named = lstatSync(notes, { throwIfNoEntry: false })?.isDirectory()
+    ? readdirSync(notes)
+    : [];
+  const found = named.find((name) => isSameFile(join(folder, path), join(notes, name)));
+  const at = found === undefined ? plain : `memory/tasks/${found.toLowerCase()}`;
+  const taskId = /^memory\/tasks\/(.+)\.md$/.exec(at)?.[1];
   return taskId === undefined ? undefined : notesOf(taskId);
 }
 
@@ -1454,7 +1483,7 @@ export function writtenByPerson<T>(
   at: number,
   write: () => T,
 ): T {
-  const file = memoryFileAt(path);
+  const file = chatNotesAt(place, botId, path) ?? memoryFileAt(path);
   if (file === undefined) return write();
   heldNotes(place, file);
   try {
@@ -1463,6 +1492,9 @@ export function writtenByPerson<T>(
     // The write says why, if it fails too.
   }
   const written = write();
+  const folder = join(place.botsRoot, botId);
+  if (path !== file.path && !isSameFile(join(folder, path), join(folder, file.path)))
+    return written;
   place.record.memoryRows().seen(keyOf(botId, file), text, at, { source: PERSON, at });
   return written;
 }

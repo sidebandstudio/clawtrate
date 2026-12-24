@@ -20,6 +20,8 @@ export type HandedFileEntry = {
   sizeBytes: number | null;
   /** The place of its message in the task's history: larger is newer. */
   seq: number;
+  /** When it was handed over, when the engine says so. */
+  at?: number;
   /** The document it is one format of, when the engine recorded it so (`ChatFile.document`). */
   document?: ChatDocument;
 };

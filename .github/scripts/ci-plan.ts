@@ -663,6 +663,7 @@ const PHONE_WORKSPACE_TESTS = [
   "apps/mobile/test/**/*.test.ts",
   "packages/ui/test/appearance-paint.test.ts",
   "packages/ui/test/turn-error-row.test.ts",
+  "packages/ui/test/who-answers.test.ts",
   "tools/credits/test/credits.test.ts",
 ];
 // These checks start Playwright for Windows diagnostics or desktop scenes.

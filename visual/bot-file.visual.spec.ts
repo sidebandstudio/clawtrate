@@ -931,6 +931,23 @@ test.describe("behaviour", () => {
     await expect(trip).not.toBeChecked();
   });
 
+  test("#1458: a reload that ends after Export file… doesn't bring the review back over what was saved", async ({
+    page,
+  }) => {
+    const dialog = await openExport(page, "engine=on&access=admin&exportsave=ok", "dark", [TRIP]);
+    await holdReads(page);
+    const trip = dialog.getByTestId("export-given").getByRole("checkbox", { name: /trip\.txt/ });
+    await trip.check();
+    await endRead(page, 0, TRIP.text);
+    await dialog.getByRole("button", { name: /^Reload from/ }).click();
+    await dialog.getByTestId("export-save").click();
+    const saved = dialog.getByRole("heading", { name: /^Saved / });
+    await expect(saved).toBeVisible();
+    await endRead(page, 1, TRIP.text);
+    await expect(saved).toBeVisible();
+    await expect(dialog.getByTestId("export-save")).toHaveCount(0);
+  });
+
   test("F-049: a closed save dialog wrote nothing, and Try again sends the same bytes", async ({
     page,
   }) => {
@@ -996,5 +1013,22 @@ test.describe("behaviour", () => {
     await dialog.getByRole("checkbox", { name: "e.txt" }).uncheck();
     await expect(dialog.getByTestId("export-too-large")).toHaveCount(0);
     await expect(save).toBeEnabled();
+  });
+});
+
+test.describe("one pane", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.phone)!,
+      "dark",
+    ),
+  );
+
+  test("#1458: a bot found after its import opens in front of the list", async ({ page }) => {
+    const dialog = await added(page, "importresult=unconfirmed&became=made");
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /^Wren/ })).toBeVisible();
+    await expect(page.getByTestId("bot-list")).toBeHidden();
   });
 });

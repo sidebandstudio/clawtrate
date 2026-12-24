@@ -203,7 +203,8 @@ export function mailRefused(
  * what they may do with it, and when that isn't to answer it, who could now, the owner first. An
  * open email, or card for the owner alone (`byOwner`), says it without a team too, as it isn't
  * everyone's to allow then either. To a device that is nobody's neither of those says who can, nor
- * any card about a connected account, as that may be the person holding it.
+ * any card about a connected account, as that may be the person holding it. `you.team` tells the two
+ * apart: with no team a card waits for the one person on each of their devices.
  */
 export function peopleOn(
   state: StateView,
@@ -218,7 +219,7 @@ export function peopleOn(
     return answeredBy === undefined ? {} : { answeredBy };
   }
   if (request.status !== "open") return {};
-  const you = may.viewer();
+  const you = { ...may.viewer(), ...(state.team() && { team: true as const }) };
   if (you.answer) {
     const ends =
       request.kind === "question" && !viewer.owner && chatUsesOwners(state, request.taskId);

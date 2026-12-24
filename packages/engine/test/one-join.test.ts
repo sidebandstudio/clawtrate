@@ -318,6 +318,26 @@ it("#2531: a run that is going when a second computer connects ends once, and th
   expect(at.agents[1].started).toEqual([]);
 });
 
+it("#2531: a run whose session is still opening as a second computer connects waits", async () => {
+  const at = await twoComputers(says("Done."));
+  let open = (): void => {};
+  const opens = new Promise<void>((resolve) => (open = resolve));
+  const asked = at.agents.map((agent) => {
+    const openSession = agent.openSession.bind(agent);
+    return vi.spyOn(agent, "openSession").mockImplementation(async (input) => {
+      await opens;
+      return openSession(input);
+    });
+  });
+  await at.say(at.me, "Plan the day.");
+  await settle(() => expect(asked[0]).toHaveBeenCalled());
+  await at.joinSecond();
+  open();
+  await answered();
+  expect(await turnsOf(at.me, at.taskId)).toMatchObject([{ status: "queued" }]);
+  expect([...at.agents[0].started, ...at.agents[1].started]).toEqual([]);
+});
+
 it("#2531: a routine due while two computers are on one join is skipped at once, and says so", async () => {
   const at = await twoComputers(says("Done."));
   const made = await command(at.me, "checkin.create", {

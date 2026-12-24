@@ -43,6 +43,7 @@ import {
   type ChatFile,
   type ChatPicture,
   type RoutineBrief,
+  waitsForWords,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -781,7 +782,7 @@ export function ActionScope({
   children: ReactNode;
 }) {
   // The gateway's name map, tool inventory and workspace root: what the reading may know at a start.
-  const { mcpTools, builtinTools, workspaceRoot, runsOn } = transcript;
+  const { mcpTools, builtinTools, workspaceRoot, runsOn, approvals, questions } = transcript;
   // Commands and raw calls only when the person chose to see them (7.11).
   const [commandsShown] = useShowCommands();
   const quiet = !commandsShown;
@@ -1104,6 +1105,11 @@ export function ActionScope({
       rawState,
       lost,
       readOnly,
+      waits: (callId) => {
+        const id = index.get(callId)?.step.approvalId ?? null;
+        const card = id && [...approvals, ...questions].find((each) => each.id === id);
+        return card ? waitsForWords(card) : undefined;
+      },
       effort,
       ...(runEfforts ? { runEfforts } : {}),
       arriving: (callId: string) =>
@@ -1116,6 +1122,8 @@ export function ActionScope({
     taskKey,
     transcript.runs,
     transcript.sessionKey,
+    approvals,
+    questions,
     ctx,
     rawState,
     lost,

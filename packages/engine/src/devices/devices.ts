@@ -316,6 +316,8 @@ export interface Devices {
   joinedAt(id: string): number | undefined;
   /** Whether the person has a device here now. */
   has(person: string): boolean;
+  /** Those of the team with a device, in one order. */
+  withDevice(): string[];
   rename(id: string, name: string): boolean;
   /**
    * Mark or unmark a live device pairing without changing its scopes or extending its life; what
@@ -355,12 +357,13 @@ export interface Devices {
   dropPush(id: string, address: string): void;
   /**
    * Only the local owner sees which devices they marked, and which they may mark, `team` with a
-   * team. Machines are listed separately. `whose` names the person a device belongs to.
+   * team, which began at `since`; one that joined from then on `waits` for the mark. Machines are
+   * listed separately. `whose` names the person a device belongs to.
    */
   list(
     connected: (id: string) => boolean,
     view?: "devices" | "owner" | "machines",
-    team?: boolean,
+    since?: number,
     whose?: (person: string) => PersonShown | undefined,
   ): DeviceSummary[];
   /** Ends every session and drops every code. */
@@ -800,6 +803,14 @@ export function createDevices(options: DevicesOptions): Devices {
       ).length,
     has: (person) =>
       [...sessions.values()].some((each) => each.personId === person && !expired(each)),
+    withDevice: () =>
+      [
+        ...new Set(
+          [...sessions.values()].flatMap((each) =>
+            each.personId === null || expired(each) ? [] : [each.personId],
+          ),
+        ),
+      ].toSorted(),
     rename(id, name) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined) return false;
@@ -889,7 +900,7 @@ export function createDevices(options: DevicesOptions): Devices {
       session.pushKey = null;
       rows.setPush(id, null, null, null);
     },
-    list: (connected, view = "devices", team = false, whose) =>
+    list: (connected, view = "devices", since, whose) =>
       live()
         .filter((session) => isMachine(session) === (view === "machines"))
         .map((session) => ({
@@ -907,7 +918,9 @@ export function createDevices(options: DevicesOptions): Devices {
             (session.ownerDevice
               ? { ownerDevice: true as const }
               : session.personId === null && {
-                  mayMark: team ? ("team" as const) : ("alone" as const),
+                  mayMark: since === undefined ? ("alone" as const) : ("team" as const),
+                  ...(since !== undefined &&
+                    session.createdAt >= since && { waits: true as const }),
                   ...(isIPhone(session) && {
                     iphone: true as const,
                     markCode: session.markCode === true,
@@ -995,6 +1008,8 @@ export interface PeopleWays {
   invite(payload: Payload, caller: Caller): PersonCode | { refused: string };
   device(payload: Payload, caller: Caller): PersonCode | { refused: string };
   cancel(payload: Payload, caller: Caller): Answered;
+  /** Whether a device that joins now, with a code that names nobody, waits for the owner's mark. */
+  waits(): boolean;
 }
 
 /** The engine's listener on the local network, as the calls on devices see it. */
@@ -1069,6 +1084,7 @@ export function deviceCalls(
             ...shown,
             ...own,
             ...(person && { personId: person.personId }),
+            ...(!work && !person && people?.waits() && { waitsForMark: true }),
           },
         };
       };
@@ -1151,8 +1167,26 @@ export function deviceCalls(
       const rest = Object.entries(payload).filter(([key]) => !names.includes(key));
       return createCode(false, whose)(Object.fromEntries(rest), caller);
     };
+  /**
+   * With a team, no code is made for another computer or a phone where it is sure that no device
+   * can be marked: one that joined would wait for good. The owner's app here can always mark one, while it is open.
+   */
+  const createOwn: DeviceCall = (payload, caller) => {
+    const make = () => createCode(false)(payload, caller);
+    // The owner's app, or the administrator with `sudo`, who can confirm a mark too.
+    if (caller.deviceId === undefined && caller.door !== true) return make();
+    if (!people?.waits() || mark === undefined || mark.ownerApp()) return make();
+    const person = caller.deviceId === undefined ? null : devices.person(caller.deviceId);
+    if (payload.host === null || person !== null) return make();
+    return mark.terminal().then((way) => {
+      if (caller.removed?.()) return { refused: NO_SUCH_DEVICE };
+      if (mark.ownerApp()) return make();
+      if (way === "unconfirmable") return { refused: MARK_WORDS.unconfirmable };
+      return way === "not-administrator" ? { refused: MARK_WORDS.notAdministrator } : make();
+    });
+  };
   return {
-    "device.code.create": createCode(false),
+    "device.code.create": createOwn,
     ...(people && {
       "person.invite": createFor(["name", "role"], people.invite),
       "person.device.code": createFor(["personId"], people.device),

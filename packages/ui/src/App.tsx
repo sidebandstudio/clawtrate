@@ -50,6 +50,7 @@ import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
+import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { watchTypedWords } from "./typed-words.ts";
 import { useUndoShortcut } from "./undo-shortcut.ts";
@@ -303,6 +304,18 @@ export function App({
     : state.botHomes?.length
       ? onOther === "ended"
       : onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
+  // The engine shows this device nothing until its owner marked it: its code, in the bots' place.
+  const unclaimed = useUnclaimed(state) && screen === "shell" && !backgroundCover && !otherScreen;
+  // Kept here: the page is drawn in another place at phone width, with the same code.
+  const markCode = useMarkCode(state.connection, unclaimed);
+  const waited = useRef(false);
+  useEffect(() => {
+    const over = waited.current && !unclaimed;
+    waited.current = unclaimed;
+    // The page went, and the keyboard with it.
+    if (over && (document.activeElement ?? document.body) === document.body)
+      firstControl()?.focus();
+  }, [unclaimed]);
   // When one screen replaces another and takes focus with it, focus the first
   // control of the new one. Not on launch: nothing had focus to lose. The other
   // computer's cover is the shell's: focus stays through its wait.
@@ -449,7 +462,9 @@ export function App({
                                   <OtherComputerCover state={state} onOpenMachine={openComputer} />
                                 ),
                               }
-                            : {})}
+                            : unclaimed
+                              ? { cover: <UnclaimedCover code={markCode} /> }
+                              : {})}
                         info={info}
                         onUnreadCount={onUnreadCount}
                         railTop={railTop}

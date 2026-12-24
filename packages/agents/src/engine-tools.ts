@@ -130,6 +130,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "remember",
   "forget",
   "replace_memory",
+  // Looks at why a bot may not answer, as Get help does; it changes nothing.
+  "check_bot",
   // Read the subscriptions and their models as Settings shows them, or read the models again.
   "list_subscriptions",
   "refresh_models",

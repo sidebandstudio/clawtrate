@@ -139,6 +139,7 @@ describe("the engine's own tool rows", () => {
     ["schedule_check_in", "schedule a routine", "Scheduling a routine", "Scheduled a routine"],
     ["make_bot", "create a bot", "Creating a bot", "Created a bot"],
     ["computer", "use the computer", "Using the computer", "Used the computer"],
+    ["check_bot", "check a bot", "Checking a bot", "Checked a bot"],
     [
       "list_subscriptions",
       "list the subscriptions",

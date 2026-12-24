@@ -150,6 +150,7 @@ export function PairedDevices({
   botsSend = false,
   computer = "this computer",
   needsWayBack = false,
+  joined,
   announce,
 }: {
   machine: string;
@@ -161,6 +162,8 @@ export function PairedDevices({
   connectedOn: string;
   /** This app is a device there that only another one, or the administrator, could let in again. */
   needsWayBack?: boolean;
+  /** The latest device the engine said has joined, by its id: the list is read again for it. */
+  joined?: string | undefined;
   announce: ((text: string) => void) | null;
 }) {
   const bridge = useBridge();
@@ -248,18 +251,22 @@ export function PairedDevices({
 
   // Nothing tells that an iPhone's app was opened or updated, so its row's sentence would stay:
   // the list is read again meanwhile, but never under a press, which keeps the list it was made on.
+  const idle = canManage && read.kind === "listed" && editing === null && asking === null && !busy;
   const waiting =
-    canManage &&
-    read.kind === "listed" &&
-    read.devices.some((device) => device.markCode === false && iPhoneNeeds(device) !== null) &&
-    editing === null &&
-    asking === null &&
-    !busy;
+    idle &&
+    read.devices.some((device) => device.markCode === false && iPhoneNeeds(device) !== null);
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => void load(true), AGAIN_MS);
     return () => clearInterval(timer);
   }, [waiting, load]);
+  // A device that joins while the list is on screen comes onto it, once nothing is open there.
+  const listedWith = useRef(joined);
+  useEffect(() => {
+    if (!idle || joined === undefined || joined === listedWith.current) return;
+    listedWith.current = joined;
+    void load(true);
+  }, [idle, joined, load]);
 
   const notAllowed = (
     <div className="facts settings-card" data-testid="paired-devices-not-allowed">
@@ -517,7 +524,7 @@ export function PairedDevices({
                         </span>
                         <small>
                           {[
-                            ...(device.mine ? [W.yours] : []),
+                            ...(device.mine ? [W.yours] : device.waits ? [W.waits] : []),
                             device.connected ? W.connected : lastSeen(device.lastSeenAt),
                             detail ?? W.joined(fullDate(device.createdAt), null),
                           ].join(" · ")}
@@ -649,7 +656,10 @@ export function PairedDevices({
                   </p>
                 )}
                 <p className="other-fine" id="device-mark-hint">
-                  {W.markCodeHint(asking.device.name, computer)}
+                  {(asking.device.waits ? W.markCodeShown : W.markCodeHint)(
+                    asking.device.name,
+                    computer,
+                  )}
                 </p>
               </>
             )}

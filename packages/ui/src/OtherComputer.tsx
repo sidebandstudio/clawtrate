@@ -16,12 +16,12 @@ import {
   type DiscoveryState,
   type JoinWait,
   type KeptMachineEntry,
-  type KeyMissing,
   type MachineCheck,
   type MachineRun,
   type MachineWait,
   type OtherComputer,
   type OtherComputerAnswer,
+  type OtherComputerPhoneCode,
   type OtherComputerRead,
   type Transcript,
 } from "@clawtrate/core";
@@ -48,7 +48,7 @@ import { homeInside, otherInside } from "./computer-title.ts";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf } from "./EngineKey.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
-import { PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
+import { marksOnOf, PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, hereOf, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
@@ -62,6 +62,7 @@ import {
   type LinePart,
   type StopWords,
 } from "./setup/machine-words.ts";
+import { cannotMark, OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { problemLine, WIFI_WORDS } from "./ThisMacPhone.tsx";
 
 /** The device session that engine ended: revoked there, or unused for 30 days. */
@@ -2048,10 +2049,16 @@ export function OtherPhone({
   const { connection, botHomes } = useClawtrateState();
   const keyWords = keyWordsOf(connection, botHomes);
   const [code, setCode] = useState<
-    { link: string; expiresAtMs: number } | "asking" | "failed" | "expired" | KeyMissing | null
+    | Extract<OtherComputerPhoneCode, { kind: "made" | "no-key" | "no-mark" }>
+    | "asking"
+    | "failed"
+    | "expired"
+    | null
   >(null);
-  const made = typeof code === "object" && code !== null && "link" in code ? code : null;
-  const noKey = typeof code === "object" && code !== null && "why" in code ? code : null;
+  const made = typeof code === "object" && code?.kind === "made" ? code : null;
+  const noKey = typeof code === "object" && code?.kind === "no-key" ? code : null;
+  const noMark = typeof code === "object" && code?.kind === "no-mark" ? code : null;
+  const marksOn = made ? marksOnOf(made, connection) : undefined;
   // The port that stopped the last ask: the button says Try again until another answer comes.
   const [port, setPort] = useState<number | null>(null);
   // A code past its time is no use: Make a code takes its place.
@@ -2074,7 +2081,11 @@ export function OtherPhone({
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
       (answer) => {
         setPort(answer.kind === "port-taken" ? answer.port : null);
-        settled(answer.kind === "made" || answer.kind === "no-key" ? answer : "failed");
+        settled(
+          answer.kind === "made" || answer.kind === "no-key" || answer.kind === "no-mark"
+            ? answer
+            : "failed",
+        );
       },
       () => {
         setPort(null);
@@ -2092,7 +2103,11 @@ export function OtherPhone({
             {code === "expired" ? (
               <small role="status">{PHONE_SHEET_WORDS.expired}</small>
             ) : (
-              <small>{OTHER_WORDS.phoneLine(other.name)}</small>
+              <small>
+                {marksOn === undefined
+                  ? OTHER_WORDS.phoneLine(other.name)
+                  : OWN_MARK_WORDS.onceJoined(marksOn)}
+              </small>
             )}
           </span>
           {made === null && (
@@ -2112,13 +2127,15 @@ export function OtherPhone({
             <CommandLine command={made.link} label={OTHER_WORDS.copyCode} />
           </div>
         )}
-        {(code === "failed" || noKey) && (
+        {(code === "failed" || noKey || noMark) && (
           <p className="form-error" role="alert">
-            {noKey
-              ? keyWords[noKey.why](other.name)
-              : port === null
-                ? OTHER_WORDS.problems.phone
-                : problemLine({ kind: "port-taken", port }, hereOf(connection))}
+            {noMark
+              ? cannotMark(noMark.why, other.name)
+              : noKey
+                ? keyWords[noKey.why](other.name)
+                : port === null
+                  ? OTHER_WORDS.problems.phone
+                  : problemLine({ kind: "port-taken", port }, hereOf(connection))}
           </p>
         )}
         {noKey && keyWords.command && (

@@ -293,20 +293,6 @@ describe("the status line", () => {
     ).toMatchObject({ badge: "blocked", phrase: "Waiting for an answer", tone: "muted" });
   });
 
-  it("#3617: in another person's chat a question waits for their answer, by name, and an approval for anyone's", () => {
-    const phrase = (kind: "question" | "approval", whose?: string) => {
-      const waiting = run({
-        state: "waiting",
-        pendingCards: [{ id: "c-1", kind, since: NOW }],
-      });
-      const options = { connected: true, interactive: false, whose };
-      return statusLineFor(waiting, transcript([waiting]), options).phrase;
-    };
-    expect(phrase("question", "Sam")).toBe("Waiting for Sam's answer");
-    expect(phrase("question")).toBe("Waiting for an answer");
-    expect(phrase("approval", "Sam")).toBe("Waiting for an answer");
-  });
-
   it("F-081: the clock shows only a start the gateway reported, never this client's send time", () => {
     const unreported = run({ reportedStartAt: null });
     expect(statusLineFor(unreported, transcript([unreported]), live).startedAt).toBeNull();

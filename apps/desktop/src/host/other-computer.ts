@@ -36,6 +36,7 @@ import {
   engineLink,
   EngineRefusal,
   keyMissing,
+  markMissing,
   engineUrl,
   handedForSave,
   isLoopback,
@@ -2042,16 +2043,18 @@ export async function withOtherComputer(
           expiresAt: number;
           pin?: string;
           key?: string;
+          waitsForMark?: boolean;
         };
         return {
           kind: "made",
           link: engineLink(made.host, made.code, made.pin, made.key),
           expiresAtMs: made.expiresAt,
+          ...(made.waitsForMark === true && { waitsForMark: true }),
         };
       } catch (error) {
         const port = takenPort(error);
         if (port !== undefined) return { kind: "port-taken", port };
-        return keyMissing(error) ?? { kind: "failed" };
+        return keyMissing(error) ?? markMissing(error) ?? { kind: "failed" };
       }
     },
   };

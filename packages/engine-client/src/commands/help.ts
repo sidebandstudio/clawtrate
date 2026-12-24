@@ -3,6 +3,7 @@
 // here asks a model or signs anything in; Check again has the engine look at the program again.
 import {
   type Bot,
+  chatsOwnModel,
   type ConnectionState,
   folderWords,
   type HelpCheck,
@@ -248,8 +249,11 @@ function subscriptionCheck(
   );
 }
 
-/** A failed run's line, naming the bot's program and the computer the run was on. */
-const failed = (kind: FailureKind, name: string, computer: string): string =>
+/**
+ * A failed run's line, naming the bot's program and the computer the run was on. `chats`: its chat
+ * has a model of its own, which the run went by.
+ */
+const failed = (kind: FailureKind, name: string, computer: string, chats: boolean): string =>
   ({
     busy: `${name} was busy and didn't take this run.`,
     "usage-limit": "This run stopped at a usage limit.",
@@ -257,7 +261,7 @@ const failed = (kind: FailureKind, name: string, computer: string): string =>
     "not-signed-in": `${name} was signed out for this run.`,
     "process-ended": `${name} ended in the middle of this run.`,
     "engine-restarted": "The engine restarted during this run.",
-    "model-refused": `${name} wouldn't run this bot's model.`,
+    "model-refused": `${name} wouldn't run this ${chats ? "chat" : "bot"}'s model.`,
     "home-changed": "This run didn't start because its subscription's folder had changed.",
     "auth-required": "The model this run tried needs you to sign in to its provider.",
     "choice-needed": "This run didn't start because its subscription needs a model chosen.",
@@ -275,6 +279,7 @@ function attemptCheck(
   name: string,
   viewer: HelpViewer,
   elsewhere: boolean,
+  chats: boolean,
 ): HelpCheck {
   if (turn.status === "finished")
     return check("attempt", "ok", "This run finished.", "The engine recorded its end.", RUN_SOURCE);
@@ -301,7 +306,7 @@ function attemptCheck(
     ...check(
       "attempt",
       "problem",
-      failed(turn.failureKind ?? "other", name, computer),
+      failed(turn.failureKind ?? "other", name, computer, chats),
       "The engine recorded this when the run ended.",
       RUN_SOURCE,
     ),
@@ -416,6 +421,7 @@ export function engineHelpChecks(
   answer: HelpAnswer,
   viewer: HelpViewer,
   shown?: Pick<Bot, "name" | "missingFolder">,
+  chatsModel = false,
 ): HelpCheck[] {
   const { bot, turn } = answer;
   const [program] = answer.agents;
@@ -457,7 +463,9 @@ export function engineHelpChecks(
       ? []
       : [spaceCheck(answer.lowOnSpace, viewer.computer)]),
     // Asked about a bot, the one program listed is its.
-    ...(turn && program ? [attemptCheck(turn, AGENT_NAMES[program.agent], viewer, elsewhere)] : []),
+    ...(turn && program
+      ? [attemptCheck(turn, AGENT_NAMES[program.agent], viewer, elsewhere, chatsModel)]
+      : []),
   ];
 }
 
@@ -492,6 +500,7 @@ export const HELP_COMMANDS = {
                 answer as HelpAnswer,
                 helpViewer(client.state.connection),
                 client.state.bots.find((each) => each.id === subject?.botId),
+                chatsOwnModel(client.state, subject?.botId, subject?.run?.key),
               ),
             (error: unknown) => [
               olderEngine(error)

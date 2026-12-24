@@ -2240,9 +2240,10 @@ export interface AgentRequest {
   /**
    * With a team, on an open one, and without one on an open email or card only the owner may allow
    * (`byOwner`): whether the engine takes an answer to it, or a yes, from this connection, and
-   * whether it takes a no or a skip. As it was when this was sent.
+   * whether it takes a no or a skip. As it was when this was sent. `team`: with a team, so it may
+   * wait for someone else; without it, it waits for the one person, on each of their devices.
    */
-  you?: { answer: boolean; decline: boolean };
+  you?: { answer: boolean; decline: boolean; team?: true };
   /**
    * On an open question, when words typed as the answer here would end what its bot may do with
    * this person's connected accounts in this chat, for good. Choosing one of its options doesn't.
@@ -3910,7 +3911,7 @@ export interface Shell {
   membersCanChat?: boolean;
   /** With a team, whose device this connection's is; none for nobody's. */
   you?: PersonShown;
-  /** With a team, to a Member and a device that is nobody's: no bot is made from here. */
+  /** With a team, to a Member and any device that is nobody's: no bot is made from here. */
   cantMakeBots?: true;
   /**
    * With a team, to a device that is nobody's until it is marked: it reads and stops runs, and is
@@ -4139,6 +4140,8 @@ export interface DeviceSummary {
    * team, where that lets it do more than approve their emails.
    */
   mayMark?: "alone" | "team";
+  /** Beside `mayMark`: it joined once there was a team, and is shown nothing until they say so. */
+  waits?: true;
   /** Beside `mayMark`: it is an iPhone, whose app can't send an email yet. */
   iphone?: true;
   /**
@@ -4153,6 +4156,8 @@ export interface DeviceSummary {
  * the code, which `device.paired` names when the code is redeemed. `host` is null for a code for
  * the engine's computer itself; `pin` is there for a code for the local network. `key` is the pin of
  * the engine's own key, for a device to check however it reaches it; an older engine gives none.
+ * `waitsForMark` is there when a device that joins with it now is shown nothing until the owner
+ * marks it as theirs.
  */
 export interface DeviceCode {
   code: string;
@@ -4161,6 +4166,7 @@ export interface DeviceCode {
   host: string | null;
   pin?: string;
   key?: string;
+  waitsForMark?: true;
 }
 
 /**
@@ -4380,6 +4386,8 @@ export type ServerFrame =
       routineRestore?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
+      /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
+      checksBots?: true;
       /**
        * A call can be started here (`call.start`) and said in (`call` on `message.send`). An app
        * offers a call only after this welcome. An engine with calls off leaves it out, refuses a

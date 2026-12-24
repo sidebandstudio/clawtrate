@@ -3,7 +3,13 @@
 // Asked about a bot, its Claude Code is signed out and the run failed for it; asked about none,
 // Claude Code is ready and Codex isn't installed. `enginehelp=<state>` in the address answers with
 // one other state instead (`ENGINE_HELP_STATES`). Every name here is made up.
-import type { ClawtrateState, HelpCheck, HelpState, HelpSubject } from "@clawtrate/core";
+import {
+  chatsOwnModel,
+  type ClawtrateState,
+  type HelpCheck,
+  type HelpState,
+  type HelpSubject,
+} from "@clawtrate/core";
 import type { HelpAnswer } from "@clawtrate/engine/wire";
 // Only Get help's words: the client's whole index would load the engine's wire, which needs
 // Intl.Segmenter as it loads, and some scenes take that away.
@@ -152,6 +158,7 @@ export function engineHelp(
               : botAnswer(subject, asked),
             viewer,
             bot && (asked === "folder" ? { ...bot, missingFolder: MISSING_FOLDER } : bot),
+            chatsOwnModel(state, subject?.botId, subject?.run?.key),
           );
   return {
     status: "ready",

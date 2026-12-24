@@ -13,6 +13,7 @@ import {
   type KeptMachineEntry,
   type KeyFound,
   type KeyMissing,
+  type MarkMissing,
   type MachineCheck,
   type MachineResult,
   type OtherComputer,
@@ -27,6 +28,7 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import {
+  marksOnOf,
   PhoneCodeSheet,
   PhoneQr,
   PHONE_SHEET_WORDS,
@@ -78,6 +80,7 @@ import { CommandLine } from "../ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf, type KeyWords } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { OwnMark } from "./OwnMark.tsx";
+import { cannotMark } from "./own-mark-words.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
 import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
@@ -613,10 +616,14 @@ function TerminalCard({
   );
 }
 
-/** A code the machine's engine didn't make: the package's `state`, or that its key is missing. */
+/**
+ * A code the machine's engine didn't make: the package's `state`, or that its key is missing, or
+ * that no device can be marked as the owner's there.
+ */
 export type Refused =
   | Extract<OtherComputerPhoneCode, { kind: "refused" }>["state"]
-  | `key-${KeyMissing["why"]}`;
+  | `key-${KeyMissing["why"]}`
+  | `mark-${MarkMissing["why"]}`;
 
 /**
  * What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install
@@ -641,6 +648,10 @@ export const refusalOf = (
       return { line: [key.gone(name)], button: "again", command: key.command } as const;
     case "key-unreadable":
       return { line: [key.unreadable(name)], button: "again", command: key.command } as const;
+    case "mark-unconfirmable":
+      return { line: [cannotMark("unconfirmable", name)], button: "again" } as const;
+    case "mark-not-administrator":
+      return { line: [cannotMark("not-administrator", name)], button: "again" } as const;
     default:
       return { line: [W.phoneFailed], button: "again" } as const;
   }
@@ -778,7 +789,9 @@ function MachinePhone({
             ? answer.state
             : answer.kind === "no-key"
               ? `key-${answer.why}`
-              : "failed",
+              : answer.kind === "no-mark"
+                ? `mark-${answer.why}`
+                : "failed",
       );
     };
     bridge
@@ -817,7 +830,7 @@ function MachinePhone({
           testId="machine-phone-sheet"
         >
           <PhoneCodeSheet
-            code={machineCode(code, target)}
+            code={{ ...machineCode(code, target), marksOn: marksOnOf(code, connection) }}
             machine={name}
             joined={joined}
             making={asking}
@@ -1129,6 +1142,7 @@ export function MachinePage({
             computer={shownComputer(connection.gatewayName ?? "") || undefined}
             connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
             needsWayBack={joining !== undefined && isThisMac(machine)}
+            joined={connection.joined?.deviceId}
             announce={announce}
           />
         </>
@@ -1171,7 +1185,7 @@ export function MachinePage({
 const removesThisMac = ({ backgroundEngine: engine }: ConnectionState) =>
   engine?.app === "on" && engine.offer === undefined;
 /** Whether a machine's page offers Remove: this Mac's only while the bots live there. */
-const removable = (machine: Machine, connection: ConnectionState) =>
+export const removable = (machine: Machine, connection: ConnectionState) =>
   machine.kind !== "here" || (machine.current && removesThisMac(connection));
 /** Whether Remove takes this Mac's background engine from this app. */
 const isThisMac = (machine: Machine) => machine.thisMac === true || machine.kind === "here";
@@ -1179,12 +1193,12 @@ const isThisMac = (machine: Machine) => machine.thisMac === true || machine.kind
  * What Remove calls it: this computer as a sentence names it, `start` at the head of one; any other,
  * and one the person named, by its name.
  */
-const calledOf = (machine: Machine, here: string, start = false) => {
+export const calledOf = (machine: Machine, here: string, start = false) => {
   if (!isThisMac(machine) || machine.called !== undefined) return machine.name;
   return start ? atStart(here) : here;
 };
 /** Where Remove takes it from: this app, for this Mac's background engine. */
-const fromOf = (machine: Machine, here: string) => (isThisMac(machine) ? W.thisApp : here);
+export const fromOf = (machine: Machine, here: string) => (isThisMac(machine) ? W.thisApp : here);
 
 /** What the bots run on, the first run's page, opened again. */
 function AgentsRow({ agents, onClose }: { agents: number; onClose: () => void }) {

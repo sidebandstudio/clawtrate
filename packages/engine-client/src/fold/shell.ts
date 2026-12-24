@@ -1,6 +1,6 @@
 // The engine's shell (its bots and its task list) as the state's bots, tasks and discovery. A bot
 // or task that did not change keeps its object, and so does a list none of whose rows changed.
-import { MAX_WORK_MACHINES } from "@clawtrate/core";
+import { DEFAULT_MODEL, MAX_WORK_MACHINES } from "@clawtrate/core";
 import type {
   Bot,
   ClawtrateState,
@@ -34,8 +34,7 @@ import {
 import { PEOPLE } from "@clawtrate/engine/people";
 import { cardId, settingAsked } from "./cards.ts";
 
-/** The model an account offers first: no model named, so the agent runs its own default. */
-export const DEFAULT_MODEL = "default";
+export { DEFAULT_MODEL };
 
 const TASK_STATUS: Record<string, TaskStatus> = {
   idle: "idle",

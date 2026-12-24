@@ -606,6 +606,7 @@ export type PhoneCodeStep = "status" | "pair";
  *   puts it in no other field or error.
  * - `no-phone`: the engine has no address a phone can reach (Tailscale can't serve it); no code.
  * - `no-key`: the engine's own key, which devices check, is `gone` or `unreadable`; no code.
+ * - `no-mark`: several people use it, and no device can be marked as the owner's there; no code.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer on the box.
  * - `phone-code-failed`: with `at`.
@@ -625,9 +626,12 @@ export type PhoneCodeResult =
       readonly codeId?: string;
       /** The engine's own key's pin, for the phone to check; absent when the engine names none. */
       readonly key?: string;
+      /** A phone that joins with it shows nothing until it is marked as the owner's. */
+      readonly waitsForMark?: true;
     }
   | { readonly state: "no-phone" }
   | { readonly state: "no-key"; readonly why: "gone" | "unreadable" }
+  | { readonly state: "no-mark"; readonly why: "unconfirmable" | "not-administrator" }
   | { readonly state: "not-installed" }
   | { readonly state: "not-running" }
   | { readonly state: "phone-code-failed"; readonly at: PhoneCodeStep }

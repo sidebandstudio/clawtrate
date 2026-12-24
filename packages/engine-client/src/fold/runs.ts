@@ -404,6 +404,11 @@ export function runOf(
             ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
               ? { resetsAt: turn.resetsAt }
               : {}),
+            // Where its program was missing or signed out, when that was another computer.
+            ...((turn.failureKind === "not-found" || turn.failureKind === "not-signed-in") &&
+            turn.worksOn !== undefined
+              ? { worksOn: turn.worksOn }
+              : {}),
             // The choice an authentication was asked for, or the model refused, on those alone.
             ...((turn.failureKind === "auth-required" || turn.failureKind === "model-refused") &&
             typeof turn.failureChoice === "string" &&

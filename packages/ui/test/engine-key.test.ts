@@ -40,6 +40,7 @@ vi.stubGlobal("document", { activeElement: null });
 const { BridgeProvider } = await import("../src/bridge.tsx");
 const { KEY_WORDS, keyWordsOf } = await import("../src/EngineKey.tsx");
 const { OtherPhone } = await import("../src/OtherComputer.tsx");
+const { OWN_MARK_WORDS } = await import("../src/setup/own-mark-words.ts");
 const { AddPage } = await import("../src/setup/WorkMachines.tsx");
 const { MachinePhoneRow, refusalOf } = await import("../src/setup/MachinesSection.tsx");
 const { ThisMacPhoneSheet, ThisMacSharing } = await import("../src/ThisMacPhone.tsx");
@@ -275,6 +276,33 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
         button: "again",
       });
       if (why === "gone") await act(() => shown.unmount());
+    }
+  });
+
+  it("#3617: another computer's phone code says where to mark the phone, or why no code is made there", async () => {
+    const phone = createElement(OtherPhone, { other: { name: "studio" }, ask: 0, onAsked() {} });
+    const waits = { ...made, waitsForMark: true };
+    const named = { ...theirs, gatewayName: "studio" };
+    await mount(phone, { otherComputerPhoneCode: [waits] }, named);
+    await press("Make a code");
+    expect(text()).toContain(
+      "Once it has joined, open Settings › Computers › studio on the iPhone and tap Mark as yours.",
+    );
+    await act(() => shown.unmount());
+    for (const [why, line] of [
+      ["unconfirmable", OWN_MARK_WORDS.unconfirmable("studio")],
+      ["not-administrator", OWN_MARK_WORDS.notAdministrator("studio")],
+    ] as const) {
+      await mount(phone, { otherComputerPhoneCode: [{ kind: "no-mark", why }, made] }, named);
+      await press("Make a code");
+      expect(text()).toContain(line);
+      expect(boxes()).toEqual([]);
+      expect(refusalOf(`mark-${why}`, "studio")).toEqual({ line: [line], button: "again" });
+      // Asked again once that is put right.
+      await press("Make a code");
+      expect(text()).not.toContain(line);
+      expect(text()).not.toContain("Mark as yours");
+      if (why === "unconfirmable") await act(() => shown.unmount());
     }
   });
 

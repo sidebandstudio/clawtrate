@@ -9,6 +9,7 @@ import {
   selectStartedTasks,
   serviceWaitId,
   tasksShownHere,
+  waitsForWords,
   type LateQuestion,
   type Run,
   type StartedTaskCard,
@@ -378,6 +379,7 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
       shows={approval ?? question ?? late ?? wait ?? cardRef}
       asks={asks}
       bot={bot?.name ?? "The bot"}
+      waits={waitsForWords(approval ?? question ?? {})}
       domId={cardDomId(cardRef)}
     >
       <CardDrawn cardRef={cardRef} />

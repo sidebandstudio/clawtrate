@@ -242,7 +242,8 @@
     "start_brief",
     "publish_brief",
     "propose_brief",
-    "forget"
+    "forget",
+    "check_bot"
   ],
   "device": {
     "about": "What Settings changes on the device itself, with no bridge command, as test/settings-parity.test.ts finds it in each host's and store's own type: each member is sorted as the bridge's actions are, and tools names the bot tool that has the app make it. For a speech service's key the tool only opens the page: the person adds the key and says yes there (#5132). notYet may only shrink.",

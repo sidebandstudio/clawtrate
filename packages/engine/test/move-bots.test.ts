@@ -1716,6 +1716,29 @@ describe("moving this computer's bots to the engine it joined", () => {
     return landing!.id;
   }
 
+  it("#2531: a move allowed before two computers were on the join brings no bot after", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const other = join(tempDir("move-other-"), "work");
+    cpSync(at.work, other, { recursive: true });
+    const link = at.startLink();
+    await at.allowed();
+    const second = new AbortController();
+    const agents = new Map([["codex", answering("On the other.")]]);
+    const { done } = startWork({ home: other, agents, env: {}, signal: second.signal });
+    onTestFinished(async () => {
+      second.abort();
+      await done;
+    });
+    await settle(async () =>
+      expect((await ask(at.home.me, "read", "machines.list")).value).toMatchObject([
+        { twoConnected: true },
+      ]),
+    );
+    await expect(link.running.move([at.wren])).rejects.toThrow(MOVE_NOT_ALLOWED);
+    expect(await wrenAtHome(at)).toEqual([]);
+    await stillHere(at);
+  });
+
   it("#2531: a bot still arriving from a join two computers are on says so, and once it is deleted at home its computer brings it whole on a join of its own", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const botId = await stoppedAsTwoConnect(at);
@@ -2178,6 +2201,28 @@ describe("moving this computer's bots to the engine it joined", () => {
 
     await expect(link.running.move([at.wren])).rejects.toThrow(MOVE_TOO_OLD);
     expect(heard).not.toContain("move");
+    await stillHere(at);
+  });
+
+  it("#2531: a home that takes no bots now says so at once, and nothing moves", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await at.home.running.close();
+    const home = await startEngine({
+      home: at.homeHome,
+      ownerSecret: SECRET,
+      agents: new Map([["codex", answering("Noted.")]]),
+      env: {},
+    });
+    onTestFinished(() => home.close());
+    const joined = JSON.parse(readFileSync(join(at.work, JOINED_FILE), "utf8")) as Frame;
+    const address = `ws://127.0.0.1:${home.port}`;
+    writeFileSync(join(at.work, JOINED_FILE), JSON.stringify({ ...joined, address }));
+    const link = at.startLink();
+    const me = await owner(home.port);
+    await settle(async () =>
+      expect((await ask(me, "read", "machines.list")).value).toMatchObject([{ connected: true }]),
+    );
+    await expect(link.running.move([at.wren])).rejects.toThrow(MOVE_TOO_OLD);
     await stillHere(at);
   });
 

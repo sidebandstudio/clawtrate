@@ -160,8 +160,8 @@ const HTTPS_PORT = 443;
  * kept from an earlier `pair --host`). The engine's refusals, as `pair --json` prints them
  * (`{ refused }`, exit 1), read here: `tunnel` (Tailscale is not there, not signed in, too slow or
  * refused the entry) and `no-address` (no host) are `no-phone`, as is a code for no host
- * (`host: null`); `no-engine` is `not-running`; `key-gone` and `key-unreadable` are `no-key`, with
- * `why`. Every other word (`busy`, `root`, `platform`,
+ * (`host: null`); `no-engine` is `not-running`; `key-gone` and `key-unreadable` are `no-key`, and
+ * `mark-unconfirmable` and `mark-not-administrator` are `no-mark`, each with `why`. Every other word (`busy`, `root`, `platform`,
  * `settings`, `failed` and the rest) is `phone-code-failed` at `pair`. The host the engine
  * gives is `<name>` or `<name>:<port>`, as its tunnel writes it: 443 when no port is given.
  * The code is returned in `made` alone; the caller shows it and keeps it nowhere. `made` carries
@@ -191,6 +191,9 @@ export async function phoneCode(
     if (said?.refused === "tunnel" || said?.refused === "no-address") return { state: "no-phone" };
     if (said?.refused === "key-gone") return { state: "no-key", why: "gone" };
     if (said?.refused === "key-unreadable") return { state: "no-key", why: "unreadable" };
+    if (said?.refused === "mark-unconfirmable") return { state: "no-mark", why: "unconfirmable" };
+    if (said?.refused === "mark-not-administrator")
+      return { state: "no-mark", why: "not-administrator" };
     return { state: "phone-code-failed", at: "pair" };
   }
   if (said?.host === null) return { state: "no-phone" };
@@ -215,6 +218,7 @@ export async function phoneCode(
     phone,
     ...(codeId !== "" && { codeId }),
     ...(key !== "" && { key }),
+    ...(said?.waitsForMark === true && { waitsForMark: true }),
   };
 }
 

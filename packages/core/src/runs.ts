@@ -456,6 +456,11 @@ export type RunError = {
    */
   subscription?: string;
   /**
+   * On the engine, for a `not-found` or `not-signed-in` run: the machine it ran on, by its id
+   * (`WorkMachine`), whatever its bot has moved to since. Not there for the engine's own computer.
+   */
+  worksOn?: string;
+  /**
    * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
    * It is about that choice alone; no subscription is signed out by it. For a `model-refused` run:
    * the model the run asked its agent for, by the agent's id for it.
@@ -1066,6 +1071,9 @@ export type QuestionCard = {
   sent: SentRequest | null;
   /** The records the gateway sent that settled it, by source: `question.resolved`, the reply. */
   settledBy: SettlingRecord[];
+  /** On the engine with a team, who can answer it, as an approval says it (`ApprovalCard`). */
+  you?: ApprovalCard["you"];
+  canAnswer?: ApprovalCard["canAnswer"];
   /** Paths of fields cut to their bound. A cut option label is answered with its full text, read again. */
   cut?: string[];
 };

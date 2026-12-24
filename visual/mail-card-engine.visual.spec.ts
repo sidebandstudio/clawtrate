@@ -8,7 +8,13 @@
 // made-up samples (`MAIL_FILE_TEXTS`).
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, Transcript } from "../packages/core/src/index.ts";
-import type { AgentRequest, MailSend, Message, Turn } from "../packages/engine/src/wire/frames.ts";
+import type {
+  AgentRequest,
+  MailSend,
+  Message,
+  Turn,
+  WorkItem,
+} from "../packages/engine/src/wire/frames.ts";
 import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
 import {
@@ -16,6 +22,7 @@ import {
   expect,
   NOW,
   openFixture,
+  openRunActions,
   picture,
   pressRowSettled,
   SIZES,
@@ -303,6 +310,39 @@ const STATES = [
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`An email to approve at ${size.name}`, () => {
     test.use(contextFor(size));
+
+    test("#3617: an email someone else has to send waits for them by name, with no bar over a plain message box", async ({
+      page,
+    }) => {
+      const waits = (says: Says): TaskRecord => {
+        const held = record("open", "waiting", null, MAIL, says);
+        const item: WorkItem = {
+          ...{ id: "send", turnId: "turn-1", taskId: TASK, kind: "tool_call", status: "running" },
+          ...{ title: "clawtrate: send_gmail", detail: null, engineTool: "send_gmail", ordinal: 2 },
+        };
+        const requests = held.requests.map((request) => ({ ...request, itemId: item.id }));
+        return { ...held, items: [item], requests };
+      };
+      await openFixture(page, `${OPEN}&commands=show`);
+      await onEngine(page);
+      const phrase = page.getByTestId("status-phrase");
+      const bar = page.getByTestId("needs-you");
+      const box = page.getByTestId("composer-input");
+      await fold(page, waits({ you: { answer: true, decline: true, team: true } }), DEVICE);
+      await expect(phrase).toHaveText("Waiting for you");
+      await expect(bar).toBeVisible();
+      await expect(box).toHaveAttribute("placeholder", "Answer above, or message Otto");
+      const theirs: Says = { you: { ...MAY_DECLINE, team: true }, canAnswer: [{ name: "Robin" }] };
+      await fold(page, waits(theirs), DEVICE);
+      await expect(phrase).toHaveText("Waiting for Robin");
+      await expect(bar).toHaveCount(0);
+      await expect(box).toHaveAttribute("placeholder", "Message Otto");
+      const chat = page.getByTestId("transcript");
+      await expect(chat).not.toContainText("Waiting for you");
+      await expect(chat.locator(".request-actions button")).toHaveText(["Don’t send"]);
+      await openRunActions(page);
+      await picture(chat, `mail-chat-waits-for-another-dark-${size.name}.png`);
+    });
 
     for (const theme of ["dark", "light"] as const) {
       for (const state of STATES) {

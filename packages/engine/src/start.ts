@@ -813,6 +813,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       computers,
       appSettings,
       devices: () => server?.pairedDevices,
+      help: () => server?.help,
       ...(IN_APP_UPDATE && { updates: asked }),
       skills: () => ownSkills,
       botsRoot,

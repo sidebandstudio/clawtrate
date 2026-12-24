@@ -31,6 +31,7 @@ import {
 } from "./help-prompt.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
+import { requestRunModel } from "./task-model-request.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { stampTime } from "./format.ts";
@@ -215,8 +216,8 @@ export function HelpSheet({
   // A picker opens in the bot's settings, once the panel is out of the way; reading again reads
   // the bot's accounts with the app's own read, then checks. On an engine, each repair is what the
   // same button elsewhere does: the agent's page at its row (the failed run's Sign in and Set up),
-  // a named subscription's own page (Settings' Sign in), the bot's Runs on sheet or its model menu,
-  // Settings' Confirm, or the status strip's Reconnect and Restart engine.
+  // a named subscription's own page (Settings' Sign in), the bot's Runs on sheet, the menu of the
+  // model the run went by, Settings' Confirm, or the status strip's Reconnect and Restart engine.
   const onFix = (check: HelpCheck, fix: HelpFix) => {
     if (busy) return;
     setRefused(null);
@@ -257,7 +258,8 @@ export function HelpSheet({
     }
     if (botId === null) return;
     onClose();
-    requestBotSettings(botId, fix === "subscription" ? "runs-on" : fix);
+    if (fix === "model") requestRunModel(state, botId, help?.subject?.run?.key);
+    else requestBotSettings(botId, fix === "subscription" ? "runs-on" : fix);
   };
   if (prompt !== null)
     return (

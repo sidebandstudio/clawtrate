@@ -6,7 +6,7 @@
 // at 1440 and phone width.
 import { test, type Page } from "@playwright/test";
 import { onEngine } from "./bots-helpers.ts";
-import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
 
 const PIP = "scene=main&bot=pip&panel=open&tab=settings";
 const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone === true);
@@ -136,5 +136,29 @@ test.describe("behaviour", () => {
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(row).toBeFocused();
+  });
+});
+
+test.describe("one pane", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.phone)!,
+      "dark",
+    ),
+  );
+
+  test("#1458: a copy opens in front of the list", async ({ page }) => {
+    await openFixture(page, "scene=main&access=admin", "dark");
+    await onEngine(page);
+    await showList(page);
+    await page.getByRole("button", { name: "More for Pip", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Duplicate…" }).click();
+    const dialog = page.getByTestId("duplicate-bot");
+    await dialog.getByTestId("copy-send").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByTestId("transcript").getByRole("heading", { name: "Pip copy" }),
+    ).toBeVisible();
+    await expect(page.getByTestId("bot-list")).toBeHidden();
   });
 });
