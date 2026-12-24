@@ -61,6 +61,7 @@
   "reads": [
     "askAgent",
     "backgroundEngineCheck",
+    "backgroundEngineLoginItems",
     "backgroundEngineLook",
     "checkBotReferences",
     "deletedBotsSaid",
@@ -114,6 +115,8 @@
     "backgroundEngineCancel",
     "backgroundEngineConnect",
     "backgroundEngineRemove",
+    "backgroundEngineStart",
+    "backgroundEngineUpdate",
     "backgroundEngineWithout",
     "cancelPersonCode",
     "cancelServiceLink",

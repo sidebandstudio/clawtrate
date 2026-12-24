@@ -2083,10 +2083,6 @@ button.thread-link:hover {
   transform: translateX(-50%);
 }
 
-.status-strip-detail p {
-  margin: 0;
-}
-
 /* Your own bubble keeps its links, code and list numbers readable on the accent. */
 .msg[data-role="user"] .md a {
   color: inherit;
@@ -3587,6 +3583,15 @@ button.thread-link:hover {
 }
 
 .form-error .button {
+  margin-top: 8px;
+}
+
+.form-error > p,
+.status-strip-detail p {
+  margin: 0;
+}
+
+.status-strip-detail > .button {
   margin-top: 8px;
 }
 

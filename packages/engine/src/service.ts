@@ -16,7 +16,6 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
   readSync,
   renameSync,
   rmSync,
@@ -32,12 +31,21 @@ import { parseArgs } from "node:util";
 import { NoAnswerError, NoEngineError, type ControlAnswer } from "./control.ts";
 import { launcherFile, SERVICE_LABEL } from "./control-client.ts";
 import { prepareHome } from "./home.ts";
+import {
+  CARRIED_ENV,
+  MAC_MARKER,
+  macUnitOurs,
+  macUnitProgram,
+  SERVICE_MARKER,
+  statOf,
+  unitText,
+} from "./mac-unit.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import { defaultServeHome } from "./serve.ts";
 import { shellWord } from "./shell-word.ts";
 import { PORT_TAKEN_EXIT, PortTakenError } from "./start.ts";
 
-export { SERVICE_LABEL };
+export { CARRIED_ENV, SERVICE_LABEL };
 /** The systemd user unit's name. */
 export const SYSTEMD_UNIT = "clawtrate-engine.service";
 /** The service's output, in the engine's home. */
@@ -48,19 +56,8 @@ export const SERVICE_LOG = "service.log";
  * `CARRIED_ENV` are kept.
  */
 export const SERVICE_ENV = "CLAWTRATE_ENGINE_SERVICE";
-/**
- * The variables that say where the person keeps the homes bots are brought over from, copied into
- * the unit when they are set where `install` runs, so the service's engine finds the same homes.
- * Nothing else of the environment is copied. One that is not an absolute folder once a leading
- * `~/` is made the person's home is left out, and `install` says so; it never fails over one.
- */
-export const CARRIED_ENV = ["OPENCLAW_STATE_DIR", "OPENCLAW_WORKSPACE_DIR", "HERMES_HOME"] as const;
 /** Past this size, the log is moved aside when `serve` starts under the service. */
 export const SERVICE_LOG_LIMIT = 10 * 1024 * 1024;
-/** A unit larger than this is not one of ours. */
-const MAX_UNIT_BYTES = 64 * 1024;
-const MARKER =
-  "Written by clawtrate-engine service install; clawtrate-engine service uninstall removes it.";
 
 /** What has macOS name the app where it lists the engine: the app's own bundle identifier. */
 const APP_LINES = `  <key>AssociatedBundleIdentifiers</key>
@@ -265,8 +262,6 @@ const hasControlCharacter = (value: string): boolean =>
 
 const xml = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-const unXml = (value: string): string =>
-  value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
 /** A word of a unit's command line as systemd reads it: quoted, with specifiers and variables kept literal. */
 const systemdWord = (value: string): string =>
@@ -314,17 +309,16 @@ function systemdWords(line: string): string[] {
 
 function macSystem(folder: string, uid: number): System {
   const file = join(folder, `${SERVICE_LABEL}.plist`);
-  const marker = `<!-- ${MARKER} -->`;
   const target = `gui/${uid}/${SERVICE_LABEL}`;
   const bootstrap = ["launchctl", "bootstrap", `gui/${uid}`, file];
   return {
     file,
-    marker,
+    marker: MAC_MARKER,
     render: ({ program, personHome, path, log, carried, namesApp }) =>
       [
         `<?xml version="1.0" encoding="UTF-8"?>`,
         `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
-        marker,
+        MAC_MARKER,
         `<plist version="1.0">`,
         `<dict>`,
         `  <key>Label</key>`,
@@ -362,21 +356,8 @@ function macSystem(folder: string, uid: number): System {
         `</plist>`,
         ``,
       ].join("\n"),
-    program(text) {
-      const lines = text.split("\n");
-      const start = lines.indexOf("  <key>ProgramArguments</key>");
-      const end = lines.indexOf("  </array>", start);
-      if (start === -1 || end === -1 || lines[start + 1] !== "  <array>") return undefined;
-      const words = lines
-        .slice(start + 2, end)
-        .map((line) => /^ {4}<string>(.*)<\/string>$/.exec(line));
-      return words.every((word) => word !== null)
-        ? words.map((word) => unXml(word[1]!))
-        : undefined;
-    },
-    ours: (text) =>
-      text.split("\n").includes(marker) &&
-      text.includes(`<key>Label</key>\n  <string>${SERVICE_LABEL}</string>\n`),
+    program: macUnitProgram,
+    ours: macUnitOurs,
     start: [bootstrap],
     // Taking out a job that is not loaded fails, and is no failure here.
     restart: [["launchctl", "bootout", target], bootstrap],
@@ -419,7 +400,7 @@ function systemdSaid(run: ServiceRun): Map<string, string> | undefined {
 
 function linuxSystem(folder: string): System {
   const file = join(folder, SYSTEMD_UNIT);
-  const marker = `# ${MARKER}`;
+  const marker = `# ${SERVICE_MARKER}`;
   const user = (...args: string[]) => ["systemctl", "--user", ...args];
   // Starting again after the start limit was reached needs the failure reset first.
   const start = [
@@ -498,15 +479,6 @@ function linuxSystem(folder: string): System {
   };
 }
 
-const statOf = (path: string): Stats | undefined => {
-  try {
-    return lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-};
-
 type Found =
   | { kind: "none" }
   | { kind: "other"; what: string }
@@ -514,24 +486,10 @@ type Found =
 
 /** What is at the unit's path, read without following a link. */
 function readUnit(system: System): Found {
-  const { file } = system;
-  const found = statOf(file);
-  if (found === undefined) return { kind: "none" };
-  const leftAlone = (what: string): Found => ({ kind: "other", what });
-  if (found.isSymbolicLink()) return leftAlone("is a link");
-  if (found.isDirectory()) return leftAlone("is a folder");
-  if (!found.isFile()) return leftAlone("is not a regular file");
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-  let text: string;
-  try {
-    const opened = fstatSync(fd);
-    if (!opened.isFile()) return leftAlone("is not a regular file");
-    if (opened.size > MAX_UNIT_BYTES) return leftAlone("was not written by clawtrate-engine");
-    text = readFileSync(fd, "utf8");
-  } finally {
-    closeSync(fd);
-  }
-  if (!system.ours(text)) return leftAlone("was not written by clawtrate-engine");
+  const found = unitText(system.file);
+  if ("kind" in found) return found;
+  const { text } = found;
+  if (!system.ours(text)) return { kind: "other", what: "was not written by clawtrate-engine" };
   return { kind: "ours", text, program: system.program(text) };
 }
 

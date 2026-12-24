@@ -8,7 +8,7 @@
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import type { ComputerAsk, ComputerAsks } from "./computer-asks.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
-import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
+import type { BackgroundEngine, BackgroundEngineUpdate, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
 import {
   MAX_JOIN_COMMAND_CHARS,
@@ -1707,6 +1707,7 @@ const connection = object<ConnectionState>()({
     sharing: FLAG,
     service: FLAG,
     launcher: FLAG,
+    update: object<BackgroundEngineUpdate>()({ state: ENUM, why: ENUM, missing: NUMBER }),
     offer: ENUM,
     lists: FLAG,
     app: ENUM,
