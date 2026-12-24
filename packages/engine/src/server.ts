@@ -3822,8 +3822,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   /**
    * An upgrade on the local network's listener: one `Host`, naming one of the computer's private
-   * addresses or the engine's Bonjour name with the listener's port; no browser page but one of that
-   * very address; and a device only, by a code or a session made for the local network.
+   * addresses, its own name there or the engine's Bonjour name, with the listener's port; no browser
+   * page but one of that very address; and a device only, by a code or a session made for the local network.
    */
   const lanUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
     const host = request.headers.host?.toLowerCase() ?? "";

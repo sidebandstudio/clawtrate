@@ -12,6 +12,7 @@ import { LAN_ADDRESS_LOOK_MS, privateAddresses } from "./addresses.ts";
 import { BONJOUR_TYPE, bonjourName, type Bonjour, type BonjourPublished } from "./bonjour.ts";
 import { KEY_GONE, KEY_UNREADABLE } from "../key-words.ts";
 import { LAN_NOT_ON_WINDOWS, type EngineKey, type LanMaterial } from "./key.ts";
+import { LAN_NAME_LOOK_MS, macLocalName } from "./name.ts";
 
 /**
  * The host a code or a device session for the local network carries, whichever address it came in
@@ -52,6 +53,8 @@ export interface LanShown {
   port: number;
   pin: string;
   addresses: string[];
+  /** The computer's own name there (`name.ts`), which holds when its address changes. */
+  name?: string;
 }
 
 /** What the record keeps of the local network: whether it is on, and its port once it had one. */
@@ -72,6 +75,8 @@ export interface LanSetUp {
   bonjour?: Bonjour;
   /** The computer's private IPv4 addresses now; by default read from its interfaces. */
   addresses?: () => string[];
+  /** The computer's own name on the local network now; by default read on a Mac, and none elsewhere. */
+  localName?: () => Promise<string | undefined>;
   /** Where the listener binds: every IPv4 address by default. */
   bindHost?: string;
   /** The port tried the first time, `DEFAULT_LAN_PORT` by default; 0 lets the system pick. */
@@ -91,9 +96,9 @@ export interface Lan {
   attach(door: LanDoor): void;
   /** At a start, and once there is a new key: listens when on, with the engine's key. */
   start(): Promise<void>;
-  /** The `Host` headers answered: each address and the Bonjour name, with the port. */
+  /** The `Host` headers answered: each address, the computer's own name and the Bonjour name, with the port. */
   hosts(): string[];
-  /** While it listens: the port, the pin and the addresses. */
+  /** While it listens: the port, the pin, the addresses and the computer's own name there. */
   shown(): LanShown | undefined;
   /** `full` for the owner and a device on the local network; any other gets `on` and `listening`. */
   shell(full: boolean): ShellLan;
@@ -136,6 +141,8 @@ export function createLan(options: LanOptions): Lan {
   const { setUp, key, record, engineId, clock, log } = options;
   const platform = setUp.platform ?? process.platform;
   const readAddresses = setUp.addresses ?? (() => privateAddresses());
+  const readName =
+    setUp.localName ?? (platform === "darwin" ? macLocalName : () => Promise.resolve(undefined));
   const bindHost = setUp.bindHost ?? "0.0.0.0";
   const firstPort = setUp.firstPort ?? DEFAULT_LAN_PORT;
   const closing = new AbortController();
@@ -144,6 +151,9 @@ export function createLan(options: LanOptions): Lan {
   let listening: Listening | undefined;
   let reason: ShellLan["reason"];
   let addresses: string[] = [];
+  /** The computer's own name there, as last read, and when that was asked for. */
+  let localName: string | undefined;
+  let namedAt = Number.NEGATIVE_INFINITY;
   /** One turn on at a time. */
   let queue: Promise<unknown> = Promise.resolve();
   /** Moves at each turn off: a turn on begun before it lets go of what it made. */
@@ -203,9 +213,20 @@ export function createLan(options: LanOptions): Lan {
     }
     return addresses;
   };
+  /** The computer's own name, read again every `LAN_NAME_LOOK_MS` at most; it never rejects. */
+  const lookName = async (): Promise<void> => {
+    if (clock.now() - namedAt < LAN_NAME_LOOK_MS) return;
+    namedAt = clock.now();
+    try {
+      localName = await readName();
+    } catch {
+      // It couldn't be read: the last one stands.
+    }
+  };
   const lookAgain = (): (() => void) => {
     let cancel = clock.after(LAN_ADDRESS_LOOK_MS, function again() {
       look();
+      void lookName();
       cancel = clock.after(LAN_ADDRESS_LOOK_MS, again);
     });
     return () => cancel();
@@ -278,6 +299,8 @@ export function createLan(options: LanOptions): Lan {
     material: LanMaterial,
     port: number,
   ): Promise<"taken" | "failed" | number> => {
+    // Before a device can come by it, or ask for it.
+    await lookName();
     const server = await listen(material, port);
     if (typeof server === "string") return server;
     const address = server.address();
@@ -330,7 +353,12 @@ export function createLan(options: LanOptions): Lan {
   const shown = (): LanShown | undefined =>
     listening === undefined
       ? undefined
-      : { port: listening.port, pin: listening.material.pin, addresses: [...addresses] };
+      : {
+          port: listening.port,
+          pin: listening.material.pin,
+          addresses: [...addresses],
+          ...(localName !== undefined && { name: localName }),
+        };
 
   /** The engine's key, for a start; the shell says when there is none to listen with. */
   const kept = (): LanMaterial | { refused: string } => {
@@ -457,8 +485,8 @@ export function createLan(options: LanOptions): Lan {
     hosts() {
       if (listening === undefined) return [];
       const { port, hostname } = listening;
-      const names = [...look(), ...(hostname === undefined ? [] : [`${hostname}.local`])];
-      return names.map((name) => `${name}:${port}`.toLowerCase());
+      const names = [...look(), localName, hostname && `${hostname}.local`];
+      return names.flatMap((name) => (name ? [`${name}:${port}`.toLowerCase()] : []));
     },
     shown,
     shell,
