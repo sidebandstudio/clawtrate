@@ -6,6 +6,7 @@
 import type { FoundMachine, GatewayBefore, JoinWait, MachineRun } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { botsInApp } from "../background-engine.ts";
 import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
@@ -101,6 +102,7 @@ function Button({
  */
 export function MachinesList({
   here,
+  inApp,
   found,
   before,
   onUse,
@@ -110,6 +112,8 @@ export function MachinesList({
   onSkip,
 }: {
   here: string;
+  /** Its bots run in this app, not in the background. */
+  inApp: boolean;
   found: readonly FoundMachine[];
   before?: GatewayBefore | undefined;
   onUse: (name: string) => void;
@@ -131,7 +135,9 @@ export function MachinesList({
         </Mark>
         <div className="fr-grow">
           <p className="fr-name">{W.here(here)}</p>
-          <p className="fr-line">{before?.at === "here" ? W.gatewayHere : W.hereLine(here)}</p>
+          <p className="fr-line">
+            {before?.at === "here" ? W.gatewayHere : W.hereLine(here, inApp)}
+          </p>
         </div>
         <Button primary={hereFirst} onClick={onThisMac}>
           {W.choose(here)}
@@ -694,6 +700,7 @@ export function WhereBotsLive({
         >
           <MachinesList
             here={here}
+            inApp={botsInApp(connection)}
             found={found}
             before={before}
             onUse={add}

@@ -2566,7 +2566,11 @@ test("#3612: an expanded task source uses the missed run's chat wording and keep
         const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
         clawtrateFixture.setState((state) => ({
           ...state,
-          connection: { ...state.connection, computer: "Garden studio" },
+          connection: {
+            ...state.connection,
+            computer: "Garden studio",
+            scopes: state.connection.scopes.filter((scope) => scope !== "owner"),
+          },
           tasksByBot: {
             ...state.tasksByBot,
             otto: state.tasksByBot.otto!.map((task) =>

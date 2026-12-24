@@ -38,6 +38,6 @@
     - button "Use the Weekly tidy-up template":
       - strong: Weekly tidy-up
       - text: Your bot cleans up its memory and skills.
-  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - paragraph: Routines on this Mac run only while Clawtrate is open and this Mac is awake.
   - status
 - status

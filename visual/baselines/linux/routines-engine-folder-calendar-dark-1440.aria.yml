@@ -146,6 +146,6 @@
     - button "New routine on Sunday, November 22, 2026"
     - list "Sunday Nov 22":
       - listitem: Nothing scheduled.
-  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - paragraph: Routines on this Mac run only while Clawtrate is open and this Mac is awake.
   - status
 - status

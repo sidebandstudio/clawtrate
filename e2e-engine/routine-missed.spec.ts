@@ -72,7 +72,7 @@ test("#3612 #5255: a missed routine in a scripted bot's chat says when it was du
     const line = chat.getByTestId("engine-line");
     await expect(line).toHaveCount(1);
     await expect(line).toContainText(
-      `“${name}” didn't run yesterday: ${machine} was away at 7:30 AM.`,
+      `“${name}” didn't run yesterday: ${machine} was asleep or Clawtrate was closed at 7:30 AM.`,
     );
     await expect(chat).not.toContainText("was missed at");
     // Paused since, it runs once from its line, in a chat of its own as each of its runs does.

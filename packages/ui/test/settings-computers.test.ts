@@ -323,7 +323,7 @@ describe("#4657: Switch is on each computer's own page", () => {
     const page = await herePage(away(), {
       backgroundEngine: { state: "open", app: "on" } as never,
     });
-    expect(page.html).toContain(">Bots here work while this Mac is on.<");
+    expect(page.html).toContain(">Bots here work while this Mac is awake.<");
     expect(page.html).toContain("<small>Pip, June</small>");
     expect(page.html).toContain(">Connected<");
     // Switch is all there is to press: no agents, bringing bots over, phones, details or Remove.

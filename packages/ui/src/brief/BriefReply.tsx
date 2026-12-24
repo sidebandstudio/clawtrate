@@ -46,6 +46,7 @@ import { clockTime, longDay, rowTime, shortDay } from "../format.ts";
 import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, LinkIcon, ReplyIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { itemText } from "../message-words.ts";
+import { awayWords } from "../background-engine.ts";
 import { missedRunWords } from "../routines/schedule.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 import { writtenBy } from "../whose.ts";
@@ -287,7 +288,11 @@ function Quote({ source, leaving }: { source: BriefSource; leaving: boolean }) {
           head: task.title,
           when: rowTime(task.updatedAt ?? null),
           words: task.missedRun
-            ? missedRunWords(task.missedRun, now, state.connection.computer ?? "this computer")
+            ? missedRunWords(
+                task.missedRun,
+                now,
+                `${state.connection.computer ?? "this computer"} ${awayWords(state.connection)}`,
+              )
             : task.preview,
           note: task.preview ? null : "Nothing in it yet.",
         }

@@ -1382,7 +1382,7 @@ test.describe("Repeat this brief", () => {
       await expect(page.getByTestId("repeat-missed")).toHaveCount(shown ? 1 : 0);
       if (!shown) continue;
       await expect(page.getByTestId("repeat-missed")).toHaveText(
-        "Marlow couldn't write today's brief: this Mac was away at 7:30 AM.",
+        "Marlow couldn't write today's brief: this Mac was asleep or Clawtrate was closed at 7:30 AM.",
       );
     }
   });
@@ -1399,7 +1399,7 @@ test.describe("Repeat this brief", () => {
       await change(page, "missed", { days });
       await toRepeat(page);
       await expect(page.getByTestId("repeat-missed")).toContainText(
-        `Marlow couldn't write ${day}'s brief: this Mac was away at 7:30 AM.`,
+        `Marlow couldn't write ${day}'s brief: this Mac was asleep or Clawtrate was closed at 7:30 AM.`,
       );
     }
   });
@@ -1411,12 +1411,12 @@ test.describe("Repeat this brief", () => {
       // Due at 7:30, recorded at 9:02 once the machine was back.
       [
         { days: 0, late: 92 * 60_000 },
-        "Marlow couldn't write today's brief: this Mac was away at 7:30 AM.",
+        "Marlow couldn't write today's brief: this Mac was asleep or Clawtrate was closed at 7:30 AM.",
       ],
       // Due on Friday, recorded on Monday.
       [
         { days: 3, late: 3 * 24 * 3_600_000 },
-        "Marlow couldn't write Friday's brief: this Mac was away at 7:30 AM.",
+        "Marlow couldn't write Friday's brief: this Mac was asleep or Clawtrate was closed at 7:30 AM.",
       ],
     ] as const) {
       await open(page, "dark", SIZES[0]);

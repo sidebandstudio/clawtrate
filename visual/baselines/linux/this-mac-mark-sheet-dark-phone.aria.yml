@@ -2,7 +2,7 @@
 - region "This Mac Your bots":
   - button "Back to Computers"
   - heading "This Mac Your bots" [level=3]
-  - text: Bots work while this Mac is on. Running
+  - text: Bots work while this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
   - text: Mark this Mac as yours Then bots here know it's you, for example when you ask about your other computers.
   - button "Mark this Mac as yours": Mark as yours

@@ -393,7 +393,7 @@ describe("the Routines page on the engine", () => {
   });
 
   it("says routines run only while the app is open, for an engine on this computer only", () => {
-    const line = "Routines on this Mac run only while Clawtrate is open.";
+    const line = "Routines on this Mac run only while Clawtrate is open and this Mac is awake.";
     expect(draw()).toContain(line);
     const paired = stateOf(LISTED, { connection: { scopes: [], computer: "Ada's Mac" } });
     expect(view(paired)).not.toContain("only while Clawtrate is open");

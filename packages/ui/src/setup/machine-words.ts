@@ -18,9 +18,13 @@ import { JOIN_WORDS } from "../join-words.ts";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** Until when this computer's bots work: those in the app (`inApp`) stop with it too. */
+const awake = (here: string, inApp: boolean) =>
+  `${inApp ? "Clawtrate is open and " : ""}${here} is awake`;
+
 export const MACHINE_WORDS = {
   welcome: "Welcome to Clawtrate",
-  lead: "Your bots work around the clock on a computer you choose, with the agent you already have.",
+  lead: "Your bots work on a computer you choose, on your own Claude or ChatGPT plan.",
   part: "Where your bots live",
   more: "You can add more later.",
   choose: (name: string) => `Use ${name}`,
@@ -31,7 +35,7 @@ export const MACHINE_WORDS = {
         ? "Found on your Tailscale"
         : "Found in your SSH settings",
   here: (here: string) => sentence(here),
-  hereLine: (here: string) => `Ready now. Bots work while ${here} is on.`,
+  hereLine: (here: string, inApp: boolean) => `Ready now. Bots work while ${awake(here, inApp)}.`,
   windows: "Clawtrate can't run bots on Windows yet.",
   offline: "Not online right now.",
   another: "Another computer",
@@ -375,8 +379,8 @@ export const MACHINES_WORDS = {
   connectedWord: "Connected",
   notConnected: "Not connected",
   /** This computer's own line: where the bots live, and where they don't yet (its row ends it). */
-  hereOn: (here: string) => `Bots work while ${here} is on.`,
-  hereOff: (here: string) => `Bots here work while ${here} is on`,
+  hereOn: (here: string, inApp: boolean) => `Bots work while ${awake(here, inApp)}.`,
+  hereOff: (here: string, inApp: boolean) => `Bots here work while ${awake(here, inApp)}`,
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
   notInUse: "Not in use",
   switch: "Switch",
@@ -448,9 +452,8 @@ export const MACHINES_WORDS = {
    * takes it from this app, not from this Mac.
    */
   keepsWorking: "Bots here keep working after you quit Clawtrate",
-  /** The app's own engine, while this Mac's background engine is listed beside it (#4124). */
-  whileOpen: "Bots here work while Clawtrate is open",
-  phonesWhileOpen: (here: string) => `Connect a phone to ${here}. Works while Clawtrate is open.`,
+  phonesWhile: (here: string, inApp: boolean) =>
+    `Connect a phone to ${here}. Works while ${awake(here, inApp)}.`,
   thisApp: "this app",
   removeThisMacLine: "Its bots keep working. This app stops showing them and notifying you.",
   /** Under it, where a device that joins waits for a yes. */
