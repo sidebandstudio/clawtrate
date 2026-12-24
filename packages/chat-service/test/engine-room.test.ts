@@ -452,6 +452,33 @@ describe("a question its person read won't run", () => {
     expect(await send(post, { sendId: "send-2" })).toMatchObject({ outcome: "failed" });
   });
 
+  /** A file for Discord, whose request is its post. */
+  const file = (room: EngineRoom, sendId: string, eventId: string) =>
+    room.beginFileSend("link-1", { sendId, at: Date.now(), threadId: "1", eventId });
+
+  it("#5375: refuses a file for Discord that names it and uses up no id, and keeps what became of one from before", async () => {
+    const outcome = { outcome: "posted" };
+    const before: [string, unknown] = ["send:send-1", { at: Date.now(), outcome }];
+    const { room, values } = createRoom([before, ...(await givenUp(question))], {});
+    const kept = [...values];
+    expect(await file(room, "send-1", "e1")).toEqual(outcome);
+    expect(await file(room, "send-2", "e1")).toEqual({ outcome: "failed", why: "too-late" });
+    expect([...values]).toEqual(kept);
+    // One that names another question of that thread goes.
+    expect(await file(room, "send-3", "e2")).toBeNull();
+  });
+
+  it("#5375: isn't given up once a file for Discord names it, though its engine's word was lost", async () => {
+    vi.useFakeTimers();
+    const { room, signed, values } = createRoom([link], {});
+    signed();
+    const result = room.deliver(question as unknown as ChatDelivery);
+    expect(await file(room, "send-1", "e1")).toBeNull();
+    expect(await result).toBe("running");
+    await vi.advanceTimersByTimeAsync(CHAT_GOT_MS);
+    expect(about(values, "e1")).toEqual([]);
+  });
+
   it("#5338: is told at once to an engine that is there, and the newest ones at a sign-in", async () => {
     vi.useFakeTimers();
     const own = engineKey();
