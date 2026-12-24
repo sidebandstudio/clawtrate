@@ -353,6 +353,7 @@ export const VISUAL_ENGINE_PATHS = [
  * loads. Changes to `ci.yml` itself still run every job.
  */
 const OTHER_WORKFLOW_PATHS = [
+  ".github/workflows/background-update.yml",
   ".github/workflows/codeql.yml",
   ".github/workflows/engine-proofs.yml",
   ".github/workflows/first-run.yml",
