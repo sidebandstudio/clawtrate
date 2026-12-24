@@ -33,6 +33,7 @@ const SCRIPTS = {
     },
     { type: "say", pieces: ["The note is written."] },
   ],
+  "Ask which day.": [{ type: "ask", id: "day", kind: "question", prompt: "Which day?" }],
   "Work until you're stopped.": [
     { type: "say", pieces: ["I've started."] },
     { type: "pause", ms: 1 },
