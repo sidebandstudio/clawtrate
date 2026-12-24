@@ -28,8 +28,6 @@ import type { GatewayStamp } from "./types.ts";
 
 /** The longest prompt kept and edited here; a longer one is shown cut and left as it is. */
 export const MAX_CHECKIN_PROMPT_CHARS = 4_000;
-/** The `every` values Clawtrate writes. */
-export const CHECKIN_EVERY = /^(\d{1,9})(ms|s|m|h)$/;
 /** The longest `every` kept and written back; a longer one is never written back cut. */
 export const MAX_CHECKIN_EVERY_CHARS = 64;
 /** The most bots a save may also write: one per bot Clawtrate lists. */
@@ -38,9 +36,6 @@ export const KEEP_TOO_MANY = `More than ${MAX_CHECKIN_KEPT} other bots check in 
 export const KEEP_TOO_LONG =
   "The cadence the gateway's default gives is longer than Clawtrate writes back.";
 export const CHECKIN_BOT_DELETED = "This bot was deleted while you were editing.";
-/** Why nothing is saved here on a gateway that keeps check-ins as routines. */
-export const CHECKINS_AS_ROUTINES =
-  "This OpenClaw keeps check-ins as routines, so they're changed in Routines.";
 
 /** The bot's heartbeat job as `cron.list` returns it: what will actually run. */
 export type CheckInJob = {
@@ -117,10 +112,6 @@ export type CheckInsState = {
   settings: CheckInSetting[] | null;
   defaults: CheckInDefaults | null;
   save: CheckInSave | null;
-};
-
-export type CheckInRead = Pick<CheckInsState, "jobs" | "settings" | "defaults"> & {
-  stamp: GatewayStamp;
 };
 
 /** A bot another save also writes, at the cadence it inherits now. */

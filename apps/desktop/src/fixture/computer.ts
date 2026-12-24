@@ -5,24 +5,11 @@
 //
 //   &computer=noplugin|unconfigured|unused|closed|ended|tabclosed|browsergone|
 //             draining|control|busy|unsettled|conflict|stuck|active|elsewhere|
-//             releasefail|releaseunknown|complexquestion|offline|nodeunknown|desktop|watching|
+//             releasefail|releaseunknown|complexquestion|watching|
 //             conflict-window|conflict-ends|tabsunknown|laterquestion|complexlater|resized|
-//             machinefirstfail (the first machine read fails as a whole, later ones answer)
 //             nopluginfailed (no plugin; the task's last four browser calls failed alike)
 //             viewfail (the plugin refuses to open a view of the tab: the view can't be shown)
 //             nopluginempty (no plugin; the task has no browser or command action)
-//             desktopfail (the gateway's desktop isn't available, and preparing it fails)
-//             desktopidle (the gateway's desktop is only idle: not prepared, no reason given)
-//             desktophold (as desktopfail, but the prepare answers only on releasePrepare(); reads
-//               meanwhile find it idle, and after desktopUp() they find it available)
-//             desktoprefused (the gateway's desktop isn't available, and the prepare is refused)
-//             desktopholdok (the prepare answers only on releasePrepare(), and works; reads
-//               meanwhile find the desktop not available, with a reason, and answer only on
-//               releaseReads(); a node Otto's task names besides media-box is read as connected)
-//             (desktopfail and desktoprefused: as the gateway does, a read after a prepare finds the
-//               desktop not available with no reason)
-//             nopluginemptydesktop (no plugin, no action; the gateway's desktop isn't available)
-//             nopluginemptyfail (no plugin, no action; the first machine read fails as a whole)
 //             native (no plugin; the gateway's own browser route, and this device holds admin)
 //             nativeneedsadmin (no plugin; the gateway's own browser route, and no admin here)
 //             (complexlater: complexquestion with laterquestion's later answered card)
@@ -50,7 +37,6 @@ import {
   browserUse,
   finishRun,
   newRun,
-  readCommandPlace,
   settleQuestionsOfEndedRuns,
   utf8Bytes,
   type ClawtrateState,
@@ -98,24 +84,12 @@ export const COMPUTER_STATES = [
   "controldropped",
   "releaseunknown",
   "complexquestion",
-  "offline",
-  "nodeunknown",
-  "machinefail",
-  "desktop",
   "tabsunknown",
   "laterquestion",
   "complexlater",
   "resized",
-  "machinefirstfail",
   "nopluginfailed",
   "nopluginempty",
-  "desktopfail",
-  "desktopidle",
-  "desktophold",
-  "desktoprefused",
-  "desktopholdok",
-  "nopluginemptydesktop",
-  "nopluginemptyfail",
   "native",
   "nativeneedsadmin",
 ] as const;
@@ -275,13 +249,7 @@ export function withComputerRuns(
     out[COMPUTER_TASK] = { ...own, runs: [...own.runs, run] };
   }
   const research = out[COMPUTER_TASK];
-  if (
-    research &&
-    params.mode !== "unused" &&
-    params.mode !== "nopluginempty" &&
-    params.mode !== "nopluginemptydesktop" &&
-    params.mode !== "nopluginemptyfail"
-  ) {
+  if (research && params.mode !== "unused" && params.mode !== "nopluginempty") {
     const active = params.mode === "active";
     const run = newRun(
       "fixture-computer-1",
@@ -523,16 +491,6 @@ export function computerFixture(
   let releases = 0;
   let tabReads = 0;
   let shownTab = 0;
-  let prepared = false;
-  /** A prepare was asked for: the gateway retires a desktop whose prepare failed, reason and all. */
-  let probed = false;
-  let machineReads = 0;
-  /** `desktophold`: the prepare still out, its answer waiting; and whether the desktop came up. */
-  let heldPrepare: (() => void) | null = null;
-  /** `desktopholdok`: the reads made while the prepare is out, their answers waiting. */
-  const heldReads: Array<() => void> = [];
-  let preparing = false;
-  let desktopUp = false;
   /** `conflict-ends`: the other request on the tab ends a moment after the take is refused. */
   let conflictEnded = false;
   const sockets = new Set<FakeStream>();
@@ -1020,11 +978,7 @@ export function computerFixture(
     ...desktopMethods,
     ...(native
       ? ["browser.request"]
-      : mode === "noplugin" ||
-          mode === "nopluginfailed" ||
-          mode === "nopluginempty" ||
-          mode === "nopluginemptydesktop" ||
-          mode === "nopluginemptyfail"
+      : mode === "noplugin" || mode === "nopluginfailed" || mode === "nopluginempty"
         ? []
         : // As on a development instance, where the plugin offers taking control too.
           [
@@ -1045,148 +999,5 @@ export function computerFixture(
     },
     /** How many takes the pane has shown refused as busy: a check waits for this, not a timer. */
     refusals: () => refusals,
-    /** Machine facts the scripted gateway gives for `readMachine`; `probe` prepares its desktop. */
-    machine: (key: string, probe: boolean, nodes: string[] = []) => {
-      // `machinefail`: the first read answers, every later one fails as a whole.
-      machineReads += 1;
-      if (mode === "machinefail" && machineReads > 1) throw new Error("The gateway didn't answer.");
-      if ((mode === "machinefirstfail" || mode === "nopluginemptyfail") && machineReads === 1)
-        throw new Error("The gateway didn't answer.");
-      if (probe) probed = true;
-      if (probe && mode === "desktoprefused")
-        throw new Error("The gateway refused to prepare its desktop.");
-      if (probe && (mode === "desktophold" || mode === "desktopholdok")) {
-        preparing = true;
-        const answer = facts(key, probe, nodes);
-        return new Promise<typeof answer>((resolve) => {
-          heldPrepare = () => resolve(answer);
-        });
-      }
-      // What the gateway found when asked, given only once the check lets it through.
-      if (mode === "desktopholdok" && heldPrepare) {
-        const answer = facts(key, probe, nodes);
-        return new Promise<typeof answer>((resolve) => {
-          heldReads.push(() => resolve(answer));
-        });
-      }
-      if (probe) prepared = true;
-      return facts(key, probe, nodes);
-    },
-    /** `desktophold`: the prepare that is out answers. */
-    releasePrepare: () => {
-      if (mode === "desktopholdok") desktopUp = true;
-      heldPrepare?.();
-      heldPrepare = null;
-    },
-    /** `desktophold`: later reads find the desktop available. */
-    desktopUp: () => {
-      desktopUp = true;
-    },
-    /** `desktopholdok`: the reads held while the prepare was out answer; how many there were. */
-    releaseReads: () => {
-      const held = heldReads.splice(0);
-      for (const each of held) each();
-      return held.length;
-    },
   };
-
-  function facts(key: string, probe: boolean, named: string[]) {
-    const otto = key.startsWith("agent:otto:");
-    const others =
-      otto && mode === "desktopholdok"
-        ? Object.fromEntries(
-            named
-              .filter((id) => id !== "media-box")
-              .map((id) => [
-                id,
-                {
-                  nodeId: id,
-                  name: id,
-                  connected: true,
-                  lastSeenAtMs: Date.now() - 20_000,
-                  lastSeenReason: null,
-                  stats: null,
-                },
-              ]),
-          )
-        : {};
-    return {
-      // As the gateway reads it: Otto's own node; Juniper sets nothing, so the gateway chooses.
-      setting: readCommandPlace(
-        otto
-          ? {
-              agents: {
-                entries: { otto: { tools: { exec: { host: "node", node: "media-box" } } } },
-              },
-            }
-          : {},
-        otto ? "otto" : "clawtrate-main-bot",
-        [],
-      ),
-      nodes: otto
-        ? {
-            "media-box":
-              mode === "nodeunknown"
-                ? ("unknown" as const)
-                : {
-                    nodeId: "media-box",
-                    name: "media-box",
-                    connected: mode !== "offline",
-                    lastSeenAtMs:
-                      mode === "offline" ? Date.now() - 30 * MINUTE : Date.now() - 40_000,
-                    lastSeenReason: mode === "offline" ? "while going to sleep" : null,
-                    stats:
-                      mode === "offline"
-                        ? null
-                        : {
-                            cpuCount: 4,
-                            loadAverage: 0.6,
-                            memoryTotalBytes: 8 * 1024 ** 3,
-                            memoryFreeBytes: 3.1 * 1024 ** 3,
-                            diskTotalBytes: 2 * 1024 ** 4,
-                            diskAvailableBytes: 780 * 1024 ** 3,
-                            updatedAtMs: Date.now() - 2 * MINUTE,
-                          },
-                  },
-            ...others,
-          }
-        : {},
-      sharedWith: otto ? { "media-box": ["Pip"] } : {},
-      desktop:
-        mode === "desktop"
-          ? { available: prepared, error: prepared ? null : "No display is attached." }
-          : mode === "desktophold"
-            ? probe
-              ? {
-                  available: false,
-                  error: "DESKTOP_START_FAILED: The display didn't start in time.",
-                }
-              : desktopUp
-                ? { available: true, error: null }
-                : preparing
-                  ? { available: false, error: null }
-                  : { available: false, error: "No display is attached." }
-            : mode === "desktopholdok"
-              ? probe || desktopUp
-                ? { available: true, error: null }
-                : { available: false, error: "No display is attached." }
-              : mode === "desktopfail" ||
-                  mode === "desktoprefused" ||
-                  mode === "nopluginemptydesktop"
-                ? {
-                    available: false,
-                    // What the prepare itself answered: a code, a reason, and a command to run. A
-                    // read after a prepare finds the desktop retired, with no reason.
-                    error: probe
-                      ? "DESKTOP_START_FAILED: The display didn't start in time. Run `desktop restart` to try again."
-                      : probed
-                        ? null
-                        : "No display is attached.",
-                  }
-                : mode === "desktopidle"
-                  ? { available: false, error: null }
-                  : null,
-      readAt: Date.now(),
-    };
-  }
 }

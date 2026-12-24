@@ -17,7 +17,7 @@
 //   &computer=control      the Work pane's Computer states (computer.ts), with &takerace=grant,
 //                          &access=read
 //   ?sheet=avatars         every creature in every state at every size (avatars.tsx)
-//   &checkins=off, &scheduler=off, &cisave=fail …    check-ins (check-ins.ts)
+//   &checkins=off, &scheduler=off …                  check-ins (check-ins.ts)
 //   &routines=running, &routines=many …            routines (routines.ts)
 //   &usage=…, &budget=…, &plimit=…, &uview=usage     usage and budgets (usage.ts)
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
@@ -61,7 +61,6 @@ import { usageParams } from "./usage.ts";
 import { skillsParam } from "./skills.ts";
 import { settingsParam } from "./gateway-settings.ts";
 import { FIXTURE_SHORT_BETA, fixtureUpdates } from "./updates.ts";
-import { machineParams } from "./machines.ts";
 import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
@@ -210,7 +209,6 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   usage: usageParams(params),
   skills: skillsParam(params),
   settings: settingsParam(params),
-  machines: machineParams(params),
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
   search: searchParams(params),

@@ -437,8 +437,6 @@ export const MAX_OPEN_REQUEST_IDS = 16;
 export const MAX_SERVICE_WAITS = 8;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
-/** The longest setup id or device id kept from the gateway. */
-export const MAX_PHONE_CODE_ID_CHARS = 128;
 
 // Counts ---------------------------------------------------------------------------
 

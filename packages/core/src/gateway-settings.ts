@@ -15,9 +15,6 @@ import { openClawAtLeast } from "./gateway-version.ts";
 import { asRecord } from "./mapping.ts";
 import type { GatewayStamp } from "./types.ts";
 
-/** The longest search kept for All OpenClaw settings. */
-export const MAX_SETTINGS_QUERY_CHARS = 80;
-
 /**
  * Where a settings screen was drawn: the gateway, the host's target and the connection's hello
  * count (`ConnectionState.hello`), which two connections never share, unlike a clock value.

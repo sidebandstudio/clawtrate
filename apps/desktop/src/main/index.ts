@@ -1430,7 +1430,7 @@ async function startInterface(): Promise<void> {
     );
   }
   // The platform, for This Mac in Machines.
-  info.setup = { look: false, pair: false, platform: process.platform };
+  info.setup = { platform: process.platform };
   // An install that connected to an OpenClaw gateway: its first launch on the engine says so, on a
   // person's own launch only, until its first run is skipped or its bots are brought over.
   const gatewayBefore = SETUP.kind === "production" ? readGatewayBefore(userDir) : null;

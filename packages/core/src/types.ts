@@ -2362,8 +2362,8 @@ export type ClawtrateState = {
   help?: HelpState | null;
   /**
    * The bots' check-ins (`check-ins.ts`): their heartbeat jobs, the scheduler,
-   * their own settings and the save under way. Absent until a screen reads them
-   * (`refreshCheckIns`).
+   * their own settings and the save under way. Only fixture mode sets it: the
+   * engine keeps routines instead.
    */
   checkIns?: CheckInsState;
   /**

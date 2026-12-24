@@ -2136,9 +2136,6 @@ export function liveCommand(
     case "setShowChannelChats":
       set({ ...get(), showChannelChats: command.on });
       return Promise.resolve();
-    case "setShowOtherToolSessions":
-      set({ ...get(), showOtherToolSessions: command.on });
-      return Promise.resolve();
     case "setShowGatewayBot":
       set({ ...get(), showGatewayBot: command.on });
       return Promise.resolve();

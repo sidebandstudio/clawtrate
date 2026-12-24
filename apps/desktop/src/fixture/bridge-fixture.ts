@@ -40,18 +40,12 @@ import {
   type ApprovalCard,
   type BridgeCommand,
   type BridgeResultFor,
-  type ClaudeCodeCheck,
-  type ClaudeCodeMade,
-  type ClaudeCodeMove,
   type ClawtrateBridge,
   noDesktopUpdates,
   type ClawtrateState,
   type ConnectionState,
   type HostInfo,
-  type PhoneCodeAnswer,
-  type PhoneCodeRead,
   type PairedDevicesRead,
-  type PhoneCodeRemoval,
   type RunRawRead,
   type TaskActivity,
   type Transcript,
@@ -102,7 +96,6 @@ import {
   withAccess,
   type AccountParams,
 } from "./accounts.ts";
-import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
 import { botCopyCommands, exportSave, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
@@ -149,7 +142,7 @@ import { servicesBack, servicesCommand } from "./service-links.ts";
 import { waitsCommand } from "./service-waits.ts";
 import { t3CodeCommand } from "./t3code.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
-import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
+import { fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
 import { LIBRARY_COMMANDS, SKILL_COMMANDS, skillCommands, type SkillsParam } from "./skills.ts";
 import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
@@ -180,8 +173,6 @@ export const FIXTURE_INFO: HostInfo = {
 };
 
 export const GATEWAY_URL = "ws://127.0.0.1:18789";
-/** Connect a phone's code in the fixture: plainly made up, not the shape of a real one. */
-export const FIXTURE_PHONE_CODE = "made-up-code-for-pictures-only";
 /** The fixture gateway's identity, as `gateway.identity.get` would give it. Invented. */
 export const GATEWAY_ID = "6f3b0d2e9a41c7f58e2d4b1a0c9e7f3d5b8a2c4e6f1d0b9a8c7e5f4d3b2a1c0e";
 const DEVICE_ID = "a41c9e02f7d84b19c6e2";
@@ -715,7 +706,6 @@ export function createFixtureBridge(
     skills?: SkillsParam | null;
     /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
     settings?: SettingsParam;
-    machines?: MachineParams;
     botDelete?: BotDeleteParams;
     botCopy?: BotCopyParams;
     computer?: ComputerParams;
@@ -727,14 +717,7 @@ export function createFixtureBridge(
     unnamedContext?: boolean;
     /** `full=1`: the scene's connection is a full pairing, on a host that pairs with full control. */
     fullPairing?: boolean;
-    /**
-     * Connect a phone (`?phone=`, F-506): the host offers it, and Make a code answers with a made-up
-     * limited code (`made`), the loopback answer (`loopback`), a refusal (`refused`), a code for an
-     * address Clawtrate's phone refuses (`unusable`), an answer that disagrees with its own code
-     * (`mismatch`) or No in the host's dialog (`cancelled`); `used`: the code, then a device the
-     * code let in by itself; `expiring`: a code that expires a moment after it is shown; `unreadable`: a
-     * code whose use can't be read.
-     */
+    /** `?phone=` (any value): the desktop host on a Mac, as Settings shows it there. */
     phone?: string | null;
     /** Bots on another computer (`?other=`, `other-computer.ts`): the desktop host answers them. */
     other?: string | null;
@@ -851,11 +834,6 @@ export function createFixtureBridge(
   releaseSnapshots(): void;
   /** Takes the Computer pane has shown refused as busy so far (`computerFixture`'s `refusals`). */
   computerRefusals(): number;
-  /** `computer=desktophold`: the prepare that is out answers; later reads find the desktop up. */
-  releasePrepare(): void;
-  desktopUp(): void;
-  /** `computer=desktopholdok`: the reads held while the prepare was out answer; how many. */
-  releaseReads(): number;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
   /** What the host was asked to open in the default app, with `pictures=desktop`. */
@@ -1031,9 +1009,7 @@ export function createFixtureBridge(
     checkins: null,
     defaultPrompt: false,
     scheduler: true,
-    save: null,
   };
-  const checkInCommand = checkInCommands(checkInParams);
   const callCommand = callCommands();
   if (state.bots.length > 0)
     state = {
@@ -1222,7 +1198,6 @@ export function createFixtureBridge(
   const railWaiting: Array<() => void> = [];
   const railRace = { archive: false };
   const railCommand = railCommands(now, railRefused, railRace);
-  const machineCommand = machineCommands(now, options.machines ?? NO_MACHINE_PARAMS);
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
@@ -1245,11 +1220,6 @@ export function createFixtureBridge(
     if (searched) {
       sent.push(command);
       return searched;
-    }
-    const checkIn = checkInCommand(command, () => state, set);
-    if (checkIn) {
-      sent.push(command);
-      return checkIn;
     }
     const connected = connectionsCommand(command, () => state, set);
     if (connected) {
@@ -1326,46 +1296,6 @@ export function createFixtureBridge(
         ),
       });
       return;
-    }
-    // A bot made on the plan (#1657): only while the check finds the plan, made as New bot makes
-    // one, then moved as any bot, as the desktop host does.
-    if (command.type === "createClaudeCodeBot") {
-      sent.push(command);
-      const found = claudeCode({ type: "checkClaudeCode" }, state) as ClaudeCodeCheck;
-      // Where the host can't check (F-681), nothing is checked first.
-      if (found.status !== "plan" && found.status !== "elsewhere")
-        throw new Error(
-          "Claude Code on this Mac isn't signed in to a Claude plan now, so no bot was made. Check again.",
-        );
-      const made = (await apply(
-        {
-          type: "createBot",
-          name: command.name,
-          avatar: command.avatar,
-          account: null,
-          provider: "anthropic",
-          model: "claude-sonnet-5-5",
-          effort: null,
-          ...(command.job === undefined ? {} : { job: command.job }),
-          stamp: command.stamp,
-        },
-        view,
-      )) as Pick<ClaudeCodeMade, "botId" | "missing">;
-      // The engine's record of the creation says it was made on the plan, as the host's does.
-      const creation = state.accounts.creation;
-      if (creation?.botId === made.botId)
-        set({ ...state, accounts: { ...state.accounts, creation: { ...creation, onPlan: true } } });
-      if (made.missing.length > 0) return { ...made, move: null, notMoved: null };
-      const move = claudeCode(
-        {
-          type: "useClaudeCode",
-          botId: made.botId,
-          stamp: gatewayStamp(state.connection),
-          shown: command.shown,
-        },
-        state,
-      ) as ClaudeCodeMove;
-      return { ...made, move, notMoved: null } satisfies ClaudeCodeMade;
     }
     // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
     let claude: unknown;
@@ -1502,11 +1432,6 @@ export function createFixtureBridge(
     if (botCopy) {
       sent.push(command);
       return botCopy;
-    }
-    const machine = machineCommand(command, () => state, setAnswer, deferred);
-    if (machine) {
-      sent.push(command);
-      return machine;
     }
     if (!accountParams.plan) {
       if (command.type === "startSignIn" && command.methodId === SETUP_TOKEN_METHOD)
@@ -1664,10 +1589,6 @@ export function createFixtureBridge(
         case "desktopWrite":
           return e.desktopWrite(v, command.n, command.data);
       }
-    }
-    if (command.type === "readMachine") {
-      if (!computer) throw new Error("Not connected to the gateway.");
-      return computer.machine(command.key, command.probe, command.nodes);
     }
     if (command.type === "connect" || command.type === "disconnect" || command.type === "suspend")
       target += 1;
@@ -1976,9 +1897,6 @@ export function createFixtureBridge(
           }),
         );
         return;
-      case "dismissFullControl":
-        set(withConnection(state, { fullOffer: "settings" }));
-        return;
       case "resolveApproval": {
         const { key, approvalId, decision } = command;
         const card = approval(key, approvalId);
@@ -2192,52 +2110,6 @@ export function createFixtureBridge(
       return other.value as BridgeResultFor<C>;
     }
     switch (command.type) {
-      case "makePhoneCode": {
-        sent.push({ ...command });
-        const phone = options.phone;
-        if (!phone) throw new Error("This host doesn't make codes for phones.");
-        const made: PhoneCodeAnswer =
-          phone === "loopback"
-            ? { kind: "loopback" }
-            : phone === "refused"
-              ? { kind: "refused" }
-              : phone === "unusable"
-                ? { kind: "unusable-address" }
-                : phone === "mismatch"
-                  ? { kind: "mismatch" }
-                  : phone === "cancelled"
-                    ? { kind: "cancelled" }
-                    : {
-                        kind: "made",
-                        code: {
-                          setupId: "fixture-setup",
-                          text: FIXTURE_PHONE_CODE,
-                          qr: JSON.stringify({ setupCode: FIXTURE_PHONE_CODE, access: "limited" }),
-                          expiresAtMs: Date.now() + (phone === "expiring" ? 1500 : 600_000),
-                          address: { kind: "tailscale", host: "studio.tailnet.example" },
-                        },
-                      };
-        return new Promise((resolve) =>
-          timers.deferred(() => resolve(made as BridgeResultFor<C>), 0),
-        );
-      }
-      case "readPhoneCodeUse": {
-        const read: PhoneCodeRead =
-          options.phone === "unreadable"
-            ? { kind: "failed" }
-            : options.phone === "used"
-              ? {
-                  kind: "read",
-                  use: {
-                    used: true,
-                    deviceId: "fixture-let-in",
-                    name: "Spare tablet",
-                    uncertain: false,
-                  },
-                }
-              : { kind: "read", use: { used: false } };
-        return read as unknown as BridgeResultFor<C>;
-      }
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");
@@ -2272,11 +2144,6 @@ export function createFixtureBridge(
               }
             : { status: "available", holds: raw.holds, payload: FAILED_EVENT };
         return read as BridgeResultFor<C>;
-      }
-      case "removePhoneCodeDevice": {
-        sent.push({ ...command });
-        const removal: PhoneCodeRemoval = { kind: "removed" };
-        return removal as unknown as BridgeResultFor<C>;
       }
       // Paired devices: one phone, connected unless no phone can reach the engine, or as `paired=`
       // says. A scene with its own list answers these itself.
@@ -2334,13 +2201,13 @@ export function createFixtureBridge(
         backgroundEngine) && {
         kind: "desktop",
       }),
-      ...(options.platform && { setup: { look: false, pair: false, platform: options.platform } }),
+      ...(options.platform && { setup: { platform: options.platform } }),
       ...(options.phone &&
         !options.engine &&
         !options.other &&
         !options.wifi &&
         !options.tailscale && {
-          setup: { look: true, pair: true, platform: "darwin", phone: true },
+          setup: { platform: "darwin" },
         }),
     },
     getState: () => snapshot,
@@ -2448,8 +2315,5 @@ export function createFixtureBridge(
       publish();
     },
     computerRefusals: () => computer?.refusals() ?? 0,
-    releasePrepare: () => computer?.releasePrepare(),
-    desktopUp: () => computer?.desktopUp(),
-    releaseReads: () => computer?.releaseReads() ?? 0,
   };
 }

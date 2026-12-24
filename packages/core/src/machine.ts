@@ -1,14 +1,9 @@
-// What the Computer tab says about where a task's work runs, and what it did
-// there (docs/design/work-pane.md, sections 16 and 19): three facts kept apart
-// (the target an approval proposed, the machine a command's own result names,
-// and the bot's setting), each node's record read now, and the task's recent
-// actions and commands from its steps. Nothing here is kept in the state:
-// `readMachine` reads the gateway and returns; the rest are views over a
-// transcript.
+// What the Computer tab says about what a task's work did (docs/design/work-pane.md, sections 16
+// and 19): the task's recent actions and commands from its steps. Nothing here is kept in the
+// state: these are views over a transcript.
 
 import { callFromStep } from "./action-feed.ts";
 import { screenControlRefusal } from "./actions.ts";
-import { type CommandPlace } from "./machines.ts";
 import type { Run, Step } from "./runs.ts";
 import type { Transcript } from "./types.ts";
 
@@ -154,48 +149,3 @@ export function screenControlRefusalOf(
     }
   return newest ? screenControlRefusal(callFromStep(newest.step, newest.run)) : null;
 }
-
-// The gateway's records, read now ----------------------------------------------------------
-
-export type NodeStats = {
-  cpuCount: number | null;
-  loadAverage: number | null;
-  memoryTotalBytes: number | null;
-  memoryFreeBytes: number | null;
-  diskTotalBytes: number | null;
-  diskAvailableBytes: number | null;
-  updatedAtMs: number | null;
-};
-
-export type NodeRecord = {
-  nodeId: string;
-  name: string | null;
-  connected: boolean;
-  lastSeenAtMs: number | null;
-  lastSeenReason: string | null;
-  stats: NodeStats | null;
-};
-
-export type MachineFacts = {
-  /**
-   * Where the bot's commands are set to run, as the gateway reads its settings
-   * (`readCommandPlace`): the bot's own over every bot's; null when unreadable.
-   * Unset and `auto` are not resolved: the gateway chooses for each command.
-   */
-  setting: CommandPlace | null;
-  /**
-   * Each node named by the setting or the evidence: its record; `unknown`
-   * when the list couldn't be read (never "not connected"); `not-listed` when
-   * the gateway's list does not hold it.
-   */
-  nodes: Record<string, NodeRecord | "unknown" | "not-listed">;
-  /** Other bots set to run commands on each named node, by node. */
-  sharedWith: Record<string, string[]>;
-  /**
-   * The gateway's own desktop, when it has one configured: `computer.status` as asked, its answer
-   * kept, so a failed prepare carries the reason the prepare gave; a prepare refused or never
-   * answered is one that failed, with its error.
-   */
-  desktop: { available: boolean; error: string | null } | null;
-  readAt: number;
-};
