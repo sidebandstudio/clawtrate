@@ -24,7 +24,6 @@ import type { SkillNote } from "./skill-notes.ts";
 import type { StartTasks } from "./start-tasks.ts";
 import type { SetupState } from "./setup.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
-import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { OpenQuestion } from "./open-questions.ts";
 import type { ComputerState } from "./computer.ts";
@@ -2363,12 +2362,6 @@ export type ClawtrateState = {
    * and this computer, and the one repair, while the panel is open; absent or null otherwise.
    */
   help?: HelpState | null;
-  /**
-   * The bots' check-ins (`check-ins.ts`): their heartbeat jobs, the scheduler,
-   * their own settings and the save under way. Only fixture mode sets it: the
-   * engine keeps routines instead.
-   */
-  checkIns?: CheckInsState;
   /**
    * Warning budgets as the gateway keeps them for this person, each one's count
    * for its current period, and the limits providers report (`usage.ts`).

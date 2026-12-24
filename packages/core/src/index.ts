@@ -90,7 +90,6 @@ export * from "./bot-file.ts";
 export * from "./given-file-words.ts";
 export * from "./bot-delete.ts";
 export * from "./file-paths.ts";
-export * from "./check-ins.ts";
 export { isStopNow } from "./stop-words.ts";
 export * from "./send-size.ts";
 export * from "./quotes.ts";

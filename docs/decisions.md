@@ -347,7 +347,6 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Routines: 200 routines from `cron.list`, each instruction at most 65,536, and the last one removed; runs and conversations are not kept
   - Usage: 16 warning budgets and their counts, 16 providers' limits × 8 windows
   - OpenClaw's settings: 20 edits waiting for one Save and restart, each with its value, its baseline, what another device wrote since and the gateway's refusal, and the last write's 20 settings with what they read back as and the revision its answer named (`gateway-settings.ts`)
-  - Check-ins: 32 bots' IDs, jobs and settings, the default (33 bots, a prompt), scheduler and save; prompts of at most 4,000
   - Task list, connection and the rest: 500 listed tasks across 32 bots, the connection, setup on this computer, field names
   - Computer tab: 8 viewers' panes (16 tabs, a view and a control each), 32 control events
   - Bot names: 32 lines: a bot's id, its name before and the one it wrote, the record's tag, its read's gateway stamp, whose it was, why not and what Undo read back
