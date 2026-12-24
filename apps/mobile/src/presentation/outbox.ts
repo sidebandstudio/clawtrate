@@ -467,7 +467,18 @@ export function withOutgoing(
     ...last,
   ];
   return [
-    ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots, on),
+    ...withFootEndings(
+      shown,
+      transcript,
+      foot,
+      joined,
+      steersWithoutReply,
+      bot,
+      writes,
+      bots,
+      on,
+      machines,
+    ),
     ...rows.slice(end),
     ...shelfMessages(transcript).map((message) =>
       outgoingRow(message, connected, writes, answersHere, sendNow, on, machines),
@@ -517,6 +528,7 @@ function withFootEndings(
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] | undefined,
   on: string | undefined,
+  machines: readonly WorkMachine[] | undefined,
 ): ShownRow[] {
   const runOf = new Map(transcript.outbox.map((message) => [message.id, message.runId]));
   const first = new Map<string, number>();
@@ -535,7 +547,7 @@ function withFootEndings(
   });
   const after = new Map<number, ShownRow[]>();
   foot.forEach((run, i) => {
-    const ended = endingRows(run, transcript, bot, writes, bots, on);
+    const ended = endingRows(run, transcript, bot, writes, bots, on, machines);
     const steers = steersWithoutReply.get(run.id) ?? [];
     if (steers.length === 0 && ended.length === 0) return;
     // Without live text, the joined steers follow the prompt, or end before the next run.

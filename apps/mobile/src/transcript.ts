@@ -54,6 +54,7 @@ import {
   type Task,
   type Transcript,
   type TranscriptItem,
+  type WorkMachine,
 } from "@clawtrate/core";
 import { actionWords, echoesRunError, isTerminal, openServiceWaits } from "@clawtrate/core";
 import { redactCall } from "./presentation/action-details.ts";
@@ -706,6 +707,8 @@ export type Ends = {
   bots?: readonly Pick<Bot, "id" | "name">[];
   /** On the engine, its machine's name: its failed turn's card follows the engine's rule. */
   on?: string | undefined;
+  /** On the engine, the machines bots work on: a card of a run on one names it (`endingRows`). */
+  machines?: readonly WorkMachine[] | undefined;
   /** The bots' Mac as this device names it in the engine's words about it (`macAsk`). */
   mac?: string | undefined;
   modelChanges?: readonly ModelChange[];
@@ -751,7 +754,15 @@ export function chatRows(
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
-      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on).map((row) =>
+      endingRows(
+        run,
+        transcript,
+        botName,
+        ends.writes ?? false,
+        ends.bots,
+        ends.on,
+        ends.machines,
+      ).map((row) =>
         row.kind === "run-line" && effortChanges.length > 0
           ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
           : row,
