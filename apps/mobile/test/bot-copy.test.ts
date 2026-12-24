@@ -96,14 +96,17 @@ vi.mock("@legendapp/list/keyboard", async () =>
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
 );
-// A picture loads at once, and its drawing is native.png at the Svg's side, at the scale of 3.
+// A picture loads at once, and its drawing is native.png at the side asked for, at the scale of 3,
+// in lines of 76 characters, as iOS gives it. With no side asked for, iOS draws at the size the
+// view was last drawn on screen: one out of sight never was, and gives nothing.
 vi.mock("react-native-svg", async () => {
   const { createElement, forwardRef, useEffect, useImperativeHandle } = await import("react");
   const px = (points: number) => Math.round(points * 3);
   return {
-    default: forwardRef<unknown, { width?: number }>((props, ref) => {
+    default: forwardRef<unknown, object>((props, ref) => {
       useImperativeHandle(ref, () => ({
-        toDataURL: (done: (base64: string) => void) => done(native.png(px(props.width ?? 0))),
+        toDataURL: (done: (base64?: string) => void, size?: { width: number }) =>
+          done(size && native.png(px(size.width)).replace(/.{76}/g, "$&\n")),
       }));
       return createElement("Svg", props);
     }),
@@ -349,27 +352,28 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
     expect(viewers[1]!.gone()).toBe(false);
   });
 
-  it("#1458: on iPhone, Share… writes Otto's photo drawn again at 128 pixels, with none of what the camera wrote into it", async () => {
+  it("#1458: on iPhone, Share… writes Otto's photo drawn again at most 128 pixels a side, with none of what the camera wrote into it", async () => {
     const { chat, renderer } = await home({ shareFile: sharing });
     const photo = await onDisk(
       chat,
       Buffer.concat([png(600, 400), Buffer.from("Exif camera place")]),
     );
-    native.png = (px) => png(px).toString("base64");
+    native.png = (px) => png(px, px, 200).toString("base64");
     await choose(renderer, "Share…");
-    expect(await pictureShared()).toBe(urlOf(png(128)));
-    expect(native.drawn).toEqual([{ href: photo, px: 128 }]);
+    // 42 points at the scale of 3: iOS draws out of sight in whole points.
+    expect(await pictureShared()).toBe(urlOf(png(126, 126, 200)));
+    expect(native.drawn).toEqual([{ href: photo, px: 126 }]);
   });
 
   it("#1458: on iPhone, Share… takes a picture larger than a file holds, drawn again small enough to fit", async () => {
     const { chat, renderer } = await home({ shareFile: sharing });
     const large = await onDisk(chat, Buffer.concat([png(600, 400), Buffer.alloc(40_000)]));
-    // At 128 pixels it is still too large for a file, as a photo's PNG can be.
-    native.png = (px) => png(px, px, px === 128 ? 30_000 : 0).toString("base64");
+    // At the largest side it is still too large for a file, as a photo's PNG can be.
+    native.png = (px) => png(px, px, px === 126 ? 30_000 : 0).toString("base64");
     await choose(renderer, "Share…");
     expect(await pictureShared()).toBe(urlOf(png(96)));
     expect(native.drawn).toEqual([
-      { href: large, px: 128 },
+      { href: large, px: 126 },
       { href: large, px: 96 },
     ]);
   });

@@ -6,8 +6,8 @@ import {
   choiceFromPicture,
   fromBase64,
   isDecodableSize,
-  MAX_BOT_FILE_PICTURE_CHARS,
   pictureDimensions,
+  pictureProblem,
   pictureWithChoice,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
@@ -57,17 +57,20 @@ export function usePictureAgain() {
 function Drawing({ url, done }: Again) {
   const [at, setAt] = useState(0);
   const svg = useRef<Svg>(null);
-  const side = SIDES_PX[at]! / useWindowDimensions().scale;
+  // Whole points: out of sight it is drawn at the size given, which iOS takes in whole points.
+  const side = Math.floor(SIDES_PX[at]! / useWindowDimensions().scale);
   // A picture that doesn't decode never loads.
   useEffect(() => {
     const timer = setTimeout(() => done(null), 5000);
     return () => clearTimeout(timer);
   }, [at, done]);
   const capture = async () => {
-    const png = `data:image/png;base64,${(await capturePicture(svg.current)).trim()}`;
+    // iOS gives the base64 in lines, which a file's picture can't hold.
+    const base64 = await capturePicture(svg.current, side);
+    const png = `data:image/png;base64,${base64.replace(/\s/g, "")}`;
     const choice = choiceFromPicture(url);
     const drawn = choice ? pictureWithChoice(png, choice) : png;
-    if (drawn !== null && drawn.length <= MAX_BOT_FILE_PICTURE_CHARS) done(drawn);
+    if (drawn !== null && pictureProblem(drawn) === null) done(drawn);
     else if (at + 1 < SIDES_PX.length) setAt(at + 1);
     else done(null);
   };
