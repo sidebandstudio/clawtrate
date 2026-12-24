@@ -828,15 +828,58 @@ export type ComposerView = {
   /** True while the run is stopping: the composer says "Stopping…". */
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
-  modeWord: "Now" | "After" | "Wait" | "Answer" | null;
+  modeWord: "Now" | "After" | "Wait" | "Answer" | "Message" | null;
   /** The open question eligible for Send answer, even while Queue is selected. */
   answers: QuestionCard | null;
   /** The question that offers Queue, even when a chip prevents a typed answer. */
   queueQuestion: string | null;
+  /** That question's run has ended: "Send as message" stands in Queue's place, and sends at once. */
+  asMessage?: true;
   /** The menu's items. */
   menu: "run" | "idle" | "hold";
   offline: boolean;
 };
+
+/** The last run that wasn't cancelled. */
+const lastRun = (transcript: Transcript | undefined) =>
+  transcript?.runs.findLast((run) => run.state !== "cancelled");
+
+/**
+ * The oldest open question the person's words can answer. On the engine only one of the current run
+ * or, with none, of the last: an older run's stays open, and is answered on its own card.
+ */
+export function openQuestion(
+  transcript: Transcript | undefined,
+  engine: boolean,
+): QuestionCard | null {
+  const asker = currentRun(transcript) ?? lastRun(transcript);
+  return (
+    transcript?.questions.find(
+      (card) =>
+        card.status === "pending" &&
+        card.ordinary &&
+        takesAnswer(card) &&
+        (!engine || card.runId === asker?.id),
+    ) ?? null
+  );
+}
+
+/**
+ * Whether nothing in the chat came after `card`, a question of the last run, which has ended: no
+ * message, none waiting to go, and not the run's failure, which has a card of its own.
+ */
+function lastInChat(card: QuestionCard, transcript: Transcript): boolean {
+  const { createdAt } = card;
+  const { items, outbox } = transcript;
+  const last = lastRun(transcript);
+  return (
+    createdAt !== null &&
+    last !== undefined &&
+    (last.state === "stopped" || last.state === "completed") &&
+    items.every((item) => item.timestamp === null || item.timestamp <= createdAt) &&
+    outbox.every(({ status }) => status === "cancelled" || status === "handled")
+  );
+}
 
 /**
  * The composer during a run, by the table in section 15. `chosen` is the mode
@@ -857,6 +900,8 @@ export function composerFor(
     canAnswer?: boolean;
     /** The box holds words alone: with a file, a quote or a chip, Send holds it as a message. */
     wordsOnly?: boolean;
+    /** The words begin with a command typed by hand: they never answer once the run has ended. */
+    command?: boolean;
     /** The engine can make a message wait beside a turn that would take it (`queueSends`). */
     queueSends?: boolean;
   },
@@ -872,12 +917,9 @@ export function composerFor(
     : undefined;
   const held = options.engine ? !!pending : !!transcript && questionPending(transcript, run);
   // Offline, a held message still waits for the reconnect, as before.
-  const open =
-    held && options.canAnswer && !offline
-      ? (transcript?.questions.find(
-          (card) => card.status === "pending" && card.ordinary && takesAnswer(card),
-        ) ?? null)
-      : null;
+  const first =
+    options.canAnswer && !offline ? openQuestion(transcript, options.engine === true) : null;
+  const open = held ? first : null;
   const typed = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
   const answers = options.wordsOnly === false ? null : typed;
   // Nothing above is the person's here to answer. The iPhone reads "Answer above" word for word.
@@ -890,6 +932,26 @@ export function composerFor(
       ? `Message ${options.bot}`
       : `Answer above, or message ${options.bot}`;
   const holdWord = answers ? "Answer" : "Wait";
+  const message = options.wordsOnly === false || options.command === true;
+  if (!run && transcript && options.engine && first && !message) {
+    // Its run has ended, which the person can't see: words typed under the card still answer it.
+    const takesWords = first.questions.length === 1 && first.questions[0]!.allowsOther;
+    if (takesWords && lastInChat(first, transcript)) {
+      const instead = options.queueFor === first.id;
+      return {
+        placeholder: instead ? `Message ${options.bot}` : "Type your answer, or pick one above",
+        mode: instead ? "send" : "hold",
+        stoppable: null,
+        stopping: false,
+        modeWord: instead ? "Message" : "Answer",
+        menu: "hold",
+        offline,
+        answers: first,
+        queueQuestion: first.id,
+        asMessage: true,
+      };
+    }
+  }
   if (!run || !transcript) {
     return {
       placeholder: away
