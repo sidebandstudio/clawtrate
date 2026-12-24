@@ -5,6 +5,7 @@
 import {
   isSpeechService,
   SPEECH_SERVICES,
+  type SpeechKeyResult,
   type SpeechServiceId,
   type SpeechServices,
   type SpeechServiceUse,
@@ -15,6 +16,7 @@ import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { keep } from "./dictate.ts";
+import type { SpeechKeyAsks } from "./speech-key-asks.ts";
 import { type Carry, keyProblem, problemSentence } from "./speech-request.ts";
 
 const SERVICES = Object.keys(SPEECH_SERVICES) as SpeechServiceId[];
@@ -36,7 +38,9 @@ const KEY_TRIED = {
   unchecked: (name: string) => `The key is saved, but Clawtrate couldn’t check it with ${name}.`,
 } as const;
 
-const unused = (says: string | null): SpeechServiceUse => ({ used: false, says });
+/** With what came of the key in a word, for a bot that waits for it: none where nothing did. */
+type Use = SpeechServiceUse & { result?: SpeechKeyResult };
+const unused = (says: string | null): Use => ({ used: false, says });
 
 /** An API key as it goes in a header: printable, with no space in it. */
 const isKey = (value: unknown): value is string =>
@@ -101,12 +105,13 @@ export function speechServices(
      * The person's yes to `service`, kept only together with a key for it. A new key is tried first:
      * one that is refused changes nothing, and any other answer keeps it.
      */
-    use: (service: unknown, key: unknown): Promise<SpeechServiceUse> => {
+    use: (service: unknown, key: unknown): Promise<Use> => {
       const { signal } = leaving;
       return inTurn(async () => {
         const sealer = box();
         if (!isSpeechService(service) || !sealer) return unused(SERVICE_PROBLEMS.unsaved);
         let says: string | null = null;
+        let result: SpeechKeyResult = "kept";
         if (key === null) {
           if (!existsSync(keyFile(service))) return unused(SERVICE_PROBLEMS.noKey);
         } else {
@@ -117,11 +122,17 @@ export function speechServices(
             const problem = await keyProblem(service, key, signal, send);
             if (signal.aborted) return unused(null);
             const { name } = SPEECH_SERVICES[service];
-            if (problem === "key") return unused(KEY_TRIED.refused(name));
-            if (problem === "credit") says = problemSentence(service, problem);
-            else if (problem === "notAllowed")
+            if (problem === "key") return { ...unused(KEY_TRIED.refused(name)), result: "refused" };
+            if (problem === "credit") {
+              says = problemSentence(service, problem);
+              result = "no-credit";
+            } else if (problem === "notAllowed") {
               says = `${problemSentence(service, problem)} ${KEY_TRIED.notAllowed(name)}`;
-            else if (problem) says = KEY_TRIED.unchecked(name);
+              result = "not-allowed";
+            } else if (problem) {
+              says = KEY_TRIED.unchecked(name);
+              result = "unchecked";
+            } else result = "works";
             const sealed = await sealer.encrypt(key);
             // Until it is written, leaving the sheet means the key isn't kept.
             if (signal.aborted) return unused(null);
@@ -133,7 +144,7 @@ export function speechServices(
         if (!keep(file, service)) return unused(SERVICE_PROBLEMS.unsaved);
         dictation = service;
         changed();
-        return { used: true, says };
+        return { used: true, says, result };
       });
     },
     /** The person left the sheet: a key not kept yet is let go, and its request ended. */
@@ -164,33 +175,42 @@ export function bindSpeechServices(
   win: BrowserWindow,
   services: SpeechServiceStore,
   stillAppPage: (event: IpcMainInvokeEvent) => () => boolean,
+  asks: SpeechKeyAsks,
 ) {
   const contents = win.webContents;
+  const now = (): SpeechServices => ({ ...services.now(), asks: asks.shown() });
+  const left = () => {
+    services.stopUse();
+    asks.on(null);
+  };
   // A page that went away has left the sheet too, one that crashed or begins to load again as well.
-  contents.on("destroyed", services.stopUse);
-  contents.on("render-process-gone", services.stopUse);
+  contents.on("destroyed", left);
+  contents.on("render-process-gone", left);
   contents.on("did-start-navigation", (details) => {
-    if (details.isMainFrame && !details.isSameDocument) services.stopUse();
+    if (details.isMainFrame && !details.isSameDocument) left();
   });
-  contents.on("did-navigate", services.stopUse);
+  contents.on("did-navigate", left);
   contents.ipc.handle(
     "clawtrate:speech-services",
     async (event, command: unknown, arg: unknown, key: unknown): Promise<ServicesAnswer | null> => {
       if (event.sender !== contents || !stillAppPage(event)()) return null;
       if (command === "use") {
-        const { used, says } = await services.use(arg, key);
-        return { now: services.now(), problem: says, used };
+        const { used, says, result } = await services.use(arg, key);
+        if (result && isSpeechService(arg)) asks.came(arg, result);
+        return { now: now(), problem: says, used };
       }
       if (command === "stop-use") services.stopUse();
+      if (command === "on-asked") asks.on(arg);
+      if (command === "close-asked") asks.close(arg);
       const problem =
         command === "leave"
           ? await services.leave(arg)
           : command === "disconnect"
             ? await services.disconnect()
             : null;
-      return { now: services.now(), problem };
+      return { now: now(), problem };
     },
   );
   /** For a page that asked before it was the app's page, as with Dictate's switch. */
-  return { tell: () => contents.send("clawtrate:speech-services", services.now()) };
+  return { tell: () => contents.send("clawtrate:speech-services", now()) };
 }

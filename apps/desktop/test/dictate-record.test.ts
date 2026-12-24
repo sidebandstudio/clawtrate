@@ -606,7 +606,7 @@ describe("a key, through a whole dictation", () => {
         () => {},
         async () => Response.json({ text: "" }),
       );
-      expect(await store.use("openai", KEY)).toEqual({ used: true, says: null });
+      expect(await store.use("openai", KEY)).toEqual({ used: true, says: null, result: "works" });
       const carry = vi.fn<Carry>(answer);
       const { say, helpers, modes, told, last } = windowCheck(
         "openai",

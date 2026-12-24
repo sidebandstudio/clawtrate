@@ -47,6 +47,7 @@ export const ENGINE_INSIDE = [
   "list_subscriptions",
   "make_bot",
   "message_task",
+  "open_voice_settings",
   "pause_routine",
   "preview_page",
   "propose_bot_team",

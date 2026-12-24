@@ -410,6 +410,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   read_app_settings: {},
   change_app_setting: { setting: "appearance", value: "dark" },
   check_app_update: {},
+  open_voice_settings: { service: "openai" },
   // The engine puts its own card up, which says the computer's address.
   add_computer: { computer: "mini-2" },
   remove_computer: { computer: "c0123456789ab" },

@@ -6,7 +6,7 @@ import {
   type AgentLook,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -19,10 +19,15 @@ import {
   appValueOf,
   checkedAppAnswer,
   createAppRequests,
+  KEY_LIMIT_MS,
   type AppCarrier,
 } from "../src/app-settings.ts";
 import { ENGINE_PROTOCOL, startEngine, type EngineRecord } from "../src/index.ts";
-import { APP_SETTINGS_TOOL_WORDS as W, APP_SETTINGS_TOOLS } from "../src/tools/app-settings.ts";
+import {
+  APP_SETTINGS_TOOL_WORDS as W,
+  APP_SETTINGS_TOOLS,
+  OPEN_VOICE_WORDS as V,
+} from "../src/tools/app-settings.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
 import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -114,12 +119,13 @@ async function engineWith(
       };
     },
   };
+  const clock = manualClock();
   const engine = await startEngine({
     home,
     env: {},
     ownerSecret: SECRET,
     agents: new Map(KNOWN_AGENTS.map((kind) => [kind, adapter] as const)),
-    clock: manualClock(),
+    clock,
     computer: { host: "Studio.local", os: "darwin", arch: "arm64" },
     // The owner removes someone from the team.
     people: true,
@@ -155,7 +161,7 @@ async function engineWith(
   };
   const over = ({ status }: Frame) => status !== "running" && status !== "queued";
   return {
-    ...{ engine, app, botId, taskId, plays, shownTo },
+    ...{ engine, app, botId, taskId, plays, shownTo, clock, home },
     /** Turns wait until what it returns is called. */
     hold() {
       let go = () => {};
@@ -1126,7 +1132,7 @@ describe("#3873: what the engine takes from an app", () => {
   });
 
   it("#3873: a request ends as its app's connection goes, and none waits for an app to open", async () => {
-    const requests = createAppRequests();
+    const requests = createAppRequests(() => () => {});
     requests.knows(() => ({ name: "Studio", phone: false, open: false }));
     const asked = { do: "set", setting: "appearance", value: "dark" } as const;
     expect(await requests.ask("app-1", asked)).toEqual({ kind: "closed" });
@@ -1141,5 +1147,220 @@ describe("#3873: what the engine takes from an app", () => {
     expect(sent).toHaveLength(1);
     leave();
     expect(await waiting).toEqual({ kind: "gone" });
+  });
+});
+
+describe("#5132: a bot has the app show the way to the page for a speech service's key", () => {
+  const ASK = "Dictate with my own OpenAI";
+  const openPage = (service = "openai") => tool("page", "open_voice_settings", { service });
+  /** Made up. No service gave it out. */
+  const KEY = "made-up-KEY-0123456789-abcdef";
+  const carriesKey = (peer: Peer) => carries(peer, [...ALL, "speech_key"]);
+  const key = (result: string, microphone = true) => ({ key: { result, microphone } });
+
+  it("#5132: the app is asked for the page in that chat, and each end has its words, with no line in the record", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    const ends = {
+      works: "Your OpenAI key works. Dictation uses it now.",
+      refused: "OpenAI refused the key. Paste another one on the same page.",
+      unchecked: "The key is saved, but Clawtrate couldn't check it with OpenAI.",
+      "no-credit": "Your OpenAI account is out of credit or over its limit. Check it with OpenAI.",
+      "not-allowed": "OpenAI didn't allow this request. Check what this key may do with OpenAI.",
+      kept: "Dictation uses the OpenAI key you saved earlier.",
+      "in-use":
+        "Dictation uses the OpenAI key you saved earlier. To replace it, open Settings › Voice.",
+      closed: "The page was closed before a key was added.",
+      later: "No key was added yet. You can add one any time in Settings › Voice.",
+    };
+    for (const [n, [result, said]] of Object.entries(ends).entries()) {
+      await e.say(ASK);
+      const request = await answers(e.app, key(result));
+      expect(request).toEqual({
+        ...{ t: "app-settings.request", requestId: expect.any(String) },
+        ...{ do: "open", setting: "speech_key", value: "openai", of: e.taskId },
+      });
+      const again = result === "refused" ? ` ${V.again}` : "";
+      expect(await e.said(n + 1)).toBe(`Tell the person: "${said}"${again}`);
+    }
+    e.plays[ASK] = [openPage("elevenlabs")];
+    await e.say(ASK);
+    expect(await answers(e.app, key("works"))).toMatchObject({ value: "elevenlabs" });
+    expect(await e.said(10)).toContain("Your ElevenLabs key works.");
+    const { messages, requests } = await e.shownTo(e.app);
+    expect((messages as Frame[]).filter(({ role }) => role === "system")).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it("#5132: an answer with anything beside its word is dropped whole, and no part of it is kept or told", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    const bad: Frame[] = [
+      { key: { result: KEY, microphone: true } },
+      { key: { result: "works", microphone: KEY } },
+      { key: { result: "works", microphone: true, key: KEY } },
+      { ...key("works"), note: KEY },
+      { refused: KEY },
+      { refused: "not-here", choices: [KEY] },
+      { set: { from: { value: KEY, name: KEY }, to: { value: KEY, name: KEY } } },
+      { settings: [{ setting: "theme", name: KEY }] },
+    ];
+    for (const [n, answer] of bad.entries()) {
+      expect(checkedAppAnswer({ do: "open", setting: "speech_key" }, answer)).toBeUndefined();
+      await e.say(ASK);
+      await answers(e.app, answer);
+      expect(await e.said(n + 1)).toBe(V.gone("Studio"));
+    }
+    const shown = JSON.stringify(await e.shownTo(e.app));
+    await e.engine.close();
+    const parts = Array.from({ length: KEY.length - 5 }, (_, at) => KEY.slice(at, at + 6));
+    const kept = readdirSync(e.home, { recursive: true, withFileTypes: true })
+      .filter((each) => each.isFile())
+      .map((each) => readFileSync(join(each.parentPath, each.name), "latin1"));
+    expect(kept.length).toBeGreaterThan(0);
+    for (const text of [shown, ...kept])
+      expect(parts.filter((part) => text.includes(part))).toEqual([]);
+  });
+
+  it("#5132: with no key in ten minutes the bot says so, and hears of none that comes later", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    await e.say(ASK);
+    const { requestId } = await requestOf(e.app);
+    e.clock.advance(KEY_LIMIT_MS - 1);
+    expect((await e.shownTo(e.app)).turns).toMatchObject([{ status: "running" }]);
+    e.clock.advance(1);
+    expect(await e.said(1)).toBe(
+      'Tell the person: "No key was added yet. You can add one any time in Settings › Voice."',
+    );
+    const late = { requestId, answer: key("works") };
+    expect(await send(e.app, "call", "app-settings.answer", late)).toMatchObject({ ok: false });
+    expect((await e.shownTo(e.app)).turns).toMatchObject([{ status: "finished" }]);
+  });
+
+  it("#5132: with Show microphone off, a key that dictation can use comes with how to get its button, and no other end does", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    const more = "To get the Dictate button beside Send, turn on Show microphone";
+    const where: Record<string, string> = {
+      works: "on the same page",
+      kept: "on the same page",
+      "in-use": "in Settings › Voice",
+    };
+    const all = [
+      "works",
+      "kept",
+      "in-use",
+      "refused",
+      "unchecked",
+      "no-credit",
+      "not-allowed",
+      "closed",
+      "later",
+    ];
+    for (const [n, result] of all.entries()) {
+      await e.say(ASK);
+      await answers(e.app, key(result, false));
+      const said = String(await e.said(n + 1));
+      if (where[result]) expect(said).toContain(` ${more} ${where[result]}."`);
+      else expect(said, result).not.toContain("Show microphone");
+    }
+  });
+
+  it("#5132: a Stop, or something new from the person, ends the bot's wait", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    await e.say(ASK);
+    const first = await requestOf(e.app);
+    await e.say("Never mind");
+    expect(await e.said(1)).toContain(V.wrote);
+    const over = { requestId: first.requestId, answer: key("works") };
+    expect(await send(e.app, "call", "app-settings.answer", over)).toMatchObject({ ok: false });
+
+    await e.say(ASK);
+    await requestOf(e.app);
+    const { turns } = await e.shownTo(e.app);
+    const { id: turnId } = (turns as Frame[]).find(({ status }) => status === "running")!;
+    await send(e.app, "command", "turn.stop", { turnId });
+    await e.said(2);
+    expect((await e.shownTo(e.app)).turns).toMatchObject([
+      { status: "finished" },
+      { status: "stopped" },
+    ]);
+  });
+
+  it("#5132: two chats that ask at once are two requests, each answered for itself", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    const { botId } = e;
+    const other = madeBy(await send(e.app, "command", "task.create", { botId, title: "Two" }));
+    await e.say(ASK);
+    const one = await requestOf(e.app);
+    await e.say(ASK, e.app, other);
+    const two = await requestOf(e.app);
+    expect([one.of, two.of]).toEqual([e.taskId, other]);
+    const answer = (of: Frame, result: string) =>
+      send(e.app, "call", "app-settings.answer", { requestId: of.requestId, answer: key(result) });
+    expect(await answer(two, "closed")).toMatchObject({ ok: true });
+    expect(await e.said(1, other)).toContain("The page was closed");
+    expect((await e.shownTo(e.app)).turns).toMatchObject([{ status: "running" }]);
+    expect(await answer(one, "works")).toMatchObject({ ok: true });
+    expect(await e.said(1)).toContain("Your OpenAI key works.");
+  });
+
+  it("#5132: an app that closes while the bot waits leaves it unknown, and one that opens later is asked nothing", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    const { device, credential } = await e.pairDevice();
+    await carriesKey(device);
+    await e.say(ASK, device);
+    await requestOf(device);
+    device.socket.close();
+    expect(await e.said(1)).toBe(V.gone("Laptop"));
+    const again = await e.welcomed(credential);
+    await carriesKey(again);
+    await e.shownTo(again);
+    expect(askedEver(again)).toBe(false);
+  });
+
+  it("#5132: an iPhone, an older app and a computer that keeps no key each have their words, and show nothing", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carries(e.app);
+    await e.say(ASK);
+    expect(await e.said(1)).toBe(W.older("Studio", "Settings › Voice"));
+    const { device } = await e.pairDevice("iPhone");
+    await carriesKey(device);
+    await e.say(ASK, device);
+    expect(await e.said(2)).toBe(
+      'Tell the person: "That key is kept on your Mac. Ask again in Clawtrate there."',
+    );
+    expect([askedEver(e.app), askedEver(device)]).toEqual([false, false]);
+    const { device: pc } = await e.pairDevice("Desk PC");
+    await carriesKey(pc);
+    await e.say(ASK, pc);
+    await answers(pc, { refused: "not-here" });
+    expect(await e.said(3)).toBe(
+      `Tell the person: "Clawtrate can't use a speech service on this computer."`,
+    );
+  });
+
+  it("#5132: only the person's own words start it: a task the bot started itself asks no app", async () => {
+    const e = await engineWith({
+      "Start one": [
+        tool("start", "start_task", { title: "Later", message: ASK, handoff: "background" }),
+      ],
+      [ASK]: [openPage()],
+    });
+    await carriesKey(e.app);
+    await e.say("Start one");
+    await e.said(1);
+    e.app.send({ t: "follow", stream: "shell" });
+    const { tasks } = await until(e.app, (frame) => frame.t === "shell");
+    const started = (tasks as Frame[]).find(({ title }) => title === "Later")!;
+    await e.shownTo(
+      e.app,
+      ({ messages }) => (messages as Frame[]).some(({ text }) => text === W.notAsked),
+      String(started.id),
+    );
+    expect(askedEver(e.app)).toBe(false);
   });
 });

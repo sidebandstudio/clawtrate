@@ -355,7 +355,7 @@ const DEVICE = [
 // listens and speaks with, and what macOS has given the app, which only the person changes there.
 const NOT_SETTINGS = ["callSpeech", "info", "macPermissions", "voice"];
 // How many device changes still wait for a tool, as `NOT_YET` counts the bridge's.
-const DEVICE_NOT_YET = 1;
+const DEVICE_NOT_YET = 0;
 
 /** The parts of the host the bridge carries as values, not as functions (`ClawtrateBridge`). */
 function bridgeParts(): string[] {

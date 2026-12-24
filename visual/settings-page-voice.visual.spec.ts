@@ -649,6 +649,63 @@ test.describe("Settings › Voice", () => {
   });
 });
 
+for (const size of [WIDE, PHONE])
+  for (const theme of THEMES)
+    test.describe(`The way to a speech service's key, ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test(`#5132: the line stands at the end of the chat that asked, its button opens that service's own page and nothing more, and Close takes it away, ${size.name}, ${theme}`, async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&${OTTO_DISK}&panel=closed&speech=words&speechchoice=on&services=none&asks=openai`,
+          theme,
+        );
+        const line = page.getByTestId("voice-key-line");
+        await expect(line.getByRole("status")).toHaveText(
+          "In Voice settings, paste your OpenAI API key and press Use OpenAI.",
+        );
+        await line.scrollIntoViewIfNeeded();
+        await settle(page);
+        if (theme === "dark") await picture(page, `voice-key-line-${size.name}.png`);
+        else await pictureOnly(page).toHaveScreenshot(`voice-key-line-${theme}-${size.name}.png`);
+
+        const onAsked = () =>
+          page.evaluate(
+            () =>
+              (window as unknown as { clawtrateSpeech: { onAsked: (number | null)[] } })
+                .clawtrateSpeech.onAsked,
+          );
+        const open = line.getByRole("button", { name: "Open Voice settings" });
+        await open.click();
+        const sheet = page.getByTestId("speech-sheet");
+        await expect(
+          sheet.getByRole("heading", { name: "Use OpenAI for dictation?" }),
+        ).toBeVisible();
+        await expect(sheet.getByLabel("OpenAI API key")).toHaveValue("");
+        expect((await onAsked()).at(-1)).toBe(1);
+        // Left with no key: Settings is at its Voice page, and the chat still has the line.
+        await page.keyboard.press("Escape");
+        await expect(sheet).toHaveCount(0);
+        await expect.poll(async () => (await onAsked()).at(-1)).toBeNull();
+        await expect(page.getByTestId("voice-transcribe")).toHaveAccessibleName(
+          "Transcribe with On this Mac",
+        );
+        await escapeSettings(page);
+        // A key saved while it stands there: the line says what is left to do.
+        await expect(page.getByRole("region", { name: "Speech key" })).toBeVisible();
+        await page.evaluate(() =>
+          (window as unknown as { clawtrateSpeech: { saveKey(): void } }).clawtrateSpeech.saveKey(),
+        );
+        await expect(line.getByRole("status")).toHaveText(
+          "Your OpenAI key is saved. In Voice settings, press Use OpenAI.",
+        );
+        await line.getByRole("button", { name: "Close" }).click();
+        await expect(line).toHaveCount(0);
+      });
+    });
+
 // Tall enough for the whole page.
 for (const size of [{ ...WIDE, height: 1300 }, PHONE])
   for (const theme of THEMES)

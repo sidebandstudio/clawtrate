@@ -525,7 +525,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   // The owner's apps that carry out a change to their computers, as the server and the tools share it.
   const computers = createComputerRequests();
   // And the one app a message came from, for the settings it keeps itself.
-  const appSettings = createAppRequests();
+  const appSettings = createAppRequests((ms, fn) => clock.after(ms, fn));
   let asked: ReturnType<typeof askedUpdates> | undefined;
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;

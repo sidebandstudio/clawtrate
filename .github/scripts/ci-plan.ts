@@ -462,6 +462,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "apps/desktop/src/main/other-computer-commands.ts",
   "apps/desktop/src/main/paired-device-commands.ts",
   "apps/desktop/src/main/phone-wifi-commands.ts",
+  "apps/desktop/src/main/speech-key-asks.ts",
   "apps/desktop/src/main/speech-request.ts",
   "apps/desktop/src/main/speech-services.ts",
   "apps/desktop/src/main/update/update-settings.ts",
