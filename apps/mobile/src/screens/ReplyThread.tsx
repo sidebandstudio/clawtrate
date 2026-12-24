@@ -307,7 +307,12 @@ export function ReplyThread({
               testID="thread-write"
               onPress={() => {
                 const { text, files } = threadRowWords(parent, redact, redactExcerpt);
-                onReply({ messageId, sender: author(parent), text: text || files.join(", ") });
+                onReply({
+                  messageId,
+                  sender: author(parent),
+                  text: text || files.join(", "),
+                  writerUnknown: parent.item.writerUnknown,
+                });
               }}
             />
           </View>

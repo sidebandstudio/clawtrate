@@ -16,6 +16,7 @@ import {
   quoteParts,
   reactsIn,
   replyingTo,
+  replyQuoteInside,
   replyTarget,
   selectedText,
   shownReactions,
@@ -80,22 +81,30 @@ describe("a reply on iPhone", () => {
     expect(replyingTo({ sender: "Otto" })).toBe("Replying to Otto");
   });
 
-  it("#1649: names a message brought over whose writer isn't known as Message, never You, and says so from the outbox", () => {
+  it("#1649: names a message brought over whose writer isn't known as Message over its quote and a message inside a sentence, never You", () => {
     const broughtOver = shown({
       items: [
         said("user", "u1:0", "Is the disk full?", { messageId: "u1", writerUnknown: true }),
         ...HISTORY.slice(1),
       ],
     });
-    expect(replyTarget(broughtOver, "u1", "Otto")).toEqual({
+    const asIs = (text: string) => text;
+    const target = replyTarget(broughtOver, "u1", "Otto")!;
+    expect(target).toEqual({
       messageId: "u1",
       sender: "Message",
       text: "Is the disk full?",
+      writerUnknown: true,
     });
-    expect(outboxQuoteWords(broughtOver, "u1", "Otto", (text) => text)).toBe(
-      "Message: Is the disk full?",
+    expect(replyingTo(target)).toBe("Replying to a message");
+    expect(outboxQuoteWords(broughtOver, "u1", "Otto", asIs)).toBe("Message: Is the disk full?");
+    expect(outboxQuoteWords(broughtOver, "u1", "Otto", asIs, replyQuoteInside)).toBe(
+      "a message: Is the disk full?",
     );
-    expect(replyTarget(shown(), "u1", "Otto")?.sender).toBe("You");
+    expect(replyingTo(replyTarget(shown(), "u1", "Otto")!)).toBe("Replying to You");
+    expect(outboxQuoteWords(shown(), "b1", "Otto", asIs, replyQuoteInside)).toBe(
+      "Otto: It is 91% full.",
+    );
   });
 
   it("still in the outbox, says what it answers as history's line will, from what this device shows", () => {
