@@ -131,7 +131,10 @@ const asking = (item: WorkItem, { asked, askedBot, askedFiles }: Payload): WorkI
  */
 const engineCallOf = (
   payload: Payload,
-): Pick<WorkItem, "engineTool" | "engineTitle" | "existed" | "refused" | "refusedFiles"> => {
+): Pick<
+  WorkItem,
+  "engineTool" | "engineTitle" | "existed" | "mayBeSaved" | "refused" | "refusedFiles"
+> => {
   const tool = payload.engineTool;
   if (typeof tool !== "string" || !ENGINE_TOOL_NAME.test(tool)) return {};
   const title = payload.engineTitle;
@@ -141,12 +144,15 @@ const engineCallOf = (
     engineTool: tool,
     ...(titled ? { engineTitle: title } : {}),
     ...(payload.engineExisted === true ? { existed: true } : {}),
+    ...(payload.mayBeSaved === true ? { mayBeSaved: true } : {}),
     ...(payload.engineRefused === true ? { refused: true } : {}),
     ...(payload.engineRefused === true && payload.refusedFiles !== undefined
       ? { refusedFiles: payload.refusedFiles as FilesRefused }
       : {}),
   };
 };
+
+const MAIL_STATES = ["sending", "sent", "not-sent", "unconfirmed"] as const;
 
 const T3_OUTCOMES: ReadonlySet<unknown> = new Set<T3CallOutcome>([
   "unknown",
@@ -489,6 +495,7 @@ export const PROJECT: Record<string, Projector> = {
         line: null,
         reactions: [],
         commandId: null,
+        ...(each.from != null && { from: each.from as NonNullable<Message["from"]> }),
         createdAt: Number(each.at),
         ordinal: Number(each.ordinal),
       };
@@ -999,6 +1006,11 @@ export const PROJECT: Record<string, Projector> = {
             : {}),
           ...(item.engineTool !== undefined &&
           engine.engineTool === item.engineTool &&
+          engine.mayBeSaved === true
+            ? { mayBeSaved: true as const }
+            : {}),
+          ...(item.engineTool !== undefined &&
+          engine.engineTool === item.engineTool &&
           engine.refused === true
             ? {
                 refused: true as const,
@@ -1097,6 +1109,10 @@ export const PROJECT: Record<string, Projector> = {
       // The setting it asks about was changed elsewhere, which closed it.
       next = editRequest(record, payload, (request) => ({ ...request, stopAsking: "changed" }));
     }
+    // And of one from an account that isn't this person's: its state alone.
+    const mailState = MAIL_STATES.find((state) => state === payload.mailState);
+    if (mailState !== undefined)
+      next = editRequest(next, payload, (request) => ({ ...request, mailState }));
     // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
     const status = text(payload, "status");
     if (status !== "answered" && status !== "dismissed") return next;

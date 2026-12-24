@@ -8,13 +8,17 @@ import {
   copyName,
   fromBase64,
   gatewayStamp,
+  isDecodableSize,
   CHANGED_WHILE_CHOOSING,
   GIVEN_FILES_UNSHOWN,
   MAX_BOT_FILE_INSTRUCTION_BYTES,
+  MAX_BOT_FILE_PICTURE_CHARS,
   MAX_DOCUMENT_NAME_CHARS,
+  MADE_THEN_REMOVED,
   MAX_SHOWN_NAME_CHARS,
   megabytes,
   NEEDS_A_JOB,
+  pictureDimensions,
   pictureProblem,
   rasterType,
   readBotFile,
@@ -24,21 +28,31 @@ import {
   type BotExportRead,
   type BotFile,
   type BotFileGiven,
+  type BotMade,
   type BotReferences,
+  type BridgePolicy,
   type CopySourceFile,
   type ExportFile,
+  type GatewayStamp,
+  type GivenToBot,
   type ImportModelCheck,
   type InstructionFile,
   type ReadStamp,
 } from "@clawtrate/core";
-import { BOT_LABEL_MAX_CHARS, type BotAgent, type BotPurged } from "@clawtrate/engine/wire";
+import {
+  BOT_LABEL_MAX_CHARS,
+  REFERENCE_THERE,
+  type BotAgent,
+  type BotCreated,
+  type BotPurged,
+} from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL, defaultModelName } from "../fold/accounts.ts";
 import { pictureUrl, type PictureRead } from "../pictures.ts";
-import { EngineRefusal } from "../requests.ts";
+import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { made, pictureOf, readFile } from "./bots.ts";
+import { made, pictureOf, readFile, untilBot } from "./bots.ts";
 
 // The engine's bounds on a new bot's files (`INSTRUCTIONS_MAX_BYTES`, `SOUL_MAX_BYTES`,
 // `BOT_CREATE_CONTENT_MAX_BYTES`), which `@clawtrate/engine/wire` doesn't export: a command past
@@ -59,6 +73,7 @@ export const IMPORT_REFUSED = {
   tooLarge: (name: InstructionFile) => `Its ${name} is larger than ${megabytes(FILE_MAX_BYTES)}.`,
   together: "Its picture and instructions are too large together.",
   picture: "Its picture isn't a PNG, JPEG or WebP image.",
+  pictureTooLarge: "Its picture is too large.",
 };
 
 /** The label as the engine keeps one: cut to `BOT_LABEL_MAX_CHARS` characters as a person sees them. */
@@ -117,17 +132,19 @@ export function importModel(client: EngineClient, model: string | null, effort: 
   // The first subscription of an agent the engine offers; one of another never.
   const first = client.subscriptions()?.find((each) => client.offers(each.agent))?.agent;
   const agent: BotAgent = named ?? (client.offers(first) ? first : "codex");
-  const row =
-    named === undefined
-      ? undefined
-      : client.state.accounts.models.find((each) => each.provider === agent && each.id === id);
+  const models = client.state.accounts.models.filter((each) => each.provider === named);
+  const row = models.find((each) => each.id === id);
+  // Until the agent's program has given its list, only its default is there: nothing to check by.
+  const unread = named !== undefined && models.every((each) => each.id === DEFAULT_MODEL);
   const check: ImportModelCheck = {
-    model: model === null ? "none" : row === undefined ? "unlisted" : "listed",
+    model: model === null ? "none" : row !== undefined ? "listed" : unread ? "unknown" : "unlisted",
     effort:
       effort === null
         ? "none"
         : row === undefined
-          ? "refused"
+          ? unread
+            ? "unknown"
+            : "refused"
           : row.levels.length === 0
             ? "unknown"
             : row.levels.includes(effort)
@@ -156,9 +173,12 @@ function filesRefused(file: BotFile): string | null {
   }
   const picture = pictureOf(file.picture);
   const bytes = picture === null ? null : fromBase64(picture.bytes);
-  if (bytes !== null && !ENGINE_PICTURES.includes(rasterType(bytes) ?? ""))
-    return IMPORT_REFUSED.picture;
-  return null;
+  if (bytes === null) return null;
+  const type = rasterType(bytes) ?? "";
+  const size = ENGINE_PICTURES.includes(type) ? pictureDimensions(type, bytes) : undefined;
+  if (!size?.width || !size.height) return IMPORT_REFUSED.picture;
+  // Read from its head, never decoded: a small file can hold a picture that fills the memory.
+  return isDecodableSize(size) ? null : IMPORT_REFUSED.pictureTooLarge;
 }
 
 /** Why a copy of the bot named `source` wasn't made, naming the file that stopped it when one did. */
@@ -171,6 +191,8 @@ function copyFailed({ failure, file }: NonNullable<BotPurged["copy"]>, source: s
     return `${named} can't be read, so ${bot} wasn't copied. Remove it from ${bot}'s Knowledge, or try again.`;
   return `The bot was not made (${failure}).`;
 }
+
+const nameOf = (client: EngineClient, botId: string) => client.bot(botId)?.name ?? botId;
 
 /** Of what `bot.references` answers, the files the bot still has. */
 const has = (answer: unknown) =>
@@ -190,16 +212,32 @@ async function givenFiles(client: EngineClient, botId: string) {
 }
 
 /**
+ * The names of the files the bot was given, also of one that isn't as it was given any more; null
+ * when that can't be read.
+ */
+async function namesNow(client: EngineClient, botId: string): Promise<string[] | null> {
+  try {
+    const read = client.readNow("bot.references", { botId });
+    return read === null ? null : ((await read) as BotReferences).files.map((file) => file.name);
+  } catch (error) {
+    // An engine that keeps none has none.
+    return error instanceof NotAvailable ? [] : null;
+  }
+}
+
+/**
  * Gives the made bot each file, one after another, only on the engine `stamp` names, and answers
  * the names of those it was made without: the engine refused them, or the connection went.
  * `unsure` when an answer was lost and that engine's list can't be read: the bot may have them.
+ * `onlyNew`: a file of that name the bot has by then stays, and it isn't without it.
  */
 async function give(
   client: EngineClient,
-  stamp: ReadStamp,
+  stamp: GatewayStamp,
   botId: string,
   files: readonly BotFileGiven[],
-): Promise<{ notAdded: string[]; unsure?: true }> {
+  onlyNew = false,
+): Promise<GivenToBot> {
   // Another engine can have a bot of this id.
   const here = () => sameStamp(stamp, gatewayStamp(client.state.connection));
   const missed: string[] = [];
@@ -207,45 +245,131 @@ async function give(
   for (const { name, text } of files) {
     try {
       if (!here()) throw new Error(name);
-      await client.call("bot.reference.add", { botId, name, text, imported: true });
+      const file = { name, text, imported: true, ...(onlyNew && { onlyNew }) };
+      await client.call("bot.reference.add", { botId, ...file });
     } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === REFERENCE_THERE) continue;
       missed.push(name);
       lost ||= error instanceof OutcomeUnknownError;
     }
   }
   if (!lost) return { notAdded: missed };
   // One whose answer was lost may be there all the same.
-  const now = here()
-    ? await client.readNow("bot.references", { botId })?.then(has, () => null)
-    : null;
+  const now = here() ? await namesNow(client, botId) : null;
   return now
-    ? { notAdded: missed.filter((name) => !now.some((file) => file.name === name)) }
+    ? { notAdded: missed.filter((name) => !now.includes(name)) }
     : { notAdded: missed, unsure: true };
 }
 
-/** The made bot, ready, as a plan the screens open; a refusal or failure sent nothing more. */
+/**
+ * The same for a bot that may have files by now: only those it doesn't have by name, over none.
+ * `older`: its engine would write over a file of the bot's own, which its list never names. So it is
+ * given nothing, and may be without those not listed.
+ */
+async function giveMissing(
+  client: EngineClient,
+  stamp: GatewayStamp,
+  botId: string,
+  files: readonly BotFileGiven[],
+  older = false,
+): Promise<GivenToBot> {
+  const unsure = (some: readonly BotFileGiven[]): GivenToBot =>
+    some.length === 0
+      ? { notAdded: [] }
+      : { notAdded: some.map((file) => file.name), unsure: true };
+  if (!sameStamp(stamp, gatewayStamp(client.state.connection))) return unsure(files);
+  const now = await namesNow(client, botId);
+  if (now === null) return unsure(files);
+  const missing = files.filter((file) => !now.includes(file.name));
+  return older ? unsure(missing) : give(client, stamp, botId, missing, true);
+}
+
+/** The file the viewer attached, which leaves the host's store; null when it isn't there. */
+function takeFile(policy: BridgePolicy, attachmentId: string): Uint8Array | null {
+  try {
+    const taken = policy.attachments?.take([attachmentId]).attachments[0];
+    return taken ? fromBase64(taken.content) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What became of the `bot.create` or `bot.duplicate` sent under `commandId`; only reads. */
+async function becameOf(
+  client: EngineClient,
+  commandId: string,
+  copyOf: string | undefined,
+): Promise<BotMade> {
+  try {
+    const read = client.readNow("bot.created", { commandId });
+    if (read === null) return { kind: "unread" };
+    const answer = (await read) as BotCreated;
+    if (answer.state === "refused") {
+      const { copy } = answer;
+      const message =
+        copy === undefined ? answer.refused : copyFailed(copy, nameOf(client, copyOf ?? ""));
+      return { kind: "refused", message };
+    }
+    if (answer.state !== "made") return { kind: answer.state };
+    // Listed first, so that it can open: the engine's shell follows its record.
+    const { botId } = answer;
+    const listed = (bot?: { status: string }) => bot !== undefined && bot.status !== "creating";
+    await untilBot(client, botId, listed, true);
+    return { kind: "made", botId };
+  } catch (error) {
+    return { kind: error instanceof NotAvailable ? "older" : "unread" };
+  }
+}
+
+/**
+ * The made bot, ready, as a plan the screens open; a refusal or failure sent nothing more. Under a
+ * `commandId`, the engine answers a second try with the first one's receipt.
+ */
 async function sent(
   client: EngineClient,
   kind: "bot.duplicate" | "bot.create",
   payload: Record<string, unknown>,
   plan: { stamp: ReadStamp; sourceId: string; name: string; origin?: "file" },
+  commandId: string | undefined,
   whyFailed?: (botId: string) => string | undefined,
 ): Promise<BotCopyOutcome> {
   let botId: string | null = null;
+  // Under an id, a connection that is away ends every wait at once, as no answer: a look finds the
+  // bot, and the person can close the dialog.
+  const away = new AbortController();
+  const stop = client.store.subscribe(({ connection: { status } }) => {
+    if (status !== "connected") away.abort();
+  });
   try {
-    botId = (await client.command(kind, payload)).made[0]!;
-    await made(client, botId);
+    if (commandId === undefined) {
+      botId = (await client.command(kind, payload)).made[0]!;
+      await made(client, botId);
+    } else {
+      const committed = await client.commandOnce(kind, payload, commandId, away.signal);
+      botId = committed.made[0]!;
+      await made(client, botId, committed.at, true);
+    }
     return { kind: "made", plan: { ...plan, botId, rows: [] } };
   } catch (error) {
     // Refused, or made and failed: the engine's words. No answer: what became of it is unknown.
     const unknown =
       botId === null ? !(error instanceof EngineRefusal) : error instanceof OutcomeUnknownError;
+    if (commandId !== undefined && error instanceof Error && error.message === NOT_CONNECTED)
+      return { kind: "not-sent", message: NOT_CONNECTED, why: "offline" };
     if (unknown) return { kind: "unconfirmed", name: plan.name, listed: null, botId };
+    const message = error instanceof Error ? error.message : String(error);
     const why = botId === null ? undefined : whyFailed?.(botId);
-    return {
-      kind: "not-sent",
-      message: why ?? (error instanceof Error ? error.message : String(error)),
-    };
+    if (why === undefined && commandId !== undefined && message === MADE_THEN_REMOVED) {
+      // A copy that failed is gone as one deleted is: the engine still knows which it was.
+      const became = await becameOf(client, commandId, plan.sourceId);
+      if (became.kind === "refused") return { kind: "not-sent", message: became.message };
+      return became.kind === "removed"
+        ? { kind: "not-sent", message, why: "removed" }
+        : { kind: "unconfirmed", name: plan.name, listed: null, botId };
+    }
+    return { kind: "not-sent", message: why ?? message };
+  } finally {
+    stop();
   }
 }
 
@@ -286,21 +410,32 @@ export const BOT_COPY_COMMANDS = {
   },
   async duplicateBot(command, { client }) {
     if (!sameRead(client, command.stamp))
-      return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING };
+      return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING, why: "unsent" };
     const name = copyName(command.name);
     if (name === null)
-      return { kind: "not-sent", message: "The bot needs a name. Nothing was made." };
+      return {
+        kind: "not-sent",
+        message: "The bot needs a name. Nothing was made.",
+        why: "unsent",
+      };
     const { botId, stamp } = command;
-    const source = client.bot(botId)?.name ?? botId;
+    const source = nameOf(client, botId);
     // Why a copy failed comes as it goes, before the shell that drops it.
     const failed = new Map<string, BotPurged["copy"]>();
     const unpurged = client.onBotPurged((purged) => failed.set(purged.botId, purged.copy));
     try {
       const plan = { stamp, sourceId: botId, name };
-      return await sent(client, "bot.duplicate", { botId, name }, plan, (copyId) => {
-        const why = failed.get(copyId);
-        return why && copyFailed(why, source);
-      });
+      return await sent(
+        client,
+        "bot.duplicate",
+        { botId, name },
+        plan,
+        command.commandId,
+        (copyId) => {
+          const why = failed.get(copyId);
+          return why && copyFailed(why, source);
+        },
+      );
     } finally {
       unpurged();
     }
@@ -314,8 +449,14 @@ export const BOT_COPY_COMMANDS = {
     if (typeof bot.picture === "string") {
       const read = (await client.read("bot.picture", { botId })) as PictureRead | null;
       const url = read === null ? null : pictureUrl(read);
+      // The engine keeps a larger one than a file holds: the page draws it smaller.
       if (url !== null)
-        picture = pictureProblem(url) === null ? { kind: "inline", url } : { kind: "unfit" };
+        picture =
+          url.length > MAX_BOT_FILE_PICTURE_CHARS
+            ? { kind: "large", url }
+            : pictureProblem(url) === null
+              ? { kind: "inline", url }
+              : { kind: "unfit" };
     }
     const files = {} as Record<InstructionFile, ExportFile>;
     let soul: string | null = null;
@@ -345,8 +486,11 @@ export const BOT_COPY_COMMANDS = {
       job: jobOf(soul),
       references: await givenFiles(client, botId),
     };
-    // A view that takes less gets the files' line counts in place of their text, as on a gateway.
+    // A view that takes less goes without a large picture, then gets the files' line counts in
+    // place of their text, as on a gateway.
     const max = policy.maxResultChars;
+    if (max !== undefined && picture?.kind === "large" && JSON.stringify(result).length > max)
+      result.picture = { kind: "unfit", tooLarge: true };
     for (const name of FILES) {
       if (max === undefined || JSON.stringify(result).length <= max) break;
       const file = files[name];
@@ -355,18 +499,17 @@ export const BOT_COPY_COMMANDS = {
     return result;
   },
   async checkBotImport(command, { client }) {
-    return importModel(client, command.model, command.effort).check;
+    const { check, ...runsOn } = importModel(client, command.model, command.effort);
+    return { ...check, runsOn };
   },
   async importBot(command, { client, policy }) {
-    const notSent = (message: string): BotCopyOutcome => ({ kind: "not-sent", message });
+    const notSent = (message: string): BotCopyOutcome => ({
+      kind: "not-sent",
+      message,
+      why: "unsent",
+    });
     // The file the viewer attached leaves the store, and is read again here, in its order.
-    let bytes: Uint8Array | null;
-    try {
-      const taken = policy.attachments?.take([command.attachmentId]).attachments[0];
-      bytes = taken ? fromBase64(taken.content) : null;
-    } catch {
-      bytes = null;
-    }
+    const bytes = takeFile(policy, command.attachmentId);
     if (bytes === null)
       return notSent("The file is no longer here; choose it again. Nothing was made.");
     if (!sameRead(client, command.stamp)) return notSent(CHANGED_WHILE_CHOOSING);
@@ -393,7 +536,8 @@ export const BOT_COPY_COMMANDS = {
       return notSent(
         `Clawtrate can't read this file. ${IMPORT_REFUSED.together} Nothing in it was used.`,
       );
-    const { agent, model, effort } = importModel(client, file.model, file.effort);
+    // As the review showed it: a list read again since changes nothing of what was pressed.
+    const { agent, model, effort } = command.runsOn ?? importModel(client, file.model, file.effort);
     const outcome = await sent(
       client,
       "bot.create",
@@ -409,9 +553,34 @@ export const BOT_COPY_COMMANDS = {
         picture,
       },
       { stamp: command.stamp, sourceId: "file", name, origin: "file" },
+      command.commandId,
     );
     if (outcome.kind !== "made" || file.references === undefined) return outcome;
-    const gave = await give(client, command.stamp, outcome.plan.botId, file.references);
+    const { stamp, commandId, again } = command;
+    const { botId } = outcome.plan;
+    // The bot of an earlier try may have files by now. An engine that can't tell what became of a
+    // request is from before `onlyNew` too.
+    const gave =
+      again === true && commandId !== undefined
+        ? await giveMissing(
+            client,
+            stamp,
+            botId,
+            file.references,
+            (await becameOf(client, commandId, undefined)).kind !== "made",
+          )
+        : await give(client, stamp, botId, file.references);
     return gave.notAdded.length > 0 ? { ...outcome, ...gave } : outcome;
+  },
+  async readBotMade({ commandId, stamp, copyOf }, { client }) {
+    return sameStamp(stamp, gatewayStamp(client.state.connection))
+      ? becameOf(client, commandId, copyOf)
+      : { kind: "unread" };
+  },
+  async giveBotFiles({ botId, stamp, attachmentId }, { client, policy }) {
+    const bytes = takeFile(policy, attachmentId);
+    const read = bytes === null ? null : readBotFile(bytes);
+    if (read?.ok !== true) throw new Error("The file is no longer here; choose it again.");
+    return giveMissing(client, stamp, botId, read.file.references ?? []);
   },
 } satisfies Handlers;

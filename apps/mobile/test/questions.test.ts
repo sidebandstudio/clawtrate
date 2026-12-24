@@ -20,7 +20,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { answerTarget } from "../src/question-drafts.ts";
 import { homeModel, taskRows } from "../src/lists.ts";
-import { accessWords, phoneAccess, shownCommand } from "../src/presentation/access.ts";
+import { accessWords, phoneAccess } from "../src/presentation/access.ts";
 import { composerView } from "../src/presentation/composer.ts";
 import { outgoingRow, spokenState, withOutgoing } from "../src/presentation/outbox.ts";
 import {
@@ -507,7 +507,7 @@ describe("the access line for answering", () => {
     ...extra,
   });
 
-  it("while the connection writes but can't answer, says so in the desktop card's words with Request access", () => {
+  it("while the connection writes but can't answer, says so in the desktop card's words", () => {
     const writes = connection();
     expect(phoneAccess(writes)).toBe("writes");
     expect(accessWords(writes)).toBeNull();
@@ -515,45 +515,8 @@ describe("the access line for answering", () => {
     expect(accessWords(writes, "Otto", "answer")).toEqual({
       lead: "You can read this question but not answer it from this device.",
       rest: "",
-      action: "Request access",
     });
-    // A full pairing asks for nothing more.
-    expect(accessWords(connection({ fullPairing: true }), undefined, "answer")).toEqual({
-      lead: "You can read this question but not answer it from this device.",
-      rest: "",
-      action: null,
-    });
-  });
-
-  it("then follows the request as the composer's line does, and goes once it answers", () => {
-    const waiting = connection({
-      upgrade: {
-        ...initialState.connection.upgrade,
-        status: "pending",
-        approveCommand: "openclaw devices approve 1",
-      },
-    });
-    expect(accessWords(waiting, undefined, "answer")).toMatchObject({
-      lead: "Waiting for the gateway's owner.",
-    });
-    expect(shownCommand(waiting, (text) => text, "answer")).toBe("openclaw devices approve 1");
-    expect(shownCommand(waiting, (text) => text)).toBeNull();
     expect(accessWords(connection({ canAnswer: true }), undefined, "answer")).toBeNull();
-  });
-
-  it("approved, and connected again having asked for answering without it, may ask again", () => {
-    const approved = (gatewayRequestedScopes: string[]) =>
-      connection({
-        gatewayRequestedScopes,
-        upgrade: { ...initialState.connection.upgrade, status: "approved" },
-      });
-    expect(phoneAccess(approved(["operator.read", "operator.write"]), "answer")).toBe("approved");
-    const less = approved(["operator.read", "operator.write", "operator.questions"]);
-    expect(phoneAccess(less, "answer")).toBe("granted-less");
-    expect(accessWords(less, undefined, "answer")).toMatchObject({
-      lead: "You can read this question but not answer it from this device.",
-      action: "Request again",
-    });
   });
 });
 

@@ -3,6 +3,7 @@
 // an event of the record or a line of a log.
 import type { DatabaseSync } from "node:sqlite";
 import { DECLINES, HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "@clawtrate/agents";
+import { writeMeta } from "../schema.ts";
 import type { AgentRequest } from "../wire/frames.ts";
 
 /** How someone else's words came into a chat: a web page, a command, or anything else. */
@@ -20,6 +21,15 @@ export function broughtIn(db: DatabaseSync, taskId: string, how: Outside): void 
   ).run(how, taskId);
 }
 
+/** Kept from the first message that came from a service on, or the first such chat moved here. */
+export const HEARD_SERVICE = "heard_service";
+
+/** Keeps that others than its owner wrote in a chat moved here. */
+export function othersWrote(db: DatabaseSync, taskId: string): void {
+  db.prepare("UPDATE tasks SET outside = 'words' WHERE id = ? AND outside IS NULL").run(taskId);
+  writeMeta(db, HEARD_SERVICE, 1);
+}
+
 /**
  * The engine's own tools that show a bot nothing said or done outside its chat. Any other counts, so
  * a new one does until it is named here. What an account gives back closes nothing (`chat/work.ts`).
@@ -35,6 +45,7 @@ export const ENGINE_INSIDE = [
   "change_routine_message",
   "change_routine_schedule",
   "check_app_update",
+  "check_bot",
   "check_for_update",
   "connect_computer_again",
   "copy_bot",

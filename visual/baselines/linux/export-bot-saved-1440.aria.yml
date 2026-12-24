@@ -92,11 +92,11 @@
     - button "Export…"
     - button "Delete bot…"
   - status
-- dialog "Saved pip.clawtrate-bot.json, 416 bytes":
+- dialog "Saved pip.clawtrate-bot.json, 1 KB":
   - banner:
-    - heading "Saved pip.clawtrate-bot.json, 416 bytes" [level=2]
+    - heading "Saved pip.clawtrate-bot.json, 1 KB" [level=2]
     - button "Close"
   - contentinfo:
     - button "Done"
-  - status: Saved pip.clawtrate-bot.json, 416 bytes
+  - status: Saved pip.clawtrate-bot.json, 1 KB
 - status

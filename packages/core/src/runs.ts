@@ -311,6 +311,11 @@ export type Step = {
    */
   existed?: true;
   /**
+   * With `engineTool`: a failed draft of someone else's account that Gmail may have saved all the
+   * same. This person isn't told who it is to, so there is no `engineTitle`.
+   */
+  mayBeSaved?: true;
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge
@@ -1061,6 +1066,9 @@ export type QuestionCard = {
   sent: SentRequest | null;
   /** The records the gateway sent that settled it, by source: `question.resolved`, the reply. */
   settledBy: SettlingRecord[];
+  /** On the engine with a team, who can answer it, as an approval says it (`ApprovalCard`). */
+  you?: ApprovalCard["you"];
+  canAnswer?: ApprovalCard["canAnswer"];
   /** Paths of fields cut to their bound. A cut option label is answered with its full text, read again. */
   cut?: string[];
 };

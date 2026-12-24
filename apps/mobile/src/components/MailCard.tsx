@@ -3,7 +3,13 @@
 // account (`maySend`), so it offers no Send: the card says who can send it. Declining sends nothing,
 // so a phone that answers cards offers Don't send while the email waits, unless the engine says no.
 
-import type { ApprovalCard as Approval, ApprovalMail, Bot, GatewayStamp } from "@clawtrate/core";
+import type {
+  ApprovalCard as Approval,
+  ApprovalDraft,
+  ApprovalMail,
+  Bot,
+  GatewayStamp,
+} from "@clawtrate/core";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import {
@@ -19,6 +25,29 @@ import { useRuntime } from "../runtime.ts";
 import { S, TOUCH } from "../theme/index.ts";
 import { RequestFrame } from "./QuestionCard.tsx";
 import { Button, Txt } from "./ui.tsx";
+
+/** Who an email is from and to, its subject and its text: the card of one to send and of a draft. */
+export function MailLetter({ mail }: { mail: ApprovalDraft & { bcc?: string[] } }) {
+  const { redact } = useRuntime();
+  return (
+    <>
+      <View style={{ gap: S["space-1"] }}>
+        {mailRows(mail).map(([label, value]) => (
+          <View key={label} style={{ flexDirection: "row", gap: S["space-2"] }}>
+            <Txt size={S["text-sm"]} color="text-muted">
+              {label}
+            </Txt>
+            <Txt size={S["text-sm"]} style={{ flexShrink: 1 }}>
+              {redact(value)}
+            </Txt>
+          </View>
+        ))}
+      </View>
+      <Txt weight="strong">{redact(mail.subject) || "No subject"}</Txt>
+      <Txt>{redact(mail.body)}</Txt>
+    </>
+  );
+}
 
 export function MailCard({
   card,
@@ -83,20 +112,7 @@ export function MailCard({
       <Txt testID="mail-line" size={S["text-sm"]} color="text-muted">
         {redact(words.line)}
       </Txt>
-      <View style={{ gap: S["space-1"] }}>
-        {mailRows(mail).map(([label, value]) => (
-          <View key={label} style={{ flexDirection: "row", gap: S["space-2"] }}>
-            <Txt size={S["text-sm"]} color="text-muted">
-              {label}
-            </Txt>
-            <Txt size={S["text-sm"]} style={{ flexShrink: 1 }}>
-              {redact(value)}
-            </Txt>
-          </View>
-        ))}
-      </View>
-      <Txt weight="strong">{redact(mail.subject) || "No subject"}</Txt>
-      <Txt>{redact(mail.body)}</Txt>
+      <MailLetter mail={mail} />
       {shown === "waiting" && mayDecline(card, false, canApprove) && (
         <View style={{ flexDirection: "row" }}>
           <Button

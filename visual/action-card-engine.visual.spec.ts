@@ -309,6 +309,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     }
 
+    test("#3617: a command someone else has to allow offers no Allow and says who can", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+      held.requests = [
+        {
+          ...exactApproval("open", null),
+          you: { answer: false, decline: true, team: true },
+          canAnswer: [{ owner: true, name: "Robin" }],
+        },
+      ];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "operate"], canManage: false },
+        }));
+      });
+      await turnIs(page, held);
+      const card = transcript(page).getByTestId("approval-card");
+      await expect(card).toContainText("Only Robin can allow this.");
+      await expect(card.locator('.request-actions[data-row="main"] button')).toHaveText([
+        "Don't allow",
+      ]);
+      await picture(card, `approval-engine-someone-elses-dark-${size.name}.png`);
+    });
+
     test("#4187: a command that would close the person's accounts in the chat says so before Allow", async ({
       page,
     }) => {

@@ -33,13 +33,7 @@
     - heading "Dictation" [level=4]
     - button "Transcribe with On this Mac"
     - text: Language
-    - combobox "Language":
-      - option "This Mac’s language" [selected]
-      - option "Deutsch"
-      - option "English (UK)"
-      - option "English (US)"
-      - option "Español"
-      - option "Français"
+    - 'button "Language: This Mac’s language"': This Mac’s language
     - text: Show microphone In testing
     - button "About Show microphone"
     - text: Dictated text appears as a draft for review.

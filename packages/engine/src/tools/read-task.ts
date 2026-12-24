@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { guardMarks } from "@clawtrate/agents";
+import { writerTold } from "../moved-writer.ts";
 import { withQuotes } from "../turns/quotes.ts";
 import { chatNoteText } from "../turns/chat-note.ts";
 import { linkRefusal, replyWords } from "../turns/commands.ts";
@@ -60,7 +61,8 @@ export const readTask = defineTool({
     "with its role (person, bot or system), its text and when it was sent in " +
     "milliseconds since 1970. A message another bot sent has the role bot and from_bot, that " +
     "bot's id and name (null once it is removed); one you sent yourself with message_task from " +
-    "another task of yours has your own. A run of a check-in you scheduled has the role " +
+    "another task of yours has your own. One with from was written by who from names, not by the " +
+    "person. A run of a check-in you scheduled has the role " +
     "check-in and check_in, its id and name (null once it is removed). left_out says how many of the last messages " +
     "did not fit. earlier is a mark for the messages before the first one given, null when there " +
     "are none: call again with it as before to read them, as many again. " +
@@ -137,6 +139,9 @@ export const readTask = defineTool({
         const name = bots.find((bot) => bot.id === id)?.name ?? null;
         return { role: message.role, to_bot: { id, name, task_id } };
       }
+      // In a chat moved here, one the person didn't write.
+      const from = context.record.view((state) => writerTold(state, message));
+      if (from !== undefined) return { role: message.role, from };
       if (message.fromBot === null) return { role: message.role };
       // The engine's word that a bot's run didn't finish, none of that bot's.
       if (message.unfinished !== undefined) return { role: "system" };

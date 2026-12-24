@@ -6,9 +6,11 @@
 // before files came from there stays pinned for that, also once the newest is another.
 //
 // It covers what the home's record and the other side's own journal say of each run, and a file sent
-// from the other computer, with what either side keeps of one that didn't come whole. It doesn't
-// cover a real network, a Mac going to sleep, two operating systems, two clocks, or the encrypted
-// connection on a local network.
+// from the other computer, with what either side keeps of one that didn't come whole. It covers too
+// what the home has of a bot that the other computer's own engine moved there, also when that engine
+// was killed part way and moved it again, and what is left on both sides once the other computer is
+// removed at home. It doesn't cover a real network, a Mac going to sleep, two operating systems, two
+// clocks, or the encrypted connection on a local network.
 //
 // Not part of `pnpm test`: it needs the releases' sources prepared first, which needs the network,
 // and it waits out the engines' own time limits. `.github/workflows/two-engines.yml` runs it. Here:
@@ -36,7 +38,7 @@ import { CARRY_PART_BYTES } from "../src/carry.ts";
 import { cutOffLine } from "../src/remote.ts";
 import { STOP_UNCONFIRMED } from "../src/turns/runner.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
-import { INCOMING_FOLDER } from "../src/work.ts";
+import { INCOMING_FOLDER, JOINED_FILE } from "../src/work.ts";
 import { road } from "./two-engines-road.ts";
 
 type Frame = Record<string, unknown>;
@@ -198,7 +200,32 @@ async function owner(port: number, host: string, saw: () => unknown) {
     socket.send(JSON.stringify({ t: "unfollow", stream: "task", taskId }));
     return shown as { turns: Frame[]; messages: Frame[]; requests: Frame[] };
   };
-  return { ask, task };
+  const shell = async () => {
+    socket.send(JSON.stringify({ t: "follow", stream: "shell" }));
+    const shown = await next("the engine to show its bots", (frame) => frame.t === "shell");
+    socket.send(JSON.stringify({ t: "unfollow", stream: "shell" }));
+    return shown as { bots: Frame[]; tasks: Frame[]; work?: { move?: Frame } };
+  };
+  /** A command the engine takes; what it made. */
+  const done = async (kind: string, payload: Frame) => {
+    const result = await ask("command", kind, payload);
+    if (result.ok !== true) throw new Error(`The engine refused ${kind}: ${result.reason}`);
+    return result.made as string[];
+  };
+  /** A bot named Pip, ready, and a chat of its own. */
+  const makePip = async () => {
+    const [botId] = await done("bot.create", { name: "Pip", job: "Helps.", agent: "codex" });
+    const [taskId] = await waitFor(
+      "the bot to be ready",
+      async () => {
+        const result = await ask("command", "task.create", { botId, title: "Plan" });
+        return result.ok === true ? (result.made as string[]) : undefined;
+      },
+      saw,
+    );
+    return { botId: botId!, taskId: taskId! };
+  };
+  return { ask, task, shell, done, makePip };
 }
 
 interface Did {
@@ -208,10 +235,25 @@ interface Did {
   /** Where the bot works, and whether what it was told as it started names `send_file`. */
   folder?: string;
   toldToSend?: boolean;
+  /** Where its program reaches the engine's tools, and with what. */
+  tools?: { url: string; bearerToken: string };
 }
 
-/** The two sides, joined over the road, with Pip at home and a chat of its own. */
-async function pair(sides: Sides = {}) {
+/** What an engine prints once it has started. */
+const started = (engine: ReturnType<typeof start>) =>
+  waitFor(
+    "the engine to start",
+    () => {
+      const line = /^\{.*\}$/m.exec(engine.said())?.[0];
+      if (line !== undefined) return JSON.parse(line) as { port: number; engineId: string };
+      if (engine.code() !== undefined) throw new Error(`The engine ended. ${engine.said()}`);
+      return undefined;
+    },
+    engine.said,
+  );
+
+/** The home, and the other computer joined to it over the road. */
+async function joined(sides: Sides) {
   const dir = tempDir("two-engines-");
   const atHome = join(dir, "home");
   const away = join(dir, "away");
@@ -229,26 +271,17 @@ async function pair(sides: Sides = {}) {
   const way = await road();
   const address = `127.0.0.1:${way.port}`;
   const engine = start(homeRoot, atHome, ["home", join(atHome, "engine"), SECRET, address]);
-  let work: ReturnType<typeof start> | undefined;
-  let chat: unknown;
-  let placing: unknown;
-  /** What a failed wait shows: the chat as last read, and what each side did and said. */
+  /** Read last: the chat, why the bot wasn't placed, and the other computer's programs. */
+  const last: { chat?: unknown; placing?: unknown; there: ReturnType<typeof start>[] } = {
+    there: [],
+  };
+  /** What a failed wait shows: what was read last, and what each side did and said. */
   const saw = () => ({
-    ...(placing !== undefined && { placing }),
-    chat,
+    ...last,
     home: { did: did(atHome), said: engine.said() },
-    there: { did: did(away), said: work?.said() },
+    there: { did: did(away), said: last.there.map((each) => each.said()) },
   });
-  const { port, engineId } = await waitFor(
-    "the home to start",
-    () => {
-      const line = /^\{.*\}$/m.exec(engine.said())?.[0];
-      if (line !== undefined) return JSON.parse(line) as { port: number; engineId: string };
-      if (engine.code() !== undefined) throw new Error(`The home ended. ${engine.said()}`);
-      return undefined;
-    },
-    () => engine.said(),
-  );
+  const { port, engineId } = await started(engine);
   way.lead(port);
   const me = await owner(port, address, saw);
 
@@ -263,33 +296,62 @@ async function pair(sides: Sides = {}) {
   const made = (await me.ask("call", "machine.code.create")).value as { code: string };
   const to = ["--address", `ws://${address}`, "--engine", engineId];
   await command(["join", ...to, "--name", COMPUTER], `${made.code}\n`);
-  work = start(awayRoot, away, ["work"]);
-  const machine = await waitFor(
-    `${COMPUTER} to connect to the home`,
-    async () => {
-      const list = (await me.ask("read", "machines.list")).value as Frame[];
-      return list.find((each) => each.connected === true);
-    },
-    saw,
-  );
-
-  const done = async (kind: string, payload: Frame) => {
-    const result = await me.ask("command", kind, payload);
-    if (result.ok !== true) throw new Error(`The home refused ${kind}: ${result.reason}`);
-    return result.made as string[];
+  /** A program of the other computer's that goes on running. */
+  const run = (args: string[]) => {
+    const program = start(awayRoot, away, args);
+    last.there.push(program);
+    return program;
   };
-  const [botId] = await done("bot.create", { name: "Pip", job: "Helps.", agent: "codex" });
-  const [taskId] = await waitFor(
-    "the bot to be ready",
-    async () => {
-      const result = await me.ask("command", "task.create", { botId, title: "Plan" });
-      return result.ok === true ? (result.made as string[]) : undefined;
+  /** The other computer as the home lists it, once it is connected. */
+  const connected = () =>
+    waitFor(
+      `${COMPUTER} to connect to the home`,
+      async () => {
+        const list = (await me.ask("read", "machines.list")).value as Frame[];
+        return list.find((each) => each.connected === true);
+      },
+      saw,
+    );
+  const joinFile = join(away, "user", ".clawtrate-work", JOINED_FILE);
+  const { token } = JSON.parse(readFileSync(joinFile, "utf8")) as { token: string };
+  return {
+    ...{ atHome, away, did, way, engineId, me, last, saw, run, connected },
+    /** A person at home removes the other computer. */
+    async remove() {
+      const [machine] = (await me.ask("read", "machines.list")).value as Frame[];
+      expect(await me.ask("call", "machine.remove", { machineId: machine!.id })).toMatchObject({
+        value: null,
+      });
+      expect((await me.ask("read", "machines.list")).value).toEqual([]);
     },
-    saw,
-  );
+    /** The other computer has let go of its join, and what it joined with opens nothing at home. */
+    async leftHome() {
+      await waitFor("the join to be gone there", () => !existsSync(joinFile) || undefined, saw);
+      const socket = new WebSocket(`ws://${address}/ws`);
+      onTestFinished(() => socket.terminate());
+      const said: Frame[] = [];
+      socket.on("message", (data) => said.push(JSON.parse(String(data)) as Frame));
+      socket.on("error", () => {});
+      socket.on("open", () =>
+        socket.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token })),
+      );
+      await waitFor("the home to answer what it joined with", () => said[0], saw);
+      expect(said[0]!.t).toBe("refused");
+    },
+  };
+}
+
+/** The two sides, joined over the road, with Pip at home and a chat of its own. */
+async function pair(sides: Sides = {}) {
+  const both = await joined(sides);
+  const { atHome, away, did, way, me, last, saw, run, connected } = both;
+  run(["work"]);
+  const machine = await connected();
+  const { botId, taskId } = await me.makePip();
+  const { done } = me;
   const look = async () => {
-    const shown = await me.task(taskId!);
-    chat = {
+    const shown = await me.task(taskId);
+    last.chat = {
       runs: shown.turns.map(({ status, failureMessage }) => ({ status, failureMessage })),
       messages: shown.messages.map(({ role, text }) => ({ role, text })),
       requests: shown.requests.map(({ id, status }) => ({ id, status })),
@@ -297,12 +359,12 @@ async function pair(sides: Sides = {}) {
     return shown;
   };
   return {
-    ...{ road: way, done, look },
+    ...{ road: way, done, look, remove: both.remove, leftHome: both.leftHome },
     /** Asks the home to have the bot work on the other computer. */
     place: async () => {
       const on = { botId, worksOn: machine.id, subscription: "codex" };
       const result = await me.ask("command", "bot.relocate", on);
-      placing = result.reason;
+      last.placing = result.reason;
       return result;
     },
     send: (text: string) => done("message.send", { taskId, text }),
@@ -599,3 +661,259 @@ describe(
     });
   },
 );
+
+/** What a program on the other computer gets from the engine's tools, as the bot's own reaches them. */
+const toolsAnswer = ({ url, bearerToken }: NonNullable<Did["tools"]>): Promise<number | "none"> =>
+  fetch(url, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${bearerToken}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  }).then(
+    ({ status }) => status,
+    () => "none",
+  );
+
+describe("the other computer removed at home", { timeout: 300_000 }, () => {
+  it("#2531: during a run, with nothing passing, the run ends at home at once, and no program there reaches the home again", async () => {
+    const at = await placed();
+    await longRun(at);
+    const tools = at.there()[0]!.tools!;
+    expect(await toolsAnswer(tools)).toBe(200);
+    at.road.silence();
+    const asked = toolsAnswer(tools);
+    await at.remove();
+    expect(await at.run(0, ["failed", "finished", "stopped"])).toMatchObject({
+      status: "failed",
+      // Its name went with it.
+      failureMessage: cutOffLine(),
+    });
+    at.road.open();
+    await at.until("the run to end there", () => endings(at, LONG)[0]);
+    await at.leftHome();
+    expect(await asked).not.toBe(200);
+    expect(await toolsAnswer(tools)).toBe("none");
+    expect(starts(at)).toEqual([LONG]);
+    expect(at.here()).toEqual([]);
+  });
+
+  it("#2531: while a bot there sends a file, nothing of the file stays at home or on its way there", async () => {
+    const at = await placed();
+    await halfSent(at);
+    await at.remove();
+    await at.run(0, ["failed"]);
+    expect(at.kept()).toEqual([]);
+    at.road.open();
+    await at.until("the run to end there", () => endings(at, SEND)[0]);
+    await at.leftHome();
+    expect(await at.sent()).toEqual([]);
+    expect(at.kept()).toEqual([]);
+    nothingHalfThere(at);
+  });
+
+  it("#2531: while its own engine moves a bot, the bot stays there whole and works, and the one at home starts nothing", async () => {
+    const at = await withOwnEngine();
+    const own = await at.startOwn();
+    const from = await at.pip(own);
+    const large = join(at.folder, "bots", from, "memory", "large.md");
+    mkdirSync(dirname(large), { recursive: true });
+    writeFileSync(large, "a".repeat(900_000));
+    at.way.silenceAfter(600_000);
+    await at.move(own, from);
+    await waitFor("half of the bot to pass", () => at.way.silent() || undefined, at.saw);
+    await at.remove();
+    at.way.open();
+    expect(await at.ended(own)).toMatchObject({ state: "stopped", moved: 0 });
+    await at.leftHome();
+
+    const pip = (await own.me.shell()).bots.find(({ id }) => id === from);
+    expect(pip).toMatchObject({ status: "ready" });
+    expect(readFileSync(join(at.folder, "bots", from, "notes.txt"), "utf8")).toBe("Draft.");
+    expect(readFileSync(large, "utf8")).toHaveLength(900_000);
+    const [taskId] = await own.me.done("task.create", { botId: from, title: "Next", text: HELLO });
+    await waitFor(
+      "Pip to work on its own engine",
+      async () => (await own.me.task(taskId!)).turns.find(({ status }) => status === "finished"),
+      at.saw,
+    );
+    const [landing] = await at.pips();
+    expect(
+      await at.me.ask("command", "task.create", { botId: landing!.id, title: "Next", text: HELLO }),
+    ).toMatchObject({ ok: false });
+    expect(at.did(at.atHome)).toEqual([]);
+  });
+});
+
+/** The other computer with an engine of its own, which keeps Pip and moves Pip home. */
+async function withOwnEngine(sides: Sides = {}) {
+  const at = await joined(sides);
+  const { away, me, saw, engineId } = at;
+  const folder = join(away, "engine");
+  const startOwn = async (...more: string[]) => {
+    const program = at.run(["own", folder, SECRET, ...more]);
+    const { port } = await started(program);
+    return { program, me: await owner(port, `127.0.0.1:${port}`, saw) };
+  };
+  type Own = Awaited<ReturnType<typeof startOwn>>;
+  const pips = async () => (await me.shell()).bots.filter(({ name }) => name === "Pip");
+  return {
+    ...{ ...at, folder, startOwn, pips },
+    /** Pip there, with a chat, a memory, a routine and a file of its own. */
+    async pip(own: Own) {
+      const { botId, taskId } = await own.me.makePip();
+      await own.me.done("message.send", { taskId, text: HELLO });
+      await waitFor(
+        "Pip's reply on its own engine",
+        async () => (await own.me.task(taskId)).turns.find(({ status }) => status === "finished"),
+        saw,
+      );
+      const name = "MEMORY.md";
+      const { hash } = (await own.me.ask("read", "bot.file", { botId, name })).value as Frame;
+      await own.me.ask("call", "bot.file.write", { botId, name, text: MEMORY, hash });
+      const schedule = { kind: "cron", expression: "30 7 * * *", timeZone: "UTC" };
+      await own.me.done("checkin.create", { botId, name: "Morning", text: HELLO, schedule });
+      writeFileSync(join(folder, "bots", botId, "notes.txt"), "Draft.");
+      return botId;
+    },
+    /** Asks its engine to move Pip, and has the home allow it. */
+    async move(own: Own, botId: string) {
+      const asked = await own.me.ask("call", "bots.move", { botIds: [botId] });
+      expect(asked.value).toMatchObject({ moveId: expect.any(String) });
+      const { id: machineId } = await at.connected();
+      await waitFor(
+        "the home to allow the move",
+        async () => {
+          const answer = await me.ask("call", "machine.move.allow", { machineId, bots: 1 });
+          return "value" in answer ? true : undefined;
+        },
+        saw,
+      );
+    },
+    /** How the move ended, as its engine shows it. */
+    ended: (own: Own) =>
+      waitFor(
+        "the move to end",
+        async () => {
+          const move = (await own.me.shell()).work?.move;
+          return move === undefined || move.state === "moving" ? undefined : move;
+        },
+        saw,
+      ),
+    /** Where the other computer keeps a bot of the home's. */
+    placeOf: (botId: unknown) =>
+      join(away, "user", ".clawtrate-work", "bots", engineId, String(botId)),
+  };
+}
+
+const MEMORY = "The launch is on Friday.";
+
+/** Pip lives at home, whole and once, and works on the other computer. */
+async function movedHome(at: Awaited<ReturnType<typeof withOwnEngine>>, from: string) {
+  const { me, saw } = at;
+  // One deleted there is still listed, as deleted.
+  const [pip, ...others] = (await at.pips()).filter(({ status }) => status !== "removed");
+  expect(others).toEqual([]);
+  expect(pip).toMatchObject({ status: "ready", subscription: "codex" });
+  const botId = pip!.id;
+  expect((await me.ask("read", "bot.file", { botId, name: "MEMORY.md" })).value).toMatchObject({
+    text: MEMORY,
+  });
+  expect((await me.ask("read", "checkins.list", { botId })).value).toMatchObject({
+    checkIns: [{ name: "Morning", enabled: true }],
+  });
+  const place = at.placeOf(botId);
+  expect(readFileSync(join(place, "notes.txt"), "utf8")).toBe("Draft.");
+  expect(existsSync(join(at.folder, "bots", from))).toBe(false);
+
+  const plans = (await me.shell()).tasks.filter(
+    (task) => task.botId === botId && task.title === "Plan",
+  );
+  expect(plans).toHaveLength(1);
+  const taskId = String(plans[0]!.id);
+  at.run(["work"]);
+  await at.connected();
+  await me.done("message.send", { taskId, text: HELLO });
+  const chat = await waitFor(
+    "Pip's reply at home",
+    async () => {
+      const shown = await me.task(taskId);
+      return shown.messages.filter(({ role }) => role === "bot").length > 1 ? shown : undefined;
+    },
+    saw,
+  );
+  expect(chat.messages.map(({ role, text }) => [role, text])).toEqual([
+    ["person", HELLO],
+    ["bot", HELLO_SAID],
+    ["person", HELLO],
+    ["bot", HELLO_SAID],
+  ]);
+  const folders = at.did(at.away).flatMap(({ did, folder }) => (did === "started" ? [folder] : []));
+  expect(folders).toEqual([join(at.folder, "bots", from), place]);
+  expect(at.did(at.atHome)).toEqual([]);
+}
+
+describe("a bot moved from the other computer's own engine", { timeout: 300_000 }, () => {
+  it("#2531: it lives at home with its chat, memory and routine, and works on the other computer in its own folder", async () => {
+    const at = await withOwnEngine();
+    const own = await at.startOwn();
+    const from = await at.pip(own);
+    await at.move(own, from);
+    expect(await at.ended(own)).toMatchObject({ state: "moved", moved: 1 });
+    await movedHome(at, from);
+  });
+
+  it.each<[string, Sides]>([
+    ["the home", { home: NEWEST }],
+    ["the other computer", { there: NEWEST }],
+  ])(`#2531: it does so too with ${NEWEST.tag} on %s`, async (_where, sides) => {
+    const at = await withOwnEngine(sides);
+    const own = await at.startOwn();
+    const from = await at.pip(own);
+    await at.move(own, from);
+    expect(await at.ended(own)).toMatchObject({ state: "moved", moved: 1 });
+    await movedHome(at, from);
+  });
+
+  it.each(["kept", "deleted", "deleted for good"])(
+    "#2531: moved again after its engine was killed part way, it comes whole and once, with what came first %s at home",
+    async (first) => {
+      const at = await withOwnEngine();
+      const killed = await at.startOwn("ends-at-drop");
+      const from = await at.pip(killed);
+      await at.move(killed, from);
+      await waitFor(
+        "the engine to be killed",
+        () => killed.program.code() === null || undefined,
+        at.saw,
+      );
+      const [landing] = await at.pips();
+      const botId = landing!.id;
+      expect(readFileSync(join(at.placeOf(botId), "notes.txt"), "utf8")).toBe("Draft.");
+      expect(existsSync(join(at.folder, "bots", from))).toBe(false);
+      if (first !== "kept") {
+        await at.me.done("bot.remove", { botId });
+        await waitFor(
+          "Pip to be deleted at home",
+          async () => (await at.pips()).every(({ status }) => status === "removed") || undefined,
+          at.saw,
+        );
+      }
+      if (first === "deleted for good") {
+        await at.me.done("bot.purge", { botId });
+        await waitFor(
+          "Pip to be gone at home",
+          async () => (await at.pips()).length === 0 || undefined,
+          at.saw,
+        );
+      }
+
+      const own = await at.startOwn();
+      await at.move(own, from);
+      expect(await at.ended(own)).toMatchObject({ state: "moved", moved: 1 });
+      await movedHome(at, from);
+    },
+  );
+});

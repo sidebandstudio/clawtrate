@@ -77,9 +77,11 @@ import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
+import { checkBot, REPAIRS_OVER, type HelpReach } from "./check-bot.ts";
+import { createRunChecks } from "./run-checks.ts";
 import { installAgent } from "./install-agent.ts";
 import { DEVICE_TOOLS, listDevices } from "./devices.ts";
-import { checkForUpdate, UPDATE_TOOLS } from "./update-clawtrate.ts";
+import { checkForUpdate, UPDATE_TOOLS, updateClawtrate } from "./update-clawtrate.ts";
 import type { AskedUpdates } from "../asked-update.ts";
 import type { OwnSkills } from "../bots/own-skills.ts";
 import type { PairedDevices } from "../device-changes.ts";
@@ -91,7 +93,7 @@ import { setMacLevel } from "./mac-level.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
 import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
-import { SETTING_CHANGE_TOOLS } from "./change-setting.ts";
+import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
@@ -163,6 +165,7 @@ export const TOOLS: readonly Tool[] = [
   removeOwnSkill,
   ...RUN_SETTING_TOOLS,
   ...ACCESS_TOOLS,
+  checkBot,
   ...SETTINGS_TOOLS,
   installAgent,
   signInAgent,
@@ -176,8 +179,8 @@ export const TOOLS: readonly Tool[] = [
 ];
 
 /**
- * A session on another machine: only its own model, none of this engine's subscriptions or
- * sign-ins, no make_bot, copy_bot or delete_bot, whose bots are this engine's own, nothing of the bot
+ * A session on another machine: only its own model, none of this engine's subscriptions,
+ * sign-ins or checks of a bot, no make_bot, copy_bot or delete_bot, whose bots are this engine's own, nothing of the bot
  * teams, whose list names every bot and its job, no remove_skill, which can't reach its folder
  * there (`botFile`), and its own memory without the person's profile. `send_file` only where that
  * machine offers a file (`TOOLS_SENDING`).
@@ -189,6 +192,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== listBotTeams &&
       tool !== proposeBotTeam &&
       tool !== sendFile &&
+      tool !== checkBot &&
       tool !== installAgent &&
       tool !== signInAgent &&
       tool !== removeOwnSkill &&
@@ -284,6 +288,19 @@ export const OWNERS_CHANGES: ReadonlySet<Tool> = new Set<Tool>([
   ...DEVICE_TOOLS.filter((tool) => tool !== listDevices),
   ...T3_CODE_CHANGES,
 ]);
+/**
+ * What repairs something `check_bot` found: refused once a look after one of them still found
+ * something wrong, until the person says something (`run-checks.ts`). Each says itself for which
+ * bots it changed something, once it did.
+ */
+const REPAIRS: ReadonlySet<Tool> = new Set([
+  setBotModel,
+  addSubscription,
+  removeSubscription,
+  installAgent,
+  signInAgent,
+  updateClawtrate,
+]);
 /** The tools that write the bot's own files, each at once: what one changed is its turn's alone. */
 const WRITES_OWN_FILES: ReadonlySet<Tool> = new Set([
   setJob,
@@ -317,6 +334,8 @@ export interface ToolEndpointOptions {
   appSettings?: AppRequests;
   /** The devices paired with the engine and its sharing, once the engine server listens. */
   devices?: () => PairedDevices | undefined;
+  /** What `check_bot` looks at besides the programs, once the engine server listens. */
+  help?: () => HelpReach | undefined;
   /** The engine's own update, for its tools. */
   updates?: AskedUpdates;
   /** The bots' own skills, once the engine's library is open. */
@@ -647,6 +666,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   };
   const signIns = createTurnSignIns(record);
   const turnReads = createTurnReads(record);
+  const checks = createRunChecks(record);
   const ownerOnly = (turnId: string): boolean => record.view((state) => isOwnerOnly(state, turnId));
 
   const stillAsks = (turnId: string | undefined): boolean =>
@@ -665,6 +685,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.appSettings === undefined ? {} : { appSettings: options.appSettings }),
     ...(options.devices === undefined ? {} : { devices: options.devices() }),
     ...(options.updates === undefined ? {} : { updates: options.updates }),
+    ...(options.help === undefined ? {} : { help: options.help }),
+    checks,
+    now: () => clock.now(),
     ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
@@ -848,9 +871,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   /**
    * Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings, and, with
    * a team or once a message came from Slack or Discord, one that came while no turn ran. One in
-   * `OWNERS_CHANGES` is refused to a turn that read someone else's words.
+   * `OWNERS_CHANGES` is refused to a turn that read someone else's words. One in `REPAIRS` is
+   * refused once a look after a repair still found something wrong.
    */
   const heldToWords = (tool: Tool, turnId: string | undefined): void => {
+    if (REPAIRS.has(tool) && checks.over(turnId)) throw new ToolRefusal(REPAIRS_OVER);
     if (OWNERS_CHANGES.has(tool) && record.view((state) => readIn(state, turnId)) !== undefined)
       throw new ToolRefusal(RUN_READ_OTHERS);
     if (!MANAGING.has(tool)) return;
@@ -1002,7 +1027,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // It only adds a question: every refusal came before it, and comes again after a yes. A
           // tool with a card of its own asks on that one (`ToolContext.ruleAsked`).
           const ruleAsked = tool.ownCard !== true && ruleAsks(grant, tool.name);
-          if (grant.asks || ruleAsked) {
+          const must = tool.mustAsk?.(input as never, call) === true;
+          if (grant.asks || ruleAsked || must) {
             const done = tool.doneBefore?.(input, call) === true;
             const count =
               !done && OWN_TASK_TOOLS.has(tool.name) ? startsNow(grant, turnId) : undefined;
@@ -1015,9 +1041,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 stillAsks(turnId) ||
                 record.view((state) => turnAsks(state, grant.botId, turnId))) &&
               (grant.work ? asksInWork(tool) : asksFirst(tool, count));
-            if (!done && (asking || ruleAsked)) {
-              unasked = !ruleAsked && tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
+            if (!done && (asking || ruleAsked || must)) {
+              unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
+              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked, must);
             }
           }
           const before = WRITES_OWN_FILES.has(tool)
@@ -1265,6 +1291,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       unsubscribe();
       signIns.close();
       turnReads.close();
+      checks.close();
       computer?.close();
       for (const grant of [...grants.values()]) end(grant);
       for (const waiter of [...waiters.values()]) waiter.resolve(undefined);

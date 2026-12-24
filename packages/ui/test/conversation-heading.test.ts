@@ -156,7 +156,6 @@ function drawn(options: Drawn): string {
           connection,
           online: options.online ?? true,
           current: true,
-          granted: false,
           ...(options.firstConversation ? { firstConversation: true } : {}),
           ...(options.setupAsk ? { setupAsk: options.setupAsk } : {}),
         }),

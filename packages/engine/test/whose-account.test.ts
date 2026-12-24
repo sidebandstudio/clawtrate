@@ -10,6 +10,7 @@ import { ACCOUNT_CARD, ALLOW_REQUEST, ANSWER_FIRST } from "../src/chat/work.ts";
 import { ACCOUNT_TOOLS, accountAsked } from "../src/devices/accounts.ts";
 import { createToolEndpoint, ENGINE_PROTOCOL } from "../src/index.ts";
 import { createFileStore } from "../src/tools/files.ts";
+import { type From, wordsMayUse } from "../src/turns/speaker.ts";
 import { googleTools } from "../src/tools/google.ts";
 import type { GoogleUse } from "../src/connections/accounts.ts";
 import type { Scope } from "../src/wire/frames.ts";
@@ -63,8 +64,11 @@ async function setup({ team = true, named = true } = {}) {
   const endpoint = createToolEndpoint({ record, botsRoot: tempDir("bots-"), home, files });
   onTestFinished(() => endpoint.close());
   let at = 1_000_000;
-  const ok = (kind: string, payload: Frame) => {
-    const result = record.commit({ id: randomUUID(), kind, payload, at: ++at });
+  const ok = (kind: string, payload: Frame, from?: From) => {
+    const result = record.commit({
+      ...{ id: randomUUID(), kind, payload, at: ++at },
+      ...(from && { from }),
+    });
     expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
     return result;
   };
@@ -230,8 +234,8 @@ const words = (peer: Peer) => {
 };
 
 /**
- * An email sent, one declined, one Gmail refused, one its bot gave up; two drafts; two readings; and
- * the account itself.
+ * An email sent, one declined, one Gmail refused, one its bot gave up and one Gmail never confirmed;
+ * two drafts; two readings; and the account itself.
  */
 async function wholeLife(s: Setup, during: () => Promise<void>) {
   const { ok, turnId, asksEmail, asksDraft, asksRead, asksAccount, step, answers } = s;
@@ -243,7 +247,7 @@ async function wholeLife(s: Setup, during: () => Promise<void>) {
   await during();
   ok("mail.state", { turnId, requestId: "mail-1", state: "sent", receipt: "gmail-1" });
   sent("completed");
-  for (const requestId of ["mail-2", "mail-3", "mail-4"]) {
+  for (const requestId of ["mail-2", "mail-3", "mail-4", "mail-6"]) {
     // As Codex names a call, and as another program does.
     const title = requestId === "mail-2" ? "clawtrate: send_gmail" : "clawtrate_send_gmail";
     const ended = step(requestId, "send_gmail", input, title);
@@ -254,6 +258,10 @@ async function wholeLife(s: Setup, during: () => Promise<void>) {
       ok("mail.state", { turnId, requestId, state: "not-sent" });
     }
     if (requestId === "mail-4") ok("mail.state", { turnId, requestId, state: "voided" });
+    if (requestId === "mail-6") {
+      answers(requestId, "send", { digest: DIGEST });
+      ok("mail.state", { turnId, requestId, state: "unconfirmed" });
+    }
     ended("failed");
     await during();
   }
@@ -265,7 +273,8 @@ async function wholeLife(s: Setup, during: () => Promise<void>) {
   saved("completed", { engineTitle: to });
   const tried = step("draft-2", "save_gmail_draft", { account: DESK, ...LETTER });
   asksDraft("draft-2");
-  answers("draft-2", "decline");
+  answers("draft-2", "allow_once");
+  // Gmail never said no to it.
   tried("failed", { engineTitle: to });
   await during();
   for (const [itemId, tool] of [
@@ -341,8 +350,22 @@ it.each(OTHERS)(
     // The chat goes on, so what was asked is on a page before the newest too.
     s.run();
     const { items, requests } = await asksForAll(s, other, start);
-    expect(items).toHaveLength(8);
-    expect(requests).toHaveLength(11);
+    expect(items).toHaveLength(9);
+    expect(requests).toHaveLength(12);
+    // Only how each email ended is said, and which draft may be there.
+    expect(
+      requests.flatMap(({ id, mailState }) => (mailState === undefined ? [] : [[id, mailState]])),
+    ).toEqual([
+      ["mail-1", "sent"],
+      ["mail-2", "not-sent"],
+      ["mail-3", "not-sent"],
+      ["mail-4", "not-sent"],
+      ["mail-6", "unconfirmed"],
+      ["mail-5", "not-sent"],
+    ]);
+    expect(items.flatMap(({ id, mayBeSaved }) => (mayBeSaved === true ? [id] : []))).toEqual([
+      "draft-2",
+    ]);
     await asksForAll(s, me, start);
     await asksForAll(s, marked, start);
     for (const peer of [me, marked, other]) await caughtUp(peer);
@@ -351,6 +374,8 @@ it.each(OTHERS)(
     // The person themself is sent every one of them, on each device of theirs.
     expect(words(me)).toEqual(WORDS);
     expect(words(marked)).toEqual(WORDS);
+    for (const peer of [me, marked])
+      expect(peer.texts.filter((text) => /mailState|mayBeSaved/.test(text))).toEqual([]);
   },
 );
 
@@ -415,7 +440,10 @@ it.each([
         answer: null,
         createdAt: expect.any(Number),
         itemId: "card",
-        you: who === "phone" || who === "sam" ? { answer: false, decline: false } : MAY_DECLINE,
+        you: {
+          ...(who === "phone" || who === "sam" ? { answer: false, decline: false } : MAY_DECLINE),
+          team: true,
+        },
         ...(who !== "phone" && {
           canAnswer: [{ ...(named && { name: "Robin" }), owner: true }],
         }),
@@ -438,6 +466,82 @@ it.each([
     }
   },
 );
+
+it.each(["sent", "not-sent", "unconfirmed"] as const)(
+  "#3617: with a team, everyone else who has the chat open is told that an email is being sent and then that it ended %s, and is sent the chat anew only for the answer",
+  async (state) => {
+    const s = await setup();
+    const kit = await s.enter("kit");
+    await chatOf(kit, s.taskId);
+    s.asksEmail("mail");
+    const [asked] = (await until(kit, (frame) => frame.t === "task.events")).events as Frame[];
+    expect(asked!.payload).not.toHaveProperty("mailState");
+    s.answers("mail", "send", { digest: DIGEST });
+    const anew = await until(kit, (frame) => frame.t === "task.snapshot");
+    expect((anew.requests as Frame[])[0]).toMatchObject({ mailState: "sending" });
+    s.ok("mail.state", {
+      ...{ turnId: s.turnId, requestId: "mail", state },
+      ...(state === "sent" && { receipt: "gmail-1" }),
+    });
+    await caughtUp(kit);
+    const since = kit.texts
+      .slice(kit.texts.indexOf(JSON.stringify(anew)) + 1)
+      .map((text) => JSON.parse(text) as Frame);
+    expect(since.filter(({ t }) => t === "task.snapshot")).toEqual([]);
+    const told = since.flatMap((frame) => (frame.t === "task.events" ? frame.events : []));
+    expect((told as Frame[]).map(({ kind, payload }) => [kind, payload])).toEqual([
+      [
+        "request.changed",
+        {
+          ...{ turnId: s.turnId, requestId: "mail", kind: "approval", status: "answered" },
+          ...{ prompt: "Robin was asked about an email.", mailState: state },
+          options: [{ id: "decline", label: "Don't send" }],
+        },
+      ],
+    ]);
+    expect(await cardOf(kit, s, "mail")).toMatchObject({ mailState: state });
+  },
+);
+
+it("#3617: with a team, everyone else is told that a failed draft may be there only where it may, also once a later report of the call leaves it out", async () => {
+  const s = await setup();
+  const [me, kit] = [await s.enter("me"), await s.enter("kit")];
+  await chatOf(kit, s.taskId);
+  const to = LETTER.to[0]!;
+  const input = { account: DESK, ...LETTER };
+  const may = s.step("may", "save_gmail_draft", input);
+  may("failed", { engineTitle: to });
+  may("failed");
+  s.step("none", "save_gmail_draft", input)("failed");
+  s.step("saved", "save_gmail_draft", input)("completed", { engineTitle: to });
+  // Only a draft's title says that: another tool's says what it acted on.
+  s.step("read", "read_gmail", input)("failed", { engineTitle: to });
+  await caughtUp(kit);
+  const live = kit.texts
+    .map((text) => JSON.parse(text) as Frame)
+    .flatMap((frame) => (frame.t === "task.events" ? (frame.events as Frame[]) : []))
+    .map(({ payload }) => payload as Frame)
+    .filter(({ status }) => status !== "running");
+  expect(live.map(({ itemId, mayBeSaved }) => [itemId, mayBeSaved])).toEqual([
+    ["may", true],
+    ["may", true],
+    ["none", undefined],
+    ["saved", undefined],
+    ["read", undefined],
+  ]);
+  const { items } = await chatOf(kit, s.taskId);
+  expect(items.map(({ id, mayBeSaved }) => [id, mayBeSaved])).toEqual([
+    ["may", true],
+    ["none", undefined],
+    ["saved", undefined],
+    ["read", undefined],
+  ]);
+  expect(words(kit)).toEqual([]);
+  // Its person is told who it is to instead.
+  const mine = (await chatOf(me, s.taskId)).items;
+  expect(mine.map(({ engineTitle }) => engineTitle)).toEqual([to, undefined, to, to]);
+  expect(mine.every((item) => !("mayBeSaved" in item))).toBe(true);
+});
 
 it.each([
   { tool: "Read gmail", what: "read mail" },
@@ -690,6 +794,190 @@ it("#3617: with a team, a card of such a program is the person's alone to allow 
   }
   expect(kit.texts.filter((text) => text.includes(LETTER.to[0]!))).toEqual([]);
 });
+
+/** Whose words a message is, as the engine is told by the connection it came from. */
+const FROM = {
+  me: { allowed: "owner", owner: true },
+  marked: { allowed: "manage", owner: true, device: "marked" },
+  kit: { allowed: "manage", owner: false, person: "kit", device: "kit" },
+  phone: { allowed: "manage", owner: false, device: "phone" },
+} as const satisfies Record<string, From>;
+type Writer = keyof typeof FROM;
+
+/**
+ * A new chat of a Kiro bot, once the engine knows an account, with a run for each one's words in
+ * turn. It is the first one's chat, or `whose`: the others' words are from before a team, or were
+ * carried there.
+ */
+function chatBy(s: Setup, writers: readonly Writer[], whose = writers[0]): Setup {
+  s.db.exec("UPDATE bots SET agent = 'kiro', model = 'one', model_subscription = 'kiro'");
+  if (s.record.view((state) => state.connections()).length === 0) s.connects();
+  const from = whose && FROM[whose];
+  const taskId = String(s.ok("task.create", { botId: "bot-1" }, from).events[0]!.taskId);
+  let turnId = "";
+  for (const who of writers) {
+    if (turnId !== "") s.ok("turn.end", { turnId, status: "finished" });
+    s.ok("message.send", { taskId, text: "Look around" }, FROM[who]);
+    turnId = s.record.snapshot(taskId).turns.at(-1)!.id;
+    s.ok("turn.begin", { turnId, canSteer: true });
+  }
+  return { ...s, taskId, turnId };
+}
+const CALL = {
+  ...{ kind: "tool_call", status: "completed", title: "Look around" },
+  ...{ detail: "Two files", input: { path: "notes" } },
+};
+/** In the chat, a step of its program's and the card it puts up for the next. */
+function works({ ok, turnId }: Setup, requestId = "acp:1", title = CALL.title) {
+  ok("turn.item", { ...CALL, turnId, itemId: requestId, title });
+  ok("turn.request", {
+    ...{ turnId, requestId, itemId: requestId, kind: "approval", status: "open" },
+    ...{ prompt: title, options: [YES, NO] },
+  });
+}
+
+/** Whether the owner's words, and nobody else's, are behind the run, so it may use their account. */
+const mayUse = ({ record }: Setup, turnId: string) =>
+  record.view((state) => wordsMayUse(state, turnId, state.ownerPerson()));
+
+it("#3617: in a chat a Manager began, the steps and cards of a program that titles its calls as it likes stay as it gives them, and the Manager allows them", async () => {
+  const s = await setup();
+  expect(mayUse(s, chatBy(s, ["me"]).turnId)).toBe(true);
+  // Also once the owner writes in it: no run there may use an account.
+  for (const writers of [["kit"], ["kit", "me"]] as const) {
+    const chat = chatBy(s, writers);
+    const [me, kit] = [await s.enter("me"), await s.enter("kit")];
+    expect(mayUse(s, chat.turnId)).toBe(false);
+    await chatOf(kit, chat.taskId);
+    works(chat);
+    const live = (await until(kit, (frame) => frame.t === "task.events")).events as Frame[];
+    expect(live[0]!.payload).toMatchObject(CALL);
+    for (const peer of [me, kit]) {
+      const { items, requests } = await chatOf(peer, chat.taskId);
+      expect(items).toMatchObject([{ kind: "tool_call", title: CALL.title, detail: CALL.detail }]);
+      expect(requests).toMatchObject([{ prompt: CALL.title, options: [YES, NO], you: MAY }]);
+      expect(requests[0]).not.toHaveProperty("byOwner");
+    }
+    expect(listed(chat)?.prompt).toBe(CALL.title);
+    const yes = {
+      ...{ turnId: chat.turnId, requestId: "acp:1" },
+      answer: { optionId: "allow_once" },
+    };
+    expect(await ask(kit, "command", "request.answer", yes)).toMatchObject({ ok: true });
+    // One that names a tool that uses an account is kept to its person here too.
+    works(chat, "acp:2", "clawtrate_read_gmail");
+    const { items, requests } = await chatOf(kit, chat.taskId);
+    expect(items[1]).toMatchObject({ title: "mcp__clawtrate__read_gmail", detail: null });
+    expect(requests[1]).toMatchObject({ byOwner: true, options: [NO] });
+    expect(listed(chat)?.prompt).toBe("Read gmail");
+  }
+});
+
+it.each([
+  ["is a Manager's", undefined],
+  ["is of someone who was removed since", undefined],
+  ["was carried there as theirs alone", "UPDATE messages SET by_client = 0 WHERE id = :id"],
+])(
+  "#3617: where such steps and cards stay whole as the message that began the chat %s, the owner's words there can't use their account",
+  async (which, change) => {
+    const s = await setup();
+    const chat = chatBy(s, ["kit", "me"]);
+    const { messageId } = s.record.snapshot(chat.taskId).turns[0]!;
+    if (change !== undefined) s.db.prepare(change).run({ id: messageId });
+    if (which.includes("removed")) s.ok("person.remove", { personId: "kit" }, FROM.me);
+    expect(s.record.view((state) => state.begunByOther(chat.taskId))).toBe(true);
+    expect(mayUse(s, chat.turnId)).toBe(false);
+  },
+);
+
+/** That everyone else is sent the chat's step and card with nothing of what they are about. */
+async function staysClosed(chat: Setup) {
+  works(chat);
+  const kit = await chat.enter("kit");
+  const { items, requests } = await chatOf(kit, chat.taskId);
+  const item = items.find(({ id }) => id === "acp:1");
+  expect(item).toMatchObject({ title: "Tool call", detail: null });
+  expect(requests.find(({ id }) => id === "acp:1")).toMatchObject({
+    prompt: "Robin is asked whether Bot may use a tool.",
+    byOwner: true,
+  });
+  expect(listed(chat)?.prompt).toBe("Use a tool?");
+  const answer = { optionId: "allow_once" };
+  expect(
+    await ask(kit, "command", "request.answer", {
+      ...{ turnId: chat.turnId, requestId: "acp:1", answer },
+    }),
+  ).toEqual({ ok: false, reason: "Only the owner can allow this." });
+}
+
+it.each([
+  { by: "the owner, on their app", writers: ["me", "kit"] },
+  { by: "the owner, on a device they marked", writers: ["marked", "kit"] },
+  { by: "the owner, though it is a Manager's", writers: ["me", "kit"], whose: "kit" },
+  { by: "a device nobody marked", writers: ["phone", "kit"] },
+] as { by: string; writers: Writer[]; whose?: Writer }[])(
+  "#3617: in a chat begun by $by, such a step and card stay the person's alone, also where a Manager writes in it",
+  async ({ writers, whose }) => {
+    await staysClosed(chatBy(await setup(), writers, whose));
+  },
+);
+
+it("#3617: a chat is judged by the message its first run began with, once a queued one before it is taken back", async () => {
+  const s = await setup();
+  const { taskId } = chatBy(s, [], "kit");
+  const begun = () => s.record.view((state) => state.begunByOther(taskId));
+  const sends = (who: Writer) => {
+    s.ok("message.send", { taskId, text: "Look around" }, FROM[who]);
+    return s.record.snapshot(taskId).messages.at(-1)!.id;
+  };
+  const takesBack = (messageId: string) => s.ok("queued.take-back", { messageId });
+  expect(begun()).toBe(false);
+  const first = sends("kit");
+  expect(begun()).toBe(true);
+  const second = sends("me");
+  takesBack(first);
+  expect(begun()).toBe(false);
+  sends("kit");
+  expect(begun()).toBe(false);
+  takesBack(second);
+  expect(begun()).toBe(true);
+});
+
+it.each([
+  ["came from Slack", "UPDATE messages SET via = 'slack' WHERE id = :id"],
+  ["is several people's", "UPDATE messages SET person_id = 'several' WHERE id = :id"],
+  ["is nobody's known", "UPDATE messages SET person_id = NULL WHERE id = :id"],
+  [
+    "was carried with words that aren't known to be theirs",
+    "UPDATE messages SET by_client = 0, unproven = 1 WHERE id = :id",
+  ],
+  [
+    "only chose an option",
+    `UPDATE messages SET answers_json = (SELECT json_object('turnId', turn_id, 'requestId', id)
+      FROM requests WHERE status = 'answered') WHERE id = :id`,
+  ],
+  ["is gone", "DELETE FROM messages WHERE id = :id"],
+  [
+    "is in a chat brought here",
+    "UPDATE tasks SET source = 'x' WHERE id = (SELECT task_id FROM messages WHERE id = :id)",
+  ],
+  [
+    "is in a chat that others were brought into",
+    `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, source)
+      SELECT 'brought', task_id, 'person', 'Hi', 'sent', 1, 99, 'x' FROM messages WHERE id = :id`,
+  ],
+])(
+  "#3617: such a step and card stay the person's alone where the message that began the chat %s",
+  async (_, change) => {
+    const s = await setup();
+    s.asksRead("read");
+    s.answers("read", "allow_once");
+    const chat = chatBy(s, ["kit"]);
+    const { messageId } = s.record.snapshot(chat.taskId).turns[0]!;
+    s.db.prepare(change).run({ id: messageId });
+    await staysClosed(chat);
+  },
+);
 
 it("#3617: with a team, a step of Claude Code or Codex stays as it is for everyone once its subscription is removed", async () => {
   const s = await setup();

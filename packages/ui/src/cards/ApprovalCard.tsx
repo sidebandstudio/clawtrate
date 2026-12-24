@@ -34,6 +34,7 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { SaveDraftCardView, DraftLetter } from "./SaveDraftCard.tsx";
+import { MAIL_TITLES, mailLineForOthers } from "./mail-words.ts";
 import { MailCardView } from "./MailCard.tsx";
 import { MessageFiles } from "./MessageFiles.tsx";
 import { settlingRaw } from "./raw.ts";
@@ -319,6 +320,36 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
       />
     );
 
+  // An email from someone else's account: how it ended, and that its person was asked.
+  if (card.mailState && card.status !== "pending")
+    return (
+      <section
+        className="card request"
+        data-kind="approval"
+        data-state={card.mailState}
+        data-testid="mail-card"
+        id={domId}
+        aria-labelledby={`${domId}-title`}
+        {...track}
+      >
+        <header className="request-head">
+          <h2 className="request-title" id={`${domId}-title`}>
+            {MAIL_TITLES[card.mailState]}
+          </h2>
+        </header>
+        <p
+          className="request-summary mail-line"
+          role="status"
+          tabIndex={-1}
+          ref={(node) => {
+            resolvedLine.current = node;
+          }}
+        >
+          {mailLineForOthers(card.plugin?.title ?? "", card.mailState)}
+        </p>
+      </section>
+    );
+
   if (card.draft && card.status === "pending")
     return (
       <SaveDraftCardView
@@ -390,7 +421,11 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             Use Screen Sharing if you’re away from {remote}.
           </p>
         )}
-        {mac && <ComputerActions card={card} remote={remote} install={install} />}
+        {card.you?.answer === false ? (
+          <p className="request-ended">{whoAllows(card, machine)}</p>
+        ) : (
+          mac && <ComputerActions card={card} remote={remote} install={install} />
+        )}
       </section>
     );
   }
@@ -594,17 +629,18 @@ function PendingApproval({
   const phase = decisionPhase(card);
   // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
   const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
-  // A card for the owner on any device of theirs: the engine says whether it takes this one's yes.
+  // With several people, or a card for the owner, the engine says whether it takes the yes, and the
+  // no, of the person here. One that says nothing takes a card for the owner from them alone.
   const owner = env.connection.scopes.includes("owner");
-  const notOwners = card.byOwner === true && !(card.you?.answer ?? owner);
-  const mayDecline = card.byOwner !== true || card.you?.decline !== false;
+  const others = !(card.you?.answer ?? (card.byOwner !== true || owner));
+  const mayDecline = card.you?.decline !== false;
   // What a bot asks to change is one of its settings: only who may change that may allow it.
   const mayChange = card.action?.macControl
     ? availableMac(env.connection) !== undefined
     : env.connection.canManage;
   const notHere = view.ownSetting && !mayChange ? view.ownSetting.notHere : null;
   const sendable: ReadonlySet<ApprovalDecision> =
-    elsewhere || notHere || notOwners
+    elsewhere || notHere || others
       ? new Set(mayDecline ? ["deny"] : [])
       : sendableDecisions(card, whole !== null && fullOpen, env.connection);
   const name = env.bot?.name ?? "The bot";
@@ -834,6 +870,12 @@ function PendingApproval({
           {view.summary.code && view.summary.lead ? "." : ""}
         </p>
       )}
+      {/* What a command is for comes before it: the reason says it to who doesn't read code. */}
+      {view.asked?.command && view.reason && (
+        <p className="request-reason" data-leads>
+          {view.reason}
+        </p>
+      )}
       {/* Text alone: nothing here opens it. */}
       {view.asked && (
         <p className="request-asked" data-address={view.asked.address || undefined}>
@@ -847,7 +889,8 @@ function PendingApproval({
         </p>
       )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
-      {view.reason &&
+      {!view.asked?.command &&
+        view.reason &&
         (view.saysAll ? view.reason.split("\n") : [view.reason]).map((line) => (
           <p className="request-reason" key={line}>
             {line}
@@ -905,7 +948,7 @@ function PendingApproval({
             <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
           )}
           {notHere && <p className="request-ended">{notHere}</p>}
-          {notOwners && (
+          {others && !elsewhere && !notHere && (
             <p className="request-ended">
               {whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
             </p>

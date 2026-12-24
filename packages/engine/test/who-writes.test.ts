@@ -11,6 +11,7 @@ import {
   unmarkedChanges,
   unmarkedWrites,
 } from "../src/devices/writes.ts";
+import { readMaterial, type BriefMaterial } from "../src/briefs/state.ts";
 import { SOMEONE_ELSES } from "../src/checkins/bot-changes.ts";
 import { STARTS, WRITES } from "../src/devices/whose.ts";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
@@ -80,10 +81,11 @@ async function engine() {
   };
   const end = (turnId: string) => done("turn.end", { turnId, status: "finished" });
   /** A card that comes up in the turn. */
-  const ask = (turnId: string, kind: "question" | "approval") => {
+  const ask = (turnId: string, kind: "question" | "approval", more: Frame = {}) => {
     const requestId = randomUUID();
     const options = ["allow_once", "decline"].map((id) => ({ id, label: id }));
-    done("turn.request", { turnId, requestId, kind, prompt: "Which?", options, status: "open" });
+    const card = { kind, prompt: "Which?", options, status: "open", ...more };
+    done("turn.request", { turnId, requestId, ...card });
     return requestId;
   };
   const routine = (from: From, target = "new-task", botId = "ada") => {
@@ -565,7 +567,7 @@ describe("#3617: a device nobody marked, with a team", () => {
         (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
       );
       const card = (requests as Frame[]).find(({ id }) => id === requestId)!;
-      expect(card.you).toEqual({ answer: false, decline: false });
+      expect(card.you).toEqual({ answer: false, decline: false, team: true });
       expect(card.canAnswer).toEqual([{ owner: true }, { name: "noor" }, { name: "kit" }]);
       for (const answer of [{ optionId: "allow_once" }, { optionId: "decline" }, { text: "Go" }])
         expect(
@@ -669,6 +671,8 @@ describe("#3617: what waits in a chat, in each app's list", () => {
   };
   const nobody = { me: undefined, marked: undefined, noor: undefined, kit: undefined };
   const allowing = { me: "approval", marked: "approval", noor: "approval", kit: "approval" };
+  const mapped = <T>(whom: object, value: T): Record<string, T> =>
+    Object.fromEntries(Object.keys(whom).map((who) => [who, value]));
 
   it("#3617: a question waits only for the person whose chat it is, and an approval for everyone who may allow it, also beside a question that isn't theirs", async () => {
     const e = await engine();
@@ -759,6 +763,100 @@ describe("#3617: what waits in a chat, in each app's list", () => {
     });
   });
 
+  it("#3617: the owner's other marked device is told also of what only their own app allows", async () => {
+    const e = await engine();
+    for (const team of [false, true]) {
+      if (team) e.team();
+      const { taskId, turnId } = e.running(e.chat(FROM.me), FROM.me);
+      e.ask(turnId, "approval", { ownerOnly: true });
+      const { me, marked } = e.peers;
+      expect(await waits({ me, marked }, taskId)).toEqual({ me: "approval", marked: "approval" });
+    }
+  });
+
+  it("#3617: a routine's run and a bot asked in a bot team's chat wait only for whom the list says, and go on for everyone else", async () => {
+    const e = await engine();
+    e.team();
+    const { events, receipt } = e.done("checkin.run", { checkInId: e.routine(FROM.kit) }, FROM.kit);
+    const run = String(events.find(({ kind }) => kind === "message.sent")!.payload.messageId);
+    const { id, taskId } = e.record.view((state) => state.turnOfMessage(run))!;
+    e.done("turn.begin", { turnId: id, subscriptionId: "codex", canSteer: true });
+    expect(receipt.status).toBe("accepted");
+    const members = ["ada", "bo"].map((botId) => ({ botId, role: "Plans" }));
+    const team = { name: "Trips", leadBotId: "ada", route: "lead", members };
+    const teamId = e.done("botTeam.create", team).receipt.made[0]!;
+    const chat = String(e.done("botTeam.chat", { teamId }, FROM.kit).events[0]!.taskId);
+    const asked = e.starts(e.running(chat, FROM.kit), "bo");
+    const checkInId = e.record.view((state) => state.message(run))!.checkInId!;
+    const told = async () => {
+      const each = Object.entries(e.peers).map(async ([who, peer]) => {
+        const reads = [
+          await request(peer, "checkin.runs", { checkInId }, "read"),
+          await request(peer, "checkins.runs", {}, "read"),
+        ].map(({ value }) => (value as { runs: { turn: Frame }[] }).runs[0]!.turn);
+        // For anyone else it is a run that goes on.
+        for (const turn of reads) expect(turn.state, who).toBe("running");
+        expect(reads[1], who).toEqual(reads[0]);
+        const { value } = await request(peer, "botTeam.asked", { taskId: chat }, "read");
+        const [bo] = (value as { asked: Frame[] }).asked;
+        return [who, [reads[0]!.waiting, bo!.state]];
+      });
+      return Object.fromEntries(await Promise.all(each));
+    };
+    const [on, waiting] = [
+      [undefined, "working"],
+      [true, "waiting"],
+    ];
+    const nobodys = { me: on, marked: on, noor: on, kit: on, sam: on, nobody: on };
+    expect(await told()).toEqual(nobodys);
+    // One that was answered waits for nobody, also beside one that does.
+    for (const turnId of [id, asked.turnId]) {
+      const requestId = e.ask(turnId, "approval");
+      const answer = { turnId, requestId, answer: { optionId: "allow_once" } };
+      expect(await request(e.peers.me, "request.answer", answer)).toMatchObject({ ok: true });
+      e.ask(turnId, "question");
+    }
+    expect(await told()).toEqual({ ...nobodys, kit: waiting });
+    expect(await waits(e.peers, taskId)).toEqual({
+      ...{ ...nobody, nobody: undefined, sam: undefined },
+      kit: "question",
+    });
+    for (const turnId of [id, asked.turnId]) e.ask(turnId, "approval");
+    expect(await told()).toEqual({ ...nobodys, ...mapped(allowing, waiting) });
+  });
+
+  it("#3617: with one person, an email and a card for the owner wait for them on a device that isn't marked too, and with a second person they don't", async () => {
+    const e = await engine();
+    const { me, marked, nobody } = e.peers;
+    const mail = { from: "ada@example.com", to: ["robin@example.com"], subject: "Hi", body: "Hi" };
+    const cards = [
+      { byOwner: true },
+      { action: { kind: "tool", mail: { ...mail, digest: "d", state: "waiting" } } },
+    ];
+    const both = { me: "approval", marked: "approval" };
+    for (const team of [false, true]) {
+      if (team) e.team();
+      for (const card of cards) {
+        const { taskId, turnId } = e.running(e.chat(FROM.me), FROM.me);
+        const requestId = e.ask(turnId, "approval", card);
+        expect(await waits({ me, marked, nobody }, taskId)).toEqual({
+          ...both,
+          nobody: team ? undefined : "approval",
+        });
+        nobody.send({ t: "follow", stream: "task", taskId });
+        const { requests } = await until(
+          nobody,
+          (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
+        );
+        const shown = (requests as Frame[]).find(({ id }) => id === requestId)!;
+        expect(shown.you).toEqual(
+          team ? { answer: false, decline: false, team: true } : { answer: false, decline: true },
+        );
+        expect(shown).not.toHaveProperty("canAnswer");
+      }
+    }
+  });
+
   it("#3617: with one person on the engine it waits for every device", async () => {
     const e = await engine();
     const { taskId, turnId } = e.running(e.chat(FROM.me), FROM.me);
@@ -769,6 +867,75 @@ describe("#3617: what waits in a chat, in each app's list", () => {
       marked: "question",
       nobody: "question",
     });
+  });
+});
+
+describe("#3617: what a brief lists as waiting", () => {
+  it("#3617: it lists and counts only what waits for the person it is for, and nobody's routine is the owner's", async () => {
+    const e = await engine();
+    e.db.exec("UPDATE bots SET permissions = 'ask'");
+    const daily = (from: From) =>
+      e.done(
+        "checkin.create",
+        {
+          ...{ botId: "ada", name: "Brief", text: "Brief", purpose: "brief", target: "new-task" },
+          ...{ reads: [{ kind: "questions" }, { kind: "tasks" }], schedule: SCHEDULE },
+          deliver: { chat: true, phone: false },
+        },
+        from,
+      ).receipt.made[0]!;
+    const nobodys = daily(FROM.nobody);
+    const asks = (from: From, ...kinds: ("question" | "approval")[]) => {
+      const { taskId, turnId } = e.running(e.chat(from), from);
+      return { taskId, ids: kinds.map((kind) => e.ask(turnId, kind)) };
+    };
+    /** What the brief of the routine's run is handed: its questions, the chats that wait, and counts. */
+    const brief = (checkInId: string) => {
+      const { events } = e.done("checkin.run", { checkInId });
+      const sent = events.find(({ kind }) => kind === "message.sent")!;
+      const messageId = String(sent.payload.messageId);
+      const { id: turnId, taskId } = e.record.view((state) => state.turnOfMessage(messageId))!;
+      e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+      const read = readMaterial(e.record, { botId: "ada", taskId, turnId, asksChanges: true });
+      expect(read).toHaveProperty("value");
+      const { questions, tasks, read: counts } = (read as { value: BriefMaterial }).value;
+      e.end(turnId);
+      return {
+        questions: questions!.map(({ requestId }) => requestId),
+        tasks: tasks!.map((task) => task.taskId).toSorted(),
+        prompts: tasks!.map((task) => task.prompt).filter((prompt) => prompt !== "Which?"),
+        totals: [counts.questions?.total, counts.approvals?.total],
+      };
+    };
+    const mine = asks(FROM.me, "question");
+    // With one person everything is listed, a chat by what it waits on first.
+    const both = asks(FROM.me, "question", "approval");
+    expect(brief(nobodys)).toMatchObject({
+      ...{ questions: [...mine.ids, both.ids[0]], tasks: [], totals: [2, 0] },
+    });
+    e.team();
+    const sams = asks(FROM.sam, "question", "approval");
+    const kits = asks(FROM.kit, "approval");
+    const owners = {
+      ...{ questions: [...mine.ids, both.ids[0]], totals: [2, 2] },
+      tasks: [sams.taskId, kits.taskId].toSorted(),
+    };
+    expect(brief(nobodys)).toMatchObject(owners);
+    expect(brief(daily(FROM.me))).toMatchObject(owners);
+    expect(brief(daily(FROM.sam))).toMatchObject({
+      ...{ questions: [sams.ids[0]], tasks: [], totals: [1, 0] },
+    });
+    // A Manager may allow in every chat, also beside someone else's question.
+    expect(brief(daily(FROM.kit))).toMatchObject({
+      ...{ questions: [], totals: [0, 3] },
+      tasks: [both.taskId, sams.taskId, kits.taskId].toSorted(),
+    });
+    // Where the owner's own card waits too, it is told with the words of the one they may allow.
+    const { turnId } = e.running(e.chat(FROM.me), FROM.me);
+    e.ask(turnId, "approval", { byOwner: true, prompt: "Send it?" });
+    e.ask(turnId, "approval", { prompt: "Run it?" });
+    expect(brief(daily(FROM.me)).prompts).toEqual(["Send it?"]);
+    expect(brief(daily(FROM.kit)).prompts).toEqual(["Run it?"]);
   });
 });
 
@@ -793,7 +960,11 @@ describe("#3617: a card in someone else's chat", () => {
         );
         peer.send({ t: "unfollow", stream: "task", taskId });
         const card = (requests as Frame[]).find(({ id }) => id === requestId)!;
-        expect(card.you, `${who} in ${name}'s`).toEqual({ answer: theirs, decline: theirs });
+        expect(card.you, `${who} in ${name}'s`).toEqual({
+          answer: theirs,
+          decline: theirs,
+          team: true,
+        });
         if (!theirs)
           expect(card.canAnswer).toEqual([name === "the owner" ? { owner: true } : { name }]);
         const said = theirs ? { ok: true } : who === "nobody" ? UNMARKED : chatOf(name);

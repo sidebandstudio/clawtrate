@@ -583,6 +583,40 @@ it("#3617: nobody can remove the original owner or give them another role", asyn
   expect((await people()).people[0]).toEqual({ ...owner, you: true });
 });
 
+it("#3617: an open card says anew who can answer it as the owner gives themselves another name, and as someone's last device goes or their first joins", async () => {
+  const { me, port, joins, chat, send, commit } = await engine();
+  const sam = await joins("Sam", "member");
+  const kit = await joins("Kit", "manager");
+  const taskId = chat(OWNERS);
+  const { turnId } = send(taskId, OWNERS);
+  const options = [{ id: "allow_once", label: "Allow" }];
+  const card = { kind: "approval", prompt: "Run it?", options, status: "open" };
+  commit("turn.request", { turnId, requestId: "r1", ...card });
+  sam.peer.send({ t: "follow", stream: "task", taskId });
+  /** The names on the card of the next whole chat Sam's app is sent. */
+  const named = async () => {
+    const { requests } = await until(sam.peer, (frame) => frame.t === "task.snapshot");
+    return (requests as { canAnswer: Frame[] }[])[0]!.canAnswer.map(({ name }) => name);
+  };
+  expect(await named()).toEqual([undefined, "Kit"]);
+  await ask(me, "command", "owner.name.set", { name: "Robin" });
+  expect(await named()).toEqual(["Robin", "Kit"]);
+  expect(await ask(me, "call", "device.revoke", { deviceId: kit.id })).toMatchObject({
+    ok: true,
+  });
+  expect(await named()).toEqual(["Robin"]);
+  const { value } = await ask(me, "call", "person.device.code", { personId: kit.person });
+  const again = await pair(port, (value as Frame).code, "Kit's PC");
+  expect(again.first.t).toBe("welcome");
+  expect(await named()).toEqual(["Robin", "Kit"]);
+  // Another device of somebody who has one changes nothing of it, so nothing is sent.
+  const { value: more } = await ask(me, "call", "person.device.code", { personId: kit.person });
+  const from = sam.peer.texts.length;
+  await pair(port, (more as Frame).code, "Kit's tablet");
+  await ask(sam.peer, "read", "checkins.list");
+  expect(sam.peer.texts.slice(from).filter((text) => text.includes("task.snapshot"))).toEqual([]);
+});
+
 it("#3617: removing someone ends their devices, the runs that are theirs alone and what they sent that waits; chats stay", async () => {
   const { port, me, joins, chat, send, answer, tap, status, commit, record, ada, people } =
     await engine();

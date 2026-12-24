@@ -35,12 +35,6 @@ const CARDS = Object.keys(ACCOUNT_TOOLS).map(
 const toolAsked = (prompt: unknown): string | undefined =>
   CARDS.find(([, words]) => words.test(String(prompt)))?.[0];
 
-/** A card's words with nothing of what the call was given, for one that uses a connected account. */
-export function withoutAccount(prompt: unknown): unknown {
-  const tool = toolAsked(prompt);
-  return tool === undefined ? prompt : cardHead(tool);
-}
-
 /** How a program names a call of one of the engine's own tools, before the engine knew it as one. */
 const CALLED = new RegExp(
   `(?:^|[^a-z0-9])${TOOL_SERVER_NAME}[^a-z0-9]+(${Object.keys(ACCOUNT_TOOLS).join("|")})(?![a-z0-9_])`,
@@ -57,14 +51,23 @@ function accountStep({ kind, engineTool, title }: Step): string | undefined {
   return kind === "tool_call" ? calledIn(title) : undefined;
 }
 
-type Step = { kind?: unknown; turnId?: unknown; engineTool?: unknown; title?: unknown };
+type Step = {
+  id?: unknown;
+  itemId?: unknown;
+  kind?: unknown;
+  turnId?: unknown;
+  status?: unknown;
+  engineTool?: unknown;
+  title?: unknown;
+};
 
 /** The programs that name a call of the engine's own tool as `CALLED` reads it. */
 const NAMES_CALLS: ReadonlySet<unknown> = new Set(["claude", "codex"]);
 
 /**
  * Whether the step may be a call of `ACCOUNT_TOOLS` though nothing says so: on another program,
- * which titles its calls as it likes, once the engine knows any account.
+ * which titles its calls as it likes, once the engine knows any account. Never in a chat that began
+ * with someone else's words: no run there may use one.
  */
 function mayUseAccount(state: StateView, { kind, turnId, engineTool }: Step): boolean {
   if ((kind !== "tool_call" && kind !== "search") || engineTool !== undefined) return false;
@@ -75,7 +78,7 @@ function mayUseAccount(state: StateView, { kind, turnId, engineTool }: Step): bo
     turn?.subscriptionId === undefined
       ? state.bot(state.task(turn?.taskId ?? "")?.botId ?? "")?.agent
       : (state.subscription(turn.subscriptionId)?.agent ?? "claude");
-  return !NAMES_CALLS.has(agent);
+  return !NAMES_CALLS.has(agent) && !(turn !== undefined && state.begunByOther(turn.taskId));
 }
 
 type Asked = {
@@ -135,6 +138,18 @@ export function isAsked(state: StateView, tool: string, waits: boolean, turnId =
   return `${state.ownerName() ?? "The owner"} ${waits ? "is" : "was"} asked ${ABOUT[tool]!(bot)}.`;
 }
 
+/**
+ * A waiting card's words for a brief's list, which anyone of a team may read: what is asked, and
+ * nothing of an account it is about.
+ */
+export function listedPrompt(state: StateView, request: AgentRequest): string {
+  const tool = state.team() ? cardAsked(state, request) : undefined;
+  if (tool === undefined) return request.prompt;
+  if (tool === ACCOUNT) return "Use a connected account?";
+  if (tool === ANY_TOOL) return "Use a tool?";
+  return request.action?.mail === undefined ? cardHead(tool) : "Send this email?";
+}
+
 /** What of a card, or its `request.changed` payload, says nothing of what it is about. */
 const KEPT = [
   "id",
@@ -159,17 +174,28 @@ const plainAnswer = (answer: unknown): unknown =>
     ? { optionId: "allow_once" }
     : answer;
 
+/** The states of an email that everyone is told; any other that ended its wait is `not-sent`. */
+const TOLD = ["sending", "sent", "unconfirmed"] as const;
+
+/** What everyone else is told became of an email, once its card no longer waits. */
+function mailEnded(request: AgentRequest | undefined): Pick<AgentRequest, "mailState"> {
+  const mail = request?.action?.mail;
+  if (mail === undefined || request?.status === "open") return {};
+  return { mailState: TOLD.find((state) => state === mail.state) ?? "not-sent" };
+}
+
 /**
  * A card about someone else's account, or its `request.changed` payload: the no, for those who may
- * say it, and its state. `status` is what the record says now, as an older event is sent too. While
+ * say it, and its state. `request` is what the record says now, as an older event is sent too. While
  * it waits it is a card for the owner alone (`byOwner`), so an app says who allows it.
  */
 function closedCard<T extends Asked>(
-  card: T & { turnId?: unknown; options?: unknown; answer?: unknown },
+  card: T & { turnId?: unknown; status?: unknown; options?: unknown; answer?: unknown },
   tool: string,
-  status: unknown,
+  request: AgentRequest | undefined,
   state: StateView,
 ): T {
+  const status = request?.status ?? card.status;
   const rest = Object.fromEntries(
     KEPT.filter((key) => key in card).map((key) => [key, (card as Record<string, unknown>)[key]]),
   );
@@ -179,10 +205,15 @@ function closedCard<T extends Asked>(
     options: (card.options as AgentRequest["options"]).filter(({ id }) => DECLINES.has(id)),
     ...(status === "open" && { byOwner: true }),
     ...("answer" in card && { answer: plainAnswer(card.answer) }),
+    ...mailEnded(request),
   } as unknown as T;
 }
 
-/** A step, or its `item.changed` payload, with nothing of what someone else's account was used for. */
+/**
+ * A step, or its `item.changed` payload, with nothing of what someone else's account was used for. A
+ * failed draft says that it may be there where the record keeps who it is to (`WorkItem.engineTitle`),
+ * which one report of the call may say and the next leave out.
+ */
 function closedStep<T extends Step>(step: T, state: StateView): T {
   const tool = accountStep(step);
   if (tool === undefined && !mayUseAccount(state, step)) return step;
@@ -193,7 +224,15 @@ function closedStep<T extends Step>(step: T, state: StateView): T {
     ...rest
   } = step as T & Record<"input" | "inputCut" | "engineTitle", unknown>;
   const title = tool === undefined ? "Tool call" : `mcp__${TOOL_SERVER_NAME}__${tool}`;
-  return { ...rest, kind: "tool_call", title, detail: null } as unknown as T;
+  const mayBeSaved =
+    tool === "save_gmail_draft" &&
+    step.status === "failed" &&
+    state.item(String(step.turnId), String(step.id ?? step.itemId))?.engineTitle !== undefined;
+  return {
+    ...rest,
+    ...{ kind: "tool_call", title, detail: null },
+    ...(mayBeSaved && { mayBeSaved }),
+  } as unknown as T;
 }
 
 const SAYS = new Set(["item.changed", "request.changed", "request.answered"]);
@@ -212,21 +251,28 @@ export function closedEvent(event: StoredEvent, state: StateView): StoredEvent {
   }
   const tool = cardAsked(state, payload);
   if (tool === undefined) return event;
-  const status = request?.status ?? payload.status;
-  return { ...event, payload: closedCard(payload, tool, status, state) };
+  return { ...event, payload: closedCard(payload, tool, request, state) };
 }
 
 /** A snapshot or a page of history as someone whose accounts these aren't is sent it. */
 export function closedHeld<
   T extends { messages: Message[]; turns: Turn[]; requests?: AgentRequest[]; items?: WorkItem[] },
->(held: T, state: StateView): T {
+>(held: T, view: StateView): T {
+  // How a chat began is looked up once, not for each of its steps.
+  const begun = new Map<string, boolean>();
+  const begunByOther = (taskId: string): boolean => {
+    const known = begun.get(taskId) ?? view.begunByOther(taskId);
+    begun.set(taskId, known);
+    return known;
+  };
+  const state: StateView = { ...view, begunByOther };
   return {
     ...held,
     ...(held.items && { items: held.items.map((item) => closedStep(item, state)) }),
     ...(held.requests && {
       requests: held.requests.map((request) => {
         const tool = cardAsked(state, request);
-        return tool === undefined ? request : closedCard(request, tool, request.status, state);
+        return tool === undefined ? request : closedCard(request, tool, request, state);
       }),
     }),
   };
@@ -250,7 +296,7 @@ export function settlesAccounts(state: StateView, { kind, payload }: StoredEvent
       .requestsOf(turnId)
       .some((each) => each.status === "closed" && cardAsked(state, each) !== undefined);
   if (!SETTLES.has(kind)) return false;
-  // What becomes of an email after its answer is said to its person alone.
+  // What becomes of an email after its answer is in the event itself (`mailState`).
   if (kind === "request.changed" && payload.status !== "dismissed") return false;
   const request = state.request(turnId, String(payload.requestId));
   return request !== undefined && cardAsked(state, request) !== undefined;

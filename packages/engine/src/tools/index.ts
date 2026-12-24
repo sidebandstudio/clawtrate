@@ -66,8 +66,10 @@ const settingsRules = (tools: string) =>
   "of these tools checks its change afterwards: tell the person what it found.";
 
 export const SETTINGS_RULES = settingsRules(
-  "list_subscriptions shows each subscription, whether it is signed in, its models and the bots " +
-    "on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
+  "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
+    "it: repair once, then check again; " +
+    "list_subscriptions shows each subscription, whether it is signed in or at its usage limit, its " +
+    "models and the bots on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
     "reads a subscription's models again; add_subscription adds a named one of Claude Code or " +
     "Codex, such as Work, and its answer says whether sign_in_agent opens its sign-in page in " +
     "the same turn; " +
@@ -87,7 +89,8 @@ export const SETTINGS_RULES = settingsRules(
     "rename_device renames one; remove_device removes one and turn_sharing_off removes them all, " +
     "each after a card. Making a setup code, turning sharing on and saying which devices are the " +
     "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
-    "under Connect a phone, and This is mine or Not mine under Paired devices. " +
+    "under Connect a phone, and This is mine or Not mine under Paired devices. Never show a code in " +
+    "the chat or ask for one there. " +
     "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
     "connect_computer_again connects one of them again, rename_computer gives one a name, and " +
     "add_computer adds one found on that Mac, and remove_computer removes one, after a card the " +

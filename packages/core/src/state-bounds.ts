@@ -82,11 +82,6 @@ import {
   MAX_SIGNIN_METHODS,
   type AccountsState,
   type AccountWrite,
-  type DefaultsChange,
-  MAX_BACKUPS_SOURCE_CHARS,
-  MAX_DEFAULT_BACKUPS_JSON,
-  type DefaultsValues,
-  type ModelDefaults,
   type ModelAllowed,
   type RefusedBotModel,
   type BotBinding,
@@ -239,7 +234,6 @@ import type {
   PersonShown,
   ReplyReference,
   AnsweredQuestion,
-  ScopeUpgradeState,
   SendLimits,
   Task,
   TaskAsking,
@@ -657,6 +651,7 @@ export const STEP: Bound = flagged<Step>()({
   engineTool: id(66),
   engineTitle: text(128),
   existed: FLAG,
+  mayBeSaved: FLAG,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
@@ -867,6 +862,8 @@ export const QUESTION: Bound = flagged<QuestionCard>()({
   error: text(MAX_ERROR_JSON_CHARS),
   raw: json(MAX_RECORD_CHARS),
   ordinary: FLAG,
+  you: json(MAX_RECORD_CHARS),
+  canAnswer: json(MAX_RECORD_CHARS),
   sent: sentRequest,
   settledBy: list(MAX_SETTLING_RECORDS, settlingRecord),
 });
@@ -934,6 +931,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   ownerOnly: FLAG,
   accountsClosed: FLAG,
   byOwner: FLAG,
+  mailState: ENUM,
   ruleAsked: FLAG,
   setting: ENUM,
   declineLabel: NAME,
@@ -1402,6 +1400,7 @@ const item = flagged<TranscriptItem>()({
   updateNoticeWrittenAt: NUMBER,
   steered: FLAG,
   steerWaiting: FLAG,
+  intoRun: ID,
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
@@ -1557,15 +1556,6 @@ const connectionError = object<ConnectionError>()({
   protocol: object<NonNullable<ConnectionError["protocol"]>>()({ gateway: NUMBER, client: NUMBER }),
   removed: FLAG,
 });
-const upgrade = object<ScopeUpgradeState>()({
-  status: ENUM,
-  scopes: list(MAX_SCOPES, NAME),
-  requestId: ID,
-  approveCommand: text(MAX_MESSAGE_LINE_CHARS),
-  approveNote: text(MAX_MESSAGE_LINE_CHARS),
-  error: text(MAX_MESSAGE_LINE_CHARS),
-  stopped: FLAG,
-});
 const joinWait = object<JoinWait>()({
   expiresAt: NUMBER,
   command: text(MAX_JOIN_COMMAND_CHARS),
@@ -1611,8 +1601,6 @@ const connection = object<ConnectionState>()({
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,
-  fullPairing: FLAG,
-  upgrade,
   deviceId: ID,
   pairing,
   error: connectionError,
@@ -2224,41 +2212,6 @@ const accountWrite = object<AccountWrite>()({
   error: text(MAX_MESSAGE_LINE_CHARS),
   at: NUMBER,
 });
-const defaultsValues = object<DefaultsValues>()({
-  primary: ID,
-  fallbacks: list(MAX_FALLBACKS, ID),
-  thinking: ENUM,
-});
-const modelDefaults = object<ModelDefaults>()({
-  primary: ID,
-  fallbacks: { kind: "json", max: MAX_DEFAULT_BACKUPS_JSON },
-  backupsUnread: FLAG,
-  backupsFrom: object<NonNullable<ModelDefaults["backupsFrom"]>>()({
-    kind: ENUM,
-    from: text(MAX_BACKUPS_SOURCE_CHARS),
-  }),
-  thinking: ENUM,
-  fast: ENUM,
-  reloadOff: FLAG,
-});
-const defaultsChange = flagged<DefaultsChange>()({
-  id: ID,
-  canPutBack: FLAG,
-  backupEdit: object<NonNullable<DefaultsChange["backupEdit"]>>()({
-    operation: ENUM,
-    model: ID,
-  }),
-  status: ENUM,
-  before: defaultsValues,
-  after: defaultsValues,
-  // A read-back can find more backups than an edit writes: past 16, `cut` says so.
-  current: defaultsValues,
-  restart: FLAG,
-  putBack: FLAG,
-  error: text(MAX_MESSAGE_LINE_CHARS),
-  at: NUMBER,
-  gatewayId: ID,
-});
 const refusedBotModel = object<RefusedBotModel>()({
   botId: ID,
   provider: ID,
@@ -2285,9 +2238,6 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   readOn: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
   labels: FLAG,
   defaultModel: ID,
-  defaults: modelDefaults,
-  defaultsChange,
-  defaultModelAccounts: list(MAX_ACCOUNTS, ID),
   mainShared: FLAG,
   accounts: list(MAX_ACCOUNTS, account),
   methods: list(MAX_SIGNIN_METHODS, signInMethod),

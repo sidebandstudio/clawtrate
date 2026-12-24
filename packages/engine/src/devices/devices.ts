@@ -316,6 +316,8 @@ export interface Devices {
   joinedAt(id: string): number | undefined;
   /** Whether the person has a device here now. */
   has(person: string): boolean;
+  /** Those of the team with a device, in one order. */
+  withDevice(): string[];
   rename(id: string, name: string): boolean;
   /**
    * Mark or unmark a live device pairing without changing its scopes or extending its life; what
@@ -800,6 +802,14 @@ export function createDevices(options: DevicesOptions): Devices {
       ).length,
     has: (person) =>
       [...sessions.values()].some((each) => each.personId === person && !expired(each)),
+    withDevice: () =>
+      [
+        ...new Set(
+          [...sessions.values()].flatMap((each) =>
+            each.personId === null || expired(each) ? [] : [each.personId],
+          ),
+        ),
+      ].toSorted(),
     rename(id, name) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined) return false;
@@ -899,6 +909,8 @@ export function createDevices(options: DevicesOptions): Devices {
           lastSeenAt: Math.max(session.lastSeenAt, session.lastUse),
           connected: connected(session.id),
           ...personOn(session, whose),
+          ...(view === "machines" &&
+            rows.twoConnected(session.id) && { twoConnected: true as const }),
           ...(view !== "machines" &&
             session.activeAt !== undefined && { activeAt: session.activeAt }),
           ...(view === "owner" &&

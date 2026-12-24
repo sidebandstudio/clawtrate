@@ -1,5 +1,6 @@
 // Get help on the engine (#1649): `helpCheck` reads `help.check` from a real engine in this process
 // and puts each fact in one fixed sentence; with no engine to ask, it says so and asks nothing.
+import { folderWords } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { engineHelpChecks, helpViewer, type HelpViewer } from "../src/commands/help.ts";
 import { bot, engine, peer, until } from "./engine.ts";
@@ -241,6 +242,84 @@ describe("Get help on the engine", () => {
       { id: "engine", line: "Clawtrate is connected to your bots' engine." },
       { id: "space", line: "This Mac has room for the bots' work." },
     ]);
+  });
+
+  it("#1649: a run whose program wasn't there names the computer the run was on", () => {
+    const subscription = { id: "codex", name: "Codex", homeChanged: false, out: null };
+    const line = (
+      turn: { computer?: string; elsewhere?: boolean },
+      viewer = OWNER,
+      bot: { elsewhere?: true } = {},
+    ) =>
+      engineHelpChecks(
+        {
+          agents: [{ agent: "codex", state: "unknown", signInCommand: null }],
+          bot: { id: "bot-1", folderMissing: false, subscription, ...bot },
+          turn: {
+            id: "run-1",
+            status: "failed",
+            failureKind: "not-found",
+            resetsAt: null,
+            ...turn,
+          },
+        },
+        viewer,
+      ).at(-1)!.line;
+    expect(line({})).toBe("Codex wasn't on this Mac for this run.");
+    expect(line({}, { computer: "studio", manage: true, owner: false })).toBe(
+      "Codex wasn't on studio for this run.",
+    );
+    // The run's computer, wherever its bot works since.
+    expect(line({ elsewhere: true, computer: "Spare laptop" })).toBe(
+      "Codex wasn't on Spare laptop for this run.",
+    );
+    // Told only that it was another one, or by an engine from before it told either.
+    const unnamed = "Codex wasn't on the other computer for this run.";
+    expect(line({ elsewhere: true })).toBe(unnamed);
+    expect(line({}, OWNER, { elsewhere: true })).toBe(unnamed);
+    // One here, before its bot went to work on another.
+    expect(line({ elsewhere: false }, OWNER, { elsewhere: true })).toBe(
+      "Codex wasn't on this Mac for this run.",
+    );
+  });
+
+  it("#1649: a run its model or a missing choice of one stopped offers the bot's model", () => {
+    const attempt = (failureKind: "model-refused" | "choice-needed", manage = true) =>
+      engineHelpChecks(
+        {
+          agents: [{ agent: "opencode", state: "ready", signInCommand: null }],
+          turn: { id: "run-1", status: "failed", failureKind, resetsAt: null },
+        },
+        { ...OWNER, manage },
+      ).at(-1)!;
+    for (const kind of ["model-refused", "choice-needed"] as const) {
+      expect(attempt(kind)).toMatchObject({ id: "attempt", fix: "model" });
+      expect(attempt(kind, false)).toMatchObject({
+        instead: "Only someone who can change this bot's settings can fix this.",
+      });
+      expect(attempt(kind, false)).not.toHaveProperty("fix");
+    }
+  });
+
+  it("#1649: a missing folder says the chat's own next step, with the path only where the chat has it", () => {
+    const answer = {
+      agents: [{ agent: "codex" as const, state: "ready" as const, signInCommand: null }],
+      bot: {
+        id: "bot-1",
+        folderMissing: true,
+        subscription: { id: "codex", name: "Codex", homeChanged: false, out: null },
+      },
+    };
+    const folder = (bot?: { name: string; missingFolder?: string }) =>
+      engineHelpChecks(answer, OWNER, bot).find(({ id }) => id === "folder")!;
+    const missing = { name: "Otto", missingFolder: "/Volumes/Work/otto" };
+    expect(folder(missing)).toMatchObject({
+      line: "This bot's folder is missing.",
+      instead: folderWords(missing)!.reason,
+    });
+    expect(folder(missing).instead).toBe("Put it back at /Volumes/Work/otto, or remove Otto.");
+    expect(folder({ name: "Otto" })).not.toHaveProperty("instead");
+    expect(folder()).not.toHaveProperty("instead");
   });
 
   it("#1649: an engine's computer with no name is your bots' computer to another device, never this one", () => {

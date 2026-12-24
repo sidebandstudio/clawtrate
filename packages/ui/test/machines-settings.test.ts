@@ -798,6 +798,19 @@ describe("#4082: removing any computer", () => {
       }),
     ).replaceAll("&#x27;", "'");
 
+  it("#3873: the page says Clawtrate may still be on it once a Remove got no answer, also after one that couldn't reach it", () => {
+    const about = (removal: object) =>
+      /Clawtrate (?:stays|may still be) on homelab\. Add it again to remove it from there\./u.exec(
+        sheet(removal as MachineResult),
+      )?.[0];
+    const stays = "Clawtrate stays on homelab. Add it again to remove it from there.";
+    const mayBe = "Clawtrate may still be on homelab. Add it again to remove it from there.";
+    expect(about({ state: "remove-failed", at: "no-answer" })).toBe(mayBe);
+    expect(about({ state: "remove-failed", at: "reach", unsure: true })).toBe(mayBe);
+    expect(about({ state: "remove-failed", at: "reach" })).toBe(stays);
+    expect(about({ state: "remove-failed", at: "program" })).toBe(stays);
+  });
+
   it("#4124: removing this Mac from this app says beforehand what lets it back in, where a device waits", () => {
     const back =
       "To come back, it needs a yes on another device, or the administrator's command on this Mac.";

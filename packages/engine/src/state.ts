@@ -19,12 +19,13 @@ import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
+import { keptWriter, ownersOwn, writerLabel } from "./moved-writer.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
-import { broughtIn, type Outside } from "./chat/tables.ts";
+import { broughtIn, HEARD_SERVICE, type Outside } from "./chat/tables.ts";
 import { ownerName, PEOPLE_PROJECTORS } from "./devices/people.ts";
 import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
@@ -252,8 +253,15 @@ function keptLine(
   | "weekLine"
   | "chatGiven"
   | "chatStopped"
+  | "from"
 > {
   if (row.line_json == null) return { line: lineOf(row) };
+  // As the owner is told it; with a team, each person as `whoseMessages` says.
+  const moved = keptWriter(row);
+  if (moved !== undefined) {
+    const name = writerLabel(moved, "Your");
+    return { line: null, ...(name !== undefined && { from: { name } }) };
+  }
   const line = JSON.parse(String(row.line_json)) as
     | TaskLine
     | NonNullable<
@@ -397,8 +405,8 @@ const whose = (work = "0") =>
   `CASE WHEN messages.via IS NULL OR (messages.work IS NOT NULL AND ${work})
      THEN messages.person_id ELSE '${SEVERAL}' END`;
 const WHOSE = whose();
-// Kept from the first such message on, as its words may stay in other chats once its own is deleted.
-const HEARD_SERVICE = "heard_service";
+// Its key is kept from the first such message on, as its words may stay in other chats once its own
+// is deleted.
 const SQL_HEARD_SERVICE = `SELECT 1 FROM meta WHERE key = '${HEARD_SERVICE}'`;
 const SQL_VIA = "SELECT via FROM messages WHERE task_id = ? AND via IS NOT NULL LIMIT 1";
 // Whose real work a message started, and whether it still may be: its link still has it on under the
@@ -488,13 +496,25 @@ const SQL_NOT_FROM = `SELECT 1 FROM messages
            UNION ALL SELECT 1 FROM tasks
            WHERE id = ?1 AND title_person IS NOT NULL AND title_person IS NOT ?2
            LIMIT 1`;
+// Whose words it finds must count in `SQL_PEOPLE_IN` too, which closes the accounts there. The first
+// turn is the one with the lowest row: a queued one that is taken back is gone, and one that another is
+// sent ahead of comes after it. A turn whose agent was given its message is never removed.
+const SQL_BEGUN_BY_OTHER = `SELECT 1 FROM messages
+             JOIN people ON people.id = messages.person_id
+             JOIN tasks ON tasks.id = messages.task_id
+           WHERE messages.id = (SELECT message_id FROM turns WHERE task_id = ?1
+               ORDER BY turns.rowid LIMIT 1)
+             AND messages.task_id = ?1 AND messages.role = 'person' AND messages.via IS NULL
+             AND NOT ${PRESSED} AND (messages.by_client = 1 OR messages.unproven = 0)
+             AND tasks.source IS NULL AND NOT EXISTS (SELECT 1 FROM messages AS brought
+               WHERE brought.task_id = ?1 AND brought.source IS NOT NULL)`;
 const SQL_TITLE = "SELECT title_person, title_source FROM tasks WHERE id = ?";
 const SQL_REACTIONS = `SELECT id, reactions_json FROM messages
            WHERE id IN (SELECT value FROM json_each(?)) AND reactions_json IS NOT NULL`;
 const SQL_CHATS_FROM = "SELECT id, person_id FROM tasks WHERE person_id IS NOT NULL";
 // `sent_by`: the person a message is of, also one from Slack or Discord, as its link has it.
 const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, person_id AS sent_by, ${PERSON_WROTE} AS wrote,
-             ${UNKNOWN_WORDS} AS unknown
+             ${UNKNOWN_WORDS} AS unknown, source, line_json
            FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
 const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1
              AND ${allowedNow("messages")} = 'operate' AND NOT ${PRESSED}
@@ -669,6 +689,7 @@ export function stateView(
       stmt(db, SQL_PEOPLE_IN)
         .all(taskId, forWork ? 1 : 0)
         .map((row) => speakerFrom(row).person),
+    begunByOther: (taskId) => stmt(db, SQL_BEGUN_BY_OTHER).get(taskId) !== undefined,
     allFrom: (taskId, person) => stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined,
     namedFrom(taskId, person) {
       const row = stmt(db, SQL_TITLE).get(taskId);
@@ -727,7 +748,13 @@ export function stateView(
             const { person } = speakerFrom(row);
             const by = row.sent_by == null ? null : String(row.sent_by);
             const sender = by ?? (row.unknown === 1 ? null : owner);
-            return [String(row.id), { person, sender: row.wrote === 1 ? sender : undefined }];
+            const moved = keptWriter(row);
+            const wrote = row.wrote === 1 || (moved !== undefined && ownersOwn(moved));
+            const owners = person === null ? row.unknown !== 1 : person === owner;
+            return [
+              String(row.id),
+              { person, sender: wrote ? sender : undefined, owners, ...(moved && { moved }) },
+            ];
           }),
       );
     },

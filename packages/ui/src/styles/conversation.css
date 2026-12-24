@@ -1648,10 +1648,6 @@ button.status-line[data-tool]:hover > .status-meter {
   font-size: var(--text-md);
 }
 
-.access-bar[data-tone="danger"] {
-  background: var(--danger-soft);
-}
-
 .access-row {
   display: flex;
   flex-wrap: wrap;
@@ -1682,16 +1678,6 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .access-bar .copy-status:empty {
   display: none;
-}
-
-.access-id {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-  padding-bottom: 4px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
 }
 
 .icon-button.copy {
@@ -1960,10 +1946,6 @@ button.status-line[data-tool]:hover > .status-meter {
   animation: none !important;
 }
 
-.access-id .mono {
-  font-size: var(--text-sm);
-}
-
 /* The list of keyboard shortcuts, opened with ⌘/. */
 .shortcuts {
   position: fixed;
@@ -2100,12 +2082,6 @@ button.status-line[data-tool]:hover > .status-meter {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-
-.access-wait {
-  margin: 2px 0 6px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
 }
 
 /* What a person can do with a message: react, reply and more (F-066, F-067, F-283). */

@@ -37,7 +37,7 @@ import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder, taskFileKey } from "./files-format.ts";
-import type { FileRequest } from "./links.tsx";
+import { choose, type FileRequest } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
@@ -294,6 +294,7 @@ export function FilesTab({
 
   const scroller = () => rootRef.current?.closest<HTMLElement>(".work-sections") ?? null;
   const push = (next: Level, from: string | null) => {
+    choose();
     const el = scroller();
     if (el) scrolls.current[levelKey(level)] = el.scrollTop;
     focusNext.current = openedTarget(next);
@@ -418,6 +419,7 @@ export function FilesTab({
     const target = to === "previous" ? from.previous : from.next;
     // A file the group opened, or one restored with its task, has no request in the pane.
     if (!target || level.kind !== "artifact") return;
+    choose();
     const moved = steppedRequest(level.request, target);
     if (artifactRequest) stepped.set(artifactRequest, moved);
     stepFocus.current = to;

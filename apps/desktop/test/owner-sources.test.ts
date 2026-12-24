@@ -78,6 +78,10 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.may":
     "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.forget.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.forget.may":
+    "static, the fields a request may have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.fields":
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.may":
@@ -209,7 +213,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/runs.ts:emptyActivity.outbox": "static, an empty list copied on write",
   "packages/core/src/runs.ts:emptyActivity.questions": "static, an empty list copied on write",
   "packages/core/src/runs.ts:emptyActivity.approvals": "static, an empty list copied on write",
-  "packages/core/src/types.ts:initialScopeUpgrade.scopes": "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.scopes":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.gatewayRequestedScopes":

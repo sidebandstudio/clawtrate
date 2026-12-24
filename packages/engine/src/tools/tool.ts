@@ -26,6 +26,8 @@ import type { OfferedFile } from "../offer.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 import type { CanAsk, FilesRefused, MemoryScope } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
+import type { HelpReach } from "./check-bot.ts";
+import type { RunChecks } from "./run-checks.ts";
 import type { TurnReads } from "./turn-reads.ts";
 import type { T3CodeReach } from "./t3code.ts";
 
@@ -57,6 +59,12 @@ export interface ToolContext {
   readonly updates?: AskedUpdates;
   /** The skills in the bots' own folders here; absent before the engine has opened its library. */
   readonly skills?: OwnSkills | undefined;
+  /** The engine's time. */
+  now?(): number;
+  /** What `check_bot` looks at besides the programs; undefined until the engine server listens. */
+  help?(): HelpReach | undefined;
+  /** What a run that called `check_bot` is held to from there (`run-checks.ts`). */
+  readonly checks?: RunChecks;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
   /** What a bot can be made to ask about before each use, as its Rules page offers it. */
@@ -605,6 +613,11 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
    * (`madeAlready`): nobody is asked about it, and it isn't counted for a card. It only reads.
    */
   doneBefore?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
+  /**
+   * Whether the call waits for a yes also where its bot doesn't ask before changes: once its run
+   * called `check_bot`. Its card names the bot it is about.
+   */
+  mustAsk?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
   /** It puts up a card of its own for what it does, so no other card is shown for its calls. */
   readonly ownCard?: true;
 }

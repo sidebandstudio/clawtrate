@@ -23,7 +23,7 @@ import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { Connect, keptLabel } from "./Connect.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { Confirm } from "./Dialog.tsx";
-import { GrantedBar, Note, StateDot, useGranted } from "./parts.tsx";
+import { Note, StateDot } from "./parts.tsx";
 import {
   accountGroups,
   accountName,
@@ -92,7 +92,6 @@ export function useAccountsSection({
   const confirmedOn = useRef(accounts.readOn ?? shownStamp(connection));
   const [busy, setBusy] = useState(false);
   const [now] = useState(() => Date.now());
-  const granted = useGranted(connection);
   const admin = connection.canManage;
   const engine = connection.engine === true;
   const computer = engine ? (connection.computer ?? "this computer") : undefined;
@@ -142,8 +141,6 @@ export function useAccountsSection({
       <BackIcon />
     </button>
   );
-  const adminFoot = granted ? <GrantedBar /> : null;
-
   if (page.page === "connect") {
     return {
       view: null,
@@ -196,7 +193,7 @@ export function useAccountsSection({
             onMessage={openBot}
           />
         ),
-        foot: adminFoot,
+        foot: null,
       },
       connect: null,
     };
@@ -448,7 +445,7 @@ export function useAccountsSection({
         title: accountName(account, accounts),
         back: back("Back to accounts", () => go({ page: "list" })),
         body,
-        foot: adminFoot,
+        foot: null,
       },
       connect: null,
     };
@@ -631,5 +628,5 @@ export function useAccountsSection({
       )}
     </div>
   );
-  return { view: { title: "Accounts", back: toNav, body, foot: adminFoot }, connect: null };
+  return { view: { title: "Accounts", back: toNav, body, foot: null }, connect: null };
 }

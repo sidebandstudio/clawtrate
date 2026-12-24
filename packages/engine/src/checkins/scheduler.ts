@@ -45,8 +45,11 @@ export function createCheckInScheduler(options: {
    * and one put back since it was found missing runs the routine instead of failing it.
    */
   recheckBot?: (botId: string) => void;
-  /** The name of the machine the bot works on when that isn't connected now, else undefined. */
-  away?: (botId: string) => string | undefined;
+  /**
+   * The name of the machine the bot works on when that isn't connected now, or when `two` computers
+   * have connected on its join; else undefined.
+   */
+  away?: (botId: string) => { away: string; two?: true } | undefined;
 }): CheckInScheduler {
   const { record, clock, recheckBot, away } = options;
   let cancel: (() => void) | undefined;
@@ -68,11 +71,10 @@ export function createCheckInScheduler(options: {
         );
         if (waits) continue;
         const payload = { checkInId: id, slot };
-        const machine = away?.(botId);
         const fired = record.commit({
           id: fireCommandId(id, slot),
           kind: "checkin.fire",
-          payload: machine === undefined ? payload : { ...payload, away: machine },
+          payload: { ...payload, ...away?.(botId) },
           at: now,
         });
         if (!fired.committed) {

@@ -168,7 +168,6 @@ function render(transcript: Transcript, switches = { commands: false, thinking: 
           connection: state.connection,
           online: true,
           current: true,
-          granted: false,
         }),
       }),
     );

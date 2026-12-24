@@ -205,7 +205,6 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   search: searchParams(params),
   long: Number(params.get("long") ?? 0),
   unnamedContext: params.get("context") === "unnamed",
-  fullPairing: params.get("full") === "1",
   phone: params.get("phone"),
   other: params.get("other"),
   background: params.get("background"),

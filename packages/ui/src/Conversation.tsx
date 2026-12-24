@@ -39,6 +39,7 @@ import {
   noReplyWords,
   openServiceWaits,
   readingContextOf,
+  runWaits,
   saidErrorRows,
   serviceWaitId,
   starterAsk,
@@ -226,8 +227,7 @@ import { ReplyFiles } from "./ReplyFiles.tsx";
 import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
 import { NO_BOTS_WORDS, takesChats, writtenBy } from "./whose.ts";
-import { citedPlace } from "./work/cited-place.ts";
-import type { Handed } from "./work/reader-steps.ts";
+import { citedAnswers } from "./work/cited-answers.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
 import { keptApart, MessageBoundary, MessageWords } from "./MessageBoundary.tsx";
 import { ChatDocuments, ChatDocumentsContext } from "./BotFiles.tsx";
@@ -921,6 +921,8 @@ const TranscriptView = memo(function TranscriptView({
   }, [firstDrawn]);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
+  // What each finished answer offers to open, kept while nothing it depends on changes.
+  const [offers] = useState(() => citedAnswers());
   const newActivity = !atEnd && activity !== seenActivity;
   // A screen or more from the end, the way back shows even with nothing new (#3006).
   const [farFromEnd, setFarFromEnd] = useState(false);
@@ -1396,20 +1398,10 @@ const TranscriptView = memo(function TranscriptView({
     const answers = new Map<string, string>();
     for (const item of items)
       if (item.role === "assistant" && item.runId) answers.set(item.runId, item.id);
-    /** The person's last message so far, with the files handed over before it. */
-    let question: { text: string; before: Handed[] } | null = null;
-    const handed: Handed[] = [];
-    // The files the loaded conversation holds, by id: a press tells the older ones from them.
-    const held = new Set(
-      items.flatMap((item) => (item.files ?? []).flatMap((file) => file.artifactId ?? [])),
-    );
+    const citedIn = offers(items, transcript.runs, !hasMore);
     /** Who sent the row before, when that was someone else's message. */
     let lastBy: string | null = null;
     for (const [index, item] of items.entries()) {
-      // A message sent straight to another bot asked this task's bot nothing.
-      if (item.role === "user" && !item.handedTo)
-        question = { text: itemText(item), before: handed.slice() };
-      for (const file of item.files ?? []) handed.push({ file, sentAt: item.timestamp });
       const start = rows.length;
       starts.set(item.id, start);
       if (exchanges.length) addExchanges(index);
@@ -1548,19 +1540,8 @@ const TranscriptView = memo(function TranscriptView({
         rows.push(
           <AnswerFiles key={`read-${item.id}`} botId={bot.id} files={answered.filesRead} />,
         );
-      const cited = answered
-        ? citedPlace(
-            itemText(item),
-            question?.text ?? null,
-            question?.before ?? [],
-            handed.map((each) => each.file.name),
-            !hasMore,
-          )
-        : null;
-      if (cited)
-        rows.push(
-          <CitedOpen key={`cited-${item.id}`} taskKey={task.key} cited={cited} held={held} />,
-        );
+      const cited = answered ? citedIn(item, answered.id) : null;
+      if (cited) rows.push(<CitedOpen key={`cited-${item.id}`} taskKey={task.key} cited={cited} />);
     }
     const trailing = endingsBefore.get(null);
     if (trailing) rows.push(...trailing);
@@ -1578,6 +1559,7 @@ const TranscriptView = memo(function TranscriptView({
     items,
     changes,
     live,
+    offers,
     transcript.runs,
     exchanges,
     now,
@@ -1930,8 +1912,6 @@ type LiveOptions = {
    * with a bot closed to them.
    */
   mayReact?: boolean;
-  /** Their name, in another person's chat. */
-  whose?: string | undefined;
   /** What this connection may act on: "Needs you" points only at a card it can answer. */
   may: { canApprove: boolean; canAnswer: boolean };
   /** What waits for the person here from Slack and Discord (`openWaits`). */
@@ -2386,7 +2366,6 @@ export function Conversation({
   online,
   current,
   inert = false,
-  granted,
   updatingWords = null,
   onFirstBot,
   firstConversation = false,
@@ -2471,8 +2450,6 @@ export function Conversation({
   current: boolean;
   /** Set while the Work drawer covers the conversation, so focus cannot land behind it. */
   inert?: boolean;
-  /** Access arrived a moment ago. */
-  granted: boolean;
   /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
   updatingWords?: string | null;
 }) {
@@ -2838,7 +2815,6 @@ export function Conversation({
       current,
       interactive,
       mayReact: operates && !onlyReads,
-      whose: othersChat ? task?.whose?.name : undefined,
       may: { canApprove, canAnswer },
       services,
       onShowAction,
@@ -2855,8 +2831,6 @@ export function Conversation({
       interactive,
       operates,
       onlyReads,
-      othersChat,
-      task?.whose?.name,
       canApprove,
       canAnswer,
       services,
@@ -2886,7 +2860,9 @@ export function Conversation({
       serviceWaits.waits,
     );
   // A bot team's open chat says its own: who answered and who is still at it (`useOpenChat`).
-  const lifecycle = bot && !openTeam ? lifecycleWords(bot, active, ended, needs?.title) : null;
+  const waits = active && transcript ? runWaits(active, transcript) : undefined;
+  const lifecycle =
+    bot && !openTeam ? lifecycleWords(bot, active, ended, needs?.title, waits) : null;
   const waiting = useMemo(
     () => bots.filter((each) => tasksByBot[each.id]?.some(waitsForPerson)),
     [bots, tasksByBot],
@@ -2930,11 +2906,6 @@ export function Conversation({
       ? (updatingWords ?? "Reconnecting")
       : connection.status === "connected"
         ? "Connected"
-        : null,
-    granted
-      ? "You can now send, stop and answer"
-      : connection.upgrade.status === "pending"
-        ? "Access requested"
         : null,
     // No run waits on it, so the run's own words never say it.
     oldestCard?.kind === "service" ? (needs?.title ?? null) : null,

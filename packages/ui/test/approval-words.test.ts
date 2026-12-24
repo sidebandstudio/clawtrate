@@ -1,5 +1,11 @@
-import type { ApprovalCard, Bot, QuestionCard } from "@clawtrate/core";
+import { initialState, type ApprovalCard, type Bot, type QuestionCard } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { approvalCard } from "../../engine-client/src/fold/cards.ts";
+import type { AgentRequest } from "../../engine/src/wire/frames.ts";
+import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
+import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { approvalView, questionNote } from "../src/cards/model.ts";
 
 const card = (prompt: string, action?: ApprovalCard["action"]) =>
@@ -38,7 +44,7 @@ describe("F-721: the desktop's approval card on the engine", () => {
     expect(files.exact).toEqual({ label: "Files", text: "/work/a.md\n/work/b.md" });
   });
 
-  it("puts the reason the agent gave under the call, and no line without one", () => {
+  it("keeps the reason the agent gave, and no line without one", () => {
     const command = "curl -O https://example.com/receipts.zip";
     const reason = "Needs network access to fetch the receipts.";
     const asked = card(`${reason}\n${command}`, { kind: "command", command, reason });
@@ -47,7 +53,53 @@ describe("F-721: the desktop's approval card on the engine", () => {
       summary: { code: command },
       reason,
     });
-    expect(approvalView(card(command, { kind: "command", command }), [], ada).reason).toBeNull();
+    // Details has all of it, as the card shows no more than its first lines.
+    expect(approvalView(asked, [], ada, "this Mac").rows).toContainEqual({
+      label: "Reason",
+      value: reason,
+    });
+    const without = approvalView(card(command, { kind: "command", command }), [], ada);
+    expect(without.reason).toBeNull();
+    expect(without.rows.map(({ label }) => label)).not.toContain("Reason");
+  });
+
+  it("#5255: a command's card gives the bot's reason first, then the command, before its buttons", () => {
+    const drawn = (action: NonNullable<AgentRequest["action"]>) => {
+      const connection = {
+        ...initialState.connection,
+        ...{ status: "connected", engine: true, canApprove: true },
+      };
+      const env = {
+        ...{ taskKey: "task-a", bot: ada, bots: [], connection, connected: true },
+        runOf: () => undefined,
+      } as unknown as CardEnv;
+      const request = {
+        ...{ id: "r1", turnId: "u1", taskId: "task-a", kind: "approval", prompt: "Asks", action },
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Decline" },
+        ],
+        ...{ status: "open", answer: null, createdAt: 1 },
+      } as unknown as AgentRequest;
+      const shown = approvalCard(request, "ada");
+      const html = renderToStaticMarkup(
+        createElement(
+          CardEnvContext.Provider,
+          { value: env },
+          createElement(ApprovalCardView, { card: shown, domId: "card" }),
+        ),
+      );
+      return [...html.matchAll(/request-(title|reason|asked|actions)"/gu)].map(([, part]) => part);
+    };
+    const reason = "To see how full the disks are.";
+    const command = { kind: "command", command: "df -h /srv" } as const;
+    const parts = drawn({ ...command, reason });
+    expect(parts.slice(0, 4)).toEqual(["title", "reason", "asked", "actions"]);
+    expect(parts.filter((part) => part === "reason")).toHaveLength(1);
+    expect(drawn(command).slice(0, 3)).toEqual(["title", "asked", "actions"]);
+    // Any other card keeps its reason under its call.
+    const page = { kind: "tool", tool: "WebFetch: https://example.com/beds", reason } as const;
+    expect(drawn(page).filter((part) => part === "reason")).toHaveLength(1);
   });
 
   it("#4187: says what allowing it ends only where the engine does", () => {

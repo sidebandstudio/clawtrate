@@ -311,6 +311,67 @@ describe("the task record", () => {
     expect(calls.map(({ existed }) => existed)).toEqual([true, undefined, undefined]);
   });
 
+  it("#3617: keeps that a failed draft of someone else's account may be there, only with its tool", () => {
+    const draft = (itemId: string, more: Record<string, unknown>) =>
+      event("item.changed", {
+        ...{ turnId: "u1", itemId, kind: "tool_call", title: "clawtrate: save_gmail_draft" },
+        ...{ status: "failed", detail: null },
+        ...more,
+      });
+    const engineTool = "save_gmail_draft";
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      draft("i1", { status: "running", engineTool }),
+      draft("i1", { engineTool, mayBeSaved: true }),
+      draft("i2", { engineTool, mayBeSaved: true }),
+      draft("i3", { engineTool }),
+      draft("i4", { mayBeSaved: true }),
+    ]);
+    const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+    const calls = record.items.map((item) => callFromStep(stepOf(item), run));
+    expect(calls.map(({ mayBeSaved }) => mayBeSaved)).toEqual([true, true, undefined, undefined]);
+  });
+
+  it("#3617: an open chat's card of someone else's email takes each state the engine tells, and nothing for one it doesn't know", () => {
+    const said = (more: Record<string, unknown>) =>
+      event("request.changed", {
+        ...{ turnId: "u1", requestId: "mail", kind: "approval", status: "answered" },
+        ...{ prompt: "Robin was asked about an email.", options: [] },
+        ...more,
+      });
+    let record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      said({
+        ...{ status: "open", prompt: "Robin is asked about an email.", byOwner: true },
+        options: [{ id: "decline", label: "Don't send" }],
+      }),
+    ]);
+    const card = () => transcriptOf("t1", record, 5).approvals[0]!;
+    expect(card()).toMatchObject({ status: "pending", byOwner: true });
+    expect(card()).not.toHaveProperty("mailState");
+    for (const mailState of ["sending", "sent", "not-sent", "unconfirmed"]) {
+      record = applyEvents(record, [said({ mailState })]);
+      expect(card().mailState).toBe(mailState);
+      expect(card().action).toBeUndefined();
+    }
+    record = applyEvents(record, [said({ mailState: "lost" })]);
+    expect(card().mailState).toBe("unconfirmed");
+  });
+
   it("#3190: hides what the display filter hides in the title of the record an engine call acted on", () => {
     const record = applyEvents(empty, [
       event("message.sent", {

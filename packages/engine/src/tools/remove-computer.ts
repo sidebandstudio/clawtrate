@@ -4,7 +4,7 @@
 // Clawtrate is taken off it or it only leaves the list. An app on another computer asks the owner
 // itself instead (`askThere`).
 import { z } from "zod";
-import { COMPUTER_REMOVE_WORDS, removalEnded } from "../computer-removals.ts";
+import { removalEnded } from "../computer-removals.ts";
 import { COMPUTER_NAME_WORDS } from "../computer-renames.ts";
 import type { ComputerOutcome } from "../computer-requests.ts";
 import { CHANGED } from "./asking.ts";
@@ -34,10 +34,10 @@ function answered(outcome: ComputerOutcome, gone = COMPUTERS_WORDS.gone) {
 }
 
 /** What removing the computer would do, as its app says it now, with nothing changed. */
-async function lookedUp(context: ToolContext, computer: string) {
+async function lookedUp(context: ToolContext, computer: string, here: boolean) {
   const { signal, release } = whileAsked(context);
   const { answer, mac } = answered(
-    await context.computers!.removal(computer, signal).finally(release),
+    await context.computers!.removal(computer, signal, here).finally(release),
     COMPUTERS_WORDS.listGone,
   );
   if (!("removal" in answer)) return refuse(COMPUTERS_WORDS.listGone(mac));
@@ -55,14 +55,19 @@ export const removeComputer = defineTool({
     "Name it by its id from list_computers. Call it only when the person asks for it. It always " +
     "asks them first with a card that says which of the two it does, and waits for their answer, " +
     "so don't ask them yourself. When their Mac is another computer than yours, Clawtrate asks on " +
-    "that Mac, so tell them that before you call it. It can't be undone. " +
+    "that Mac, so tell them that before you call it. It can't be undone. When removing one over SSH " +
+    "has failed, only_here takes it off their list alone. " +
     "It can take minutes, and waits until that has " +
     "ended. The task shows a line saying how it ended. Returns what was removed, or why it wasn't.",
   input: {
     computer: z.string().describe("The computer's id, from list_computers."),
+    only_here: z
+      .boolean()
+      .optional()
+      .describe("True only when the person wants it off their list with Clawtrate left on it."),
   },
   ownCard: true,
-  async run({ computer: given }, context) {
+  async run({ computer: given, only_here: onlyHere = false }, context) {
     const computer = given.trim();
     const words = mayAskApp(context);
     const { botId, computers } = context;
@@ -71,23 +76,32 @@ export const removeComputer = defineTool({
       const name = GIVEN_ID.test(computer) ? undefined : foundName(computer);
       if (name === undefined || computers?.isElsewhere(words) !== true)
         return refuse(COMPUTERS_WORDS.listAgain);
+      if (onlyHere) return refuse(COMPUTERS_WORDS.onlyHereThere(name));
       return askThere(context, "remove", name, words);
     }
-    if (computers.isElsewhere(words, computer)) return askThere(context, "remove", computer, words);
-    const { removal, mac } = await lookedUp(context, computer);
-    await askOwner(context, { prompt: COMPUTERS_WORDS.removeCard(removal, mac) });
+    if (computers.isElsewhere(words, computer)) {
+      if (onlyHere) return refuse(COMPUTERS_WORDS.onlyHereThere(computers.nameOf(computer)!));
+      return askThere(context, "remove", computer, words);
+    }
+    const { removal, mac } = await lookedUp(context, computer, onlyHere);
     const { name, kind } = removal;
+    // For one added with a code, that is what a removal does.
+    const alone = onlyHere && kind === "ssh";
+    // By what the app has of its own Remove, never the bot's word that one failed.
+    if (alone && removal.failed === undefined) return refuse(COMPUTERS_WORDS.onlyAfterFailed(name));
+    const card = alone ? COMPUTERS_WORDS.onlyHereCard : COMPUTERS_WORDS.removeCard;
+    await askOwner(context, { prompt: card(removal, mac) });
     const ended = (outcome: ComputerOutcome) =>
       removalEnded(
         context.record.view((state) => state.bot(botId))?.name ?? "",
-        { name, kind },
+        { name, kind, onlyHere: alone ? removal.failed : undefined },
         outcome,
       );
     const { line, outcome } = await carriedThrough(
       context,
       "computer.remove",
       name,
-      computers.remove(computer, kind),
+      alone ? computers.forget(computer) : computers.remove(computer, kind),
       ended,
     );
     // Once it has begun, a line says how it ended, whichever way.
@@ -95,8 +109,12 @@ export const removeComputer = defineTool({
     if (begun || outcome.kind === "gone") line(ended(outcome));
     const { answer, mac: on } = answered(outcome);
     if ("removed" in answer) return COMPUTERS_WORDS.removed(ended(outcome));
-    if ("outcome" in answer && answer.outcome === "not-removed")
-      return refuse(COMPUTER_REMOVE_WORDS.notRemoved(answer.name, kind, answer.stop));
+    if ("outcome" in answer && answer.outcome === "not-removed") {
+      const said = ended(outcome);
+      // Where only the list couldn't be written, its page offers nothing but to try again.
+      const offers = kind === "ssh" && !alone && answer.stop !== "list";
+      return refuse(offers ? COMPUTERS_WORDS.offersOnlyHere(said) : said);
+    }
     return refuse(COMPUTERS_WORDS.gone(on));
   },
 });

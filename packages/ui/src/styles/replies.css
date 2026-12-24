@@ -747,6 +747,18 @@
   color: var(--text-muted);
 }
 
+/* The files of one name an answer may mean, each with when it was sent (#4223). */
+.cited-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 640px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cited-files .button svg,
 .cited-place .button svg {
   width: 14px;
   height: 14px;

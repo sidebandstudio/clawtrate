@@ -166,7 +166,13 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import type { ExchangeRequest } from "./cards/exchange.ts";
 import { ExchangePage } from "./work/ExchangePage.tsx";
-import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
+import {
+  choose,
+  revealStep,
+  WorkLinksContext,
+  type FileRequest,
+  type WorkLinks,
+} from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import {
   closeOpened,
@@ -230,9 +236,6 @@ const NOT_IN_CHAT = "This step isn't in the chat: it is not loaded here, or not 
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
-
-/** How long "Access granted" stays on the strip. */
-export const GRANTED_FOR_MS = 4000;
 
 /** Opens a bot's conversation, or one of its tasks with `words` for its message box. */
 export type OpenBot = (botId: string, task?: { key: string; words?: string | undefined }) => void;
@@ -318,29 +321,7 @@ export function Shell({
   // chat whose engine is coming back keeps its held composer when it is shown again.
   const [confirmations, setConfirmations] = useState<Confirmations>(new Map());
 
-  // When access arrives, the strip says so for four seconds; the conversation announces it.
   const connectedNow = state.connection.status === "connected";
-  const [tier, setTier] = useState(interactive);
-  const [granted, setGranted] = useState(false);
-  if (connectedNow && interactive !== tier) {
-    setTier(interactive);
-    if (interactive && state.connection.upgrade.status === "approved") setGranted(true);
-  }
-  useEffect(() => {
-    if (!granted) return;
-    // Focus that was in the access bar moves to the composer's field.
-    if (accessHadFocus.current) document.querySelector<HTMLElement>(".composer-input")?.focus();
-    const timer = setTimeout(() => setGranted(false), GRANTED_FOR_MS);
-    return () => clearTimeout(timer);
-  }, [granted]);
-  const accessHadFocus = useRef(false);
-  useEffect(() => {
-    const onFocus = () => {
-      accessHadFocus.current = !!document.activeElement?.closest(".access-bar");
-    };
-    document.addEventListener("focusin", onFocus);
-    return () => document.removeEventListener("focusin", onFocus);
-  }, []);
 
   // The engine or gateway last verified, by its id: kept while Routines is closed and while the
   // connection is away, so Routines opened from a kept list still belongs to it. On a confirmed
@@ -1824,6 +1805,7 @@ export function Shell({
         closePalette(false);
         if (settingsShown) leaveSettings();
         if (target.botId !== bot?.id) selection.selectBot(target.botId);
+        choose();
         setFileRequest((previous) => ({
           path: target.path,
           source: "workspace",
@@ -2212,6 +2194,7 @@ export function Shell({
     };
   });
   const goBackToFile = useCallback(() => {
+    choose();
     setPanel(true);
     setWorkTab("files");
   }, [setPanel, setWorkTab]);
@@ -2241,6 +2224,7 @@ export function Shell({
   );
   const openExchange = useCallback(
     (request: ExchangeRequest) => {
+      choose();
       const { gatewayId, target } = bridge.getState().connection;
       const paneWasOpen = panelOpen;
       const { top } = request.opener.getBoundingClientRect();
@@ -2303,6 +2287,7 @@ export function Shell({
         return { paths: [], change: false };
       },
       openFile: (path, from) => {
+        choose();
         setFileRequest((previous) => ({
           path,
           source: "task",
@@ -2319,6 +2304,7 @@ export function Shell({
       back: backShown,
       goBack: goBackToFile,
       openArtifact: (request) => {
+        choose();
         artifactNonce.current += 1;
         // Stamped with the connection live at the press: the file stays only on that one.
         const openedOn = shownStamp(bridge.getState().connection);
@@ -2334,8 +2320,6 @@ export function Shell({
   // Connected is not caught up: until the open task has loaded again after a
   // drop, its live work is last seen. That says nothing about the connection.
   const { connected: online, current } = liveFlags(state, phase, taskKey);
-  // Access arriving reconnects with the new grant: "Access granted" is the
-  // news then, unless something failed.
   // On the engine, the wait for it: one through every try, as the window has seen it.
   const wait = useWait(state.connection);
   const connectionStrip = stripFor(
@@ -2350,23 +2334,15 @@ export function Shell({
   // On the engine, the open bot's machine isn't connected: its chats say so, with nothing to press.
   const machineAway = awayMachine(state.workMachines, bot?.worksOn);
   const strip =
-    granted && connectionStrip?.tone !== "danger"
-      ? {
-          tone: "ok" as const,
-          text: "Access granted",
-          more: "you can send, stop and answer",
-          action: null,
-          countdown: false,
-        }
-      : (connectionStrip ??
-        (machineAway && {
-          tone: "off" as const,
-          text: WORKS_ON_WORDS.notConnected(machineAway.name),
-          more: WORKS_ON_WORDS.seen(seenWords(machineAway.lastSeenAt)),
-          action: null,
-          countdown: false,
-        }) ??
-        null);
+    connectionStrip ??
+    (machineAway && {
+      tone: "off" as const,
+      text: WORKS_ON_WORDS.notConnected(machineAway.name),
+      more: WORKS_ON_WORDS.seen(seenWords(machineAway.lastSeenAt)),
+      action: null,
+      countdown: false,
+    }) ??
+    null;
   const catchingUp =
     phase === "dropped" && state.connection.status === "connected" && strip?.tone === "warn";
   // Reading again keeps every hold: closing and opening would not read while another view holds
@@ -2746,7 +2722,6 @@ export function Shell({
                         refreshNote={refreshNoteShown(state, phase, transcript)}
                         interactive={interactive}
                         connection={state.connection}
-                        granted={granted}
                         online={online}
                         current={current}
                         toggleRef={toggleRef}
@@ -3034,9 +3009,11 @@ export function Shell({
         {importing && (
           <ImportBot
             connection={state.connection}
-            onClose={(open) => {
+            models={state.accounts.models}
+            onClose={(open, said) => {
               setImporting(false);
               if (open) selection.selectBot(open);
+              if (said) setChatNote(said);
             }}
           />
         )}
@@ -3046,9 +3023,10 @@ export function Shell({
             bots={state.bots}
             connection={state.connection}
             accounts={state.accounts.accounts}
-            onClose={(open) => {
+            onClose={(open, said) => {
               setDuplicating(null);
               if (open) selection.selectBot(open);
+              if (said) setChatNote(said);
             }}
           />
         )}

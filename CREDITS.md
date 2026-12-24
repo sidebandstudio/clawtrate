@@ -9,7 +9,7 @@ Clawtrate builds on open-source software, specifications, typefaces, and icon se
 
 ## Viewers, parsers, and cryptography
 
-- **[noVNC](https://github.com/novnc/noVNC)** (MPL-2.0). The noVNC authors build the VNC viewer used to watch and control a computer from the desktop and iPhone apps, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).
+- **[noVNC](https://github.com/novnc/noVNC)** (MPL-2.0). The noVNC authors build the VNC viewer used to watch and control a computer from the iPhone app, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).
 - **[pdf.js](https://github.com/mozilla/pdf.js)** (Apache-2.0). Mozilla Foundation builds the PDF renderer used in the desktop and web Work pane.
 - **[highlight.js and lowlight](https://github.com/highlightjs/highlight.js)** (BSD-3-Clause / MIT). Ivan Sagalaev and highlight.js contributors, together with Titus Wormer's lowlight, provide syntax highlighting for code blocks and source files.
 - **[unified, remark, mdast, micromark, and react-markdown](https://github.com/remarkjs/react-markdown)** (MIT). Titus Wormer, Espen Hovlandsdal, and the unified collective build the Markdown and GitHub Flavored Markdown parsers used for transcripts, file previews, and formatted copy.

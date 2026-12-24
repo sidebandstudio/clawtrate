@@ -1,8 +1,8 @@
 // Pieces the account screens share (docs/design/bots.md, section 2): notes,
 // results, the waiting line, commands and codes with their copy buttons, the
-// model and effort selects, the bar that says admin was granted, and the announcer.
+// model and effort selects, and the announcer.
 
-import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB, type ConnectionState } from "@clawtrate/core";
+import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
 import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import {
   useCallback,
@@ -184,6 +184,8 @@ type Choice = {
   /** It stays in the list, greyed, and can't be chosen: its note says why. */
   disabled?: boolean;
   note?: string;
+  /** The language its label is in, where it isn't the app's. */
+  lang?: string;
   /** Choices one after another with the same group stand under its name. */
   group?: string;
 };
@@ -363,6 +365,7 @@ export function Select({
     checked: choice.value === value,
     ...(choice.note ? { note: choice.note } : {}),
     ...(choice.disabled ? { disabled: true } : {}),
+    ...(choice.lang ? { lang: choice.lang } : {}),
     onSelect: () => {
       if (unavailable) return;
       close(true);
@@ -439,10 +442,8 @@ export function Select({
       ...section.choices.map(radio),
       ...section.rows.map(row),
     );
-  const shown =
-    [...choices, ...(section?.choices ?? [])].find((choice) => choice.value === value)?.label ??
-    none ??
-    value;
+  const now = [...choices, ...(section?.choices ?? [])].find((choice) => choice.value === value);
+  const shown = now?.label ?? none ?? value;
   const rect = anchor?.rect ?? null;
   // The menu stays inside the dialog it opens in (or the window): under the select when it fits,
   // else above it where there is more room, and it scrolls past that height.
@@ -495,7 +496,7 @@ export function Select({
         }}
       >
         {labelShown && <small>{label}</small>}
-        <span>{shown}</span>
+        <span lang={now?.lang}>{shown}</span>
         <ChevronIcon />
       </button>
       {open && rect && anchor && (
@@ -553,56 +554,6 @@ export function useAnnouncer(): [ReactNode, (text: string, still?: () => boolean
     </p>
   );
   return [node, announce];
-}
-
-/** Whether the request under way asks for admin. */
-export function askingAdmin(connection: ConnectionState): boolean {
-  return connection.upgrade.scopes.includes("operator.admin");
-}
-
-/**
- * "Admin access granted. You can change this now." for 4 seconds after the
- * grant, then the screen's own action takes the bar's place. Only while the
- * connection the grant came on still holds admin: a drop, a revoke or another
- * gateway ends it at once.
- */
-export function useGranted(connection: ConnectionState): boolean {
-  // The gateway address and device the grant came on, or null.
-  const [granted, setGranted] = useState<string | null>(null);
-  const [had, setHad] = useState(connection.canManage);
-  const on = `${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}`;
-  const live = connection.status === "connected" && connection.canManage;
-  if (connection.canManage !== had) {
-    setHad(connection.canManage);
-    if (connection.canManage && askingAdmin(connection) && connection.upgrade.status === "approved")
-      setGranted(on);
-  }
-  if (granted !== null && (!live || granted !== on)) setGranted(null);
-  useEffect(() => {
-    if (granted === null) return;
-    const timer = setTimeout(() => setGranted(null), 4000);
-    return () => clearTimeout(timer);
-  }, [granted]);
-  return granted !== null && live && granted === on;
-}
-
-export function GrantedBar() {
-  return (
-    <section
-      className="access-bar"
-      role="region"
-      aria-label="Access"
-      data-status="granted"
-      data-testid="admin-bar"
-    >
-      <div className="access-row">
-        <CheckIcon />
-        <span className="shelf-text" role="status">
-          <b>Admin access granted.</b> You can change this now.
-        </span>
-      </div>
-    </section>
-  );
 }
 
 /**

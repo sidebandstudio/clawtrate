@@ -4,6 +4,23 @@ import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
 import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "../src/types.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#4223: asks for the files of one name sent before a message, both named or neither", () => {
+    const stamp = { gatewayId: "engine-a", target: 1 };
+    const command = { type: "listHandedFiles", key: "agent:pip:main", stamp };
+    expect(parseBridgeCommand(command)).toEqual(command);
+    const named = { title: "report.csv", before: "m1" };
+    expect(parseBridgeCommand({ ...command, named: { ...named, more: 1 } })).toEqual({
+      ...command,
+      named,
+    });
+    expect(() => parseBridgeCommand({ ...command, named: { title: "report.csv" } })).toThrow(
+      "invalid message id",
+    );
+    expect(() => parseBridgeCommand({ ...command, named: { before: "m1" } })).toThrow(
+      "invalid file name",
+    );
+  });
+
   it("#3873: takes a yes or a no to the question a bot elsewhere brought up, for one question", () => {
     const command = { type: "answerComputerAsk", askId: "ask-1", yes: true };
     expect(parseBridgeCommand({ ...command, name: "pi" })).toEqual(command);

@@ -3,11 +3,13 @@
 // the words it is sent. It writes what it was asked and how each run ended to <journal>, a JSON
 // line each.
 //   node two-engines-side.mjs <root> <journal> home <folder> <owner secret> <address>   an engine that answers to <address>; prints its port and id
+//   node two-engines-side.mjs <root> <journal> own <folder> <owner secret> [ends-at-drop]   the other computer's own engine, which moves its bots to the home that computer joined; with the last, it is killed once a bot's folder has gone to where `work` runs it
 //   node two-engines-side.mjs <root> <journal> work [arguments]               `clawtrate-engine work [arguments]`
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [root, journal, side, ...rest] = process.argv.slice(2);
@@ -67,7 +69,14 @@ const agent = {
           if (!existsSync(report)) writeFileSync(report, randomBytes(REPORT_BYTES));
         }
         const toldToSend = input.instructions.includes("send_file");
-        wrote({ did: "started", words, folder: input.cwd, toldToSend });
+        const { url, bearerToken } = input.toolServer ?? {};
+        wrote({
+          did: "started",
+          words,
+          folder: input.cwd,
+          toldToSend,
+          tools: { url, bearerToken },
+        });
         turns.push(SCRIPTS[words] ?? [{ type: "say", pieces: [`No script for: ${words}`] }]);
         return session.startTurn(turn);
       },
@@ -89,12 +98,25 @@ const env = { PATH: process.env.PATH ?? "" };
 const stop = new AbortController();
 for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => stop.abort());
 
-if (side === "home") {
+if (side === "home" || side === "own") {
+  const [home, ownerSecret, last] = rest;
+  if (last === "ends-at-drop") {
+    const { renameSync } = fs;
+    fs.renameSync = (from, to) => {
+      renameSync(from, to);
+      if (dirname(from) === join(home, "bots") && !to.startsWith(home)) {
+        process.kill(process.pid, "SIGKILL");
+      }
+    };
+    syncBuiltinESMExports();
+  }
   const { startEngine } = await load("packages/engine/src/start.ts");
-  const [home, ownerSecret, address] = rest;
+  const { defaultWorkHome } = await load("packages/engine/src/work.ts");
   const engine = await startEngine({
-    ...{ home, ownerSecret, agents, env, remoteTurns: true },
-    allowedHosts: [address],
+    ...{ home, ownerSecret, agents, env },
+    ...(side === "home"
+      ? { remoteTurns: true, allowedHosts: [last] }
+      : { workHome: defaultWorkHome(homedir()) }),
   });
   console.log(JSON.stringify({ port: engine.port, engineId: engine.engineId }));
   stop.signal.addEventListener("abort", () => void engine.close().then(() => process.exit(0)));

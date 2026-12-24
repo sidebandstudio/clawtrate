@@ -3,7 +3,8 @@
 // (`callspeech=`), the speech services with a key of the person's own (`services=`), and where
 // speech goes, on the scripted sources. No microphone, recognizer, voice or service is used, and
 // nothing asks the system for anything.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import type { ScriptedVoice } from "../packages/core/src/index.ts";
 import {
   contextFor,
@@ -34,6 +35,20 @@ async function openVoice(page: Page, choice: string, theme: Theme = "dark", more
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Voice", exact: true }).click();
   return settings;
+}
+
+/** A choice on the page, which says what it is set to after its name. */
+const field = (within: Locator, name: "Language" | "Voice" | "Speed") =>
+  within.getByRole("button", { name: new RegExp(`^${name}: `) });
+
+/** Opens a choice's list, looks for these names in it, or for as many, and closes it. */
+async function lists(choice: Locator, names: string[] | number) {
+  await choice.click();
+  const rows = choice.page().getByRole("menuitemradio");
+  if (typeof names === "number") await expect(rows).toHaveCount(names);
+  else await expect(rows).toHaveText(names);
+  await choice.page().keyboard.press("Escape");
+  await expect(rows).toHaveCount(0);
 }
 
 /** A Mac that can hold a call, on the scripted listening and voice. */
@@ -81,8 +96,8 @@ test.describe("Settings › Voice", () => {
     page,
   }) => {
     const settings = await openVoice(page, "off", "dark", "&languages=several");
-    const language = settings.getByRole("combobox", { name: "Language" });
-    await expect(language.locator("option")).toHaveText([
+    const language = field(settings, "Language");
+    await lists(language, [
       "This Mac’s language",
       "Deutsch",
       "English (UK)",
@@ -90,13 +105,18 @@ test.describe("Settings › Voice", () => {
       "Español",
       "Français",
     ]);
-    await expect(language).toHaveValue("");
-    await language.selectOption("de-DE");
-    await expect(language).toHaveValue("de-DE");
+    await expect(language).toHaveAccessibleName("Language: This Mac’s language");
+    // Each is read out in its own language in the list, and drawn in it once chosen.
+    await language.click();
+    const german = settings.getByRole("menuitemradio", { name: "Deutsch", exact: true });
+    await expect(german).toHaveAttribute("lang", "de-DE");
+    await german.click();
+    await expect(language).toHaveAccessibleName("Language: Deutsch");
+    await expect(language.getByText("Deutsch")).toHaveAttribute("lang", "de-DE");
     await escapeSettings(page);
     await page.keyboard.press("ControlOrMeta+,");
     await settings.getByRole("button", { name: "Voice", exact: true }).click();
-    await expect(language).toHaveValue("de-DE");
+    await expect(language).toHaveAccessibleName("Language: Deutsch");
     expect(await listens(page)).toBe(0);
   });
 
@@ -106,7 +126,7 @@ test.describe("Settings › Voice", () => {
     for (const more of ["&languages=one", ""]) {
       const settings = await openVoice(page, "off", "dark", more);
       await expect(settings.getByRole("switch", { name: "Show microphone" })).toBeVisible();
-      await expect(settings.getByRole("combobox")).toHaveCount(0);
+      await expect(field(settings, "Language")).toHaveCount(0);
     }
   });
 
@@ -114,13 +134,18 @@ test.describe("Settings › Voice", () => {
     page,
   }) => {
     const settings = await openVoice(page, "off", "dark", "&languages=gone");
-    const language = settings.getByRole("combobox", { name: "Language" });
-    await expect(language.locator("option:checked")).toHaveText("Nederlands (not on this Mac)");
-    await language.selectOption("");
-    await expect(language.locator("option")).toHaveCount(6);
+    const language = field(settings, "Language");
+    await expect(language).toHaveAccessibleName("Language: Nederlands (not on this Mac)");
+    await language.click();
+    await expect(
+      settings.getByRole("menuitemradio", { name: "Nederlands (not on this Mac)" }),
+    ).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await pickFrom(language, "This Mac’s language");
+    await lists(language, 6);
     await openVoice(page, "off", "dark", "&languages=unread");
     await expect(settings.getByRole("alert")).toHaveText("Couldn’t read this Mac’s languages.");
-    await expect(language.locator("option:checked")).toHaveText("Deutsch");
+    await expect(language).toHaveAccessibleName("Language: Deutsch");
   });
 
   test("#4658: a list that comes late, before Voice opens, moves nothing under the person, and one that comes while it's open takes the focus only when the row was asked for", async ({
@@ -131,7 +156,7 @@ test.describe("Settings › Voice", () => {
         (window as unknown as { clawtrateSpeech: { list(): void } }).clawtrateSpeech.list(),
       );
     const settings = settingsPage(page);
-    const language = settings.getByRole("combobox", { name: "Language" });
+    const language = field(settings, "Language");
     const choice = settings.getByRole("switch", { name: "Show microphone" });
     const scene = `scene=composer&${OTTO_DISK}&panel=closed&languages=late`;
     await openFixture(page, `${scene}&speech=words&speechchoice=off`, "dark");
@@ -141,10 +166,10 @@ test.describe("Settings › Voice", () => {
     await settings.getByRole("button", { name: "Voice", exact: true }).click();
     await expect(choice).toBeVisible();
     // The new question isn't answered yet: the row stands from the last answer.
-    await expect(language.locator("option")).toHaveCount(6);
+    await lists(language, 6);
     const before = await choice.boundingBox();
     await list();
-    await expect(language.locator("option")).toHaveCount(6);
+    await lists(language, 6);
     expect(await choice.boundingBox()).toEqual(before);
 
     await openFixture(page, `${scene}&speech=language&speechchoice=on`, "dark");
@@ -174,7 +199,7 @@ test.describe("Settings › Voice", () => {
     await page.evaluate(() => (window as unknown as Host).clawtrateSpeech.unheard());
     await settings.getByRole("button", { name: "Voice", exact: true }).click();
     await expect(settings.getByRole("switch", { name: "Show microphone" })).toBeVisible();
-    const language = settings.getByRole("combobox", { name: "Language" });
+    const language = field(settings, "Language");
     await expect(language).toHaveCount(0);
     await page.evaluate(() => (window as unknown as Host).clawtrateSpeech.list());
     await expect(language).toBeVisible();
@@ -184,10 +209,10 @@ test.describe("Settings › Voice", () => {
     page,
   }) => {
     const settings = await openVoice(page, "off", "dark", "&languages=alone");
-    const language = settings.getByRole("combobox", { name: "Language" });
-    await language.focus();
-    await language.selectOption("");
-    await expect(language.locator("option")).toHaveText(["This Mac’s language", "English"]);
+    const language = field(settings, "Language");
+    await pickFrom(language, "This Mac’s language");
+    await expect(language).toBeFocused();
+    await lists(language, ["This Mac’s language", "English"]);
     await expect(language).toBeFocused();
     await settings.getByRole("button", { name: "Appearance", exact: true }).click();
     await settings.getByRole("button", { name: "Voice", exact: true }).click();
@@ -239,8 +264,8 @@ test.describe("Settings › Voice", () => {
     await expect(row).toHaveAccessibleDescription("Dictated audio goes to OpenAI.");
     await expect(own).toHaveAccessibleName("Use your own API OpenAI");
     await expect(goes).toHaveAccessibleDescription("Dictated audio goes to OpenAI.");
-    const language = settings.getByRole("combobox", { name: "Language" });
-    await expect(language.locator("option:checked")).toHaveText("Detect automatically");
+    const language = field(settings, "Language");
+    await expect(language).toHaveAccessibleName("Language: Detect automatically");
     await goes.click();
     const receipt = page.getByTestId("where-speech-goes");
     await expect(receipt.locator(".sp-row")).toHaveText([
@@ -430,7 +455,7 @@ test.describe("Settings › Voice", () => {
     await sheet.getByRole("button", { name: "Off" }).click();
     await expect(row).toHaveAccessibleName("Transcribe with Off");
     await expect(settings.getByRole("switch", { name: "Show microphone" })).toHaveCount(0);
-    await expect(settings.getByRole("combobox", { name: "Language" })).toHaveCount(0);
+    await expect(field(settings, "Language")).toHaveCount(0);
     await settings.getByTestId("voice-own-api").click();
     await sheet.getByRole("button", { name: "Disconnect all speech APIs" }).click();
     const asked = page.getByTestId("confirm");
@@ -452,17 +477,17 @@ test.describe("Settings › Voice", () => {
       "dark",
       `${CALLS}&languages=several&services=openai`,
     );
-    const language = settings.getByRole("combobox", { name: "Language" });
+    const language = field(settings, "Language");
     const row = settings.locator(".sp-row", { has: page.getByTestId("voice-language") });
-    await expect(language.locator("option:checked")).toHaveText("This Mac’s language");
+    await expect(language).toHaveAccessibleName("Language: This Mac’s language");
     await expect(row).toContainText("For calls. OpenAI detects the language you dictate in.");
-    await language.selectOption("de-DE");
+    await pickFrom(language, "Deutsch");
     await expect(row).toContainText("For Dictate and calls.");
     await settings.getByTestId("voice-transcribe").click();
     await page.getByTestId("speech-sheet").getByRole("button", { name: "Off" }).click();
     await expect(settings.getByRole("switch", { name: "Show microphone" })).toHaveCount(0);
     await expect(row).toContainText("For calls.");
-    await expect(language).toHaveValue("de-DE");
+    await expect(language).toHaveAccessibleName("Language: Deutsch");
   });
 
   test("#4658: where no key can be kept, no service is offered", async ({ page }) => {
@@ -493,7 +518,7 @@ test.describe("Settings › Voice", () => {
       );
       await pictureOnly(page).toHaveScreenshot(`settings-page-voice-${line}-gone.png`);
       await said.getByRole("button", { name: "Change language" }).click();
-      await expect(settingsPage(page).getByRole("combobox", { name: "Language" })).toBeFocused();
+      await expect(field(settingsPage(page), "Language")).toBeFocused();
     });
 
   test("#4658: the voice and the speed of spoken replies are kept, and a sample reads in them and stops", async ({
@@ -506,19 +531,13 @@ test.describe("Settings › Voice", () => {
       "Spoken replies",
       "Privacy",
     ]);
-    const voice = shown.getByRole("combobox", { name: "Voice" });
-    const speed = shown.getByRole("combobox", { name: "Speed" });
-    await expect(voice.locator("option")).toHaveText([
-      "System voice",
-      "Ava",
-      "Samantha",
-      "Tom",
-      "Zoe",
-    ]);
-    await expect(voice).toHaveValue("");
-    await expect(speed).toHaveValue("1");
-    await voice.selectOption("Samantha");
-    await speed.selectOption("1.15");
+    const voice = field(shown, "Voice");
+    const speed = field(shown, "Speed");
+    await lists(voice, ["System voice", "Ava", "Samantha", "Tom", "Zoe"]);
+    await expect(voice).toHaveAccessibleName("Voice: System voice");
+    await expect(speed).toHaveAccessibleName("Speed: 1×");
+    await pickFrom(voice, "Samantha");
+    await pickFrom(speed, "1.15×");
     await shown.getByRole("button", { name: "Play sample" }).click();
     await shown.getByRole("button", { name: "Stop sample" }).click();
     await expect(shown.getByRole("button", { name: "Play sample" })).toBeVisible();
@@ -533,8 +552,8 @@ test.describe("Settings › Voice", () => {
     await escapeSettings(page);
     await page.keyboard.press("ControlOrMeta+,");
     await settings.getByRole("button", { name: "Voice", exact: true }).click();
-    await expect(voice).toHaveValue("Samantha");
-    await expect(speed).toHaveValue("1.15");
+    await expect(voice).toHaveAccessibleName("Voice: Samantha");
+    await expect(speed).toHaveAccessibleName("Speed: 1.15×");
   });
 
   test("#4658: a sample ends by itself, and leaving the page stops one", async ({ page }) => {
@@ -554,13 +573,13 @@ test.describe("Settings › Voice", () => {
   }) => {
     await page.addInitScript(() => localStorage.setItem("clawtrate.voice", "Nora"));
     const settings = await openVoice(page, "off", "dark", CALLS);
-    const voice = settings.getByRole("combobox", { name: "Voice" });
-    await expect(voice.locator("option:checked")).toHaveText("Nora (not on this Mac)");
+    const voice = field(settings, "Voice");
+    await expect(voice).toHaveAccessibleName("Voice: Nora (not on this Mac)");
     await openVoice(page, "off", "dark", `${CALLS}&voices=unread`);
     await expect(settings.getByRole("alert")).toHaveText(
       "Couldn’t read this Mac’s voices. Replies use the system voice.",
     );
-    await expect(voice.locator("option:checked")).toHaveText("System voice");
+    await expect(voice).toHaveAccessibleName("Voice: System voice");
     await settings.getByRole("button", { name: "Play sample" }).click();
     expect((await sampled(page)).given).toEqual([{ voice: null, pace: 1 }]);
     expect(await page.evaluate(() => localStorage.getItem("clawtrate.voice"))).toBe("Nora");
@@ -624,8 +643,9 @@ test.describe("Settings › Voice", () => {
   }) => {
     const settings = await openVoice(page, "off", "dark", `${CALLS}&calls=none&languages=several`);
     const shown = settings.getByTestId("voice-page");
-    await expect(shown.getByRole("combobox")).toHaveCount(1);
-    await expect(shown.getByRole("combobox", { name: "Language" })).toBeVisible();
+    await expect(field(shown, "Language")).toBeVisible();
+    await expect(field(shown, "Voice")).toHaveCount(0);
+    await expect(field(shown, "Speed")).toHaveCount(0);
     await expect(shown.locator(".sp-group-head h4")).toHaveText(["Dictation", "Privacy"]);
     await shown.getByRole("button", { name: "Where speech goes" }).click();
     const sheet = page.getByRole("dialog", { name: "Where speech goes" });
@@ -716,9 +736,12 @@ for (const size of [{ ...WIDE, height: 1300 }, PHONE])
         const settings = await openVoice(page, "off", theme, `${CALLS}&languages=several`);
         await settings.getByRole("heading", { name: "Dictation" }).scrollIntoViewIfNeeded();
         await picture(page, `settings-page-voice-${theme}-${size.name}.png`);
+        await field(settings, "Language").click();
+        await picture(page, `settings-page-voice-languages-${theme}-${size.name}.png`);
+        await page.keyboard.press("Escape");
         // Pictures to look at: the tests above compare their words.
-        const language = settings.getByRole("combobox", { name: "Language" });
-        await language.selectOption("de-DE");
+        const language = field(settings, "Language");
+        await pickFrom(language, "Deutsch");
         await language.blur();
         await pictureOnly(page).toHaveScreenshot(
           `settings-page-voice-chosen-${theme}-${size.name}.png`,

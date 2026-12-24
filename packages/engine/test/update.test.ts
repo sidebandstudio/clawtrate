@@ -1947,6 +1947,14 @@ describe("#5167: what an update leaves about how it ended", () => {
     await killedAt(s, inDownload(s));
     // The lock names this process, which lives.
     expect(said(s)).toEqual({ result: "running", ...MOVED, begunAt: at });
+    // Another home of the same program is told that one runs, and nothing of it.
+    expect(lastUpdateOf(s.root, join(s.root, ".."))).toEqual({ result: "running" });
+    // Nor is what an earlier run left, cut off, taken for this one's before it has left its own.
+    const file = join(s.root, LAST_UPDATE_FILE);
+    const own = readFileSync(file, "utf8");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(own), begunAt: 1 }));
+    expect(said(s)).toEqual({ result: "running" });
+    writeFileSync(file, own);
     // Only looked at: a gone run's lock is left where it is.
     writeFileSync(join(s.root, UPDATE_LOCK), "1\n");
     expect(said(s)).toEqual({ result: "cut-off", ...MOVED, begunAt: at });

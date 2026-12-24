@@ -2703,6 +2703,7 @@ if (process.argv[2] === "serve") {
       "set_reads_about_you",
       "ask_again",
       "ask_before_each_use",
+      "check_bot",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",

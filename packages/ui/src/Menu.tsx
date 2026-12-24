@@ -28,6 +28,8 @@ export type MenuEntry =
       onSelect: () => void;
       /** As an item's: shown, reachable, and announced as unavailable. */
       disabled?: boolean;
+      /** The language its label is in, where it isn't the app's: it is read out and drawn in it. */
+      lang?: string;
       note?: string;
       hint?: string;
     }
@@ -310,6 +312,7 @@ export function Menu({
                   className="menu-item"
                   role="menuitemradio"
                   aria-checked={entry.checked}
+                  lang={entry.lang}
                   aria-disabled={entry.disabled || undefined}
                   aria-label={entry.label}
                   aria-description={entry.note}

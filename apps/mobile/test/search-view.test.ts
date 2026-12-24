@@ -247,6 +247,28 @@ describe("the rows", () => {
     expect(shown[2]!.spoken).toContain("from someone else to Otto");
   });
 
+  it("#5155: name the account a message from Slack or Discord came from, shown, heard and on opening", () => {
+    const messages = view({
+      scope: "messages",
+      messages: done({
+        hits: [
+          hit(1, { role: "user", via: "slack" }),
+          hit(2, { role: "user", from: { unknown: true }, via: "discord" }),
+        ],
+      }),
+    });
+    const shown = rows(messages.groups.find((g) => g.id === "messages")!);
+    expect(shown.map((row) => row.sender)).toEqual([
+      "Your Slack account to Otto",
+      "A Discord account to Otto",
+    ]);
+    const at = dayAndTime(NOW - 60_000);
+    expect(shown[0]!.spoken).toContain("from your Slack account to Otto");
+    expect(shown[0]!.open).toMatchObject({
+      said: `Opened Disk almost full on the media box, at the message from your Slack account of ${at}`,
+    });
+  });
+
   it("#3234: show a message's table as its words, and VoiceOver hears the same words", () => {
     const snippet = "At 61%. | What | Before | After | | --- | --- | --- | | Disk | 94% | 61% |";
     const messages = view({ messages: done({ hits: [hit(1, { snippet })] }) });
@@ -262,6 +284,14 @@ describe("the rows", () => {
       expect(row!.second).toBe(snippet);
       expect(row!.spoken.endsWith(`: ${snippet}`)).toBe(true);
     }
+  });
+
+  it("#4271: keep a snippet the engine sent as plain text as it is, shown and heard, and still scrub it", () => {
+    const snippet = `run a | b | | c | d with ${SECRET}`;
+    const messages = view({ messages: done({ hits: [hit(1, { snippet, plain: true })] }) });
+    const [row] = rows(messages.groups.find((g) => g.id === "messages")!);
+    expect(row!.second).toBe(`run a | b | | c | d with ${REDACTED}`);
+    expect(row!.spoken.endsWith(`: run a | b | | c | d with ${REDACTED}`)).toBe(true);
   });
 
   it("are read whole: what each is and where it leads", () => {

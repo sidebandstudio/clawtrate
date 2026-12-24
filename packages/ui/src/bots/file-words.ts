@@ -3,7 +3,6 @@
 // refused, and the review of what Add Bot will create. Every sentence a person reads is here.
 
 import {
-  IMPORT_MODELS_UNREAD,
   megabytes,
   shownExactly,
   type BotExportRead,
@@ -13,6 +12,7 @@ import {
   type ExportFile,
   type GatewayAccount,
   type ImportModelCheck,
+  type PictureLost,
   type SaveResult,
 } from "@clawtrate/core";
 import { otherInside } from "../computer-title.ts";
@@ -44,6 +44,13 @@ export const engineChangedSince = (bot: string) =>
   `${bot} changed since this was read. Review the new values before saving.`;
 export const WAITING_SAVE = "Waiting for the save dialog…";
 
+/** Why a bot's picture isn't in its file, or isn't taken from one. */
+const PICTURE_LOST: Record<PictureLost, string> = {
+  unread: "Its picture can't be read",
+  "too-large": "Its picture is too large",
+};
+const pictureNotInFile = (why: PictureLost) => `${PICTURE_LOST[why]}, so it isn't in the file.`;
+
 /** The facts Export shows, as they will be written. */
 export function exportFacts(
   read: BotExportRead,
@@ -66,10 +73,10 @@ export function exportFacts(
         : read.picture.kind === "outside"
           ? "Left out: it's an outside address"
           : read.picture.kind === "unfit"
-            ? "Left out: it isn't a picture a file can carry"
+            ? pictureNotInFile(read.picture.tooLarge ? "too-large" : "unread")
             : picture
               ? `${kinds[picture.type] ?? "Picture"}, ${picture.width} by ${picture.height}`
-              : "Left out: it doesn't decode",
+              : pictureNotInFile("unread"),
     ],
     [
       "Model",
@@ -206,8 +213,7 @@ export const labelCut = (label: string | null): boolean =>
 export const readingLine = (fileName: string) => `Reading ${fileName}…`;
 export const REFUSED_LEAD = "Clawtrate can't read this file.";
 export const refusedRest = (reason: string) => `${reason} Nothing in it was used.`;
-export const PICTURE_UNDECODED = "Its picture isn't a PNG, JPEG, WebP or GIF image that decodes.";
-export const PICTURE_TOO_BIG = "Its picture is larger than 128 by 128.";
+export const pictureLeftOut = (why: PictureLost) => `${PICTURE_LOST[why]}, so it's left out.`;
 export const sizeRefusal = (bytes: number) =>
   `It is ${megabytes(bytes)}, and a Clawtrate bot file holds at most 5 MB.`;
 
@@ -278,7 +284,10 @@ export function settingsRow(
     } else {
       out.push({
         what: `Model: ${model}`,
-        word: check.model === "unknown" ? "Not checked" : "Not available here, left out",
+        word:
+          check.model === "unknown"
+            ? "Can't be checked now, left out"
+            : "Not available here, left out",
       });
       after =
         engine && check.defaultModel !== null
@@ -302,24 +311,16 @@ export function settingsRow(
               : "Couldn't check this level. Left out.";
     out.push({ what: `${EFFORT_LABEL}: ${shownExactly(file.effort)}`, word });
   }
-  if (model !== null && check?.model === "listed")
-    out.push({ what: "Fallback list: none", word: "Will be written" });
   const writes = out.filter((line) => line.word === "Will be written").length;
   const title =
     model !== null && check === null
       ? `Settings · ${engine ? ENGINE_MODELS_READING : MODELS_READING}`
-      : check?.model === "unknown"
-        ? `Settings · ${MODELS_UNREAD_TITLE}`
-        : `Settings · ${writes} to write`;
+      : `Settings · ${writes} to write`;
   return { title, lines: out, after };
 }
 
 export const MODELS_READING = "Reading this gateway's models…";
 export const ENGINE_MODELS_READING = "Reading the models…";
-export const MODELS_UNREAD_TITLE = "Couldn't read this gateway's models";
-/** The failed read's one line, as the host says it when Add Bot meets one. */
-export const MODELS_UNREAD_LINE = IMPORT_MODELS_UNREAD;
-export const WITHOUT_MODEL = "Add it without the model";
 
 export const NOT_CREATED_TITLE = "Not created · a Clawtrate file never carries these";
 export const NO_ACCOUNT_LINE =

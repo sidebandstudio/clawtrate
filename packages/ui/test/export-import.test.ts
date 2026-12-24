@@ -25,7 +25,6 @@ import {
   sizeRefusal,
   importUnavailable,
   instructionFileLine,
-  MODELS_UNREAD_LINE,
 } from "../src/bots/file-words.ts";
 
 const read = (over: Partial<BotExportRead> = {}): BotExportRead => ({
@@ -72,6 +71,15 @@ describe("F-049 what the file will hold", () => {
       "Picture",
       "Left out: it's an outside address",
     ]);
+  });
+
+  it("#1458: a picture that can't be read is said to be missing from the file", () => {
+    const line = ["Picture", "Its picture can't be read, so it isn't in the file."];
+    expect(exportFacts(read({ picture: { kind: "unfit" } }), accounts, null)[2]).toEqual(line);
+    expect(
+      exportFacts(read({ picture: { kind: "unfit", tooLarge: true } }), accounts, null)[2],
+    ).toEqual(["Picture", "Its picture is too large, so it isn't in the file."]);
+    expect(exportFacts(read(), accounts, null)[2]).toEqual(line);
   });
 
   it("F-049 each instruction file says what it is, and only one there can be chosen", () => {
@@ -196,13 +204,12 @@ describe("F-265 the review of what Add Bot will create", () => {
     ]);
   });
 
-  it("F-265 settings: a listed model, its effort and the empty fallback list will be written", () => {
+  it("F-265 settings: a listed model and its effort will be written", () => {
     expect(settingsRow(file, check())).toEqual({
-      title: "Settings · 3 to write",
+      title: "Settings · 2 to write",
       lines: [
         { what: "Model: openai/gpt-5.5", word: "Will be written" },
         { what: "How hard it thinks: medium", word: "Will be written" },
-        { what: "Fallback list: none", word: "Will be written" },
       ],
       after: null,
     });
@@ -298,13 +305,17 @@ describe("F-265 the review's settings while the models are read, and when the re
       after: null,
     });
   });
-  it("F-265 a read that failed is its own state, never said as left out", () => {
-    const row = settingsRow(wren, { model: "unknown", effort: "unknown", defaultModel: null });
-    expect(row.title).toBe("Settings · Couldn't read this gateway's models");
-    expect(row.lines[0]).toEqual({ what: "Model: openai/gpt-5.5", word: "Not checked" });
-    expect(MODELS_UNREAD_LINE).toBe(
-      "Clawtrate couldn't read this gateway's models, so it can't check the file's model.",
-    );
+  it("#1458: with no list of models yet, the model can't be checked, never said not to be there", () => {
+    const check = { model: "unknown", effort: "unknown", defaultModel: "Codex picks" } as const;
+    expect(settingsRow(wren, check, true)).toEqual({
+      title: "Settings · 0 to write",
+      lines: [
+        { what: "Model: openai/gpt-5.5", word: "Can't be checked now, left out" },
+        { what: "How hard it thinks: medium", word: "Left out with the model" },
+      ],
+      after:
+        "With its model left out, Codex picks Wren's model until you choose one, and how hard it thinks is left out with it.",
+    });
   });
 });
 

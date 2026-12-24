@@ -24,6 +24,7 @@ import {
   ASK_PROMPT_MAX_CHARS,
   CantAskEveryTimeError,
   CodexAdapter,
+  COMMAND_TEXT_MAX_CHARS,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
   notHeldLine,
@@ -803,7 +804,10 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(names).not.toContain("list_subscriptions");
     expect(names).not.toContain("refresh_models");
     expect(names).not.toContain("add_subscription");
-    expect(JSON.stringify(tools)).not.toMatch(/list_subscriptions|refresh_models|add_subscription/);
+    expect(names).not.toContain("check_bot");
+    expect(JSON.stringify(tools)).not.toMatch(
+      /list_subscriptions|refresh_models|add_subscription|check_bot/,
+    );
   });
 
   it("#4127: a remote session can't open a sign-in on this engine's computer, and isn't told of it", async () => {
@@ -3007,6 +3011,49 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     });
   });
 
+  it("#1649: Get help names the machine a run was on, also once its bot works here again", async () => {
+    const failure = { kind: "not_found" } as const;
+    const first = Object.assign(homeAgent([], { text: "At home" }), {
+      look: async () => ({ found: true as const, signedIn: true }),
+    });
+    const script = scripted([{ type: "end", outcome: "failed", failure }]);
+    let token = "";
+    const pairs = async (me: Peer, _taskId: string, _botId: string, port: number) => {
+      const { value } = await ask(me, "call", "device.code.create");
+      const pair = { code: (value as { code: string }).code, name: "Reader" };
+      const phone = await connect(port);
+      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+      const { device } = await until(phone, (frame) => frame.t === "welcome");
+      token = String((device as Frame).token);
+    };
+    const reads = `UPDATE devices SET scopes_json = '["read"]' WHERE name = 'Reader'`;
+    const record = (db: DatabaseSync) => db.exec(reads);
+    const at = await machineAndHome(script, undefined, pairs, { first, record });
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    const [{ id: turnId }] = (await at.turns()) as [{ id: string }];
+    const run = async (peer = at.me) => {
+      const read = await ask(peer, "read", "help.check", { botId: at.botId, turnId });
+      return (read.value as { turn: Frame }).turn;
+    };
+    expect(await run()).toMatchObject({
+      failureKind: "not-found",
+      elsewhere: true,
+      computer: "Spare laptop",
+    });
+    // A device that doesn't manage is told that it was another computer, never which.
+    const reader = await connect(at.running.port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    await until(reader, (frame) => frame.t === "welcome");
+    const told = await run(reader);
+    expect(told).toMatchObject({ elsewhere: true });
+    expect(told).not.toHaveProperty("computer");
+    await ask(at.me, "call", "agents.look");
+    const back = { botId: at.botId, worksOn: null, subscription: "codex" };
+    expect(await command(at.me, "bot.relocate", back)).toMatchObject({ ok: true });
+    expect(await run()).toMatchObject({ elsewhere: true, computer: "Spare laptop" });
+  });
+
   it("#4509: a run cut off by a machine that disconnected names it without .local", async () => {
     const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const at = await machineAndHome(agent, undefined, undefined, { name: "Spare laptop.local" });
@@ -4895,6 +4942,64 @@ describe("a machine's own checks, whatever its home asks", () => {
     const picked = { requestId: "q1", answer: { optionId: `${given}/notes.md` } };
     expect(await at.call("s1", "respond", picked)).toMatchObject({ ok: true });
     expect(answers.at(-1)).toMatchObject(picked);
+  });
+
+  it("#2531: a failed turn's words, a warning and a command's words name the bot's folder there as \".\", and what ran stays exact", async () => {
+    const steps: ScriptStep[] = [];
+    const agent = new ScriptedAgent({ turns: [steps] });
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const folder = agent.opened[0]!.cwd;
+    const ran = { title: `cat ${folder}/a.md`, input: { command: "cat a.md", cwd: folder } };
+    // As an adapter leaves one it cut inside the folder.
+    const words = "w".repeat(COMMAND_TEXT_MAX_CHARS - 31);
+    steps.push(
+      {
+        type: "commands",
+        commands: [
+          {
+            name: "tidy",
+            kind: "skill",
+            description: `Tidies ${folder}.`,
+            hint: `${folder}/[file]`,
+          },
+          { name: "sort", kind: "command", hint: `${words} ${folder.slice(0, 30)}` },
+          { name: "root", kind: "command", hint: "/" },
+        ],
+      },
+      { type: "notice", notice: { kind: "warning", text: `Can't read ${folder}/b.json.` } },
+      { type: "work", id: "w1", kind: "command", status: "completed", ...ran },
+      {
+        type: "end",
+        outcome: "failed",
+        failure: { kind: "other", message: `${folder}/c.json isn't valid.`, requestLimit: true },
+      },
+    );
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    const events = () => at.heard.flatMap((body) => (body.event ? [body.event as AgentEvent] : []));
+    await settle(() =>
+      expect(events()).toContainEqual(
+        expect.objectContaining({
+          type: "turn_ended",
+          failure: { kind: "other", message: "./c.json isn't valid.", requestLimit: true },
+        }),
+      ),
+    );
+    expect(events()).toContainEqual({
+      type: "commands",
+      commands: [
+        { name: "tidy", kind: "skill", description: "Tidies ..", hint: "./[file]" },
+        { name: "sort", kind: "command", hint: `${words} ` },
+        { name: "root", kind: "command", hint: "/" },
+      ],
+    });
+    expect(events()).toContainEqual({
+      type: "notice",
+      notice: { kind: "warning", text: "Can't read ./b.json." },
+    });
+    expect(events()).toContainEqual(expect.objectContaining({ id: "w1", ...ran }));
   });
 
   it("#2531: a question its program's adapter cut inside the bot's folder there names no part of it, and a short one stays as it is", async () => {

@@ -451,6 +451,11 @@ export type ApprovalCard = {
    * `you` says whether this connection may.
    */
   byOwner?: true;
+  /**
+   * On the engine, for an email from an account that isn't this person's, once it no longer waits:
+   * what became of it. The email itself is sent only to its person (`action.mail`).
+   */
+  mailState?: "sending" | "sent" | "not-sent" | "unconfirmed";
   /** On the engine, it was asked because the bot asks about this tool before each use. */
   ruleAsked?: true;
   /** On the engine, the bot asks to change this setting of Clawtrate's own, in the engine's words. */
@@ -467,9 +472,9 @@ export type ApprovalCard = {
   /**
    * On the engine, whether it takes a yes and a no from this connection, on an open email and an
    * open card for the owner alone always, and on another request with a team. None from an engine
-   * that doesn't say.
+   * that doesn't say. `team` where several people use the engine, so it may wait for someone else.
    */
-  you?: { answer: boolean; decline: boolean };
+  you?: { answer: boolean; decline: boolean; team?: true };
   /**
    * With `you.answer` false, who can say yes, the owner first (`you`, when this device is theirs).
    * None when the engine can't say whether that is the person here.

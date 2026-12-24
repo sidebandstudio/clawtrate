@@ -1615,6 +1615,8 @@ export interface FolderFilePiece {
 export const FILE_NOT_ALLOWED = "The bot isn't allowed to read this file.";
 export const FILE_GONE = "This file is gone.";
 export const FILE_UNREADABLE = "The bot can't read this file.";
+/** Why `bot.reference.add` with `onlyNew` left the file that is there as it is; no screen says it. */
+export const REFERENCE_THERE = "A file of that name is there already.";
 
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** A turn's `failureChoice` when a rule of its bot's that its agent can't be held to stopped it. */
@@ -1969,6 +1971,12 @@ export interface WorkItem {
    */
   existed?: true;
   /**
+   * On a failed `save_gmail_draft`, with a team, to everyone but the person whose account it is:
+   * Gmail may have saved the draft all the same. It is in the place of `engineTitle`, which says who
+   * the draft is to and goes to its person alone.
+   */
+  mayBeSaved?: true;
+  /**
    * On an item that completed: the files the person gave the bot that it read, where its agent's
    * program said it read them and each was still what they gave. None where the program said nothing
    * of it, on an item kept before the engine kept them, or for a bot on another machine.
@@ -2200,6 +2208,12 @@ export interface AgentRequest {
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
   /**
+   * With a team, on the card of an email to everyone but the person whose account it is, once it no
+   * longer waits: what became of the email, and nothing else of it. `not-sent` for every way it
+   * didn't go. Never kept: it is read from the email's own state as the card is sent.
+   */
+  mailState?: Extract<MailState, "sending" | "sent" | "not-sent" | "unconfirmed">;
+  /**
    * Only the original owner may allow it, by their credential or on a device they marked as theirs;
    * any that may answer it may decline. The engine's cards for T3 Code (#49). An app that doesn't
    * say it shows them (`t3Code` in `connection.understands`) is offered no yes, and none is taken
@@ -2226,9 +2240,10 @@ export interface AgentRequest {
   /**
    * With a team, on an open one, and without one on an open email or card only the owner may allow
    * (`byOwner`): whether the engine takes an answer to it, or a yes, from this connection, and
-   * whether it takes a no or a skip. As it was when this was sent.
+   * whether it takes a no or a skip. As it was when this was sent. `team`: with a team, so it may
+   * wait for someone else; without it, it waits for the one person, on each of their devices.
    */
-  you?: { answer: boolean; decline: boolean };
+  you?: { answer: boolean; decline: boolean; team?: true };
   /**
    * On an open question, when words typed as the answer here would end what its bot may do with
    * this person's connected accounts in this chat, for good. Choosing one of its options doesn't.
@@ -3712,7 +3727,15 @@ export interface HelpAnswer {
      */
     elsewhere?: true;
   };
-  turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt">;
+  turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt"> & {
+    /**
+     * The run was sent for another computer than the engine's, wherever its bot works now. Absent
+     * from an engine before it.
+     */
+    elsewhere?: boolean;
+    /** That computer's name, to a connection with `manage` alone, while the engine still has it. */
+    computer?: string;
+  };
 }
 
 export const googleScopes = [
@@ -4096,6 +4119,11 @@ export interface DeviceSummary {
   /** Whether a socket of it is open now. */
   connected: boolean;
   /**
+   * A machine's alone: two computers have connected on its join, so nothing new starts there until
+   * it is removed. Absent otherwise.
+   */
+  twoConnected?: true;
+  /**
    * A device's alone: when it last sent the engine anything but the keep-alive `ping`, since the
    * engine started; absent before then.
    */
@@ -4157,6 +4185,19 @@ export interface BotPurged {
   folder?: "trash" | "deleted";
   copy?: { failure: BotFailure; file?: string };
 }
+
+/**
+ * What became of one `bot.create` or `bot.duplicate`, by its command's own id (`bot.created`): made,
+ * still being made, refused or failed with why (`copy` as in `BotPurged`), made and removed since,
+ * or none yet. None yet is never final: the command may still arrive.
+ */
+export type BotCreated =
+  | { state: "made"; botId: string }
+  | { state: "making" }
+  | { state: "refused"; refused: string; copy?: undefined }
+  | { state: "refused"; copy: NonNullable<BotPurged["copy"]> }
+  | { state: "removed" }
+  | { state: "none" };
 
 /**
  * A change to the person's computers a bot asked for, sent to one app of the owner's that said it
@@ -4340,6 +4381,8 @@ export type ServerFrame =
       routineRestore?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
+      /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
+      checksBots?: true;
       /**
        * A call can be started here (`call.start`) and said in (`call` on `message.send`). An app
        * offers a call only after this welcome. An engine with calls off leaves it out, refuses a

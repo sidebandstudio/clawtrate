@@ -138,6 +138,22 @@ export const DESKTOP_PACKAGE_PATHS = [
   ...ENGINE_PACKAGE_PATHS,
 ];
 
+// The Mac's package job also runs the launch check. The gate test follows what that loads.
+export const MACOS_PACKAGE_PATHS = [
+  ...DESKTOP_PACKAGE_PATHS,
+  "playwright.packaged.config.ts",
+  "e2e-packaged/*.ts",
+  "e2e-packaged/first-run/computer.ts",
+  "e2e/global-setup.ts",
+  "e2e/pick-from.ts",
+  "e2e/ports.ts",
+  "e2e/processes.ts",
+  "e2e/run-record.ts",
+  "e2e/setup-sandbox.ts",
+  "e2e-engine/bot-folder.ts",
+  "e2e-engine/handed.ts",
+];
+
 const DESKTOP_TEST_PATHS = [
   "vitest.config.ts",
   "playwright.updates.config.ts",
@@ -203,6 +219,7 @@ const WINDOWS_SHARED = [
 ];
 export const WINDOWS_PACKAGE_PATHS = [
   ...WINDOWS_SHARED,
+  "e2e/pick-from.ts",
   "e2e/ports.ts",
   "e2e-packaged/**",
   "e2e-engine/bot-folder.ts",
@@ -529,7 +546,7 @@ const jobInputs = (globs: readonly string[]) => {
 };
 
 const inMacos = jobInputs(MACOS_PATHS);
-const inMacPackage = jobInputs(DESKTOP_PACKAGE_PATHS);
+const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
 const inWindows = jobInputs(WINDOWS_PATHS);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
@@ -646,6 +663,7 @@ const PHONE_WORKSPACE_TESTS = [
   "apps/mobile/test/**/*.test.ts",
   "packages/ui/test/appearance-paint.test.ts",
   "packages/ui/test/turn-error-row.test.ts",
+  "packages/ui/test/who-answers.test.ts",
   "tools/credits/test/credits.test.ts",
 ];
 // These checks start Playwright for Windows diagnostics or desktop scenes.

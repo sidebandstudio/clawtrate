@@ -53,15 +53,13 @@ test.describe("credits and licenses behaviour", () => {
       "SIL OPEN FONT LICENSE Version 1.1",
     );
 
-    await filter.fill("noVNC");
-    const noVncSummary = settings
+    await filter.fill("pdfjs-dist");
+    const pdfSummary = settings
       .getByTestId("credits-notice-list")
-      .locator("summary", { hasText: "noVNC" });
-    await expect(noVncSummary).toHaveCount(1);
-    await noVncSummary.click();
-    await expect(settings.getByTestId("credits-notice-list")).toContainText(
-      "Mozilla Public License Version 2.0",
-    );
+      .locator("summary", { hasText: "pdfjs-dist" });
+    await expect(pdfSummary).toHaveCount(1);
+    await pdfSummary.click();
+    await expect(settings.getByTestId("credits-notice-list")).toContainText("Apache License");
 
     await filter.fill("zzzz-not-a-package");
     await expect(settings.getByTestId("credits-pane")).toContainText(
