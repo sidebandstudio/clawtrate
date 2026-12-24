@@ -612,6 +612,8 @@ const isRulesNotHeld = (failure: Failure | undefined): boolean =>
 
 /** Name the agent that ran this turn even if the bot later changes subscriptions. */
 function failureLine(agent: string, failure: Failure | undefined): string | undefined {
+  // Only of a session opened for real work.
+  if (failure?.kind === "other" && failure.notKept === true) return CANT_WORK;
   if (failure?.kind === "busy") return `${agentNames[agent] ?? "The agent"} is busy right now`;
   if (failure?.kind !== "auth_required" || !isKnown(agent) || signedInBy(agent) !== "person")
     return undefined;

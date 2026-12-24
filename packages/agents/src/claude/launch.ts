@@ -36,10 +36,10 @@
 //   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`. In a
 //   session that asks every time, or asks first about a tool Claude Code asks about,
 //   `disableAllHooks` too: the hooks and mods set up in Claude Code don't run there, so only the
-//   person's answer counts. The hooks above still do, as an administrator's do; in the second, one
-//   that fails blocks the call (`onFailure`). A session that asks every time has
-//   CLAUDE_CODE_DISABLE_CRON in its environment, so nothing Claude Code's own scheduler was given
-//   earlier in the conversation comes due there.
+//   person's answer counts. The hooks above still do, as an administrator's do; in the second, and
+//   in one kept to the bot's folder, one that fails blocks the call (`onFailure`). A session that
+//   asks every time has CLAUDE_CODE_DISABLE_CRON in its environment, so nothing Claude Code's own
+//   scheduler was given earlier in the conversation comes due there.
 // - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
 //   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
 //   but the bot's (`strictMcpConfig`), a running editor and every skill but the bot's own
@@ -47,7 +47,9 @@
 //   one in a skill's text or arguments is only named (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Claude
 //   Code itself refuses a file outside the folder (`blockReadsOutsideWorkingDirectories`), beside
 //   the hook above. The bot waits for each of its helpers and commands, as a turn ends without what
-//   still runs in the background (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`).
+//   still runs in the background (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`). Of Claude Code's own
+//   tools it is given those of `KEPT_TOOLS` alone (`tools`), and each first frame has to say it has
+//   no other (`startedKept`).
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
 //   or environment, and the first prompt waits until Claude Code has taken the server. Its
@@ -97,7 +99,7 @@ import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { heldByEngine, SHELL_TOOLS } from "../rules.ts";
-import { foldersAbove, ownSkills } from "./asks.ts";
+import { foldersAbove, KEPT_TOOLS, ownSkills } from "./asks.ts";
 
 /**
  * Whether each call of the engine's own tool carries the engine's ticket from Claude Code, put in
@@ -396,6 +398,7 @@ export function queryOptions(
     ...(input.ownFolderOnly === true && {
       verbatimPrompts: true,
       strictMcpConfig: true,
+      tools: [...KEPT_TOOLS],
       skills: ownSkills(input.cwd),
     }),
     permissionMode,
@@ -409,7 +412,7 @@ export function queryOptions(
         ? callbacks.beforeTool
         : undefined,
       callbacks.ticketTool,
-      askFirst.length > 0,
+      askFirst.length > 0 || input.ownFolderOnly === true,
     ),
     stderr: callbacks.stderr,
     includePartialMessages: true,
@@ -547,6 +550,16 @@ export function startedLimited(
     init.permissionMode === "dontAsk"
   );
 }
+
+/**
+ * Whether the program's first frame says it started with no tool but those of `KEPT_TOOLS` and the
+ * engine's own, those of the tool server named `engine`. It may have fewer.
+ */
+export const startedKept = (init: SDKSystemMessage, engine: string | undefined): boolean =>
+  Array.isArray(init.tools) &&
+  init.tools.every(
+    (tool) => KEPT_TOOLS.has(tool) || (engine !== undefined && tool.startsWith(`mcp__${engine}__`)),
+  );
 
 /**
  * The options of the query a look opens only to ask for the models: Claude Code's own and the

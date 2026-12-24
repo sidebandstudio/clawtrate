@@ -12,9 +12,12 @@ import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import {
   APPROVAL_PATH_MAX_CHARS,
   Asks,
+  KEPT_TOOLS,
+  NOT_KEPT_TOOL,
   NOT_OWN_SKILL,
   OUTSIDE_FOLDER,
   ownSkills,
+  QUIET_TOOLS,
   SKILL_COMMAND_ASKS,
 } from "../../src/claude/asks.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
@@ -766,7 +769,7 @@ describe("the hook before each tool is used, when asking", () => {
       ],
       ["WebFetch", { url: "https://example.com" }, { kind: "tool", tool: "WebFetch" }],
       ["WebSearch", { query: "lunch" }, { kind: "tool", tool: "WebSearch" }],
-      ["TaskStop", { task_id: "b1" }, { kind: "tool", tool: "TaskStop" }],
+      ["Agent", { prompt: "Plan", isolation: "worktree" }, { kind: "tool", tool: "Agent" }],
     ] as const;
     const kept = keptToFolder(at);
     const ordinary = askingEveryTime(at);
@@ -818,7 +821,6 @@ describe("the hook before each tool is used, when asking", () => {
       ["Glob", { pattern: join(at, "notes", "*.md") }],
       ["Grep", { pattern: "a../b" }],
       ["Grep", { pattern: "a", path: at }],
-      ["LSP", { operation: "hover", filePath: "notes/a.md" }],
     ];
     const outside: [string, Record<string, unknown>][] = [
       ["Read", { file_path: h.engine }],
@@ -847,7 +849,6 @@ describe("the hook before each tool is used, when asking", () => {
       ["Grep", { pattern: "a", path: join(h.engine, "..") }],
       ["Grep", { pattern: "a", path: "out" }],
       ["Grep", { pattern: "a", path: h.own }],
-      ["LSP", { operation: "hover", filePath: h.engine }],
     ];
     for (const [tool, input] of inside) {
       const said = await asks.beforeTool("turn-1", hookInput(at, tool, input));
@@ -1040,13 +1041,10 @@ describe("the hook before each tool is used, when asking", () => {
     const calls: [string, Record<string, unknown>][] = [
       ["Write", { file_path: join(at, "notes.md"), content: "x" }],
       ["Edit", { file_path: join(at, "notes.md"), old_string: "a", new_string: "b" }],
-      ["NotebookEdit", { notebook_path: join(at, "n.ipynb"), new_source: "x" }],
       ["Bash", { command: "git status" }],
       ["Bash", { command: "git status", run_in_background: true }],
       ["WebFetch", { url: "https://example.com/menu", prompt: "What is on it?" }],
       ["WebSearch", { query: "lunch menu" }],
-      ["mcp__mail__send", { to: "kit@example.com" }],
-      ["MadeUpTool", { anything: true }],
       ["Agent", { ...HELP, isolation: "worktree" }],
     ];
     let n = 200;
@@ -1085,6 +1083,84 @@ describe("the hook before each tool is used, when asking", () => {
       for (const by of HELPERS)
         expect(await asks.beforeTool("turn-1", hookInput(at, tool, input, by)), tool).toEqual(said);
     }
+  });
+
+  it("#4187: a session kept to the bot's folder refuses a tool that isn't on its list, one nobody named yet and one of another server, with no card, for the bot and a helper", async () => {
+    const at = folder();
+    const { asks, stand } = keptToFolder(at);
+    const other = { mcp_server: { name: "mail", source: "user" } };
+    const calls: [string, Record<string, unknown>, Record<string, unknown>?][] = [
+      ["NotebookEdit", { notebook_path: join(at, "n.ipynb"), new_source: "x" }],
+      ["Monitor", { command: "tail -f log" }],
+      ["CronCreate", { prompt: "Plan" }],
+      ["MadeUpTool", { anything: true }],
+      ["read", { file_path: join(at, "notes.md") }],
+      ["mcp__mail__send", { to: "kit@example.com" }],
+      ["mcp__clawtrate_2__start_task", { message: "Plan" }],
+      // The engine's name, given by another server.
+      ["mcp__clawtrate__start_task", { message: "Plan" }, other],
+      // Those a session that only asks every time leaves to the program.
+      ...[...QUIET_TOOLS]
+        .filter((tool) => !KEPT_TOOLS.has(tool))
+        .map((tool): [string, Record<string, unknown>] => [tool, {}]),
+    ];
+    expect(calls.map(([tool]) => tool)).toEqual(expect.arrayContaining(["LSP", "TodoWrite"]));
+    let n = 300;
+    for (const [tool, input, from] of calls)
+      for (const by of [{}, ...HELPERS]) {
+        const said = await asks.beforeTool(
+          "turn-1",
+          hookInput(at, tool, input, { ...by, ...from }),
+        );
+        expect(said, tool).toEqual(refusedWith(NOT_KEPT_TOOL));
+        // The callback says the same, whatever the hook did.
+        const more = {
+          ...("agent_id" in by && { agentID: String(by.agent_id) }),
+          ...(from !== undefined && { mcpServer: other.mcp_server }),
+        } as Partial<ToolOptions>;
+        const decision = asks.decide("turn-1", tool, input, { ...options(n++), ...more });
+        expect(await decision, tool).toMatchObject({ behavior: "deny", message: NOT_KEPT_TOOL });
+      }
+    expect(stand.events).toEqual([]);
+  });
+
+  it("#4187: each tool on that list asks or is left to the program as before, and the engine's own are never refused by it", async () => {
+    const at = folder();
+    const { asks, stand } = keptToFolder(at);
+    mkdirSync(join(at, ".claude", "skills", "menus"), { recursive: true });
+    writeFileSync(join(at, ".claude", "skills", "menus", "SKILL.md"), "Plan a menu.");
+    const file_path = join(at, "notes.md");
+    const on: Record<string, [Record<string, unknown>, object]> = {
+      Read: [{ file_path }, {}],
+      Write: [{ file_path, content: "x" }, ASKED],
+      Edit: [{ file_path, old_string: "a", new_string: "b" }, ASKED],
+      Glob: [{ pattern: "*.md" }, {}],
+      Grep: [{ pattern: "a" }, {}],
+      Bash: [{ command: "git status" }, ASKED],
+      PowerShell: [{ command: "git status" }, ASKED],
+      WebFetch: [{ url: "https://example.com" }, ASKED],
+      WebSearch: [{ query: "lunch" }, ASKED],
+      ToolSearch: [{ query: "menu" }, {}],
+      AskUserQuestion: [{ questions: [] }, {}],
+      Skill: [{ skill: "menus" }, {}],
+      Agent: [HELP, {}],
+      Task: [HELP, {}],
+    };
+    expect(Object.keys(on).toSorted()).toEqual([...KEPT_TOOLS].toSorted());
+    for (const by of [{}, ...HELPERS]) {
+      for (const [tool, [input, says]] of Object.entries(on))
+        expect(await asks.beforeTool("turn-1", hookInput(at, tool, input, by)), tool).toEqual(says);
+      for (const tool of ["mcp__clawtrate__start_task", "mcp__clawtrate__made_up"])
+        for (const from of [{}, { mcp_server: { name: "clawtrate", source: "dynamic" } }]) {
+          const call = hookInput(at, tool, {}, { ...by, ...from });
+          expect(await asks.beforeTool("turn-1", call), tool).toEqual({});
+        }
+    }
+    // Its own card, as ever.
+    const asked = asks.decide("turn-1", "mcp__clawtrate__made_up", {}, options(400));
+    expect(stand.events).toMatchObject([{ kind: "approval", status: "open" }]);
+    asks.answer("tool-400", { optionId: "allow_once" });
+    expect(await asked).toMatchObject({ behavior: "allow" });
   });
 
   it("#4187: a session kept to the bot's folder refuses every call while no turn goes on, one that asks nothing too", async () => {

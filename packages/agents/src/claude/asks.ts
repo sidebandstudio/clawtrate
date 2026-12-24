@@ -13,7 +13,8 @@
 // a rule the person or "Always allow" added never lets such a write past it. In a session that
 // asks every time (`asksEveryTime`), that hook puts every call to the person but those of a short
 // list, and refuses what would run later (`#everyTimeSays`). Kept to the bot's folder as well
-// (`ownFolderOnly`), it puts the web to the person too, refuses what lies outside (`#outside`) and
+// (`ownFolderOnly`), it refuses, as the callback does, any tool that is neither one of `KEPT_TOOLS`
+// nor the engine's own, puts the web to the person too, refuses what lies outside (`#outside`) and
 // any call while no turn goes on, and lets one of the program's own helpers start with no card
 // (`startsOwnHelper`): each call of a helper comes through the same hook and callback. A connected
 // tool, a command or a call that goes online the bot asks about before each use (`askFirst`) is put
@@ -140,8 +141,26 @@ export const QUIET_TOOLS: ReadonlySet<string> = new Set([
 export const WEB_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch"]);
 /** Claude Code's tool that starts a helper, an agent beside the bot's own, and its name before. */
 export const HELPER_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
+/**
+ * The tools of Claude Code's own that a session kept to the bot's folder has, a helper's included.
+ * It is started with these alone (`queryOptions`), ended when it says it has another
+ * (`startedKept`), and refused any other as it is called.
+ */
+export const KEPT_TOOLS: ReadonlySet<string> = new Set([
+  READ_TOOL,
+  "Write",
+  "Edit",
+  "Glob",
+  "Grep",
+  ...SHELL_TOOLS,
+  ...WEB_TOOLS,
+  "ToolSearch",
+  ASK_TOOL,
+  "Skill",
+  ...HELPER_TOOLS,
+]);
 /** Claude Code's own helpers. Any other is described by a file, which can give it more. */
-const OWN_HELPERS: ReadonlySet<unknown> = new Set([
+export const OWN_HELPERS: ReadonlySet<unknown> = new Set([
   "general-purpose",
   "Explore",
   "Plan",
@@ -160,7 +179,6 @@ const PLAIN_HELPER = new Set([
 /** Those that read files, each by the argument that says where; for some it can be left out. */
 const PLACE_READ = new Map([
   [READ_TOOL, "file_path"],
-  ["LSP", "filePath"],
   ["Glob", "path"],
   ["Grep", "path"],
 ]);
@@ -176,6 +194,8 @@ const NO_TURN = "No turn is running.";
 export const OUTSIDE_FOLDER = "Only files in this bot's own folder can be read here.";
 /** The same for a skill or command that isn't in the bot's folder. */
 export const NOT_OWN_SKILL = "Only this bot's own skills can be used here.";
+/** The same for a tool that is neither one of `KEPT_TOOLS` nor the engine's own. */
+export const NOT_KEPT_TOOL = "This tool can't be used here.";
 const NOT_LATER =
   "You can't schedule anything with this tool here. Say in your reply what should run later, so a routine can be set up for it.";
 /**
@@ -391,23 +411,30 @@ export class Asks {
   /**
    * What a session that asks every time says of a call: some tools are refused, the engine's own are
    * left to the callback, those of `QUIET_TOOLS` to Claude Code, and every other call, of a tool not
-   * known here too, is put to the person. One kept to the bot's folder also puts the web to the
-   * person, refuses what `#outside` does and any call with no turn, and leaves a helper of the
-   * program's own to start.
+   * known here too, is put to the person. One kept to the bot's folder first refuses any call with
+   * no turn and any tool it doesn't have (`#notKept`). It also puts the web to the person, refuses
+   * what `#outside` does, and leaves a helper of the program's own to start.
    */
   #everyTimeSays(turnId: string | null, call: Called): { deny: string } | "ask" | "leave" {
     if (this.#kept && turnId === null) return { deny: NO_TURN };
     if (call.hook_event_name === "PreSkillShellCommand") return { deny: SKILL_COMMAND_ASKS };
     const tool = call.tool_name;
+    const mcpServer = call.mcp_server;
+    const from = mcpServer && { mcpServer };
+    if (this.#notKept(tool, from)) return { deny: NOT_KEPT_TOOL };
     const refused = REFUSED_TOOLS.get(tool);
     if (refused !== undefined) return { deny: refused };
-    const mcpServer = call.mcp_server;
-    if (this.#engineTool(tool, mcpServer && { mcpServer }) !== undefined) return "leave";
+    if (this.#engineTool(tool, from) !== undefined) return "leave";
     if (this.#kept && WEB_TOOLS.has(tool)) return "ask";
     const outside = this.#outside(tool, call.tool_input, call.cwd);
     if (outside !== undefined) return { deny: outside };
     if (this.#kept && startsOwnHelper(this.#folder, tool, call.tool_input)) return "leave";
     return QUIET_TOOLS.has(tool) ? "leave" : "ask";
+  }
+
+  /** Whether a session kept to the bot's folder doesn't have `tool`: not on its list, nor the engine's. */
+  #notKept(tool: string, options?: Pick<ToolOptions, "mcpServer">): boolean {
+    return this.#kept && !KEPT_TOOLS.has(tool) && this.#engineTool(tool, options) === undefined;
   }
 
   /**
@@ -461,6 +488,8 @@ export class Asks {
   ): Promise<PermissionResult> {
     const toolUseID = options.toolUseID;
     if (turnId === null) return { behavior: "deny", message: NO_TURN, toolUseID };
+    if (this.#notKept(toolName, options))
+      return { behavior: "deny", message: NOT_KEPT_TOOL, toolUseID };
     if (toolName === ASK_TOOL) {
       const questions = readQuestions(input);
       const single = questions.length === 1;
