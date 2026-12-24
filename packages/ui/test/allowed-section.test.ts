@@ -13,6 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { AllowedSection } from "../src/bots/AllowedSection.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { keptRuleRow } from "../src/bots/rule-words.ts";
 import { listDay } from "../src/format.ts";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -149,11 +150,49 @@ describe("#4315: Settings › Allowed without asking", () => {
   it("#4315: says that Claude Code may keep things of its own, also for a bot with nothing else", () => {
     const line = (name: string) =>
       `Claude Code may also keep things you always allowed ${name} in an older Clawtrate. They aren't listed here.`;
-    const under = draw([bot("pip", "Pip", { allowed: [COMMAND], keptAlways: ["claude"] })]).text;
+    // Someone who may not change bots can't have them listed.
+    const scopes = ["read", "operate"];
+    const kept = { keptAlways: ["claude"] };
+    const under = draw([bot("pip", "Pip", { allowed: [COMMAND], ...kept })], scopes).text;
     expect(under.replaceAll("&#x27;", "'")).toMatch(new RegExp(`Remove ${line("Pip")}$`, "u"));
-    const alone = draw([bot("otto", "Otto", { keptAlways: ["claude"] })]);
+    const alone = draw([bot("otto", "Otto", kept)], scopes);
     expect(alone.text.replaceAll("&#x27;", "'")).toBe(`Otto ${line("Otto")}`);
     expect(alone.removes).toEqual([]);
+    // Nor can those of a bot on another computer.
+    expect(draw([bot("otto", "Otto", { ...kept, worksOn: "studio" })]).text).toBe(alone.text);
+  });
+
+  it("#4443: says nothing of what Claude Code kept until its folder was looked in", () => {
+    expect(draw([bot("otto", "Otto", { keptAlways: ["claude"] })]).text).toBe("");
+  });
+
+  it.each([
+    ["Bash(npm test)", "Run a command", "npm test"],
+    ["PowerShell(Get-Date)", "Run a command", "Get-Date"],
+    ["Bash(echo a) (b)", "Run a command", "echo a) (b"],
+    ["WebSearch", "Search the web", "Every search."],
+    ["WebFetch", "Open web pages", "Every site."],
+    ["WebFetch(domain:example.com)", "Open web pages", "Only on example.com."],
+    ["Read", "Read files", "Every file."],
+    ["Grep(//tmp/notes/**)", "Read files", "//tmp/notes/**"],
+  ])("#4443: %s reads as %s", (rule, title, detail) => {
+    expect(keptRuleRow(rule)).toEqual({ title, detail });
+  });
+
+  it.each([
+    ...["Bash", "Bash()", "Bash(npm run *)", "Bash(npm run build:*)", "Bash(echo \\(a\\))"],
+    ...["WebSearch(cats)", "WebFetch(domain:*.example.com)", "WebFetch(domain:)", "WebFetch(a)"],
+    ...[
+      "Read()",
+      "Edit",
+      "Write(notes.md)",
+      "mcp__mail__send",
+      "bash(ls)",
+      "Bash(ls) and more",
+      "",
+    ],
+  ])("#4443: any other rule, such as %j, shows its exact text", (rule) => {
+    expect(keptRuleRow(rule)).toEqual({ title: "Another rule", detail: rule });
   });
 
   it("#4315: a tool named as something every object has reads as any other tool", () => {
