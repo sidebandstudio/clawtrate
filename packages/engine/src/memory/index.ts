@@ -25,6 +25,7 @@ import {
   writeBotFile,
 } from "../bots/index.ts";
 import {
+  asMessage,
   BotError,
   codeOf,
   hashText,
@@ -59,6 +60,8 @@ export interface MemoryPlace {
    * change of something there is refused saying so, not as one that is gone.
    */
   readonly shutProfile?: string;
+  /** Why a chat's notes aren't changed for whoever asks, by its task; undefined where they are. */
+  readonly cantNote?: (taskId: string) => string | undefined;
   /** Runs each write of a memory file, `file` in `scope`: the bot's own, from its session's call. */
   saving?(file: string, scope: MemoryScope, save: () => void): void;
 }
@@ -196,6 +199,12 @@ function look(
   return found;
 }
 
+/** Refuses a change of the notes of a chat that isn't theirs who asks (`cantNote`). */
+function heldNotes(place: MemoryPlace, { taskId }: MemoryFile): void {
+  const why = taskId === undefined ? undefined : place.cantNote?.(taskId);
+  if (why !== undefined) throw new BotError("invalid", asMessage(why));
+}
+
 /**
  * Changes one file as `source`, from its text as looked at now: `edit` gives the new text, or
  * undefined to leave it. Refused, with nothing written, when the file changed meanwhile.
@@ -211,6 +220,7 @@ function change(
   const before = look(place, botId, file);
   const next = edit(before.text);
   if (next === undefined || next === before.text) return;
+  heldNotes(place, file);
   const save = () => write(place, botId, file, next, before.hash);
   if (place.saving === undefined) save();
   else place.saving(file.path, file.scope, save);
@@ -1291,12 +1301,14 @@ export function listMemory(
     }
     const { text, time } = found;
     const kept = place.record.memoryRows().kept(key);
+    const shut = file.taskId !== undefined && place.cantNote?.(file.taskId) !== undefined;
     return memoryItems(text).map((item): MemoryEntry => {
       const known = kept.get(item.text);
       return {
         id: itemId(key, item.text),
         scope: file.scope,
         ...(file.taskId === undefined ? {} : { taskId: file.taskId }),
+        ...(shut && { cantChange: true as const }),
         file: file.path,
         text: item.text,
         source: known?.source ?? { by: "earlier" },
@@ -1444,6 +1456,7 @@ export function writtenByPerson<T>(
 ): T {
   const file = memoryFileAt(path);
   if (file === undefined) return write();
+  heldNotes(place, file);
   try {
     look(place, botId, file);
   } catch {

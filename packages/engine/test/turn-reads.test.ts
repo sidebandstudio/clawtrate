@@ -19,6 +19,8 @@ import { googleAccounts } from "../src/connections/accounts.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { createToolEndpoint, ENGINE_PROTOCOL, type StoredEvent } from "../src/index.ts";
 import { viewEvent } from "../src/older-view.ts";
+import type * as Whose from "../src/devices/whose.ts";
+import type * as Writes from "../src/devices/writes.ts";
 import { OWNERS_CHANGES } from "../src/tools/server.ts";
 import {
   accountsLeftOut,
@@ -35,6 +37,23 @@ import {
 import { googleServer } from "./google-server.ts";
 import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
+
+/**
+ * Whose chat it is, which `who-writes.test.ts` checks, left aside while `on`: for what someone's
+ * words do in a chat once they are there.
+ */
+const anyChat = vi.hoisted(() => ({ on: false }));
+vi.mock("../src/devices/writes.ts", async (original) => {
+  const real = await original<typeof Writes>();
+  const writesIn: typeof Writes.writesIn = (...given) => anyChat.on || real.writesIn(...given);
+  return { ...real, writesIn };
+});
+vi.mock("../src/devices/whose.ts", async (original) => {
+  const real = await original<typeof Whose>();
+  const notWritten: typeof Whose.notWritten = (...given) =>
+    anyChat.on ? undefined : real.notWritten(...given);
+  return { ...real, notWritten };
+});
 
 const DESK = "desk@example.com";
 const BOT = "bot-1";
@@ -650,7 +669,7 @@ it("#3617: a brief on a bot that doesn't ask leaves out the chats with a Member'
   expect(off.read).toMatchObject({ leftOut: 1 });
 });
 
-it("#3617: someone else's typed answer in the owner's chat ends its use of their accounts, said before to whoever answers and once in the chat after", async () => {
+it("#3617: someone else's typed answer in the owner's chat ends its use of their accounts, said once in the chat after", async () => {
   const e = await engine();
   const tokens = ["kit", "sam"].map((person) =>
     addDevice(e.record, e.db, person, ["read", "operate", "manage"]),
@@ -684,9 +703,9 @@ it("#3617: someone else's typed answer in the owner's chat ends its use of their
   const mine = await e.mine();
   const options = [{ id: "1", label: "Friday" }];
   const [first, second, third] = [1, 2, 3].map(() => e.question(mine.turnId, options));
-  expect(await before(kit!, mine.taskId, first!)).toEqual({ name: "Theo", owner: true });
-  // Not to the owner, nor to someone who can't answer.
-  for (const peer of [e.me, sam!]) expect(await before(peer, mine.taskId, first!)).toBeUndefined();
+  // Not said before: only the person whose chat it is answers there.
+  for (const peer of [e.me, kit!, sam!])
+    expect(await before(peer, mine.taskId, first!)).toBeUndefined();
 
   // Choosing one of the bot's own options types nothing: only the rest of the turn does without.
   answers(mine.turnId, first!, { optionId: "1" }, KITS);
@@ -848,15 +867,9 @@ it("#3617: what a bot brings into the owner's chat from someone else's words end
     return { source: taskId, taskId: String(sent.taskId), first: String(sent.payload.messageId) };
   };
   // A chat it starts for them is new, so nothing is taken away there.
-  const { taskId, turnId: running } = await e.mine(KITS);
-  const from = { taskId, turnId: running };
+  const from = await e.mine(KITS).then(({ taskId, turnId }) => ({ taskId, turnId }));
   const startedBy = { botId: BOT, ...from, tool: "start_task" };
   expect(ending(e.commit("task.start", { botId: BOT, text: "Plan", startedBy }))).toEqual([]);
-
-  // Its message to one it started for the owner.
-  const owners = await started("start_task");
-  const write = { botId: BOT, taskId: owners.taskId, text: "Also this", from };
-  expect(ending(e.commit("task.write", write))).toEqual([wroteHere(owners.taskId, "kit")]);
 
   // What comes back to the owner's chat from one where someone else wrote since.
   const asked = await started("message_bot");
@@ -892,7 +905,7 @@ it("#3617: a message someone else sends from the owner's chat to another bot end
   expect(await mine.calendar()).toEqual(refused(readBy("kit")));
 });
 
-it("#3617: the next run of the owner's routine with words someone else changed ends it in the chat it keeps, and says so", async () => {
+it("#3617: the owner's routine with words someone else changed runs in a new chat, and the one it kept goes on using their accounts", async () => {
   const e = await engine();
   addPerson(e.db);
   addPerson(e.db, "kit", "manager");
@@ -908,8 +921,12 @@ it("#3617: the next run of the owner's routine with words someone else changed e
   const { taskId, said } = run();
   expect(said).toEqual([]);
   e.commit("checkin.update", { checkInId, text: "Plan my day" }, KITS);
-  expect(run()).toEqual({ taskId, said: [wroteHere(taskId, "kit")] });
-  expect(run()).toEqual({ taskId, said: [] });
+  const next = run();
+  expect(next.taskId).not.toBe(taskId);
+  expect(next.said).toEqual([]);
+  expect(run()).toEqual(next);
+  e.begin(e.send(taskId, OWNERS));
+  expect(await (await e.session(taskId)).calendar()).toMatchObject(OK);
 });
 
 it("#3617: a press by someone else on a card keeps the owner's accounts out of the rest of its turn alone", async () => {
@@ -933,7 +950,7 @@ it("#3617: a press by someone else on a card keeps the owner's accounts out of t
   expect(await mine.calendar()).toMatchObject(OK);
 });
 
-it("#3617: a routine runs with the owner's accounts until someone else edits its words, which its editor is told before, and an edit of its time or its switch keeps them", async () => {
+it("#3617: a routine runs with the owner's accounts while its words are theirs, and an edit of its time or its switch keeps them", async () => {
   const e = await engine();
   addPerson(e.db);
   addPerson(e.db, "kit", "manager");
@@ -957,8 +974,8 @@ it("#3617: a routine runs with the owner's accounts until someone else edits its
     const { checkIns } = (await ask(peer, "checkins.list", { botId: BOT })) as {
       checkIns: Frame[];
     };
-    expect(checkIns[0]!.editEndsAccounts).toBe(one.editEndsAccounts);
-    return one.editEndsAccounts;
+    expect(checkIns[0]!.cantReword).toBe(one.cantReword);
+    return one.cantReword;
   };
   const run = async () => {
     const { events } = e.commit("checkin.run", { checkInId }, KITS);
@@ -1579,6 +1596,10 @@ describe("#3617: a phone nobody marked", () => {
    * and with a second such phone for `two`.
    */
   async function onPhone({ alone = false, two = false } = {}) {
+    anyChat.on = !alone;
+    onTestFinished(() => {
+      anyChat.on = false;
+    });
     const e = await engine();
     if (!alone) {
       addPerson(e.db);

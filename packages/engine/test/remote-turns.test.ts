@@ -2369,6 +2369,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
           record: (db) => {
             addPerson(db);
             db.exec("UPDATE devices SET person_id = 'sam' WHERE name = 'Sam''s'");
+            db.exec("UPDATE tasks SET person_id = 'sam' WHERE title = 'Plan'");
           },
         },
       );

@@ -137,12 +137,10 @@ it("#3617: everyone's app is told who sent each message and who stopped a run, l
 });
 
 it("#3617: everyone's app is told of a message from a device nobody marked that who sent it isn't known, also as a search finds it", async () => {
-  const { address, unmarked, owner, sam, key } = await team();
+  const { address, unmarked, owner, sam, key } = await team(true, "member", "Hidden plums");
   const nobody = await peer(address, { credential: unmarked });
   await connected(nobody.client);
-  await sam.apply({ type: "openSession", key });
-  await owner.apply({ type: "openSession", key });
-  await say(nobody, key, "Hidden plums");
+  for (const who of [owner, sam, nobody]) await who.apply({ type: "openSession", key });
   const search = { type: "searchMessages", query: "plums", botId: null } as const;
   for (const who of [owner, sam, nobody]) {
     const from = await until(who.client, (state) => said(state, key, "Hidden plums")?.from);

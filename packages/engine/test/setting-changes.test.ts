@@ -1231,7 +1231,7 @@ async function engineWith(
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   const tasks = (await shell()).tasks as Frame[];
-  const taskId = String(tasks.find((each) => each.botId === ada.id && each.isMain)!.id);
+  let taskId = String(tasks.find((each) => each.botId === ada.id && each.isMain)!.id);
   const added = await send(peer, "command", "subscription.add", { agent: "codex", name: "Work" });
   const work = String((added.made as string[])[0]);
   /** A device the record holds, by its token. */
@@ -1276,7 +1276,12 @@ async function engineWith(
     });
   const write = (from: Peer, text: string) =>
     send(from, "command", "message.send", { taskId, text });
-  return { peer, operator, device, taskId, work, shown, ended, open, answer, write };
+  /** Goes on in a new chat of `from`'s: with a team, each person writes only in their own. */
+  const inChatOf = async (from: Peer) => {
+    const made = await send(from, "command", "task.create", { botId: ada.id });
+    taskId = String((made.made as string[])[0]);
+  };
+  return { peer, operator, device, taskId, work, shown, ended, open, answer, write, inChatOf };
 }
 
 const changes = (frame: Frame) =>
@@ -1394,6 +1399,7 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
   ] as const) {
     it(`#3617: a run with ${whose} words changes nothing, and is told so with no card`, async () => {
       const e = await shared("full");
+      await e.inChatOf(e[who]);
       expect(await e.write(e[who], ASK)).toMatchObject({ ok: true });
       const isOpen = (request: Frame) => request.status === "open";
       const shown = await e.shown(
@@ -1424,6 +1430,7 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
       e.plays.set("Change it.", [
         { type: "tool", id: "change", tool, input: input(e.work), tell: true },
       ]);
+      await e.inChatOf(e.kit);
       expect(await e.write(e.kit, "Change it.")).toMatchObject({ ok: true });
       const shown = await e.ended(1);
       expect(shown.requests, tool).toEqual([]);

@@ -918,9 +918,12 @@ describe("#3617: with a team, a bot adds a subscription only for the owner", () 
   ] as const) {
     it(`#3617: a turn with ${whose} words adds no subscription, and is told so with no card`, async () => {
       const e = await shared();
-      expect(await e.say(ADD, { by: e[who] })).toMatchObject({ ok: true });
+      // In a chat of their own: with a team, each person writes only there.
+      const { made } = await send(e[who], "command", "task.create", { botId: e.botId });
+      const chat = String((made as string[])[0]);
+      expect(await e.say(ADD, { by: e[who], in: chat })).toMatchObject({ ok: true });
       const over = turnsEnded(1);
-      const shown = await e.when((each) => over(each) || openCard(each) !== undefined);
+      const shown = await e.when((each) => over(each) || openCard(each) !== undefined, chat);
       expect(shown.requests).toEqual([]);
       expect(refusal(shown, "side")).toBe(ADD_REFUSALS.notTheOwner);
       expect(await e.names()).toEqual([]);
