@@ -2,7 +2,14 @@
 // side ends it; and it keeps its own rules. Two engines on one computer, each in a home of its own.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getEventListeners } from "node:events";
-import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:https";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -50,7 +57,16 @@ import {
 import { CALL_SCOPES, COMMAND_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
 import { ARCHIVED } from "../src/turns/commands.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  freePort,
+  manualClock,
+  owner,
+  SECRET,
+  serve,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const NAME = "Spare laptop";
 const DEVICE_SCOPES = ["read", "operate", "manage"];
@@ -99,7 +115,8 @@ const pair = (port: number, code: string) => hello(port, { pair: { code, name: "
 
 /** The home: an engine's server and its owner. */
 async function home(record = testRecord(), clock = manualClock(), port?: number) {
-  const server = await serve(record, { clock, ...(port !== undefined && { port }) });
+  // A home that starts again on its port finds it: no other test's server is given it meanwhile.
+  const server = await serve(record, { clock, port: port ?? (await freePort()) });
   const me = await owner(server.port);
   return { record, clock, server, me, port: server.port, address: `ws://127.0.0.1:${server.port}` };
 }
@@ -184,6 +201,7 @@ async function engineAt(
     env: {},
     clock,
     ...(computer && { computer }),
+    ...(!existsSync(engineHome) && { port: await freePort() }),
   });
   onTestFinished(() => running.close());
   return { running, clock, me: await owner(running.port) };

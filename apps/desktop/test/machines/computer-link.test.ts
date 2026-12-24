@@ -367,10 +367,10 @@ it("#4124: a link whose key fits and whose address is somewhere else isn't used 
   // Another port on the computer that made it: nothing is dialled there.
   expect(await runtime.connect(link({ port: 1 }))).toEqual(NOT_REACHED);
   expect(over).toEqual([]);
-  // An address of its own: a link for that address alone, as any is.
+  // An address of its own: a link for that address alone, as any is, whose engine first shows its key.
   const host = "box.example.invalid";
   expect(await runtime.connect(link({ host }))).toEqual({ kind: "unreachable", name: host });
-  expect(dialled).toEqual([`wss://${host}/ws`]);
+  expect(dialled).toEqual([`wss://${host}/key`]);
   expect(over).toEqual([]);
   expect(await isUnused(box, code)).toBe("yes");
 });

@@ -23,6 +23,7 @@
 // task that waits for an answer brings its card into view once, unless the reader
 // moved first, and a question that comes while the chat is open moves nothing. A
 // card's own field that has the focus is kept above the keyboard.
+// With a team, someone else's name stands over the first of their messages in a row (`withTeam`).
 // Touching and holding a message offers its actions, its reactions show under it, and
 // a reply names what it answers (`MessageActions`). The message being replied to lives
 // while the chat is open on that task and gateway; sending, Clear or leaving drops it.
@@ -234,6 +235,7 @@ import { runUnfolds, withRunActivity, type ConversationRow } from "../presentati
 import {
   othersRows,
   withOutgoing,
+  withTeam,
   type OutgoingRow,
   type ShownRow,
 } from "../presentation/outbox.ts";
@@ -258,6 +260,7 @@ function redactRow(
       caption: row.caption && redact(row.caption),
       reason: row.reason && redact(row.reason),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
+      ...(row.named === undefined ? {} : { named: redact(row.named) }),
     };
   if (row.kind === "thought")
     return {
@@ -285,6 +288,7 @@ function redactRow(
       text: redact(row.text),
       ...(row.question === undefined ? {} : { question: redact(row.question) }),
       files: row.files.map((file) => ({ ...file, fileName: redact(file.fileName) })),
+      ...(row.named === undefined ? {} : { named: redact(row.named) }),
     };
   if (row.kind === "files")
     return { ...row, files: row.files.map((file) => ({ ...file, name: redact(file.name) })) };
@@ -416,6 +420,23 @@ function MessageOut({
       note={shelf?.notes.get(row.id) ?? null}
       onAction={(command) => shelf?.act(row.id, command)}
     />
+  );
+}
+
+/**
+ * With a team, who sent someone else's message, small over the first of theirs in a row, as the
+ * desktop's chat names them; VoiceOver reads it before the message.
+ */
+function SentBy({ name }: { name: string }) {
+  return (
+    <Txt
+      testID="message-from"
+      size={S["text-xs"]}
+      color="text-muted"
+      style={{ textAlign: "right", paddingHorizontal: 14, marginBottom: 4 }}
+    >
+      {name}
+    </Txt>
   );
 }
 
@@ -631,6 +652,7 @@ function RowView({
             row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
           )}
           {row.quotes && <SentReplyQuotes messageKey={row.id} quotes={row.quotes} />}
+          {row.named !== undefined && <SentBy name={row.named} />}
         </>
       );
       if (row.files.length === 0)
@@ -678,6 +700,7 @@ function RowView({
       return (
         <ThreadLinksContext.Provider value={null}>
           <OutboxQuote env={actions} messageId={row.id} />
+          {row.named !== undefined && <SentBy name={row.named} />}
           <MessageOut row={row} taskKey={taskKey} onScreen={onScreen} shelf={shelf} />
         </ThreadLinksContext.Provider>
       );
@@ -1369,24 +1392,27 @@ export function Chat({
     !elsewhere(opened, gatewayStamp(state.connection));
   const shownRows = transcript
     ? withQuestions(
-        withOutgoing(
-          chatRows(task, transcript, bot.name, now, fresh, redact, {
-            showThinking: thinkingHere,
-            writes: sends,
-            bots: state.bots,
-            on: machine,
-            mac: allowedOn(state.connection),
-            modelChanges: visibleChanges,
-          }),
-          transcript,
-          online,
-          bot.name,
-          sends,
-          here,
-          state.bots,
-          machine,
-          runningTurn(runtime.work?.record(task.key))?.steers !== false,
-          state.workMachines,
+        withTeam(
+          withOutgoing(
+            chatRows(task, transcript, bot.name, now, fresh, redact, {
+              showThinking: thinkingHere,
+              writes: sends,
+              bots: state.bots,
+              on: machine,
+              mac: allowedOn(state.connection),
+              modelChanges: visibleChanges,
+            }),
+            transcript,
+            online,
+            bot.name,
+            sends,
+            here,
+            state.bots,
+            machine,
+            runningTurn(runtime.work?.record(task.key))?.steers !== false,
+            state.workMachines,
+          ),
+          bot,
         ).map((row) =>
           scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
         ),

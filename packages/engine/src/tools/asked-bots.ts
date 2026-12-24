@@ -7,6 +7,7 @@ import {
   botGoesLine,
   FOLDER_LINE,
   leadLine,
+  onlyCopyLine,
   saidElsewhereLine,
   TASKS_STAY,
 } from "../bots/delete-words.ts";
@@ -111,7 +112,7 @@ export const copyBot = defineTool({
  */
 function deleteCard(
   { record }: ToolContext,
-  { id, name }: BotRow,
+  { id, name, arriving }: BotRow,
 ): Pick<SettingWords, "card" | "whole"> {
   const bot = nameInLine(name);
   const read = record.readers()["bot.teams"]!({ botId: id }) as { value: { teams: BotTeamLeft[] } };
@@ -125,8 +126,8 @@ function deleteCard(
   const stays = [TASKS_STAY, FOLDER_LINE, saidElsewhereLine(bot)];
   return {
     card:
-      `Delete ${bot}? It leaves your sidebar with its tasks and routines. Its folder stays on this ` +
-      "computer, and you can undo this from this chat on your computer.",
+      `Delete ${bot}? ${arriving ? `${onlyCopyLine(bot)} ` : ""}` +
+      "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer.",
     whole: [
       ...leads.map((team) => leadLine(bot, { team: team.name, chats: team.chats })),
       list("What goes", goes),

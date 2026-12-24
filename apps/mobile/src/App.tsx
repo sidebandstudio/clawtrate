@@ -27,6 +27,7 @@ import {
 } from "@react-navigation/native-stack";
 import { rowTime } from "../../../packages/ui/src/format.ts";
 import { canOperate } from "../../../packages/ui/src/access.ts";
+import { makesBots } from "../../../packages/ui/src/whose.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { setSetupAskHandler } from "../../../packages/ui/src/bots/setup-ask.ts";
 import {
@@ -852,8 +853,10 @@ function Screens({
   const newBot = () => {
     if (!multiple) return nav.dispatch(StackActions.push("newBot"));
     const available = (each: Runtime) => {
-      const { connection } = each.client.state;
-      return connection.status === "connected" && canOperate(connection);
+      const { state } = each.client;
+      return (
+        state.connection.status === "connected" && canOperate(state.connection) && makesBots(state)
+      );
     };
     const choices = machines.filter(available);
     if (!choices.length) return;

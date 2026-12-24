@@ -6,7 +6,7 @@
 // Connect, sign-ins, lock, Clear order and View more are no longer in New bot or a bot's settings.
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
-import { holdFrames, onEngine, releaseFrames } from "./bots-helpers.ts";
+import { holdFrames, onEngine, releaseFrames, tabRightAfter } from "./bots-helpers.ts";
 import { contextFor, NOW, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -139,6 +139,21 @@ test("F-472: with focus left alone, the Runs on step's heading takes it as the s
   await page.getByRole("button", { name: "Next" }).click();
   await releaseFrames(page);
   await expect(page.getByRole("heading", { name: "Runs on", level: 2 })).toBeFocused();
+});
+
+test("#531: Tab pressed right after New bot changes step stays where it went, on and back", async ({
+  page,
+}) => {
+  await openFixture(page, ADMIN, "light");
+  await page.getByTestId("plus").click();
+  const name = page.getByRole("textbox", { name: "Name" });
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await name.focus();
+  const heading = page.getByRole("heading", { name: "Runs on", level: 2 });
+  await tabRightAfter(page, () => page.keyboard.press("Enter"), heading);
+  await page.getByRole("button", { name: "Back to the picture" }).focus();
+  await tabRightAfter(page, () => page.keyboard.press("Enter"), name);
+  await expect(page.getByRole("combobox", { name: "Choose a job" })).toBeFocused();
 });
 
 test("F-472: Create writes the bot on the account chosen, with its model and effort, then opens it", async ({

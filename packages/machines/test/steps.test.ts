@@ -674,6 +674,20 @@ describe("connect", () => {
     }
   });
 
+  it("#4551: hands on the engine's key as pair says it, and refuses one no engine writes", async () => {
+    const made = { code: CODE, expiresAt: EXPIRES, port: 4790, engineId: ENGINE_ID };
+    const key = "A".repeat(43);
+    const told = async (reply: object) =>
+      connect(
+        fakeTransport(connectTable({ stdout: `${RUNNING}\n` }, json({ ...made, ...reply }))),
+        "box",
+      );
+    expect(await told({ key })).toMatchObject({ state: "connected", code: CODE, key });
+    expect(await told({})).not.toHaveProperty("key");
+    for (const malformed of ["", "short", `${key}A`, 7, null])
+      expect(await told({ key: malformed })).toEqual({ state: "connect-failed", at: "pair" });
+  });
+
   it("keeps a version that is not a release's out", async () => {
     const status = { stdout: `${JSON.stringify({ ...JSON.parse(RUNNING), version: "source" })}\n` };
     expect(await connect(fakeTransport(connectTable(status)), "box")).toMatchObject({

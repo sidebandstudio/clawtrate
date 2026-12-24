@@ -67,6 +67,7 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "active-run" ||
   kind === "undo-blocked" ||
   kind === "undo-unfinished" ||
+  kind === "undo-unknown" ||
   kind === "group-unavailable"
     ? kind
     : undefined;

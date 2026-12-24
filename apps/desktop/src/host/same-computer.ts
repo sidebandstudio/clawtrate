@@ -150,6 +150,8 @@ const openSocket = (url: string, host?: string): EngineSocket =>
 /**
  * Dials engines for `withOtherComputer`. `home`: the folder of this computer's own background
  * engine. A computer saved without its engine's id is that engine by its port; so is a setup code's.
+ * An engine at any other address first shows its key, the code's or else the one kept, where there
+ * is one. This computer's own is known by its control socket.
  */
 export function dialSameComputer(options: {
   home: string;
@@ -158,8 +160,11 @@ export function dialSameComputer(options: {
   lookMs?: number;
 }): Dial {
   const { home, open = openSocket, platform = process.platform, lookMs = LOOK_MS } = options;
-  return (url, kept, key) => {
-    if (!reachesThisComputer(url)) return open(url);
+  return (url, kept, key, found) => {
+    if (!reachesThisComputer(url)) {
+      const its = key ?? kept?.key;
+      return its === undefined ? open(url) : keyedSocket(open(keyUrl(url)), its, found);
+    }
     const address = new URL(url);
     const { host, port, protocol } = address;
     const wanted = Number(port || (protocol === "wss:" ? 443 : 80));

@@ -88,6 +88,13 @@ describe("a bot's change to one of the person's settings, in an open task", () =
     expect(drawn(snapshot(line("c1", WORK[0])))).toEqual(shown);
   });
 
+  it("#3873: a change of an app's own setting says whether its Undo is this person's", () => {
+    for (const yours of [true, false])
+      expect(
+        drawn(snapshot(line("c1", WORK[0], { setting: "app-setting:d1/theme", yours }))),
+      ).toMatchObject([{ setting: "app-setting", yours }]);
+  });
+
   it("#3873: a newer change of the setting takes Undo away, live and in a later snapshot", () => {
     const replaced = event(11, "setting.replaced", "p1", { messageId: "m-c1", by: "p1" });
     const shown = [

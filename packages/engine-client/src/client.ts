@@ -28,6 +28,7 @@ import {
   KNOWN_AGENTS,
   type BotAgent,
   type BotPurged,
+  type AppSettingsRequest,
   type ClientFrame,
   type ComputersRequest,
   type DevicePaired,
@@ -75,6 +76,7 @@ import type { HostClient } from "./host.ts";
 import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
+import { PIN_PATTERN } from "./link.ts";
 import { keepRoutines } from "./commands/routines.ts";
 import { createRequests, NOT_CONNECTED, type Committed, type Went } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket, type MarkEnd } from "./socket.ts";
@@ -357,6 +359,8 @@ export interface EngineClient extends HostClient {
   bot(botId: string): ShellBot | undefined;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /** The engine's own key, as its welcome on this connection named it; null when it named none. */
+  readonly engineKey: string | null;
   /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
   toldLimits(): boolean;
   /**
@@ -402,6 +406,14 @@ export interface EngineClient extends HostClient {
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void,
     actions: readonly string[],
   ): () => void;
+  /**
+   * The same for the settings this app keeps on its own device (#3873), named in `settings`: the
+   * engine asks only the app a person's own message came from. Said whoever's app this is.
+   */
+  carryAppSettings(
+    listener: (request: AppSettingsRequest, answer: (value: unknown) => void) => void,
+    settings: readonly string[],
+  ): () => void;
   /** The engine's own update from the app, as `engineUpdate` in the state shows it. */
   readonly engineUpdate: EngineUpdates;
 }
@@ -412,6 +424,9 @@ const KINDS_CALL_ID = "kinds-read";
 /** The ids of the calls that carry a change to the person's computers; their answers aren't waited for. */
 const CARRY_CALL_ID = "computers-carry";
 const ANSWER_CALL_ID = "computers-answer";
+/** The ids of the calls that carry a change to the app's own settings, the same way. */
+const APP_CARRY_CALL_ID = "app-settings-carry";
+const APP_ANSWER_CALL_ID = "app-settings-answer";
 /** The id of each `task.unseen` call; its answer is not waited for. */
 const UNSEEN_CALL_ID = "task-unseen";
 /** The id of each `device.here` call; its answer is not waited for. */
@@ -499,6 +514,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void;
     actions: readonly string[];
   } | null = null;
+  /** Who changes this app's own settings for a bot, while one does (`carryAppSettings`). */
+  let appCarrier: {
+    listener: (request: AppSettingsRequest, answer: (value: unknown) => void) => void;
+    settings: readonly string[];
+  } | null = null;
+  const sayCarriesApp = () => {
+    if (appCarrier === null || socket === null || !ready) return;
+    const payload = { appSettings: [...appCarrier.settings] };
+    send({ t: "call", id: APP_CARRY_CALL_ID, kind: "connection.understands", payload });
+  };
   /**
    * Whether the engine knows this app as another person's than its original owner: it says nothing
    * of the person's computers there. For a device, unknown until the connection's first shell.
@@ -515,7 +540,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** The engine this client last spoke to: what it holds is that engine's. */
   let engineId: string | null = null;
   /** What that engine last said of its computer, and how its name is shown (`computersBeside`). */
-  let said: Pick<Welcome, "scopes" | "computer"> | null = null;
+  let said: Pick<Welcome, "scopes" | "computer" | "key"> | null = null;
   let shown = shownComputer;
   let socket: EngineSocket | null = null;
   let ready = false;
@@ -773,6 +798,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         joinWaiting = false;
         anothers = device ? undefined : false;
         sayCarries();
+        sayCarriesApp();
         send({ t: "follow", stream: "shell", ...(frame.botTeams && { botTeams: true as const }) });
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
@@ -959,20 +985,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "computers.request": {
         // All of it, so the app refuses a request with a field it doesn't expect.
         const { t: _, ...request } = frame;
-        const { requestId } = request;
-        const on = socket;
-        const answer = (value: unknown) => {
-          // Only on the connection it came on: the engine takes it from no other.
-          if (socket !== on || !ready) return;
-          send({
-            t: "call",
-            id: ANSWER_CALL_ID,
-            kind: "computers.answer",
-            payload: { requestId, answer: value as Payload },
-          });
-        };
+        const answer = answerTo(request.requestId, ANSWER_CALL_ID, "computers.answer");
         if (carrier === null || anothers !== false) return answer({ refused: "not-allowed" });
         carrier.listener(request, answer);
+        return;
+      }
+      case "app-settings.request": {
+        const { t: _, ...request } = frame;
+        const answer = answerTo(request.requestId, APP_ANSWER_CALL_ID, "app-settings.answer");
+        if (appCarrier === null) return answer({ refused: "not-allowed" });
+        appCarrier.listener(request, answer);
         return;
       }
       case "device.mark.ended":
@@ -1280,6 +1302,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return store.get();
     },
     handlingEvent: () => live,
+    get engineKey() {
+      const key: unknown = ready ? said?.key : undefined;
+      return typeof key === "string" && PIN_PATTERN.test(key) ? key : null;
+    },
     async start() {},
     async savedSettings(): Promise<ConnectionSettings | null> {
       return address === null ? null : { url: address, token: null };
@@ -1703,8 +1729,26 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (carrier === own) carrier = null;
       };
     },
+    carryAppSettings(listener, settings) {
+      const own = { listener, settings };
+      appCarrier = own;
+      sayCarriesApp();
+      return () => {
+        if (appCarrier === own) appCarrier = null;
+      };
+    },
     engineUpdate: updates,
   };
+
+  /** What answers the engine's request `requestId`, only on the connection it came on. */
+  function answerTo(requestId: string, id: string, kind: string): (value: unknown) => void {
+    const on = socket;
+    return (value) => {
+      // The engine takes it from no other.
+      if (socket !== on || !ready) return;
+      send({ t: "call", id, kind, payload: { requestId, answer: value as Payload } });
+    };
+  }
 
   /** Each followed task starts again as loading, as on another engine. */
   function openTranscripts(): Record<string, Transcript> {

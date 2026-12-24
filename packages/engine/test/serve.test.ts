@@ -65,7 +65,15 @@ import {
 } from "../src/tunnel/tunnel.ts";
 import type { ServerOwner } from "../src/server.ts";
 import { FILE_NOT_REMOVED_LINE } from "../src/tools/files.ts";
-import { connect, heldAfter, manualClock, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  freePort,
+  heldAfter,
+  manualClock,
+  SECRET,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 import { EARLY_GOOGLE_FILE } from "../src/connections/mac.ts";
 import type { GoogleOptions } from "../src/connections/accounts.ts";
 import { EARLY_BUILD, googleFrom } from "./google-module.ts";
@@ -229,15 +237,6 @@ async function serveIn(
     await serving.closed;
   };
   return { ...serving, out, stop: stopped, launches };
-}
-
-/** A port nothing listens on just now. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise((resolve) => server.close(resolve));
-  return port;
 }
 
 /** The pin of the engine's key in a home. */
@@ -1263,7 +1262,8 @@ describe("the local network through the control socket", () => {
 
   it("lan on listens, pair gives a link with the pin, and lan off and sharing off turn it off", async () => {
     const { personHome, home } = homes();
-    const { lan } = lanStand();
+    // It closes its listener and opens it again on the same port: one no other test's server is given.
+    const lan = { ...lanStand().lan, firstPort: await freePort() };
     await serveHere(personHome, home, { lan });
     const ask = (request: string) =>
       askControl(home, { request } as never, process.platform) as Promise<Record<string, unknown>>;

@@ -19,6 +19,7 @@ import {
 } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import type { AskEnd, Change, ComputerAsking } from "./computer-asks.ts";
+import { onEachHome } from "./home-clients.ts";
 import type { MachinesRuntime, MachineTries } from "./machines.ts";
 
 /** Which engine asked: this Mac's own, or one on another computer this app is connected to. */
@@ -577,7 +578,7 @@ export function carryOn(
   };
 }
 
-/** Whether a try's failure needs the person: a password, or a key that is new or changed. */
+/** Whether a try's failure needs the person: a password, or a key that is new, changed or gone. */
 const needsPerson = (failed: MachineResult | MachineTries["failed"] | undefined): boolean => {
   if (!failed) return false;
   // Why the app stopped trying by itself: `ssh` can't get in until the person does something.
@@ -586,6 +587,7 @@ const needsPerson = (failed: MachineResult | MachineTries["failed"] | undefined)
     failed.state === "host-unknown" ||
     failed.state === "key-not-kept" ||
     failed.state === "sign-in-failed" ||
+    failed.state === "key" ||
     (failed as { hostKey?: unknown }).hostKey === true
   );
 };
@@ -694,7 +696,7 @@ export function computersHere(
       const home = homeOf(id);
       if (home === undefined) return { refused: "not-found" };
       if (home.connected) return { outcome: "connected", name };
-      if (home.ended) return { outcome: "needs-person", name };
+      if (home.ended || home.keyFound) return { outcome: "needs-person", name };
       // Its client dials no more by itself, so there is nothing to wait for.
       return status() === "error" || status() === "disconnected" ? away() : undefined;
     }, away);
@@ -864,38 +866,16 @@ export function computersHere(
 export function carryComputers(runtime: MachinesRuntime, asking: ComputerAsking): () => void {
   const here = computersHere(runtime);
   const limit = againLimit();
-  const carrying = new Map<EngineClient, () => void>();
-  const look = () => {
-    const homes = runtime.homeClients();
-    const clients = new Set(homes.values());
-    for (const [client, stop] of carrying)
-      if (!clients.has(client)) {
-        stop();
-        carrying.delete(client);
-      }
-    for (const [id, client] of homes) {
-      if (carrying.has(client)) continue;
-      const elsewhere: Elsewhere = {
-        ...{ asking, limit, id },
-        name: () => here.shown().find((home) => home.id === id)?.name ?? "another computer",
-        whenGone: (gone) =>
-          client.store.subscribe(({ connection }) => {
-            if (connection.status !== "connected") gone();
-          }),
-      };
-      carrying.set(
-        client,
-        client === runtime.local
-          ? carryOn(client, "this-mac", here)
-          : carryOn(client, "elsewhere", here, limit, elsewhere),
-      );
-    }
-  };
-  const unsubscribe = runtime.client.store.subscribe(look);
-  look();
-  return () => {
-    unsubscribe();
-    for (const stop of carrying.values()) stop();
-    carrying.clear();
-  };
+  return onEachHome(runtime, (client, id) => {
+    if (client === runtime.local) return carryOn(client, "this-mac", here);
+    const elsewhere: Elsewhere = {
+      ...{ asking, limit, id },
+      name: () => here.shown().find((home) => home.id === id)?.name ?? "another computer",
+      whenGone: (gone) =>
+        client.store.subscribe(({ connection }) => {
+          if (connection.status !== "connected") gone();
+        }),
+    };
+    return carryOn(client, "elsewhere", here, limit, elsewhere);
+  });
 }

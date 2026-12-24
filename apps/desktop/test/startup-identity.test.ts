@@ -420,6 +420,8 @@ vi.mock("../src/host/runtime.ts", async () => {
             onDeviceMarked: () => () => {},
             // What a bot asks of the person's computers, carried out by the app (#3873).
             carryComputers: () => () => {},
+            // What a bot asks of the app's own settings, carried out by the app (#3873).
+            carryAppSettings: () => () => {},
           }),
           info: {},
           policy: watched("policy", {}),

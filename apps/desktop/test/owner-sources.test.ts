@@ -28,8 +28,15 @@ const ALLOWED: Record<string, string> = {
     "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
   "apps/desktop/src/host/computer-requests.ts:carryOn>running":
     "at most one entry for each kind of change (TURN_OF), out again once it has ended",
-  "apps/desktop/src/host/computer-requests.ts:carryComputers>carrying":
+  "apps/desktop/src/host/home-clients.ts:onEachHome>attached":
     "one entry for each engine client the app holds, gone with that client",
+  // What the app keeps of its own settings a bot changes (#3873).
+  "apps/desktop/src/host/app-settings.ts:carryOn>kept":
+    "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
+  "apps/desktop/src/host/app-settings.ts:pageSettings>waiting":
+    "one entry for each request the page was asked, gone once it answered or its time was over",
+  "packages/core/src/app-settings.ts:PAGE_SETTINGS":
+    "static, the settings the app's page changes for a bot",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
@@ -252,6 +259,10 @@ const ALLOWED: Record<string, string> = {
     "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
   "apps/desktop/src/main/speech-request.ts:TOO_FAST":
     "static, the services' codes for a pace that is too fast",
+  "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.bots":
+    "static, an empty list copied on write",
+  "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.tasks":
+    "static, an empty list copied on write",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
@@ -483,6 +494,8 @@ describe("the source keeps no collection outside the registry", () => {
   found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
   found.push(...scanFile(`${root}apps/desktop/src/host/computer-requests.ts`, root));
   found.push(...scanFile(`${root}apps/desktop/src/host/computer-asks.ts`, root));
+  found.push(...scanFile(`${root}apps/desktop/src/host/home-clients.ts`, root));
+  found.push(...scanFile(`${root}apps/desktop/src/host/app-settings.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {

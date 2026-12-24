@@ -16,6 +16,7 @@ import type {
   GatewayAccount,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
@@ -178,18 +179,18 @@ export function useProvidersSection({
         : next === null && adding !== null
           ? '[data-page="add-subscription"]'
           : null;
-    setShown(next);
-    setReturns(false);
-    setAdding(null);
-    setEditing(false);
-    setAsking(false);
-    setError(null);
-    requestAnimationFrame(() =>
-      (
-        (opener ? document.querySelector<HTMLElement>(opener) : null) ??
-        document.querySelector<HTMLElement>("#b-section-title")
-      )?.focus(),
-    );
+    flushSync(() => {
+      setShown(next);
+      setReturns(false);
+      setAdding(null);
+      setEditing(false);
+      setAsking(false);
+      setError(null);
+    });
+    (
+      (opener ? document.querySelector<HTMLElement>(opener) : null) ??
+      document.querySelector<HTMLElement>("#b-section-title")
+    )?.focus();
   };
 
   // A removal's answer, while the removed subscription's page is still the one chosen: back to the

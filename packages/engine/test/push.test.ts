@@ -1,6 +1,7 @@
 // Notifications to a closed phone: the push address a device keeps with its choices, the five kinds
 // sent to a stand-in sender, and the ping that ends a socket that stopped answering.
 import { createECDH, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createServer as createTcpServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -38,11 +39,21 @@ import {
   sealBrief,
   type PushKey,
 } from "../src/devices/brief.ts";
+import type { From } from "../src/turns/speaker.ts";
 import type { StateView, StoredEvent } from "../src/types.ts";
 import { addDevice, addPerson, BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
 import { openBrief } from "./open-brief.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
-import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  freePort,
+  manualClock,
+  owner,
+  SECRET,
+  serve,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const ADDRESS = "sealed-push-address-7f3a9c";
 const NO_DEVICE = "Only a paired device can keep a push address.";
@@ -841,6 +852,8 @@ async function engineWith(
     clock,
     ...(options.pushUrl === undefined ? {} : { pushUrl: options.pushUrl }),
     ...(options.pushUnusable === undefined ? {} : { pushUnusable: options.pushUnusable }),
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(home) && { port: await freePort() }),
     log: (line) => lines.push(line),
   });
   onTestFinished(() => engine.close());
@@ -1221,6 +1234,157 @@ describe("notifications to a closed device", () => {
     ).run(messageId);
     db.prepare("UPDATE messages SET via = 'slack', work = 1 WHERE id = ?").run(messageId);
     expect(await told("sent-there", 1)).toEqual(["marked"]);
+  });
+
+  describe("#3617: who is told of what happens in a chat", () => {
+    const FROM = {
+      me: { allowed: "owner", owner: true },
+      noor: { allowed: "manage", owner: false, person: "noor" },
+      kit: { allowed: "manage", owner: false, person: "kit" },
+      sam: { allowed: "operate", owner: false, person: "sam" },
+    } satisfies Record<string, From>;
+
+    /** An engine with a closed device of each person's, one marked as the owner's and one nobody's. */
+    async function people(team = true) {
+      const sender = await standInSender();
+      const path = recordPath();
+      const record = testRecord(path);
+      const db = new DatabaseSync(path);
+      onTestFinished(() => db.close());
+      for (const [person, role] of [
+        ["noor", "owner"],
+        ["kit", "manager"],
+        ["sam", "member"],
+      ] as const) {
+        if (!team) break;
+        addPerson(db, person, role);
+        addDevice(record, db, person, ["read", "operate", "manage"]);
+      }
+      addDevice(record, db, null, ["read", "operate", "manage"], true);
+      addDevice(record, db, null, ["read", "operate", "manage"]);
+      db.exec(`UPDATE devices SET push_address =
+        CASE WHEN owner_device = 1 THEN 'marked' ELSE ifnull(person_id, 'nobody') END`);
+      await serve(record, { clock: manualClock(), push: { url: sender.url } });
+      const commit = (kind: string, payload: Frame, from: From = FROM.me) => {
+        const done = record.commit({ id: `w-${++ids}`, kind, payload, at: ids, from });
+        expect(done.receipt.status, `${kind}: ${done.receipt.error}`).toBe("accepted");
+        return done;
+      };
+      const chat = (from: From) => commit("task.create", { botId: "bot-1" }, from).receipt.made[0]!;
+      /** The turn of a message there of `from`'s, or of the message given, running. */
+      const runs = (taskId: string, from: From, said?: string) => {
+        const messageId =
+          said ?? commit("message.send", { taskId, text: "Hi" }, from).receipt.made[0]!;
+        const turnId = record.view((state) => state.turnOfMessage(messageId))!.id;
+        commit("turn.begin", { turnId });
+        return turnId;
+      };
+      /** Who is told of what `happens`, each with its kind, once as many were as should be. */
+      const told = async (count: number, happens: () => unknown) => {
+        const before = sender.bodies.length;
+        happens();
+        await sender.received(before + count);
+        await settle();
+        return parsed(sender)
+          .slice(before)
+          .map((body) => `${body.kind} ${body.address}`)
+          .sort();
+      };
+      const end = (turnId: string, more: Frame = { status: "finished" }) =>
+        commit("turn.end", { turnId, ...more });
+      const ask = (turnId: string, kind: "question" | "approval") => {
+        const options = ["allow_once", "decline"].map((id) => ({ id, label: id }));
+        const card = { kind, prompt: "Which?", options, status: "open" };
+        commit("turn.request", { turnId, requestId: `r-${++ids}`, ...card });
+      };
+      return { record, db, commit, chat, runs, told, end, ask };
+    }
+
+    it("#3617: how a run ended is told only to the person whose chat it is, and a removed person's chat is the original owner's", async () => {
+      const { db, chat, runs, told, end } = await people();
+      const failed = { status: "failed", failureKind: "other", failureMessage: "No." };
+      const away = { ...failed, failureKind: "machine-away" };
+      const chats = {
+        me: [chat(FROM.me), "marked"],
+        noor: [chat(FROM.noor), "noor"],
+        kit: [chat(FROM.kit), "kit"],
+        sam: [chat(FROM.sam), "sam"],
+      } as const;
+      for (const who of ["me", "noor", "kit", "sam"] as const) {
+        const [taskId, address] = chats[who];
+        for (const [kind, how] of [
+          ["finished", { status: "finished" }],
+          ["failed", failed],
+          ["disconnected", away],
+        ] as const) {
+          const turnId = runs(taskId, FROM[who]);
+          expect(await told(1, () => end(turnId, how)), who).toEqual([`${kind} ${address}`]);
+        }
+      }
+      const [sams] = chats.sam;
+      const turnId = runs(sams, FROM.sam);
+      db.exec("UPDATE people SET removed_at = 5 WHERE id = 'sam'");
+      expect(await told(1, () => end(turnId))).toEqual(["finished marked"]);
+    });
+
+    it("#3617: a routine's result is told to the person whose chat it lands in, whoever changed its time", async () => {
+      const { record, commit, runs, told, end } = await people();
+      const schedule = { kind: "once", at: 86_400_000 };
+      const made = { botId: "bot-1", name: "Tide", text: "Look", target: "new-task", schedule };
+      const checkInId = commit("checkin.create", made, FROM.kit).receipt.made[0]!;
+      const later = { checkInId, schedule: { kind: "once", at: 90_000_000 } };
+      commit("checkin.update", later, FROM.noor);
+      const { events } = commit("checkin.run", { checkInId }, FROM.kit);
+      const sent = events.find((event) => event.kind === "message.sent")!;
+      const turnId = runs(String(sent.taskId), FROM.kit, String(sent.payload.messageId));
+      record.commit({
+        id: `w-${++ids}`,
+        kind: "turn.message",
+        payload: { turnId, messageId: `${turnId}/a`, text: "High at six.", whole: true },
+        at: ids,
+      });
+      expect(await told(1, () => end(turnId))).toEqual(["routine kit"]);
+    });
+
+    it("#3617: a question is told only to the person whose chat it is, and an approval there to everyone who may allow it", async () => {
+      const { chat, runs, told, ask } = await people();
+      const turnId = runs(chat(FROM.sam), FROM.sam);
+      expect(await told(1, () => ask(turnId, "question"))).toEqual(["question sam"]);
+      expect(await told(3, () => ask(turnId, "approval"))).toEqual([
+        "approval kit",
+        "approval marked",
+        "approval noor",
+      ]);
+    });
+
+    it("#3617: a question is told to the person whose chat it is also once they are a Member, whoever's words began its run", async () => {
+      const { commit, chat, runs, told, ask } = await people();
+      const turnId = runs(chat(FROM.kit), FROM.me);
+      commit("person.role.set", { personId: "kit", role: "member" });
+      expect(await told(1, () => ask(turnId, "question"))).toEqual(["question kit"]);
+    });
+
+    it("#3617: once everyone in the team is removed the original owner is told of everything again", async () => {
+      const { commit, chat, runs, told, end, ask } = await people();
+      const turns = [FROM.me, FROM.kit, FROM.sam].map((from) => runs(chat(from), from));
+      for (const personId of ["noor", "kit", "sam"]) commit("person.remove", { personId });
+      for (const turnId of turns) {
+        for (const kind of ["question", "approval"] as const)
+          expect(await told(1, () => ask(turnId, kind))).toEqual([`${kind} marked`]);
+        expect(await told(1, () => end(turnId))).toEqual(["finished marked"]);
+      }
+    });
+
+    it("#3617: with one person on the engine every device is told of all of it", async () => {
+      const { chat, runs, told, end, ask } = await people(false);
+      const turnId = runs(chat(FROM.me), FROM.me);
+      for (const kind of ["question", "approval"] as const)
+        expect(await told(2, () => ask(turnId, kind))).toEqual([
+          `${kind} marked`,
+          `${kind} nobody`,
+        ]);
+      expect(await told(2, () => end(turnId))).toEqual(["finished marked", "finished nobody"]);
+    });
   });
 
   it("sends nothing while the device has a socket open, nor with no sender set", async () => {

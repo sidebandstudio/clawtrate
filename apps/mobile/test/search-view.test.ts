@@ -215,6 +215,38 @@ describe("the rows", () => {
     });
   });
 
+  it("#3617: name who sent a person's message with a team, scrubbed as its snippet is, shown, heard and on opening", () => {
+    const from = (n: number, who: NonNullable<MessageSearch["hits"][number]["from"]>) =>
+      hit(n, { role: "user", from: who, snippet: `disk ${n}` });
+    const messages = view({
+      scope: "messages",
+      messages: done({
+        hits: [
+          from(1, { name: `Sam ${SECRET}` }),
+          from(2, { owner: true }),
+          from(3, { unknown: true }),
+          from(4, { name: "Noor", you: true }),
+        ],
+      }),
+    });
+    const shown = rows(messages.groups.find((g) => g.id === "messages")!);
+    expect(JSON.stringify(shown)).not.toContain(SECRET);
+    expect(shown.map((row) => row.sender)).toEqual([
+      `Sam ${REDACTED} to Otto`,
+      "The owner to Otto",
+      "Someone else to Otto",
+      "You to Otto",
+    ]);
+    const at = dayAndTime(NOW - 60_000);
+    expect(shown[0]!.spoken).toBe(
+      `Message in Disk almost full on the media box, from Sam ${REDACTED} to Otto, ${at}: disk 1`,
+    );
+    expect(shown[0]!.open).toMatchObject({
+      said: `Opened Disk almost full on the media box, at Sam ${REDACTED}'s message of ${at}`,
+    });
+    expect(shown[2]!.spoken).toContain("from someone else to Otto");
+  });
+
   it("#3234: show a message's table as its words, and VoiceOver hears the same words", () => {
     const snippet = "At 61%. | What | Before | After | | --- | --- | --- | | Disk | 94% | 61% |";
     const messages = view({ messages: done({ hits: [hit(1, { snippet })] }) });

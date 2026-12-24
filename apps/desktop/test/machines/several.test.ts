@@ -43,6 +43,7 @@ import {
   engineBox,
   PKG,
   seedBox,
+  showingNoKey,
   socketInFront,
   stampOf,
   until,
@@ -185,6 +186,7 @@ async function app(
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
     retryFirstMs: 50,
+    open: showingNoKey(),
     ...changeSsh,
   });
   onTestFinished(() => runtime.close());

@@ -186,6 +186,18 @@ describe("the engine's own tool rows", () => {
     ["add_computer", "add a computer", "Adding a computer", "Added a computer"],
     ["remove_computer", "remove a computer", "Removing a computer", "Removed a computer"],
     [
+      "read_app_settings",
+      "read the app's settings",
+      "Reading the app's settings",
+      "Read the app's settings",
+    ],
+    [
+      "change_app_setting",
+      "change an app setting",
+      "Changing an app setting",
+      "Changed an app setting",
+    ],
+    [
       "list_devices",
       "list your paired devices",
       "Listing your paired devices",

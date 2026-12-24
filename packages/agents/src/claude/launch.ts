@@ -34,10 +34,12 @@
 // - settings: the flag-tier `fastMode`, false unless the turn asks for fast, so the person's own
 //   setting of it does not run a bot faster and costlier unasked. A later turn's other model,
 //   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`. In a
-//   session that asks every time, `disableAllHooks` too: the hooks and mods set up in Claude Code
-//   don't run there, so none answers for the person. The hooks above still do, as an
-//   administrator's do. Its environment has CLAUDE_CODE_DISABLE_CRON, so nothing Claude Code's own
-//   scheduler was given earlier in the conversation comes due there.
+//   session that asks every time, or asks first about a tool Claude Code asks about,
+//   `disableAllHooks` too: the hooks and mods set up in Claude Code don't run there, so only the
+//   person's answer counts. The hooks above still do, as an administrator's do; in the second, one
+//   that fails blocks the call (`onFailure`). A session that asks every time has
+//   CLAUDE_CODE_DISABLE_CRON in its environment, so nothing Claude Code's own scheduler was given
+//   earlier in the conversation comes due there.
 // - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
 //   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
 //   but the bot's (`strictMcpConfig`), a running editor and every skill but the bot's own
@@ -94,7 +96,7 @@ import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
-import { heldByEngine } from "../rules.ts";
+import { heldByEngine, SHELL_TOOLS } from "../rules.ts";
 import { foldersAbove, ownSkills } from "./asks.ts";
 
 /**
@@ -302,18 +304,24 @@ export interface QueryCallbacks {
 
 /**
  * The session's hooks: the asking hook before each tool and skill command, and the ticket hook on
- * the engine's own tools alone, in every mode; none when neither is given.
+ * the engine's own tools alone, in every mode; none when neither is given. With `blocks`, a call
+ * the asking hook fails on doesn't run.
  */
-function hooksOf(asking: HookCallback | undefined, ticket: HookCallback | undefined) {
+function hooksOf(
+  asking: HookCallback | undefined,
+  ticket: HookCallback | undefined,
+  blocks: boolean,
+) {
+  const asks = asking && { hooks: [asking], ...(blocks && { onFailure: "block" as const }) };
   const before = [
-    ...(asking === undefined ? [] : [{ hooks: [asking] }]),
+    ...(asks === undefined ? [] : [asks]),
     ...(ticket === undefined ? [] : [{ matcher: `^mcp__${TOOL_SERVER_NAME}__`, hooks: [ticket] }]),
   ];
   if (before.length === 0) return {};
   return {
     hooks: {
       PreToolUse: before,
-      ...(asking === undefined ? {} : { PreSkillShellCommand: [{ hooks: [asking] }] }),
+      ...(asks === undefined ? {} : { PreSkillShellCommand: [asks] }),
     },
   };
 }
@@ -341,9 +349,18 @@ export function instructionsAbove(folder: string): string[] {
   });
 }
 
-/** The connected tools each call of which is put to the person; the engine asks about its own. */
+/** The tools each call of which is put to the person; the engine asks about its own. */
 export const connectedAsks = (input: OpenSessionInput): string[] =>
   (input.askFirst ?? []).filter((pattern) => !heldByEngine(pattern));
+
+/**
+ * Claude Code's own rules to ask for `askFirst`, by its names: running commands is its shell's
+ * tools. The web has none: only the hook sees whether a call goes online.
+ */
+const askRules = (askFirst: readonly string[]): string[] =>
+  askFirst.flatMap((pattern) =>
+    pattern === "shell" ? [...SHELL_TOOLS] : pattern === "web" ? [] : [pattern],
+  );
 
 /** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
 export function queryOptions(
@@ -392,6 +409,7 @@ export function queryOptions(
         ? callbacks.beforeTool
         : undefined,
       callbacks.ticketTool,
+      askFirst.length > 0,
     ),
     stderr: callbacks.stderr,
     includePartialMessages: true,
@@ -401,7 +419,7 @@ export function queryOptions(
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
     settings: {
       fastMode: input.fast === true,
-      ...(input.asksEveryTime === true && { disableAllHooks: true }),
+      ...((input.asksEveryTime === true || askFirst.length > 0) && { disableAllHooks: true }),
       ...(input.ownFolderOnly === true && {
         autoMemoryEnabled: false,
         disableClaudeAiConnectors: true,
@@ -410,7 +428,7 @@ export function queryOptions(
       ...((input.ownFolderOnly === true || askFirst.length > 0) && {
         permissions: {
           // Claude Code's own rule to ask, beside the hook's: either alone puts the call to us.
-          ...(askFirst.length > 0 && { ask: askFirst }),
+          ...(askFirst.length > 0 && { ask: askRules(askFirst) }),
           ...(input.ownFolderOnly === true && {
             blockReadsOutsideWorkingDirectories: true,
             ...(input.filesFolder !== undefined && { blockReadsExemptPaths: [input.filesFolder] }),

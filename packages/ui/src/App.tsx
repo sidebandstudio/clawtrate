@@ -27,6 +27,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { connectionsAsked } from "./chat-links.ts";
+import { answerAppSetting } from "./app-settings.ts";
 import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
@@ -190,6 +191,8 @@ export function App({
   useUndoShortcut();
   // The chosen theme painted over the page, following the system where that is chosen.
   useLayoutEffect(() => appearanceStore().start(), []);
+  // What a bot the person asked from here changes of what this page keeps (#3873).
+  useEffect(() => bridge.onAppSetting?.((ask) => answerAppSetting(bridge, ask)), [bridge]);
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
   // takes the rail's list and the chat's place; on the connection screen, the whole window. Each
   // time it is asked for it opens afresh, on the section asked for.
@@ -352,6 +355,11 @@ export function App({
   }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
+  /** Settings at the page of the computer in use, another one than this. */
+  const openComputer = () => {
+    openSettings("gateway");
+    setOpenMachine(state.connection.machine?.kept?.current === true ? "ssh" : "code");
+  };
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
   const [helpOpen, setHelpOpen] = useState(false);
   // The bot's failure it was opened from, when it was; the panel checks that bot too.
@@ -438,17 +446,7 @@ export function App({
                           : otherScreen
                             ? {
                                 cover: (
-                                  <OtherComputerCover
-                                    state={state}
-                                    onOpenMachine={() => {
-                                      openSettings("gateway");
-                                      setOpenMachine(
-                                        state.connection.machine?.kept?.current === true
-                                          ? "ssh"
-                                          : "code",
-                                      );
-                                    }}
-                                  />
+                                  <OtherComputerCover state={state} onOpenMachine={openComputer} />
                                 ),
                               }
                             : {})}
@@ -456,6 +454,7 @@ export function App({
                         onUnreadCount={onUnreadCount}
                         railTop={railTop}
                         onOpenSettings={openSettings}
+                        onOpenComputer={openComputer}
                         settings={settings || null}
                         onCloseSettings={closeSettings}
                         inert={helpOpen}

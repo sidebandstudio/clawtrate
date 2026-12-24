@@ -14,7 +14,19 @@ import {
  */
 export async function createWebBridge(): Promise<ClawtrateBridge> {
   const bridge = await remoteBridge();
-  return import.meta.env.MODE === "engine-test" ? withScriptedCall(bridge) : bridge;
+  return import.meta.env.MODE === "engine-test"
+    ? withAskedSettings(withScriptedCall(bridge))
+    : bridge;
+}
+
+/** An end-to-end check asks this page's own settings through a global, as the desktop's main does. */
+function withAskedSettings(bridge: ClawtrateBridge): ClawtrateBridge {
+  const page = globalThis as { clawtrateAppSetting?: unknown };
+  bridge.onAppSetting = (answer) => {
+    page.clawtrateAppSetting = answer;
+    return () => delete page.clawtrateAppSetting;
+  };
+  return bridge;
 }
 
 /**

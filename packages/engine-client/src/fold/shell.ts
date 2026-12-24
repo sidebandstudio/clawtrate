@@ -83,6 +83,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
       canAsk: {
         ...(bot.canAsk.without && { without: [...bot.canAsk.without] }),
         connected: bot.canAsk.connected,
+        ...(bot.canAsk.shellAndWeb && { shellAndWeb: bot.canAsk.shellAndWeb }),
       },
     }),
     ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
@@ -95,6 +96,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
+    ...(bot.arriving === true && { arriving: true as const }),
     ...(bot.cantChat === true && { cantChat: true as const }),
     ...(bot.cantStartMain === true && { cantStartMain: true as const }),
     // Undo of a rename is offered only for the one it can still undo.
@@ -276,6 +278,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
     ...(task.cantWrite === true && { cantWrite: true as const }),
+    ...(task.waitsForOthers === true && { waitsForOthers: true as const }),
     ...(task.cantWrite === true && task.whose && { whose: task.whose }),
   };
 }

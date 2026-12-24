@@ -248,6 +248,7 @@ export function Shell({
   onUnreadCount,
   railTop,
   onOpenSettings,
+  onOpenComputer,
   inert = false,
   routinesLinkRef,
   botLinkRef,
@@ -263,6 +264,8 @@ export function Shell({
   railTop?: ReactNode;
   /** Opens Settings at a section; from search, at the row it was found by. */
   onOpenSettings: (section?: SettingsSection, openClaw?: boolean, row?: string | null) => void;
+  /** Opens Settings at the page of the computer in use, another one than this. */
+  onOpenComputer?: (() => void) | undefined;
   /** Set while a window over the shell (Get help) covers it. */
   inert?: boolean;
   /**
@@ -1229,12 +1232,10 @@ export function Shell({
       wanted.target !== firstTarget
     )
       return;
-    const frame = requestAnimationFrame(() => {
-      const composer = mainRef.current?.querySelector<HTMLElement>(".composer-input");
-      composer?.focus();
-      if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
-    });
-    return () => cancelAnimationFrame(frame);
+    // As it is drawn, never a frame later: a key pressed straight after is typed here (#531).
+    const composer = mainRef.current?.querySelector<HTMLElement>(".composer-input");
+    composer?.focus();
+    if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
   }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
   useEffect(() => {
     if (!taskKey) return;
@@ -2794,6 +2795,7 @@ export function Shell({
                                   : () => void send({ type: "retry" })
                               }
                               onReload={reload}
+                              onOpenComputer={onOpenComputer}
                             />
                           )
                         }

@@ -6,7 +6,9 @@
 // not sent after a Stop) come last, where the desktop's shelf is, with its actions: Sends when
 // it's done, Edit on the engine, Tell it now (not while the run stops or a question is pending, nor on the engine while
 // the running turn takes no message) and Cancel; Held, Edit and Cancel; Not
-// sent, Send or Send again and Remove; Couldn't start, Try again and Delete. A new task's first
+// sent, Send or Send again and Remove; Couldn't start, Try again and Delete. With a team, a waiting
+// message the engine says isn't this person's to change (`cantChange`) offers none of these, and
+// someone else's is named over the first of theirs in a row (`withTeam`). A new task's first
 // message shows the same way while core creates the task (`creationRow`). VoiceOver hears each
 // message's own state
 // as it changes (`spokenState`). Where the connection doesn't write, only the buttons that take
@@ -18,6 +20,7 @@ import {
   STOPPED_BEFORE_IT_REACHED,
   type Bot,
   type OutgoingMessage,
+  type PersonShown,
   type Run,
   type SentAttachment,
   type TaskCreation,
@@ -35,8 +38,10 @@ import {
 } from "../../../../packages/ui/src/live.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
 import { waitingComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
+import { sentBy, takesChats } from "../../../../packages/ui/src/whose.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows } from "./endings.ts";
+import { createKept } from "./kept.ts";
 import type { ChatShownRow } from "./questions.ts";
 
 /** Core's commands for a message in the outbox. */
@@ -72,6 +77,10 @@ export type OutgoingRow<C extends string = MessageCommand> = {
   actions: Array<OutgoingAction<C>>;
   /** The files sent with it, in their order: shown under it from this app's copy (F-286). */
   files: readonly SentAttachment[];
+  /** With a team, who sent it (`OutgoingMessage.from`). */
+  from?: PersonShown;
+  /** Someone else's name over the first of their messages in a row (`withTeam`). */
+  named?: string;
 };
 
 export type ShownRow = ChatRow | OutgoingRow;
@@ -170,6 +179,7 @@ function drawnRow(
     tone: null,
     actions: [],
     files: message.attachments,
+    ...(message.from ? { from: message.from } : {}),
   };
   const W = outboxWords(on);
   if (couldNotStart(message))
@@ -222,13 +232,16 @@ function drawnRow(
       return {
         ...row,
         caption: wait?.label ?? W.queued,
-        actions: [
-          ...(canEdit ? [{ label: "Edit", command: "takeBackMessage" } as const] : []),
-          ...(sendNow && !wait?.removed
-            ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const]
-            : []),
-          { label: "Cancel", command: "cancelQueued" },
-        ],
+        // With a team, someone else's waiting message isn't this person's to change.
+        actions: message.cantChange
+          ? []
+          : [
+              ...(canEdit ? [{ label: "Edit", command: "takeBackMessage" } as const] : []),
+              ...(sendNow && !wait?.removed
+                ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const]
+                : []),
+              { label: "Cancel", command: "cancelQueued" },
+            ],
       };
     }
     case "held":
@@ -236,10 +249,12 @@ function drawnRow(
         ...row,
         caption: W.held,
         reason: answersHere ? W.answerAbove : W.answerElsewhere,
-        actions: [
-          { label: "Edit", command: "takeBackMessage" },
-          { label: "Cancel", command: "cancelQueued" },
-        ],
+        actions: message.cantChange
+          ? []
+          : [
+              { label: "Edit", command: "takeBackMessage" },
+              { label: "Cancel", command: "cancelQueued" },
+            ],
       };
     default:
       return row;
@@ -454,6 +469,32 @@ export function withOutgoing(
       outgoingRow(message, connected, writes, answersHere, sendNow, on, machines),
     ),
   ];
+}
+
+const teamRows = createKept<ShownRow, ShownRow>();
+
+/**
+ * With a team, as the desktop's chat: someone else's name over the first of their messages in a
+ * row, in history and the outbox alike (`sentBy`), where a message of a person nobody knows is
+ * someone else's, never one's own; and no Try again to a bot that takes no message of this
+ * person's (`takesChats`). A stamp between keeps a row of messages; anything else ends it.
+ */
+export function withTeam(rows: readonly ShownRow[], bot: Pick<Bot, "cantChat">): ShownRow[] {
+  const takes = takesChats(bot);
+  let before: string | null = null;
+  return rows.map((row) => {
+    if (row.kind !== "user" && row.kind !== "outgoing") {
+      if (row.kind !== "stamp") before = null;
+      return row.kind === "turn-error" && row.tryAgain !== null && !takes
+        ? teamRows(row, null, [], () => ({ ...row, tryAgain: null }))
+        : row;
+    }
+    const by = sentBy(row.from);
+    const named = by === before ? null : by;
+    before = by;
+    // Kept, so a history row stays the one object a long chat keeps and draws once.
+    return named === null ? row : teamRows(row, null, [named], () => ({ ...row, named }));
+  });
 }
 
 /**

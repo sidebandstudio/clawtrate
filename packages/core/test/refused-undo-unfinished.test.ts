@@ -7,6 +7,7 @@ import {
   refusalFields,
   refusedUndoBlocked,
   refusedUndoUnfinished,
+  refusedUndoUnknown,
 } from "../src/index.ts";
 
 const WORDS = "the change couldn't be saved. Try again.";
@@ -28,5 +29,13 @@ describe("refusedUndoUnfinished", () => {
     expect(again.message).toBe(WORDS);
     expect(refusedUndoUnfinished(again)).toBe(true);
     expect(refusedUndoBlocked(again)).toBe(false);
+  });
+
+  it("#3873: one that may have gone through crosses as a kind of its own, and can be pressed again too", () => {
+    const refused = Object.assign(new Error(WORDS), { kind: "undo-unknown" });
+    expect(refusalFields(refused)).toEqual({ kind: "undo-unknown" });
+    expect([refusedUndoUnknown(refused), refusedUndoUnfinished(refused)]).toEqual([true, true]);
+    const unfinished = Object.assign(new Error(WORDS), { kind: "undo-unfinished" });
+    expect(refusedUndoUnknown(unfinished)).toBe(false);
   });
 });

@@ -107,6 +107,11 @@ export interface SettingChange {
   undoneText?: string;
   /** The command of a newer write of the same setting, by anyone: the line's Undo is gone. */
   replacedBy?: string;
+  /**
+   * Only on a change of a setting an app keeps on its own device (`app-settings.ts`): whether that
+   * device is the person's this is sent to, who alone may undo it, whatever else they may change.
+   */
+  yours?: boolean;
 }
 
 export interface Message {
@@ -2661,10 +2666,16 @@ export interface CanAsk {
    */
   without?: string[];
   /**
-   * Whether its connected tools can, such as those `ShellBot.tools` names. "needs-update": once its
-   * agent's program is updated where it works. "needs-update-there": once Clawtrate is, there.
+   * Whether its connected tools can, such as those `ShellBot.tools` names, and with them `shell`
+   * and `web`, which its agent's program asks about too. "needs-update": once that program is
+   * updated where it works. "needs-update-there": once Clawtrate is, there.
    */
   connected: boolean | "needs-update" | "needs-update-there";
+  /**
+   * Where its connected tools can, but `shell` and `web` can't until Clawtrate is updated on the
+   * computer it works on. Absent: they go with `connected`.
+   */
+  shellAndWeb?: "needs-update-there";
 }
 
 /** What the shell carries of a bot. */
@@ -2803,6 +2814,8 @@ export interface ShellBot {
    * until a `bot.update` or `bot.relocate` names one.
    */
   needsSubscription?: true;
+  /** There only for a bot whose move here from a machine hasn't ended, beside `needsSubscription`. */
+  arriving?: true;
 }
 
 /**
@@ -3223,6 +3236,12 @@ export interface ShellTask extends Task {
    * doesn't wait, and from an engine before it.
    */
   asking?: ShellAsking;
+  /**
+   * With a team, while it waits only for someone other than this connection's person. Its `status`
+   * is then `running` while its run goes on, else `idle`, with no `asking` and no `waitingFor`: an
+   * app from before this counts it as nothing that waits for them either.
+   */
+  waitsForOthers?: true;
   /**
    * While it is `failed` because its latest run's machine disconnected before that run's end was
    * known (`machine-away`): a notification says only that.
@@ -4109,6 +4128,21 @@ export interface ComputersRequest {
   kind?: string;
 }
 
+/**
+ * What a bot asked of the settings the app keeps on its own device, sent to the one app the
+ * person's message came from, when it said it carries them (`appSettings`, #3873): to `read` them,
+ * to `set` one to the value the bot gave, or for an Undo to `put-back` its `value` while `was`, as
+ * that app keeps both, still stands. The app decides what it does, and answers with
+ * `app-settings.answer`.
+ */
+export interface AppSettingsRequest {
+  requestId: string;
+  do: "read" | "set" | "put-back";
+  setting?: string;
+  value?: string;
+  was?: string;
+}
+
 /** The most characters of a device's name. */
 export const DEVICE_NAME_MAX_CHARS = 60;
 
@@ -4192,7 +4226,8 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
  * `undo-blocked`, an Undo on a bot's routine line that something made since is in the way of, which
  * works again once that is deleted, so the line keeps its Undo; `undo-unfinished`, an Undo of a
  * bot's own setting whose file or record failed, which may work when pressed again, so its line
- * keeps Undo too. A client reads this, never the sentence; one that knows no kind reads the
+ * keeps Undo too; `undo-unknown`, an Undo whose answer never came, so it may have gone through: its
+ * sentence stands by itself, and pressing again is safe. A client reads this, never the sentence; one that knows no kind reads the
  * sentence as before.
  */
 export type ConnectionRefusal =
@@ -4207,6 +4242,7 @@ export type RefusalKind =
   | "active-run"
   | "undo-blocked"
   | "undo-unfinished"
+  | "undo-unknown"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
   | "own-skill"
   // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
@@ -4281,8 +4317,9 @@ export type ServerFrame =
       botEdits?: true;
       /**
        * `bot.update` takes `askFirst`. `tools` are the engine's own a bot can ask about, by name;
-       * `on` says for a bot on each agent program whether it can ask about those (`own`) and about
-       * the connected ones its `tools` list (`connected`). A program not there can't.
+       * `on` says for a bot on each agent program whether it can ask about those (`own`), the
+       * connected ones its `tools` list (`connected`), running commands (`shell`) and going online
+       * (`web`). A program not there can't, and an engine from before lists neither of the last two.
        */
       askFirst?: { tools: string[]; on: Readonly<Record<string, readonly AskKind[]>> };
       /**
@@ -4470,6 +4507,8 @@ export type ServerFrame =
   | { t: "device.marked"; deviceId: string; name: string; app: boolean }
   /** Only to the one connection asked: never kept, never sent again (`computer-requests.ts`). */
   | ({ t: "computers.request" } & ComputersRequest)
+  /** The same way, to the one app the person's message came from (`app-settings.ts`). */
+  | ({ t: "app-settings.request" } & AppSettingsRequest)
   | { t: "pong" }
   /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
   | { t: "work"; body: Payload };

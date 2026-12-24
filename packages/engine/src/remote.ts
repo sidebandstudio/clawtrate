@@ -5,6 +5,7 @@
 // runs its own program with its own sign-in (`work.ts`). The engine's tools reach this engine back
 // through `tool` frames, which this side answers with the session's token, kept here.
 import { randomUUID } from "node:crypto";
+import { request } from "node:http";
 import {
   blockedBy,
   CARD_TEXT_MAX_CHARS,
@@ -234,6 +235,33 @@ const NO_CAPABILITIES: AgentCapabilities = {
 const MODES: readonly PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
 /** The headers of a tool request that reach this engine's endpoint; its own token is added here. */
 const TOOL_HEADERS = ["content-type", "accept", "mcp-protocol-version"] as const;
+
+/**
+ * Hands a call to this engine's own endpoint, and waits as long as the answer takes: a call may wait
+ * for a person, which `fetch` gives up on after five minutes.
+ */
+const askEndpoint = (
+  url: string,
+  headers: Record<string, string>,
+  body: string,
+  signal: AbortSignal,
+) =>
+  new Promise<{ status: number; contentType: string | undefined; said: string }>((done, failed) => {
+    const asked = request(url, { method: "POST", headers, signal, agent: false }, (answered) => {
+      const parts: Buffer[] = [];
+      answered.on("data", (part: Buffer) => parts.push(part));
+      answered.on("error", failed);
+      answered.on("end", () =>
+        done({
+          status: answered.statusCode!,
+          contentType: answered.headers["content-type"],
+          said: Buffer.concat(parts).toString("utf8"),
+        }),
+      );
+    });
+    asked.on("error", failed);
+    asked.end(body);
+  });
 /** A session holds at most this many of the machine's tickets not yet used; the oldest go. */
 const TICKETS_WAITING = 64;
 /** At most this many events wait for a session's first listener. */
@@ -852,17 +880,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     if (!discovery && turn !== undefined) sent[CALL_TURN_HEADER] = turn.id;
     // It can only add a card.
     if (body.asks === true) sent[CALL_ASKS_HEADER] = "yes";
+    const signal =
+      discovery || turn === undefined
+        ? remote.calls.signal
+        : AbortSignal.any([remote.calls.signal, turn.calls.signal]);
     try {
-      const response = await fetch(server.url, {
-        method: "POST",
-        headers: sent,
-        body: given,
-        signal:
-          discovery || turn === undefined
-            ? remote.calls.signal
-            : AbortSignal.any([remote.calls.signal, turn.calls.signal]),
-      });
-      answer(response.status, response.headers.get("content-type"), await response.text());
+      const { status, contentType, said } = await askEndpoint(server.url, sent, given, signal);
+      answer(status, contentType, said);
     } catch {
       answer(502);
     }

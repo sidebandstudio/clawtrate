@@ -30,7 +30,7 @@ import {
   readBotPicture,
   writeBotFile,
 } from "./bots/index.ts";
-import { MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
+import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { addReferenceFile, readReferenceFile, referenceFiles } from "./bots/references.ts";
 import { recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
@@ -107,6 +107,32 @@ export const MESSAGE_TOO_LONG = "That bot's chats have a message too long to mov
 export const PICTURE_TOO_LARGE = "That bot's picture is too large to move.";
 /** The home's line for a part it can't take, whatever the cause. */
 export const MOVE_NOT_TAKEN = "The engine this computer joined didn't take that.";
+/**
+ * The home's refusal of a bot it has already, from when this computer had joined it before, by the
+ * name it has there. `alreadyThere` reads that name back.
+ */
+export const thereAlready = (name: string): string =>
+  `The engine this computer joined already has ${name}, so the one here stays here. To move this one instead, delete ${name} there first. Its chats there go with it.`;
+const THERE_ALREADY =
+  /^The engine this computer joined already has (.+), so the one here stays here\. To move this one instead, delete \1 there first\./su;
+export const alreadyThere = (said: string): string | undefined => THERE_ALREADY.exec(said)?.[1];
+
+/**
+ * What a bot's chat says here once this computer (`here`) has joined its home (`there`) again,
+ * where a move of the bot went before and never ended: one still there counts.
+ */
+export const countsThereLine = (bot: string, here: unknown, there: unknown): string => {
+  const from = typeof here === "string" ? here : "this computer";
+  const [to, again, at] =
+    typeof there === "string"
+      ? [there, there, `on ${there}`]
+      : ["another computer", "that one", "there"];
+  return (
+    `${bot} had started moving to ${to} before ${from} joined ${again} again. ` +
+    `If ${bot} is still ${at}, that one counts. ` +
+    "This one starts nothing until you choose a subscription for it."
+  );
+};
 
 /** A move's frame is cut into parts of about this many bytes of entries... */
 const PAGE_BYTES = 512 * 1024;
@@ -269,6 +295,13 @@ export interface OwnBots {
    * as left for `joinKey`. Undefined once done, or the refusal; one refused puts the folder back.
    */
   drop(botId: string, to: string, digest: string, joinKey: string): Promise<string | undefined>;
+  /** The home may hold some of the bot from now on, for `joinKey`; none, with null. */
+  landing(botId: string, joinKey: string | null): void;
+  /**
+   * This computer has joined a home as `joinKey`: a bot still here that a move took part of to the
+   * same home, on an earlier join, starts nothing here until a person chooses a subscription for it.
+   */
+  joined(joinKey: string, here?: string, there?: string): void;
   /** A retry whose original home is unknown ends without confirming the arrival. */
   finished(botId: string, outcome?: "unverified"): void;
   /** Pending arrivals, limited to those this join could finish when one is given. */
@@ -442,6 +475,16 @@ function ownNames(folder: string): string[] {
   return names;
 }
 
+/**
+ * Whether a move took part of a bot still here, or deleted here and not yet gone for good, to the
+ * home of `joinKey`, on an earlier join.
+ */
+const movedBefore = (row: BotRow, joinKey: string): boolean =>
+  (row.status !== "removed" || row.removedEntry !== null) &&
+  !!row.arrivalJoin &&
+  row.arrivalJoin !== joinKey &&
+  row.arrivalJoin.split("/")[0] === joinKey.split("/")[0];
+
 /** This engine's side: what a move reads of a bot, and its drop once the home holds it. */
 export function ownBots(options: {
   record: EngineRecord;
@@ -611,6 +654,26 @@ export function ownBots(options: {
       return undefined;
     },
 
+    landing(botId, joinKey) {
+      record.commit({
+        id: `move-landing:${randomUUID()}`,
+        kind: "move.landing",
+        payload: { botId, joinKey },
+        at: now(),
+      });
+    },
+
+    joined(joinKey, here, there) {
+      const waits = record.view((state) => state.bots().some((row) => movedBefore(row, joinKey)));
+      if (!waits) return;
+      record.commit({
+        id: `move-joined:${randomUUID()}`,
+        kind: "move.joined",
+        payload: { joinKey, here, there },
+        at: now(),
+      });
+    },
+
     finished(botId, outcome) {
       record.commit({
         id: `move-finished:${randomUUID()}`,
@@ -685,6 +748,8 @@ export async function moveOut(
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.
     const unknown = dropped && leaving.joinKey === null;
+    // Kept before anything goes.
+    if (!dropped) own.landing(from, joinKey);
     const landed = await ask({
       part: "bot",
       ...key,
@@ -692,6 +757,9 @@ export async function moveOut(
       tasks,
       ...(dropped ? { dropped } : { limits: MOVED_LIMITS }),
     }).catch((error: unknown) => {
+      // It has another one, and took nothing of this.
+      if (!dropped && error instanceof Error && alreadyThere(error.message) !== undefined)
+        own.landing(from, leaving.joinKey);
       // A home from before 0.2.190 refuses a bot's part without its settings, in words of its
       // own, such as MOVE_NOT_TAKEN. A lost link and the home's allowing keep theirs.
       const kept = [MOVE_LOST, MOVE_NOT_ALLOWED, MOVE_TOO_MANY];
@@ -953,6 +1021,14 @@ export function moveLander(options: {
         // Dropped there once all of it landed here, so a person here removed it since: never made
         // again, empty.
         if (found === undefined && dropped) return { removed: true };
+        // The one here counts: it came when that computer had joined before.
+        const same = record.view((state) => {
+          const id = state.botWithSourceEnd(`:${from}:${born}`);
+          return id === undefined ? undefined : state.bot(id);
+        });
+        if (found === undefined && same !== undefined) {
+          throw new MoveRefused(thereAlready(same.name));
+        }
         // Before anything of it is made or changed here.
         if (lands && !mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
         // Dropped there, it has its settings already: those set here since stay.
@@ -1161,6 +1237,36 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     return { events: [removed, left], effects: [] };
   },
 
+  /** On the machine's own engine: its home may hold some of the bot, for the join named. */
+  "move.landing"(state, command) {
+    const { botId, joinKey } = command.payload;
+    const row = state.bot(String(botId));
+    if (row === undefined || row.status === "removed" || row.arrivalJoin === joinKey)
+      return { events: [], effects: [] };
+    return { events: [{ kind: "bot.landing", payload: { botId, joinKey } }], effects: [] };
+  },
+
+  /**
+   * On the machine's own engine, once it has joined a home again (`OwnBots.joined`). The join kept
+   * goes with it, so a later one leaves the bot as the person has it by then.
+   */
+  "move.joined"(state, command, newId) {
+    const { joinKey, here, there } = command.payload;
+    const events = state
+      .bots()
+      .filter((row) => movedBefore(row, String(joinKey)))
+      .flatMap((row): NewEvent[] => {
+        const main = state.mainTask(row.id);
+        const text = countsThereLine(row.name, here, there);
+        return [
+          { kind: "bot.set", payload: { botId: row.id, set: {}, chosen: false } },
+          { kind: "bot.landing", payload: { botId: row.id, joinKey: null } },
+          ...(main === undefined ? [] : [line(state, main.id, text, newId)]),
+        ];
+      });
+    return { events, effects: [] };
+  },
+
   /** A retry can end without confirmation when the original join is unknown. */
   "move.finished"(state, command) {
     const botId = String(command.payload.botId);
@@ -1183,6 +1289,13 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
       `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0, arrived = 1
        WHERE id = ?`,
     ).run(String(event.payload.machineId), String(event.payload.botId));
+  },
+  "bot.landing"(db, event) {
+    const { botId, joinKey } = event.payload;
+    db.prepare("UPDATE bots SET arrival_join = ? WHERE id = ?").run(
+      typeof joinKey === "string" ? joinKey : null,
+      String(botId),
+    );
   },
   "bot.left"(db, event) {
     const { botId, joinKey } = event.payload;

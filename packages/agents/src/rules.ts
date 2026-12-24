@@ -112,39 +112,58 @@ export const ASK_FIRST_TOOLS: readonly string[] = [
   "remove_routine",
 ];
 
-/** A tool a bot asks about first: one of `ASK_FIRST_TOOLS`, or a connected server or its tool. */
-export type AskKind = "own" | "connected";
+/**
+ * A tool a bot asks about first: one of `ASK_FIRST_TOOLS`, or one its agent program asks about: a
+ * connected server or its tool (`connected`), running commands (`shell`) or going online (`web`).
+ */
+export type AskKind = "own" | "connected" | "shell" | "web";
 
 /**
  * Which of them a bot on each agent program can be held to ask about. The engine asks about its own
- * tools as a call comes to it, on a program that waits for the answer. Of connected tools only
- * Claude Code's are asked about, before each is used.
+ * tools as a call comes to it, on a program that waits for the answer. Of the rest only Claude
+ * Code's are asked about, by the hook it calls before each tool is used. Codex has no such hook:
+ * its approval policy decides by itself which commands and tool calls ask, and its web search never
+ * does, so it can only turn them off.
  */
 export const ASKS_HELD: Readonly<Record<string, readonly AskKind[]>> = {
-  claude: ["own", "connected"],
+  claude: ["own", "connected", "shell", "web"],
   codex: ["own"],
   opencode: ["own"],
 };
 
 /**
- * The same, with what its adapter says where the bot works (`AgentCapabilities.askFirst`): a
- * connected tool is asked about by the adapter, so only by one that says it does.
+ * The same, with what its adapter says where the bot works (`AgentCapabilities.askFirst`): all but
+ * the engine's own are asked about by the adapter, so only by one that says it does. One on an
+ * engine from before commands and the web could go on the list asks about connected tools alone.
  */
 export const asksHeld = (
   agent: string,
-  says: { readonly askFirst?: boolean } = { askFirst: true },
-): AskKind[] => (ASKS_HELD[agent] ?? []).filter((kind) => kind === "own" || says.askFirst === true);
+  says: { readonly askFirst?: boolean; readonly asksShellAndWeb?: boolean } = {
+    askFirst: true,
+    asksShellAndWeb: true,
+  },
+): AskKind[] =>
+  (ASKS_HELD[agent] ?? []).filter(
+    (kind) =>
+      kind === "own" ||
+      (says.askFirst === true && (kind === "connected" || says.asksShellAndWeb === true)),
+  );
+
+/** Which kind `pattern` of a bot's Ask first list is. */
+const askKindOf = (pattern: string): AskKind =>
+  heldByEngine(pattern) ? "own" : pattern === "shell" || pattern === "web" ? pattern : "connected";
 
 /**
  * `value` as the tools a bot asks about before each use, none for null, or why it is refused: each
- * `mcp__clawtrate__<tool>` for one of `ASK_FIRST_TOOLS`, or `mcp__<server>` or
- * `mcp__<server>__<tool>` for a connected one.
+ * `mcp__clawtrate__<tool>` for one of `ASK_FIRST_TOOLS`, `mcp__<server>` or
+ * `mcp__<server>__<tool>` for a connected one, `shell` or `web`.
  */
 export function checkAskFirst(value: unknown): string[] | { refused: string } {
   if (value === null) return [];
   if (!isList(value))
     return { refused: `The tools a bot asks about are a list of at most ${RULES_MAX} names.` };
   const bad = value.find((pattern) => {
+    if (pattern === "shell" || pattern === "web") return false;
     if (!isRulePattern(pattern) || !pattern.startsWith("mcp__")) return true;
     const { server, tool = "" } = serverOf(pattern);
     // Its server's name spelled another way could be about another server too.
@@ -160,7 +179,7 @@ export function checkAskFirst(value: unknown): string[] | { refused: string } {
 /** Those of `askFirst` that aren't of the kinds `held`, in plain words: "asking before using mail". */
 export const notAsked = (askFirst: readonly string[], held: readonly AskKind[] = []): string[] =>
   askFirst
-    .filter((pattern) => !held.includes(heldByEngine(pattern) ? "own" : "connected"))
+    .filter((pattern) => !held.includes(askKindOf(pattern)))
     .map((pattern) => `asking before ${deniedWords(pattern)}`);
 
 /**

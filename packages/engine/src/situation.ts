@@ -128,9 +128,13 @@ export function askFirstText(askFirst: readonly string[]): string {
   let bytes = 0;
   for (const pattern of askFirst) {
     const name =
-      ruleKind(pattern) === "server"
-        ? `every tool of ${pattern}`
-        : pattern.replace(/^mcp__clawtrate__/, "");
+      pattern === "shell"
+        ? "a command"
+        : pattern === "web"
+          ? "a tool that goes online"
+          : ruleKind(pattern) === "server"
+            ? `every tool of ${pattern}`
+            : pattern.replace(/^mcp__clawtrate__/, "");
     bytes += Buffer.byteLength(name) + 2;
     if (bytes > ASKED_NAMES_MAX_BYTES) break;
     named.push(name);

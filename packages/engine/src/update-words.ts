@@ -11,4 +11,5 @@ export const UPDATE_REASONS = {
 } as const;
 
 /** `on`: "on mini-2". */
-export const updateBusy = (on: string): string => `Another update is already running ${on}.`;
+export const updateBusy = (on: string): string =>
+  `Another install or update is already running ${on}.`;

@@ -57,6 +57,11 @@ export interface AgentCapabilities {
    * (`OpenSessionInput.askFirst`), by a program recent enough. Not given: it can't.
    */
   readonly askFirst?: true;
+  /**
+   * With `askFirst`, before running commands and going online too (`shell` and `web`). Not given, as
+   * by a machine on an engine from before: it can't.
+   */
+  readonly asksShellAndWeb?: true;
 }
 
 export interface ToolServer {
@@ -133,8 +138,8 @@ export interface OpenSessionInput {
   readonly rules?: BotRules;
   /**
    * The tools the bot asks about before each use (`checkAskFirst`), in every mode. The engine asks
-   * about its own itself. For a connected one the adapter puts each call to the person, or refuses
-   * to open the session.
+   * about its own itself. For a connected one, a command or a call that goes online the adapter puts
+   * each call to the person, or refuses to open the session.
    */
   readonly askFirst?: readonly string[];
   /** A working computer's own settings, checked before a request is shortened for display. */

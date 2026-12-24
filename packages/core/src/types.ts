@@ -221,8 +221,8 @@ export type ConnectionState = {
   botEdits?: boolean;
   /**
    * What bots can be made to ask about before each use (its welcome's `askFirst`): its own `tools`,
-   * by name, and on each agent program its own (`own`), connected ones (`connected`). Absent from an
-   * engine that can't.
+   * by name, and on each agent program its own (`own`), connected ones (`connected`), running
+   * commands (`shell`) and going online (`web`). Absent from an engine that can't.
    */
   askFirst?: { tools: string[]; on: Record<string, string[]> };
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
@@ -382,12 +382,17 @@ export type MachineWait = {
   gaveUp?: WaitGaveUp;
 };
 
+/** What an engine showed in place of the key this app knows it by: another one, or none. */
+export type KeyFound = "other" | "none";
+
 /**
  * Why the host stopped trying another machine: it didn't answer (`unreachable`), or, over SSH, the
  * host isn't a known one yet (`runOnce`: the line to run once), its key can't be checked, or it
- * refused the sign-in.
+ * refused the sign-in; or its engine didn't show the key this app knows it by (`key`), so nothing was
+ * said to it. That one is still tried quietly, as one that didn't answer.
  */
 export type WaitGaveUp =
+  | { why: "key"; found: KeyFound }
   | { why: "unreachable" }
   | { why: "host-unknown"; runOnce: string }
   | { why: "key-not-kept" }
@@ -542,17 +547,23 @@ export type Bot = {
     status: { deny: Record<string, string>; writeOnly?: string };
   };
   /**
-   * On the engine, the tools the bot asks about before each use, by pattern (`mcp__mail__send`),
-   * beside its rules, which win.
+   * On the engine, the tools the bot asks about before each use, by pattern (`mcp__mail__send`,
+   * `shell`, `web`), beside its rules, which win.
    */
   askFirst?: string[];
   /**
    * What can go on that list now: the engine's own tools (`ConnectionState.askFirst`) but those
-   * `without` names, and whether its connected ones can, or could once its agent's program
-   * ("needs-update") or Clawtrate on the computer it works on ("needs-update-there") is updated.
+   * `without` names, and whether its connected ones, running commands and going online can, or
+   * could once its agent's program ("needs-update") or Clawtrate on the computer it works on
+   * ("needs-update-there") is updated. `shellAndWeb`: commands and going online can't until
+   * Clawtrate is updated there, though connected ones can.
    * Absent for a viewer that can't change it, and from an engine that doesn't say.
    */
-  canAsk?: { without?: string[]; connected: boolean | "needs-update" | "needs-update-there" };
+  canAsk?: {
+    without?: string[];
+    connected: boolean | "needs-update" | "needs-update-there";
+    shellAndWeb?: "needs-update-there";
+  };
   /** On the engine, what the bot does without asking, as the person answered "Always allow". */
   allowed?: AllowedAction[];
   /**
@@ -594,6 +605,8 @@ export type Bot = {
    * starts nothing until one is. Present and true only then.
    */
   needsSubscription?: true;
+  /** On the engine, its move here from another computer hasn't ended. Present and true only then. */
+  arriving?: true;
   /** On the engine, with a team, to a Member: it takes no message of theirs. */
   cantChat?: true;
   /** On the engine, with a team, to a Member: they can't start a new main chat with it. */
@@ -850,6 +863,8 @@ export type Task = {
   cantDelete?: true;
   /** On an engine several people share, it is another person's chat: read here, never written in. */
   cantWrite?: true;
+  /** It waits only for someone else, and is listed as running or idle, as for them it is. */
+  waitsForOthers?: true;
   /** Whose chat it is, with `cantWrite`; absent on a device that isn't marked as anyone's. */
   whose?: { name?: string; owner?: true };
   /** Paths of fields cut to their bound. */
@@ -1232,7 +1247,17 @@ export type TranscriptItem = {
    * blocks, what Undo put back once `undone`. `undoSetting` naming `changeId` puts back what was
    * there, until a newer change of the setting (`replaced`). `setting`: its id.
    */
-  settingChange?: { changeId: string; setting?: string; undone: boolean; replaced: boolean };
+  settingChange?: {
+    changeId: string;
+    setting?: string;
+    undone: boolean;
+    replaced: boolean;
+    /**
+     * Only on a change of a setting Clawtrate keeps on one device (#3873): whether that device is
+     * this person's. Then it alone decides whether Undo is offered, not what else they may change.
+     */
+    yours?: boolean;
+  };
   /**
    * On the engine, a bot's message, a person's answer to its question, or a person's steer, that
    * came after some of its turn's calls: the last of them, by its call id. History draws the calls
@@ -2187,6 +2212,8 @@ export type BotHome = {
   ended?: true;
   /** That session ended because another engine answers there now: the app saw that engine's id. */
   replaced?: true;
+  /** Not `connected`: its engine didn't show its key (`WaitGaveUp`). Its bots stay listed. */
+  keyFound?: KeyFound;
   /**
    * Not `connected` yet, and nothing for the person to do: a setup code just made its session, and
    * the host still tries that session's first connection; or its engine is connected, and its bots,

@@ -2516,12 +2516,12 @@ describe("the iOS app", () => {
     },
   );
 
-  async function tapFastSwitch(id: string) {
+  async function switchPoint(id: string): Promise<Selector> {
     const boxes = (await layout()).get(id);
     expect(boxes).toHaveLength(1);
     const { x2, y1, y2 } = boxes![0]!;
     // The switch ends its box: a switch's own box, or a system toggle's whole row.
-    return tap({ point: `${Math.round(x2 - 25)},${Math.round((y1 + y2) / 2)}` });
+    return { point: `${Math.round(x2 - 25)},${Math.round((y1 + y2) / 2)}` };
   }
 
   it(
@@ -4285,7 +4285,7 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("notifications-words-off");
-      await steps("notifications-words-on", [await tapFastSwitch("notifications-words"), still]);
+      await steps("notifications-words-on", [tap(await switchPoint("notifications-words")), still]);
       await shoot("notifications-words-on");
     },
   );
@@ -8427,7 +8427,10 @@ describe("the iOS app", () => {
         see({ id: "bot-job-field", text: lit(draft) }),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(job);
-      await steps("engine-new-bot-job-typed", [typeInto("bot-job-field", changed), still]);
+      // Maestro aims a tap from the screen as it read it before waiting for it to stop moving. On a
+      // hosted Mac the profile moved after that read, and the tap meant for the field opened How it
+      // works below it, which closes the field. Waiting first aims from the profile at rest.
+      await steps("engine-new-bot-job-typed", [still, typeInto("bot-job-field", changed), still]);
       await aboveKeyboard("typing");
       // One press, with the keyboard up.
       await steps("engine-new-bot-job-save", [
@@ -9428,10 +9431,16 @@ describe("the iOS app", () => {
           ...toFast,
           see({ ...fast, checked: false }),
           see(cost),
-          tap({ ...fast, checked: false, enabled: true }),
+          // The flow's first tap, which on a hosted runner has at times changed nothing. A press
+          // the switch took shows at once, so it is made again only when none showed.
+          ...tapUntilShown(
+            { ...fast, checked: false, enabled: true },
+            { ...fast, checked: true },
+            "Turn on fast mode",
+          ),
         ]);
-        // The engine first: a press that never registered fails here, and a switch that shows an
-        // older reading fails in the next steps.
+        // The engine first: a press the switch showed but never sent fails here, and a switch that
+        // shows an older reading fails in the next steps.
         await until("the engine keeps fast mode on", async () => (await kept()).fast);
         await steps("engine-fast-shown", [
           waitFor({ ...fast, checked: true, enabled: true }, 30_000),
@@ -9458,7 +9467,14 @@ describe("the iOS app", () => {
         // Read again from the engine after a relaunch while fast mode is on, which a new bot never shows.
         textSize("large");
         await reread("default", true);
-        await steps("engine-fast-off", [tap({ ...fast, checked: true, enabled: true })]);
+        await steps(
+          "engine-fast-off",
+          tapUntilShown(
+            { ...fast, checked: true, enabled: true },
+            { ...fast, checked: false },
+            "Turn off fast mode",
+          ),
+        );
         await until("the engine keeps fast mode off", async () => !(await kept()).fast);
         await steps("engine-fast-off-shown", [
           waitFor({ ...fast, checked: false, enabled: true }, 30_000),
@@ -9631,7 +9647,7 @@ describe("the iOS app", () => {
       ]);
       expect(await kept()).toBeUndefined();
       await steps("engine-bot-messages-left-out", [
-        await tapFastSwitch(chicorySwitch.id),
+        tap(await switchPoint(chicorySwitch.id)),
         waitFor({ ...chicorySwitch, checked: false, enabled: true }, 30_000),
         still,
       ]);
@@ -9854,10 +9870,16 @@ describe("the iOS app", () => {
           see({ ...toggle, checked: false }),
         ]);
         await shoot("engine-task-fast-off", "dark");
+        // Each press is its flow's first tap, which on a hosted runner has at times changed
+        // nothing. A press the switch took shows at once, so it is made again only when none
+        // showed.
         await steps("engine-task-fast-on", [
           waitFor({ ...toggle, enabled: true }),
-          await tapFastSwitch(toggle.id),
-          waitFor({ ...toggle, checked: true }, 30_000),
+          ...tapUntilShown(
+            await switchPoint(toggle.id),
+            { ...toggle, checked: true },
+            "Turn on fast mode",
+          ),
         ]);
         await until("the engine keeps the task's fast mode on", async () => (await kept()).fast);
         await steps("engine-task-fast-on-confirmed", [
@@ -9867,7 +9889,11 @@ describe("the iOS app", () => {
         await shoot("engine-task-fast-on", "dark");
         await steps("engine-task-fast-off", [
           waitFor({ ...toggle, enabled: true }),
-          await tapFastSwitch(toggle.id),
+          ...tapUntilShown(
+            await switchPoint(toggle.id),
+            { ...toggle, checked: false },
+            "Turn off fast mode",
+          ),
           waitFor({ ...toggle, checked: false, enabled: true }, 30_000),
         ]);
         // Off is the task's own choice now, not its bot's.
@@ -12211,7 +12237,9 @@ describe("the iOS app", () => {
           start: await layout(),
           toward: "above",
           most: 16,
-          perFlow: 4,
+          // One drag a flow: more carry the chat past the title to its top, where the card is out
+          // of view and the Jump to latest pill sits on the down drags' start, so they move nothing.
+          perFlow: 1,
           shown,
           done: (at) => {
             const title = at.get("question-title")?.[0];
@@ -12664,7 +12692,7 @@ describe("the iOS app", () => {
       const changeProfile = async (on: boolean) => {
         const name = on ? "memory-profile-on" : "memory-profile-off";
         try {
-          await steps(name + "-tap", [await tapFastSwitch(usesProfile.id)]);
+          await steps(name + "-tap", [tap(await switchPoint(usesProfile.id))]);
           // Check the saved choice first so a missed tap and a stale switch fail separately.
           await until(
             "the engine keeps Uses your profile " + (on ? "on" : "off"),

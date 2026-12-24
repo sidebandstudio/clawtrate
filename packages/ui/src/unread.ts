@@ -35,7 +35,10 @@ export const quietOnCall = (task: Task, calling: string | null) =>
 
 export type HiddenTask = Pick<Task, "key" | "updatedAt"> & { onCall?: boolean };
 
-/** A task may be both waiting and unread, but gets only one place on the badge. */
+/**
+ * A task may be both waiting and unread, but gets only one place on the badge, and another person's
+ * chat none while it waits for someone else.
+ */
 export function badgeCount(
   tasksByBot: Record<string, Task[]>,
   seen: SeenMap,
@@ -48,6 +51,7 @@ export function badgeCount(
   for (const tasks of Object.values(tasksByBot)) {
     for (const task of tasks) {
       if (task.key === onScreenKey) continue;
+      if (task.cantWrite && task.waitsForOthers && !waitsForPerson(task)) continue;
       const unread =
         task.key === atHide?.key
           ? (task.updatedAt ?? 0) > (atHide.updatedAt ?? 0) ||

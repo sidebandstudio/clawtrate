@@ -1470,6 +1470,7 @@ const item = flagged<TranscriptItem>()({
     setting: ENUM,
     undone: FLAG,
     replaced: FLAG,
+    yours: FLAG,
   }),
   followsCall: ID,
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
@@ -1803,6 +1804,7 @@ const bot = flagged<Bot>()({
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
+  arriving: FLAG,
   cantChat: FLAG,
   cantStartMain: FLAG,
 });
@@ -2001,6 +2003,7 @@ const task = flagged<Task>()({
   cantChange: FLAG,
   cantDelete: FLAG,
   cantWrite: FLAG,
+  waitsForOthers: FLAG,
   whose: object<NonNullable<Task["whose"]>>()({ name: NAME, owner: FLAG }),
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */

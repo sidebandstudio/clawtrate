@@ -4,7 +4,7 @@
 
 import type { JoinWait } from "./joining.ts";
 import type { KeyMissing } from "./phone-wifi.ts";
-import type { ConnectionState } from "./types.ts";
+import type { ConnectionState, KeyFound } from "./types.ts";
 
 /** The other computer the host remembers, on the connection the window draws. */
 export type OtherComputer = {
@@ -149,6 +149,8 @@ export type OtherComputerAnswer =
   | { kind: "cancelled" }
   /** Nothing answered at its address. */
   | { kind: "unreachable"; name: string }
+  /** What answered there didn't show the key the code came with (`found`): the code wasn't sent. */
+  | { kind: "key"; name: string; found: KeyFound }
   /**
    * A link a computer made for itself, and no engine the app reaches showed its key, or not at its
    * address: the code went nowhere.

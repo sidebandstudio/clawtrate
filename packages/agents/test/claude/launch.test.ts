@@ -95,6 +95,45 @@ describe("how Claude Code is started", () => {
     expect(options.hooks?.PreSkillShellCommand?.[0]?.hooks).toContain(beforeTool);
   });
 
+  it("#5080: with Ask first on, a hook that throws stops the call: WebFetch in full access doesn't run", async () => {
+    const beforeTool = async (): Promise<never> => {
+      throw new Error("The hook failed.");
+    };
+    const options = queryOptions(
+      { ...INPUT, permissionMode: "full-access", askFirst: ["web"] },
+      "/bin/claude",
+      { ...callbacks, beforeTool },
+    );
+    const input = {
+      hook_event_name: "PreToolUse",
+      session_id: "s",
+      transcript_path: "/nowhere",
+      cwd: INPUT.cwd,
+      tool_name: "WebFetch",
+      tool_input: { url: "https://example.com/menu", prompt: "What is on it?" },
+      tool_use_id: "tool-1",
+    } as const;
+    // Claude Code before a call, as the SDK has `onFailure`: a hook that fails lets the call run
+    // unless its matcher says "block".
+    const runs = async (event: "PreToolUse" | "PreSkillShellCommand") => {
+      for (const { matcher, hooks, onFailure } of options.hooks?.[event] ?? []) {
+        if (matcher !== undefined && !new RegExp(matcher, "u").test(input.tool_name)) continue;
+        for (const hook of hooks) {
+          const signal = new AbortController().signal;
+          const failed = await hook(input, "tool-1", { signal }).then(
+            () => false,
+            () => true,
+          );
+          if (failed && onFailure === "block") return false;
+        }
+      }
+      return true;
+    };
+    expect(await runs("PreToolUse")).toBe(false);
+    expect(await runs("PreSkillShellCommand")).toBe(false);
+    expect(options.settings).toMatchObject({ disableAllHooks: true });
+  });
+
   it("maps asking to Claude Code's own asking mode and refuses modes it does not enforce", () => {
     const asking = queryOptions({ ...INPUT, permissionMode: "ask" }, "/bin/claude", callbacks);
     expect(asking.permissionMode).toBe("default");

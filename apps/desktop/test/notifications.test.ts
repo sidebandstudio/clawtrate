@@ -1010,7 +1010,7 @@ describe("the desktop host's notifications", () => {
     const text = "é".repeat(MAX_NOTIFICATION_FILE_BYTES / 2 + 1);
     expect(text.length).toBeLessThan(MAX_NOTIFICATION_FILE_BYTES);
     await expect(file.write(text)).rejects.toThrow(
-      "Too many bots have notifications off on this device.",
+      "Too many notification settings are kept on this device.",
     );
     expect(await file.read()).toBeNull();
     // An id that isn't a plausible bot id is never written.
@@ -1056,7 +1056,7 @@ describe("the desktop host's notifications", () => {
     expect(writes).toEqual([fileOf(["marlow", "pip"])]);
   });
 
-  it("F-202 F-203 F-367 F-788 each of the seven channels answers only the app's own page; anything else gets nothing", async () => {
+  it("F-202 F-203 F-367 F-788 each of the eight channels answers only the app's own page; anything else gets nothing", async () => {
     const run = await host({ focused: true });
     const handlers = new Map<string, (caller: string, ...args: unknown[]) => unknown>();
     serveNotifications(run.notifications, (caller: string) => caller === "app", {
@@ -1069,6 +1069,7 @@ describe("the desktop host's notifications", () => {
       "clawtrate:notifications:calling",
       "clawtrate:notifications:enabled",
       "clawtrate:notifications:get",
+      "clawtrate:notifications:off-for",
       "clawtrate:notifications:quiet",
       "clawtrate:notifications:set",
       "clawtrate:notifications:showing",
@@ -1081,6 +1082,7 @@ describe("the desktop host's notifications", () => {
     expect(call("set", "other", "pip", false)).toBeNull();
     expect(call("quiet", "other", { ...QUIET_HOURS_DEFAULT, on: true })).toBeNull();
     expect(call("task", "other", TARGET_A, "off")).toBeNull();
+    expect(call("off-for", "other", "device", "hour")).toBeNull();
     call("showing", "other", "marlow");
     run.notifications.update(state([task("agent:marlow:a")]), true);
     run.notifications.update(state([asking("agent:marlow:a")]), true);

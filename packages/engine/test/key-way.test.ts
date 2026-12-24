@@ -38,6 +38,7 @@ import { testRecord } from "./helpers.ts";
 import { carrierTo, keyConnect, proxyTo, sessionIn, WrongKey } from "./key-session.ts";
 import {
   connect,
+  freePort,
   manualClock,
   owner,
   rawRequest,
@@ -78,6 +79,8 @@ async function engineIn(home: string) {
     agents: new Map(),
     env: {},
     clock: manualClock(),
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(home) && { port: await freePort() }),
     log: (line) => lines.push(line),
   });
   onTestFinished(() => engine.close());

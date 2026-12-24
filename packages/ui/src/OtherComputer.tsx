@@ -54,6 +54,7 @@ import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
 import { JoinButtons, JoinWaiting, OpenedLinkTaker } from "./JoinWait.tsx";
 import {
+  KEY_FOUND,
   MACHINE_WORDS,
   MACHINES_WORDS,
   stopWords,
@@ -313,6 +314,8 @@ export function connectProblem(
           ? OTHER_WORDS.unconfirmed(answer.name, here)
           : OTHER_WORDS.unreachable(answer.name, here),
       };
+    case "key":
+      return KEY_FOUND.sheet[answer.found](answer.name);
     case "not-reached":
       return { line: OTHER_WORDS.notReached, reason: OTHER_WORDS.notReachedLine };
     case "added":
@@ -379,6 +382,11 @@ export type UnreachedWords = {
   line: LinePart[];
   /** A command to run once, with Copy. */
   code?: string;
+  /**
+   * Its engine didn't show its key: trying again is the app's to do, and the button is the ended
+   * card's, a new setup code or Connect again (`EndedCard`). Its command is for that computer.
+   */
+  key?: true;
 };
 
 /**
@@ -412,6 +420,11 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
         title: MACHINE_WORDS.signInFailed(name),
         line: [MACHINE_WORDS.check, { command: `ssh ${host}` }, MACHINE_WORDS.worksThen],
       };
+    case "key": {
+      const ssh = connection.machine?.kept?.current === true;
+      const { line, ...words } = KEY_FOUND.words(gaveUp.found, name, ssh);
+      return { ...words, line: [line], key: true };
+    }
   }
   const code = connection.error?.code;
   if (connection.status !== "error" || code === SESSION_ENDED || code === "PROTOCOL_MISMATCH")
@@ -1810,7 +1823,8 @@ function LoadingBots({
 }
 
 /**
- * Panel 8: that engine let this computer go. A machine added over SSH (`ssh`) connects again by
+ * Panel 8: that engine let this computer go; or, with `keyed`, it didn't show its key, and those
+ * words take the place of the card's own. A machine added over SSH (`ssh`) connects again by
  * itself while it is the one in use (`again`); one added with a code takes a new code. `cover` as
  * above. While Connect again's try runs (`connection`) it says so, with Cancel, and with Verify
  * while Tailscale's check holds it; one that failed says why.
@@ -1820,6 +1834,7 @@ export function EndedCard({
   cover = false,
   ssh = false,
   again = true,
+  keyed = null,
   connection,
   check,
   tailscale,
@@ -1831,6 +1846,7 @@ export function EndedCard({
   cover?: boolean;
   ssh?: boolean;
   again?: boolean;
+  keyed?: UnreachedWords | null;
   connection?: ConnectionState;
   /** The check of the computer in use, in place of the window's (`ownCheck`). */
   check?: MachineCheck | null;
@@ -1862,6 +1878,7 @@ export function EndedCard({
   // Its check that ended is what failed: said once, with Connect again's own button.
   const checked = failed === null ? line : null;
   const waits = connecting && checked === null;
+  const command = failed ? failed.code : waits || checked ? undefined : keyed?.code;
   const connectAgain = () => {
     if (busyLine !== null) return turnAway();
     clear();
@@ -1901,7 +1918,7 @@ export function EndedCard({
             ref={title}
             tabIndex={cover ? -1 : undefined}
           >
-            {OTHER_WORDS.ended(other.here, other.name)}
+            {keyed?.title ?? OTHER_WORDS.ended(other.here, other.name)}
           </span>
           {failed ? (
             <AgainFailed words={failed} />
@@ -1910,14 +1927,18 @@ export function EndedCard({
               {checked?.line ??
                 (waits
                   ? OTHER_WORDS.connectingWord
-                  : (ssh ? MACHINES_WORDS : OTHER_WORDS)[replaced ? "replacedLine" : "endedLine"])}
+                  : keyed
+                    ? lineText(keyed.line)
+                    : (ssh ? MACHINES_WORDS : OTHER_WORDS)[
+                        replaced ? "replacedLine" : "endedLine"
+                      ])}
             </small>
           )}
         </span>
       </div>
-      {failed?.code && (
+      {command && (
         <div className="other-code">
-          <CommandLine command={failed.code} label="Copy command" />
+          <CommandLine command={command} label="Copy command" />
         </div>
       )}
       {join && <JoinWaiting join={join} computer={other.name} />}
@@ -2100,11 +2121,12 @@ export function OtherComputerCover({
   const unreached = view === "unreached" && checked === null ? unreachedWords(connection) : null;
   return (
     <div className="other-screen" data-testid="other-screen">
-      {view === "ended" ? (
+      {view === "ended" || unreached?.key ? (
         <div className="other-screen-card">
           <EndedCard
             other={other}
             cover
+            keyed={view === "ended" ? null : unreached}
             ssh={connection.machine?.kept?.current === true}
             connection={connection}
             check={ownCheck(connection)}

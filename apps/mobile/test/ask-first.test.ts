@@ -53,7 +53,7 @@ const connection = {
   canOperate: true,
   askFirst: {
     tools: ["message_bot", "start_task", "make_bot", "send_file"],
-    on: { claude: ["own", "connected"], codex: ["own"] },
+    on: { claude: ["own", "connected", "shell", "web"], codex: ["own"] },
   },
 } as ConnectionState;
 
@@ -106,16 +106,16 @@ async function draw(element: ReturnType<typeof createElement>) {
   });
 }
 
-/** The bot's Rules page on Claude Code, as the profile opens it. */
-async function rules(bot: Bot, change: Partial<ConnectionState> = {}) {
+/** The bot's Rules page on `agent`, Claude Code unless given, as the profile opens it. */
+async function rules(bot: Bot, change: Partial<ConnectionState> = {}, agent = "claude") {
   const state = serve(bot, change);
   await draw(
     createElement(ProfileRules, {
       bot,
-      agent: "claude",
+      agent,
       name: "Pip",
       shown: STAMP,
-      offer: askOffer(bot, "claude", state.connection.askFirst),
+      offer: askOffer(bot, agent, state.connection.askFirst),
       t3Code: false,
     }),
   );
@@ -128,6 +128,17 @@ const found = (testID: string) =>
 const press = (testID: string) =>
   act(async () => found(testID)[0]!.props.onPress({ nativeEvent: {} }));
 const edits = () => sent.filter((command) => command.type !== "listWorkspace");
+/** What adding the rule about `pattern` offers: "Can't use", "Ask first" or both. */
+const kinds = (pattern: string) =>
+  view!.root
+    .findAll(
+      (node) =>
+        (node.type as unknown) === "Button" &&
+        String(node.props.testID).startsWith(`profile-rule-add-${pattern}-`),
+    )
+    .map(textOf);
+const CANT_USE = "Can't useIt's turned off for this bot.";
+const ASK_FIRST = "Ask firstYou're asked before each use.";
 
 describe("#5004: what a bot asks about first, on iPhone", () => {
   it("#5004: a card asked because its tool is on the bot's Ask first list says the bot asks before each use", async () => {
@@ -163,7 +174,9 @@ describe("#5004: what a bot asks about first, on iPhone", () => {
 
   it("#5004: Rules lists what the bot asks about first, each with Remove, and a new rule offers Can't use or Ask first where the bot can ask", async () => {
     await rules(PIP);
-    expect(found("profile-ask-first-mcp__mail__send").map(textOf)).toEqual(["Use mail to send"]);
+    expect(found("profile-ask-first-mcp__mail__send").map(textOf)).toEqual([
+      "Use mail to sendBypassable. Holds once Pip has Only these files and asks before running programs.",
+    ]);
     expect(found("profile-ask-first-mcp__clawtrate__message_bot").map(textOf)).toEqual([
       "Message another botStarts a task with that bot.",
     ]);
@@ -179,21 +192,9 @@ describe("#5004: what a bot asks about first, on iPhone", () => {
       },
     ]);
 
-    // What can be asked about offers both; what can't, only Can't use.
-    const kinds = (pattern: string) =>
-      view!.root
-        .findAll(
-          (node) =>
-            (node.type as unknown) === "Button" &&
-            String(node.props.testID).startsWith(`profile-rule-add-${pattern}-`),
-        )
-        .map(textOf);
-    expect(kinds("mcp__mail")).toEqual([
-      "Can't useIt's turned off for this bot.",
-      "Ask firstYou're asked before each use.",
-    ]);
+    // What can be asked about offers both.
+    expect(kinds("mcp__mail")).toEqual([CANT_USE, ASK_FIRST]);
     expect(kinds("mcp__clawtrate__start_task")).toHaveLength(2);
-    expect(kinds("web")).toEqual(["Can't useIt's turned off for this bot."]);
     // Neither list offers what is on one already.
     expect(found("profile-rule-add-mcp__mail__send")).toEqual([]);
     expect(found("profile-rule-add-mcp__clawtrate__message_bot")).toEqual([]);
@@ -250,6 +251,62 @@ describe("#5004: what a bot asks about first, on iPhone", () => {
         rules: { deny: ["web"] },
         stamp: { gatewayId: "engine-1", target: 1 },
       },
+    ]);
+  });
+});
+
+describe("#5080: Ask first for running programs and the web, on iPhone", () => {
+  it("#5080: running programs and the web offer Ask first where the bot can ask, and on Codex say why they can only be turned off", async () => {
+    const bot = { ...PIP, askFirst: [] } as Bot;
+    await rules(bot);
+    expect(kinds("shell")).toEqual([CANT_USE, ASK_FIRST]);
+    expect(kinds("web")).toEqual([CANT_USE, ASK_FIRST]);
+    await press("profile-rule-add-shell-ask");
+    expect(edits()).toEqual([
+      expect.objectContaining({ type: "setBotAskFirst", add: ["shell"], remove: [] }),
+    ]);
+
+    await act(async () => view?.unmount());
+    await rules({ ...bot, canAsk: { connected: false } } as Bot, {}, "codex");
+    expect(kinds("shell")).toEqual([CANT_USE]);
+    expect(textOf(found("profile-rule-add-shell")[0]!)).toContain(
+      "Codex can't ask before running programs. With Ask before changes on, it asks before a command that changes something.",
+    );
+    expect(textOf(found("profile-rule-add-web")[0]!)).toContain(
+      "Codex can't ask before using the web. You can turn it off instead.",
+    );
+  });
+
+  it("#5080: a command allowed for good says it's asked about anyway while running programs is on Ask first", async () => {
+    const allowed = [{ kind: "command", command: "git status" }];
+    await rules({ ...PIP, askFirst: ["shell"], allowed } as Bot);
+    expect(textOf(view!.root)).toContain(
+      "While Run programs on this computer is on Ask first, Pip asks before the commands here too.",
+    );
+  });
+
+  it("#5080: while Pip may change any file, programs and the web on Ask first are bypassable, and Rules says what makes them hold and that only you answer", async () => {
+    const allowed = [{ kind: "tool", tool: "WebSearch" }];
+    await rules({ ...PIP, askFirst: ["shell", "web"], allowed } as Bot);
+    expect(found("profile-ask-first-shell").map(textOf)).toEqual([
+      "Run programs on this computerCommands and scripts.Bypassable. Holds once Pip has Only these files.",
+    ]);
+    expect(found("profile-ask-first-web").map(textOf)).toEqual([
+      "Browse the webSearches, pages and other online tools.Bypassable. Holds once Pip has Only these files.",
+    ]);
+    const page = textOf(view!.root);
+    expect(page).toContain(
+      "Hooks you set up in Claude Code don't run for Pip while it asks first, so only you can answer. A connected tool that runs programs has a row of its own.",
+    );
+    expect(page).toContain(
+      "While Browse the web is on Ask first, Pip asks before the web searches and pages here too. Remove that rule and they're allowed again.",
+    );
+
+    await act(async () => view?.unmount());
+    const onlyNotes = { deny: [], writeOnly: ["notes/"], status: { deny: {} } };
+    await rules({ ...PIP, askFirst: ["web"], rules: onlyNotes } as Bot);
+    expect(found("profile-ask-first-web").map(textOf)).toEqual([
+      "Browse the webSearches, pages and other online tools.",
     ]);
   });
 });

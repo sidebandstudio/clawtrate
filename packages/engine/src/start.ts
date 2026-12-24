@@ -80,6 +80,7 @@ import type { Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { askedUpdates } from "./asked-update.ts";
 import { computerNames } from "./computer-names.ts";
+import { createAppRequests } from "./app-settings.ts";
 import { createComputerRequests } from "./computer-requests.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { botsToAsk, createSituation, type Computer } from "./situation.ts";
@@ -522,6 +523,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let programs: AgentWork | undefined;
   // The owner's apps that carry out a change to their computers, as the server and the tools share it.
   const computers = createComputerRequests();
+  // And the one app a message came from, for the settings it keeps itself.
+  const appSettings = createAppRequests();
   let asked: ReturnType<typeof askedUpdates> | undefined;
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
@@ -798,6 +801,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       record,
       programs,
       computers,
+      appSettings,
       devices: () => server?.pairedDevices,
       ...(IN_APP_UPDATE && { updates: asked }),
       botsRoot,
@@ -1038,6 +1042,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       sessionsChanged: settlePort,
       ...(machines && { machines }),
       computers,
+      appSettings,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
       ...(options.waitForYes && { waitForYes: options.waitForYes }),
       ...(options.administratorCommand && {

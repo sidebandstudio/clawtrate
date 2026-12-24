@@ -37,7 +37,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { pinOf } from "../../../packages/engine/src/lan/key.ts";
 import { migrateTo } from "../../../packages/engine/src/schema.ts";
 import { runPair } from "../../../packages/engine/src/serve.ts";
-import { manualClock } from "../../../packages/engine/test/socket.ts";
+import { freePort as portOfItsOwn, manualClock } from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { answerOtherComputerCommand } from "../src/main/other-computer-commands.ts";
 import {
@@ -152,6 +152,8 @@ async function background(
     env: {},
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
     ...(app ? {} : { control: { platform: process.platform } }),
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(join(home, "record.sqlite")) && { port: await portOfItsOwn() }),
     ...more,
   });
   const owner = createEngineClient({ credential: SECRET, open: dial });
@@ -2166,8 +2168,10 @@ describe("each state the background engine can be in", () => {
 
   it("#4124: after a lost key the page's own way works from start to end: a new key from Terminal, a code made in the app, and a phone in with it", async () => {
     const at = mac();
-    const options = { lan: wifi, waitForYes: "always" } as const;
-    const first = await background(at.home, options);
+    // Each of its listeners closes and opens again on its port: one no other server is given.
+    const lan = { ...wifi, firstPort: await portOfItsOwn() };
+    const options = { lan, waitForYes: "always" } as const;
+    const first = await background(at.home, { ...options, port: await portOfItsOwn() });
     const before = await start(at);
     await connected(before.client!);
     // One that may say yes, which the new key then shuts out.
@@ -2284,10 +2288,7 @@ describe("each state the background engine can be in", () => {
 
 /** A port nothing listens on, other than `not`. */
 async function freePort(not: number): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  const port = await portOfItsOwn();
   return port === not ? freePort(not) : port;
 }
 

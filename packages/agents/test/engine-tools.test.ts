@@ -400,6 +400,8 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   list_computers: {},
   check_for_update: {},
   list_devices: {},
+  read_app_settings: {},
+  change_app_setting: { setting: "appearance", value: "dark" },
   // The engine puts its own card up, which says the computer's address.
   add_computer: { computer: "mini-2" },
   remove_computer: { computer: "c0123456789ab" },

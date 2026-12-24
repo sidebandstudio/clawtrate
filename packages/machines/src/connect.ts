@@ -131,9 +131,11 @@ export async function connect(
     // The engine that made the code must be the one the forward leads to: the one `status` said.
     const pairPort = typeof paired?.port === "number" ? portOf(String(paired.port)) : null;
     const pairEngine = typeof paired?.engineId === "string" ? paired.engineId : "";
+    const key = typeof paired?.key === "string" ? paired.key : "";
     if (
       !CODE_PATTERN.test(code) ||
       !EXPIRES_PATTERN.test(expiresAt) ||
+      (paired?.key !== undefined && !KEY_PATTERN.test(key)) ||
       pairPort !== enginePort ||
       !ENGINE_ID_PATTERN.test(pairEngine) ||
       pairEngine !== engineId
@@ -143,7 +145,7 @@ export async function connect(
     stopIfAborted(signal);
     // Nothing above waits after the race, so `dropped` is as it was read there.
     handed = true;
-    return { ...connected, code, expiresAt };
+    return { ...connected, code, expiresAt, ...(key !== "" && { key }) };
   } finally {
     if (!handed) await forward.close();
   }

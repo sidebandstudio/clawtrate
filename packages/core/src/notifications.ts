@@ -7,6 +7,7 @@
 // by the wall clock, none is shown. A task's own setting takes precedence over its bot's switch.
 
 import { openServiceWaits, serviceWaitId } from "./service-waits.ts";
+import type { OffFor, OffForAWhile, OffWhat } from "./off-for-a-while.ts";
 import type { ClawtrateState, ReadStamp, Task } from "./types.ts";
 
 /** The longest title or task name a notification carries, in characters; a longer one is cut with "…". */
@@ -42,7 +43,9 @@ const HOME_PREFIX_BYTES = 33;
  * The largest file of switches, in bytes after encoding, read or written: the device-wide switch,
  * `MAX_NOTIFICATIONS_OFF` bot ids with their home prefixes, quotes and commas, quiet
  * hours, and `MAX_TASK_NOTIFY_CHOICES` tasks' own settings with their ids at their longest (plain
- * characters only, so nothing in an id is escaped), and the brackets and names around them.
+ * characters only, so nothing in an id is escaped), and the brackets and names around them. The ends
+ * of what is off for a while (#5081) take room it doesn't count: raised, an app from before would
+ * leave the whole file out, so a change past it is refused instead.
  */
 export const MAX_NOTIFICATION_FILE_BYTES =
   ENABLED_BYTES +
@@ -144,6 +147,11 @@ export type NotificationsSnapshot = {
   quiet: QuietHours;
   /** The tasks' own settings, of every gateway: the interface draws one only for the gateway now. */
   tasks: TaskNotifyChoice[];
+  /**
+   * What is off for a while now (#5081), over the switches above, which say what it is afterwards.
+   * Absent when nothing is.
+   */
+  forAWhile?: OffForAWhile;
 };
 
 /**
@@ -157,6 +165,8 @@ export type DesktopNotifications = {
   setQuiet(quiet: QuietHours): Promise<NotificationsSnapshot>;
   /** A task's own setting; the host takes it only for a task it lists on the connection now. */
   setTask(task: NotifyTask, choice: TaskNotify): Promise<NotificationsSnapshot>;
+  /** Turns one off for a while (#5081). Any choice above for it ends that. */
+  setOffFor(what: OffWhat, offFor: OffFor): Promise<NotificationsSnapshot>;
   subscribe(listener: (snapshot: NotificationsSnapshot) => void): () => void;
   /** The bot whose conversation is on screen, or null. */
   showing(botId: string | null): void;
@@ -232,7 +242,10 @@ export function noticeName(text: string, max = MAX_NOTICE_LINE_CHARS): string | 
   return chars.length <= max ? line : `${chars.slice(0, max - 1).join("")}…`;
 }
 
-/** The event a task's move from `before` to `after` is, or null: one per move, none while it stays. */
+/**
+ * The event a task's move from `before` to `after` is, or null: one per move, none while it stays.
+ * In another person's chat only what waits for this one is (`waitingFor`), never how a run ended.
+ */
 export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   if (after.status === "waiting") {
     if (!after.waitingFor) return null;
@@ -244,6 +257,7 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
         : before.waitingFor === after.waitingFor;
     return same ? null : after.waitingFor;
   }
+  if (after.cantWrite) return null;
   if (after.status === "failed") return before.status === "failed" ? null : "failed";
   if (after.status === "done")
     return before.status === "running" || before.status === "waiting" ? "finished" : null;

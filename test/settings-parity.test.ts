@@ -20,6 +20,7 @@ import { setMacAccess } from "../packages/engine/src/tools/mac-access.ts";
 import { setMacLevel } from "../packages/engine/src/tools/mac-level.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
+import { APP_SETTINGS_TOOLS, readAppSettings } from "../packages/engine/src/tools/app-settings.ts";
 import { ACCESS_TOOLS } from "../packages/engine/src/tools/access-settings.ts";
 import { ASKED_BOT_TOOLS } from "../packages/engine/src/tools/asked-bots.ts";
 import { SETTING_CHANGE_TOOLS } from "../packages/engine/src/tools/change-setting.ts";
@@ -101,6 +102,8 @@ interface Parity {
   readonly gateway: readonly string[];
   readonly otherTools: readonly string[];
   readonly device: {
+    /** The changes the app makes itself when a bot's tool asks it (#3873), and that tool. */
+    readonly tools: Readonly<Record<string, string>>;
     readonly notYet: string[];
     readonly reads: string[];
     readonly person: string[];
@@ -342,7 +345,7 @@ const DEVICE = [
 // listens and speaks with, and what macOS has given the app, which only the person changes there.
 const NOT_SETTINGS = ["callSpeech", "info", "macPermissions", "voice"];
 // How many device changes still wait for a tool, as `NOT_YET` counts the bridge's.
-const DEVICE_NOT_YET = 16;
+const DEVICE_NOT_YET = 11;
 
 /** The parts of the host the bridge carries as values, not as functions (`ClawtrateBridge`). */
 function bridgeParts(): string[] {
@@ -421,7 +424,12 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
   it("#4093: every engine tool is a Settings tool or one listed as something else", () => {
     const settingsTools = SETTINGS_TOOLS.map((tool) => tool.name);
     expect(sorted(OFFERED.map((tool) => tool.name))).toEqual(
-      sorted([...settingsTools, ...new Set(Object.values(parity.hostTools)), ...parity.otherTools]),
+      sorted([
+        ...settingsTools,
+        ...new Set(Object.values(parity.hostTools)),
+        ...APP_SETTINGS_TOOLS.map((tool) => tool.name),
+        ...parity.otherTools,
+      ]),
     );
   });
 
@@ -514,7 +522,12 @@ describe("#3873: what Settings changes on the device, with no bridge command", (
     ),
     ...switches,
   ];
-  const listed = [...parity.device.notYet, ...parity.device.reads, ...parity.device.person];
+  const listed = [
+    ...Object.keys(parity.device.tools),
+    ...parity.device.notYet,
+    ...parity.device.reads,
+    ...parity.device.person,
+  ];
 
   it("#3873: finds the app's updates, notifications, Dictate, the appearance and the device switches", () => {
     for (const change of [
@@ -531,6 +544,13 @@ describe("#3873: what Settings changes on the device, with no bridge command", (
   it("#3873: every device change sits on exactly one list", () => {
     expect(sorted(listed)).toEqual(sorted(found));
     expect(listed.length).toBe(new Set(listed).size);
+  });
+
+  it("#3873: each device change a bot has the app make has a tool for the app's settings, and each that changes one is used", () => {
+    const changes = APP_SETTINGS_TOOLS.filter((tool) => tool.name !== readAppSettings.name);
+    expect(sorted(new Set(Object.values(parity.device.tools)))).toEqual(
+      sorted(changes.map((tool) => tool.name)),
+    );
   });
 
   it("#3873: every part of the host on the bridge is read here, or changes no setting", () => {
