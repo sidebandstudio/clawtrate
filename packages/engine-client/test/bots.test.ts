@@ -20,6 +20,22 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { CHANGED_SINCE_READ, RETRY_FIRST_MS, type BotPurged } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
+describe("the bots others deleted", () => {
+  it("#3617: an engine from before it kept them has none, and one that can't be asked isn't read", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address, {
+      // Asked under a kind it doesn't know, as an engine from before is.
+      rewrite: (frame) => {
+        if (frame.kind === "bots.deleted") frame.kind = "bots.deleted.later";
+      },
+    });
+    expect(await me.apply({ type: "listDeletedBots" })).toEqual({ bots: [] });
+    expect(await (await peer(address)).apply({ type: "listDeletedBots" })).toEqual({ bots: [] });
+    me.client.stop();
+    await expect(me.apply({ type: "listDeletedBots" })).rejects.toThrow();
+  });
+});
+
 describe("a bot's files on the engine", () => {
   it("F-714: a failed folder creation keeps the reserved ID for a confirmed retry", async () => {
     const { address, home } = await engine([]);

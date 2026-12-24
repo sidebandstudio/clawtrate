@@ -33,7 +33,7 @@ import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
-import type { LanState, PhoneJoined } from "./phone-wifi.ts";
+import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
 import type { MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
 import type { ComputerAsks } from "./computer-asks.ts";
@@ -346,10 +346,11 @@ export type ConnectionState = {
   /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
   lan?: LanState;
   /**
-   * On the engine: whether Tailscale serves it, and whether it could. Absent until the engine has
-   * looked, and from one that can't.
+   * On the engine: whether Tailscale serves it, and whether it could. Absent from one that can't.
+   * To its owner, there from the engine's first look on, with the rest of `TunnelState`; to anyone
+   * else, only once the engine has looked.
    */
-  tunnel?: { on: boolean; available: boolean };
+  tunnel?: TunnelState;
   /** On the engine: its owner marked this device as theirs. Never on their own app (`scopes`). */
   ownersDevice?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
@@ -1709,6 +1710,8 @@ export type BotChange = BotChangedPart & {
   by?: { name?: string; owner?: boolean; you?: boolean };
   run?: { by?: { name?: string; owner?: boolean; you?: boolean } };
   outside?: boolean;
+  /** For nobody known, the device it came from, when that is known. */
+  device?: string;
 };
 /**
  * What a `bot-changed` line says of some changes: at most two `people` by name and how many `others`,
@@ -1719,6 +1722,8 @@ export type BotChangesSaid = {
   people: string[];
   others: number;
   unknown: boolean;
+  /** Nobody is known, and all of it came from this one device. */
+  device?: string;
   changes: (BotChangedPart & { count?: number; removed?: boolean })[];
   more: number;
   since: number;
@@ -1726,6 +1731,22 @@ export type BotChangesSaid = {
 };
 /** Someone besides the owner who may change a bot. */
 export type BotChanger = { name: string; role: "owner" | "manager" };
+/** A bot someone else deleted: by whom, or for nobody known from which device, when that is known. */
+export type DeletedBot = {
+  id: number;
+  name: string;
+  at: number;
+  /** Its folder went too. */
+  forGood?: boolean;
+  /** Its folder was kept; with neither, it had none any more. */
+  folderKept?: boolean;
+  by?: string;
+  device?: string;
+  /** The owner was told of it. */
+  told?: boolean;
+};
+/** Newest first. With `wait`, whether one's folder goes too isn't known yet: read again. */
+export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
 
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as

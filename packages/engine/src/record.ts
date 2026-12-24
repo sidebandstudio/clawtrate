@@ -30,6 +30,7 @@ import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
+import { botsDeleted, deletedSaid } from "./bots/deleted.ts";
 import {
   accountsEnded,
   chatsStillUsing,
@@ -443,6 +444,11 @@ export class EngineRecord {
     else writeMeta(this.#db, lastLookOf(botId), look);
   }
 
+  /** The owner was told of these deleted bots (`bots/deleted.ts`). */
+  deletedSaid(ids: readonly number[]): void {
+    transaction(this.#db, () => deletedSaid(this.#db, ids));
+  }
+
   /** Whether a turn of the bot is running that keeps the look it began with. */
   runsWithLook(botId: string): boolean {
     return (
@@ -689,8 +695,8 @@ export class EngineRecord {
       if (!result) continue;
       const id = String(effect.effect_id);
       // As the work's own report carries them (`report` in `bots/work.ts`).
-      const { removedBy, makeId, requestId, deletedBy } = asked;
-      const said = { removedBy, makeId, requestId, deletedBy };
+      const { removedBy, by, makeId, requestId, deletedBy } = asked;
+      const said = { removedBy, by, makeId, requestId, deletedBy };
       const payload = { botId, work: "remove", ...result, ...said };
       this.#commit({ id: reportCommandId(id), kind: "bot.settle", payload, at }, () => {
         settle(this.#db, id, result.ok ? "succeeded" : "failed", at, result.failure);
@@ -831,7 +837,10 @@ export class EngineRecord {
     const unmarked = sentUnmarked(command, decision.events);
     const using = chatsStillUsing(state, decision.events, unmarked);
     const cards = cardsOverAccounts(state, decision.events);
-    const changed = settingsChanged(state, command, decision.events);
+    const changed = [
+      ...settingsChanged(state, command, decision.events),
+      ...botsDeleted(state, command, decision.events),
+    ];
     // Who sent a client's messages and routines is the server's word, never the payload's.
     const events = [...decision.events, ...changed].map((event) =>
       this.#append(command, stamped(command.kind, command.from, event)),

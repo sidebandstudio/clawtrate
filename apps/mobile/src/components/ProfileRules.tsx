@@ -217,7 +217,7 @@ export function ProfileRules({
           footer={<Words color="text-muted" sub>{`${rulesLead(name)} ${RULES_APART}`}</Words>}
           modifiers={[surface]}
         >
-          {rows.length === 0 ? (
+          {rows.length === 0 && asked.length === 0 ? (
             <Words color="text-muted" testID="profile-rules-none">
               {`No rules. ${name} works as it always has.`}
             </Words>

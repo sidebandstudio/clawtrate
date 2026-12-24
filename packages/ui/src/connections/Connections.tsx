@@ -23,6 +23,7 @@ import { Avatar } from "../Avatar.tsx";
 import { BackIcon, HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { changersLine } from "../bots/changed-words.ts";
+import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { chatBotId } from "../selection.ts";
 import { SettingsPage } from "../settings/parts.tsx";
 import {
@@ -989,6 +990,7 @@ export function useConnectionsSection({
             )}
           </div>
         )}
+        <DeletedBots />
         {over === "task" && (
           <SetUpTaskDialog
             accounts={accounts}

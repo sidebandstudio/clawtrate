@@ -458,6 +458,20 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      # Skipped elsewhere: the update helper's install guard, cut from the helper's own script and
+      # run in Windows PowerShell against registrations in hives of the test's own, loaded from
+      # files in its temporary folder, and folders made there, one also reached by a drive letter
+      # of its own. A stand-in program it compiles runs from some of them, and the pinned
+      # installer's own check for a running app is asked about it. The computer's registry is only
+      # read, at a key nobody has, and no installer is started. A run that skips a case passes, so
+      # the count is checked: each of the 43 must run and pass.
+      - name: Check the update helper's install guard on Windows
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/update/windows-install-guard.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\install-guard.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\install-guard.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 43 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 43 cases of the update helper's install guard on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
       # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
       # Windows PowerShell open the copies, and PowerShell holds some open while their task is
@@ -497,6 +511,30 @@ jobs:
         run: pnpm exec vitest run apps/desktop/test/windows-secure-storage.test.ts
         env:
           CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS: "1"
+      # Skipped elsewhere: Tailscale's command line found only at its installer's full path, in a
+      # Program Files folder of the test's own, and run there with no shell and within its time and
+      # output bounds; the engine's entry added and removed through it, a device let in by its host
+      # and revoked, and another program's entry left as it was. Tailscale is a stand-in, Node's own
+      # program under its name, and a decoy on the PATH must never run. A run that skips a case
+      # passes, so the count is checked: each of the 25 must run and pass.
+      - name: Check the engine's entry on Tailscale on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/tunnel-windows.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\tunnel.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\tunnel.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 25 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 25 cases for the engine's entry on Tailscale on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
+      # With Tailscale from the desktop app's host to a second app: the same stand-in reached
+      # through Tailscale's Windows starter, a code made by the host, a second app paired over TLS
+      # for the stand-in's name, the same history after the engine starts again, then Remove and
+      # Turn off Tailscale. The count is checked as above.
+      - name: Check With Tailscale from the desktop host to a second app on Windows
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/tailscale-pairing.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\tailscale-pairing.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\tailscale-pairing.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 1 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 1 case for With Tailscale from the desktop host to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
         timeout-minutes: 5

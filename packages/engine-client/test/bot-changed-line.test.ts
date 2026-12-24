@@ -92,6 +92,22 @@ it("#3617: what changed outside a bot's runs is drawn as that, with nobody's nam
   );
 });
 
+it("#3617: a change by nobody known is drawn with the device it came from, and without one with none", () => {
+  const changes = [{ what: "instructions" as const }];
+  const nobody = { ...LINE, people: [], unknown: true as const, changes };
+  const markup = (line: TaskLine) => {
+    const [item] = drawn(line);
+    expect(enforce(TRANSCRIPT, { items: [item] }).items[0]).toEqual(item);
+    return renderToStaticMarkup(
+      createElement(EngineLine, { line: item!.engineLine!, bot: "Otto" }),
+    );
+  };
+  expect(markup({ ...nobody, device: "Ana's iPhone" })).toContain(
+    "Otto&#x27;s instructions were changed from Ana&#x27;s iPhone ",
+  );
+  expect(markup(nobody)).toMatch(/Otto&#x27;s instructions were changed (on|today|yesterday)/);
+});
+
 it("#3617: a changed part this app has no name for is counted, never dropped", () => {
   const newer = { what: "voice", count: 3 } as unknown as { what: "job" };
   const [item] = drawn({ ...LINE, people: ["Kit"], changes: [newer, { what: "job" }] });

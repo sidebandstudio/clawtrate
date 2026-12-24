@@ -9,7 +9,7 @@ import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import type { ComputerAsk, ComputerAsks } from "./computer-asks.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
-import type { LanState, PhoneJoined } from "./phone-wifi.ts";
+import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
 import {
   MAX_JOIN_COMMAND_CHARS,
   MAX_JOIN_REQUESTS,
@@ -1107,10 +1107,12 @@ const runsOnSide = object<RunsOnSide>()({
 });
 // The engine names two people and each of the 8 kinds once. A person's name is at most a device's,
 // with room for its two quotes and an escape at every character; a skill's or a file's is a plain name.
+const DEVICE_NAME = text(MAX_DEVICE_NAME_CHARS * 2 + 2);
 const changesSaid = {
-  people: list(2, text(MAX_DEVICE_NAME_CHARS * 2 + 2)),
+  people: list(2, DEVICE_NAME),
   others: NUMBER,
   unknown: FLAG,
+  device: DEVICE_NAME,
   changes: list(
     8,
     object<BotChangesSaid["changes"][number]>()({
@@ -1719,7 +1721,14 @@ const connection = object<ConnectionState>()({
     files: NUMBER,
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
-  tunnel: object<NonNullable<ConnectionState["tunnel"]>>()({ on: FLAG, available: FLAG }),
+  tunnel: object<TunnelState>()({
+    looking: FLAG,
+    working: FLAG,
+    available: FLAG,
+    reason: ENUM,
+    on: FLAG,
+    ours: FLAG,
+  }),
   ownersDevice: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: joinWait,

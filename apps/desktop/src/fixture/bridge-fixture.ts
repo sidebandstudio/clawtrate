@@ -9,7 +9,7 @@ import {
   backgroundEngineOf,
   onBackgroundEngine,
 } from "./background-engine.ts";
-import { onThisMac, phoneWifiAnswer } from "./phone-wifi.ts";
+import { onThisMac, phoneWifiAnswer, tailscaleAnswer, withTailscale } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
 import { engineHelp } from "./engine-help.ts";
@@ -767,6 +767,8 @@ export function createFixtureBridge(
     briefTurnOn?: string | null;
     /** A phone on the same Wi-Fi (`?wifi=`, `phone-wifi.ts`): this Mac's engine answers it. */
     wifi?: string | null;
+    /** With Tailscale (`?tailscale=`, `phone-wifi.ts`): This PC's engine, or This Mac's with `wifi`. */
+    tailscale?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
     /**
@@ -1122,7 +1124,8 @@ export function createFixtureBridge(
     return transcripts ? { ...source, transcripts } : source;
   };
   // Last, over what the scene and its access set: this Mac's engine, as its owner.
-  if (options.wifi) state = onThisMac(state, options.wifi);
+  if (options.tailscale) state = withTailscale(state, options.tailscale, options.wifi);
+  else if (options.wifi) state = onThisMac(state, options.wifi);
   const backgroundEngine = options.background ? backgroundEngineOf(options.background) : null;
   if (backgroundEngine)
     state = onBackgroundEngine(state, backgroundEngine, options.background === "ready");
@@ -1436,6 +1439,8 @@ export function createFixtureBridge(
     }
     // Nobody but the person has changed the fixture's bots, or may: a test says otherwise itself.
     if (command.type === "readBotChanges" || command.type === "listBotChangers") return [];
+    if (command.type === "listDeletedBots") return { bots: [] };
+    if (command.type === "deletedBotsSaid") return;
     if (SKILL_COMMANDS.includes(command.type)) {
       sent.push(command);
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
@@ -2152,9 +2157,21 @@ export function createFixtureBridge(
           (ms, run) => deferred(run, ms),
         )
       : undefined;
-    if (wifi) {
+    const tailscale =
+      !wifi && options.tailscale
+        ? tailscaleAnswer(
+            command,
+            options.tailscale,
+            options.wifi,
+            () => state,
+            set,
+            (ms, run) => deferred(run, ms),
+          )
+        : undefined;
+    const answered = wifi ?? tailscale;
+    if (answered) {
       sent.push({ ...command });
-      return (await wifi.value) as BridgeResultFor<C>;
+      return (await answered.value) as BridgeResultFor<C>;
     }
     const background = backgroundEngine
       ? backgroundEngineAnswer(command, options.backgroundAnswer ?? null, (run) =>
@@ -2310,6 +2327,7 @@ export function createFixtureBridge(
       ...((options.engine ||
         options.other ||
         options.wifi ||
+        options.tailscale ||
         options.phone ||
         backgroundEngine) && {
         kind: "desktop",
@@ -2318,7 +2336,8 @@ export function createFixtureBridge(
       ...(options.phone &&
         !options.engine &&
         !options.other &&
-        !options.wifi && {
+        !options.wifi &&
+        !options.tailscale && {
           setup: { look: true, pair: true, platform: "darwin", phone: true },
         }),
     },

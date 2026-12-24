@@ -23,6 +23,7 @@ import {
   type MemoryChange,
   type BotChange,
   type BotChanger,
+  type DeletedBots,
   type BotReferences,
   type BotRuns,
   type BotWeek,
@@ -508,6 +509,18 @@ export const BOT_COMMANDS = {
   },
   async listBotChangers(_command, { client }) {
     return (await client.read("bots.changers", {})) as BotChanger[];
+  },
+  async listDeletedBots(_command, { client }) {
+    try {
+      return (await client.read("bots.deleted", {})) as DeletedBots;
+    } catch (error) {
+      // An engine from before keeps none.
+      if (error instanceof NotAvailable) return { bots: [] };
+      throw error;
+    }
+  },
+  async deletedBotsSaid({ ids }, { client }) {
+    await client.call("bots.deleted.said", { ids });
   },
   // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
   // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.
