@@ -44,6 +44,8 @@ export const COMPUTER_RULES =
   "Before you click something that sends, posts, buys, deletes, or changes an account or a " +
   "setting for the person, ask them with ask_question, unless they already asked for exactly " +
   "that. This is an approval: ask in a routine's run too. " +
+  "If the answer comes later as a new message, look again first, and ask again if anything has " +
+  "changed, such as the price, the recipient or the page. " +
   "If computer says the engine runs in the background, tell the person that plainly in " +
   "one line, and don't send them to permissions, System Settings or a restart: none of them " +
   "changes it. " +

@@ -466,6 +466,31 @@ export const routineRunNote = (what: "routine" | "check-in" | "brief"): string =
     NOTE_CLOSE,
   ].join("\n");
 
+/** The day and time of `at` as a sentence says them at `now`: "yesterday at 6:10 PM". */
+function dayAndTime(at: number, now: number, timeZone: string): string {
+  const said = (options: Intl.DateTimeFormatOptions, ms = at) =>
+    // Some systems put a narrow space before AM and PM.
+    new Intl.DateTimeFormat("en-US", { timeZone, ...options }).format(ms).replaceAll("\u202f", " ");
+  /** The calendar's day as a number: the clock changing makes a day longer or shorter. */
+  const day = (ms: number) => Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone }).format(ms));
+  const ago = (day(now) - day(at)) / 86_400_000;
+  const year = said({ year: "numeric" }) !== said({ year: "numeric" }, now);
+  const date = said({ month: "long", day: "numeric", ...(year && { year: "numeric" }) });
+  const on = ago === 0 ? "today" : ago === 1 ? "yesterday" : `on ${date}`;
+  return `${on} at ${said({ hour: "numeric", minute: "2-digit" })}`;
+}
+
+/**
+ * What a bot is told ahead of an answer to a question it asked in an earlier run, at `askedAt`: what
+ * it asked about may have changed since. Its own marked note, never in the chat.
+ */
+export const lateAnswerNote = (askedAt: number, now: number, timeZone: string): string =>
+  [
+    NOTE_OPEN,
+    `The message below answers a question you asked ${dayAndTime(askedAt, now, timeZone)}, in an earlier run.`,
+    NOTE_CLOSE,
+  ].join("\n");
+
 /** `zone` when this computer can tell the time in it, otherwise UTC. */
 export function usableTimeZone(zone: string | undefined): string {
   try {
