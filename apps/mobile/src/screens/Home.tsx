@@ -1231,6 +1231,7 @@ export function Home({
         {roster()}
         {taskHosts}
         {actions.sectionSheet}
+        {actions.pictureAgain}
       </>
     );
   return (
@@ -1436,6 +1437,7 @@ export function Home({
       {/* Every bot's, not only those with rows: settling a bot's last row keeps its line with Undo. */}
       {taskHosts}
       {actions.sectionSheet}
+      {actions.pictureAgain}
     </ScreenFrame>
   );
 

@@ -59,6 +59,7 @@ import type { SwipeAction } from "./SwipeRow.tsx";
 import { BotOrderEditor, type OrderGroup } from "./BotOrderEditor.tsx";
 import { BotSectionSheet, type SectionChoice } from "./BotSectionSheet.tsx";
 import { shareBot } from "./BotCopy.tsx";
+import { usePictureAgain } from "./PictureAgain.tsx";
 import { TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
 export type HeldBot = HeldRow;
@@ -102,6 +103,7 @@ export function useBotActions({
   active?: boolean;
 }) {
   const { send, redact, arrangements, client, shareFile } = useRuntime();
+  const picture = usePictureAgain();
   const { scheme } = useTheme();
   const writes = canOperate(state.connection);
   const gatewayId = state.connection.gatewayId;
@@ -416,7 +418,7 @@ export function useBotActions({
   };
 
   const share = (bot: Bot) =>
-    shareBot(send, shareFile, bot.id, viewer.current).catch((error: unknown) =>
+    shareBot(send, shareFile, bot.id, viewer.current, picture.draw).catch((error: unknown) =>
       tell(`Couldn't share ${bot.name}. ${refusalWords(error, redact)}`),
     );
 
@@ -530,5 +532,6 @@ export function useBotActions({
     notice: notice && (
       <TaskNotice notice={notice} onRestore={() => {}} onDismiss={() => setNotice(null)} />
     ),
+    pictureAgain: picture.node,
   };
 }
