@@ -95,6 +95,12 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
   // An engine from before `app` leaves it out.
   "device.marked": (f) =>
     strings(f, ["deviceId", "name"]) && (f.app === undefined || typeof f.app === "boolean"),
+  "device.joined": (f) =>
+    strings(f, ["deviceId", "name"]) &&
+    isObject(f.by) &&
+    (f.by.name === undefined || typeof f.by.name === "string"),
+  "device.others": (f) =>
+    Array.isArray(f.deviceIds) && f.deviceIds.every((id) => typeof id === "string"),
   "bot.purged": (f) =>
     strings(f, ["botId"]) &&
     (f.folder === undefined || f.folder === "trash" || f.folder === "deleted") &&

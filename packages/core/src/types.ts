@@ -30,7 +30,7 @@ import { initialUsage, type UsageState } from "./usage.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
-import type { MarkedNotice } from "./paired-devices.ts";
+import type { JoinedNotice, MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
 import type { ComputerAsks } from "./computer-asks.ts";
 import type { Joining, JoinWait } from "./joining.ts";
@@ -2251,6 +2251,8 @@ export type ClawtrateState = {
   botHomes?: BotHome[];
   /** Another device was marked as the owner's own: said once, then dismissed. */
   deviceMarked?: MarkedNotice;
+  /** Another device joined as this person: said until they close it or the device is gone. */
+  deviceJoined?: JoinedNotice;
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];

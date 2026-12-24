@@ -2386,6 +2386,12 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     computer: NAME,
     app: FLAG,
   }),
+  deviceJoined: object<NonNullable<ClawtrateState["deviceJoined"]>>()({
+    id: ID,
+    name: NAME,
+    computer: NAME,
+    by: object<NonNullable<ClawtrateState["deviceJoined"]>["by"]>()({ name: NAME, you: FLAG }),
+  }),
   discovery,
   bots: list(MAX_BOTS, bot),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),

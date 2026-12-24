@@ -59,7 +59,7 @@ const PEOPLE: Person[] = [
 ];
 const listed = (people: Person[], more: Partial<Listed> = {}): Listed => ({
   kind: "listed",
-  people,
+  people: people.map((person) => ({ ...person, addsDevice: true })),
   invites: [],
   may: { invites: ["owner", "manager", "member"], change: true },
   ...more,

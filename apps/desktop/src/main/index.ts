@@ -281,7 +281,9 @@ const google = googleCommands({
 let backgroundEngine: ThisMac | null = null;
 /** Paired devices, on the engine in use while there is one. */
 const devicesInUse = () => (engine?.closed === false ? engine.devicesOn() : null);
-const pairedDevices = pairedDevicesHost(devicesInUse);
+const pairedDevices = pairedDevicesHost(devicesInUse, (id) =>
+  engine?.closed === false ? engine.joinedDevice(id) : null,
+);
 /** This device's own mark there; the start gives it this Mac's Terminal. */
 let ownMark = ownMarkHost(devicesInUse);
 

@@ -56,6 +56,8 @@ export const DELETED_BOTS_MIGRATION = 119;
 export const KEPT_FOR_MIGRATION = 120;
 /** What is unread for each person but the original owner (`tasks/marks.ts`). */
 export const UNREAD_CHATS_MIGRATION = 121;
+/** Who made the code a person's device joined with (`devices/rows.ts`). Its number is given here alone. */
+export const MADE_BY_MIGRATION = 122;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2361,6 +2363,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       UPDATE tasks SET unread = 0, marked_unread_at = NULL
         WHERE id IN (SELECT task_id FROM unread_chats);
     `,
+  },
+  {
+    version: MADE_BY_MIGRATION,
+    // Who made the code a person's device joined with; null for a device of nobody recorded, and for
+    // one that joined before this was kept.
+    sql: "ALTER TABLE devices ADD COLUMN made_by TEXT;",
   },
 ];
 

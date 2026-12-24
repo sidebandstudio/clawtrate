@@ -177,6 +177,8 @@ interface Session {
   here: boolean | undefined;
   /** The person of the team it is, null for the owner's own and for one nobody is recorded for. */
   personId: string | null;
+  /** Who made the code a person's device joined with (`DeviceRow.madeBy`). */
+  madeBy: string | null;
   markVersion?: number;
   /** Where its notifications go while it has no socket open. */
   pushAddress: string | null;
@@ -312,6 +314,12 @@ export interface Devices {
   phone(id: string): boolean;
   /** The person of the team the device belongs to; null for the original owner's and nobody's. */
   person(id: string): string | null;
+  /** Who made the code a person's device joined with, the owner by their reference; null: not kept. */
+  madeBy(id: string): string | null;
+  /** The person's other devices here that joined after this one did, and at `since` or later. */
+  joinedAfter(id: string, since: number): string[];
+  /** The other devices here of the person whose it is; undefined for one that is no person's. */
+  others(id: string): string[] | undefined;
   /** When the device joined; undefined for none, and 0 for a machine, which is nobody's device. */
   joinedAt(id: string): number | undefined;
   /** Whether the person has a device here now. */
@@ -620,6 +628,7 @@ export function createDevices(options: DevicesOptions): Devices {
       ownerDevice: false,
       here,
       personId: code.person?.personId ?? null,
+      madeBy: code.person ? (code.person.by ?? rows.ownerPerson()) : null,
       pushAddress: null,
       pushChoices: null,
       pushKey: null,
@@ -760,6 +769,24 @@ export function createDevices(options: DevicesOptions): Devices {
       return session !== undefined && isIPhone(session);
     },
     person: (id) => sessions.get(id)?.personId ?? null,
+    madeBy: (id) => sessions.get(id)?.madeBy ?? null,
+    joinedAfter(id, since) {
+      const person = sessions.get(id)?.personId ?? null;
+      if (person === null) return [];
+      // Kept in the order they joined.
+      const all = [...sessions.values()];
+      return all
+        .slice(all.findIndex((each) => each.id === id) + 1)
+        .filter((each) => each.personId === person && each.createdAt >= since && !expired(each))
+        .map((each) => each.id);
+    },
+    others(id) {
+      const person = sessions.get(id)?.personId ?? null;
+      if (person === null) return undefined;
+      return [...sessions.values()]
+        .filter((each) => each.personId === person && each.id !== id && !expired(each))
+        .map((each) => each.id);
+    },
     joinedAt(id) {
       const session = sessions.get(id);
       return session && isMachine(session) ? 0 : session?.createdAt;

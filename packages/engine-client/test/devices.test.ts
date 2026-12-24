@@ -11,6 +11,7 @@ import {
   PAIR_CODE_REFUSED,
   RETRY_FIRST_MS,
   type DeviceCode,
+  type DeviceJoined,
   type DeviceMarked,
   type DevicePaired,
   type EngineClient,
@@ -19,10 +20,11 @@ import {
 } from "../src/index.ts";
 import { connected, engine, manualClock, peer, until } from "./engine.ts";
 
-type Way =
+type Way = (
   | { credential: string }
   | { pair: { code: string; name: string }; onPaired(device: PairedDevice): void }
-  | { device: PairedDevice; showsMarkCode?: true };
+  | { device: PairedDevice; showsMarkCode?: true }
+) & { people?: boolean };
 
 /** A client for a device, and the frames each of its sockets sent. */
 function device(address: string, way: Way) {
@@ -151,6 +153,80 @@ describe("a device's client", () => {
     await until(laptop.client, (state) => state.connection.hello === 2);
     await laptop.client.read("devices.list", {});
     expect(unheard).toEqual([{ deviceId: "studio", name: "Studio", app: false, missed: true }]);
+  });
+
+  it("#3617: tells a person's device of each other that joined as them, also one from while it was away, and only an app that has people", async () => {
+    const { address } = await engine([], { people: true });
+    const owner = await peer(address);
+    await connected(owner.client);
+    const sam = { name: "Sam", role: "member" };
+    const { code, personId } = (await owner.client.call("person.invite", sam)) as DeviceCode & {
+      personId: string;
+    };
+    const phone = device(address, { pair: { code, name: "Phone" }, onPaired() {}, people: true });
+    await connected(phone.client);
+    const joins = async (name: string, people: boolean) => {
+      const made = (await owner.client.call("person.device.code", { personId })) as DeviceCode;
+      const joined = device(address, { pair: { code: made.code, name }, onPaired() {}, people });
+      await connected(joined.client);
+      return joined;
+    };
+
+    // Told before anything listens: kept for the first that does, and given once.
+    const laptop = await joins("Laptop", false);
+    const inTouch = () =>
+      phone.client.call("device.revoke", { deviceId: "nobody" }).catch(() => {});
+    await inTouch();
+    const heard: DeviceJoined[] = [];
+    phone.client.onDeviceJoined((joined) => heard.push(joined))();
+    expect(heard).toEqual([
+      { deviceId: expect.any(String), name: "Laptop", by: {}, missed: false },
+    ]);
+    const later: DeviceJoined[] = [];
+    const others: string[][] = [];
+    phone.client.onDeviceJoined(
+      (joined) => later.push(joined),
+      (deviceIds) => others.push([...deviceIds]),
+    );
+    expect(later).toEqual([]);
+
+    // One that is removed before anything listened is never said, and the others are told as they are.
+    const spare = await joins("Spare", false);
+    await vi.waitFor(() => expect(later).toMatchObject([{ name: "Spare" }]));
+    await owner.client.call("device.revoke", { deviceId: later.pop()!.deviceId });
+    await vi.waitFor(() => expect(others).toEqual([[heard[0]!.deviceId]]));
+    spare.client.stop();
+
+    // An app without people says nothing of the next one.
+    const unsaid: DeviceJoined[] = [];
+    laptop.client.onDeviceJoined((joined) => unsaid.push(joined));
+    await joins("Tablet", true);
+    await vi.waitFor(() => expect(later).toMatchObject([{ name: "Tablet", missed: false }]));
+    await laptop.client.call("device.revoke", { deviceId: "nobody" }).catch(() => {});
+    expect(unsaid).toEqual([]);
+
+    // One from while it was away comes right after its next welcome, here put there by hand.
+    phone.sockets.at(-1)!.socket.terminate();
+    await until(phone.client, (state) => state.connection.status !== "connected");
+    phone.clock.advance(RETRY_FIRST_MS);
+    const { socket } = phone.sockets.at(-1)!;
+    const frame = { t: "device.joined", deviceId: "watch", name: "Watch" };
+    socket.once("message", () => {
+      for (const by of [
+        { name: "Noor", owner: true },
+        { name: "Sam", you: true },
+        { name: 7 },
+        null,
+      ])
+        socket.emit("message", JSON.stringify({ ...frame, by }), false);
+    });
+    await until(phone.client, (state) => state.connection.hello === 2);
+    await inTouch();
+    // What isn't one is passed over.
+    expect(later.filter(({ deviceId }) => deviceId === "watch")).toEqual([
+      { deviceId: "watch", name: "Watch", by: { name: "Noor" }, missed: true },
+      { deviceId: "watch", name: "Watch", by: { name: "Sam", you: true }, missed: true },
+    ]);
   });
 
   it("#3617: tells a code refused because no device can be marked there from any other refusal", () => {

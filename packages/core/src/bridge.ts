@@ -419,6 +419,13 @@ export type BridgeCommand =
   /** The notice of another device marked as the owner's own was said (`deviceMarked`). */
   | { type: "dismissDeviceMarked"; id: string }
   /**
+   * The notice of another device that joined as this person was closed (`deviceJoined`), and Remove on
+   * it, once confirmed: on the engine that told of it, which need not be the one in use. The host answers Remove on
+   * the same terms as the paired devices.
+   */
+  | { type: "dismissDeviceJoined"; id: string }
+  | { type: "removeDeviceJoined"; id: string }
+  /**
    * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
    * to join, or remove one.
    */
@@ -1979,6 +1986,8 @@ export type BridgeResultByType = {
   ownMarkTerminal: boolean;
   ownMarkDrop: PairedDeviceChange;
   dismissDeviceMarked: void;
+  dismissDeviceJoined: void;
+  removeDeviceJoined: PairedDeviceChange;
   workCode: WorkCode;
   workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
@@ -5039,6 +5048,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "ownMarkEnd":
     case "dismissDeviceMarked":
       return { type: command.type, id: id(command.id, "mark") };
+    case "dismissDeviceJoined":
+    case "removeDeviceJoined":
+      return { type: command.type, id: id(command.id, "device") };
     case "ownMarkTerminal":
       return { type: "ownMarkTerminal", homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "moveBots": {

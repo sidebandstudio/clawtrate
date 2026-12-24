@@ -87,7 +87,10 @@ const ALL = { invites: ["owner", "manager", "member"], change: true } as const;
 type Listed = Extract<PeopleRead, { kind: "listed" }>;
 const listed = (people: Person[], more: Partial<Listed> = {}): Listed => ({
   kind: "listed",
-  people,
+  // An Owner asks: they may add a device for everyone here, but for the original owner.
+  people: people.map((person) =>
+    person.owner === true && person.you !== true ? person : { ...person, addsDevice: true },
+  ),
   invites: [],
   may: { ...ALL, invites: [...ALL.invites] },
   ...more,
@@ -263,7 +266,7 @@ it("#3617: another Owner's own row has Add a device and the original owner's has
   ]);
 });
 
-it("#3617: another Owner adds a device of their own and changes the others but not themselves, and a Manager adds one for Members alone", async () => {
+it("#3617: another Owner adds a device of their own and changes the others but not themselves, and a Manager adds one for themselves alone", async () => {
   const { you: _you, ...owner } = OWNER;
   await open(listed([owner, SAM, { ...NOOR, you: true }]));
   expect(buttons().filter((name) => /^(Add|More)/.test(name))).toEqual([
@@ -274,8 +277,9 @@ it("#3617: another Owner adds a device of their own and changes the others but n
   expect(text()).toContain("Robin Owner");
   await act(() => shown!.unmount());
   const may = { invites: ["member" as const], change: false };
-  await open(listed([owner, SAM, { ...KIT, you: true }], { may }));
-  expect(buttons().filter((name) => /^(Add|More)/.test(name))).toEqual(["Add a device for Sam"]);
+  const people = [owner, SAM, { ...KIT, you: true as const, addsDevice: true as const }];
+  await open(listed([], { may, people }));
+  expect(buttons().filter((name) => /^(Add|More)/.test(name))).toEqual(["Add a device of yours"]);
   await press("Invite someoneThey can use your bots, with their own code.");
   // A Manager invites Members only, and the accounts are the owner's by name.
   expect(

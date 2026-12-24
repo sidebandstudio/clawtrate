@@ -1579,6 +1579,11 @@ export function createFixtureBridge(
         // Answered as a delayed answer, so a test can hold a close while the page moves on.
         return new Promise<void>((resolve) => deferred(resolve, 0));
       }
+      case "dismissDeviceJoined": {
+        const { deviceJoined: _closed, ...rest } = state;
+        set(rest);
+        return;
+      }
       case "resolveApproval": {
         const { key, approvalId, decision } = command;
         const card = approval(key, approvalId);
@@ -1860,7 +1865,8 @@ export function createFixtureBridge(
         return { kind: "failed" } as unknown as BridgeResultFor<C>;
       case "pairedDeviceRename":
       case "pairedDeviceRemove":
-      case "pairedDeviceMark": {
+      case "pairedDeviceMark":
+      case "removeDeviceJoined": {
         sent.push({ ...command });
         return { kind: "done" } as unknown as BridgeResultFor<C>;
       }
