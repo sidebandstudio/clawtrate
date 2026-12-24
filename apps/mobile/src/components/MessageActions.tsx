@@ -55,7 +55,7 @@ import {
   replyQuoteWords,
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
-import { writtenBy } from "../../../../packages/ui/src/whose.ts";
+import { quotedAs } from "../../../../packages/ui/src/whose.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { addQuote, quotesAt } from "../../../../packages/ui/src/quotes.ts";
@@ -74,6 +74,7 @@ import {
   quoteParts,
   reactsIn,
   replyingTo,
+  replyQuoteInside,
   replyTarget,
   shownReactions,
   withQuote,
@@ -957,13 +958,23 @@ export function ReplyQuote({
   const parent = reference.text === null ? env?.threads.get(reference.id)?.parent[0] : undefined;
   let text = reference.text === null ? null : shownSource(redactExcerpt(reference.text), redact);
   let sender = reference.sender;
+  let writerUnknown: true | undefined;
   if (parent && env) {
     const words = threadRowWords(parent, redact, redactExcerpt);
     text = words.text || words.files.join(", ") || null;
-    sender ??= parent.item.role === "user" ? (writtenBy(parent.item) ?? "You") : env.botName;
+    if (sender === null) {
+      writerUnknown = parent.item.writerUnknown;
+      sender = parent.item.role === "user" ? quotedAs(parent.item) : env.botName;
+    }
   }
-  const words = replyQuoteWords({ text, sender: sender && redactExcerpt(sender) });
-  return <QuoteLine words={words} onPress={() => env?.openThread(reference.id)} />;
+  const quoted = { text, sender: sender && redactExcerpt(sender), writerUnknown };
+  return (
+    <QuoteLine
+      words={replyQuoteWords(quoted)}
+      spoken={replyQuoteInside(quoted)}
+      onPress={() => env?.openThread(reference.id)}
+    />
+  );
 }
 
 /** Above a reply still in the outbox: what it answers, as this device shows that message. */
@@ -979,14 +990,17 @@ export function OutboxQuote({
   if (!env || !replyToId) return null;
   const shown = (text: string) => shownSource(text, redact);
   const chosen = env.quoted.get(messageId);
+  const say = (words: typeof replyQuoteInside) =>
+    redact(
+      chosen
+        ? words(chosen)
+        : outboxQuoteWords(env.transcript, replyToId, env.botName, shown, words),
+    );
   return (
     <QuoteLine
       onPress={() => env.openThread(replyToId)}
-      words={redact(
-        chosen
-          ? replyQuoteWords(chosen)
-          : outboxQuoteWords(env.transcript, replyToId, env.botName, shown),
-      )}
+      words={say(replyQuoteWords)}
+      spoken={say(replyQuoteInside)}
     />
   );
 }
@@ -1018,10 +1032,13 @@ export function QuestionQuote({
 /** A reply's line, opening its thread; or, with `open`, a question's, unfolding in place. */
 function QuoteLine({
   words,
+  spoken = words,
   open,
   onPress,
 }: {
   words: string;
+  /** A reply's `words` inside the sentence VoiceOver says. */
+  spoken?: string;
   open?: boolean;
   onPress: () => void;
 }) {
@@ -1031,7 +1048,7 @@ function QuoteLine({
     <Pressable
       testID={unfolds ? "question-quote" : "reply-quote"}
       accessibilityRole="button"
-      accessibilityLabel={unfolds ? questionQuoteWords(words) : `Replying to ${words}`}
+      accessibilityLabel={unfolds ? questionQuoteWords(words) : `Replying to ${spoken}`}
       {...(unfolds
         ? { accessibilityState: { expanded: open } }
         : { accessibilityHint: "Opens the thread" })}

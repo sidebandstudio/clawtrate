@@ -12,7 +12,7 @@ import {
   type MemoryScope,
   type MemoryUnread,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { machineName } from "../format.ts";
@@ -30,8 +30,11 @@ import {
   memoryGroups,
   memorySourceLine,
   profileOffLine,
+  readingStops,
+  readsToHere,
   remembersGroup,
   THIS_CONVERSATION,
+  tooLongLine,
   type MemoryNames,
 } from "./memory-groups.ts";
 
@@ -320,6 +323,7 @@ export function useMemoryItems({
     line: string,
     list: MemoryEntry[],
     scope?: { scope: "personal" | "bot"; label: string },
+    rowOf = row,
   ): ReactNode => {
     const adding = scope && draft && "scope" in draft && draft.scope === scope.scope;
     const failed = unread.filter((file) => file.scope === key);
@@ -345,7 +349,7 @@ export function useMemoryItems({
         {couldnt(failed)}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
-          <MemoryList rows={list.map(row)} />
+          <MemoryList rows={list.map(rowOf)} />
         ) : (
           !adding &&
           failed.length === 0 && (
@@ -452,6 +456,18 @@ export function EngineMemory({
     );
 
   const groups = items && memoryGroups(items, usesProfile);
+  const stops = groups && readingStops(groups);
+  const tooLong = !!stops && stops.size > 0;
+  /** An item's row, under the line where the bot's reading stops when it stops before it. */
+  const rowOf = (item: MemoryEntry) =>
+    stops?.has(item) ? (
+      <Fragment key={item.id}>
+        <li className="memory-stop">{readsToHere(name)}</li>
+        {row(item)}
+      </Fragment>
+    ) : (
+      row(item)
+    );
   // A conversation whose last note was changed elsewhere while being edited keeps its edit.
   const editedTask = draft && "item" in draft ? draft.item.taskId : undefined;
   // So does one whose notes couldn't be read, which says so under its name.
@@ -470,6 +486,7 @@ export function EngineMemory({
       <MemoryHead name={name} title={title} busy={busy} onBack={onBack} />
       {!missingFolder && (
         <p>
+          {tooLong && `${tooLongLine(name)} `}
           <button
             type="button"
             className="link-button"
@@ -484,19 +501,27 @@ export function EngineMemory({
       {groups && (
         <>
           {groups.personal ? (
-            group("personal", ABOUT_YOU, ABOUT_YOU_LINE, groups.personal, {
-              scope: "personal",
-              label: "Add something about you",
-            })
+            group(
+              "personal",
+              ABOUT_YOU,
+              ABOUT_YOU_LINE,
+              groups.personal,
+              { scope: "personal", label: "Add something about you" },
+              rowOf,
+            )
           ) : (
             <p className="b-hint" data-group="personal">
               {profileOffLine(name)}
             </p>
           )}
-          {group("bot", remembersGroup(name), botGroupLine(name), groups.bot, {
-            scope: "bot",
-            label: `Add something ${name} remembers`,
-          })}
+          {group(
+            "bot",
+            remembersGroup(name),
+            botGroupLine(name),
+            groups.bot,
+            { scope: "bot", label: `Add something ${name} remembers` },
+            rowOf,
+          )}
           {groups.tasks.length > 0 && (
             <section data-group="task">
               <h4 className="b-group">{THIS_CONVERSATION}</h4>
@@ -506,7 +531,7 @@ export function EngineMemory({
                   <h5 className="b-group">{names.task(taskId) ?? "A conversation"}</h5>
                   {couldnt(unread.filter((file) => file.taskId === taskId))}
                   {kept(notes, (item) => item.taskId === taskId)}
-                  <MemoryList rows={notes.map(row)} />
+                  <MemoryList rows={notes.map(rowOf)} />
                 </section>
               ))}
             </section>

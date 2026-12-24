@@ -3051,6 +3051,23 @@ button.b-open > .icon {
   overflow-wrap: anywhere;
 }
 
+/* Where the bot's reading stops: a line with its words in the middle. */
+.memory-stop {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.memory-stop::before,
+.memory-stop::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
 .memory-item p {
   margin: 0;
   white-space: pre-wrap;
