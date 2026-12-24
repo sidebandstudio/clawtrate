@@ -452,6 +452,17 @@ for (const by of ["mouse", "touch", "screen reader"] as const)
     await expect.poll(() => sent(page)).toEqual([`Mine\n\n${LINKED}`]);
   });
 
+test("#5002: a click on Send that counts as one, with no pointer down before it, sends a link's words", async ({
+  page,
+}) => {
+  await onStudio(page);
+  await link(page);
+  await expect(input(page)).toHaveValue(LINKED);
+  // As some screen readers click: a click of one, with no press here before it.
+  await page.getByTestId("send").dispatchEvent("click", { detail: 1 });
+  await expect.poll(() => sent(page)).toEqual([LINKED]);
+});
+
 test("#103: Enter held on How to send opens its menu and sends nothing", async ({ page }) => {
   await openFixture(page, `scene=run-working&${OTTO_DISK}&panel=closed&engine=on`);
   await input(page).fill("Mine");

@@ -822,7 +822,7 @@ export function Composer({
   // Link words put in the field, and how many were there as the pointer went down on Send: a press
   // that began before some came lets go of Send without sending them. That takes a new press.
   const linkWordsIn = useRef(0);
-  const pressedAt = useRef(0);
+  const pressedAt = useRef<number | null>(null);
   const endPress = () => {
     if (pressTimer.current) clearTimeout(pressTimer.current);
     pressTimer.current = null;
@@ -3298,13 +3298,16 @@ export function Composer({
               disabled={!canSend || themeCommand.asking}
               data-testid="send"
               onClick={(event) => {
+                // Each press is judged once. A click from the keyboard or a screen reader has no press
+                // before it, and most have no detail either.
+                const from = pressedAt.current;
+                pressedAt.current = null;
                 // The release that ends a long press is not a send.
                 if (longPressed.current) {
                   longPressed.current = false;
                   return;
                 }
-                // A click from the keyboard or a screen reader has no detail, and no press before it.
-                if (event.detail > 0 && pressedAt.current !== linkWordsIn.current) return;
+                if (event.detail > 0 && from !== null && from !== linkWordsIn.current) return;
                 void sendAs(view.mode);
               }}
               onPointerDown={(event) => {
