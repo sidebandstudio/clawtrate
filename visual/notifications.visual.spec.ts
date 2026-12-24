@@ -121,6 +121,23 @@ test.describe("a bot's Notifications switch", () => {
   });
 });
 
+/** The person chooses a notification of this chat, which names no card. */
+async function choose(page: Page, botId: string, taskKey: string) {
+  const chosen = [(await gatewayOf(page))!, botId, taskKey] as const;
+  const session = await sessionOf(page, botId, taskKey);
+  await page.evaluate(
+    ([gatewayId, botId, taskKey, sessionId]) =>
+      (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose({
+        gatewayId: gatewayId!,
+        botId: botId!,
+        taskKey: taskKey!,
+        sessionId: sessionId!,
+        card: null,
+      }),
+    [...chosen, session],
+  );
+}
+
 test.describe("what the host is told and what a notification opens", () => {
   test.use(contextFor(WIDE, "dark"));
 
@@ -244,21 +261,6 @@ test.describe("what the host is told and what a notification opens", () => {
     page,
   }) => {
     const DISK = "agent:otto:disk-space";
-    const choose = async (botId: string, taskKey: string) => {
-      const chosen = [(await gatewayOf(page))!, botId, taskKey] as const;
-      const session = await sessionOf(page, botId, taskKey);
-      await page.evaluate(
-        ([gatewayId, botId, taskKey, sessionId]) =>
-          (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose({
-            gatewayId: gatewayId!,
-            botId: botId!,
-            taskKey: taskKey!,
-            sessionId: sessionId!,
-            card: null,
-          }),
-        [...chosen, session],
-      );
-    };
     await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed&notify=on`);
     await expect.poll(() => chatOnScreen(page)).toBe(DISK);
     await page
@@ -269,13 +271,13 @@ test.describe("what the host is told and what a notification opens", () => {
     await page.getByTestId("artifact-reader").locator(".md-diagram img").first().click();
     await expect(page.getByTestId("picture-viewer")).toBeVisible();
     // The chat the picture covers is the one chosen.
-    await choose("otto", DISK);
+    await choose(page, "otto", DISK);
     await expect(page.getByTestId("picture-viewer")).toHaveCount(0);
     await expect.poll(() => chatOnScreen(page)).toBe(DISK);
 
     await page.keyboard.press("ControlOrMeta+k");
     await page.getByTestId("search-palette").getByRole("combobox").fill("disk");
-    await choose("clawtrate-main-bot", HEAT_PUMP);
+    await choose(page, "clawtrate-main-bot", HEAT_PUMP);
     await expect(page.getByTestId("search-palette")).toHaveCount(0);
     await expect.poll(() => chatOnScreen(page)).toBe(HEAT_PUMP);
     await expect(page.locator(".composer-input")).toBeFocused();
@@ -284,9 +286,48 @@ test.describe("what the host is told and what a notification opens", () => {
     await page.keyboard.press("ControlOrMeta+n");
     const job = page.getByRole("textbox", { name: "What is it for?" });
     await job.fill("Keeps my notes in order.");
-    await choose("clawtrate-main-bot", HEAT_PUMP);
+    await choose(page, "clawtrate-main-bot", HEAT_PUMP);
     await expect.poll(async () => (await stand(page))?.shownBot).toBeNull();
     await expect(job).toHaveValue("Keeps my notes in order.");
+  });
+
+  test("#5276: choosing a notification closes a page of the bot or of its reply opened larger", async ({
+    page,
+  }) => {
+    const DISK = "agent:otto:disk-space";
+    await openFixture(page, `scene=page-study&${OTTO_DISK}&access=admin&panel=closed&notify=on`);
+    const sheet = page.getByTestId("interactive-page");
+    await sheet.getByRole("button", { name: "Expand page" }).click();
+    await expect(sheet.locator("dialog:modal")).toBeVisible();
+    await choose(page, "otto", DISK);
+    await expect(sheet.locator("dialog:modal")).toHaveCount(0);
+    await expect(sheet).toBeVisible();
+    await expect(page.locator(".composer-input")).toBeFocused();
+
+    await page.evaluate((task) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      const text = "```html preview\n<!doctype html><title>Route</title><p>The ridge.</p>\n```";
+      clawtrateFixture.setState((state) => {
+        const transcript = state.transcripts[task]!;
+        const like = transcript.items.findLast((item) => item.role === "assistant")!;
+        const { files: _files, ...reply } = like;
+        const blocks = [{ kind: "text" as const, text, messageId: like.messageId ?? "route" }];
+        const items = transcript.items.map((item) => (item === like ? { ...reply, blocks } : item));
+        return {
+          ...state,
+          transcripts: { ...state.transcripts, [task]: { ...transcript, items } },
+        };
+      });
+    }, DISK);
+    await page.getByRole("button", { name: "Expand preview" }).click();
+    const larger = page.locator("dialog.reply-page-dialog:modal");
+    await expect(larger).toBeVisible();
+    await choose(page, "clawtrate-main-bot", HEAT_PUMP);
+    await expect(larger).toHaveCount(0);
+    await expect.poll(() => chatOnScreen(page)).toBe(HEAT_PUMP);
+    await expect(page.locator(".composer-input")).toBeFocused();
   });
 
   test("F-207: choosing a notification opens that very task, only on the gateway it came from", async ({

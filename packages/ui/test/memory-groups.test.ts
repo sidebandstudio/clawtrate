@@ -9,6 +9,7 @@ import {
   noteName,
   noteTime,
   ownNotes,
+  readingStops,
   rememberedItem,
 } from "../src/memory/memory-groups.ts";
 
@@ -46,6 +47,24 @@ describe("a bot's memory groups", () => {
       ],
     );
     expect(memoryGroups(ITEMS, false).personal).toBeNull();
+  });
+
+  it("#5363: the bot's reading stops before the first memory left out, and a conversation's notes only say so when all its own fits", () => {
+    const stops = (out: string[], usesProfile = true) => {
+      const items = ITEMS.map((item) =>
+        out.includes(item.id) ? { ...item, leftOut: true as const } : item,
+      );
+      return [...readingStops(memoryGroups(items, usesProfile))].map((item) => item.id);
+    };
+    expect(stops([])).toEqual([]);
+    expect(stops(["internship"])).toEqual(["internship"]);
+    expect(stops(["internship"], false)).toEqual([]);
+    expect(stops(["short", "trains"])).toEqual(["short"]);
+    expect(stops(["trains", "coast"])).toEqual(["trains", "coast"]);
+    expect(stops(["internship", "mondays", "short", "trains", "coast"])).toEqual([
+      "internship",
+      "mondays",
+    ]);
   });
 
   it("#3546: says who saved an item and when it last changed", () => {

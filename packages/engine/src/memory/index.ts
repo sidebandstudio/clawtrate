@@ -35,6 +35,7 @@ import {
   writeFile,
 } from "../bots/files.ts";
 import type { EngineRecord } from "../record.ts";
+import { botGetsProfile, turnGetsProfile } from "../turns/speaker.ts";
 import {
   BOT_FILE_MAX_BYTES,
   type MemoryChange,
@@ -1221,6 +1222,64 @@ function differsOf(entry: Replaced): MemoryChange["differs"] {
 }
 
 /**
+ * What the bot's next turn is given of each of its memory files, as items, by scope and file. In the
+ * task `taskId` that is what the resolver gives a turn there; without one, a turn in a chat of who
+ * asks. The profile counts only in a turn that is given it, and never for one it is shut from
+ * (`place`). Undefined when the bot's folder can't be read: then
+ * no turn starts.
+ */
+function givenNext(
+  place: MemoryPlace,
+  botId: string,
+  taskId: string | undefined,
+): Map<string, string[]> | undefined {
+  const { botsRoot, profile, record } = place;
+  const gets = record.view((state) =>
+    taskId === undefined ? botGetsProfile(state, botId) : turnGetsProfile(state, botId, taskId),
+  );
+  try {
+    const parts = turnParts(botsRoot, botId, {
+      ...(taskId === undefined ? {} : { taskId }),
+      ...(gets && profile !== undefined ? { profile } : {}),
+    });
+    return new Map(
+      parts.flatMap(({ kind, scope, file, text }) =>
+        kind === "memory"
+          ? // Its first line is the engine's own, over the file's text.
+            [
+              [
+                `${scope} ${file}`,
+                memoryItems(text.slice(text.indexOf("\n\n") + 2)).map((item) => item.text),
+              ] as const,
+            ]
+          : [],
+      ),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+const isGiven = (given: Map<string, string[]>, file: MemoryFile, text: string): boolean =>
+  given.get(`${file.scope} ${file.path}`)?.some((each) => oneLine(each) === oneLine(text)) === true;
+
+/** Whether the size limit leaves the item `text`, kept in `scope`, out of the task's next turn. */
+export function isLeftOut(
+  place: MemoryPlace,
+  botId: string,
+  taskId: string,
+  scope: MemoryScope,
+  text: string,
+): boolean {
+  const gets = place.record.view((state) => turnGetsProfile(state, botId, taskId));
+  // A turn that isn't given the profile at all has nothing of it cut.
+  if (scope === "personal" && !gets) return false;
+  const given = givenNext(place, botId, taskId);
+  const files = scope === "bot" ? BOT_FILES : [fileFor(scope, taskId)];
+  return given !== undefined && !files.some((file) => isGiven(given, file, text));
+}
+
+/**
  * The replacement a bot made that `ref` names: what the item was and who saved that, what the bot
  * replaced it with, where that stands now (`standing`) and what the item reads, whether the next
  * turn of the task the bot replaced it in gets that, and, when it kept the item's words, what it
@@ -1242,27 +1301,10 @@ export function memoryChange(place: MemoryPlace, botId: string, ref: ChangeRef):
       // A file that cannot be read holds nothing that is known.
     }
   }
-  const usesProfile = place.record.view((state) => state.bot(botId)?.usesProfile === true);
   const taskId = entry.by.by === "bot" ? entry.by.taskId : undefined;
-  let reaches = false;
-  if (current !== null && (file.scope !== "personal" || usesProfile)) {
-    // As the turn builds it: an item the size limit leaves out does not reach it.
-    const wanted = oneLine(current);
-    try {
-      reaches = turnParts(place.botsRoot, botId, {
-        ...(taskId === undefined ? {} : { taskId }),
-        ...(usesProfile && place.profile !== undefined ? { profile: place.profile } : {}),
-      }).some(
-        (part) =>
-          part.kind === "memory" &&
-          part.scope === file.scope &&
-          part.file === file.path &&
-          memoryItems(part.text).some((each) => oneLine(each.text) === wanted),
-      );
-    } catch {
-      // Its folder is gone: no turn of it starts.
-    }
-  }
+  // With its folder gone, no turn of it starts.
+  const given = current === null ? undefined : givenNext(place, botId, taskId);
+  const reaches = current !== null && given !== undefined && isGiven(given, file, current);
   const differs = differsOf(entry);
   return {
     scope: file.scope,
@@ -1346,6 +1388,34 @@ export function listMemory(
     });
   });
   return { items, unread };
+}
+
+/**
+ * `listMemory`, with `leftOut` on each item the size limit cuts or leaves out of the bot's next
+ * turn: one in a conversation's notes, of its next turn there.
+ */
+export function listGiven(place: MemoryPlace, botId: string): ReturnType<typeof listMemory> {
+  const { items, unread } = listMemory(place, botId);
+  const getsProfile = place.record.view((state) => botGetsProfile(state, botId));
+  const turns = new Map<string | undefined, ReturnType<typeof givenNext>>();
+  const givenIn = (taskId: string | undefined) => {
+    if (!turns.has(taskId)) turns.set(taskId, givenNext(place, botId, taskId));
+    return turns.get(taskId);
+  };
+  const places = new Map<string, number>();
+  return {
+    items: items.map((item) => {
+      const file = `${item.scope} ${item.file}`;
+      const at = places.get(file) ?? 0;
+      places.set(file, at + 1);
+      if (item.scope === "personal" && !getsProfile) return item;
+      const given = givenIn(item.taskId);
+      return given === undefined || given.get(file)?.[at] === item.text
+        ? item
+        : { ...item, leftOut: true as const };
+    }),
+    unread,
+  };
 }
 
 /**

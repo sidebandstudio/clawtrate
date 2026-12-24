@@ -232,6 +232,23 @@ describe("Connections words", () => {
     expect(changeFailed(new Error(refused))).toBe(refused);
   });
 
+  it("#5428: what the desktop app puts before a refusal is never shown, nor a fault of the program's own", () => {
+    const over = (name: string, words: string) =>
+      changeFailed(
+        new Error(`Error invoking remote method 'clawtrate:command': ${name}: ${words}`),
+      );
+    expect(over("EngineRefusal", "Nothing was linked.")).toBe("Nothing was linked.");
+    expect(over("Error", "Note: it is off.")).toBe("Note: it is off.");
+    expect(changeFailed(new Error("Note: it is off."))).toBe("Note: it is off.");
+    const fault = "Cannot read properties of undefined (reading 'id')";
+    expect(over("TypeError", fault)).toBe(ACCESS_WORDS.unknown);
+    expect(over("TypeError [ERR_INVALID_ARG_TYPE]", fault)).toBe(ACCESS_WORDS.unknown);
+    expect(changeFailed(new TypeError(fault))).toBe(ACCESS_WORDS.unknown);
+    // All the engine says of a fault of its own.
+    expect(over("EngineRefusal", "failed")).toBe(ACCESS_WORDS.unknown);
+    expect(changeFailed(new Error("failed"))).toBe(ACCESS_WORDS.unknown);
+  });
+
   it("says an attempt was allowed or refused, Ask among the refused", () => {
     expect(outcomeWord("ok")).toEqual({ word: "Allowed", tone: "ok" });
     for (const outcome of ["blocked", "denied", "asked"] as const)

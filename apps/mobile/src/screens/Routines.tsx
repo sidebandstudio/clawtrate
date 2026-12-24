@@ -7,7 +7,6 @@ import {
   type ClawtrateState,
   type Routine,
   type RoutineRun,
-  type RoutineRunNow,
   type RoutineRuns,
 } from "@clawtrate/core";
 import {
@@ -54,11 +53,7 @@ import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEd
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { runTask, useRunRefresh } from "../../../../packages/ui/src/routines/runHistory.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
-import {
-  notSentNote,
-  runNoteWords,
-  type RunNote,
-} from "../../../../packages/ui/src/routines/refusals.ts";
+import { failedRunOffer } from "../../../../packages/ui/src/routines/runnable.ts";
 import {
   ownerOf,
   runKey,
@@ -77,7 +72,6 @@ import { barAction, barBack, type BarAction } from "../presentation/vertical-bar
 import { mainButton, Name, PageTitle, RoundButton } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
-  canActOnRoutine,
   othersRoutine,
   routineActionTarget,
   routineList,
@@ -89,6 +83,7 @@ import {
   type RoutineActionTarget,
 } from "../presentation/routines.ts";
 import { notAvailable } from "../not-available.ts";
+import { useRunNow } from "../run-now.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
@@ -829,7 +824,6 @@ function RoutineDetail({
   const [helpOpen, setHelpOpen] = useState(false);
   const toggle = useRoutineToggle(routine, target, covered, rereadBot);
   const run = useRunNow(routine, gone ? null : target, covered, gone ? null : historyConnection);
-  const runLabel = run.starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now";
   const theirs = othersRoutine(routine, connection);
   const editLabel = theirs?.entry ?? "Edit";
   const actions: PageActions =
@@ -842,7 +836,7 @@ function RoutineDetail({
                 {!theirs && (
                   <UIButton
                     testID="routine-run-now"
-                    label={runLabel}
+                    label={run.label}
                     onPress={() => void run.start()}
                     modifiers={[buttonStyle("bordered"), disabled(run.starting), tint(c.accent)]}
                   />
@@ -877,7 +871,7 @@ function RoutineDetail({
           ),
           bar: [
             {
-              ...barAction("routine-run-now", "play", runLabel, "pinned", () => void run.start()),
+              ...barAction("routine-run-now", "play", run.label, "pinned", () => void run.start()),
               enabled: !run.starting,
             },
             barAction("routine-edit", "pencil", editLabel, "pinned", onEdit),
@@ -886,7 +880,7 @@ function RoutineDetail({
           nav: [
             {
               id: "routine-run-now",
-              label: runLabel,
+              label: run.label,
               symbol: "play",
               disabled: run.starting,
               onPress: () => void run.start(),
@@ -1052,9 +1046,22 @@ function RoutineDetail({
             </VStack>
           );
           // Any failed run on the engine offers Get help, about the routine's bot: the subject has no turn.
+          // Until the routine has run since, it offers Run now too, what the page's own does.
           return engine && each.status === "error" ? (
             <Fragment key={key}>
               {row}
+              {target && failedRunOffer(id, each.runAt, state.routines.routines, connection) && (
+                <UIButton
+                  testID={`routine-run-again-${redact(key)}`}
+                  label={run.label}
+                  onPress={() => void run.start()}
+                  modifiers={[
+                    accessibilityLabel(`${run.label}, ${spoken}`),
+                    disabled(run.starting),
+                    tint(c.accent),
+                  ]}
+                />
+              )}
               <UIButton
                 testID={`routine-run-help-${redact(key)}`}
                 label={HELP_WORDS.title}
@@ -1104,89 +1111,6 @@ function RoutineDetail({
       )}
     </>
   );
-}
-
-type Note = RunNote | { status: "queued"; lastRunAt: number | null };
-
-function useRunNow(
-  routine: Routine,
-  target: RoutineActionTarget | null,
-  covered: boolean,
-  /** The connection the page was drawn on, or null once the routine is gone. */
-  connection: string | null,
-) {
-  const { client, send, redact } = useRuntime();
-  // A note belongs to the connection it was asked on: a late answer from another one never shows.
-  const [kept, setKept] = useState<{ on: string; note: Note } | null>(null);
-  const note = kept && kept.on === connection ? kept.note : null;
-  const setNote = (value: Note | null) => {
-    if (connection !== null) setKept(value && { on: connection, note: value });
-  };
-  // The connection a start is in flight on: one from an earlier connection never holds Run now.
-  const sending = useRef<string | null>(null);
-  const running = routine.runningAt !== null;
-  // Events may reach the phone before the queue acknowledgement, even for a finished run.
-  if (note?.status === "queued" && (running || routine.lastRunAt !== note.lastRunAt)) setNote(null);
-  useEffect(() => {
-    if (note?.status !== "already") return;
-    const timer = setTimeout(() => setKept(null), 4000);
-    return () => clearTimeout(timer);
-  }, [note]);
-
-  const start = async () => {
-    if (sending.current === connection || !target || !canActOnRoutine(target, client.store.get()))
-      return;
-    const on = connection;
-    sending.current = on;
-    setNote({ status: "starting" });
-    let result: RoutineRunNow;
-    try {
-      result = await send({
-        type: "runRoutineNow",
-        id: target.id,
-        stamp: target.stamp,
-        listedOn: target.listedOn,
-      });
-    } catch (error) {
-      result = { status: "unknown", error: error instanceof Error ? error.message : String(error) };
-    }
-    // A start on a newer connection holds Run now and its note; this answer is no longer asked for.
-    if (sending.current !== on) return;
-    sending.current = null;
-    switch (result.status) {
-      case "started":
-        setNote({ status: "queued", lastRunAt: routine.lastRunAt });
-        break;
-      case "already-running":
-        setNote({ status: "already" });
-        break;
-      case "unknown":
-        setNote({ status: "unknown", error: redact(result.error) });
-        break;
-      case "not-sent":
-      case "refused":
-        setNote({
-          status: "failed",
-          error: result.status === "not-sent" ? notSentNote(result.reason) : redact(result.error),
-        });
-    }
-  };
-
-  const starting = note?.status === "starting";
-  const runLine =
-    running && target ? (routine.enabled ? "Running…" : "Running once. It stays paused.") : null;
-  const message =
-    note?.status === "queued"
-      ? "Queued"
-      : note && !(starting && runLine)
-        ? runNoteWords(note, !routine.enabled)
-        : null;
-  const spoken = message ?? runLine;
-  useEffect(() => {
-    if (spoken && !covered)
-      AccessibilityInfo.announceForAccessibilityWithOptions(spoken, { queue: true });
-  }, [spoken, covered]);
-  return { start, starting, line: runLine, message, failed: note?.status === "failed" };
 }
 
 type Tone = "text" | "text-muted" | "text-faint" | "danger" | "warn";

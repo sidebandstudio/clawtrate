@@ -403,7 +403,13 @@ export function PictureViewer({
               <MoreIcon />
             </button>
           )}
-          <button type="button" className="picture-viewer-close" ref={close} onClick={onClose}>
+          <button
+            type="button"
+            className="picture-viewer-close"
+            data-closes-larger=""
+            ref={close}
+            onClick={onClose}
+          >
             <CloseIcon />
             <span>Close</span>
           </button>

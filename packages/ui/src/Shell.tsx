@@ -1594,7 +1594,7 @@ export function Shell({
     [notifyHost],
   );
   const [, setNoticesChosen] = useState(0);
-  const chatAsked = useRef(false);
+  const chatAsked = useRef<boolean | "from-larger">(false);
   const heldLink = useHeldChatLink();
   const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
   useLayoutEffect(() => {
@@ -1612,12 +1612,16 @@ export function Shell({
         keepFocus.current = true;
         setPanel(false);
       } else setWorkWide(false);
-      // Search and a picture opened larger would cover it. A dialog stays: it may hold typed words.
+      // Search and a picture or page opened larger would cover it. A dialog stays: it may hold typed
+      // words.
       setSearchTerm("");
       closePalette(false);
-      document.querySelector<HTMLElement>(".picture-viewer-close")?.click();
+      const larger = document.querySelectorAll<HTMLElement>("[data-closes-larger]");
+      for (const close of larger) close.click();
       if (settingsShown) onCloseSettings?.();
-      // With no card to go to, the keyboard that was in Work or Search goes to the chat.
+      // With no card to go to, the keyboard that was in one of them goes to the chat, also from what
+      // opened the larger one, which gets it back as it closes.
+      else if (!opening.card && larger.length > 0) chatAsked.current = "from-larger";
       else if ((closing || searchOpen) && !opening.card) chatAsked.current = true;
       if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
@@ -1667,9 +1671,13 @@ export function Shell({
   };
   // Asked by a chosen notification, once Work has closed.
   useEffect(() => {
-    if (!chatAsked.current) return;
+    const asked = chatAsked.current;
+    if (!asked) return;
     chatAsked.current = false;
-    requestAnimationFrame(focusChat);
+    requestAnimationFrame(() => {
+      if (asked === "from-larger") (document.activeElement as HTMLElement | null)?.blur();
+      focusChat();
+    });
   });
 
   // Entering Routines closes Work (automation.md section 1); leaving returns focus to what opened it.

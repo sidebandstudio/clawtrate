@@ -10,7 +10,7 @@ import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
 import { memoryPart } from "../turns/made-on.ts";
-import { chatMayUseProfile } from "../turns/speaker.ts";
+import { turnGetsProfile } from "../turns/speaker.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload, StateView } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
@@ -94,6 +94,7 @@ import {
   changeItem,
   changeProfileItem,
   type ChangeRef,
+  listGiven,
   listMemory,
   listProfile,
   memoryChange,
@@ -430,7 +431,7 @@ export interface BotResolver {
 /**
  * Answers how a ready bot runs, or undefined when the bot is not ready. Its instructions are the
  * text of its own files, with its memory: the person's profile in the folder `profile` too, when
- * this engine keeps one, the bot uses it and the task's words may (`chatMayUseProfile`), and the
+ * this engine keeps one and the turn is given it (`turnGetsProfile`), and the
  * notes of the task it runs for. `rules`, the engine's own, go with them; for a bot on another
  * machine, what `elsewhereRules` answers for it when given, which name only the tools it has there. Its settings are
  * `botSettingsOf`'s, which `current` answers again for the runner to hold a setup to.
@@ -481,7 +482,7 @@ export function createBotResolver(options: {
                 : "job",
           ),
         ...(taskId !== undefined && { taskId }),
-        ...(row.usesProfile && record.view((state) => chatMayUseProfile(state, taskId)) && shared),
+        ...(record.view((state) => turnGetsProfile(state, botId, taskId)) && shared),
       });
       // Its program loads the file itself. Read as `bot.file` reads it: from the very folder whose
       // `bot.json` is this bot's, or not at all.
@@ -779,7 +780,7 @@ export function botReaders(options: {
       }
     },
     "bot.memory": aboutReadyBot(record, (botId, _payload, caller) =>
-      listMemory(placeFor(options, caller), botId),
+      listGiven(placeFor(options, caller), botId),
     ),
     // The person's profile alone, for the page about them in Settings (#4658).
     "profile.memory": aboutProfile(options, profileHidden, listProfile),

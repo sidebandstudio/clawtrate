@@ -97,6 +97,10 @@ export const writtenBy = (sent: Sent): string | null =>
 export const quotedAs = (sent: Sent): string =>
   sent.writerUnknown ? "Message" : (writtenBy(sent) ?? "You");
 
+/** Such a name, `quoted`, inside a sentence: one nobody knows the writer of is "a message". */
+export const quotedInside = (sent: Sent, quoted: string): string =>
+  sent.writerUnknown ? "a message" : quoted;
+
 /** Who wrote it, inside a sentence. */
 export const writtenByInside = (sent: Sent): string | null =>
   written(sent, sentByInside(sent.from), "your", "a");
