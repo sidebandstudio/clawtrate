@@ -2428,7 +2428,10 @@ export const Rail = memo(function Rail({
                   await bridge.invoke({ type: "nameGateway", gatewayUrl: forgetUrl, name });
                   setAnnouncement(name.trim() ? `Named ${name.trim()}.` : "Showing the address.");
                   // Back to the card, which now carries the name.
-                  requestAnimationFrame(() => trigger?.focus());
+                  requestAnimationFrame(() => {
+                    const now = document.activeElement;
+                    if (now === null || now === document.body) trigger?.focus();
+                  });
                 },
                 returnTo: trigger,
               });

@@ -6,7 +6,7 @@
 // answers are folded as the engine's client gives them (packages/engine-client/src/commands/):
 // a copy is made whole or not sent, a bot is made whole, and Refresh says what it found. The
 // subscriptions and models are made up.
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 
 type Frames = { releaseFrames: () => void };
@@ -30,6 +30,24 @@ export const releaseFrames = (page: Page) =>
         requestAnimationFrame(() => done());
       }),
   );
+/**
+ * `press`, then Tab, before the page draws a frame: `first` has focus as the press ends, and a frame
+ * that comes late leaves focus where Tab put it (#531).
+ */
+export async function tabRightAfter(page: Page, press: () => Promise<unknown>, first: Locator) {
+  await holdFrames(page);
+  await press();
+  expect(await first.evaluate((control) => control === document.activeElement)).toBe(true);
+  await page.keyboard.press("Tab");
+  const reached = await page.evaluateHandle(() => document.activeElement);
+  await releaseFrames(page);
+  // A move can wait two frames.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  expect(await page.evaluate((at) => at === document.activeElement, reached)).toBe(true);
+  await expect(first).not.toBeFocused();
+}
 
 /** `listed`: the models Codex lists after its default, with efforts; else its default alone. */
 export async function onEngine(page: Page, { listed = false }: { listed?: boolean } = {}) {

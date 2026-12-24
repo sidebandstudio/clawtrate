@@ -3,6 +3,7 @@
 // line in the new bot's chat while that request wasn't sent and the chat already holds messages.
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useClippedText } from "../clipped-text.ts";
 import {
   FILL_EXAMPLE,
@@ -71,16 +72,14 @@ export function FirstRequestField({
             data-size="sm"
             disabled={disabled}
             onClick={() => {
-              onChange(FIRST_REQUEST_EXAMPLE);
+              flushSync(() => onChange(FIRST_REQUEST_EXAMPLE));
               // Ready to edit, at its end.
-              requestAnimationFrame(() => {
-                const filled = field.current;
-                if (!filled) return;
-                filled.focus();
-                filled.setSelectionRange(filled.value.length, filled.value.length);
-                // The line under it says what each button sends: keep it in view too.
-                line.current?.scrollIntoView?.({ block: "nearest" });
-              });
+              const filled = field.current;
+              if (!filled) return;
+              filled.focus();
+              filled.setSelectionRange(filled.value.length, filled.value.length);
+              // The line under it says what each button sends: keep it in view too.
+              line.current?.scrollIntoView?.({ block: "nearest" });
             }}
           >
             {FILL_EXAMPLE}
