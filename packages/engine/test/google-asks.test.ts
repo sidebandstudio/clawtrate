@@ -1446,17 +1446,23 @@ it("#5153: a bot with Full access saves a draft with no card", async () => {
   });
 });
 
-it("#5153: a draft to something that is no plain address is refused with no card", async () => {
+it.each([
+  { what: "something that is no plain address", cc: ["Dock <dock@example.com>"] },
+  {
+    what: "more people than Gmail is given at once",
+    cc: Array.from({ length: 20 }, (_, n) => `berth${n}@example.com`),
+  },
+])("#5153: a draft to $what is refused with no card, and Activity lists it", async ({ cc }) => {
   const s = await setup();
   s.grant("draft");
   const { call, cards } = await s.chat();
-  const named = { ...WHOLE, cc: ["Dock <dock@example.com>"] };
-  expect(await call("save_gmail_draft", named)).toEqual({
+  expect(await call("save_gmail_draft", { ...WHOLE, cc })).toEqual({
     refused: true,
-    text: "Each address must be a plain address, such as name@example.com.",
+    text: "Each address must be a plain address, such as name@example.com, with at most 20 in To and Cc together.",
   });
   expect(cards()).toEqual([]);
   expect(s.fake.drafts).toEqual([]);
+  expect(s.history()).toEqual([["draft", "blocked"]]);
 });
 
 it("#5153: a skipped card saves nothing", async () => {

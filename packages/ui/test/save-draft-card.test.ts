@@ -183,6 +183,15 @@ it("#5153: a connection that only reads sees the draft with no button, and offli
   await offline.close();
 });
 
+it("#5153: a draft asked for in a chat closed to the accounts meanwhile says so", async () => {
+  const open = await shown(request());
+  expect(open.text()).not.toContain("can't use your accounts");
+  await open.close();
+  const closed = await shown(request({ accountsClosed: true }));
+  expect(closed.text()).toContain("This chat can't use your accounts any more.");
+  await closed.close();
+});
+
 it("#5153: a press that didn't go through says so on the card", async () => {
   const card = await shown(request(), { fails: new Error("No.") });
   await card.press("Save draft");

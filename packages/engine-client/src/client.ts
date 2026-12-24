@@ -781,7 +781,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And whether its email card shows an email's files: no other app is sent them.
         // And that it reads a routine's mark for its bot's daily run limit: no other app is sent it.
         // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
-        // And that its card shows a draft a bot asks to save: no other app is sent its words.
+        // And whether its card shows a draft a bot asks to save: no other app is sent its words.
         // And whether it shows a code to be marked as the owner's own.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
@@ -799,7 +799,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             dailyNotRun: true,
             t3Code: showsT3Code,
             markCode: showsMarkCode,
-            ...(showsDrafts && { drafts: true }),
+            drafts: showsDrafts,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);

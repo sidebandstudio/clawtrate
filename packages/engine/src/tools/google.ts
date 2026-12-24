@@ -501,7 +501,7 @@ function draftOf(from: string, input: DraftWords): DraftSave {
 /** What is wrong with a draft's own words; undefined for one that can be saved. */
 const cantSave = (input: DraftWords): string | undefined =>
   draftMessage(draftOf(input.account, input)) === undefined
-    ? "Each address must be a plain address, such as name@example.com."
+    ? `Each address must be a plain address, such as name@example.com, with at most ${MAX_ADDRESSES} in To and Cc together.`
     : undefined;
 
 /**

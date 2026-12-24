@@ -10,7 +10,7 @@ import { allowedOn, machineName } from "../format.ts";
 import { useCardEnv } from "./context.tsx";
 import { draftWords, mailRows, pressFailed } from "./mail-words.ts";
 import { MailLetter } from "./MailLetter.tsx";
-import { sendableDecisions, whoAllows } from "./model.ts";
+import { accountsLine, sendableDecisions, whoAllows } from "./model.ts";
 
 export function DraftLetter({ draft }: { draft: ApprovalDraft }) {
   return (
@@ -42,6 +42,7 @@ export function SaveDraftCardView({
   const [failed, setFailed] = useState<string | null>(null);
   const bot = env.bot?.name ?? "The bot";
   const words = draftWords(draft.from, bot);
+  const ends = accountsLine(card, bot);
   const { connection, connected } = env;
   // With a team, the engine says what it takes from this device.
   const { answer = true, decline = true } = card.you ?? {};
@@ -112,6 +113,7 @@ export function SaveDraftCardView({
           </p>
         )
       )}
+      {ends && <p className="request-foot">{ends}</p>}
       {(saves || declines) && (
         <div className="request-actions">
           {saves && (
