@@ -212,11 +212,8 @@ describe("#2112: With Tailscale, from the desktop host to a second app", () => {
     await owner.client.command("message.send", { taskId, text: "Hi" });
     await replied(owner.client, botId, taskId);
 
-    // Before Turn on the address leads nowhere, and the certificate is checked for its name.
+    // Before Turn on the address leads nowhere.
     expect(await dialled(`wss://${NAME}/ws`, serve.dial)).toBe("ended");
-    expect(await dialled(`wss://${NAME}/ws`, serve.dialAs("other.pictures-only.ts.net"))).toBe(
-      "ended",
-    );
     expect(serve.served).toEqual([]);
 
     // Turned on and a code made by the host, for the address the stand-in serves.
@@ -251,6 +248,10 @@ describe("#2112: With Tailscale, from the desktop host to a second app", () => {
     await replied(phone, botId, taskId);
     expect(phone.state.connection.tunnel).toEqual({ on: true, available: true });
     expect(serve.served.length).toBeGreaterThan(0);
+    // With the entry on and its name let in, the certificate is still checked for its name.
+    expect(await dialled(`wss://${NAME}/ws`, serve.dialAs("other.pictures-only.ts.net"))).toBe(
+      "ended",
+    );
 
     // The engine starts again on its home, on the port the entry serves: both come back to it.
     const ownerHello = owner.client.state.connection.hello;
