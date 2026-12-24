@@ -86,6 +86,18 @@ export const PLAIN_NAME_MAX_BYTES = 200;
 export const isNewPlainName = (name: string): boolean =>
   PLAIN_NAME.test(name) && Buffer.byteLength(name) <= PLAIN_NAME_MAX_BYTES;
 
+/**
+ * Whether a file or a folder below a bot's own folders may have this name: one part of a path, in
+ * any language, that isn't hidden and has no separator and no control character, and that Windows
+ * doesn't take for a device. On Windows it is also one that names that file alone, as it is written.
+ */
+export const isOwnName = (name: string, platform: NodeJS.Platform = process.platform): boolean =>
+  name !== "" &&
+  !/^\.|[/\\\p{Cc}\p{Cs}\p{Zl}\p{Zp}\uFFFD]/u.test(name) &&
+  !isDeviceName(name) &&
+  (platform !== "win32" ||
+    !(/[<>:"|?*]|[. ]$|~\d/.test(name) || isDeviceName(name.replace(/ +(?=\.|$)/, ""))));
+
 /** The entry at `path` itself, never what a link points at; undefined when there is none. */
 export function entryAt(path: string): Stats | undefined {
   try {

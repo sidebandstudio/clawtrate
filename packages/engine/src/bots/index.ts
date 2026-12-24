@@ -52,6 +52,7 @@ import {
   hashText,
   inTurns,
   isDeviceName,
+  isOwnName,
   confirmFolders,
   PLAIN_NAME,
   readBytes,
@@ -437,21 +438,33 @@ export function moveBot(
   });
 }
 
-/**
- * Whether the disk under `root` holds two names that differ only in capitals as two. Tried with a
- * folder of its own there; false when it can't be.
- */
-export function tellsCaseApart(root: string): boolean {
-  const name = `${CREATING}case-${randomUUID()}`;
+/** Which names of files a disk holds, each false when it isn't known. */
+export interface DiskNames {
+  /** Names with accents, spaces and signs, not only plain ones (`PLAIN_NAME`). */
+  takesNames: boolean;
+  /** Two names that differ only in capitals, as two. */
+  tellsCaseApart: boolean;
+  /** Two names that differ only in how an accent is written, as two. */
+  tellsAccentsApart: boolean;
+}
+
+/** Which names the disk under `root` holds, tried with a folder of its own there. */
+export function diskNames(root: string): DiskNames {
+  const name = `${CREATING}case-\u00e9 :?-${randomUUID()}`;
+  const none = (other: string) => entryAt(join(root, other)) === undefined;
   try {
     mkdirSync(join(root, name));
     try {
-      return entryAt(join(root, name.toUpperCase())) === undefined;
+      return {
+        takesNames: true,
+        tellsCaseApart: none(name.toUpperCase()),
+        tellsAccentsApart: none(name.normalize("NFD")),
+      };
     } finally {
       rmdirSync(join(root, name));
     }
   } catch {
-    return false;
+    return { takesNames: false, tellsCaseApart: false, tellsAccentsApart: false };
   }
 }
 
@@ -907,21 +920,20 @@ function ownFile(name: string, read = false): string[] {
     read &&
     parts.length === 4 &&
     SKILL_PLACES.some(([top, below]) => parts[0] === top && parts[1] === below) &&
-    SEGMENT.test(parts[2] ?? "") &&
+    isOwnName(parts[2] ?? "") &&
     parts[3] === "SKILL.md";
   const allowed =
-    parts.every((part) => !isDeviceName(part)) &&
-    ((parts.length === 1 && OWN_FILES.has(name)) ||
-      (parts.length >= 2 &&
-        parts[0] === "memory" &&
-        name.endsWith(".md") &&
-        parts.slice(1).every((part) => SEGMENT.test(part))) ||
-      name === MEMORY_ARCHIVE_FILE ||
-      (parts.length === 3 &&
-        parts[0] === "skills" &&
-        SEGMENT.test(parts[1] ?? "") &&
-        parts[2] === "SKILL.md") ||
-      placeSkill);
+    (parts.length === 1 && OWN_FILES.has(name)) ||
+    (parts.length >= 2 &&
+      parts[0] === "memory" &&
+      name.endsWith(".md") &&
+      parts.slice(1).every((part) => isOwnName(part))) ||
+    name === MEMORY_ARCHIVE_FILE ||
+    (parts.length === 3 &&
+      parts[0] === "skills" &&
+      isOwnName(parts[1] ?? "") &&
+      parts[2] === "SKILL.md") ||
+    placeSkill;
   if (!allowed) throw new BotError("invalid", "not one of the bot's files");
   return parts;
 }
@@ -1128,15 +1140,16 @@ export function skillMade(root: string, id: string, file: string): string | unde
 
 /**
  * The bot's own files that are there, by name, with their sizes and hashes; a skill the agent wrote
- * in `.claude/skills/` or `.agents/skills/` among them.
+ * in `.claude/skills/` or `.agents/skills/` among them. Those with plain names, or with `every`
+ * all that `isOwnName` lets it have.
  */
-export function listBotFiles(root: string, id: string): BotFileEntry[] {
+export function listBotFiles(root: string, id: string, every = false): BotFileEntry[] {
   return guard(label(id), () => {
     const { folder } = openBot(root, id, "read");
     const names = [...OWN_FILES];
     const below = (parts: string[]) =>
       readdirSync(join(folder, ...parts), { withFileTypes: true }).filter(
-        (entry) => SEGMENT.test(entry.name) && !isDeviceName(entry.name),
+        ({ name }) => isOwnName(name) && (every || SEGMENT.test(name)),
       );
     const memory = (parts: string[]): void => {
       for (const entry of below(parts)) {
