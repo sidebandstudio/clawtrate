@@ -93,8 +93,7 @@ jobs:
         run: node packages/engine/proofs/clean-runner.ts
       - name: Claude Code asks first (macOS)
         if: runner.os == 'macOS'
-        env:
-          CLAWTRATE_REAL_CLAUDE: /Users/runner/.local/bin/claude
         run: |
+          export CLAWTRATE_REAL_CLAUDE="$HOME/.local/bin/claude"
           "$CLAWTRATE_REAL_CLAUDE" --version
           pnpm exec vitest run packages/agents/test/claude/hooks-real.test.ts -t "#5080"
