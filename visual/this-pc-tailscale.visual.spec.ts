@@ -368,14 +368,17 @@ test.describe("#2112: With Tailscale by keyboard alone", () => {
     await page.keyboard.press("Escape");
     await expect(shown).toHaveCount(0);
     await expect(open).toBeFocused();
-    // Nothing was asked of the host by opening and closing it.
+    // Nothing was asked of the host by opening and closing it but a look, from the page and the sheet.
     const asked = await page.evaluate(
       () =>
         (
           window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
-        ).clawtrateFixture.sent.filter((each) => each.type.startsWith("phoneTailscale")).length,
+        ).clawtrateFixture.sent.filter(
+          (each) => each.type.startsWith("phoneTailscale") && each.type !== "phoneTailscaleLook",
+        ).length,
     );
     expect(asked).toBe(0);
+    expect(await sentOf(page, "phoneTailscaleLook")).toBe(2);
   });
 
   test("on This Mac, Tab reaches each Turn on by its own method", async ({ page }) => {
@@ -508,4 +511,63 @@ for (const size of WIDTHS)
         await expect(ask.getByRole("alert")).toHaveCount(0);
         await expect(ask.getByRole("button", { name: "Turn off", exact: true })).toBeVisible();
       });
+  });
+
+for (const size of WIDTHS)
+  test.describe(`#5138: Sharing and the sheet look at Tailscale as they open, at ${size.name}`, () => {
+    test.use(contextFor(size));
+    const CHECKING = "Checking whether Tailscale is on…";
+    const SLOW = "Tailscale didn't answer in time, so Clawtrate can't tell whether it's on.";
+    const FAILED = "Clawtrate couldn't check whether Tailscale is on.";
+
+    test("#5138: an address that appeared late shows as on once the page has opened", async ({
+      page,
+    }) => {
+      const settings = await computer(page, "look-late", "dark");
+      const card = settings.getByTestId("this-mac-sharing");
+      await expect(card.getByText("Reachable with Tailscale")).toBeVisible();
+      await expect(card.getByRole("button", { name: "Turn off Tailscale…" })).toBeVisible();
+      expect(await sentOf(page, "phoneTailscaleLook")).toBe(1);
+      // Only a look: nothing turned on or off.
+      expect(await sentOf(page, "phoneTailscaleCode")).toBe(0);
+      expect(await sentOf(page, "phoneTailscaleOff")).toBe(0);
+    });
+
+    test("#5138: while the look runs long, Sharing says it is checking, then that it took too long", async ({
+      page,
+    }) => {
+      await page.clock.install();
+      const settings = await computer(page, "look-slow", "dark");
+      const row = settings.getByTestId("tailscale-look");
+      await expect(row.getByText("With Tailscale", { exact: true })).toBeVisible();
+      await expect(row.getByRole("status")).toHaveText(CHECKING);
+      await expect(settings.getByRole("button", { name: "Turn off Tailscale…" })).toHaveCount(0);
+      await picture(page, `this-pc-tailscale-look-checking-dark-${size.name}.png`);
+      await page.clock.runFor(10_000);
+      await expect(row.getByRole("status")).toHaveText(SLOW);
+      await picture(page, `this-pc-tailscale-look-slow-dark-${size.name}.png`);
+    });
+
+    test("#5138: a look that fails says so on Sharing and on the sheet", async ({ page }) => {
+      const settings = await computer(page, "look-fails", "dark");
+      await expect(settings.getByTestId("tailscale-look").getByRole("status")).toHaveText(FAILED);
+      await picture(page, `this-pc-tailscale-look-failed-dark-${size.name}.png`);
+      await settings
+        .getByTestId("this-mac-phone")
+        .getByRole("button", { name: "Make a code" })
+        .click();
+      const shown = page.getByTestId("this-mac-phone-sheet");
+      await expect(shown.getByTestId("tailscale-look")).toHaveText(FAILED);
+      await expect(shown.getByRole("button", { name: "Turn on" })).toBeVisible();
+      await picture(page, `this-pc-tailscale-sheet-look-failed-dark-${size.name}.png`);
+    });
+
+    test("#5138: the sheet says it is checking while its look runs long", async ({ page }) => {
+      const shown = await sheet(page, "look-slow", "dark");
+      await expect(shown.getByTestId("tailscale-look")).toHaveText(CHECKING);
+      await expect(
+        shown.getByText("Your phone connects from anywhere when it uses Tailscale too."),
+      ).toBeVisible();
+      await picture(page, `this-pc-tailscale-sheet-look-checking-dark-${size.name}.png`);
+    });
   });
