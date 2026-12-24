@@ -479,11 +479,13 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       (action) => is(isMachineCommand)(action) || is(isOtherComputerCommand)(action),
     );
     // Exactly these: any other change to a computer needs a tool. A setup code is only ever shown and
-    // pasted in the app, and Tailscale's check of who the person is opens in their browser (#3873).
+    // pasted in the app, Tailscale's check of who the person is opens in their browser (#3873), and
+    // whether the app may use the local network is theirs to say in System Settings (#5423).
     expect(sorted(computers)).toEqual([
       "machineUse",
       "machineVerify",
       "otherComputerConnect",
+      "otherComputerLocalNetwork",
       "otherComputerPhoneCode",
       "otherComputerUse",
       "retryBotHome",

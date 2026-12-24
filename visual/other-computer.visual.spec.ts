@@ -144,6 +144,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }
     });
 
+    test("#5423: a code for the same Wi-Fi says macOS may ask, then what to check, with System Settings where macOS may be the cause", async ({
+      page,
+    }) => {
+      const host = encodeURIComponent("studio.local:4791");
+      const link = `clawtrate://pair?host=${host}&code=PICTURESONLYABCDEFGH&pin=${"A".repeat(43)}`;
+      const problems = [
+        [
+          "lan-away",
+          "Check that it's awake with Clawtrate open, and on the same Wi-Fi as this Mac.",
+        ],
+        ["lan-held-back", "Clawtrate may be switched off for your local network."],
+      ] as const;
+      for (const [other, reason] of problems) {
+        await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=${other}`);
+        await pasteSheet(page);
+        const sheet = page.getByTestId("other-computer");
+        await sheet.getByRole("textbox", { name: "Setup code" }).fill(link);
+        await expect(sheet.getByTestId("other-asks")).toHaveText(
+          "If this Mac asks to find devices on local networks, choose Allow.",
+        );
+        if (other === "lan-away")
+          await picture(page, `other-computer-lan-asks-dark-${size.name}.png`);
+        await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+        await expect(sheet.getByRole("alert")).toContainText(reason);
+        await expect(sheet.getByTestId("other-asks")).toHaveCount(0);
+        await expect(sheet.getByRole("button", { name: "Open System Settings" })).toHaveCount(
+          other === "lan-held-back" ? 1 : 0,
+        );
+        await picture(page, `other-computer-${other}-dark-${size.name}.png`);
+      }
+    });
+
     test("#4364: a pasted code for a newer Clawtrate says to update", async ({ page }) => {
       await open(page);
       await pasteSheet(page);
@@ -384,6 +416,50 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Connecting to studio…",
       );
       await picture(page, `other-computer-loading-trying-dark-${size.name}.png`);
+    });
+
+    test("#5423: once the host gave up on a computer on the same Wi-Fi: what to check, and System Settings where macOS may be the cause", async ({
+      page,
+    }) => {
+      const lost = (heldBack: boolean) => ({
+        status: "reconnecting" as const,
+        otherComputer: {
+          name: "studio",
+          host: "studio.local:4791",
+          current: true,
+          here: "this Mac",
+          lan: true as const,
+        },
+        wait: {
+          ...wait(70_000, 4),
+          gaveUp: { why: "unreachable" as const, ...(heldBack && { heldBack: true as const }) },
+        },
+      });
+      await open(page, lost(false), false);
+      const screen = page.getByTestId("other-screen");
+      await expect(screen.getByRole("status")).toHaveText(
+        "Can't reach studio.Check that it's awake with Clawtrate open, and on the same Wi-Fi as this Mac.",
+      );
+      await expect(screen.getByRole("button")).toHaveText(["Try again"]);
+      await open(page, lost(true), false);
+      await expect(screen.getByRole("status")).toContainText(
+        "Clawtrate may be switched off for your local network.",
+      );
+      await expect(screen.getByRole("button")).toHaveText(["Try again", "Open System Settings"]);
+      await picture(page, `other-computer-lan-cant-reach-dark-${size.name}.png`);
+      // The same on its page.
+      const settings = await computer(page);
+      await settings.locator('[data-machine="code"] .mh-open').click();
+      const card = settings.getByTestId("other-waiting");
+      await expect(card.getByRole("button", { name: "Open System Settings" })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `other-computer-lan-page-dark-${size.name}.png`);
+      // And over a chat that is kept.
+      await open(page, lost(true));
+      const strip = page.getByTestId("status-strip");
+      await expect(strip).toContainText("Clawtrate may be switched off for your local network.");
+      await expect(strip.getByRole("button")).toHaveText(["Open System Settings", "Try again"]);
+      await picture(page, `other-computer-lan-strip-dark-${size.name}.png`);
     });
 
     test("F-150: the host stopped at once over SSH: the host to accept once, with Copy", async ({

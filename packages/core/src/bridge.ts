@@ -339,6 +339,8 @@ export type BridgeCommand =
   | { type: "useBotHome"; homeId: string }
   | { type: "retryBotHome"; homeId: string }
   | { type: "otherComputerPhoneCode"; retry?: boolean }
+  /** On a Mac: opens System Settings where the person lets this app use the local network. */
+  | { type: "otherComputerLocalNetwork" }
   /**
    * The engine that runs in the background on this Mac (`connection.backgroundEngine`), answered by
    * the desktop host alone, each for the person's press: look at it now; connect to it again
@@ -1973,6 +1975,7 @@ export type BridgeResultByType = {
   useBotHome: boolean;
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
+  otherComputerLocalNetwork: void;
   backgroundEngineCheck: void;
   backgroundEngineCancel: boolean;
   backgroundEngineLook: BackgroundEngineAnswer;
@@ -5007,6 +5010,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "sharingOff":
     case "engineKeyRenew":
     case "otherComputerCancel":
+    case "otherComputerLocalNetwork":
       return { type: command.type };
     case "backgroundEngineCheck":
     case "backgroundEngineCancel":
