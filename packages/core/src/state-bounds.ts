@@ -2406,6 +2406,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   discovery,
   bots: list(MAX_BOTS, bot),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),
+  taskNews: list(MAX_LISTED_TASKS, ID),
   transcripts: map(MAX_TRACKED_TASKS, MAX_ID_CHARS, TRANSCRIPT),
   unroutedApprovals: list(MAX_UNROUTED, APPROVAL),
   unroutedApprovalsOmitted: NUMBER,

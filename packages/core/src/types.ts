@@ -2292,6 +2292,11 @@ export type ClawtrateState = {
   discovery: DiscoveryState;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
+  /**
+   * The tasks in which a run ended or a request opened before the engine's newest list that named
+   * any, and since the one before it: another array each time. Their rows alone can look as before.
+   */
+  taskNews?: readonly string[];
   transcripts: Record<string, Transcript>;
   /**
    * Pending approvals no followed task can show yet: the asking session is not

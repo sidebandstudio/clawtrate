@@ -525,6 +525,8 @@ interface Connection {
   rows: ReadonlyMap<string, string> | undefined;
   /** How many shells it was sent since the whole one (`ShellChanges`). */
   nth: number;
+  /** The tasks in which a run ended or a request opened since the last of them. */
+  news: Set<string>;
   /** Each followed task, with the last sequence this connection has of it. */
   tasks: Map<string, number>;
   /** Each followed task's unfollow of `live`. */
@@ -1939,6 +1941,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     shellViews.set(key, view);
     const { frame } = view;
     const held = connection.rows;
+    const told = [...connection.news];
+    connection.news.clear();
     if (connection.changes)
       connection.rows = view.rows ??= new Map(
         frame.tasks.map((task) => [task.id, JSON.stringify(task)]),
@@ -1951,7 +1955,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     const gone = [...held.keys()].filter((id) => !rows.has(id));
     const tasks = at.map((place) => frame.tasks[place]!);
-    return JSON.stringify({ ...frame, tasks, changed: { nth, at, gone, of: rows.size } });
+    const news = told.filter((id) => rows.has(id));
+    const changed = { nth, at, gone, of: rows.size, ...(news.length > 0 && { news }) };
+    return JSON.stringify({ ...frame, tasks, changed });
   };
   const sendShell = (connection: Connection, text = nextShell(connection)): void => {
     connection.shellOut = "out";
@@ -3676,6 +3682,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       changes: false,
       rows: undefined,
       nth: 0,
+      news: new Set(),
       tasks: new Map(),
       live: new Map(),
       unseen: new Set(),
@@ -4067,6 +4074,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tasksGone();
     }
     if (inShell(event)) queueShell();
+    if (
+      event.kind === "turn.ended" ||
+      (event.kind === "request.changed" && event.payload.status === "open")
+    )
+      for (const { rows, news } of connections) if (rows) news.add(event.taskId!);
     markUnread(event);
     notify(event);
     if (event.taskId === null) return;
