@@ -35,6 +35,9 @@ function program(work: (p: Session) => Promise<void>) {
       for await (const { uuid } of prompt) {
         session.say({ type: "command_lifecycle", state: "started", command_uuid: uuid });
         session.uuid = String(uuid);
+        // It has the tools it was started with, as it says before anything else of a turn.
+        const has = { tools: options.tools, mcp_servers: [], slash_commands: [], skills: [] };
+        session.say({ type: "system", subtype: "init", ...has });
         // The SDK goes on taking messages while the program works.
         void work(session);
       }
