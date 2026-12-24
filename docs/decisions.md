@@ -159,7 +159,6 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_SETTING_PATH_CHARS` 200: the key of one of OpenClaw's settings that Clawtrate changes
   - `MAX_SETTING_REVISION_CHARS` 256: the revision a settings write's answer names, kept to tell its own revision running
   - `MAX_SETTING_VALUE_CHARS` 2,000: one of OpenClaw's settings' values, waiting, written or read back
-  - `MAX_SETUP_CODE_HOST_CHARS` 253: the host name a pasted setup code's screen keeps, as read from the code
   - `MAX_STEP_BODY_CHARS` 2,048: step texts
   - `MAX_T3_REASON_CHARS` 1,024: what became of a call to T3 Code, in the engine's words
   - `MAX_T3_SENT_CHARS` 2,000: the start of what a bot sent to T3 Code, on its step. The engine keeps up to 20,000 characters, and the open card reads the whole of a longer one with its call
@@ -347,7 +346,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Routines: 200 routines from `cron.list`, each instruction at most 65,536, and the last one removed; runs and conversations are not kept
   - Usage: 16 warning budgets and their counts, 16 providers' limits × 8 windows
   - OpenClaw's settings: 20 edits waiting for one Save and restart, each with its value, its baseline, what another device wrote since and the gateway's refusal, and the last write's 20 settings with what they read back as and the revision its answer named (`gateway-settings.ts`)
-  - Task list, connection and the rest: 500 listed tasks across 32 bots, the connection, setup on this computer, field names
+  - Task list, connection and the rest: 500 listed tasks across 32 bots, the connection, field names
   - Computer tab: 8 viewers' panes (16 tabs, a view and a control each), 32 control events
   - Bot names: 32 lines: a bot's id, its name before and the one it wrote, the record's tag, its read's gateway stamp, whose it was, why not and what Undo read back
   - Bot name changes: the record of changes as last read: 8 changes of a bot's name with the tags of its run and file, its read's gateway stamp

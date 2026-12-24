@@ -312,9 +312,6 @@ export type RemovalItem =
   /** Clawtrate's connection to the gateway removed, when it couldn't be forgotten. */
   | "gateway";
 
-/** Every item a removal's report can list, once each. */
-export const MAX_REMOVAL_ITEMS = 7;
-
 /** Where an item stands after a removal: gone, kept by choice, still there, or in the Trash. */
 /** `unknown`: no look found it, and a look failed, so neither there nor gone is known. */
 export type RemovalItemState = "removed" | "kept" | "left" | "trash" | "unknown";
@@ -402,9 +399,6 @@ export type SetupCodeFailure =
   | "too-old"
   | "failed";
 
-/** The longest host name a pasted code's screen keeps (DNS's own limit). */
-export const MAX_SETUP_CODE_HOST_CHARS = 253;
-
 /** A pasted code's connect, as the screen shows it (§13). */
 export type SetupCodeUse = {
   phase: "connecting" | "waiting" | "failed";
@@ -421,10 +415,6 @@ export const initialSetupState: SetupState = {
   look: null,
   failure: null,
 };
-
-/** Names of other services or profiles the look keeps, and their length. */
-export const MAX_LOOK_OTHERS = 5;
-export const MAX_LOOK_OTHER_CHARS = 96;
 
 /** The host's own computer: its `process.platform`. */
 export type SetupOffer = { platform: string };

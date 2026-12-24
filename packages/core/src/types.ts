@@ -22,7 +22,6 @@ import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts
 import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
 import type { StartTasks } from "./start-tasks.ts";
-import type { SetupState } from "./setup.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { OpenQuestion } from "./open-questions.ts";
@@ -2351,12 +2350,6 @@ export type ClawtrateState = {
    * device's own. Absent where a host does not show it.
    */
   computer?: ComputerState;
-  /**
-   * Setting up on the host's own computer (`setup.ts`): the look's result and
-   * where Connect stands. Written by the host alone; absent where a host
-   * offers no setup.
-   */
-  setup?: SetupState;
   /**
    * Get help with no model (`diagnostics.ts`, #1649): the checks of the connection, the gateway
    * and this computer, and the one repair, while the panel is open; absent or null otherwise.

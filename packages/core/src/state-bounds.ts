@@ -224,19 +224,6 @@ import type {
 } from "./computer.ts";
 import type { DesktopPane } from "./desktop.ts";
 import type { ThisMacPane } from "./this-mac.ts";
-import {
-  MAX_LOOK_OTHER_CHARS,
-  MAX_LOOK_OTHERS,
-  MAX_REMOVAL_ITEMS,
-  MAX_SETUP_CODE_HOST_CHARS,
-  type InstallFailure,
-  type SetupFailure,
-  type SetupCodeUse,
-  type SetupInstall,
-  type SetupRemoval,
-  type SetupLook,
-  type SetupState,
-} from "./setup.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
@@ -2478,65 +2465,6 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   }),
 });
 
-/** Setting up on the host's computer (`setup.ts`): fixed facts and a few short names. */
-const setupLook = object<SetupLook>()({
-  outcome: ENUM,
-  reason: ENUM,
-  version: NAME,
-  profile: NAME,
-  listens: ENUM,
-  service: ENUM,
-  canStart: FLAG,
-  port: NUMBER,
-  authMode: ENUM,
-  access: ENUM,
-  others: list(MAX_LOOK_OTHERS, text(MAX_LOOK_OTHER_CHARS)),
-  leftover: FLAG,
-});
-const setup = object<SetupState>()({
-  phase: ENUM,
-  step: NUMBER,
-  slow: FLAG,
-  unasked: FLAG,
-  look: setupLook,
-  failure: object<SetupFailure>()({ kind: ENUM, exitCode: NUMBER, port: NUMBER, reason: ENUM }),
-  install: object<SetupInstall>()({
-    recovery: ENUM,
-    foldersTrashed: FLAG,
-    recoveryLocation: ENUM,
-    version: NAME,
-    step: NUMBER,
-    nodeChecked: FLAG,
-    failure: object<InstallFailure>()({
-      kind: ENUM,
-      step: NUMBER,
-      exitCode: NUMBER,
-      classification: ENUM,
-      retry: FLAG,
-      cleanup: ENUM,
-    }),
-  }),
-  // A pasted code's connect: its phase, why it ended, and the host name read from the code.
-  code: object<SetupCodeUse>()({
-    phase: ENUM,
-    host: text(MAX_SETUP_CODE_HOST_CHARS),
-    failure: ENUM,
-  }),
-  // Removing the OpenClaw Clawtrate set up: fixed words only, and one line per item it reports.
-  removal: object<SetupRemoval>()({
-    phase: ENUM,
-    step: NUMBER,
-    keepData: FLAG,
-    refusal: ENUM,
-    failure: ENUM,
-    report: list(
-      MAX_REMOVAL_ITEMS,
-      object<SetupRemoval["report"][number]>()({ item: ENUM, state: ENUM }),
-    ),
-    forget: text(MAX_GATEWAY_URL_CHARS),
-  }),
-});
-
 // Routines (routines.ts): the list only; runs and their conversations are never kept.
 const routineSchedule = object<RoutineSchedule>()({
   kind: ENUM,
@@ -2679,7 +2607,6 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     open: list(MAX_OPEN_QUESTIONS, object<OpenQuestion>()({ key: ID, session: ID, since: NUMBER })),
   }),
   computer: COMPUTER,
-  setup,
   help: HELP,
   computerUseUndo: object<ComputerUseUndo>()({
     taskKey: ID,

@@ -1624,10 +1624,10 @@ export function createFixtureBridge(
             ? { kind: "answered", gatewayId: state.connection.gatewayId }
             : { kind: "not-sent" };
         // This computer as a made-up last look found it: stopped while the gateway is down and
-        // nothing announced a restart, running otherwise. A setup scene's own state wins.
+        // nothing announced a restart, running otherwise.
         const stopped =
           state.connection.status !== "connected" && state.connection.restart === null;
-        const setup: SetupState = state.setup ?? {
+        const setup: SetupState = {
           ...initialSetupState,
           look: {
             outcome: stopped ? "stopped" : "running",
