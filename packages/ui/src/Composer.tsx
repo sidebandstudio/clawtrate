@@ -54,6 +54,7 @@ import {
 } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { Avatar } from "./Avatar.tsx";
+import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import {
   givenBack,
   HAND_TO_WORDS,
@@ -214,8 +215,8 @@ const draftWritten = (key: string): void => {
 /**
  * A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it under
  * its own id (#3784): what the stand-in's draft holds follows it there, its words, the bot they go
- * to, linked tasks, file names, files and passages, unless a draft is kept there already. Nothing is
- * sent. True when something moved.
+ * to, a chosen command, linked tasks, file names, files and passages, unless a draft is kept there
+ * already. Nothing is sent. True when something moved.
  */
 export function followDraft(
   scope: string | null,
@@ -228,6 +229,7 @@ export function followDraft(
   const holds = (task: string) =>
     readDraft(key(task)) !== "" ||
     readDraftHandTo(key(task)) !== null ||
+    readDraftChips(key(task)).length > 0 ||
     readDraftTasks(key(task)).length > 0 ||
     keptFilesOf(scope, task).length > 0 ||
     quotesKeptAt(gatewayId, task);
@@ -241,6 +243,8 @@ export function followDraft(
   writeDraft(key(from), "");
   writeDraftHandTo(key(to), readDraftHandTo(key(from)));
   writeDraftHandTo(key(from), null);
+  writeDraftChips(key(to), readDraftChips(key(from)));
+  writeDraftChips(key(from), []);
   writeDraftTasks(key(to), readDraftTasks(key(from)));
   writeDraftTasks(key(from), []);
   writeDraftList(names(to), readDraftList(names(from)));
@@ -702,9 +706,15 @@ export function Composer({
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [gatewayId, taskKey, focusRef]);
-  // The skill or command chosen from the "/" menu: a chip sent before the words. A chip that still
-  // carries `attach` is a library skill on its way onto the task.
-  const [tokens, setTokens] = useState<MenuRow[]>([]);
+  // The skill or command chosen from the "/" menu: a chip sent before the words, kept with the draft
+  // and written where it is now, as they are. A chip that still carries `attach` is a library skill
+  // on its way onto the task.
+  const [tokens, setTokensState] = useState(() => readDraftChips(draftKey));
+  const setTokens = useCallback((next: (current: readonly MenuRow[]) => readonly MenuRow[]) => {
+    const home = draftHome(draftNow.current);
+    writeDraftChips(home, next(readDraftChips(home)));
+    draftWritten(home);
+  }, []);
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
   const [handTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
@@ -798,13 +808,15 @@ export function Composer({
     writeDraftTasks(home, next(readDraftTasks(home)));
     draftWritten(home);
   }, []);
-  // What is written for this draft from elsewhere is drawn here: its words, its bot and its tasks.
+  // What is written for this draft from elsewhere is drawn here: its words, its bot, its chips and
+  // its tasks.
   useEffect(() => {
     const read = () => {
       const words = readDraft(draftKey);
       setTextState((current) => (current === words ? current : words));
       const goesTo = readDraftHandTo(draftKey);
       setHandToState((current) => (current?.botId === goesTo?.botId ? current : goesTo));
+      setTokensState(readDraftChips(draftKey));
       const keys = readDraftTasks(draftKey);
       setTaskKeysState((current) =>
         current.length === keys.length && current.every((key, at) => key === keys[at])
@@ -823,7 +835,10 @@ export function Composer({
   const namesKey = `clawtrate.draft-files.${draftKey}`;
   // A file the engine keeps with the draft is there to send without a word.
   const hasDraft =
-    text.length > 0 || taskKeys.length > 0 || files.some((file) => file.onEngine === true);
+    text.length > 0 ||
+    tokens.length > 0 ||
+    taskKeys.length > 0 ||
+    files.some((file) => file.onEngine === true);
   const [missingFiles, setMissingFiles] = useState(() => {
     if (files.some(isOnlyHere) || !hasDraft) return [];
     const names = readDraftList(namesKey);
@@ -911,15 +926,18 @@ export function Composer({
   // A queued Edit or a refused send can come back after listening starts. Move the selection
   // with the draft it belongs to, before a speech result or a task switch can use it.
   const restoreWords = useCallback(
-    (words: string, from: "engine edit" | "gateway edit" | "failed send") => {
+    (words: string, from: "engine edit" | "gateway edit" | "failed send" | "gone chip") => {
       const current = readDraft(draftHome(draftNow.current));
       if (!current.trim()) {
-        dictatedAt.current = { start: words.length, end: words.length };
-        setText(words);
+        // What is typed next goes on after the name put back, not into it.
+        const back = from === "gone chip" ? `${words} ` : words;
+        dictatedAt.current = { start: back.length, end: back.length };
+        setText(back);
       } else if (from === "gateway edit") {
         setText(`${current}\n${words}`);
       } else {
-        const prefix = words + (from === "engine edit" ? "\n\n" : "\n");
+        const prefix =
+          words + (from === "engine edit" ? "\n\n" : from === "gone chip" ? " " : "\n");
         const { start, end } = dictatedAt.current;
         dictatedAt.current = { start: start + prefix.length, end: end + prefix.length };
         setText(prefix + current);
@@ -939,6 +957,40 @@ export function Composer({
     },
     [restoreWords, setText, setHandTo],
   );
+  // One submit sends once: while a send is on its way, another does nothing.
+  const submitting = useRef(false);
+  // A chip that came back with the draft stays while its bot still lists it. One it no longer has is
+  // put back as the start of the words, so the message is the one its chip would have sent. Asked
+  // once the chat can be read and its task is listed, and only after the shell has opened it, which
+  // it does as this is first drawn: a chat not open yet has no list to read. A read that failed is
+  // asked again only once either changes; until then the chip stays.
+  const cameBack = useRef(tokens);
+  const taskListed = useClawtrateSelector(
+    (state) => state.tasksByBot[bot.id]?.some((task) => task.key === taskKey) === true,
+  );
+  useEffect(() => {
+    const chips = cameBack.current.filter((chip) => !chip.attach);
+    if (!connected || !taskListed || chips.length === 0) return;
+    const listed = async ({ name, insert }: MenuRow) => {
+      const query = name.slice(0, MAX_MENU_QUERY_CHARS);
+      const read = { type: "readComposerMenu", key: taskKey, trigger: "/", query } as const;
+      return (await bridge.invoke(read)).some((row) => row.insert === insert);
+    };
+    const settle = (still: boolean[]) => {
+      // Sent before the answer came: its message goes as it was pressed.
+      if (submitting.current) return;
+      cameBack.current = [];
+      const now = readDraftChips(draftHome(draftNow.current));
+      const gone = chips.filter((chip, at) => !still[at] && now.includes(chip));
+      if (gone.length === 0) return;
+      setTokens((current) => current.filter((token) => !gone.includes(token)));
+      restoreWords(gone.map((chip) => chip.insert).join(" "), "gone chip");
+    };
+    const asking = setTimeout(() => {
+      void Promise.all(chips.map(listed)).then(settle, () => {});
+    });
+    return () => clearTimeout(asking);
+  }, [connected, taskListed, bridge, taskKey, setTokens, restoreWords]);
   // What was said on a call and refused at the bot's weekly limit: in the box, as typed.
   const unsent = useCallUnsent();
   const takenUnsent = useRef<typeof unsent>(null);
@@ -1224,8 +1276,6 @@ export function Composer({
     onAnnounce("Stopping");
   }, [bridge, taskKey, onAnnounce, onNotice, teamName, stoppable]);
 
-  // One submit sends once: while a send is on its way, another does nothing.
-  const submitting = useRef(false);
   /** The draft goes: a notice that it is still in the composer, or was refused, no longer holds. */
   const takeDraft = useCallback(() => {
     submitting.current = true;
@@ -1519,7 +1569,7 @@ export function Composer({
       setText(left);
       setQueueFor(null);
       changeFiles((current) => current.filter((file) => !taken.includes(file)));
-      setTokens([]);
+      setTokens((current) => current.filter((token) => !chips.includes(token)));
       setHandTo(null);
       setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
       setRefusedLinks({});
@@ -1705,6 +1755,7 @@ export function Composer({
       taskKey,
       draftKey,
       setText,
+      setTokens,
       setHandTo,
       restoreMeant,
       setPicker,
