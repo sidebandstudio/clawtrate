@@ -95,9 +95,5 @@
     - tab "Computer" [selected]
   - tabpanel "Computer":
     - button "127.0.0.1:18789, needs full control" [disabled]: 127.0.0.1:18789 Needs full control
-    - paragraph:
-      - text: Full control lets Clawtrate change gateway settings, approve devices and, when the gateway allows it, open a terminal on the computer running OpenClaw.
-      - button "What this means"
-    - button "Give this device full control"
   - status
 - status

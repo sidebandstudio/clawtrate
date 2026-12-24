@@ -9,6 +9,5 @@
     - listitem: This can't be undone
   - group: Show full request
   - paragraph: You can read this request but not answer it from this device.
-  - button "Request access"
   - paragraph: Expires in 28 minutes; the command is not run if it does.
   - button "Raw"

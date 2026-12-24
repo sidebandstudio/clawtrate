@@ -34,13 +34,10 @@
         - listitem:
           - radio "Skip Check the holds another way." [disabled]
       - paragraph: You can read this question but not answer it from this device.
-      - button "Request access"
     - paragraph: Juniper is waiting for an approval or an answer. This device can't see it on a read-only connection.
     - 'group "Juniper, thinking: Waiting for an answer."': Waiting for an answer · 2 actions
     - status
-  - region "Access":
-    - text: Read-only. You can follow Juniper's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow Juniper's work here. Approvals and questions aren't shown on this connection.
   - status
 - button "Close work panel"
 - dialog "Work":
@@ -57,6 +54,5 @@
     - region "Screen":
       - heading "Screen" [level=3]
       - paragraph: Watching needs a connection that can send. This device is read-only.
-      - button "Request access"
   - status
 - status
