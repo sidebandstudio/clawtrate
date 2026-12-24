@@ -213,19 +213,20 @@ export function createLan(options: LanOptions): Lan {
     }
     return addresses;
   };
-  /** The computer's own name, read again every `LAN_NAME_LOOK_MS` at most. */
-  const lookName = (): void => {
+  /** The computer's own name, read again every `LAN_NAME_LOOK_MS` at most; it never rejects. */
+  const lookName = async (): Promise<void> => {
     if (clock.now() - namedAt < LAN_NAME_LOOK_MS) return;
     namedAt = clock.now();
-    readName().then(
-      (name) => (localName = name),
-      () => (localName = undefined),
-    );
+    try {
+      localName = await readName();
+    } catch {
+      // It couldn't be read: the last one stands.
+    }
   };
   const lookAgain = (): (() => void) => {
     let cancel = clock.after(LAN_ADDRESS_LOOK_MS, function again() {
       look();
-      lookName();
+      void lookName();
       cancel = clock.after(LAN_ADDRESS_LOOK_MS, again);
     });
     return () => cancel();
@@ -298,6 +299,8 @@ export function createLan(options: LanOptions): Lan {
     material: LanMaterial,
     port: number,
   ): Promise<"taken" | "failed" | number> => {
+    // Before a device can come by it, or ask for it.
+    await lookName();
     const server = await listen(material, port);
     if (typeof server === "string") return server;
     const address = server.address();
@@ -306,7 +309,6 @@ export function createLan(options: LanOptions): Lan {
       return "failed";
     }
     look();
-    lookName();
     listening = {
       server,
       port: address.port,

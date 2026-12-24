@@ -12,6 +12,7 @@ import {
   randomUUID,
   X509Certificate,
 } from "node:crypto";
+import { once } from "node:events";
 import {
   chmodSync,
   copyFileSync,
@@ -134,7 +135,7 @@ async function engineIn(
     /** `null`: none is given, as in every launch. */
     bonjour?: Stand | null;
     /** The computer's own name there; none by default, and never this computer's. */
-    localName?: () => string | undefined;
+    localName?: () => string | undefined | Promise<string | undefined>;
   } = {},
 ): Promise<Started> {
   const stand = options.bonjour ?? standInBonjour();
@@ -143,7 +144,7 @@ async function engineIn(
   const lan: LanSetUp = {
     ...given,
     addresses: options.addresses ?? (() => ["127.0.0.1"]),
-    localName: () => Promise.resolve(options.localName?.()),
+    localName: async () => options.localName?.(),
     bindHost: "127.0.0.1",
     // Never the default, which a person's own engine may hold.
     firstPort: options.firstPort ?? (await freePort()),
@@ -673,10 +674,27 @@ describe("the listener on the local network", () => {
 
   it("#5351: tells a device on the local network the computer's own name there, lets it in by it, and follows a rename", async () => {
     let name: string | undefined = "studio-2.local";
+    let fails = false;
+    const asked = Promise.withResolvers<void>();
+    const read = Promise.withResolvers<void>();
+    const firstPort = await freePort();
     const { engine, me, clock } = await engineIn(join(tempDir("lan-"), "home"), {
-      localName: () => name,
+      firstPort,
+      localName: async () => {
+        asked.resolve();
+        await read.promise;
+        if (fails) throw new Error("timed out");
+        return name;
+      },
     });
-    const on = await turnOn(me);
+    // It listens only once the name was read, so the first device is told it too.
+    const turning = turnOn(me);
+    await asked.promise;
+    await expect(once(connectTcp(firstPort, "127.0.0.1"), "connect")).rejects.toThrow(
+      "ECONNREFUSED",
+    );
+    read.resolve();
+    const on = await turning;
     const pairAt = async (host: string) => {
       const code = codeOf(await ask(me, "device.code.create", { lan: true }));
       const device = await lanConnect(on.port, on.pin, { host: `${host}:${on.port}` });
@@ -694,6 +712,12 @@ describe("the listener on the local network", () => {
     expect(await pairAt("127.0.0.1")).toEqual({ ...told, name });
     expect(await pairAt("attic.local")).toEqual({ ...told, name });
     await expect(pairAt("studio-2.local")).rejects.toThrow("403");
+
+    // It can't be read for once: the last one stands.
+    fails = true;
+    clock.advance(LAN_NAME_LOOK_MS);
+    expect(await pairAt("attic.local")).toEqual({ ...told, name });
+    fails = false;
 
     // None: nothing is said of it, and the addresses stand.
     name = undefined;

@@ -27,6 +27,8 @@ it("#5351: is the Mac's LocalHostName with .local, and none where macOS gives no
     says(said);
     expect(await macLocalName(), said).toBeUndefined();
   }
-  says("studio\n", new Error("timed out"));
+  says("", Object.assign(new Error("not set"), { code: 1 }));
   expect(await macLocalName()).toBeUndefined();
+  says("studio\n", new Error("timed out"));
+  await expect(macLocalName()).rejects.toThrow("timed out");
 });

@@ -8,11 +8,15 @@ export const LAN_NAME_LOOK_MS = 60_000;
 /** What macOS lets such a name be. */
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
-/** This Mac's, as macOS keeps it: `os.hostname()` can say another. Undefined where it gives none. */
+/**
+ * This Mac's, as macOS keeps it: `os.hostname()` can say another. Undefined where it has none, which
+ * `scutil` says as it ends with 1. It rejects where it couldn't be asked, or didn't answer in time.
+ */
 export const macLocalName = (): Promise<string | undefined> =>
-  new Promise((resolve) => {
+  new Promise((resolve, reject) => {
     const args = ["--get", "LocalHostName"];
     execFile("/usr/sbin/scutil", args, { env: {}, timeout: 2_000 }, (error, said) => {
+      if (error !== null && error.code !== 1) return reject(error);
       const name = said.trim();
       resolve(error === null && NAME.test(name) ? `${name.toLowerCase()}.local` : undefined);
     });
