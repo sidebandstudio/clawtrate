@@ -1,20 +1,21 @@
 // Under an answer that names a row or a page of the file its question quoted (#3880): one button
 // that opens the file in the Work pane there, beside the conversation. A file the engine answered
 // is gone, or one no longer in this conversation, is never offered: the line says so instead.
-// While the conversation's older part isn't loaded, the press reads the task's list of files
-// first, and opens only the one file of that name sent before the question: with more than one,
-// the line says so. When the list can't be read, nothing opens, not even a file of that name that is
-// loaded, since an older one may not be: the button stays, and the line says the files couldn't be
-// loaded. A press on a chat left, or a connection changed, before the list came opens nothing.
+// While the conversation's older part isn't loaded, the press reads the task's files of that name
+// sent before the question first, and opens only the one there is: with more than one, the line says
+// so. When they can't all be read, nothing opens, not even a file of that name that is loaded, since
+// an older one may not be: the button stays, and the line says the files couldn't be loaded. A press
+// on a chat left, a connection changed, or another file chosen (#4223) before the list came opens
+// nothing.
 
-import { gatewayStamp, type HandedFileList } from "@clawtrate/core";
+import { gatewayStamp, type ChatFile, type HandedFileList } from "@clawtrate/core";
 import { useContext, useEffect, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { FileIcon } from "./icons.tsx";
 import { shownStamp, type ShownStamp } from "./stamp.ts";
 import { CITED_WORDS, pressChoice, useGone, type Cited } from "./work/cited-place.ts";
 import type { ArtifactRequest } from "./work/artifact-request.ts";
-import { WorkLinksContext } from "./work/links.tsx";
+import { choose, WorkLinksContext } from "./work/links.tsx";
 import { rowOf, type Handed } from "./work/reader-steps.ts";
 
 /** What an offer is: a line a press found holds only while the offer stays the same. */
@@ -26,25 +27,20 @@ const offerKey = (cited: Cited) =>
 const sameStamp = (a: ShownStamp, b: ShownStamp) =>
   a.gatewayId === b.gatewayId && a.target === b.target && a.connectedAt === b.connectedAt;
 
-export function CitedOpen({
-  taskKey,
-  cited,
-  held,
-}: {
-  taskKey: string;
-  cited: Cited;
-  /** The files the loaded conversation holds, by id. */
-  held: ReadonlySet<string>;
-}) {
+export function CitedOpen({ taskKey, cited }: { taskKey: string; cited: Cited }) {
   const bridge = useBridge();
   const open = useContext(WorkLinksContext)?.openArtifact;
-  const file = cited.kind === "open" ? (cited.handed?.file ?? null) : null;
-  const gone = useGone(file);
+  // The file a press opened from the part not loaded: once it is found to be gone, the line says so
+  // as for a loaded one (#4223).
+  const [opened, setOpened] = useState<{ key: string; file: ChatFile } | null>(null);
+  const loaded = cited.kind === "open" ? (cited.handed?.file ?? null) : null;
+  const gone = useGone(opened && opened.key === offerKey(cited) ? opened.file : loaded);
   const [found, setFound] = useState<{
     key: string;
     said: "many" | "not-here" | "unread";
   } | null>(null);
   const reading = useRef(false);
+  const newest = useRef<() => boolean>(() => true);
   const mounted = useRef(false);
   const line = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -93,7 +89,8 @@ export function CitedOpen({
       open(opening(cited.handed, shown));
       return;
     }
-    // One press, one read: a press while the list is read does nothing.
+    // One read at a time: a press while the list is read is only the newest choice again.
+    newest.current = choose();
     if (reading.current) return;
     reading.current = true;
     setFound(null);
@@ -103,15 +100,19 @@ export function CitedOpen({
         type: "listHandedFiles",
         key: taskKey,
         stamp: gatewayStamp(connection),
+        named: { title: cited.name, before: cited.before },
       });
     } catch {
       list = null;
     }
     reading.current = false;
-    if (!mounted.current || !sameStamp(shown, shownStamp(bridge.getState().connection))) return;
-    const choice = pressChoice(cited, list, held);
-    if (choice && "open" in choice) open(opening(choice.open, shown));
-    else {
+    if (!mounted.current || !newest.current()) return;
+    if (!sameStamp(shown, shownStamp(bridge.getState().connection))) return;
+    const choice = pressChoice(cited, list);
+    if (choice && "open" in choice) {
+      setOpened({ key: offerKey(cited)!, file: choice.open.file });
+      open(opening(choice.open, shown));
+    } else {
       const why = choice === null ? "unread" : "many" in choice ? "many" : "not-here";
       setFound({ key: offerKey(cited)!, said: why });
     }

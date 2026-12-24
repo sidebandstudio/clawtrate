@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import {
   ArtifactView,
   contentPhase,
+  rowsOf,
   firstPhase,
   readArtifact,
   undrawnPhase,
@@ -145,6 +146,17 @@ describe("#1370: a table file in the pane", () => {
     expect(typeWords("trail-log.tsv", null)).toBe("TSV");
     // An empty table has nothing to draw: its text shows.
     expect(content(contentPhase(csv, "text/csv", bytes(""))).body).toBe("code");
+  });
+
+  it("#4223: an empty table has no rows, so a row an answer names is said to be missing", () => {
+    const rows = (name: string, text: string) =>
+      rowsOf(name, content(contentPhase(file(name, null), null, bytes(text))));
+    expect(rows("trail-log.csv", "")).toBe(0);
+    expect(rows("trail-log.tsv", "")).toBe(0);
+    expect(rows("trail-log.csv", "a,b\n1,2\n")).toBe(2);
+    // Another file has no rows to count, empty or not, nor has a table read only in part.
+    expect(rows("notes.txt", "")).toBeNull();
+    expect(rows("trail-log.csv", "1,2\n".repeat(200_000))).toBeNull();
   });
 
   it("#1370: it opens on the table, its first row heading the columns, with Source beside it giving the text as it came", () => {

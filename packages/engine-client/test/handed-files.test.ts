@@ -395,6 +395,55 @@ describe("Sent in chat before a task's record arrives", () => {
   });
 });
 
+describe("the files of one name sent before a message", () => {
+  const KEY = "t1";
+  const at = (ordinal: number, name = `note-${ordinal}.txt`): HandedFile => ({
+    id: `f${ordinal}`,
+    name,
+    type: "text/csv",
+    size: 6,
+    at: ordinal,
+    ordinal,
+  });
+  /** The ids of the files named report.csv before the message at `ordinal`, as the engine pages them. */
+  const listed = async (all: HandedFile[], ordinal: number, endless = false) => {
+    const connection = { gatewayId: "engine-a", target: 1 };
+    const newest = all.toSorted((a, b) => b.ordinal - a.ordinal);
+    const client = {
+      state: { connection },
+      record: () => ({ messages: [{ id: "asked", ordinal }] }),
+      read: async (_kind: string, { after = Infinity }: { after?: number }) => {
+        const left = newest.filter((file) => file.ordinal < after);
+        const files = left.slice(0, 200);
+        const next = endless ? after - 1 : left.length > 200 ? files.at(-1)!.ordinal : null;
+        return { files, next };
+      },
+    } as unknown as EngineClient;
+    const viewer = { client, mine: (key: string) => key } as unknown as Viewer;
+    const named = { title: "report.csv", before: "asked" };
+    const command = { type: "listHandedFiles" as const, key: KEY, stamp: { ...connection }, named };
+    const list = await HANDED_COMMANDS.listHandedFiles(command, viewer);
+    return [list.total, list.files.map((entry) => entry.artifactId)];
+  };
+  const notes = Array.from({ length: 450 }, (_, index) => at(index + 2));
+
+  it("#4223: finds an older file of the name past the newest 200 the chat's list shows", async () => {
+    const files = [at(1, "report.csv"), ...notes, at(500, "report.csv")];
+    expect(await listed(files, 600)).toEqual([2, ["f500", "f1"]]);
+  });
+
+  it("#4223: a file sent after the question, as during the press, isn't one of them", async () => {
+    expect(await listed([at(1, "report.csv"), at(601, "report.csv")], 600)).toEqual([1, ["f1"]]);
+    expect(await listed([at(601, "report.csv")], 600)).toEqual([0, []]);
+  });
+
+  it("#4223: a list that can't be read to its end is refused, never taken for all", async () => {
+    await expect(listed([at(1, "report.csv")], 60_000, true)).rejects.toThrow(
+      "The files didn't load.",
+    );
+  });
+});
+
 describe("#4325: the files of a message between bots", () => {
   const PLAN = Buffer.from("Beds: tomatoes, beans.\n");
   /**

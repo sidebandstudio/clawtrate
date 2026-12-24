@@ -37,6 +37,7 @@ import {
   GATEWAY_CHANGED_MESSAGE,
   cleanGatewayName,
   handedFileList,
+  quoteTitle,
   type ApprovalCard,
   type BridgeCommand,
   type BridgeResultFor,
@@ -1429,10 +1430,14 @@ export function createFixtureBridge(
     if (command.type === "listHandedFiles") {
       // As the gateway lists the task's files (`artifacts.list`): each file the bot's messages
       // carry that it handed over, newest message first, in the gateway's own shapes.
-      const items = state.transcripts[command.key]?.items ?? [];
+      const all = state.transcripts[command.key]?.items ?? [];
+      const { named } = command;
+      const until = named ? all.findIndex((item) => item.id === named.before) : all.length;
+      if (until < 0) throw new Error("The files didn't load.");
+      const items = all.slice(0, until);
       const artifacts = items.flatMap((item, at) =>
         (item.files ?? []).flatMap((file) =>
-          file.artifactId === null
+          file.artifactId === null || (named && quoteTitle(file.name) !== named.title)
             ? []
             : [
                 {

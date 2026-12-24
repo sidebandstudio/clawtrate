@@ -166,7 +166,13 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import type { ExchangeRequest } from "./cards/exchange.ts";
 import { ExchangePage } from "./work/ExchangePage.tsx";
-import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
+import {
+  choose,
+  revealStep,
+  WorkLinksContext,
+  type FileRequest,
+  type WorkLinks,
+} from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import {
   closeOpened,
@@ -1824,6 +1830,7 @@ export function Shell({
         closePalette(false);
         if (settingsShown) leaveSettings();
         if (target.botId !== bot?.id) selection.selectBot(target.botId);
+        choose();
         setFileRequest((previous) => ({
           path: target.path,
           source: "workspace",
@@ -2212,6 +2219,7 @@ export function Shell({
     };
   });
   const goBackToFile = useCallback(() => {
+    choose();
     setPanel(true);
     setWorkTab("files");
   }, [setPanel, setWorkTab]);
@@ -2241,6 +2249,7 @@ export function Shell({
   );
   const openExchange = useCallback(
     (request: ExchangeRequest) => {
+      choose();
       const { gatewayId, target } = bridge.getState().connection;
       const paneWasOpen = panelOpen;
       const { top } = request.opener.getBoundingClientRect();
@@ -2303,6 +2312,7 @@ export function Shell({
         return { paths: [], change: false };
       },
       openFile: (path, from) => {
+        choose();
         setFileRequest((previous) => ({
           path,
           source: "task",
@@ -2319,6 +2329,7 @@ export function Shell({
       back: backShown,
       goBack: goBackToFile,
       openArtifact: (request) => {
+        choose();
         artifactNonce.current += 1;
         // Stamped with the connection live at the press: the file stays only on that one.
         const openedOn = shownStamp(bridge.getState().connection);

@@ -6,11 +6,25 @@
 // the conversation's older part isn't loaded, the press reads the task's list of files first. The
 // place is used once, for that file only, and a place the file doesn't have is said plainly, the
 // person's own place kept. The bot is the web host's scripted agent, which says "See row 4." when
-// asked to "point at row 4".
+// asked to "point at row 4". A message sent while the bot works doesn't take the link away, nor
+// does a reader drawn again before its file was read, and the last file chosen is the one that
+// stays open. An empty table says it has no such row. A name so long that its quote cut it is still a
+// table's, by the rows quoted, and a file found to be gone is said to be, though its message isn't
+// loaded (#4223).
 
+import { createHash } from "node:crypto";
+import { rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import type { BridgeClientMessage, TranscriptItem } from "../packages/core/src/index.ts";
+import {
+  quoteTitle,
+  type BridgeClientMessage,
+  type TranscriptItem,
+} from "../packages/core/src/index.ts";
+import { botsRoot } from "./bot-folder.ts";
 import { handOver, HANDED_OVER, madeByBot, openTask, twoPagePdf } from "./handed.ts";
+import { STEER_ME } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { startScriptEngine } from "./script-engine.ts";
 import { settingsPage } from "./settings-page.ts";
 import { seedBot, seedTask } from "./seed.ts";
 import { openViewer, sendFrom, type Viewer } from "./viewer.ts";
@@ -38,6 +52,19 @@ const opener = (page: Page, name: string) =>
   transcript(page).getByRole("button", {
     name: new RegExp(`^${name.replace(".", "\\.")}, .*Open in the Work pane\\.$`),
   });
+
+/** Resolves once the page has drawn what it was given before this. */
+const drawn = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+/** The Work pane closed and opened again, its reader drawn anew. */
+async function drawnAgain(page: Page) {
+  await page.getByRole("button", { name: "Hide work panel" }).click();
+  await expect(reader(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Show work panel" }).click();
+}
 
 /** A question quoting `names` as "Ask about this" sends it, asking the bot to point at `place`. */
 async function ask(page: Page, names: readonly string[], place: string) {
@@ -134,6 +161,85 @@ test("#3880: a later file with the same name never takes over an older answer's 
   await expect(offer(page, "report.csv", "row 3")).toHaveCount(1);
 });
 
+test("#4223: a message sent while the bot works doesn't take the link from the file asked about", async ({
+  page,
+}) => {
+  const steering = await startScriptEngine({ canSteer: true });
+  try {
+    const botId = await seedBot(steering.url, "Cited Rowanberry");
+    await seedTask(steering.url, botId, "Stall");
+    steering.write(botId, { "stall.csv": STALL });
+    await openTask(page, steering.url, "Cited Rowanberry", "Stall");
+    await handOver(page, ["stall.csv"]);
+    await field(page).fill('> Quoting "stall.csv", row 2:\n> Blanket\n\nPlease steer me');
+    await field(page).press("Enter");
+    await expect(transcript(page).getByText(STEER_ME)).toBeVisible({ timeout: 30_000 });
+    // The second message quotes nothing: the answer is still about the file asked about first.
+    const second = "Is row 4 the dearest?";
+    await field(page).fill(second);
+    await field(page).press("Enter");
+    await expect.poll(() => steering.steers.at(-1), { timeout: 30_000 }).toBe(second);
+    await offer(page, "stall.csv", "row 4").click({ timeout: 30_000 });
+    await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Cheese", "Mo", "7"]);
+  } finally {
+    await steering.stop();
+  }
+});
+
+test("#4223: a reader drawn again before its file was read still opens at the row, once", async ({
+  page,
+}) => {
+  let held = 0;
+  let armed = false;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const { command } = JSON.parse(String(message)) as BridgeClientMessage;
+      // The first read of the file never ends.
+      if (armed && held === 0 && command.type === "readChatFile") held += 1;
+      else server.send(message);
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  await arrange(page, "Cited Whitebeam", { "stall.csv": STALL });
+  await ask(page, ["stall.csv"], "row 4");
+  armed = true;
+  await offer(page, "stall.csv", "row 4").click();
+  await expect.poll(() => held).toBe(1);
+  await drawnAgain(page);
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Cheese", "Mo", "7"]);
+  // Used once: drawn again after that, the table is where the person left it.
+  await cell(page, 0, 0).click();
+  await expect.poll(() => selectedText(page)).toEqual(["Blanket"]);
+  await drawnAgain(page);
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Blanket"]);
+});
+
+test("#4223: a PDF drawn again after it was read, before its pages were there, still opens at the page", async ({
+  page,
+}) => {
+  // While `holding`, no worker that would read the pages starts.
+  let holding = false;
+  let held = 0;
+  await page.route(/pdf\.worker/, async (route) => {
+    if (holding) held += 1;
+    else await route.continue();
+  });
+  await arrange(page, "Cited Mulberry", { "notes.pdf": twoPagePdf() });
+  await field(page).fill('> Quoting "notes.pdf", page 1:\n> Notes\n\nPlease point at page 2');
+  await field(page).press("Enter");
+  const open = offer(page, "notes.pdf", "page 2");
+  await expect(open).toBeVisible({ timeout: 30_000 });
+  holding = true;
+  await open.click();
+  await expect(reader(page)).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
+  await expect.poll(() => held, { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect(reader(page).getByTestId("pdf-page-input")).toHaveCount(0);
+  holding = false;
+  await drawnAgain(page);
+  await expect(reader(page).getByTestId("pdf-page-input")).toHaveValue("2", { timeout: 30_000 });
+});
+
 test("#3880: Next file doesn't carry the cited row over to the next file", async ({ page }) => {
   await arrange(page, "Cited Quince", {
     "stall.csv": STALL,
@@ -204,6 +310,15 @@ test("#3880: row 1, a row past the end and a page past the end are handled plain
     timeout: 30_000,
   });
   await expect(reader(page).getByTestId("pdf-page-input")).toHaveValue("2");
+});
+
+test("#4223: an empty table says it has no such row", async ({ page }) => {
+  await arrange(page, "Cited Medick", { "stall.csv": "" });
+  await ask(page, ["stall.csv"], "row 4");
+  await offer(page, "stall.csv", "row 4").click();
+  await expect(reader(page).getByTestId("cited-no-place")).toHaveText("stall.csv has no row 4.", {
+    timeout: 30_000,
+  });
 });
 
 test("#3880: with two quoted tables, an explicit citation of one of them is kept", async ({
@@ -310,6 +425,7 @@ async function longTask(
   files: Record<string, string>,
   first: readonly string[],
   last: readonly string[],
+  question = QUESTION,
 ) {
   const botId = await seedBot(HOST, bot);
   const key = await seedTask(HOST, botId, "Stall");
@@ -324,7 +440,7 @@ async function longTask(
     for (let n = 1; n <= 50; n += 1) await sendFrom(viewer, key, `Entry ${n}`);
     await exchange(viewer, key, "Entry 51", "Hello from the scripted bot.");
     if (last.length) await exchange(viewer, key, `Please hand over ${last.join(" ")}`, HANDED_OVER);
-    await exchange(viewer, key, QUESTION, "See row 3.");
+    await exchange(viewer, key, question, "See row 3.");
   } finally {
     viewer.close();
   }
@@ -385,6 +501,43 @@ test("#3880: with older messages not loaded, two files of that name sent before 
   await expect(reader(page)).toHaveCount(0);
 });
 
+test("#4223: with older messages not loaded, a file whose long name was cut opens, and once it is gone the line says so", async ({
+  page,
+}) => {
+  test.slow();
+  const name = `${"quarterly-stall-takings-".repeat(6)}final.csv`;
+  // Its own bytes, so the stored copy removed is this file's alone.
+  const own = `${PEARS}Medlars,9\n`;
+  // The ending is past the cut: only the rows quoted say that it is a table.
+  const title = quoteTitle(name);
+  expect(title).not.toContain(".csv");
+  const question = QUESTION.replace("report.csv", title);
+  await longTask("Cited Teasel", { [name]: own }, [name], [], question);
+  await openLong(page, "Cited Teasel");
+  const open = offer(page, title, "row 3");
+  await open.click();
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
+
+  // The engine no longer keeps its content: the page, opened again, finds that out at the press.
+  const hash = createHash("sha256").update(own).digest("hex");
+  rmSync(join(dirname(botsRoot()), "files", hash));
+  await openLong(page, "Cited Teasel");
+  await open.click();
+  await expect(reader(page).getByTestId("artifact-failed")).toContainText("This file is gone.", {
+    timeout: 30_000,
+  });
+  await expect(transcript(page).getByTestId("cited-gone")).toHaveText(`${title} is gone.`);
+  await expect(open).toHaveCount(0);
+
+  // Still said once the message that brought the file is loaded.
+  await expect(async () => {
+    await transcript(page).evaluate((element) => (element.scrollTop = 0));
+    await expect(opener(page, name)).toHaveCount(1, { timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+  await expect(transcript(page).getByTestId("cited-gone")).toHaveText(`${title} is gone.`);
+  await expect(open).toHaveCount(0);
+});
+
 test("#3880: with older messages not loaded and the task's list unreadable, nothing opens and the line says so, and a press with the list back opens the file", async ({
   page,
 }) => {
@@ -411,6 +564,50 @@ test("#3880: with older messages not loaded and the task's list unreadable, noth
   await open.click();
   await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
   await expect(transcript(page).getByText("Couldn't load this task's files.")).toHaveCount(0);
+});
+
+test("#4223: another file opened while the task's list is read stays open", async ({ page }) => {
+  test.slow();
+  await longTask(
+    "Cited Spindle",
+    { "report.csv": PEARS, "other.csv": PEARS.replace("Plums", "Figs") },
+    ["report.csv"],
+    ["other.csv"],
+  );
+  let answer: (() => void) | null = null;
+  let answered = false;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    let read: string | null = null;
+    ws.onMessage((message) => {
+      const { id, command } = JSON.parse(String(message)) as BridgeClientMessage;
+      if (read === null && command.type === "listHandedFiles" && command.named) {
+        read = id;
+        answer = () => server.send(message);
+      } else server.send(message);
+    });
+    server.onMessage((message) => {
+      ws.send(message);
+      const result = JSON.parse(String(message)) as { type: string; id?: string };
+      if (result.type === "result" && result.id === read) answered = true;
+    });
+  });
+  await openLong(page, "Cited Spindle");
+  const open = offer(page, "report.csv", "row 3");
+  await open.click();
+  await expect.poll(() => answer !== null).toBe(true);
+  // A newer choice, while the list is on its way.
+  await opener(page, "other.csv").click();
+  await expect(reader(page).getByRole("heading", { name: "other.csv" })).toBeVisible();
+  answer!();
+  await expect.poll(() => answered, { timeout: 30_000 }).toBe(true);
+  // What the list's answer would have opened is on the page by now.
+  await drawn(page);
+  await expect(cell(page, 1, 0)).toHaveText("Figs", { timeout: 30_000 });
+  await expect(reader(page).getByRole("heading", { name: "other.csv" })).toBeVisible();
+  // Pressed again, it is the newest choice.
+  await open.click();
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
 });
 
 test("#3880: a chat left while the task's list is read opens nothing, and a list that can't be read says so", async ({
