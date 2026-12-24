@@ -1,8 +1,13 @@
 // Get help on the engine (#1649): `helpCheck` reads `help.check` from a real engine in this process
 // and puts each fact in one fixed sentence; with no engine to ask, it says so and asks nothing.
-import { folderWords } from "@clawtrate/core";
+import { type ClawtrateState, folderWords, initialState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { engineHelpChecks, helpViewer, type HelpViewer } from "../src/commands/help.ts";
+import {
+  engineHelpChecks,
+  HELP_COMMANDS,
+  helpViewer,
+  type HelpViewer,
+} from "../src/commands/help.ts";
 import { bot, engine, peer, stamp, until } from "./engine.ts";
 
 const OWNER: HelpViewer = { computer: "this Mac", manage: true, owner: true };
@@ -162,6 +167,56 @@ describe("Get help on the engine", () => {
     expect(line(work, { homeChanged: true })).toBe(
       "Codex\u00a0·\u00a0Work's folder moved or changed, so nothing starts on it.",
     );
+  });
+
+  it("#2531: Get help says two computers have connected as the one a bot works on, connected or not, and where to choose one", async () => {
+    const computerOf = async (connected: boolean, twoConnected?: true) => {
+      let state = {
+        ...initialState,
+        bots: [{ id: "bot-1", worksOn: "m-1" }],
+        workMachines: [
+          {
+            id: "m-1",
+            name: "Studio",
+            connected,
+            lastSeenAt: 1,
+            ...(twoConnected && { twoConnected }),
+          },
+        ],
+      } as unknown as ClawtrateState;
+      const answer = {
+        agents: [{ agent: "codex", state: "unknown", signInCommand: null }],
+        bot: {
+          id: "bot-1",
+          folderMissing: false,
+          subscription: null,
+          computer: { name: "Studio", connected },
+        },
+      };
+      const client = {
+        get state() {
+          return state;
+        },
+        store: {
+          update: (change: (was: ClawtrateState) => ClawtrateState) => (state = change(state)),
+        },
+        readNow: async () => answer,
+      };
+      const context = { client, clock: { now: () => 1 } } as unknown as Parameters<
+        typeof HELP_COMMANDS.helpCheck
+      >[1];
+      await HELP_COMMANDS.helpCheck({ type: "helpCheck", subject: { botId: "bot-1" } }, context);
+      const { outcome, line, reason } = state.help!.checks.find(({ id }) => id === "computer")!;
+      return [outcome, line, reason];
+    };
+    const two = [
+      "problem",
+      "Two computers have connected as Studio, where this bot works.",
+      "Its runs wait until you choose one in Settings › Computers.",
+    ];
+    expect(await computerOf(true, true)).toEqual(two);
+    expect(await computerOf(false, true)).toEqual(two);
+    expect(await computerOf(true)).toEqual(["ok", "Studio is connected.", "Its runs start there."]);
   });
 
   it("#1649: each repair is offered to someone who may make it, and who can or where is said in its place", () => {

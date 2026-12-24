@@ -1,5 +1,5 @@
 import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { computerTitle, otherInside } from "./computer-title.ts";
 import { machineName } from "./format.ts";
@@ -22,6 +22,8 @@ export { liveFlags, taskInSync, type SyncPhase } from "./live-flags.ts";
 export const SYNCED_FOR_MS = 4000;
 /** How long the bot of a wait that ended takes to fade from the strip. */
 const SCENE_LEAVES_MS = 200;
+/** What `--strip-band` holds beside the strip's own height: 42px for one of 34px. */
+const BAND_BESIDE_PX = 8;
 
 /** The open task failed to reload but still shows what was loaded before. */
 export function refreshFailed(transcript: Transcript | undefined): boolean {
@@ -95,6 +97,8 @@ export type Strip = {
   countdown: boolean;
   /** The wait for the engine: its bot at work beside the line, in place of the dot. */
   scene?: true;
+  /** The whole line shows, on as many rows as it needs, and the band grows with it. */
+  whole?: true;
 };
 
 /**
@@ -274,7 +278,8 @@ export function stripFor(
 /**
  * One compact pill in the protected band under the title pill, centred on the
  * conversation. It overlays the transcript, so nothing moves when it comes or
- * goes, and it mounts only when needed, so its countdown starts then.
+ * goes, and it mounts only when needed, so its countdown starts then. A `whole`
+ * one of more than one row makes the band as much taller.
  */
 export function StatusStrip({
   strip,
@@ -311,6 +316,21 @@ export function StatusStrip({
     const timer = setTimeout(() => setLeaving(null), SCENE_LEAVES_MS);
     return () => clearTimeout(timer);
   }, [leaving]);
+  const pill = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = pill.current;
+    const conversation = element?.closest<HTMLElement>(".conversation");
+    if (!strip.whole || !element || !conversation) return;
+    const fit = () =>
+      conversation.style.setProperty("--strip-band", `${element.offsetHeight + BAND_BESIDE_PX}px`);
+    fit();
+    const size = new ResizeObserver(fit);
+    size.observe(element, { box: "border-box" });
+    return () => {
+      size.disconnect();
+      conversation.style.removeProperty("--strip-band");
+    };
+  }, [strip.whole]);
   const detailId = useId();
   const detail = strip.detail ? detailText(strip.detail) : null;
   useEffect(() => {
@@ -328,11 +348,13 @@ export function StatusStrip({
   return (
     <>
       <div
+        ref={pill}
         className="status-strip"
         role="status"
         data-tone={strip.tone}
         data-testid="status-strip"
         {...(scene ? { "data-scene": "" } : {})}
+        {...(strip.whole ? { "data-whole": "" } : {})}
         title={strip.more ? `${text} · ${strip.more}` : text}
       >
         {scene ? (

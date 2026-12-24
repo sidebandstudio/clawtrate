@@ -2187,6 +2187,11 @@ export type WorkMachine = {
    * until it has said, and from an older engine.
    */
   sendsFiles?: boolean;
+  /**
+   * Each computer joins with a code of its own: two have connected as this one, `connected` or not,
+   * so its bots' runs wait until it is removed.
+   */
+  twoConnected?: true;
 };
 
 /** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */

@@ -11,6 +11,11 @@
   flex-wrap: wrap;
 }
 
+/* A computer's name stands in it, however long. */
+.move-allow .fr-line {
+  overflow-wrap: anywhere;
+}
+
 .move-allow > .form-error {
   flex-basis: 100%;
   margin: 0;

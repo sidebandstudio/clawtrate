@@ -349,6 +349,7 @@ const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): W
   }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
+  ...(machine.twoConnected === true && { twoConnected: true }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */

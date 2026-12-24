@@ -3,13 +3,14 @@
 // bot by bot, waiting for the other engine to allow it, and Move again once it stopped. On the
 // engine the bots go to: a person letting a computer that joined it, linked while its move waits,
 // bring at most some of its bots.
-import { MOVE_BOTS_MAX, type EngineMove } from "@clawtrate/core";
+import { MOVE_BOTS_MAX, type EngineMove, type WorkMachine } from "@clawtrate/core";
 import { useId, useState, type ReactNode } from "react";
 import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { WarningIcon } from "../cards/parts.tsx";
 import { ChevronIcon, CloseIcon } from "../icons.tsx";
+import { MACHINES_WORDS } from "./machine-words.ts";
 import { joinedTo, MOVE_WORDS as W } from "./move-words.ts";
 import "./first-run.css";
 import "../import/bring.css";
@@ -297,7 +298,7 @@ export function AllowMovesRow({ here }: { here: string }) {
 }
 
 /** Each computer that joined, connected as the shell says now: a moving one links only to move. */
-function AllowSheet({ here, onClose }: { here: string; onClose: () => void }) {
+export function AllowSheet({ here, onClose }: { here: string; onClose: () => void }) {
   const { workMachines = [] } = useClawtrateState();
   return (
     <Sheet title={W.allowTitle} testId="allow-moves" onClose={onClose}>
@@ -312,7 +313,7 @@ function AllowSheet({ here, onClose }: { here: string; onClose: () => void }) {
   );
 }
 
-function AllowRow({ machine }: { machine: { id: string; name: string; connected: boolean } }) {
+function AllowRow({ machine }: { machine: WorkMachine }) {
   const bridge = useBridge();
   const [count, setCount] = useState("1");
   const [busy, setBusy] = useState(false);
@@ -338,9 +339,13 @@ function AllowRow({ machine }: { machine: { id: string; name: string; connected:
     <li className="fr-row bring-row move-allow" data-testid="allow-machine">
       <div className="fr-grow">
         <p className="fr-name">{machine.name}</p>
-        {allowed !== null && <p className="fr-line">{W.allowed(allowed)}</p>}
+        {machine.twoConnected ? (
+          <p className="fr-line">{MACHINES_WORDS.twoConnected(machine.name)}</p>
+        ) : (
+          allowed !== null && <p className="fr-line">{W.allowed(allowed)}</p>
+        )}
       </div>
-      {machine.connected ? (
+      {machine.twoConnected ? null : machine.connected ? (
         <>
           <input
             type="number"

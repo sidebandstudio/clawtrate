@@ -98,7 +98,7 @@ import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
-import { awayMachine, seenWords, workPlace, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
+import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { FirstRun } from "./setup/FirstRun.tsx";
@@ -2365,14 +2365,13 @@ export function Shell({
   // OpenClaw updating on this gateway, as the update engine knows it: the strip, the footer and
   // the conversation's announcement say so (#590).
   const updating = state.connection.engine ? null : updatingHere(state);
-  // On the engine, the open bot's machine isn't connected: its chats say so, with nothing to press.
-  const machineAway = awayMachine(state.workMachines, bot?.worksOn);
+  // On the engine, runs for the open bot's machine wait: its chats say why, with nothing to press.
+  const machineAway = waitingMachine(state.workMachines, bot?.worksOn);
   const strip =
     connectionStrip ??
     (machineAway && {
       tone: "off" as const,
-      text: WORKS_ON_WORDS.notConnected(machineAway.name),
-      more: WORKS_ON_WORDS.seen(seenWords(machineAway.lastSeenAt)),
+      ...waitingLine(machineAway, bot!.name, state.connection.canManage),
       action: null,
       countdown: false,
     }) ??
