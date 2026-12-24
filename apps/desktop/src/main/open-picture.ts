@@ -28,6 +28,9 @@ const MAX_STEM_BYTES = 120;
 export const NOT_A_PICTURE = "This isn't a picture this app opens.";
 export const TOO_LARGE = "This picture is larger than this app opens.";
 export const NOT_NOW = "Try again in a moment.";
+export const NO_ANSWER = "The default app took too long to answer.";
+/** How long the system may take to open one picture, before the next one gets its turn (#1412). */
+export const OPEN_DEADLINE_MS = 20_000;
 
 /** How a PNG begins. */
 const PNG_START = "89504e470d0a1a0a";
@@ -136,11 +139,18 @@ export class OpenedPictures {
   private readonly root: string;
   private readonly fs: OpenedPictureFs;
   private readonly openWith: SystemOpener;
+  private readonly deadline: number;
 
-  constructor(root: string, fs: OpenedPictureFs, openWith: SystemOpener) {
+  constructor(
+    root: string,
+    fs: OpenedPictureFs,
+    openWith: SystemOpener,
+    deadline = OPEN_DEADLINE_MS,
+  ) {
     this.root = root;
     this.fs = fs;
     this.openWith = openWith;
+    this.deadline = deadline;
   }
 
   /** Check what the page handed over now, then open it in its turn, one at a time. */
@@ -175,10 +185,23 @@ export class OpenedPictures {
       const path = join(real, name);
       if (dirname(path) !== real) return refused(NOT_NOW);
       await this.fs.writeFile(path, bytes, { flag: "wx", mode: 0o600 });
-      const answer = await this.openWith(path);
+      const answer = await this.answered(path);
       return answer ? refused(answer) : { status: "opened" };
     } catch (error) {
       return refused(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** The system's answer for `path`, or `NO_ANSWER` when none has come by the deadline. */
+  private async answered(path: string): Promise<string> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve(NO_ANSWER), this.deadline);
+    });
+    try {
+      return await Promise.race([this.openWith(path), late]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

@@ -8,12 +8,20 @@
 // view, by right-click, Shift+F10 or the Menu key, or the More button that shows on hover or
 // focus (always on touch). Open; Copy image; Save image…; Open in default app, each only where
 // it can act. All of them use the bytes the picture was drawn from, its `data:` address, so
-// nothing is fetched again.
+// nothing is fetched again. What an item couldn't do is said on screen, where its menu was.
 //
 // Zoom and pan (F-117; ZoomView.tsx): the view opens with the picture fitted to the window, and
 // in the Work pane the picture's body zooms in place, fitted to the pane's width at first.
 
-import { pictureBytes, pictureFileName, toBase64, type ClawtrateBridge } from "@clawtrate/core";
+import {
+  MAX_OPENED_PICTURE_PIXELS,
+  MAX_OPENED_PICTURE_SIDE,
+  MAX_PICTURE_BYTES,
+  pictureBytes,
+  pictureFileName,
+  toBase64,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
 import {
   useCallback,
   useEffect,
@@ -27,6 +35,7 @@ import {
 import { createPortal } from "react-dom";
 import { useBridgeIfAny } from "./bridge.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
+import { takesText } from "./history.ts";
 import { CloseIcon, MoreIcon } from "./icons.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { downloadBytes } from "./work/download.ts";
@@ -70,17 +79,34 @@ async function asPng(bytes: Uint8Array, type: string): Promise<Blob> {
 /**
  * A PNG of the picture as it is decoded on screen, drawn here: what the desktop host opens in the
  * default app, so what reaches its disk is a picture this page drew, never the file as it came.
- * Any failure to draw it, a canvas without a context included, rejects with one sentence.
+ * At its own size, or, for a large photo, as large as the host takes. Any failure to draw it, a
+ * canvas without a context included, rejects with one sentence.
  */
 async function drawnPng(image: HTMLImageElement): Promise<Blob> {
+  const { naturalWidth: width, naturalHeight: height } = image;
+  let scale = Math.min(
+    1,
+    MAX_OPENED_PICTURE_SIDE / Math.max(width, height),
+    Math.sqrt(MAX_OPENED_PICTURE_PIXELS / (width * height)),
+  );
+  for (;;) {
+    const png = await pngAt(image, scale);
+    if (png.size <= MAX_PICTURE_BYTES) return png;
+    // A smaller picture holds more detail in each pixel, so each step is at least a tenth.
+    scale *= Math.min(0.9, Math.sqrt(MAX_PICTURE_BYTES / png.size));
+  }
+}
+
+async function pngAt(image: HTMLImageElement, scale: number): Promise<Blob> {
   const failed = new Error("The picture couldn't be drawn.");
   const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
+  canvas.width = Math.max(1, Math.floor(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.floor(image.naturalHeight * scale));
   try {
     const context = canvas.getContext("2d");
     if (!context) throw failed;
-    context.drawImage(image, 0, 0);
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
   } catch {
     throw failed;
   }
@@ -96,6 +122,7 @@ function pictureEntries(
   image: HTMLImageElement | null,
   name: string | null,
   announce: (text: string) => void,
+  fail: (text: string) => void,
   done: () => void,
   open: (() => void) | null,
 ): MenuEntry[] {
@@ -114,7 +141,7 @@ function pictureEntries(
         // The item's promise goes to the clipboard at once, while the press still counts.
         navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(bytes, type) })]).then(
           () => announce("Copied the image"),
-          () => announce("Couldn't copy the image."),
+          () => fail("Couldn't copy the image."),
         );
       },
     });
@@ -125,10 +152,8 @@ function pictureEntries(
     onSelect: () => {
       done();
       void downloadBytes(bridge, fileName, bytes).then((outcome) => {
-        if (outcome)
-          announce(
-            outcome.ok ? outcome.announcement : `${outcome.announcement} ${outcome.detail ?? ""}`,
-          );
+        if (outcome?.ok) announce(outcome.announcement);
+        else if (outcome) fail(`${outcome.announcement} ${outcome.detail ?? ""}`.trim());
       });
     },
   });
@@ -145,11 +170,10 @@ function pictureEntries(
           .then((data) => openPicture({ name: pngName, data }))
           .then(
             (result) => {
-              if (result.status === "failed")
-                announce(`Couldn't open ${pngName}. ${result.message}`);
+              if (result.status === "failed") fail(`Couldn't open ${pngName}. ${result.message}`);
             },
             (error: unknown) =>
-              announce(
+              fail(
                 `Couldn't open ${pngName}. ${error instanceof Error ? error.message : String(error)}`,
               ),
           );
@@ -215,6 +239,54 @@ function PictureMenu({
       trigger={trigger}
       onClose={onClose}
     />,
+    document.querySelector(".app") ?? document.body,
+  );
+}
+
+/**
+ * What an item of the menu couldn't do, where the menu was, until the next press, key or scroll. A
+ * press on it closes it alone, as Escape does, and typing in a field leaves it: its answer can come
+ * while the person writes.
+ */
+function PictureFailed({ at, text, onClose }: { at: Point; text: string; onClose: () => void }) {
+  const said = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const onDown = (event: Event) => {
+      if (!said.current?.contains(event.target as Node)) onClose();
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (takesText(event.target as Element)) return;
+      onClose();
+    };
+    addEventListener("pointerdown", onDown, true);
+    addEventListener("keydown", onKey, true);
+    addEventListener("wheel", onClose, true);
+    return () => {
+      removeEventListener("pointerdown", onDown, true);
+      removeEventListener("keydown", onKey, true);
+      removeEventListener("wheel", onClose, true);
+    };
+  }, [onClose]);
+  return createPortal(
+    <p
+      ref={said}
+      className="menu rail-menu picture-menu picture-failed"
+      data-testid="picture-failed"
+      onClick={(event) => {
+        // Never a press on what holds the picture, a slide for one.
+        event.stopPropagation();
+        onClose();
+      }}
+      style={{
+        left: Math.max(8, Math.min(at.x, innerWidth - MENU_WIDTH - 8)),
+        top: Math.max(8, Math.min(at.y, innerHeight - 8 - 120)),
+      }}
+    >
+      {text}
+    </p>,
     document.querySelector(".app") ?? document.body,
   );
 }
@@ -456,6 +528,8 @@ export function OpenablePicture({
     entries: MenuEntry[];
   } | null>(null);
   const [announcer, announce] = useAnnouncer();
+  const [failed, setFailed] = useState<{ at: Point; text: string } | null>(null);
+  const forget = useCallback(() => setFailed(null), []);
   const button = useRef<HTMLButtonElement>(null);
   const stop = useRef<HTMLDivElement>(null);
   /** What opened the large view, for focus to go back to: the picture, or its Open larger. */
@@ -494,6 +568,10 @@ export function OpenablePicture({
         image.current,
         name,
         announce,
+        (text) => {
+          announce(text);
+          setFailed({ at, text });
+        },
         () => closeMenu(true),
         open
           ? null
@@ -513,6 +591,7 @@ export function OpenablePicture({
       onClose={closeMenu}
     />
   );
+  const shownFailure = failed && <PictureFailed {...failed} onClose={forget} />;
   // For a pointer and touch; a keyboard has Shift+F10 or the Menu key on the picture.
   const more = loaded && withMore && (
     <button
@@ -531,7 +610,8 @@ export function OpenablePicture({
     <PictureViewer
       url={url}
       alt={alt}
-      onMenu={loaded ? openMenu : undefined}
+      // A drawing's menu holds Open alone, so the view it opens has none.
+      onMenu={loaded && !url.startsWith("data:image/svg+xml") ? openMenu : undefined}
       menu={shownMenu}
       announcer={announcer}
       view={view}
@@ -566,6 +646,7 @@ export function OpenablePicture({
         {!open && shownMenu}
         {!open && announcer}
         {viewer}
+        {shownFailure}
       </>
     );
   return (
@@ -593,6 +674,7 @@ export function OpenablePicture({
       {!open && shownMenu}
       {!open && announcer}
       {viewer}
+      {shownFailure}
     </>
   );
 }

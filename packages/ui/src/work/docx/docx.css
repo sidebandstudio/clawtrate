@@ -199,10 +199,16 @@
 
 /* A picture sits in its line, as wide as its document gives at the sheet's scale. */
 .docx .docx-picture {
+  position: relative;
   display: inline-block;
   max-width: 100%;
   overflow: hidden;
   vertical-align: bottom;
+}
+
+.docx-picture:hover .picture-more,
+.docx-picture:focus-within .picture-more {
+  opacity: 1;
 }
 
 .docx .docx-picture img {

@@ -2875,6 +2875,14 @@ button.reaction {
   z-index: 60;
 }
 
+/* What the menu couldn't do, where it was. */
+.picture-failed {
+  padding: 10px 12px;
+  font-size: var(--text-sm);
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
 /* The files you sent, above your words and on their side (#451). */
 .sent-files {
   display: flex;
