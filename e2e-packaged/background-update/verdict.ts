@@ -1,6 +1,8 @@
 // The background update check's decisions, apart from the Mac they run on, so unit tests can run
 // them (test/background-update.test.ts). check.ts and summary.ts use them on the hosted job.
 
+import { BOT_NAME, CHAT_TITLE, REPLY, SAID } from "./engine.ts";
+
 /**
  * `first`: the app is the first device on the engine. `let-in`: its connection was ended, and a
  * second device says yes to it. `rehearse`: the update and the presses alone.
@@ -42,6 +44,40 @@ export function readScreen(output: string): Element[] {
 export const shows = (screen: readonly Element[], words: string): boolean =>
   screen.some((element) => element.text.includes(words));
 
+const isDialog = ({ role, subrole }: Element): boolean =>
+  role === "AXSheet" || role === "AXDialog" || /Dialog/.test(subrole);
+
+/** The first-run page, which an app with no bots opens over everything else, and its way past it. */
+export const WELCOME = "Welcome to Clawtrate";
+export const SKIP = "Skip for now";
+export const welcomeIn = (screen: readonly Element[]): boolean =>
+  screen.some((element) => isDialog(element) && element.text === WELCOME);
+
+/** The welcome page's question that only an app on an engine of its own asks. */
+export const WHERE = "Where your bots live";
+export const asksWhere = (screen: readonly Element[]): boolean =>
+  welcomeIn(screen) && screen.some(({ role, text }) => role === "AXHeading" && text === WHERE);
+
+/**
+ * What the window showed, for a wait that ended: the app's own headings and buttons, in a few
+ * words. Nothing of the bot or its chat.
+ */
+export function showed(screen: readonly Element[] | null): string {
+  if (screen === null) return "the window couldn't be read";
+  const words = ["AXHeading", "AXButton"].flatMap((role) =>
+    screen.flatMap((element) =>
+      element.role === role &&
+      element.text !== "" &&
+      ![BOT_NAME, CHAT_TITLE, SAID, REPLY].some((own) => element.text.includes(own))
+        ? [element.text.length > 40 ? `${element.text.slice(0, 40)}…` : element.text]
+        : [],
+    ),
+  );
+  if (words.length === 0) return "the window showed no heading or button";
+  const few = [...new Set(words)].slice(0, 8).map((text) => `"${text}"`);
+  return `the window showed ${few.join(", ")}`;
+}
+
 /** What stands in the window in place of the bots, or asks the person something about them. */
 export const COVERS = [
   "Loading your bots",
@@ -55,9 +91,9 @@ export const COVERS = [
 
 /** Every question in the window: a dialog or a sheet, and a cover unless `covers` is false. */
 export function questionsIn(screen: readonly Element[], covers = true): string[] {
-  return screen.flatMap(({ role, subrole, text }) => {
-    const dialog = role === "AXSheet" || role === "AXDialog" || /Dialog/.test(subrole);
-    if (dialog) return [text || "a dialog"];
+  return screen.flatMap((element) => {
+    const { text } = element;
+    if (isDialog(element)) return [text || "a dialog"];
     return covers && COVERS.some((words) => text.includes(words)) ? [text] : [];
   });
 }
@@ -118,11 +154,16 @@ export const mainProcesses = (processes: readonly AppProcess[], app: string): Ap
 export const ownEngines = (processes: readonly AppProcess[]): AppProcess[] =>
   processes.filter(({ command }) => command.includes("--utility-sub-type=node.mojom.NodeService"));
 
+export interface Offer {
+  step: "download" | "restart";
+  version: string;
+  name: string;
+}
+
 /** What the update button's name offers: "Update available: Clawtrate 1.2.3", or the restart. */
-export function offerIn(
-  screen: readonly Element[],
-): { step: "download" | "restart"; version: string; name: string } | null {
-  for (const { text } of screen) {
+export function offerIn(screen: readonly Element[]): Offer | null {
+  for (const { role, text } of screen) {
+    if (role !== "AXButton") continue;
     const match = /^(Update available|Restart to Update): Clawtrate (\S+)$/.exec(text);
     if (match) {
       const step = match[1] === "Update available" ? "download" : "restart";
@@ -130,6 +171,18 @@ export function offerIn(
     }
   }
   return null;
+}
+
+/**
+ * What to do with a read while the update is waited for. The welcome page hides the Update button:
+ * a rehearsal's app has no bots, and skips the page; in the other rounds the bots have to be there.
+ */
+export function towardOffer(
+  screen: readonly Element[],
+  round: Round,
+): Offer | "skip" | "no bots" | null {
+  if (welcomeIn(screen)) return round === "rehearse" ? "skip" : "no bots";
+  return offerIn(screen);
 }
 
 /** The engine's service: the same process and the same start, all along. */

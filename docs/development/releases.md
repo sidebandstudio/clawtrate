@@ -383,7 +383,7 @@ It runs two rounds, each on a Mac of its own. In `first`, the app connects by it
 
 A round fails, and says that it wasn't checked, when the first version gave it nothing to check. It also fails when the app is offered another version than the second. The run passes only when both rounds do. The `background-update-summary` artifact holds the answer, with the macOS each round ran on.
 
-`-f rehearse=true` tries only the update and the presses, in one round. Its verdict is `rehearsed`, never `passed`.
+`-f rehearse=true` tries only the update and the presses, in one round. Its app has no bots and opens on the welcome page, so the check presses Skip for now there, before the update and after it. Its verdict is `rehearsed`, never `passed`.
 
 ### The owner's signed trial
 
