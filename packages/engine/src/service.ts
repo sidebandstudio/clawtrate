@@ -62,6 +62,11 @@ const MAX_UNIT_BYTES = 64 * 1024;
 const MARKER =
   "Written by clawtrate-engine service install; clawtrate-engine service uninstall removes it.";
 
+/** What has macOS name the app where it lists the engine: the app's own bundle identifier. */
+const APP_LINES = `  <key>AssociatedBundleIdentifiers</key>
+  <string>dev.clawtrate.desktop</string>
+`;
+
 /** How a command ended; `code` is null when it could not be started. */
 export interface ServiceRun {
   code: number | null;
@@ -202,6 +207,8 @@ interface UnitValues {
   log: string;
   /** Each of `CARRIED_ENV` that is set, in that order, with its value. */
   carried: readonly (readonly [string, string])[];
+  /** Whether a Mac's launch file names the app (`APP_LINES`): only one written anew does. */
+  namesApp: boolean;
 }
 
 interface System {
@@ -313,7 +320,7 @@ function macSystem(folder: string, uid: number): System {
   return {
     file,
     marker,
-    render: ({ program, personHome, path, log, carried }) =>
+    render: ({ program, personHome, path, log, carried, namesApp }) =>
       [
         `<?xml version="1.0" encoding="UTF-8"?>`,
         `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
@@ -351,7 +358,7 @@ function macSystem(folder: string, uid: number): System {
         `  <string>${xml(log)}</string>`,
         `  <key>StandardErrorPath</key>`,
         `  <string>${xml(log)}</string>`,
-        `</dict>`,
+        `${namesApp ? APP_LINES : ""}</dict>`,
         `</plist>`,
         ``,
       ].join("\n"),
@@ -958,7 +965,10 @@ async function install(
   const refused = options.platform === "linux" ? systemdProgramRefused(node) : undefined;
   if (refused !== undefined) throw new Refusal(refused, "unit-value");
   const { carried, left } = carriedEnv(options.env, personHome);
-  const text = system.render({ program, personHome, path, log, carried });
+  // A launch file that is there keeps naming the app or not: macOS can take one that names it anew
+  // for a new item, and one a person switched off must stay off.
+  const namesApp = found.kind !== "ours" || found.text.includes(APP_LINES);
+  const text = system.render({ program, personHome, path, log, carried, namesApp });
   // Said once, before anything else: in `--json`, as `notCarried`.
   const notCarried = left.length === 0 ? {} : { notCarried: left };
   if (left.length > 0 && !json) options.stdout.write(`${notCarriedLine(left)}\n`);
