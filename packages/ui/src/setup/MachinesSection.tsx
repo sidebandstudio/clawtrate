@@ -389,10 +389,14 @@ export const phonesLineOf = (living: Machine, here: string) =>
 
 /**
  * This computer's row's line while the bots shown are another's: beside this Mac's background
- * engine, until when its own work (#4124).
+ * engine, until when its own work (#4124). Also another computer's, where the list says no way to
+ * reach it: its bots don't stop with this app.
  */
 export const hereOffOf = (machine: Machine, connection: ConnectionState) =>
-  W.hereOff(homeInside(machine), machine.beside === true || botsInApp(connection));
+  W.hereOff(
+    homeInside(machine),
+    machine.kind === "here" && (machine.beside === true || botsInApp(connection)),
+  );
 
 /**
  * This computer as a sentence names it: its bot home's name, as the host gives it. Beside this Mac's
