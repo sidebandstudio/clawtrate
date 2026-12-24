@@ -250,12 +250,13 @@ export type ChatCall =
    */
   | { t: "call"; id: string; kind: "start"; service: ChatServiceName }
   /**
-   * The person of `linkId`, whose direct messages are linked, wants a channel of that workspace too.
-   * No page is opened: answered with `ChatBegun`, and `place` follows once that same person
-   * mentions the app in a channel. Person and workspace are the link's own, as the service holds
-   * them. It lasts ten minutes, takes the place of the person's request before it, ends with that
-   * link, and only a shared place can be linked with it. A service that can't do it answers
-   * `refused`, and the person signs in as for a first link.
+   * The person of `linkId`, whose direct messages are linked, wants a channel too: of that workspace
+   * in Slack, of any server in Discord. No page is opened: answered with `ChatBegun`, and `place`
+   * follows once that same person mentions the app in a channel, or uses `/clawtrate link` in one.
+   * Person and workspace are the link's own, as the service holds them. It lasts ten minutes, takes
+   * the place of the person's request before it, ends with that link, and only a shared place can be
+   * linked with it. A service that can't do it answers `refused`, and the person signs in as for a
+   * first link.
    */
   | { t: "call"; id: string; kind: "channel"; linkId: string }
   /**

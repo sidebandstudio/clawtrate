@@ -180,13 +180,12 @@ const offers = (link: ServiceLink, what: ServiceLinkOffer) => link.offers?.inclu
 /** Another channel is chosen from the list that reading the linked one gives. */
 const choosesChannel = (link: ServiceLink) => offers(link, "read") && offers(link, "place");
 
-/** The person's own conversation in Slack, from which a channel there is linked. */
-const ownChat = (link: ServiceLink) =>
-  link.service === "slack" && link.direct && link.by === null && link.trouble === null;
+/** The person's own conversation at the service, from which a channel there is linked. */
+const ownChat = (link: ServiceLink) => link.direct && link.by === null && link.trouble === null;
 
 /**
- * What stops a link, as it stands now. Once Slack answers in the person's own conversation there,
- * the sign-in is back, and any other place has only to be linked again.
+ * What stops a link, as it stands now. Once the service answers in the person's own conversation
+ * there, the sign-in is back, and any other place has only to be linked again.
  */
 const stoppedBy = ({ trouble }: ServiceLink, links: readonly ServiceLink[]) =>
   (trouble === "app-removed" || trouble === "sign-in-ended") && links.some(ownChat)
@@ -239,7 +238,7 @@ export function useServiceLinks({
   const [busy, setBusy] = useState(false);
   // The person's own conversation a channel is being linked from, kept to start that again.
   const [channelFrom, setChannelFrom] = useState<string | null>(null);
-  // Until the engine has asked Slack: it says no step before that.
+  // Until the engine has asked the service: it says no step before that.
   const [asking, setAsking] = useState(false);
   const [answer, setAnswer] = useState<string | null>(
     opened?.service === null ? SERVICE_WORDS.lateReturn : null,
@@ -721,7 +720,7 @@ export function useServiceLinks({
       disabled={busy || waiting || linkable.length === 0}
       onClick={() => linkChannel(chat.id)}
     >
-      {asking ? SERVICE_WORDS.linkChannelAsking : SERVICE_WORDS.linkChannel}
+      {asking ? SERVICE_WORDS.linkChannelAsking(service) : SERVICE_WORDS.linkChannel}
     </button>
   );
   const asked = (id: string) => group.links.find((each) => each.id === id);
