@@ -7,7 +7,14 @@
 // the phrase wraps. The run's lifecycle is announced as the desktop announces it, in the line's
 // words; a run that ends in the failed turn's card is heard once, in the card's words.
 
-import { actionWords, activeRun, runWaits, type Bot, type Transcript } from "@clawtrate/core";
+import {
+  actionWords,
+  activeRun,
+  runWaits,
+  type Bot,
+  type Transcript,
+  type WorkMachine,
+} from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
@@ -222,6 +229,7 @@ function lifecycleSaid(
   followed: string | null,
   on: string | undefined,
   canApprove: boolean,
+  machines: readonly WorkMachine[] | undefined,
 ): { words: string | null; follows: string | null; ended: boolean; failed?: boolean; card?: true } {
   const run = activeRun(transcript);
   if (run) {
@@ -238,7 +246,8 @@ function lifecycleSaid(
   }
   const ended = transcript.runs.find((each) => each.id === followed);
   const said = ended && lifecycleWords({ name }, undefined, ended);
-  const card = said && ended.state === "failed" ? failedSaid(ended, transcript, name, on) : null;
+  const card =
+    said && ended.state === "failed" ? failedSaid(ended, transcript, name, on, machines) : null;
   return {
     words: card ?? said ?? null,
     follows: followed,
@@ -264,6 +273,8 @@ export function useRunAnnouncement(
   on?: string,
   /** This phone may approve (`Link.canApprove`). */
   canApprove = false,
+  /** On the engine, the machines bots work on: a failure on one names it, as its card does. */
+  machines?: readonly WorkMachine[],
 ) {
   // What was last said, or shown once the history first loaded; undefined until then.
   const heard = useRef<string | null | undefined>(undefined);
@@ -274,7 +285,7 @@ export function useRunAnnouncement(
   const loaded = transcript !== undefined && transcript.status === "ready";
   useEffect(() => {
     if (!transcript || !loaded) return;
-    const said = lifecycleSaid(name, transcript, followed.current, on, canApprove);
+    const said = lifecycleSaid(name, transcript, followed.current, on, canApprove, machines);
     followed.current = said.follows;
     if (
       said.ended &&
@@ -289,5 +300,5 @@ export function useRunAnnouncement(
     if (said.ended && words) endHeard.current = { id: said.follows, failed: said.failed === true };
     if (words && !opened && !covered)
       AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-  }, [name, transcript, loaded, redact, excerpt, covered, on, canApprove]);
+  }, [name, transcript, loaded, redact, excerpt, covered, on, canApprove, machines]);
 }
