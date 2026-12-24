@@ -6,11 +6,13 @@
 // `here` is this computer as the app says it: "this Mac", or "this PC".
 import {
   COMPUTERS_BUSY,
+  type KeyFound,
   type MachineCall,
   type MachineResult,
   type MachineRun,
   removalStop,
 } from "@clawtrate/core";
+import { ENGINE_PROGRAM } from "../background-engine.ts";
 import { namesInLine } from "../bots/runs-on-words.ts";
 import { JOIN_WORDS } from "../join-words.ts";
 
@@ -141,6 +143,36 @@ const W = MACHINE_WORDS;
 
 /** The steps, in the package's order (`StepId`). */
 export const MACHINE_STEPS = ["connected", "installing", "keep-running", "connect"] as const;
+
+/**
+ * A listed computer whose engine didn't show the key the app knows it by: `list`, at its row's end;
+ * `words`, on its page and wherever the app says why it isn't connected; `sheet`, for a setup code.
+ */
+export const KEY_FOUND = {
+  list: { other: "Key changed", none: "No key" },
+  words: (found: KeyFound, name: string, ssh: boolean) =>
+    found === "other"
+      ? {
+          title: `${name} shows a new key`,
+          line: `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on ${name}, ${ssh ? "press Connect again" : "make a setup code there and paste it here"}. If not, another computer may be answering at its address, so don't connect.`,
+        }
+      : {
+          title: `${name} has no key to show`,
+          line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${ssh ? "press Connect again" : "paste a new setup code here"}.`,
+          code: `${ENGINE_PROGRAM} pair --new-key`,
+        },
+  sheet: {
+    other: (host: string) => ({
+      line: `${host} shows another key than the one in this code.`,
+      reason: "The code wasn't sent. Make a new one on that computer and paste it here.",
+    }),
+    none: (host: string) => ({
+      line: `${host} has no key to show.`,
+      reason:
+        "The code wasn't sent. Update and restart Clawtrate on that computer, then make a new code there.",
+    }),
+  },
+} as const;
 
 /** A part of a stop's line: words, or the machine's command to run in Terminal, in its face. */
 export type LinePart = string | { command: string };
@@ -293,6 +325,11 @@ export function stopWords(
     // Connect again's own (`KeptMachineEntry.failed`).
     case "no-session":
       return { title: notRunning, line: [W.signInThere(name)], ...tryAgain };
+    case "key": {
+      const { found } = result as MachineResult & { found: KeyFound };
+      const { line, ...words } = KEY_FOUND.words(found, name, true);
+      return { ...words, line: [line] };
+    }
     case "other-version":
       return { title: W.otherVersion(name), line: [W.otherVersionLine], ...tryAgain };
     case "check-ended":

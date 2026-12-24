@@ -352,6 +352,11 @@ export function App({
   }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
+  /** Settings at the page of the computer in use, another one than this. */
+  const openComputer = () => {
+    openSettings("gateway");
+    setOpenMachine(state.connection.machine?.kept?.current === true ? "ssh" : "code");
+  };
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
   const [helpOpen, setHelpOpen] = useState(false);
   // The bot's failure it was opened from, when it was; the panel checks that bot too.
@@ -438,17 +443,7 @@ export function App({
                           : otherScreen
                             ? {
                                 cover: (
-                                  <OtherComputerCover
-                                    state={state}
-                                    onOpenMachine={() => {
-                                      openSettings("gateway");
-                                      setOpenMachine(
-                                        state.connection.machine?.kept?.current === true
-                                          ? "ssh"
-                                          : "code",
-                                      );
-                                    }}
-                                  />
+                                  <OtherComputerCover state={state} onOpenMachine={openComputer} />
                                 ),
                               }
                             : {})}
@@ -456,6 +451,7 @@ export function App({
                         onUnreadCount={onUnreadCount}
                         railTop={railTop}
                         onOpenSettings={openSettings}
+                        onOpenComputer={openComputer}
                         settings={settings || null}
                         onCloseSettings={closeSettings}
                         inert={helpOpen}

@@ -377,12 +377,17 @@ export type MachineWait = {
   gaveUp?: WaitGaveUp;
 };
 
+/** What an engine showed in place of the key this app knows it by: another one, or none. */
+export type KeyFound = "other" | "none";
+
 /**
  * Why the host stopped trying another machine: it didn't answer (`unreachable`), or, over SSH, the
  * host isn't a known one yet (`runOnce`: the line to run once), its key can't be checked, or it
- * refused the sign-in.
+ * refused the sign-in; or its engine didn't show the key this app knows it by (`key`), so nothing was
+ * said to it. That one is still tried quietly, as one that didn't answer.
  */
 export type WaitGaveUp =
+  | { why: "key"; found: KeyFound }
   | { why: "unreachable" }
   | { why: "host-unknown"; runOnce: string }
   | { why: "key-not-kept" }
@@ -2178,6 +2183,8 @@ export type BotHome = {
   ended?: true;
   /** That session ended because another engine answers there now: the app saw that engine's id. */
   replaced?: true;
+  /** Not `connected`: its engine didn't show its key (`WaitGaveUp`). Its bots stay listed. */
+  keyFound?: KeyFound;
   /**
    * Not `connected` yet, and nothing for the person to do: a setup code just made its session, and
    * the host still tries that session's first connection; or its engine is connected, and its bots,

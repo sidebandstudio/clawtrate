@@ -75,6 +75,7 @@ import type { HostClient } from "./host.ts";
 import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
+import { PIN_PATTERN } from "./link.ts";
 import { keepRoutines } from "./commands/routines.ts";
 import { createRequests, NOT_CONNECTED, type Committed, type Went } from "./requests.ts";
 import { decodeServerFrame, OPEN, type EngineSocket, type MarkEnd } from "./socket.ts";
@@ -357,6 +358,8 @@ export interface EngineClient extends HostClient {
   bot(botId: string): ShellBot | undefined;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /** The engine's own key, as its welcome on this connection named it; null when it named none. */
+  readonly engineKey: string | null;
   /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
   toldLimits(): boolean;
   /**
@@ -515,7 +518,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** The engine this client last spoke to: what it holds is that engine's. */
   let engineId: string | null = null;
   /** What that engine last said of its computer, and how its name is shown (`computersBeside`). */
-  let said: Pick<Welcome, "scopes" | "computer"> | null = null;
+  let said: Pick<Welcome, "scopes" | "computer" | "key"> | null = null;
   let shown = shownComputer;
   let socket: EngineSocket | null = null;
   let ready = false;
@@ -1280,6 +1283,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return store.get();
     },
     handlingEvent: () => live,
+    get engineKey() {
+      const key: unknown = ready ? said?.key : undefined;
+      return typeof key === "string" && PIN_PATTERN.test(key) ? key : null;
+    },
     async start() {},
     async savedSettings(): Promise<ConnectionSettings | null> {
       return address === null ? null : { url: address, token: null };

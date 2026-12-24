@@ -274,21 +274,25 @@ export function ComputersList({
                     ) : (
                       <>
                         {listState(machine, null)}
-                        {/* One whose session ended is connected again from its page, never here. */}
-                        {machine.state === "offline" && homeId && !machine.connecting && (
-                          <button
-                            type="button"
-                            className="button"
-                            data-size="sm"
-                            aria-label={`Retry ${machine.name}`}
-                            onClick={({ currentTarget: button }) => {
-                              retried.current = { button, row: button.closest(".mh-row") };
-                              void bridge.send({ type: "retryBotHome", homeId });
-                            }}
-                          >
-                            Retry
-                          </button>
-                        )}
+                        {/* One whose session ended, or that didn't show its key, is connected again
+                            from its page, never here. */}
+                        {machine.state === "offline" &&
+                          homeId &&
+                          !machine.connecting &&
+                          !machine.keyFound && (
+                            <button
+                              type="button"
+                              className="button"
+                              data-size="sm"
+                              aria-label={`Retry ${machine.name}`}
+                              onClick={({ currentTarget: button }) => {
+                                retried.current = { button, row: button.closest(".mh-row") };
+                                void bridge.send({ type: "retryBotHome", homeId });
+                              }}
+                            >
+                              Retry
+                            </button>
+                          )}
                       </>
                     )}
                     <ChevronIcon className="mh-chev sp-chevron" aria-hidden="true" />

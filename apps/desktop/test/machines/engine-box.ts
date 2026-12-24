@@ -34,6 +34,7 @@ import { join } from "node:path";
 import { onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import { throughSocket } from "../../src/host/machine-socket.ts";
 
 const SECRET = "owner-secret-4e2d-9b1c-7a3f-55aa";
 
@@ -153,7 +154,9 @@ export function closesAfter<Given extends unknown[]>(
     const socket = open(...given);
     const close = socket.close.bind(socket);
     let waits = false;
-    (socket as unknown as WebSocket).on("message", (data) => {
+    (socket as unknown as WebSocket).on("message", (data, isBinary) => {
+      // An engine showing its key speaks in bytes.
+      if (isBinary) return;
       waits ||= (JSON.parse(String(data)) as { t?: string }).t === "join.waiting";
     });
     socket.close = () => {
@@ -165,6 +168,15 @@ export function closesAfter<Given extends unknown[]>(
     return socket;
   };
 }
+
+/**
+ * Sockets by `open` to an engine that shows no key: asked at `/key`, it has no such page. An app that
+ * knows none keeps none, so all it writes and sends is what a test does.
+ */
+export const showingNoKey =
+  (open = throughSocket) =>
+  (socketPath: string, url: string): EngineSocket =>
+    url.endsWith("/key") ? throughSocket(socketPath, `${url}-none`) : open(socketPath, url);
 
 /** An engine's start on an account that is an administrator once `administrator.now` says so. */
 export function byAccount() {
@@ -401,6 +413,10 @@ export type Say = {
   pair?: "door";
   /** The port its engine says it is on, in place of its own: the test dials it by its own. */
   port?: number;
+  /** The engine's key, as `pair` says it with a code; an engine from before says none. */
+  key?: string;
+  /** The port each forward leads to, in place of its engine's. */
+  leadsTo?: number;
   /** Holds each forward until it settles, as a machine still starting holds the first connection. */
   hold?: Promise<void>;
   /**
@@ -530,6 +546,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
             expiresAt: new Date(made.expiresAt).toISOString(),
             port: say.port ?? box.engine.port,
             engineId: box.engine.engineId,
+            ...(say.key !== undefined && { key: say.key }),
           });
         }
         case "phone":
@@ -582,7 +599,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
       calls.push("forward");
       if (say.hold) await say.hold;
       if (say.down) return { state: "forward-failed", answer: answer({ code: 255 }) };
-      const front = await socketInFront(box.engine.port);
+      const front = await socketInFront(say.leadsTo ?? box.engine.port);
       let end: (answer: Answer) => void = () => {};
       const ended = new Promise<Answer>((resolve) => (end = resolve));
       forwards.push({ front, end: () => end(answer({ code: 255 })) });

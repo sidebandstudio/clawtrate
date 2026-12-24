@@ -11,6 +11,7 @@ import {
   type EngineUpdateState,
   type FoundMachine,
   type KeptMachineEntry,
+  type KeyFound,
   type KeyMissing,
   type MachineCheck,
   type MachineResult,
@@ -66,6 +67,7 @@ import {
   useOpenOtherComputer,
   useSetupElsewhere,
   useCancelAgain,
+  unreachedWords,
   useTurnedAway,
   WaitCard,
 } from "../OtherComputer.tsx";
@@ -79,7 +81,7 @@ import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
-import { MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
+import { KEY_FOUND, MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
 import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
@@ -105,6 +107,8 @@ export type Machine = {
   state: "connected" | "trying" | "ended" | "offline" | null;
   /** Its session ended because another engine answers there now. */
   replaced?: true;
+  /** Not connected: its engine didn't show its key (`BotHome.keyFound`). */
+  keyFound?: KeyFound;
   /** Not connected yet, and still tried after its setup code (`BotHome.connecting`). */
   connecting?: true;
   /** This Mac's background engine, listed beside the app's own (`BotHome.thisMac`). */
@@ -196,6 +200,7 @@ export function machinesOf(
               ? existing.state
               : "offline",
         ...(home.replaced && { replaced: home.replaced }),
+        ...(home.keyFound && { keyFound: home.keyFound }),
         ...(home.connecting && { connecting: home.connecting }),
         ...(home.thisMac && { thisMac: home.thisMac }),
         ...(kind === "here" && beside && { beside: true as const }),
@@ -257,6 +262,8 @@ export function stateOf(
   waiting: string | null,
 ): { tone?: "ok" | "danger"; word: string } | null {
   if (machine.state === "connected") return { tone: "ok", word: W.connectedWord };
+  if (machine.keyFound && machine.state !== "ended")
+    return { word: KEY_FOUND.list[machine.keyFound] };
   if (machine.state === "trying")
     return waiting === W.notConnected
       ? { tone: "danger", word: W.notConnected }
@@ -437,10 +444,17 @@ function AwayCard({
   const cancelAgain = useCancelAgain(machine.kind === "code");
   const enterLink = useEnterLink();
   const ended = machine.state === "ended";
-  const failed = ended && onConnectAgain ? again.failed : null;
+  const stopped = ended || machine.keyFound !== undefined;
+  const failed = stopped && onConnectAgain ? again.failed : null;
   const own = useCheckLine(connection, check);
   // Its check that ended is what failed: said once, with Connect again's own button.
   const checked = failed === null ? own : null;
+  /** Its engine didn't show its key: it takes the same button, and says why in its own words. */
+  const keyed =
+    machine.keyFound && !ended && !again.connecting && !checked && !failed
+      ? KEY_FOUND.words(machine.keyFound, machine.name, machine.kind === "ssh")
+      : null;
+  const command = failed ? failed.code : keyed && "code" in keyed ? keyed.code : undefined;
   // This Mac's background side, beside the app's own: what its bots do (#4124).
   const line = machine.thisMac
     ? `${W.keepsWorking}.`
@@ -471,7 +485,7 @@ function AwayCard({
     ? button(checked.label, checked.press)
     : again.connecting
       ? null
-      : ended
+      : stopped
         ? onConnectAgain &&
           (machine.kind === "code"
             ? button(OTHER_WORDS.pasteCode, onConnectAgain)
@@ -488,14 +502,16 @@ function AwayCard({
             ? button(W.switch, () => switchTo(machine), `${W.switch} to ${machine.name}`)
             : null;
   // Beside Cancel, or under why it failed, the buttons have a row of their own.
-  const under = again.cancels || failed !== null;
+  const under = again.cancels || failed !== null || keyed !== null;
   return (
     <div className="facts settings-card" data-testid="machine-away">
       <div className="settings-card-row mh-away">
         <span className="settings-card-text">
-          {line && (
-            <span className={`settings-card-title${machine.kind === "here" ? " other-wrap" : ""}`}>
-              {line}
+          {(keyed || line) && (
+            <span
+              className={`settings-card-title${keyed || machine.kind === "here" ? " other-wrap" : ""}`}
+            >
+              {keyed?.title ?? line}
             </span>
           )}
           {bots !== null && <small>{bots}</small>}
@@ -504,6 +520,7 @@ function AwayCard({
           {ended && why !== null && !checked && !failed && !again.connecting && (
             <small>{why}</small>
           )}
+          {keyed && <small>{keyed.line}</small>}
           {failed && <AgainFailed words={failed} />}
         </span>
         <span className="mh-away-end">
@@ -520,9 +537,9 @@ function AwayCard({
           {!under && main}
         </span>
       </div>
-      {failed?.code && (
+      {command && (
         <div className="other-code">
-          <CommandLine command={failed.code} label="Copy command" />
+          <CommandLine command={command} label="Copy command" />
         </div>
       )}
       {again.join && <JoinWaiting join={again.join} computer={machine.name} />}
@@ -925,6 +942,8 @@ export function MachinePage({
     announce,
   });
   const nameRow = useComputerName({ computer: machine, announce, onGone });
+  const unreached = machine.keyFound ? unreachedWords(connection) : null;
+  const keyed = unreached?.key ? unreached : null;
   const state = !machine.current ? (
     <AwayCard
       machine={machine}
@@ -958,7 +977,7 @@ export function MachinePage({
       {live && <MoveBotsRow here={here} />}
       {live && <AllowMovesRow here={here} />}
     </div>
-  ) : machine.state === "trying" && other ? (
+  ) : machine.state === "trying" && other && !keyed ? (
     // A computer by setup code never reads a check over SSH.
     <WaitCard
       connection={connection}
@@ -966,9 +985,10 @@ export function MachinePage({
       check={own}
       nameRow={nameRow}
     />
-  ) : machine.state === "ended" ? (
+  ) : machine.state === "ended" || keyed ? (
     <EndedCard
       other={card}
+      keyed={machine.state === "ended" ? null : keyed}
       ssh={machine.kind === "ssh"}
       connection={connection}
       check={own}
