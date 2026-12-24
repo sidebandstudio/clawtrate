@@ -110,7 +110,7 @@ import { Access } from "../components/Access.tsx";
 import { settingsColumn } from "../components/SettingsRows.tsx";
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { Cleartext, ForgetComputer } from "./Connect.tsx";
-import { dotColor, SHEET_TURNS, Txt, type DotTone } from "../components/ui.tsx";
+import { dotColor, mainButton, SHEET_TURNS, Txt, type DotTone } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import type { Permission } from "../host/push.ts";
 import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
@@ -1316,7 +1316,7 @@ export function Settings({
             label="Connect to your computer"
             testID="settings-leave-sample-bots"
             onPress={sample.leave}
-            modifiers={[buttonStyle("borderedProminent")]}
+            modifiers={mainButton(c)}
           />
         )}
       </Group>
