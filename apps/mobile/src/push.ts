@@ -6,12 +6,15 @@
 // again each time the app comes to the foreground. In a build with briefs, "Show what bots say",
 // kept on this phone and off until turned on, gives the engine this install's key with the
 // address, and the names the extension titles a notification with (option B). The kinds and bots
-// switched off are kept on this phone and sent with the address; a set replaces what the engine
-// kept, so each one sends them all. The kinds go only to an engine whose welcome says `pushKinds`:
-// an older one refuses the whole set for a key it doesn't know, and the phone would get nothing.
+// switched off, and quiet hours, are kept on this phone and sent with the address; a set replaces
+// what the engine kept, so each one sends them all. Quiet hours go in the phone's time zone, again
+// when the app comes back in another, so a person who travels keeps their nights. The kinds and
+// quiet hours go only to an engine whose welcome says `pushKinds`: an older one refuses the whole
+// set for a key it doesn't know, and the phone would get nothing.
 
-import { createStore, type Store } from "@clawtrate/core";
+import { createStore, QUIET_HOURS_DEFAULT, type QuietHours, type Store } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
+import { viewerZone } from "../../../packages/ui/src/routines/schedule.ts";
 import type { Permission, PushHost } from "./host/push.ts";
 import type { ReadsStore } from "./reads.ts";
 
@@ -21,10 +24,14 @@ const CHOICES = "clawtrate.push.choices";
 /** The engine's kinds of notification (`PushKind`). */
 export type PushKind = "finished" | "question" | "approval" | "failed" | "routine";
 
-/** What this phone switched off: every kind and every bot is on until then. */
-export type PushChoices = { offKinds: readonly PushKind[]; off: readonly string[] };
+/** What this phone switched off: every kind and every bot is on, and quiet hours off, until then. */
+export type PushChoices = {
+  offKinds: readonly PushKind[];
+  off: readonly string[];
+  quiet: QuietHours;
+};
 
-const NONE_OFF: PushChoices = { offKinds: [], off: [] };
+const NONE_OFF: PushChoices = { offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT };
 
 export type Push = {
   /** The engine let this phone in again: it hears what iOS says now. */
@@ -45,12 +52,13 @@ export type Push = {
   choices: Store<PushChoices>;
   setKind(kind: PushKind, on: boolean): void;
   setBot(botId: string, on: boolean): void;
+  setQuiet(quiet: QuietHours): void;
 };
 
 const keptChoices = (json: string | null): PushChoices => {
   try {
-    const { offKinds, off } = JSON.parse(json ?? "") as PushChoices;
-    return Array.isArray(offKinds) && Array.isArray(off) ? { offKinds, off } : NONE_OFF;
+    const { offKinds, off, quiet = QUIET_HOURS_DEFAULT } = JSON.parse(json ?? "") as PushChoices;
+    return Array.isArray(offKinds) && Array.isArray(off) ? { offKinds, off, quiet } : NONE_OFF;
   } catch {
     return NONE_OFF;
   }
@@ -97,20 +105,26 @@ export function createPush(
     previewSettings.get(host) ?? createStore(briefs !== null && kept.get(SHOW_WORDS) === "on");
   previewSettings.set(host, words);
   const choices = createStore(keptChoices(kept.get(choicesKey)));
+  // The zone quiet hours last went in, or null when none went.
+  let zoneSent: string | null = null;
   const tell = async (answer: Permission) => {
     if (answer === "granted") {
       const registered = await addressNow();
       const key = briefs && words.get() ? await briefs.key() : null;
-      const { offKinds, off } = choices.get();
+      const { offKinds, off, quiet } = choices.get();
+      const kinds = engine.store.get().connection.pushKinds;
       // Turned off while registering: the clear that followed stands, and so does the address
       // without its key.
-      if (permission.get() === "granted")
+      if (permission.get() === "granted") {
+        zoneSent = quiet.on && kinds ? viewerZone() : null;
         await engine.call("device.push.set", {
           address: registered,
           ...(key && words.get() && { key }),
-          ...(offKinds.length > 0 && engine.store.get().connection.pushKinds && { offKinds }),
+          ...(offKinds.length > 0 && kinds && { offKinds }),
           ...(off.length > 0 && { off }),
+          ...(zoneSent && { quiet: { ...quiet, timeZone: zoneSent } }),
         });
+      }
     }
     if (answer === "denied") await engine.call("device.push.clear", {});
   };
@@ -140,10 +154,10 @@ export function createPush(
   };
   // A shell lists every bot the engine has: a bot switched off and since deleted is let go.
   engine.onShell(() => {
-    const { offKinds, off } = choices.get();
+    const { off } = choices.get();
     const bots = new Set(engine.store.get().bots.map(({ id }) => id));
     const left = off.filter((id) => bots.has(id));
-    if (left.length < off.length) keep({ offKinds, off: left });
+    if (left.length < off.length) keep({ ...choices.get(), off: left });
   });
   const read = (answer: Permission) => (permission.set(answer), answer);
   const now = () => system.permission().then(read);
@@ -157,6 +171,7 @@ export function createPush(
     setKind: (kind, on) =>
       choose({ ...choices.get(), offKinds: turned(choices.get().offKinds, kind, on) }),
     setBot: (botId, on) => choose({ ...choices.get(), off: turned(choices.get().off, botId, on) }),
+    setQuiet: (quiet) => choose({ ...choices.get(), quiet }),
     showWords: briefs && {
       on: words,
       set: (on) => {
@@ -173,9 +188,10 @@ export function createPush(
       quietly((looked ??= now().then((answer) => (answer === "undetermined" ? ask() : undefined)))),
     foreground: (open) => {
       const before = permission.get();
+      const moved = zoneSent !== null && zoneSent !== viewerZone();
       quietly(
         now().then((answer) =>
-          open && before !== null && answer !== before ? tell(answer) : undefined,
+          open && before !== null && (answer !== before || moved) ? tell(answer) : undefined,
         ),
       );
     },
