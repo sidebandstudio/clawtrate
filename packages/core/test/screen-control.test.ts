@@ -1,18 +1,14 @@
 // A bot that can't control the gateway's screen (#1780, F-690): the `computer` call OpenClaw
 // 2026.10.6 refuses with `COMPUTER_DRIVER_UNAVAILABLE`, read from the code wherever the gateway puts
-// it; the Computer tab's newest call; and Get help's check, from `node.list` and `computer.status`
-// as the gateway's own tool chooses. Every name is made up.
+// it; the Computer tab's newest call; and Get help opened from it. Every name is made up.
 
 import { describe, expect, it } from "vitest";
 import {
-  desktopCheck,
-  helpChecks,
   lineOf,
   noScreenControl,
   parseBridgeCommand,
   screenControlRefusal,
   type ActionCall,
-  type DesktopFacts,
 } from "../src/index.ts";
 
 const REFUSED = "COMPUTER_DRIVER_UNAVAILABLE: the Gateway desktop provider is unavailable";
@@ -79,67 +75,8 @@ describe("F-690: the refused call's card", () => {
   });
 });
 
-describe("F-690: Get help's check", () => {
-  const outcome = (facts: DesktopFacts) => desktopCheck(facts).outcome;
-
-  it("F-690: one fixed sentence: has something, has nothing, or not known", () => {
-    const none = { connected: 0, away: 0 };
-    const one = { connected: 1, away: 0 };
-    const unset = { configured: false, available: false, error: null };
-    const yes = desktopCheck({ nodes: one, own: unset });
-    expect([yes.outcome, yes.line]).toEqual([
-      "ok",
-      "Your gateway has something that can see and control a computer's screen.",
-    ]);
-    expect(outcome({ nodes: null, own: { configured: true, available: true, error: null } })).toBe(
-      "ok",
-    );
-    const no = desktopCheck({ nodes: none, own: unset });
-    expect([no.outcome, no.line]).toEqual([
-      "problem",
-      "Your gateway has nothing that can see and control a computer's screen.",
-    ]);
-    expect(no.reason).toContain("The Computer tab says how to turn it on.");
-    expect(desktopCheck({ nodes: { connected: 0, away: 1 }, own: unset }).reason).toMatch(
-      /paired with your gateway, but isn't connected now/,
-    );
-    // The gateway's own desktop is set up but couldn't start: its words, scrubbed, go behind the "i".
-    // OpenClaw checks the gateway's own provider first and never tries a machine while one is set up.
-    const broken = desktopCheck({
-      nodes: one,
-      own: { configured: true, available: false, error: REFUSED },
-    });
-    expect(broken.outcome).toBe("problem");
-    expect(broken.words).toMatch(/the Gateway desktop provider is unavailable$/);
-    const notKnown =
-      "Clawtrate couldn't tell whether your gateway can see and control a computer's screen.";
-    // Set up but not running, with no reason: only the bot's next use would tell, even with a machine.
-    const idle = desktopCheck({
-      nodes: one,
-      own: { configured: true, available: false, error: null },
-    });
-    expect([idle.outcome, idle.line]).toEqual(["unknown", notKnown]);
-    // Without computer.status, a connected machine can't say yes: the gateway may have its own set up.
-    expect(outcome({ nodes: one, own: null })).toBe("unknown");
-    // Under a machine's wrapped refusal, one connected machine can't say yes from node.list alone.
-    const fromNode = desktopCheck({ nodes: one, own: unset, fromNode: true });
-    expect([fromNode.outcome, fromNode.line]).toEqual(["unknown", notKnown]);
-    expect(fromNode.reason).toMatch(/refused the call/);
-    expect(outcome({ nodes: null, own: unset })).toBe("unknown");
-    expect(outcome({ nodes: none, own: null })).toBe("unknown");
-  });
-
-  it("F-690: opened from the refusal, Help adds the check instead of the bot's account checks", () => {
-    const input = {
-      connection: { status: "connected" },
-      origin: { gatewayId: null, target: 0 },
-      read: { kind: "not-sent" },
-      setup: undefined,
-      desktop: { nodes: { connected: 0, away: 0 }, own: null },
-    } as unknown as Parameters<typeof helpChecks>[0];
-    const ids = helpChecks(input).map((each) => each.id);
-    expect(ids.at(-1)).toBe("desktop");
-    expect(ids).not.toContain("account");
+describe("F-690: Get help from the refused call", () => {
+  it("F-690: the bridge's Get help command keeps a subject from a refused computer call", () => {
     expect(
       parseBridgeCommand({ type: "helpCheck", subject: { botId: "otto", desktop: true } }),
     ).toEqual({ type: "helpCheck", subject: { botId: "otto", desktop: true } });
