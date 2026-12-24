@@ -171,10 +171,10 @@ async function engineOn(host: ComputerHost | null, home = tempDir("ml-")) {
     };
     return { call, use: (args: Frame) => call("computer", args), mcp };
   };
-  /** A task of the bot, with a turn running on what the person wrote. */
+  /** A task of the person's with the bot, with a turn running on what they wrote. */
   const working = async (of = botId, by = me) => {
     const index = opened.length;
-    const made = await send(me, "command", "task.create", { botId: of, title: "Plan" });
+    const made = await send(by, "command", "task.create", { botId: of, title: "Plan" });
     const taskId = String((made.made as string[])[0]);
     await send(by, "command", "message.send", { taskId, text: "Hello" });
     const tools = await session(index);

@@ -54,6 +54,7 @@ import type { ComputerHost } from "../computer.ts";
 import { computerTool } from "./computer.ts";
 import type { GoogleUse } from "../connections/accounts.ts";
 import { googleTools, refusedAccess } from "./google.ts";
+import { NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
 import { askQuestion } from "./ask-question.ts";
 import { listBotTeams, proposeBotTeam } from "./bot-teams.ts";
 import { cutResult } from "./limits.ts";
@@ -270,10 +271,6 @@ const WRITES_OWN_FILES: ReadonlySet<Tool> = new Set([
   replaceMemoryTool,
   ...MEMORY_TOOLS_ELSEWHERE,
 ]);
-const NOT_MANAGING =
-  "Someone whose words you were given can't change bot settings, so you can't make this change here.";
-const READ_OTHERS =
-  "This run read a chat someone else wrote in, so it can't make this change. Ask again in a new message.";
 /**
  * With a team, or once a message came from Slack or Discord, a call that came while no turn ran has
  * no words to go by.
@@ -812,7 +809,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
    */
   const heldToWords = (tool: Tool, turnId: string | undefined): void => {
     if (OWNERS_CHANGES.has(tool) && record.view((state) => readIn(state, turnId)) !== undefined)
-      throw new ToolRefusal(READ_OTHERS);
+      throw new ToolRefusal(RUN_READ_OTHERS);
     if (!MANAGING.has(tool)) return;
     if (turnId === undefined && record.view(wordsCount)) throw new ToolRefusal(NO_TURN);
     const may = record.view(

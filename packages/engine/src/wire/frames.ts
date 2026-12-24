@@ -83,6 +83,10 @@ export interface Task {
    * another model. As it was when this was sent.
    */
   cantChange?: true;
+  /** With a team, to everyone but the person whose chat it is: they read it and write nothing. */
+  cantWrite?: true;
+  /** Whose chat it is, with `cantWrite`; none on a device that is nobody's, which writes nowhere. */
+  whose?: PersonShown;
   /** With a team, to a Member: they can't delete the chat, their own either. */
   cantDelete?: true;
 }
@@ -2529,6 +2533,8 @@ export interface MemoryEntry {
   scope: MemoryScope;
   /** The task whose notes hold it, for scope `task`. */
   taskId?: string;
+  /** With a team, in the notes of a chat that isn't theirs who asks: they can't change it. */
+  cantChange?: true;
   /** Its file: `USER.md` of the profile, or a path in the bot's folder. */
   file: string;
   text: string;
@@ -2582,6 +2588,7 @@ export interface BotReferences {
     id: string;
     scope: MemoryScope;
     taskId?: string;
+    cantChange?: true;
     text: string;
     from: ReferenceOrigin;
     updatedAt: number;

@@ -310,11 +310,8 @@ export interface StateView
   outside(taskId: string): Outside | undefined;
   /** Who started the chat; null for the original owner, and for one several people's words did. */
   chatFrom(taskId: string): string | null;
-  /**
-   * The chats that are the person's own: they started each, and nobody else has sent a message
-   * there, by a routine either. An answer to a question isn't one.
-   */
-  ownChats(person: string | null): ReadonlySet<string>;
+  /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */
+  chatsFrom(): ReadonlyMap<string, string>;
   /**
    * Of each of these messages, by its id, whose words it holds (`speakerOf`) and who sent it: null
    * for nobody's device, undefined for a message no person sent. One with no person from before

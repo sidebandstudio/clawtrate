@@ -132,7 +132,8 @@ export const PERSON_DECIDERS: Record<string, Decider> = {
     const { checkInId } = payload;
     const routine = typeof checkInId === "string" ? state.checkIn(checkInId) : undefined;
     if (routine === undefined) return { refused: "That routine does not exist." };
-    const { person, unproven } = state.checkInSpeaker(routine.id);
+    const person = state.checkInFrom(routine.id);
+    const { unproven } = state.checkInSpeaker(routine.id);
     if (person !== null && person === state.ownerPerson() && unproven !== true) return NOTHING;
     const whose = person === null ? undefined : state.person(person);
     if (whose !== undefined && !whose.removed)

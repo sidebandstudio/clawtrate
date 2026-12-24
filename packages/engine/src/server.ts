@@ -44,17 +44,20 @@ import {
   type Viewer,
 } from "./devices/people.ts";
 import {
-  CHANGES_WHOSE,
   chatFor,
   hitsFor,
   isToldApart,
   lineFor,
+  cantWrite,
   notTheirs,
+  notWritten,
+  routineFor,
   putFor,
   waitsElsewhere,
   whoseMessages,
   whoseRoutine,
 } from "./devices/whose.ts";
+import { RUN_TAKES_NO_ANSWER, unmarkedChanges, writesIn } from "./devices/writes.ts";
 import {
   answerableApproval,
   createPushNotifier,
@@ -66,7 +69,6 @@ import {
   ALLOW_REFUSED,
   ANSWER_REFUSED,
   CANT_ASK_REFUSED,
-  forThisMac,
   mayAllow,
   OWNER_ALLOWS,
   OWNER_DOES,
@@ -89,8 +91,7 @@ import type { Live } from "./turns/live.ts";
 import type { KeptWork } from "./keep-work.ts";
 import {
   allowedBy,
-  ownersRoutine,
-  ownersTurn,
+  heldAsMembers,
   startedAsMember,
   takenInWork,
   type From,
@@ -118,7 +119,7 @@ import {
 import { CALLS, CALLS_OFF } from "./calls/on.ts";
 import { CALL_NOT_SETTLEABLE, CALL_NOT_YOURS, callNamed } from "./calls/record.ts";
 import { connectedAccounts } from "./connections/record.ts";
-import { DECLINE, MAIL_SEND } from "./turns/commands.ts";
+import { answersInWords, DECLINE, MAIL_SEND } from "./turns/commands.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -998,9 +999,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    */
   const answersJoins = ({ scopes = [], deviceId }: Partial<Connection>): boolean =>
     roleRefusal(standing(scopes, deviceId), "device.join.answer") === undefined;
-  /** Whether the connection's role lets it set the turn limit. */
-  const setsTurnLimit = ({ scopes = [], deviceId }: Connection): boolean =>
-    roleRefusal(standing(scopes, deviceId), "settings.set") === undefined;
+  /** Whether its role lets it set the turn limit. A device that is nobody's is told why as it asks. */
+  const setsTurnLimit = ({ scopes = [], deviceId }: Connection): boolean => {
+    const role = standing(scopes, deviceId);
+    return role === "unassigned" || roleRefusal(role, "settings.set") === undefined;
+  };
   /** Whether the connection's device may say yes to one. */
   const letsIn = (connection: Connection): boolean =>
     connection.deviceId !== undefined &&
@@ -1184,17 +1187,45 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
     return bot && asksFirstNow(bot);
   };
+  /** Whether they may write in the chat. Without a role it is the owner's own app, or no team. */
+  const mayWrite = (
+    state: StateView,
+    role: Standing | undefined,
+    taskId: string,
+    person: string | null,
+  ): boolean =>
+    writesIn(state, { owner: role === undefined || role === "original", person }, taskId);
   /**
-   * Whether a person may answer a question, skip a request or decline an approval in the turn: a
-   * Member only in one their own words started, and never one with a device that is shown nothing.
+   * Whether a person may answer or skip a question, or decline an approval: a question's only the
+   * person whose chat it is. While its turn runs, a Member only in one their own words started, or
+   * for a question in their chat, one held as a Member's anyway. Never a device that is nobody's.
    */
   const maySettle = (
     state: StateView,
     role: Standing | undefined,
-    turnId: string,
+    { kind, turnId, taskId }: Pick<AgentRequest, "kind" | "turnId" | "taskId">,
     person: string | null,
-  ): boolean =>
-    role !== "unclaimed" && (role !== "member" || startedAsMember(state, turnId, person));
+  ): boolean => {
+    if (role === "unclaimed") return false;
+    const question = kind === "question";
+    if (question ? !mayWrite(state, role, taskId, person) : role === "unassigned") return false;
+    if (role !== "member" || startedAsMember(state, turnId, person)) return true;
+    if (!question) return false;
+    return (
+      (state.team() && state.turn(turnId)?.status !== "running") || heldAsMembers(state, turnId)
+    );
+  };
+  /** Why an answer, a skip or a no is refused where `maySettle` says so. */
+  const whyNotSettled = (
+    state: StateView,
+    request: Pick<AgentRequest, "kind" | "taskId">,
+    viewer: Viewer,
+  ): string =>
+    request.kind === "question"
+      ? (cantWrite(state, viewer, request.taskId, names.own()) ?? RUN_TAKES_NO_ANSWER)
+      : viewer.standing === "unassigned"
+        ? unmarkedChanges(names.own())
+        : ANSWER_REFUSED;
   /** The bot an answer in the turn would start a turn of: none while that turn runs. */
   const lateBot = (state: StateView, turnId: string): string | undefined => {
     const turn = state.turn(turnId);
@@ -1226,14 +1257,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     person: string | null,
     shown = false,
   ): boolean => {
-    if (request.kind === "approval") {
-      // The use of this Mac in a turn that isn't the owner's is theirs alone to allow.
-      if (role === "unassigned" && forThisMac(request)) return ownersTurn(state, request.turnId);
-      return mayAllow(role, request);
-    }
+    if (request.kind === "approval") return mayAllow(role, request);
     return (
-      maySettle(state, role, request.turnId, person) &&
-      !cantAskNow(state, role, request.turnId, shown)
+      maySettle(state, role, request, person) && !cantAskNow(state, role, request.turnId, shown)
     );
   };
   /** Who a connection's cards are for (`devices/people.ts`). */
@@ -1305,7 +1331,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (computer !== undefined && computer !== "consent")
       return {
         answer: opensSettings(scopes, role),
-        decline: maySettle(state, role, request.turnId, person),
+        decline: maySettle(state, role, request, person),
       };
     // An email's Send is also taken from a device the owner marked, for an account known as theirs;
     // from either only when its app is sent the whole email.
@@ -1326,7 +1352,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         (request.stopAsking === undefined || scopes.includes(commandScope("bot.update")!)) &&
         takenInWork(state, request.turnId, viewer.owner ? state.ownerPerson() : person),
       decline:
-        maySettle(state, role, request.turnId, person) &&
+        maySettle(state, role, request, person) &&
         (computer === undefined || mayGrant(scopes, role, true)),
     };
   };
@@ -1334,25 +1360,26 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const peopleFor = (state: StateView, request: AgentRequest, viewer: Viewer) =>
     peopleOn(state, request, viewer, {
       viewer: () => takenFrom(state, request, viewer),
-      owner: () => takenInWork(state, request.turnId, state.ownerPerson()),
+      owner: () =>
+        (request.kind !== "question" || mayWrite(state, "original", request.taskId, null)) &&
+        takenInWork(state, request.turnId, state.ownerPerson()),
       other: (role, person) =>
         mayAnswer(state, role, request, person, true) &&
         takenInWork(state, request.turnId, person) &&
         devices.has(person),
     });
   /**
-   * Each Member's own chats as last looked up, kept until an event may change whose a chat is: the
-   * shell goes out after every event, to each Member. A request itself never goes by these.
+   * Who started each chat as last looked up, kept until one is made: the shell goes out after every
+   * event, to each connection. A request itself never goes by it.
    */
-  const ownChats = new Map<string | null, ReadonlySet<string>>();
-  /** Chats as `viewer` is sent them: a Member's say what they can't do with each. */
-  const chatsFor = <T extends Task>(tasks: T[], viewer: Viewer): T[] => {
-    const { standing: role, person } = viewer;
-    if (role !== "member") return tasks;
-    const own = ownChats.get(person) ?? record.view((state) => state.ownChats(person));
-    ownChats.set(person, own);
-    return tasks.map((task) => chatFor(task, own));
-  };
+  let chatsFrom: ReadonlyMap<string, string> | undefined;
+  /** Chats as `viewer` is sent them: with a team, with what they can't do in each. */
+  const chatsFor = <T extends Task>(tasks: T[], viewer: Viewer): T[] =>
+    record.view((state) => {
+      if (!state.team()) return tasks;
+      const from = (chatsFrom ??= state.chatsFrom());
+      return tasks.map((task) => chatFor(state, task, viewer, from));
+    });
   /** Whether a call is of the person this connection is sent to (`Call.yours`). */
   const isYours = (connection: Connection, startedBy: string | null | undefined): boolean =>
     isTheirCall(startedBy ?? null, connection.scopes ?? [], connection.deviceId);
@@ -1488,26 +1515,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return { ...event, payload: { ...event.payload, ...people } };
   };
   /**
-   * `checkins.list`'s or `checkin.get`'s answer, with a team, to someone who isn't the owner and
-   * may edit a routine: each whose words the owner's accounts go by says so (`editEndsAccounts`).
-   * Once people are managed here, also whose each is, to the owner and to them (`whoseRoutine`).
+   * `checkins.list`'s or `checkin.get`'s answer: with a team, each routine that is someone else's
+   * says so (`routineFor`). Once people are managed here, also whose each is, to the owner and to
+   * those who may change any (`whoseRoutine`).
    */
   const routinesFor = (kind: string, answer: ServerFrame, to: Connection): ServerFrame => {
     if (kind !== "checkins.list" && kind !== "checkin.get") return answer;
     if (answer.t !== "answer" || !answer.ok) return answer;
     const viewer = viewerOf(to);
     const { standing: role, owner } = viewer;
-    const edits = role !== undefined && role !== "member" && !owner;
-    const named = peopleManaged && (owner || (edits && role !== "unassigned"));
-    if (!edits && !named) return answer;
+    const named =
+      peopleManaged &&
+      (owner || (role !== undefined && role !== "member" && role !== "unassigned"));
     return record.view((state) => {
-      const shown = <T extends { id: string; botId: string; enabled: boolean; changeId?: string }>(
-        routine: T,
-      ) => ({
-        ...routine,
-        ...(edits &&
-          state.usesOwnersAccounts(routine.botId) &&
-          ownersRoutine(state, routine.id) && { editEndsAccounts: true as const }),
+      const team = state.team();
+      if (!team && !named) return answer;
+      const shown = <T extends ShownCheckIn | ListedCheckIn>(routine: T): T => ({
+        ...(team ? routineFor(state, routine, viewer) : routine),
         ...(named && whoseRoutine(state, routine, viewer)),
       });
       if (kind === "checkin.get") return { ...answer, value: shown(answer.value as ShownCheckIn) };
@@ -1569,7 +1593,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (kind === "owner.named") return peopleRead();
     if (!["person.joined", "person.role.changed", "person.removed"].includes(kind)) return;
     const person = String(payload.personId);
-    ownChats.clear();
     peopleRead();
     if (kind !== "person.joined") devices.dropCodesOf(person);
     if (kind === "person.removed") devices.endPerson(person);
@@ -1659,7 +1682,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
     if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
-    const refused = roleRefusal(role, kind);
+    const refused = roleRefusal(role, kind, names.own());
     if (refused !== undefined) return { t: "result", id, ok: false, reason: refused };
     // The rest of a call's commands still work, so one from before calls went off can be ended.
     if (kind === "call.start" && !callsOn) return { t: "result", id, ok: false, reason: CALLS_OFF };
@@ -1694,10 +1717,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // alone. With none given, the engine makes the subscription's own, which `manage` may ask for.
     if (kind === "subscription.add" && payload.home != null && !scopes.includes("owner"))
       return { t: "result", id, ok: false, reason: "not allowed" };
-    if (role === "member") {
-      const reason = record.view((state) => notTheirs(state, person, kind, payload));
-      if (reason !== undefined) return { t: "result", id, ok: false, reason };
-    }
+    const reason = record.view(
+      (state) =>
+        notWritten(state, viewer, kind, payload, names.own()) ??
+        (role === "member" ? notTheirs(state, person, kind, payload) : undefined),
+    );
+    if (reason !== undefined) return { t: "result", id, ok: false, reason };
     // Refused before it is kept, so the words stay where they were written.
     if (role === "member" && saysWords(kind, payload)) {
       const never = record.view((state) => cantAsk(state, messagedBot(state, kind, payload)));
@@ -1773,10 +1798,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }
       if (kind === "request.skip") {
         const turnId = String(payload.turnId);
-        if (!record.view((state) => maySettle(state, role, turnId, person)))
-          return { t: "result", id, ok: false, reason: ANSWER_REFUSED };
-        // The no to the use of this Mac, decided as an answer that declines it is.
         const request = record.view((state) => state.request(turnId, String(payload.requestId)));
+        const asked = request ?? { kind: "approval" as const, turnId, taskId: "" };
+        const why = record.view((state) =>
+          maySettle(state, role, asked, person) ? undefined : whyNotSettled(state, asked, viewer),
+        );
+        if (why !== undefined) return { t: "result", id, ok: false, reason: why };
+        // The no to the use of this Mac, decided as an answer that declines it is.
         if (request?.action?.computer === "consent" && !mayGrant(scopes, role, true))
           return { t: "result", id, ok: false, reason: "not allowed" };
       }
@@ -1793,7 +1821,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           request?.status === "open" &&
           !record.view((state) =>
             declines
-              ? maySettle(state, role, request.turnId, person)
+              ? maySettle(state, role, request, person)
               : mayAnswer(state, role, request, person),
           )
         ) {
@@ -1801,11 +1829,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const unable =
             !approval &&
             record.view(
-              (state) => maySettle(state, role, of, person) && cantAskNow(state, role, of),
+              (state) => maySettle(state, role, request, person) && cantAskNow(state, role, of),
             );
           if (unable) return { t: "result", id, ok: false, reason: CANT_ASK_REFUSED };
+          if (!approval) {
+            const reason = record.view((state) => whyNotSettled(state, request, viewer));
+            return { t: "result", id, ok: false, reason };
+          }
+          if (role === "unassigned")
+            return { t: "result", id, ok: false, reason: unmarkedChanges(names.own()) };
           const why = approval && !declines ? ALLOW_REFUSED : ANSWER_REFUSED;
           return { t: "result", id, ok: false, reason: role === "member" ? why : OWNER_ALLOWS };
+        }
+        // A yes or a no in someone else's chat brings no words into it.
+        if (request !== undefined && answersInWords(payload, request)) {
+          const reason = record.view((state) =>
+            cantWrite(state, viewer, request.taskId, names.own()),
+          );
+          if (reason !== undefined) return { t: "result", id, ok: false, reason };
         }
         // "Always allow" changes what the bot does from now on, as its settings do.
         const always = (payload.answer as { always?: unknown } | null)?.always === true;
@@ -1937,7 +1978,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const asksOwn = role === "unclaimed" && UNCLAIMED_KINDS.has(kind);
     if (needs !== undefined && !leaves && !asksOwn && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
-    const refused = needs === undefined || leaves ? undefined : roleRefusal(role, kind);
+    const refused =
+      needs === undefined || leaves ? undefined : roleRefusal(role, kind, names.own());
     if (refused !== undefined) return { t: "answer", id, ok: false, reason: refused };
     // Another Owner removes and renames any device but the original owner's own.
     if (
@@ -1957,9 +1999,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       );
       if (card) return { t: "answer", id, ok: false, reason: NOT_IN_TASK };
     }
-    if (role === "member") {
-      const { person } = viewerOf(connection);
-      const reason = record.view((state) => notTheirs(state, person, kind, payload));
+    if (frame.t === "call") {
+      const viewer = viewerOf(connection);
+      const reason = record.view(
+        (state) =>
+          notWritten(state, viewer, kind, payload, names.own()) ??
+          (role === "member" ? notTheirs(state, viewer.person, kind, payload) : undefined),
+      );
       if (reason !== undefined) return { t: "answer", id, ok: false, reason };
     }
     if (kind === "task.file") {
@@ -2927,6 +2973,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const caller: Caller = {
           deviceId,
           ...(from && { from }),
+          cantWrite: (taskId) => {
+            const viewer = viewerOf(connection);
+            return record.view((state) => cantWrite(state, viewer, taskId, names.own()));
+          },
           host: connection.host,
           ...(localOwner && { localOwner: true }),
           ...(isOwners(scopes, deviceId) && { owner: true }),
@@ -3351,7 +3401,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   schedulePing();
 
   const unsubscribe = record.subscribe((event) => {
-    if (CHANGES_WHOSE.has(event.kind)) ownChats.clear();
+    if (event.kind === "task.created") chatsFrom = undefined;
     peopleChanged(event);
     if (event.kind === "bot.purged") {
       purged(event.payload);
