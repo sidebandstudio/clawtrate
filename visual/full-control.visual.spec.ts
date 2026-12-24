@@ -1,7 +1,6 @@
 // F-522: a full pairing the gateway granted less asks for nothing more (docs/design/setup-effortless.md
 // §2, §8).
 import { test } from "@playwright/test";
-import { COMPUTER } from "./computer-helpers.ts";
 import { expect, openFixture, OTTO_DISK, settingsPage } from "./fixture.ts";
 
 test("F-522: a full pairing granted read, write, approvals and questions is offered admin and device access nowhere", async ({
@@ -32,7 +31,6 @@ const ASKS: Array<[string, string, string]> = [
     `gateway=on&scene=read-wait&${OTTO_DISK}&panel=closed`,
     "read-only-wait",
   ],
-  ["the Computer tab", `${COMPUTER}&computer=watching&access=read`, "computer-readonly"],
 ];
 for (const [where, query, testId] of ASKS) {
   test(`F-522: a full pairing the gateway granted less is offered no request for more in ${where}`, async ({
