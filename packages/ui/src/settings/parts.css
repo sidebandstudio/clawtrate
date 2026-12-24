@@ -275,6 +275,12 @@ button.sp-row:focus-visible {
   text-overflow: ellipsis;
 }
 
+/* The open list of a choice in the row: a long name, such as an address, goes on to another line. */
+.sp-value > .b-menu {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .sp-chevron {
   flex: none;
   color: var(--text-faint);
