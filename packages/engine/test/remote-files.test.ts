@@ -182,7 +182,10 @@ async function relayTo(port: number) {
     },
   };
   server.on("connection", (machine, request) => {
-    const home = new WebSocket(`ws://127.0.0.1:${relay.to}${request.url}`);
+    // A ping goes through to the machine: the relay never answers one in its place.
+    const home = new WebSocket(`ws://127.0.0.1:${relay.to}${request.url}`, { autoPong: false });
+    home.on("ping", (value) => machine.readyState === WebSocket.OPEN && machine.ping(value));
+    machine.on("pong", (value) => home.readyState === WebSocket.OPEN && home.pong(value));
     const early: string[] = [];
     const on = (to: WebSocket, text: string, change: () => Change) => {
       const frame = JSON.parse(text) as Frame;

@@ -1369,6 +1369,12 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         answered(value) {
           if (link.closed || value !== link.asked || twoConnected(machineId)) return;
           options.foundTwo?.(machineId);
+          // What runs already may end, and a bot already on its way may arrive: nothing else.
+          for (const each of sockets.get(machineId) ?? []) {
+            if (each.moves?.sources.size === 0) endMoves(each);
+            else if (each.moves !== undefined) each.moves.bots = each.moves.sources.size;
+            for (const remote of each.sessions.values()) remote.retire();
+          }
           changed();
         },
         receive(body) {
