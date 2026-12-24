@@ -95,13 +95,16 @@ export function createDiscordStandIn() {
       const code = String(body.code);
       if (!people.has(code)) return new Response("{}", { status: 400 });
       bearers.set(`bearer-${code}`, code);
-      return Response.json({ access_token: `bearer-${code}`, scope: "identify" });
+      return Response.json({
+        access_token: `bearer-${code}`,
+        refresh_token: `renews-${code}`,
+        scope: "identify",
+      });
     }
     if (call === "GET /users/@me")
       return Response.json(
         people.get(bearers.get(headers.get("authorization")!.replace("Bearer ", ""))!),
       );
-    if (call === "POST /oauth2/token/revoke") return Response.json({});
     if (/^(PATCH|DELETE) \/webhooks\/[^/]+\/T\/messages\/@original$/.test(call))
       return method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({ id: "1" });
     if (/^POST \/webhooks\/[^/]+\/T$/.test(call)) return Response.json({ id: "2" });
