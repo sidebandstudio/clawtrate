@@ -6,6 +6,7 @@ import {
   chatsOwnModel,
   type ClawtrateState,
   type ConnectionState,
+  DEFAULT_MODEL,
   folderWords,
   type HelpCheck,
   type HelpCheckId,
@@ -13,6 +14,7 @@ import {
   type HelpOutcome,
   type HelpState,
   type HelpSubject,
+  parseModelRef,
 } from "@clawtrate/core";
 import { programNameOf } from "@clawtrate/engine/subscription-name";
 import type { FailureKind, HelpAnswer, HelpProgram } from "@clawtrate/engine/wire";
@@ -502,6 +504,23 @@ export function engineHelpChecks(
   ];
 }
 
+/**
+ * Whether the run was refused the model its bot is on now, which isn't its chat's own: a chat may
+ * have been given one of its own since.
+ */
+function refusedBotsModel(state: ClawtrateState, subject: HelpSubject | null) {
+  const { key = "", runId } = subject?.run ?? {};
+  const error = state.transcripts[key]?.runs.find((each) => each.id === runId)?.error;
+  const its = state.accounts.bindings.find((each) => each.botId === subject?.botId);
+  const chat = state.tasksByBot[subject?.botId ?? ""]?.find((each) => each.key === key);
+  const refused = error?.choice ?? DEFAULT_MODEL;
+  return (
+    error?.kind === "model-refused" &&
+    refused === its?.model &&
+    refused !== parseModelRef(chat?.modelOverride ?? "")?.model
+  );
+}
+
 export const HELP_COMMANDS = {
   async helpCheck(command, { client, clock }) {
     const held = client.state.help;
@@ -534,7 +553,9 @@ export const HELP_COMMANDS = {
                 helpViewer(client.state.connection),
                 client.state.bots.find((each) => each.id === subject?.botId),
                 {
-                  chatsModel: chatsOwnModel(client.state, subject?.botId, subject?.run?.key),
+                  chatsModel:
+                    chatsOwnModel(client.state, subject?.botId, subject?.run?.key) &&
+                    !refusedBotsModel(client.state, subject),
                   twoConnected: worksOnTwo(client.state, subject?.botId),
                 },
               ),

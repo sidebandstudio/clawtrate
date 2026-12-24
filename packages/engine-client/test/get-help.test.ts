@@ -405,6 +405,17 @@ describe("Get help on the engine", () => {
     await me.apply({ type: "setTaskModel", task, stamp: stamp(me.client), patch });
     await me.apply({ type: "sendMessage", key, text: "Again", mode: "auto", attachmentIds: [] });
     expect(await line(1)).toBe("Codex wouldn't run this chat's model.");
+    // The first run was refused the bot's, before the chat had one.
+    expect(await line(0)).toBe("Codex wouldn't run this bot's model.");
+    // The bot moves to the model the chat has of its own: the second run was refused the chat's.
+    await me.apply({
+      type: "setBotModel",
+      botId,
+      model: "gpt-b",
+      effort: null,
+      stamp: stamp(me.client),
+    });
+    expect(await line(1)).toBe("Codex wouldn't run this chat's model.");
   });
 
   it("#1649: a missing folder says the chat's own next step, with the path only where the chat has it", () => {
