@@ -1612,9 +1612,13 @@ export function Shell({
         keepFocus.current = true;
         setPanel(false);
       } else setWorkWide(false);
+      // Search and a picture opened larger would cover it. A dialog stays: it may hold typed words.
+      setSearchTerm("");
+      closePalette(false);
+      document.querySelector<HTMLElement>(".picture-viewer-close")?.click();
       if (settingsShown) onCloseSettings?.();
-      // With no card to go to, the keyboard that was in Work goes to the chat.
-      else if (closing && !opening.card) chatAsked.current = true;
+      // With no card to go to, the keyboard that was in Work or Search goes to the chat.
+      else if ((closing || searchOpen) && !opening.card) chatAsked.current = true;
       if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
