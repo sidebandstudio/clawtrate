@@ -34,7 +34,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
-import { GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
+import { GrantedBar, Select, useAnnouncer, useGranted } from "../bots/parts.tsx";
 import {
   canManage,
   DeleteRoutine,
@@ -1307,21 +1307,17 @@ export function RoutinesView({
                     </button>
                   ))}
                 </div>
-                <span className="r-filter" data-set={nav.bot !== null || undefined}>
-                  <select
-                    aria-label="Bots"
-                    value={nav.bot ?? ""}
-                    onChange={(event) => onNav({ ...nav, bot: event.target.value || null })}
-                  >
-                    <option value="">All bots</option>
-                    {botOptions.map((each) => (
-                      <option key={each.id} value={each.id}>
-                        {each.name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronIcon />
-                </span>
+                <Select
+                  label="Bots"
+                  labelShown={false}
+                  field={{ className: "r-filter", "data-set": nav.bot !== null || undefined }}
+                  value={nav.bot ?? ""}
+                  choices={[
+                    { value: "", label: "All bots" },
+                    ...botOptions.map((each) => ({ value: each.id, label: each.name })),
+                  ]}
+                  onChoose={(bot) => onNav({ ...nav, bot: bot || null })}
+                />
               </div>
             )}
             {store.omitted > 0 && (

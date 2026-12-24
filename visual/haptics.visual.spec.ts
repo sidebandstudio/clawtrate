@@ -14,6 +14,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -470,7 +471,7 @@ test.describe("trackpad feedback at each other moment", () => {
     await view.getByRole("button", { name: "Schedule", exact: true }).click();
     await row("Morning digest").locator(".r-row-main").click();
     const editor = page.getByTestId("routine-editor");
-    await editor.getByLabel("Repeats").selectOption({ label: "Choose days" });
+    await pickFrom(editor.getByLabel("Repeats"), "Choose days");
     await forget(page);
     const days = editor.getByRole("group", { name: "Days of the week" });
     await days.getByRole("button", { name: "Saturday" }).click();

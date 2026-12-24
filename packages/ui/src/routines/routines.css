@@ -415,7 +415,8 @@
   background: var(--bg-pane);
 }
 
-.r-view ul {
+/* Not a menu that opens on the page, which keeps its own inset. */
+.r-view ul:where(:not(.menu)) {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -614,6 +615,12 @@
   gap: var(--space-2);
   font-size: var(--text-sm);
   color: var(--text-muted);
+}
+
+/* A choice stands as tall as the fields beside it. */
+.r-dialog .b-select {
+  min-height: 48px;
+  padding-block: 0;
 }
 
 .r-inline .input,
@@ -817,52 +824,28 @@
   transform: none;
 }
 
-.r-filter {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+/* The filter by bot: a choice drawn as plain words beside the tabs. */
+.r-nav .b-select.r-filter {
   max-width: 40%;
-  height: 36px;
-  padding: 0 11px;
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
+  min-height: 36px;
+  padding-block: 0;
+  padding-inline: 11px 31px;
+  background: none;
   color: var(--text-muted);
 }
 
-.r-filter[data-set="true"] {
+.r-nav .b-select.r-filter[data-set="true"] {
   color: var(--text);
 }
 
-.r-filter select {
-  width: auto;
-  field-sizing: content;
-  min-width: 0;
-  max-width: 100%;
-  height: auto;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: inherit;
-  appearance: none;
-  cursor: pointer;
-  text-overflow: ellipsis;
+.r-nav .r-filter span {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
 }
 
-.r-filter .icon {
-  flex: none;
-  width: 14px;
-  height: 14px;
+.r-nav .r-filter .icon {
+  right: 11px;
   color: var(--text-faint);
-  transform: rotate(90deg);
-  pointer-events: none;
-}
-
-.r-filter:focus-within {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
 }
 
 /* Schedule and History: rows by day, on the page itself, a hairline between them. */
@@ -1626,7 +1609,7 @@
 }
 
 @media (hover: hover) {
-  .r-filter:hover,
+  .r-nav .b-select.r-filter:hover,
   .r-tabs button:hover {
     color: var(--text);
   }
@@ -1784,8 +1767,11 @@
     font-size: 14px;
   }
 
-  .r-filter {
+  .r-nav .b-select.r-filter {
     max-width: calc(100% - 228px);
+  }
+
+  .r-nav .r-filter span {
     font-size: 13px;
   }
 
@@ -1900,7 +1886,7 @@
     font-size: 13px;
   }
 
-  .r-filter {
+  .r-nav .b-select.r-filter {
     max-width: calc(100% - 190px);
   }
 

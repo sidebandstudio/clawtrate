@@ -15,6 +15,7 @@ import type {
 import { fieldsOf, MAX_ROUTINE_TEXT_CHARS } from "../packages/core/src/index.ts";
 import { schedule, seedBot, seedCommand, seedRoutine } from "./seed.ts";
 import { ownEngine } from "./own-engine.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 const url = ownEngine();
 const NY = "America/New_York";
@@ -207,15 +208,17 @@ test("F-189 F-354: a routine made in the form is on the engine as written, and w
   const name = "Cedar made here";
   await openRoutines(page);
   await view(page).getByTestId("new-routine").click();
-  await editor(page).getByLabel("Bot").selectOption({ label: "Holly" });
+  await pickFrom(editor(page).getByLabel("Bot"), "Holly");
   await editor(page).getByText("More", { exact: true }).click();
-  await expect(editor(page).getByRole("combobox", { name: "Runs in" })).toHaveValue("isolated");
+  await expect(editor(page).getByLabel("Runs in")).toHaveAccessibleName(
+    "Runs in: A new task each run",
+  );
   await expect(editor(page)).toContainText("Creating it doesn't run it.");
-  await editor(page).getByLabel("Bot").selectOption({ label: "Cedar" });
+  await pickFrom(editor(page).getByLabel("Bot"), "Cedar");
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("Say hello");
-  await editor(page).getByLabel("Repeats").selectOption({ label: "Every few hours or minutes" });
-  await editor(page).getByLabel("Every").fill("5");
+  await pickFrom(editor(page).getByLabel("Repeats"), "Every few hours or minutes");
+  await editor(page).getByLabel("Every", { exact: true }).fill("5");
   const before = Date.now();
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
@@ -246,8 +249,8 @@ test("F-196: a new routine for a bot whose routines run on London time is saved 
   const name = "Hawthorn made here";
   await openRoutines(page);
   await view(page).getByTestId("new-routine").click();
-  await editor(page).getByLabel("Bot").selectOption({ label: "Hawthorn" });
-  await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/London");
+  await pickFrom(editor(page).getByLabel("Bot"), "Hawthorn");
+  await expect(editor(page).getByLabel("Time zone")).toHaveAccessibleName("Time zone: London");
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("Say hello");
   await save(page).click();
@@ -255,7 +258,7 @@ test("F-196: a new routine for a bot whose routines run on London time is saved 
   const [made] = await named(botId, name);
   expect(made?.schedule).toMatchObject({ kind: "cron", expr: "0 8 * * 1-5", tz: "Europe/London" });
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
-  await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/London");
+  await expect(editor(page).getByLabel("Time zone")).toHaveAccessibleName("Time zone: London");
 });
 
 test("F-196: a cron expression typed in the form is saved in the zone chosen for it", async ({
@@ -265,14 +268,14 @@ test("F-196: a cron expression typed in the form is saved in the zone chosen for
   const name = "Wisteria typed";
   await openRoutines(page);
   await view(page).getByTestId("new-routine").click();
-  await editor(page).getByLabel("Bot").selectOption({ label: "Wisteria" });
+  await pickFrom(editor(page).getByLabel("Bot"), "Wisteria");
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("Say hello");
-  await editor(page).getByLabel("Repeats").selectOption({ label: "Once" });
+  await pickFrom(editor(page).getByLabel("Repeats"), "Once");
   await editor(page).getByText("More", { exact: true }).click();
   await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
-  await editor(page).getByLabel("Time zone").selectOption("Europe/Paris");
-  await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/Paris");
+  await pickFrom(editor(page).getByLabel("Time zone"), "Paris");
+  await expect(editor(page).getByLabel("Time zone")).toHaveAccessibleName("Time zone: Paris");
   await expect(editor(page).getByTestId("preview")).toContainText(" at 8:00 AM");
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
@@ -288,7 +291,7 @@ test("F-189: a create whose answer never came is checked, and saving again never
   const name = "Laurel landed late";
   await openRoutines(page);
   await view(page).getByTestId("new-routine").click();
-  await editor(page).getByLabel("Bot").selectOption({ label: "Laurel" });
+  await pickFrom(editor(page).getByLabel("Bot"), "Laurel");
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("Say hello");
   const late = bridge.holdLate("createRoutine");
@@ -318,7 +321,7 @@ test("F-195: a schedule that never runs is refused before it is sent, and keeps 
   const name = "Myrtle never";
   await openRoutines(page);
   await view(page).getByTestId("new-routine").click();
-  await editor(page).getByLabel("Bot").selectOption({ label: "Myrtle" });
+  await pickFrom(editor(page).getByLabel("Bot"), "Myrtle");
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("Say hello");
   await editor(page).locator("summary", { hasText: "More" }).click();
@@ -336,7 +339,7 @@ test("F-195: the form keeps schedules five minutes apart", async ({ page }) => {
   const name = "Poppy too often";
   await openRoutines(page);
   await view(page).getByTestId("new-routine").click();
-  await editor(page).getByLabel("Bot").selectOption({ label: "Poppy" });
+  await pickFrom(editor(page).getByLabel("Bot"), "Poppy");
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("Say hello");
   await editor(page).locator("summary", { hasText: "More" }).click();
@@ -402,7 +405,7 @@ test("F-189: Once writes the chosen time in this device's zone as an instant", a
   const made = await seedRoutine(url(), { botId, name: "Violet becomes once", schedule: HOURLY });
   await openPage(page, made.name);
   await view(page).getByRole("button", { name: "Edit", exact: true }).click();
-  await editor(page).getByLabel("Repeats").selectOption({ label: "Once" });
+  await pickFrom(editor(page).getByLabel("Repeats"), "Once");
   await expect(editor(page).getByLabel("Time zone")).toHaveCount(0);
   await editor(page).getByLabel("Date", { exact: true }).fill("2035-01-01");
   await editor(page).getByLabel("Time", { exact: true }).fill("09:00");
@@ -533,7 +536,7 @@ test("F-189: a save in doubt with a long instruction is found as saved, after a 
   const name = "Sedge long";
   await openRoutines(page);
   await view(page).getByTestId("new-routine").click();
-  await editor(page).getByLabel("Bot").selectOption({ label: "Sedge" });
+  await pickFrom(editor(page).getByLabel("Bot"), "Sedge");
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill(long);
   const late = bridge.holdLate("createRoutine");
@@ -572,7 +575,7 @@ test("F-189: an editor opened from one bot's read checks a routine the whole lis
   const made = await seedRoutine(url(), { botId, name, schedule: HOURLY });
   await expect(view(page).getByTestId("routines-omitted")).toBeVisible();
   await expect(row(page, name)).toHaveCount(0);
-  await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Ninebark" });
+  await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Ninebark");
   await row(page, name).locator(".r-row-main").click();
   await page
     .getByTestId("routine-editor")
@@ -758,12 +761,12 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
   await view(page).getByRole("button", { name: "Use the Reading roundup template" }).click();
   // The template fills the form; nothing is made until Create.
   await expect(editor(page).getByLabel("Name")).toHaveValue("Reading roundup");
-  await expect(editor(page).getByLabel("Repeats")).toHaveValue("weekly");
+  await expect(editor(page).getByLabel("Repeats")).toHaveAccessibleName("Repeats: Weekly");
   expect(await named(botId, "Reading roundup")).toEqual([]);
-  await editor(page).getByLabel("Bot").selectOption({ label: "Lupin" });
+  await pickFrom(editor(page).getByLabel("Bot"), "Lupin");
   const name = "Lupin reading roundup";
   await editor(page).getByLabel("Name").fill(name);
-  await editor(page).getByLabel("Repeats").selectOption({ label: "Choose days" });
+  await pickFrom(editor(page).getByLabel("Repeats"), "Choose days");
   await editor(page).getByRole("button", { name: "Monday" }).click();
   await expect(editor(page).getByTestId("preview")).toHaveText(
     /^Next run · (Mon|Wed) \w{3} \d{1,2} at 5:00 PM/u,
@@ -910,14 +913,14 @@ test("F-196: a time-zone change asks again when an unlisted routine would be cha
     schedule: cron("30 17 * * 1-5", "Europe/London"),
   });
   await openRoutines(page);
-  await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Juniperus" });
+  await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Juniperus");
   const line = view(page).getByTestId("routines-zone");
   await expect(line).toContainText("Mixed:");
   await expect(line).toContainText("New York");
   await expect(line).toContainText("London");
   await line.getByRole("button", { name: "Change…" }).click();
   const dialog = page.getByTestId("routines-zone-dialog");
-  await dialog.getByLabel("Time zone").selectOption("Asia/Tokyo");
+  await pickFrom(dialog.getByLabel("Time zone"), "Tokyo (Asia/Tokyo)");
   const three = await seedRoutine(url(), {
     botId,
     name: "Juniperus c",
@@ -958,11 +961,11 @@ test("F-196: an unanswered zone write is read back before reporting its outcome"
     schedule: schedule({ kind: "cron", expr: "0 9 * * *", tz: NY }),
   });
   await openRoutines(page);
-  await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Rushes" });
+  await pickFrom(view(page).getByRole("button", { name: /^Bots: / }), "Rushes");
   const line = view(page).getByTestId("routines-zone");
   await line.getByRole("button", { name: "Change…" }).click();
   const dialog = page.getByTestId("routines-zone-dialog");
-  await dialog.getByLabel("Time zone").selectOption("Asia/Tokyo");
+  await pickFrom(dialog.getByLabel("Time zone"), "Tokyo (Asia/Tokyo)");
   const write = bridge.holdCommand("updateRoutine", true);
   await dialog.getByRole("button", { name: "Save" }).click();
   const reply = await write;

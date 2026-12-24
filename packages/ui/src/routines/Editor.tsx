@@ -20,7 +20,7 @@ import { useBridge } from "../bridge.tsx";
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { Note } from "../bots/parts.tsx";
+import { Note, Select } from "../bots/parts.tsx";
 import {
   draftOf,
   AT_A_TIME,
@@ -589,7 +589,6 @@ export function Editor({
   const tzField = zoned && (
     <Field id="e-tz" label="Time zone" error={undefined}>
       <ZoneSelect
-        className="b-select"
         id="e-tz"
         value={draft.tz}
         botName={botName}
@@ -666,23 +665,20 @@ export function Editor({
         <div className="r-pair">
           <div className="r-field">
             <label htmlFor="e-when">Repeats</label>
-            <select
-              className="b-select"
-              id="e-when"
-              data-field="when"
-              data-b-focus={theirs ? "" : undefined}
+            <Select
+              label="Repeats"
+              labelShown={false}
+              field={{
+                id: "e-when",
+                "data-field": "when",
+                "data-b-focus": theirs ? "" : undefined,
+                ...(errors.when ? { "aria-invalid": true } : {}),
+              }}
+              {...(errors.when ? { describedBy: "e-when-error" } : {})}
               value={draft.when}
-              onChange={(event) =>
-                setDraft((each) => withKind(each, event.target.value as WhenKind))
-              }
-              {...described("when")}
-            >
-              {SCHEDULE_KINDS.map(([kind, label]) => (
-                <option key={kind} value={kind}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              choices={SCHEDULE_KINDS.map(([kind, label]) => ({ value: kind, label }))}
+              onChoose={(kind) => setDraft((each) => withKind(each, kind as WhenKind))}
+            />
           </div>
           {draft.when === "every" ? (
             <div className="r-field">
@@ -696,15 +692,17 @@ export function Editor({
                   value={draft.count}
                   onChange={(event) => set({ count: event.target.value })}
                 />
-                <select
-                  className="b-select r-unit"
-                  aria-label="Unit"
+                <Select
+                  label="Unit"
+                  labelShown={false}
+                  field={{ className: "r-unit" }}
                   value={draft.unit}
-                  onChange={(event) => set({ unit: event.target.value as Draft["unit"] })}
-                >
-                  <option value="minutes">minutes</option>
-                  <option value="hours">hours</option>
-                </select>
+                  choices={[
+                    { value: "minutes", label: "minutes" },
+                    { value: "hours", label: "hours" },
+                  ]}
+                  onChoose={(unit) => set({ unit: unit as Draft["unit"] })}
+                />
               </div>
             </div>
           ) : (
@@ -792,18 +790,14 @@ export function Editor({
         )}
         {mode.mode === "new" ? (
           <Field id="e-target" label="Runs in" error={undefined}>
-            <select
-              className="b-select"
-              id="e-target"
+            <Select
+              label="Runs in"
+              labelShown={false}
+              field={{ id: "e-target" }}
               value={draft.target}
-              onChange={(event) => set({ target: event.target.value as Draft["target"] })}
-            >
-              {ENGINE_TARGETS.map(([value, words]) => (
-                <option key={value} value={value}>
-                  {words}
-                </option>
-              ))}
-            </select>
+              choices={ENGINE_TARGETS.map(([value, words]) => ({ value, label: words }))}
+              onChoose={(target) => set({ target: target as Draft["target"] })}
+            />
           </Field>
         ) : (
           <div className="r-field">
@@ -911,22 +905,16 @@ export function Editor({
                 <Field id="e-bot" label="Bot" error={undefined}>
                   <span className="r-bot-pick">
                     {bot && <Avatar bot={bot} />}
-                    <select
-                      className="b-select"
-                      id="e-bot"
+                    <Select
+                      label="Bot"
+                      labelShown={false}
+                      field={{ id: "e-bot" }}
                       value={draft.botId}
-                      onChange={(event) =>
-                        setDraft((each) =>
-                          forBot(each, event.target.value, store.routines, complete),
-                        )
+                      choices={offered.map((each) => ({ value: each.id, label: each.name }))}
+                      onChoose={(botId) =>
+                        setDraft((each) => forBot(each, botId, store.routines, complete))
                       }
-                    >
-                      {offered.map((each) => (
-                        <option key={each.id} value={each.id}>
-                          {each.name}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </span>
                 </Field>
               ) : (
