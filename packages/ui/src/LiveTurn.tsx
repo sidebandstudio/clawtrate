@@ -32,9 +32,10 @@ import {
   type RunRawRead,
   type Transcript,
 } from "@clawtrate/core";
-import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { LiveCutNotice, PersonText } from "./whole-text.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { CardEnvContext } from "./cards/context.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
 import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
@@ -65,6 +66,7 @@ import { MessageWords } from "./MessageBoundary.tsx";
 import { MessageUnit, useMessageEnv, useMessageTranscript } from "./Messages.tsx";
 import { BriefReply } from "./brief/BriefReply.tsx";
 import { drawnBrief } from "./brief/words.ts";
+import { failedRunOffer, RunNow, type RunNowParts } from "./routines/RunNow.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { isElses, takesChats } from "./whose.ts";
@@ -393,13 +395,20 @@ export const RunEnding = memo(function RunEnding(props: {
   taskKey: string;
 }) {
   const bots = useClawtrateSelector((s) => s.bots);
-  const { run } = props;
+  const { run, transcript } = props;
+  const routineId = transcript.items.find((item) => item.id === run.anchorItemId)?.routineId;
+  const card =
+    routineId === undefined ? (
+      <RunEndingCard {...props} />
+    ) : (
+      <RoutineRunEnding {...props} routineId={routineId} />
+    );
   const ended =
     (run.state === "completed" || run.state === "failed") && (run.handoffs?.length ?? 0) > 0;
-  if (!ended) return <RunEndingCard {...props} />;
+  if (!ended) return card;
   return (
     <>
-      <RunEndingCard {...props} />
+      {card}
       <div className="turn-note" data-testid="handoff-note" data-run={run.id}>
         <span aria-hidden="true" />
         <HandoffList lines={handoffLines(run.handoffs!, nameOfBot(bots), "ended")} />
@@ -407,6 +416,31 @@ export const RunEnding = memo(function RunEnding(props: {
     </>
   );
 });
+
+/** How a routine's run ended: it offers Run now, where a person's message is sent again. */
+function RoutineRunEnding({
+  routineId,
+  ...props
+}: Omit<Parameters<typeof RunEndingCard>[0], "runNow"> & { routineId: string }) {
+  const announce = useAnnounce();
+  const env = useContext(CardEnvContext);
+  const { run } = props;
+  return (
+    <RunNow
+      routineId={routineId}
+      offers={(routines, connection) =>
+        failedRunOffer(routineId, run.startedAt ?? run.endedAt ?? 0, routines, connection)
+      }
+      announce={announce}
+      taskKey={props.taskKey}
+      connected={env?.connected === true}
+      onOpenTask={env?.openTask ?? undefined}
+      look="primary"
+    >
+      {(runNow) => <RunEndingCard {...props} runNow={runNow} />}
+    </RunNow>
+  );
+}
 
 /**
  * How a run ended, where the transcript says more than its text: the stop
@@ -417,11 +451,14 @@ function RunEndingCard({
   bot,
   transcript,
   taskKey,
+  runNow,
 }: {
   run: Run;
   bot: Bot;
   transcript: Transcript;
   taskKey: string;
+  /** On a routine's run, in place of every way to send its message again. */
+  runNow?: RunNowParts;
 }) {
   const bridge = useBridge();
   const announce = useAnnounce();
@@ -550,8 +587,8 @@ function RunEndingCard({
   if (ending.kind === "stopped" && (run.restarted || restart) && restart?.kind !== "resumed") {
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.
-    const messageId =
-      (restart === undefined || restart.sendAgain) && !elses ? run.anchorItemId : null;
+    const again = restart === undefined || restart.sendAgain;
+    const messageId = again && !elses && !runNow ? run.anchorItemId : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = (pastWeek = false) => {
       if (behind || !messageId) return;
@@ -583,7 +620,9 @@ function RunEndingCard({
                 </button>
               </>
             )}
+            {again && runNow?.plain && <> {runNow.plain}</>}
           </p>
+          {again && runNow?.under}
           {restart?.lines.map((line) => (
             <p key={line} data-testid="restart-line">
               {line}
@@ -763,12 +802,9 @@ function RunEndingCard({
   // On the engine, Try again sends the run's own message again, with its links and files, from
   // what the engine holds: what this device still holds of it doesn't matter there.
   const again = connection?.engine === true && run.anchorItemId ? run.anchorItemId : null;
-  const resend: Resend | null = elses
-    ? null
-    : again === null
-      ? planned.resend
-      : { kind: "again", messageId: again };
-  const retry = again === null && !othersChat ? planned.retry : null;
+  const resend: Resend | null =
+    elses || runNow ? null : again === null ? planned.resend : { kind: "again", messageId: again };
+  const retry = again === null && !othersChat && !runNow ? planned.retry : null;
   if (resentAway) return null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
   const tryAgain = (pastWeek = false) => {
@@ -858,6 +894,8 @@ function RunEndingCard({
           </p>
         )}
         {retries && refusedAtLimit}
+        {retries && runNow?.button && <div className="fr-acts">{runNow.button}</div>}
+        {retries && runNow?.under}
         {(retries
           ? resend !== null && !refusing
           : (connection.canManage && runsComputer(connection)) || askHelp) && (
@@ -895,6 +933,7 @@ function RunEndingCard({
         accounts={accounts}
         connection={connection}
         help={askHelp}
+        runNow={runNow}
         retry={
           resend
             ? {
@@ -1010,6 +1049,8 @@ function RunEndingCard({
   // A refused model leads with Change model: the same one sent again is refused again.
   const tryFirst =
     !refused && !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
+  // A way that leads (a refused model) stays the card's first choice, not Try again or Run now.
+  const retryIsFirst = error.retryLeads && (tryFirst || ways.length === 0);
   const wayButton = (way: (typeof ways)[number]) => (
     <button
       key={way}
@@ -1076,6 +1117,7 @@ function RunEndingCard({
           if (
             notRun &&
             !othersChat &&
+            !runNow &&
             (again !== null || retry?.kind === "retained" || retry?.kind === "again")
           )
             void bridge.send({
@@ -1190,7 +1232,9 @@ function RunEndingCard({
           The full text of this message isn't available here. To try again, send it again in full.
         </p>
       )}
+      {runNow?.under}
       {(resend ||
+        runNow?.button ||
         openRules ||
         showDetails ||
         helpable ||
@@ -1230,10 +1274,7 @@ function RunEndingCard({
               type="button"
               className="button"
               data-size="sm"
-              // A way that leads (a refused model) stays the card's first choice.
-              data-variant={
-                error.retryLeads && (tryFirst || ways.length === 0) ? "primary" : undefined
-              }
+              data-variant={retryIsFirst ? "primary" : undefined}
               disabled={
                 changingComputerUse ||
                 retrying ||
@@ -1245,6 +1286,7 @@ function RunEndingCard({
               Try again
             </button>
           )}
+          {retryIsFirst ? runNow?.button : runNow?.plain}
           {openRules && (
             <button
               type="button"
