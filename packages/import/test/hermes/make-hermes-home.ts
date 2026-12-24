@@ -132,6 +132,8 @@ const marked = (parts: unknown) => `\u0000json:${JSON.stringify(parts)}`;
  */
 export function makeStateDatabase(path: string, version = 35): void {
   const db = hermesDatabase(path, version);
+  // In one go: each row by itself is a write to the disk of its own.
+  db.exec("BEGIN");
   const session = db.prepare(
     "INSERT INTO sessions (id, source, chat_type, started_at, ended_at, title, archived) VALUES (?, ?, ?, ?, ?, ?, ?)",
   );
@@ -258,6 +260,7 @@ export function makeStateDatabase(path: string, version = 35): void {
     );
   db.exec(`CREATE TABLE oauth_tokens (provider TEXT, token TEXT);
            INSERT INTO oauth_tokens VALUES ('google', '${DECOY}');`);
+  db.exec("COMMIT");
   db.close();
 }
 
