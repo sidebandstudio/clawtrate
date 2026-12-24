@@ -2200,6 +2200,10 @@ it("#5392: a single event's times come with the offset of the zone it was made i
     "2026-12-29T15:00:00Z",
     "2026-12-29T16:00:00Z",
   ]);
+  // So does a time without an offset, which could be any instant, and a date alone.
+  expect(
+    await times(at("2026-12-29T15:00:00", "Asia/Tokyo"), at("2026-12-29", "Asia/Tokyo")),
+  ).toEqual(["2026-12-29T15:00:00", "2026-12-29"]);
 });
 
 it("#5392: the times of a calendar read reach Google as the same instants, also where clocks change", async () => {

@@ -118,11 +118,12 @@ const when = (value: unknown) => {
 };
 /**
  * The same of a single event, which Google gives in UTC with the time zone it was made in beside it:
- * as that zone's clock shows it, with its offset, like the times of a list.
+ * as that zone's clock shows it, with its offset. One that says no offset stays as it is.
  */
 const whenThere = (value: unknown) => {
   const { dateTime, timeZone } = record(value);
   if (typeof dateTime !== "string" || typeof timeZone !== "string") return when(value);
+  if (!/(?:Z|[+-]\d\d:\d\d)$/i.test(dateTime)) return when(value);
   try {
     const at = new Date(dateTime);
     const zone = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" })
