@@ -15,7 +15,7 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -1733,38 +1733,47 @@ it("#4187: files read in the bot's own folder close nothing", async () => {
   expect(f.calls(turnId)[0]!.status).toBe("completed");
 });
 
-it("#4187: a file the person or another bot of theirs gave the bot closes nothing, and one that someone else may have given does", async () => {
-  /** Whether the accounts stay open once the bot's call `title` came to `detail`. */
-  const stays = async (team: boolean, title: string, detail: string, imported = false) => {
-    const { f, linked } = await atWork({ team });
-    const folder = join(f.before().botsRoot, linked.botId);
-    const { hash, size } = addReferenceFile(folder, "rota.md", "Noor rows on Monday.", []);
-    f.record.giveReference(linked.botId, "rota.md", T0, hash, size, [], imported);
-    const call = { type: "work", id: "file", kind: "tool_call", title, detail } as const;
-    const reads = title === "Read" ? { reads: [detail] } : {};
-    const { turnId } = f.ask(linked, [{ ...call, ...reads, status: "completed" }, calendar()]);
-    await vi.waitFor(() => expect(f.calls(turnId).length + f.requests(turnId).length).not.toBe(0));
-    const asked = f.requests(turnId).length > 0;
-    if (asked) await f.press(turnId, "allow_request");
-    await f.over(turnId);
-    expect(f.calls(turnId)[0]!.status).toBe(asked ? "completed" : "failed");
-    return asked;
-  };
-  const files = ["references/rota.md", "received/tides.md", "/bots/Otto/References/rota.md"];
-  for (const file of files) {
-    expect(await stays(false, "Read", file)).toBe(true);
-    expect(await stays(true, "Read", file)).toBe(false);
-  }
-  // Its own notes stay its own, and a list of names shows no words.
-  expect(await stays(true, "Read", "notes/references.md")).toBe(true);
-  expect(await stays(true, "Glob", "references/*")).toBe(true);
-  // A search says none of the files it read.
-  expect(await stays(false, "Grep", "Monday")).toBe(true);
-  expect(await stays(true, "Grep", "Monday")).toBe(false);
-  // Nobody knows who wrote what came with an imported bot.
-  expect(await stays(false, "Read", "references/rota.md", true)).toBe(false);
-  expect(await stays(false, "Read", "notes.md", true)).toBe(true);
-  expect(await stays(false, "Grep", "Monday", true)).toBe(false);
+describe("a file the bot looks at", () => {
+  const ALONE = {};
+  const TEAM = { team: true };
+  const IMPORTED = { imported: true };
+  it.each([
+    ["Read", "references/rota.md", ALONE, "nothing"],
+    ["Read", "received/tides.md", ALONE, "nothing"],
+    ["Grep", "Monday", ALONE, "nothing"],
+    // Anyone else on the engine may have given it.
+    ["Read", "references/rota.md", TEAM, "the accounts"],
+    ["Read", "received/tides.md", TEAM, "the accounts"],
+    ["Read", "/bots/Otto/References/rota.md", TEAM, "the accounts"],
+    // A search says none of the files it read.
+    ["Grep", "Monday", TEAM, "the accounts"],
+    // Its own notes stay its own, and a list of names shows no words.
+    ["Read", "notes/references.md", TEAM, "nothing"],
+    ["Glob", "references/*", TEAM, "nothing"],
+    // Nobody knows who wrote what came with an imported bot.
+    ["Read", "references/rota.md", IMPORTED, "the accounts"],
+    ["Grep", "Monday", IMPORTED, "the accounts"],
+    ["Read", "notes.md", IMPORTED, "nothing"],
+  ] as [string, string, { team?: true; imported?: true }, string][])(
+    "#4187: %s of %s closes, with %j, %s",
+    async (title, detail, { imported = false, ...options }, closes) => {
+      const { f, linked } = await atWork(options);
+      const folder = join(f.before().botsRoot, linked.botId);
+      const { hash, size } = addReferenceFile(folder, "rota.md", "Noor rows on Monday.", []);
+      f.record.giveReference(linked.botId, "rota.md", T0, hash, size, [], imported);
+      const call = { type: "work", id: "file", kind: "tool_call", title, detail } as const;
+      const reads = title === "Read" ? { reads: [detail] } : {};
+      const { turnId } = f.ask(linked, [{ ...call, ...reads, status: "completed" }, calendar()]);
+      await vi.waitFor(() =>
+        expect(f.calls(turnId).length + f.requests(turnId).length).not.toBe(0),
+      );
+      const asked = f.requests(turnId).length > 0;
+      expect(asked).toBe(closes === "nothing");
+      if (asked) await f.press(turnId, "allow_request");
+      await f.over(turnId);
+      expect(f.calls(turnId)[0]!.status).toBe(asked ? "completed" : "failed");
+    },
+  );
 });
 
 it("#4187: someone else who wrote in the chat closes the accounts there", async () => {
