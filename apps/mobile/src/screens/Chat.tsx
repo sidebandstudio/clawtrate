@@ -1967,10 +1967,19 @@ export function Chat({
   const line = { bot, onScreen: lineOnScreen };
   // What a run's ending acts in: one object while the task, its bot and the gateway stay.
   const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
-  const ending = endingEnv([task.key, bot.id, bot.name, opened, task.effort ?? null], () => ({
-    env: { taskKey: task.key, botId: bot.id, bot: bot.name, opened },
-    effort: task.effort ? redactExcerpt(task.effort) : null,
-  }));
+  const ending = endingEnv(
+    [task.key, bot.id, bot.name, opened, task.effort ?? null, !onOpenTask],
+    () => ({
+      env: {
+        taskKey: task.key,
+        botId: bot.id,
+        bot: bot.name,
+        opened,
+        onOpenTask: onOpenTask && ((target) => onOpen({ ...target, runId: null })),
+      },
+      effort: task.effort ? redactExcerpt(task.effort) : null,
+    }),
+  );
 
   // Each draw keeps only the rows it draws: one with none lets go of every row, and of every card's
   // view.

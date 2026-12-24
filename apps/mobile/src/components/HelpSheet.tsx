@@ -4,8 +4,9 @@
 // again asks the engine again, and so does the connection coming or going. A check's repair is the
 // one the phone can make itself: Reconnect, its program's install, its sign-in by code, or the bot's
 // Runs on; a moved folder is confirmed on the computer. Where this person can't make the repair,
-// the engine client's sentence for who can, or where, stands in its place. Closing drops what it
-// found, as the Mac's does.
+// the engine client's sentence for who can, or where, stands in its place. Under the checks, a bot
+// that can answer may be asked to fix the problem (`help-ask.ts`): its new chat opens in the
+// sheet's place. Closing drops what it found, as the Mac's does.
 import type {
   ClawtrateState,
   EngineAgentKind,
@@ -48,6 +49,7 @@ import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { AccessibilityInfo, Linking, Modal } from "react-native";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
 import { machineName } from "../../../../packages/ui/src/format.ts";
+import { helpAsk, HELP_ASK_WORDS } from "../../../../packages/ui/src/help-ask.ts";
 import {
   agentOf,
   fixLabel,
@@ -124,7 +126,16 @@ const signInRecord = (state: ClawtrateState, account: string) => {
       };
 };
 
-export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose: () => void }) {
+export function HelpSheet({
+  subject,
+  onClose,
+  onOpenTask,
+}: {
+  subject: HelpSubject;
+  onClose: () => void;
+  /** Opens a chat in the sheet's place; with none, no bot is offered to ask. */
+  onOpenTask?: ((target: { botId: string; key: string }) => void) | undefined;
+}) {
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
   const { send, redactExcerpt } = useRuntime();
@@ -139,6 +150,15 @@ export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose:
   /** Set the moment a code goes: a second press sends nothing. */
   const codeSent = useRef(false);
   const closing = useRef(false);
+  // Gone without Close too: what is answered after opens nothing.
+  useEffect(() => {
+    closing.current = false;
+    return () => void (closing.current = true);
+  }, []);
+  /** Set the moment Ask goes: a second press makes no second chat. */
+  const asked = useRef(false);
+  const [asking, setAsking] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
   const checkAgain = () => void send({ type: "helpCheck" }).catch(() => {});
   const stop = (key: string) =>
     void send({ type: "stopAgentSignIn", ...signInOf(key), away: true }).catch(() => {});
@@ -265,6 +285,43 @@ export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose:
       stop(held.key);
     });
   };
+  // A moved folder is confirmed only on the computer, in Settings.
+  const offeredFix = ({ fix }: HelpCheck) =>
+    fix === "reconnect" ||
+    fix === "install" ||
+    fix === "sign-in" ||
+    (fix === "subscription" && bot !== undefined)
+      ? fix
+      : undefined;
+  const fixable = (help?.checks ?? []).some((check) => offeredFix(check) !== undefined);
+  const taker = onOpenTask ? helpAsk(state) : null;
+  // The person's own message, in a new chat with the bot. Closed meanwhile, the chat waits in the
+  // list.
+  const ask = () => {
+    if (busy || asked.current || taker === null || taker === "none") return;
+    const to = taker.bot.id;
+    asked.current = true;
+    setAsking(true);
+    setRefused(null);
+    void send({ type: "createTask", botId: to, text: taker.text, label: null })
+      .then(
+        ({ key }) => {
+          if (closing.current) return;
+          close();
+          onOpenTask?.({ botId: to, key });
+        },
+        (failure: unknown) => {
+          const words = refusalWords(failure, redactExcerpt);
+          setRefused(words);
+          AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+        },
+      )
+      .finally(() => {
+        asked.current = false;
+        setAsking(false);
+      });
+  };
+  const status = busy ? HELP_WORDS.checking : refused;
   const muted = foregroundStyle(c["text-muted"]);
   const note = (words: string, color: ColorToken = "text-muted") => (
     <UIText modifiers={[font({ textStyle: "subheadline" }), foregroundStyle(c[color])]}>
@@ -372,27 +429,20 @@ export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose:
             <Section
               header={<UIText modifiers={[muted]}>{HELP_WORDS.engineLead}</UIText>}
               footer={
-                busy ? (
+                status === null ? undefined : (
                   <UIText testID="help-status" modifiers={[muted]}>
-                    {HELP_WORDS.checking}
+                    {status}
                   </UIText>
-                ) : undefined
+                )
               }
               modifiers={[listRowBackground(c["bg-bubble"])]}
             >
               {(help?.checks ?? []).map((check, index) => {
                 const mark = MARKS[check.outcome];
                 const from = HELP_WORDS.from(check.source);
-                const { fix, account } = check;
+                const { account } = check;
                 const held = doing !== null && doing.key === account ? doing : null;
-                // A moved folder is confirmed only on the computer, in Settings.
-                const offered =
-                  fix === "reconnect" ||
-                  fix === "install" ||
-                  fix === "sign-in" ||
-                  (fix === "subscription" && bot !== undefined)
-                    ? fix
-                    : undefined;
+                const offered = offeredFix(check);
                 const agent = account === undefined ? "" : agentOf(account);
                 const spoken = [check.line, check.instead, check.reason, from].filter(Boolean);
                 return (
@@ -442,6 +492,27 @@ export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose:
                 );
               })}
             </Section>
+            {taker === null ? null : (
+              <Section modifiers={[listRowBackground(c["bg-bubble"])]}>
+                {taker === "none" ? (
+                  <UIText testID="help-ask-none" modifiers={[muted]}>
+                    {HELP_ASK_WORDS.none(fixable)}
+                  </UIText>
+                ) : (
+                  // The sheet's one main button only where no check has a repair of its own.
+                  <Button
+                    testID="help-ask"
+                    label={HELP_ASK_WORDS.ask(taker.bot.name)}
+                    onPress={ask}
+                    modifiers={[
+                      buttonStyle(fixable ? "bordered" : "borderedProminent"),
+                      disabled(busy || asking),
+                      tint(c.accent),
+                    ]}
+                  />
+                )}
+              </Section>
+            )}
           </List>
         </Host>
         {choosing && bot ? (

@@ -48,8 +48,17 @@ import { HelpSheet } from "./HelpSheet.tsx";
 import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
 
-/** What an ending acts in: the task, its bot's id and name, and the gateway the chat was opened on. */
-export type EndingEnv = { taskKey: string; botId: string; bot: string; opened: GatewayStamp };
+/**
+ * What an ending acts in: the task, its bot's id and name, the gateway the chat was opened on, and
+ * how Get help opens the chat it made, where the chat can open another.
+ */
+export type EndingEnv = {
+  taskKey: string;
+  botId: string;
+  bot: string;
+  opened: GatewayStamp;
+  onOpenTask?: ((target: { botId: string; key: string }) => void) | undefined;
+};
 
 /** The stop's note, or a finish that beat Stop: 13 points of muted text after the run's mark. */
 export function StopNote({ row }: { row: StopNoteRow }) {
@@ -459,6 +468,7 @@ export function TurnError({
         <HelpSheet
           subject={{ botId: env.botId, run: { key: env.taskKey, runId: row.runId } }}
           onClose={() => setHelpOpen(false)}
+          onOpenTask={env.onOpenTask}
         />
       )}
     </View>
