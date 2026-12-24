@@ -41,6 +41,7 @@ import {
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
+import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 import { Creature } from "../src/components/Creature.tsx";
@@ -798,6 +799,47 @@ describe("New bot on iPhone", () => {
     await gateway.job();
     await gateway.press("new-bot-next");
     expect(gateway.text()).not.toContain("Ask me first");
+  });
+
+  it("#1430: Create pressed again after a lost answer goes under the same id and opens the bot made", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain("Could not create the bot. Please try again.");
+    await ui.press("new-bot-create");
+    const [first, again] = creates(ui.send);
+    expect(first!.commandId).toEqual(expect.any(String));
+    expect(again!.commandId).toBe(first!.commandId);
+    expect(ui.created).toHaveBeenCalledExactlyOnceWith(
+      "test-bot",
+      newBotSetup(
+        "test-bot",
+        JOB,
+        { gatewayId: stamp.gatewayId, target: stamp.target },
+        true,
+        true,
+      ),
+    );
+  });
+
+  it("#1430: a Create after the form changed is a new Create, under a new id", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    await ui.press("new-bot-back");
+    await ui.type("Other bot");
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    const [first, other] = creates(ui.send);
+    expect(other).toMatchObject({ name: "Other bot", commandId: expect.any(String) });
+    expect(other!.commandId).not.toBe(first!.commandId);
+    expect(ui.created).toHaveBeenCalledOnce();
   });
 
   it.each([
