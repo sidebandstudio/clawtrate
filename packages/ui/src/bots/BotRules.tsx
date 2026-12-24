@@ -26,6 +26,7 @@ import {
   type AskOffer,
   askRows,
   cantAskNote,
+  commandsAskedLine,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
   pageSummary,
@@ -219,6 +220,7 @@ export function BotRules({
   const filesShown = ruled || bot.rules?.writeOnly !== undefined;
   const runs = bot.rules?.deny.includes("shell") !== true;
   const cantAsk = ask ? cantAskNote(line, agent, bot, ask.offer, name) : null;
+  const commandsAsked = commandsAskedLine(bot, name);
   const add = () => {
     if (!ask) return write(withRule(bot.rules, choice), "Rule added");
     if (!line) return;
@@ -335,6 +337,7 @@ export function BotRules({
             off={off}
             onRemove={(action) => run(() => remove(action))}
           />
+          {commandsAsked && <p className="b-hint">{commandsAsked}</p>}
           {changed.allowed && <p className="b-hint">{changed.allowed}</p>}
         </>
       )}

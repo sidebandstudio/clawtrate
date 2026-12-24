@@ -73,7 +73,11 @@ const OWN_TOOLS = [
   "remove_routine",
 ];
 /** What the engine's welcome says each program can be asked about (`ASKS_HELD`). */
-const ASKED_ON = { claude: ["own", "connected"], codex: ["own"], opencode: ["own"] };
+const ASKED_ON = {
+  claude: ["own", "connected", "shell", "web"],
+  codex: ["own"],
+  opencode: ["own"],
+};
 const ROUTINES = OWN_TOOLS.slice(6).map((tool) => `mcp__clawtrate__${tool}`);
 const HELD: NonNullable<Bot["rules"]> = {
   deny: ["mcp__course__submit_assignment", "mcp__clawtrate__make_bot"],
@@ -602,6 +606,52 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `bot-ask-first-claude-dark-${size.name}.png`);
       await page.getByRole("menuitemradio", { name: "Ask first" }).click();
       await expect(kind).toHaveText("Ask first");
+    });
+
+    test("#5080: on Claude Code running programs and browsing the web can be asked about first, and a command allowed for good says it asks anyway", async ({
+      page,
+    }) => {
+      await withRules(page, "dark", "claude", undefined, TOOLS, ["shell"]);
+      await page.evaluate((allowed) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state: ClawtrateState) => ({
+          ...state,
+          bots: state.bots.map((each) => (each.id === "otto" ? { ...each, allowed } : each)),
+        }));
+      }, ALLOWED);
+      const tab = await openRules(page);
+      await expect(
+        tab.getByTestId("bot-ask-first-tools").locator("li > .b-row-main > span:first-child"),
+      ).toHaveText(["Run programs on this computer"]);
+      await expect(
+        tab.getByText(
+          "While Run programs on this computer is on Ask first, Otto asks before the commands here too. Remove that rule and they're allowed again.",
+        ),
+      ).toBeVisible();
+      const kind = await pickRule(page, "Browse the web");
+      await kind.click();
+      await expect(page.getByRole("menu").getByRole("menuitemradio")).toHaveCount(2);
+      await picture(page, `bot-ask-first-shell-dark-${size.name}.png`);
+      await page.getByRole("menuitemradio", { name: "Ask first" }).click();
+      await page.getByRole("button", { name: "Add", exact: true }).click();
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { rulesSent: unknown[] }).rulesSent))
+        .toEqual([expect.objectContaining({ type: "setBotAskFirst", add: ["web"] })]);
+    });
+
+    test("#5080: on Codex running programs can only be turned off, and the page points to Ask before changes", async ({
+      page,
+    }) => {
+      await withRules(page, "dark", "codex", undefined, TOOLS, []);
+      await openRules(page);
+      const kind = await pickRule(page, "Run programs on this computer");
+      await expect(
+        page.getByText(
+          "Codex can't ask before running programs. With Ask before changes on, it asks before a command that changes something.",
+        ),
+      ).toBeVisible();
+      await kind.click();
+      await expect(page.getByRole("menuitemradio")).toHaveCount(1);
     });
 
     test("#4320: on Codex a connected tool can only be turned off, and the page says so", async ({

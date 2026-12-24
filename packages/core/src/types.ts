@@ -221,8 +221,8 @@ export type ConnectionState = {
   botEdits?: boolean;
   /**
    * What bots can be made to ask about before each use (its welcome's `askFirst`): its own `tools`,
-   * by name, and on each agent program its own (`own`), connected ones, running commands and going
-   * online (`connected`). Absent from an engine that can't.
+   * by name, and on each agent program its own (`own`), connected ones (`connected`), running
+   * commands (`shell`) and going online (`web`). Absent from an engine that can't.
    */
   askFirst?: { tools: string[]; on: Record<string, string[]> };
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
@@ -545,10 +545,15 @@ export type Bot = {
    * What can go on that list now: the engine's own tools (`ConnectionState.askFirst`) but those
    * `without` names, and whether its connected ones, running commands and going online can, or
    * could once its agent's program ("needs-update") or Clawtrate on the computer it works on
-   * ("needs-update-there") is updated.
+   * ("needs-update-there") is updated. `shellAndWeb`: commands and going online can't until
+   * Clawtrate is updated there, though connected ones can.
    * Absent for a viewer that can't change it, and from an engine that doesn't say.
    */
-  canAsk?: { without?: string[]; connected: boolean | "needs-update" | "needs-update-there" };
+  canAsk?: {
+    without?: string[];
+    connected: boolean | "needs-update" | "needs-update-there";
+    shellAndWeb?: "needs-update-there";
+  };
   /** On the engine, what the bot does without asking, as the person answered "Always allow". */
   allowed?: AllowedAction[];
   /**

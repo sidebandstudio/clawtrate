@@ -8,6 +8,7 @@ import {
   notHeldLine,
   RulesNotHeldError,
   ScriptedAgent,
+  type ScriptStep,
   type AgentAdapter,
   type OpenSessionInput,
 } from "@clawtrate/agents";
@@ -552,7 +553,7 @@ describe("#5080: Ask first for running commands and going online", () => {
   it("#5080: running commands and going online can be set to Ask first for a bot on Claude Code, and the engine keeps the choice, reads it back and gives it to the next session", async () => {
     const agent = new ScriptedAgent({
       turns: [[{ type: "say", pieces: ["Done."] }]],
-      capabilities: { askFirst: true },
+      capabilities: { askFirst: true, asksShellAndWeb: true },
     });
     const { peer, botId, opened } = await engineWith("claude", agent);
     const update = (askFirst: Frame) => command(peer, "bot.update", { botId, edit: { askFirst } });
@@ -586,6 +587,74 @@ describe("#5080: Ask first for running commands and going online", () => {
     const bot = await shownBot(peer, botId, () => true);
     expect(bot.askFirst).toBeUndefined();
     expect(bot.canAsk).toMatchObject({ connected: false });
+  });
+
+  it("#5080: the welcome says which programs can ask before running commands and going online, in the list an older app reads", async () => {
+    const { engine } = await engineWith("claude", new ScriptedAgent({ turns: [] }));
+    const peer = await connect(engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    const { askFirst } = await until(peer, (frame) => frame.t === "welcome");
+    expect((askFirst as Frame).on).toEqual({
+      claude: ["own", "connected", "shell", "web"],
+      codex: ["own"],
+      opencode: ["own"],
+    });
+  });
+
+  it("#5080: a routine's run of a bot in full access waits at the card of a command it asks about first, and goes on only once the person says yes", async () => {
+    const asked: ScriptStep = {
+      type: "ask",
+      id: "asked",
+      kind: "approval",
+      prompt: "git status",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Decline" },
+      ],
+      action: { kind: "command", command: "git status", exact: true },
+      ruleAsked: true,
+    };
+    const agent = new ScriptedAgent({
+      turns: [[asked, { type: "say", pieces: ["Clean."] }]],
+      capabilities: { askFirst: true, asksShellAndWeb: true },
+    });
+    const { peer, botId } = await engineWith("claude", agent);
+    const set = { permissions: "full", edit: { askFirst: { add: ["shell"] } } };
+    expect(await command(peer, "bot.update", { botId, ...set })).toMatchObject({ ok: true });
+    const checkInId = made(
+      await command(peer, "checkin.create", {
+        botId,
+        name: "Repo",
+        text: "Check the repo.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      }),
+    );
+    await command(peer, "checkin.run", { checkInId });
+    const open = async () => {
+      for (;;) {
+        peer.send({ t: "follow", stream: "shell" });
+        const shell = await until(peer, (each) => each.t === "shell");
+        peer.send({ t: "unfollow", stream: "shell" });
+        const run = (shell.tasks as Frame[]).find((task) => task.botId === botId && !task.isMain);
+        if (run) {
+          const taskId = String(run.id);
+          peer.send({ t: "follow", stream: "task", taskId });
+          const shown = await until(peer, (each) => each.t === "task.snapshot");
+          peer.send({ t: "unfollow", stream: "task", taskId });
+          if ((shown.requests as Frame[]).length > 0) return { taskId, shown };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    const { taskId, shown } = await open();
+    expect(shown.requests).toMatchObject([{ id: "asked", status: "open", ruleAsked: true }]);
+    expect(shown.turns).toMatchObject([{ status: "running" }]);
+    const turnId = (shown.turns as Frame[])[0]!.id;
+    const answer = { turnId, requestId: "asked", answer: { optionId: "allow_once" } };
+    expect(await command(peer, "request.answer", answer)).toMatchObject({ ok: true });
+    const done = await ended(peer, taskId);
+    expect(done.turns).toMatchObject([{ status: "finished" }]);
+    expect((done.messages as Frame[]).at(-1)).toMatchObject({ text: "Clean." });
   });
 });
 

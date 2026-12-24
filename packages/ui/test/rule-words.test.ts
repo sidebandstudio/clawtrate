@@ -14,6 +14,7 @@ import {
   askRows,
   blockedWords,
   cantAskNote,
+  commandsAskedLine,
   moveLine,
   neverAskWords,
   pageSummary,
@@ -359,7 +360,7 @@ describe("#4315: what a bot does without asking, in words", () => {
 
 describe("#4320: the tools a bot asks about first", () => {
   const own = (tool: string) => `mcp__clawtrate__${tool}`;
-  const on = { claude: ["own", "connected"], codex: ["own"], opencode: ["own"] };
+  const on = { claude: ["own", "connected", "shell", "web"], codex: ["own"], opencode: ["own"] };
   const mine = ["message_bot", "send_to_t3_thread", "pause_routine", "remove_routine"];
   const claude = { tools: mine, connected: true, held: on.claude };
   const codex = { tools: mine, connected: false, held: on.codex };
@@ -520,7 +521,7 @@ describe("#4320: the tools a bot asks about first", () => {
       return cantAskNote(line(title, offer, agent), agent, bot, offer, "Juniper");
     };
     expect(note("Run programs on this computer", codex, "codex")).toBe(
-      "Codex can't ask before running programs. You can turn it off instead.",
+      "Codex can't ask before running programs. With Ask before changes on, it asks before a command that changes something.",
     );
     expect(note("Browse the web", codex, "codex")).toBe(
       "Codex can't ask before using the web. You can turn it off instead.",
@@ -533,6 +534,17 @@ describe("#4320: the tools a bot asks about first", () => {
       "To be asked before using the web, update Clawtrate on the computer Juniper works on. You can turn it off instead.",
     );
     expect(note("Run programs on this computer", claude)).toBeNull();
+    // Connected tools only, from an engine there, or the one the app is on, from before them.
+    const update =
+      "To be asked before running programs, update Clawtrate on the computer Juniper works on. You can turn it off instead.";
+    for (const offer of [
+      { ...claude, shellAndWeb: "needs-update-there" },
+      { ...claude, held: ["own", "connected"] },
+    ] as const) {
+      expect(line("Run programs on this computer", offer).asks).toBe(false);
+      expect(line("Use mail to send", offer).asks).toBe(true);
+      expect(note("Run programs on this computer", offer)).toBe(update);
+    }
 
     const list = ["shell", "web"];
     expect(titles(list)).toEqual([
@@ -548,6 +560,10 @@ describe("#4320: the tools a bot asks about first", () => {
     expect(stops(codex, "codex")).toEqual(
       Array(2).fill("Codex can't ask before this. Juniper won't run until you remove it."),
     );
+    expect(stops({ ...claude, shellAndWeb: "needs-update-there" }, "claude")).toEqual([
+      "To be asked before running programs, update Clawtrate on the computer Juniper works on. Juniper won't run until you do, or remove this rule.",
+      "To be asked before using the web, update Clawtrate on the computer Juniper works on. Juniper won't run until you do, or remove this rule.",
+    ]);
     expect(stops({ ...claude, connected: "needs-update" }, "claude")).toEqual([
       "To be asked before running programs, update Claude Code. Juniper won't run until you do, or remove this rule.",
       "To be asked before using the web, update Claude Code. Juniper won't run until you do, or remove this rule.",
@@ -556,6 +572,26 @@ describe("#4320: the tools a bot asks about first", () => {
       "Codex can't ask before running programs or using the web. Juniper won't run until you change that in Rules.",
     );
     expect(pageSummary({ askFirst: list })).toBe("2 ask first");
+  });
+
+  it("#5080: a command allowed for good asks anyway while running programs is on Ask first, and the page says so", () => {
+    const allowed = [{ kind: "command", command: "git status" }] as const;
+    const said = (bot: Parameters<typeof commandsAskedLine>[0]) => commandsAskedLine(bot, "Ada");
+    expect(said({ askFirst: ["shell"], allowed: [...allowed] })).toBe(
+      "While Run programs on this computer is on Ask first, Ada asks before the commands here too. Remove that rule and they're allowed again.",
+    );
+    expect(said({ askFirst: ["web"], allowed: [...allowed] })).toBeNull();
+    expect(
+      said({ askFirst: ["shell"], allowed: [{ kind: "tool", tool: "WebSearch" }] }),
+    ).toBeNull();
+    // Turned off, it runs no command at all.
+    expect(
+      said({
+        askFirst: ["shell"],
+        allowed: [...allowed],
+        rules: { deny: ["shell"], status: { deny: {} } },
+      }),
+    ).toBeNull();
   });
 
   it("#4320: a move to a program that can't be held to the list says so, and where to change it", () => {

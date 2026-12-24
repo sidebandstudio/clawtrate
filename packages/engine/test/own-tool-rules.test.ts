@@ -334,7 +334,8 @@ describe("#4320: rules about Clawtrate's own tools", () => {
   );
 
   it("#5080: a bot on Claude Code with running commands on its Ask first list runs, is told so, and leaves off what its rules turn off", async () => {
-    const e = await ran("claude", ["web"], [DONE], [], ["shell", "web"], { askFirst: true });
+    const can = { askFirst: true, asksShellAndWeb: true } as const;
+    const e = await ran("claude", ["web"], [DONE], [], ["shell", "web"], can);
     expect(e.shown.turns).toMatchObject([{ status: "finished" }]);
     expect(e.scripted.opened[0]?.askFirst).toEqual(["shell"]);
     expect(e.scripted.opened[0]?.instructions).toContain(

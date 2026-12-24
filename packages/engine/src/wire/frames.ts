@@ -2648,6 +2648,11 @@ export interface CanAsk {
    * updated where it works. "needs-update-there": once Clawtrate is, there.
    */
   connected: boolean | "needs-update" | "needs-update-there";
+  /**
+   * Where its connected tools can, but `shell` and `web` can't until Clawtrate is updated on the
+   * computer it works on. Absent: they go with `connected`.
+   */
+  shellAndWeb?: "needs-update-there";
 }
 
 /** What the shell carries of a bot. */
@@ -4259,9 +4264,9 @@ export type ServerFrame =
       botEdits?: true;
       /**
        * `bot.update` takes `askFirst`. `tools` are the engine's own a bot can ask about, by name;
-       * `on` says for a bot on each agent program whether it can ask about those (`own`) and about
-       * the connected ones its `tools` list, `shell` and `web` (`connected`). A program not there
-       * can't.
+       * `on` says for a bot on each agent program whether it can ask about those (`own`), the
+       * connected ones its `tools` list (`connected`), running commands (`shell`) and going online
+       * (`web`). A program not there can't, and an engine from before lists neither of the last two.
        */
       askFirst?: { tools: string[]; on: Readonly<Record<string, readonly AskKind[]>> };
       /**

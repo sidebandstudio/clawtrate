@@ -53,7 +53,7 @@ const connection = {
   canOperate: true,
   askFirst: {
     tools: ["message_bot", "start_task", "make_bot", "send_file"],
-    on: { claude: ["own", "connected"], codex: ["own"] },
+    on: { claude: ["own", "connected", "shell", "web"], codex: ["own"] },
   },
 } as ConnectionState;
 
@@ -268,10 +268,18 @@ describe("#5080: Ask first for running programs and the web, on iPhone", () => {
     await rules({ ...bot, canAsk: { connected: false } } as Bot, {}, "codex");
     expect(kinds("shell")).toEqual([CANT_USE]);
     expect(textOf(found("profile-rule-add-shell")[0]!)).toContain(
-      "Codex can't ask before running programs. You can turn it off instead.",
+      "Codex can't ask before running programs. With Ask before changes on, it asks before a command that changes something.",
     );
     expect(textOf(found("profile-rule-add-web")[0]!)).toContain(
       "Codex can't ask before using the web. You can turn it off instead.",
+    );
+  });
+
+  it("#5080: a command allowed for good says it's asked about anyway while running programs is on Ask first", async () => {
+    const allowed = [{ kind: "command", command: "git status" }];
+    await rules({ ...PIP, askFirst: ["shell"], allowed } as Bot);
+    expect(textOf(view!.root)).toContain(
+      "While Run programs on this computer is on Ask first, Pip asks before the commands here too.",
     );
   });
 });

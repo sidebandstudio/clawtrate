@@ -11,7 +11,7 @@ import {
   type BotRulesChange,
   type ConnectionState,
 } from "@clawtrate/core";
-import { ENGINE_AGENT_NAMES } from "./words.ts";
+import { ASK_FIRST_LABEL, ENGINE_AGENT_NAMES } from "./words.ts";
 
 type Rules = NonNullable<Bot["rules"]>;
 type Kind = "shell" | "web" | "server" | "tool" | "builtin";
@@ -420,7 +420,8 @@ export const askedByRule = (name: string): string => `${name} asks before each u
 export type AskOffer = {
   tools: readonly string[];
   connected: NonNullable<Bot["canAsk"]>["connected"];
-  /** What its program can be asked about: the engine's own tools, connected ones, both or none. */
+  shellAndWeb?: NonNullable<Bot["canAsk"]>["shellAndWeb"];
+  /** What its program can be asked about (`AskKind`): the engine's own tools, connected ones, … */
   held: readonly string[];
 };
 /**
@@ -434,15 +435,31 @@ export function askOffer(
 ): AskOffer | undefined {
   const held = all === undefined || agent === null ? EITHER : (all.on[agent] ?? []);
   if (canAsk === undefined) return askFirst && { tools: [], connected: false, held };
-  const { without = [], connected } = canAsk;
-  return { tools: (all?.tools ?? []).filter((tool) => !without.includes(tool)), connected, held };
+  const { without = [], ...rest } = canAsk;
+  return { tools: (all?.tools ?? []).filter((tool) => !without.includes(tool)), ...rest, held };
 }
 /**
  * A tool a bot asks about is the engine's own, or one its program asks about: a connected one,
  * running programs or the web (`ConnectionState.askFirst`).
  */
 const EITHER = ["own", "connected"];
-const askKind = (pattern: string) => (pattern.startsWith(OWN) ? "own" : "connected");
+const askKind = (pattern: string) =>
+  pattern.startsWith(OWN)
+    ? "own"
+    : pattern === "shell" || pattern === "web"
+      ? pattern
+      : "connected";
+/** Whether `pattern`, which its program asks about, can go on the list now. */
+function canNow(
+  pattern: string,
+  { connected, shellAndWeb, held }: AskOffer,
+): AskOffer["connected"] {
+  const kind = askKind(pattern);
+  if (connected !== true || kind === "connected") return connected;
+  // shortcut: an engine from before them is taken as the one the bot works on, which it is unless
+  // the bot works on yet another computer; tell the two apart if that comes up.
+  return held.includes(kind) ? (shellAndWeb ?? true) : "needs-update-there";
+}
 /** Programs and the web in a line on asking before them, in the words of the chat's rows. */
 const ASKED_BEFORE: Readonly<Record<string, string>> = {
   shell: "running programs",
@@ -601,14 +618,15 @@ export function stopsLine(
   { asks, patterns }: ToolLine,
   agent: string | null,
   bot: Pick<Bot, "worksOn">,
-  { connected }: AskOffer,
+  offer: AskOffer,
   name: string,
 ): string | null {
   if (!asks)
     return `${programOf(agent)} can't ask before this. ${name} won't run until you remove it.`;
   const pattern = patterns[0]!;
-  if (askKind(pattern) === "own" || typeof connected === "boolean") return null;
-  return `${updateFirst(pattern, connected, agent, bot, name)} ${name} won't run until you do, or remove this rule.`;
+  const now = askKind(pattern) === "own" || canNow(pattern, offer);
+  if (typeof now === "boolean") return null;
+  return `${updateFirst(pattern, now, agent, bot, name)} ${name} won't run until you do, or remove this rule.`;
 }
 
 /** What to update before `pattern` can be asked about, and where. */
@@ -654,9 +672,8 @@ export function toolChoices(
           .map(({ pattern }) => ({
             ...toolLine(pattern, deny),
             patterns: [pattern],
-            // Programs and the web are asked about where connected tools are.
             asks:
-              offer.connected === true &&
+              canNow(pattern, offer) === true &&
               (!pattern.startsWith("mcp__") || nameable(pattern, bot.tools ?? [])),
           }))
       : [];
@@ -691,12 +708,15 @@ export function cantAskNote(
   name: string,
 ): string | null {
   const pattern = line?.patterns[0];
-  if (!line || line.asks || pattern === undefined || offer.connected === true) return null;
+  if (!line || line.asks || pattern === undefined) return null;
+  const now = canNow(pattern, offer);
+  if (now === true) return null;
+  const cant = `${programOf(agent)} can't ask before ${askedBefore(pattern)}.`;
+  // Codex asks before commands only all at once, as it asks before changes.
+  if (now === false && pattern === "shell")
+    return `${cant} With ${ASK_FIRST_LABEL} on, it asks before a command that changes something.`;
+  const why = now === false ? cant : updateFirst(pattern, now, agent, bot, name);
   const kind = kindOf(pattern);
-  const why =
-    offer.connected === false
-      ? `${programOf(agent)} can't ask before ${askedBefore(pattern)}.`
-      : updateFirst(pattern, offer.connected, agent, bot, name);
   const what = kind === "tool" ? "the tool" : kind === "server" ? "its whole server" : "it";
   return `${why} You can turn ${what} off instead.`;
 }
@@ -722,6 +742,19 @@ export function moveLine(
   const what =
     words.length > 2 ? `${words.length} of ${name}'s Ask first tools` : words.join(" or ");
   return `${programOf(agent)} can't ask before ${what}. ${name} won't run until you change that in ${RULES_LABEL}.`;
+}
+
+/**
+ * Under the bot's Always allow list, while running programs is on its Ask first list: that wins, and
+ * the commands on this one are kept for once it's off.
+ */
+export function commandsAskedLine(
+  { askFirst, allowed, rules }: Pick<Bot, "askFirst" | "allowed" | "rules">,
+  name: string,
+): string | null {
+  const shell = askRows(askFirst ?? [], rules?.deny).find(({ key }) => key === "shell");
+  if (!shell || !allowed?.some(({ kind }) => kind === "command")) return null;
+  return `While ${shell.title} is on ${ASK_FIRST_GROUP}, ${name} asks before the commands here too. Remove that rule and they're allowed again.`;
 }
 
 /** The Permissions row's value with the list counted too: "2 rules, enforced · 3 ask first". */

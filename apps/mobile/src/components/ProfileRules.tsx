@@ -45,6 +45,7 @@ import {
   type AskOffer,
   askRows,
   cantAskNote,
+  commandsAskedLine,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
   RULE_KINDS,
@@ -344,7 +345,7 @@ export function ProfileRules({
             title={ALLOWED_LABEL}
             footer={
               <Words color="text-muted" sub>
-                {allowedLead(name, asks)}
+                {[allowedLead(name, asks), commandsAskedLine(bot, name)].filter(Boolean).join(" ")}
               </Words>
             }
             modifiers={[surface]}

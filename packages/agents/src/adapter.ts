@@ -57,6 +57,11 @@ export interface AgentCapabilities {
    * (`OpenSessionInput.askFirst`), by a program recent enough. Not given: it can't.
    */
   readonly askFirst?: true;
+  /**
+   * With `askFirst`, before running commands and going online too (`shell` and `web`). Not given, as
+   * by a machine on an engine from before: it can't.
+   */
+  readonly asksShellAndWeb?: true;
 }
 
 export interface ToolServer {
