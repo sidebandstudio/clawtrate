@@ -1,7 +1,11 @@
 import type { ScriptStep } from "@clawtrate/agents";
+import { noticesBetween, type ClawtrateState } from "@clawtrate/core";
 import type { ShellTask } from "@clawtrate/engine/wire";
 import { describe, expect, it, vi } from "vitest";
+import { taskIdOf, testRecord } from "../../engine/test/helpers.ts";
+import { SECRET, serve } from "../../engine/test/socket.ts";
 import { listAfter } from "../src/fold/shell-changes.ts";
+import { foldShell } from "../src/fold/shell.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const row = (id: string, title = id) => ({ id, title }) as ShellTask;
@@ -158,5 +162,69 @@ describe("the list of chats put together from what changed", () => {
     await chat(me, botId, "Three");
     await until(other.client, () => titles(other, botId)?.length === 3);
     expect(titles(other, botId)).toEqual(["Three", "Two", "One"]);
+  });
+
+  it("#5332: a run that began and ended between two lists notifies, in a new chat and in one finished before", async () => {
+    const record = testRecord();
+    let commands = 0;
+    const run = (kind: string, payload: Record<string, unknown>) =>
+      record.commit({ id: `cmd-${++commands}`, kind, payload, at: 1000 });
+    const whole = (taskId: string, status = "finished") => {
+      const [sent] = run("message.send", { taskId, text: "Go" }).events;
+      const turnId = sent!.payload.startsTurn;
+      run("turn.begin", { turnId, canSteer: false });
+      run("turn.end", { turnId, status, ...(status === "failed" && { error: "No." }) });
+    };
+    const create = () => taskIdOf(run("task.create", { botId: "bot-1" }));
+    const [done, failed, away] = [create(), create(), create()];
+    whole(done);
+    whole(failed, "failed");
+    whole(away);
+    run("task.archive", { taskId: away });
+    const { port } = await serve(record);
+    const me = await peer(`ws://127.0.0.1:${port}/ws`, { credential: SECRET });
+    const notices: string[][] = [];
+    let before: ClawtrateState | undefined;
+    me.client.store.subscribe((state) => {
+      if (before && me.client.handlingEvent())
+        for (const { taskKey, event } of noticesBetween(before, state, {
+          onScreenBot: null,
+          focused: false,
+          off: [],
+        }))
+          notices.push([taskKey, event]);
+      before = state;
+    });
+    await until(me.client, (state) => state.tasksByBot["bot-1"]?.length === 2);
+    expect(notices).toEqual([]);
+    // Nothing goes out before all of it is in the record.
+    whole(done);
+    whole(failed, "failed");
+    const made = create();
+    whole(made);
+    run("task.restore", { taskId: away });
+    await until(me.client, (state) => state.tasksByBot["bot-1"]?.length === 4);
+    expect(notices.toSorted()).toEqual(
+      [
+        [done, "finished"],
+        [failed, "failed"],
+        [made, "finished"],
+      ].toSorted(),
+    );
+    // Named by itself, too, in a list where every chat stands as it did.
+    const { state } = me.client;
+    const shell = { ...record.shell(1000), changed: { nth: 1, at: [], gone: [], of: 4 } };
+    const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
+    const settled = foldShell(state, shell, read);
+    expect(foldShell(settled, shell, read)).toBe(settled);
+    const told = foldShell(
+      settled,
+      { ...shell, changed: { ...shell.changed, news: [failed] } },
+      read,
+    );
+    expect(told.taskNews).toEqual([failed]);
+    run("task.rename", { taskId: done, title: "Trip" });
+    await until(me.client, (state) => state.tasksByBot["bot-1"]?.some((t) => t.title === "Trip"));
+    expect(notices).toHaveLength(3);
   });
 });

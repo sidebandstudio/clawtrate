@@ -191,7 +191,10 @@ export const NOTICE_WORDS = {
  */
 export const CUT_OFF_NOTICE = "Disconnected. We couldn't confirm how this run ended.";
 
-export type NoticeState = Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">;
+export type NoticeState = Pick<
+  ClawtrateState,
+  "connection" | "discovery" | "bots" | "tasksByBot" | "taskNews"
+>;
 
 /** The minute of the day a time is. */
 const minuteOf = (time: ClockTime) => time.hour * 60 + time.minute;
@@ -411,9 +414,10 @@ export const waitingWords = (things: number, computers: number): string =>
 
 /**
  * The notifications the move from `before` to `after` makes (F-204): one per task whose status
- * moved to an event, while both show task rows read on the same connection of the same gateway;
- * none for a task first seen (but one that a late message from Slack or Discord made, which waits
- * for the person), a task without a session, a task switched off (its own setting, else
+ * moved to an event, or in which the engine says a run ended or a request opened meanwhile
+ * (`taskNews`), while both show task rows read on the same connection of the same gateway;
+ * none for any other task first seen (but one that a late message from Slack or Discord made, which
+ * waits for the person), a task without a session, a task switched off (its own setting, else
  * its bot's switch, `taskNotifies`), or the bot on screen while the window is focused.
  */
 export function noticesBetween(
@@ -433,17 +437,21 @@ export function noticesBetween(
   )
     return [];
   const notices: TaskNotice[] = [];
+  const news = new Set(after.taskNews === before.taskNews ? [] : after.taskNews);
   for (const [botId, tasks] of Object.entries(after.tasksByBot)) {
     if (view.focused && view.onScreenBot === botId) continue;
-    const earlier = before.tasksByBot[botId];
-    if (!earlier) continue;
+    const earlier = before.tasksByBot[botId] ?? [];
     for (const task of tasks) {
       // Without its session's id, choosing it couldn't prove it opens this very task.
       if (task.sessionId === null) continue;
       if (!taskNotifies(view, gatewayId, botId, task)) continue;
       const was = earlier.find((each) => each.key === task.key);
       if (was && was.sessionId !== task.sessionId) continue;
-      const event = was ? noticeEvent(was, task) : null;
+      // A whole run can fit between two lists, or a task's first one: then it ran before this. A
+      // request says itself whether it is another one.
+      const ran = news.has(task.key) && !(was && task.status === "waiting");
+      const from = ran ? { ...task, status: "running" as const } : was;
+      const event = from ? noticeEvent(from, task) : null;
       const wait = newWaits(was, task)[0];
       const sessionId = task.sessionId;
       const notice = (event: NoticeEvent, requestId: string | undefined) =>

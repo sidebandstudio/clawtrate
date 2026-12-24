@@ -3930,6 +3930,11 @@ export interface ShellChanges {
   at: number[];
   /** The tasks no longer listed. */
   gone: string[];
+  /**
+   * The listed tasks in which a run ended or a request opened since the shell before, when there
+   * are any: one can stand there as it did, or be new, and the person is told of it all the same.
+   */
+  news?: string[];
   /** How many tasks the new list has. A client that comes to another number, or missed one, follows again. */
   of: number;
 }

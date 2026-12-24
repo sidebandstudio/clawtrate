@@ -25,6 +25,7 @@ import {
   offeredBy,
   type DeviceTunnel,
   type Shell,
+  type ShellChanges,
   type ShellAgent,
   type ShellBot,
   type ShellMachine,
@@ -385,7 +386,7 @@ export const shownBots = (shell: Shell): ShellBot[] =>
 
 export function foldShell(
   state: ClawtrateState,
-  shell: Shell,
+  shell: Shell & { changed?: ShellChanges },
   read: ReadStamp,
   pictureOf: (bot: ShellBot) => string | null = () => null,
   /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
@@ -505,7 +506,9 @@ export function foldShell(
   const serviceLinks = serviceLinksOf(state, shell);
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
+  const taskNews = shell.changed?.news;
   if (
+    taskNews === undefined &&
     serviceLinks === state.serviceLinks &&
     connections === state.connections &&
     people === state.people &&
@@ -551,6 +554,7 @@ export function foldShell(
     ...(makesNone && { cantMakeBots: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
+    ...(taskNews && { taskNews }),
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
