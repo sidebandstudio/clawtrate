@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
@@ -52,6 +52,7 @@ import {
   NOT_OURS,
   OTHER_DISK,
   OTHER_SIGN_IN,
+  sameNames,
   skillAside,
   skillWaits,
   thereAlready,
@@ -89,6 +90,10 @@ import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } fro
 
 /** A folder whose disk this file says is another, as `statSync` answers for it. */
 let otherDisk: string | undefined;
+/** Whether the home's disk holds two names that differ only in capitals, as its try of it is told. */
+let homeTellsApart: boolean | undefined;
+/** A folder that lists this name too, on a disk that holds one of two that differ in capitals. */
+let listsToo: { folder: string; name: string } | undefined;
 
 // The switch is read again as each of the home's frames comes; with no watcher, only then.
 vi.mock("node:fs", async (original) => {
@@ -103,6 +108,21 @@ vi.mock("node:fs", async (original) => {
       if (stats !== undefined && String(path) === otherDisk) stats.dev += 1;
       return stats;
     }) as typeof fs.statSync,
+    lstatSync: ((path: nodeFs.PathLike, ...rest: never[]) => {
+      const tried = /^\.CREATING-CASE-/.test(basename(String(path)));
+      if (!tried || homeTellsApart === undefined) return fs.lstatSync(path, ...rest);
+      if (homeTellsApart) throw Object.assign(new Error("not there"), { code: "ENOENT" });
+      return fs.lstatSync(dirname(String(path)));
+    }) as typeof fs.lstatSync,
+    readdirSync: ((path: nodeFs.PathLike, ...rest: never[]) => {
+      const entries = fs.readdirSync(path, ...rest) as unknown as (string | nodeFs.Dirent)[];
+      if (String(path) !== listsToo?.folder) return entries;
+      const { name } = listsToo;
+      const typed = entries.filter((entry) => typeof entry !== "string");
+      const known = typed.find((entry) => entry.isFile());
+      if (known === undefined || typed.some((entry) => entry.name === name)) return entries;
+      return [...entries, Object.assign(Object.create(known) as nodeFs.Dirent, { name })];
+    }) as unknown as typeof fs.readdirSync,
   };
 });
 
@@ -1931,6 +1951,71 @@ describe("moving this computer's bots to the engine it joined", () => {
     const [moved] = await link.running.move([at.wren]);
     const main = await mainOf(at, moved!.botId);
     expect((await messagesOf(at.home.me, main.id))[2]).toEqual({ role: "person", text: long });
+  });
+
+  describe("two files whose names differ only in capitals", () => {
+    const WORDS =
+      "Wren has two files whose names differ only in capitals: memory/Notes.md and memory/notes.md. Ask Wren to rename one, then move Wren again.";
+
+    /** Wren with both, and a home whose disk holds both or not, which its engine there says or not. */
+    async function withBoth(apart: boolean) {
+      homeTellsApart = apart;
+      onTestFinished(() => {
+        homeTellsApart = undefined;
+        listsToo = undefined;
+      });
+      const at = await thisComputerAndHome({ joined: true });
+      const both = ["memory/Notes.md", "memory/notes.md"].map((name) => putFile(at, name, "Kept."));
+      const folder = dirname(both[0]!);
+      listsToo = { folder, name: "notes.md" };
+      const bothStay = async () => {
+        await stillHere(at);
+        expect(readdirSync(folder, { withFileTypes: true }).map(({ name }) => name)).toEqual(
+          expect.arrayContaining(["Notes.md", "notes.md"]),
+        );
+        for (const path of both) expect(readFileSync(path, "utf8")).toBe("Kept.");
+      };
+      return { at, both, bothStay };
+    }
+
+    it("#2531: a bot with two such files isn't moved to a disk that can't hold both, the move says which two, and nothing of it is sent", async () => {
+      const { at, both, bothStay } = await withBoth(false);
+      const link = at.startLink();
+      await at.allowed();
+      await expect(link.running.move([at.wren])).rejects.toThrow(WORDS);
+      await bothStay();
+      expect(await wrenAtHome(at)).toEqual([]);
+
+      // Renamed, it moves whole.
+      listsToo = undefined;
+      rmSync(both[1]!);
+      putFile(at, "memory/plan.md", "Kept too.");
+      putFile(at, "memory/Notes.md", "Kept.");
+      const [moved] = await link.running.move([at.wren]);
+      for (const [name, text] of [
+        ["memory/Notes.md", "Kept."],
+        ["memory/plan.md", "Kept too."],
+      ])
+        expect(
+          (await ask(at.home.me, "read", "bot.file", { botId: moved!.botId, name })).value,
+        ).toMatchObject({ text });
+    });
+
+    it("#2531: a bot with two such files moves to a disk that holds both", async () => {
+      const { at } = await withBoth(true);
+      const { botId } = await movedHome(at);
+      expect(await wrenAtHome(at)).toMatchObject([{ id: botId, status: "ready" }]);
+      for (const name of ["memory/Notes.md", "memory/notes.md"])
+        expect((await ask(at.home.me, "read", "bot.file", { botId, name })).value).toMatchObject({
+          text: "Kept.",
+        });
+    });
+
+    it("#2531: with more than two such files the move names two of them", () => {
+      expect(sameNames("Wren", ["memory/A.md", "memory/a.md", "memory/B.md", "memory/b.md"])).toBe(
+        "Wren has files whose names differ only in capitals, such as memory/A.md and memory/a.md. Ask Wren to rename them, then move Wren again.",
+      );
+    });
   });
 
   it("#4321: a bot whose own skill stands aside for a shared one doesn't move until it has it back, and says so", async () => {

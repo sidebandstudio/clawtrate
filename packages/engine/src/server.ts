@@ -361,6 +361,8 @@ export interface EngineServerOptions {
   push?: { url: string; log?: (line: string) => void };
   /** Runs turns on the machines bots work on, over each one's socket; without it none runs. */
   machines?: MachineHub;
+  /** Whether the disk its bots are on holds two names that differ only in capitals. */
+  tellsCaseApart?: () => boolean;
   /** When a device that joins with a code from the control socket waits for a yes (`WaitForYes`). */
   waitForYes?: WaitForYes;
   /**
@@ -3059,6 +3061,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         moves: true as const,
         movesWeekLimit: true as const,
         movesLimits: MOVED_LIMITS,
+        ...(options.tellsCaseApart?.() === true && { tellsCaseApart: true as const }),
         // And it takes a file a bot there sends (`offer.ts`).
         takesFiles: true as const,
       }),

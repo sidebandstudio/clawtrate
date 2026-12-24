@@ -1086,6 +1086,8 @@ export function startWork(options: WorkOptions): Work {
         askFirst: boolean;
         /** Which of `MOVED_LIMITS` it said a bot moved to it arrives with. */
         movesLimits: readonly unknown[];
+        /** And that its disk holds two files whose names differ only in capitals. */
+        tellsCaseApart: boolean;
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -1748,6 +1750,7 @@ export function startWork(options: WorkOptions): Work {
           movesWeekLimit: frame.movesWeekLimit === true,
           askFirst: typeof frame.askFirst === "object",
           movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
+          tellsCaseApart: frame.tellsCaseApart === true,
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
         // Read each time it is said: what a program can be held to goes by its last look.
@@ -1850,6 +1853,7 @@ export function startWork(options: WorkOptions): Work {
         linked.movesWeekLimit,
         linked.askFirst,
         linked.movesLimits,
+        linked.tellsCaseApart,
       );
     },
     async open(asked, own = {}, link) {

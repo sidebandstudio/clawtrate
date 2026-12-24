@@ -18,7 +18,7 @@ import {
   type AgentSetUp,
   type AgentWork,
 } from "./agents/setup.ts";
-import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
+import { linkBotSkills, removeHalfMade, tellsCaseApart } from "./bots/index.ts";
 import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
@@ -1062,7 +1062,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }),
       sessionsChanged: settlePort,
       skills: ownSkills,
-      ...(machines && { machines }),
+      ...(machines && { machines, tellsCaseApart: () => tellsCaseApart(botsRoot) }),
       computers,
       appSettings,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
