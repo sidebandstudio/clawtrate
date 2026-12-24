@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
@@ -399,7 +400,7 @@ type TurnView = Pick<
 
 export function turnView(db: DatabaseSync): TurnView {
   const turn = (sql: string, ...values: string[]): Turn | undefined => {
-    const row = db.prepare(sql).get(...values);
+    const row = stmt(db, sql).get(...values);
     return row === undefined ? undefined : toTurn(row);
   };
   return {
