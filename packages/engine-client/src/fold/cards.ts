@@ -82,6 +82,8 @@ export function questionCard(request: AgentRequest): QuestionCard {
     ordinary: true,
     sent: null,
     settledBy: [],
+    ...(request.you !== undefined && { you: request.you }),
+    ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),
   };
 }
 

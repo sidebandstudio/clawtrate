@@ -7,6 +7,7 @@
 import type { TeamAsked, TeamEntry, TeamStopped } from "./bot-teams.ts";
 import { activeRun, isActive, type Run, type Step } from "./runs.ts";
 import type { ChatFile, ChatPicture, Transcript, TranscriptItem } from "./types.ts";
+import { onlyOthers } from "./who-answers.ts";
 
 /** One bot asked from the chat, by its lead's run or by a person's "@" message. */
 export type TeamAsk = {
@@ -603,7 +604,9 @@ function atWorkOf(
   ];
   return {
     members: [
-      ...(alone ? [] : [{ botId: leadId, state: leadState(active, asked), at: null, row: null }]),
+      ...(alone
+        ? []
+        : [{ botId: leadId, state: leadState(transcript, active, asked), at: null, row: null }]),
       ...members.values(),
     ],
     alone,
@@ -630,9 +633,14 @@ function memberState({ stand }: TeamAsk): TeamMemberState | null {
   }
 }
 
-function leadState(active: Run | undefined, asked: readonly TeamAsk[]): TeamMemberState {
+function leadState(
+  transcript: Transcript,
+  active: Run | undefined,
+  asked: readonly TeamAsk[],
+): TeamMemberState {
   if (!active) return "waiting";
-  if (active.state === "waiting") return "needs";
+  // One that waits for someone else is at work for anyone here, as the engine says of the others.
+  if (active.state === "waiting") return onlyOthers(active, transcript) ? "working" : "needs";
   // A call that waits for the other bot's answer: the lead does nothing until it comes.
   const calls = active.steps.filter((step) => step.kind === "tool" && step.status === "running");
   const waits = calls.length > 0 && calls.every((step) => step.messaged !== undefined);

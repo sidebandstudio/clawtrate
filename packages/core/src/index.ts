@@ -25,6 +25,7 @@ export * from "./no-reply.ts";
 export { failedByRow, OVERSIZED_PLACEHOLDER } from "./quiet-end.ts";
 export * from "./approvals.ts";
 export * from "./cards.ts";
+export * from "./who-answers.ts";
 export * from "./started-task-card.ts";
 export * from "./actions.ts";
 export * from "./action-feed.ts";

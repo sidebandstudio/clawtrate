@@ -39,6 +39,7 @@ import {
   noReplyWords,
   openServiceWaits,
   readingContextOf,
+  runWaits,
   saidErrorRows,
   serviceWaitId,
   starterAsk,
@@ -1911,8 +1912,6 @@ type LiveOptions = {
    * with a bot closed to them.
    */
   mayReact?: boolean;
-  /** Their name, in another person's chat. */
-  whose?: string | undefined;
   /** What this connection may act on: "Needs you" points only at a card it can answer. */
   may: { canApprove: boolean; canAnswer: boolean };
   /** What waits for the person here from Slack and Discord (`openWaits`). */
@@ -2816,7 +2815,6 @@ export function Conversation({
       current,
       interactive,
       mayReact: operates && !onlyReads,
-      whose: othersChat ? task?.whose?.name : undefined,
       may: { canApprove, canAnswer },
       services,
       onShowAction,
@@ -2833,8 +2831,6 @@ export function Conversation({
       interactive,
       operates,
       onlyReads,
-      othersChat,
-      task?.whose?.name,
       canApprove,
       canAnswer,
       services,
@@ -2864,7 +2860,9 @@ export function Conversation({
       serviceWaits.waits,
     );
   // A bot team's open chat says its own: who answered and who is still at it (`useOpenChat`).
-  const lifecycle = bot && !openTeam ? lifecycleWords(bot, active, ended, needs?.title) : null;
+  const waits = active && transcript ? runWaits(active, transcript) : undefined;
+  const lifecycle =
+    bot && !openTeam ? lifecycleWords(bot, active, ended, needs?.title, waits) : null;
   const waiting = useMemo(
     () => bots.filter((each) => tasksByBot[each.id]?.some(waitsForPerson)),
     [bots, tasksByBot],
