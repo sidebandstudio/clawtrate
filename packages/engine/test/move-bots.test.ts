@@ -2181,6 +2181,28 @@ describe("moving this computer's bots to the engine it joined", () => {
     await stillHere(at);
   });
 
+  it("#2531: a home that takes no bots now says so at once, and nothing moves", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await at.home.running.close();
+    const home = await startEngine({
+      home: at.homeHome,
+      ownerSecret: SECRET,
+      agents: new Map([["codex", answering("Noted.")]]),
+      env: {},
+    });
+    onTestFinished(() => home.close());
+    const joined = JSON.parse(readFileSync(join(at.work, JOINED_FILE), "utf8")) as Frame;
+    const address = `ws://127.0.0.1:${home.port}`;
+    writeFileSync(join(at.work, JOINED_FILE), JSON.stringify({ ...joined, address }));
+    const link = at.startLink();
+    const me = await owner(home.port);
+    await settle(async () =>
+      expect((await ask(me, "read", "machines.list")).value).toMatchObject([{ connected: true }]),
+    );
+    await expect(link.running.move([at.wren])).rejects.toThrow(MOVE_TOO_OLD);
+    await stillHere(at);
+  });
+
   it("F-713 #2535: files a person gave a bot move with it, and it still has them at home", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const given = { botId: at.wren, name: "guide.md", text: "Read me first." };

@@ -15,6 +15,7 @@ import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
 import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
+import type { KeptWriter } from "./moved-writer.ts";
 import type { SettingChangeView } from "./setting-changes.ts";
 import type { AskedUpdateView } from "./asked-update.ts";
 import type { SettingsView } from "./settings.ts";
@@ -338,11 +339,18 @@ export interface StateView
    * Of each of these messages, by its id, whose words it holds (`speakerOf`) and who sent it: null
    * for nobody's device, undefined for a message no person sent. One from Slack or Discord holds
    * several people's words, and who linked the bot there sent it. One with no person from before
-   * the team began is the original owner's, as in `wordsOf`.
+   * the team began is the original owner's, as in `wordsOf`. `owners`: its words are the original
+   * owner's. `moved`: who wrote it in a chat moved here, as its computer said.
    */
-  writersOf(
-    messageIds: readonly string[],
-  ): ReadonlyMap<string, { person: string | null; sender: string | null | undefined }>;
+  writersOf(messageIds: readonly string[]): ReadonlyMap<
+    string,
+    {
+      person: string | null;
+      sender: string | null | undefined;
+      owners: boolean;
+      moved?: KeptWriter;
+    }
+  >;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
   membersIn(taskId: string): (string | null)[];
   /**

@@ -2,10 +2,39 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createTask, taskIdOf, testRecord } from "../../engine/test/helpers.ts";
+import { movedFor } from "../../engine/src/devices/whose.ts";
 import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
 
 describe("a followed task an import writes into", () => {
+  it("#2531: a followed chat that moves here says who wrote each message", () => {
+    const record = testRecord(undefined, { newId: randomUUID });
+    const taskId = taskIdOf(createTask(record));
+    const before = record.snapshot(taskId);
+    const held = fromSnapshot({ t: "task.snapshot", taskId, ...before, task: before.task ?? null });
+    const said = (source: string, by: unknown) => {
+      const said = { type: "message", source, role: "person", text: source, at: 100 };
+      return { ...said, by };
+    };
+    const entries = [
+      said("mine", { who: "owner", owners: true }),
+      said("Ana's", { who: "person", name: "Ana" }),
+    ];
+    const from = { computer: "MacBook", others: true };
+    const payload = { taskId, entries, from };
+    record.commit({ id: "moved", kind: "import.messages", payload, at: 5000 });
+    // As the engine's socket sends the page.
+    const viewer = { owner: true, person: null, standing: "owner" } as never;
+    const events = record.eventsAfter(held.sequence, { taskId }).map((event) => ({
+      ...event,
+      payload: record.view((state) => movedFor(state, event.payload, viewer)),
+    }));
+    const folded = applyEvents(held, events);
+    expect(folded.messages).toEqual(record.snapshot(taskId).messages);
+    const { items } = transcriptOf(taskId, folded, null);
+    expect(items.map((item) => item.from)).toEqual([undefined, { name: "Ana, on MacBook" }]);
+  });
+
   it("folds the imported messages, turns and work items as a fresh snapshot has them", () => {
     const record = testRecord(undefined, { newId: randomUUID });
     const taskId = taskIdOf(createTask(record));

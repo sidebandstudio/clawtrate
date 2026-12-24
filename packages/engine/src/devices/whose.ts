@@ -9,6 +9,7 @@ import type { StateView, StoredEvent } from "../types.ts";
 import { routineMark, type ShownCheckIn } from "../checkins/state.ts";
 import { wordsPutBack } from "../checkins/bot-changes.ts";
 import { reworded } from "../checkins/words.ts";
+import { writerLabel } from "../moved-writer.ts";
 import type { Message, Payload, PersonShown, Task, TaskLine } from "../wire/frames.ts";
 import type { Devices } from "./devices.ts";
 import { REMOVED_WITH, routineOf } from "./people-commands.ts";
@@ -307,7 +308,7 @@ export function lineFor(
   return { line: { ...rest, device: name, ...(works && { works }) } };
 }
 
-/** With a team, the messages a search found as the viewer is told them: who sent each person's. */
+/** The messages a search found as the viewer is told them: who sent each person's. */
 export function hitsFor<T extends { messageId: string }>(
   state: StateView,
   hits: readonly T[],
@@ -346,9 +347,21 @@ export function chatFor<T extends Task>(
   };
 }
 
+/** A page of a moved chat as the viewer is told it: who sent each person's message. */
+export function movedFor(state: StateView, payload: Payload, viewer: Viewer): Payload {
+  const { others: _, ...page } = payload;
+  const messages = page.messages as { id: string; writer?: unknown }[];
+  const ids = messages.flatMap(({ id, writer }) => (writer === undefined ? [] : [id]));
+  const whose = whoseMessages(state, ids, viewer);
+  return {
+    ...page,
+    messages: messages.map(({ writer: _, ...each }) => ({ ...each, ...whose.get(each.id) })),
+  };
+}
+
 /**
  * With a team, whose each of these messages of people is, by its id, and to a Member, or a device
- * that is nobody's, whether they can't change it.
+ * that is nobody's, whether they can't change it. With none, only who wrote one of a moved chat.
  */
 export function whoseMessages(
   state: StateView,
@@ -356,19 +369,23 @@ export function whoseMessages(
   viewer: Viewer,
 ): ReadonlyMap<string, Pick<Message, "from" | "cantChange">> {
   const writers = state.writersOf(messageIds);
-  const senders = new Set([...writers.values()].map(({ sender }) => sender));
+  const team = state.team();
+  const senders = new Set(team ? [...writers.values()].map(({ sender }) => sender) : []);
   const names = new Map<string | null | undefined, PersonShown | undefined>();
   for (const sender of senders)
     if (sender !== undefined) names.set(sender, shown(state, sender, viewer));
   // One from nobody's device is no one's own while there are others it could be of.
   if (names.has(null) && state.severalPeople()) names.set(null, { unknown: true });
+  const owner = viewer.owner || !team ? "Your" : `${state.ownerName() ?? "The owner"}'s`;
   return new Map(
     messageIds.map((id) => {
-      const { person = null, sender } = writers.get(id) ?? {};
-      const from = names.get(sender);
+      const { person = null, sender, moved } = writers.get(id) ?? {};
+      const name = moved && writerLabel(moved, owner);
+      const from = name === undefined ? names.get(sender) : { name };
       const cant =
-        isNobodys(viewer) ||
-        (viewer.standing === "member" && (person === null || person !== viewer.person));
+        team &&
+        (isNobodys(viewer) ||
+          (viewer.standing === "member" && (person === null || person !== viewer.person)));
       return [id, { ...(from && { from }), ...(cant && { cantChange: true }) }];
     }),
   );

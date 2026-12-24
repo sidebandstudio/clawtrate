@@ -20,6 +20,7 @@ import { googleTools } from "../src/tools/google.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
 import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { moveTo, otherComputer } from "./moved.ts";
 import { connect, owner, serve, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
@@ -31,6 +32,9 @@ const OWNERS: From = { allowed: "owner", owner: true };
 const UNKNOWN: From = { allowed: "manage", owner: false };
 /** Someone else's of the team, once `addPerson` made one. */
 const SAMS: From = { allowed: "operate", owner: false, person: "sam" };
+/** A bot that moved here goes on to work here, asking before changes. */
+const HERE =
+  "UPDATE bots SET works_on = NULL, subscription_chosen = 1, permissions = 'ask' WHERE id = ?";
 const DRAFT = { to: ["ferry@example.com"], subject: "Plans", body: "Hello" };
 
 const READS = [
@@ -226,7 +230,8 @@ async function setup() {
   };
   return {
     ...{ ...remote, record, db, commit, grant, idOf, history, guesses, use: accounts.use! },
-    ...{ signIn, send, join, session, begin, end, chat, next, from, start },
+    botsRoot: home,
+    ...{ signIn, send, join, session, begin, end, chat, next, from, start, started },
   };
 }
 
@@ -705,6 +710,52 @@ it("#4249: a chat with words from Slack is not the owner's alone, and an account
   const { call, cards } = await s.session(taskId);
   expect((await call("read_calendar")).refused).toBe(true);
   expect(cards()).toEqual([]);
+});
+
+it("#2531: a moved chat still knows who wrote each message once its bot works here", async () => {
+  const s = await setup();
+  const there = await otherComputer();
+  for (const [title, set] of [
+    ["mine"],
+    ["slack", "via = 'slack'"],
+    ["someone", "person_id = 'several'"],
+    ["routine", "check_in_id = 'gone', by_client = 0"],
+    ["others", "from_bot = 'gone', by_client = 0, person_id = 'several'"],
+  ] as const)
+    there.say(there.chat(title), "Hello", set);
+  const { botId, chatOf } = await moveTo(s, there);
+  s.db.prepare(HERE).run(botId);
+  s.grant("calendar-read", "allow", DESK, botId);
+  const reads: Frame = {};
+  for (const title of ["mine", "slack", "someone", "routine", "others"]) {
+    const { call, card, answer } = await s.started(s.send(chatOf(title)));
+    const opened = card();
+    const reply = call("read_calendar");
+    const requestId = await Promise.race([opened, reply.then(() => undefined)]);
+    if (requestId !== undefined) answer(requestId, "allow_once");
+    reads[title] = (await reply).refused ? "refused" : requestId ? "asked" : "read";
+  }
+  const asked = { mine: "asked", routine: "asked" };
+  expect(reads).toEqual({ ...asked, slack: "refused", someone: "refused", others: "refused" });
+});
+
+it("#2531: a moved chat whose computer doesn't say who wrote it keeps that it isn't known", async () => {
+  const s = await setup();
+  const there = await otherComputer();
+  there.say(there.chat("mine"));
+  const { botId, chatOf } = await moveTo(s, there, "MacBook", (body) => {
+    for (const entry of (body.entries as Frame[] | undefined) ?? []) delete entry.by;
+  });
+  s.db.prepare(HERE).run(botId);
+  s.grant("calendar-read", "allow", DESK, botId);
+  const { call, cards } = await s.started(s.send(chatOf("mine")));
+  expect(await call("read_calendar")).toEqual({
+    refused: true,
+    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here.",
+  });
+  expect(cards()).toEqual([]);
+  const other = taskIdOf(s.commit("task.create", { botId, title: "" }, OWNERS));
+  expect(await (await s.started(s.send(other))).asksToRead()).toBe(false);
 });
 
 it("#4249: a chat whose run read words from Slack before the update asks before a read", async () => {

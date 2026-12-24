@@ -57,6 +57,7 @@ import {
 import {
   chatFor,
   hitsFor,
+  movedFor,
   isToldApart,
   lineFor,
   cantWrite,
@@ -1576,12 +1577,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     return { ...held, messages, requests: named };
   };
-  /** What a search of the messages found, with a team who sent each. */
+  /** What a search of the messages found, with who sent each. */
   const foundFor = <T extends { hits: { messageId: string }[] }>(found: T, to: Connection): T => {
     const viewer = viewerOf(to);
-    return record.view((state) =>
-      state.team() ? { ...found, hits: hitsFor(state, found.hits, viewer) } : found,
-    );
+    return record.view((state) => ({ ...found, hits: hitsFor(state, found.hits, viewer) }));
   };
   /** What a bot team's chat reads of its bots' tasks, their requests and runs as `heldFor` has them. */
   type TeamChat = Partial<BotTeamEntries & BotTeamAskedList>;
@@ -1655,6 +1654,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const yours = isYours(to, given.payload.startedBy as string | null);
       return { ...event, payload: { ...event.payload, yours } };
     }
+    if (event.kind === "import.messages")
+      return {
+        ...event,
+        payload: record.view((state) => movedFor(state, event.payload, viewerOf(to))),
+      };
     if (viewer === undefined) return event;
     if (event.kind === "file.put")
       return { ...event, payload: record.view((state) => putFor(state, given, viewer)) };
@@ -3116,13 +3120,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       queueSends: true,
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
-      // A machine's own bots may be moved here on its link (`move.ts`).
+      // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
       ...(scopes.includes("work") && {
-        moves: true as const,
-        movesWeekLimit: true as const,
-        movesLimits: MOVED_LIMITS,
-        ...(options.tellsCaseApart?.() === true && { tellsCaseApart: true as const }),
+        ...(machines && {
+          moves: true as const,
+          movesWeekLimit: true as const,
+          movesLimits: MOVED_LIMITS,
+          ...(options.tellsCaseApart?.() === true && { tellsCaseApart: true as const }),
+        }),
         // And it takes a file a bot there sends (`offer.ts`).
         takesFiles: true as const,
       }),
