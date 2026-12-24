@@ -846,11 +846,18 @@ export class ChatServices {
       this.#showCards();
       this.#takeCards();
     }
-    for (const tokens of [this.#tokens, this.#copies])
-      // A press may still have come too late, and then its answer waits again.
-      for (const seq of tokens.keys())
-        if (this.chat.outcome(seq) !== undefined && this.chat.pressed(seq) === undefined)
-          tokens.delete(seq);
+    for (const seq of [...this.#tokens.keys(), ...this.#copies.keys()]) {
+      const outcome = this.chat.outcome(seq);
+      // Don't post may still have come too late, until the service has taken its card away.
+      if (outcome !== undefined && !(outcome === "ended" && this.chat.pressed(seq) !== undefined))
+        this.#forget(seq);
+    }
+  }
+
+  /** Nothing more goes to an answer's addresses. */
+  #forget(seq: number): void {
+    this.#tokens.delete(seq);
+    this.#copies.delete(seq);
   }
 
   #showCards(): void {
@@ -929,7 +936,10 @@ export class ChatServices {
         ...(eventId !== undefined && { eventId }),
       };
       const reply = this.#tokens.get(seq)?.token;
-      void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone);
+      void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone).then((sent) => {
+        if (this.#closed || sent === "unsent" || sent.outcome !== "posted") return;
+        if (this.chat.outcome(seq) !== undefined) this.#forget(seq);
+      });
       for (const { token, until } of this.#copies.get(seq) ?? [])
         if (now < until) void this.#send({ ...to, reply: token }, gone);
     }

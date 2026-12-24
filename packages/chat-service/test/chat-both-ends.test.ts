@@ -714,6 +714,8 @@ describe.each(WAYS)("$name", (way) => {
   describe("a press on Post or Don't post", () => {
     const WONT =
       "(only you) Maple's computer can't be reached right now, so this won't run. Try again when it's awake.";
+    /** The address of a command goes with the engine that had it, and so does the way to post there. */
+    const outlives = way.name !== "Discord's command";
     /** An answer in the channel, whose person looks at its card. */
     const shows = async (hands: Record<string, string> = {}) => {
       const begun = await begins();
@@ -737,20 +739,21 @@ describe.each(WAYS)("$name", (way) => {
         expect(person.sees("channel").toSorted()).toEqual(all.toSorted());
       };
       const stands = (all: string[]) =>
-        soon(async () =>
-          expect((await ends.engine.waiting()).map((one) => one.stands)).toEqual(all),
-        );
+        soon(() => expect(ends.engine.links()?.waiting?.map((one) => one.stands)).toEqual(all));
       /** The service gives the press up, and the person reads that it won't run. */
       const givenUp = async () => {
         await sees([...lines, ...shown, WONT], "channel");
         lines.push(WONT);
         ends.world.pressMs = undefined;
       };
-      /** The answer waits as before, and one more press posts it once. */
-      const goes = async () => {
+      const waits = async () => {
         await only([...lines, ...shown]);
         await stands(["post"]);
         expect(person.files()).toEqual([]);
+      };
+      /** The answer waits as before, and one more press posts it once. */
+      const goes = async () => {
+        await waits();
         await press();
         await posted([...lines]);
       };
@@ -759,7 +762,7 @@ describe.each(WAYS)("$name", (way) => {
         await stands([]);
         expect(person.files()).toEqual(hands["plan.txt"] ? ["plan.txt"] : []);
       };
-      return { ...begun, givenUp, goes, lines, only, posted, press, shown, stands };
+      return { ...begun, givenUp, goes, lines, only, posted, press, shown, stands, waits };
     };
 
     it.each([
@@ -846,7 +849,7 @@ describe.each(WAYS)("$name", (way) => {
     );
 
     it("#5427: is over with its engine starting again after its person read that, and Post works after it", async () => {
-      const { ends, givenUp, goes, press, stands } = await shows();
+      const { ends, givenUp, goes, press, stands, waits } = await shows();
       ends.world.pressMs = 2_000;
       ends.sticks("out");
       await press();
@@ -855,31 +858,32 @@ describe.each(WAYS)("$name", (way) => {
       const home = await ends.cutOff();
       ends.unsticks();
       await ends.start(home);
-      await goes();
+      await (outlives ? goes() : waits());
     });
 
-    it.each(["was cut", "began only then", "was cut with the engine's own end"])(
-      "#5427: posts once when the line to its engine %s and is there in time",
-      async (how) => {
-        const { ends, posted, press, stands } = await shows();
-        if (how === "began only then") {
-          await ends.offline();
-          await press();
-          await ends.online();
-          return posted();
-        }
-        ends.sticks("out");
+    it.each([
+      "was cut",
+      "began only then",
+      ...(outlives ? ["was cut with the engine's own end"] : []),
+    ])("#5427: posts once when the line to its engine %s and is there in time", async (how) => {
+      const { ends, posted, press, stands } = await shows();
+      if (how === "began only then") {
+        await ends.offline();
         await press();
-        await stands(["posting"]);
-        if (how === "was cut") await ends.blinks();
-        else {
-          const home = await ends.cutOff();
-          ends.unsticks();
-          await ends.start(home);
-        }
-        await posted();
-      },
-    );
+        await ends.online();
+        return posted();
+      }
+      ends.sticks("out");
+      await press();
+      await stands(["posting"]);
+      if (how === "was cut") await ends.blinks();
+      else {
+        const home = await ends.cutOff();
+        ends.unsticks();
+        await ends.start(home);
+      }
+      await posted();
+    });
   });
 
   it("#4187: its person unlinks it while its computer is gone, and no line there promises an answer any more", async () => {

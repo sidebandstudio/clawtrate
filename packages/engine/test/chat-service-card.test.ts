@@ -262,14 +262,14 @@ describe("a press its person read won't run", () => {
     };
     const first = press(service, linkId, card, which);
     expect(await service.got(first)).toBe("running");
-    const waits = async () => (await engine.waiting()).map(({ stands }) => stands);
+    const waits = () => engine.links()?.waiting?.map(({ stands }) => stands);
     const again = async () => {
-      await soon(async () => expect(await waits()).toEqual(["post"]));
+      await soon(() => expect(waits()).toEqual(["post"]));
       const second = press(service, linkId, card, "post");
       expect(await service.got(second)).toBe("running");
       release();
       await soon(() => expect(service.texts()).toEqual(["The light is on."]));
-      await soon(async () => expect(await waits()).toEqual([]));
+      await soon(() => expect(waits()).toEqual([]));
       const named = service.posted.filter(({ what }) => what.as !== "card" && what.as !== "status");
       expect(named.map(({ eventId, what }) => [what.as, eventId])).toEqual(
         expect.arrayContaining([
@@ -278,7 +278,7 @@ describe("a press its person read won't run", () => {
         ]),
       );
     };
-    return { ...f, again, first, late, waits };
+    return { ...f, again, first, late, release, waits };
   };
 
   it("#5427: is named by all that comes of it", async () => {
@@ -295,7 +295,7 @@ describe("a press its person read won't run", () => {
     "#5427: leaves the answer waiting with its card, and the next one posts it once (%s)",
     async (which) => {
       const { again, first, late, linkId, service, waits } = await pressed(which);
-      expect(await waits()).toEqual(which === "post" ? ["posting"] : []);
+      await soon(() => expect(waits()).toEqual(which === "post" ? ["posting"] : []));
       late.add(first);
       service.frame({ t: "late", linkId, eventId: first });
       await again();
@@ -315,14 +315,12 @@ describe("a press its person read won't run", () => {
   );
 
   it("#5427: changes nothing of a post its person then asked for in Clawtrate", async () => {
-    const { card, engine, first, late, linkId, seq, service, waits } = await pressed();
+    const { card, engine, first, late, linkId, release, seq, service, waits } = await pressed();
     late.add(first);
     service.frame({ t: "late", linkId, eventId: first });
-    await soon(async () => expect(await waits()).toEqual(["post"]));
-    let release = (): void => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    service.sending = async () => (await held, { outcome: "posted" });
+    await soon(() => expect(waits()).toEqual(["post"]));
     const posting = engine.call("post", { seq, digest: card });
+    await soon(() => expect(waits()).toEqual(["posting"]));
     service.frame({ t: "late", linkId, eventId: first });
     release();
     expect(await posting).toEqual({ outcome: "posted" });

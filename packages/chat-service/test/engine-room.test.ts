@@ -392,8 +392,10 @@ describe("a question its person read won't run", () => {
     // What takes a sign away goes through, and says nothing else.
     const gone = { as: "card-gone", card: "card-1" };
     const done = { as: "status", status: "done" };
-    for (const what of [{ as: "status", status: "failed", why: "kept" }, done, gone])
+    for (const what of [{ as: "status", status: "failed", why: "kept" }, done])
       expect(await send(what)).toEqual({ outcome: "posted" });
+    // A card that goes names its card, and no question.
+    expect(await send(gone, { eventId: undefined })).toEqual({ outcome: "posted" });
     expect(sent).toEqual([done, done, gone]);
     // At an address of its own the line that it won't run is all there is, and stays.
     expect(await send(done, { reply: "token" })).toEqual({ outcome: "posted" });
@@ -605,23 +607,24 @@ describe.each(["post", "dont"] as const)("a press on a card (%s)", (which) => {
       const { made, frames } = socket();
       room.opened(made);
       await room.message(made, signedIn(own, frames[0]));
-      return { made, frames: frames.slice(1) };
+      return { made, frames, closed: [] };
     };
     const first = createRoom([link], posting, own.id);
     void first.room.deliver(pressed());
     // Its engine wasn't there, and is handed it as it connects.
     const ready = await signIn(first);
-    expect(ready.frames).toMatchObject([
+    expect(ready.frames.slice(1)).toMatchObject([
       { t: "ready", at: Date.now() },
       { t: "event", eventId: "p1" },
     ]);
-    expect(ready.frames[0]).not.toHaveProperty("late");
+    expect(ready.frames[1]).not.toHaveProperty("late");
     expect((await signIn(createRoom([...first.values], posting, own.id))).frames).toMatchObject([
+      { t: "hello" },
       { t: "ready", late: [late] },
       { t: "late", ...late },
     ]);
     // Taken in time, it is given up no more, however late the word of it comes a second time.
-    expect(await send(first.room, { ...ready, closed: [] }, ANSWER)).toEqual({ outcome: "posted" });
+    expect(await send(first.room, ready, ANSWER)).toEqual({ outcome: "posted" });
     const { length } = ready.frames;
     await first.room.message(ready.made, got());
     expect(ready.frames).toHaveLength(length);
