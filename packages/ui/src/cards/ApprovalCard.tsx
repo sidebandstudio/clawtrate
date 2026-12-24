@@ -865,6 +865,12 @@ function PendingApproval({
           {view.summary.code && view.summary.lead ? "." : ""}
         </p>
       )}
+      {/* What a command is for comes before it: the reason says it to who doesn't read code. */}
+      {view.asked?.command && view.reason && (
+        <p className="request-reason" data-leads>
+          {view.reason}
+        </p>
+      )}
       {/* Text alone: nothing here opens it. */}
       {view.asked && (
         <p className="request-asked" data-address={view.asked.address || undefined}>
@@ -878,7 +884,8 @@ function PendingApproval({
         </p>
       )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
-      {view.reason &&
+      {!view.asked?.command &&
+        view.reason &&
         (view.saysAll ? view.reason.split("\n") : [view.reason]).map((line) => (
           <p className="request-reason" key={line}>
             {line}

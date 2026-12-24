@@ -266,6 +266,8 @@ export function approvalView(
     };
     const label = { command: "Command", file_change: "Files", tool: "Request", access: "Request" };
     exact = { label: label[card.action!.kind], text: command ?? headline.call };
+    // The card shows its first lines over the command.
+    if (command && card.action?.reason) rows.push({ label: "Reason", value: card.action.reason });
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
   } else if (asks || question) {
     summary = {

@@ -1,8 +1,8 @@
 - region "Otto wants to run a command. Needs approval.":
   - heading "Otto wants to run a command" [level=2]
+  - paragraph: Packs the season's photos into one file.
   - paragraph:
     - code: tar --create --gzip --file=season.tar.gz photos/bed-1 photos/bed-2 photos/bed-3 photos/bed-4 photos/bed-5 photos/bed-6 photos/bed-7 photos/bed-8 photos/bed-9 photos/bed-10 photos/bed-11 photos/bed-12 photos/bed-13 photos/bed-14 photos/bed-15 photos/bed-16 photos/bed-17 photos/bed-18 photos/bed-19 photos/bed-20 photos/bed-21 photos/bed-22 photos/bed-23 photos/bed-24 photos/bed-25 photos/bed-26 photos/bed-27 photos/bed-28 photos/bed-29 photos/bed-30 photos/bed-31 photos/bed-32…
-  - paragraph: Packs the season's photos into one file.
   - group: Details
   - button "Allow once"
   - button "Always allow"
