@@ -1119,7 +1119,7 @@ function attemptOf(state: StateView, turn: Turn, tool: Handoff["tool"]): Handoff
  * The hand-off of a person's message to another bot whose run `turn` is: the first turn of that
  * message, or a retry of it. Undefined for any other turn.
  */
-const handedAttempt = (state: StateView, turn: Turn): Handoff | undefined =>
+export const handedAttempt = (state: StateView, turn: Turn): Handoff | undefined =>
   attemptOf(state, turn, "person");
 
 /**

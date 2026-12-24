@@ -1308,10 +1308,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /** The bot a message is for: in a chat it has, or the one a new chat is with or it is handed to. */
   const messagedBot = (state: StateView, kind: string, payload: Payload): unknown =>
-    kind === "message.send" ? state.task(String(payload.taskId))?.botId : payload.botId;
+    kind === "message.send" || kind === "message.at-reset"
+      ? state.task(String(payload.taskId))?.botId
+      : payload.botId;
   /** Whether a command says something to a bot: a message, or a new chat that begins with one. */
   const saysWords = (kind: string, { text, links }: Payload): boolean =>
     kind === "message.send" ||
+    kind === "message.at-reset" ||
     kind === "task.handTo" ||
     (kind === "task.create" && (text !== undefined || links !== undefined));
   /**
@@ -3275,6 +3278,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       replyQuotes: true,
       pushKinds: true,
       routineRestore: true,
+      sendsAtReset: true,
       ...(callsOn && { calls: true as const }),
       briefs: true,
       briefRoutines: true,

@@ -1923,6 +1923,19 @@ export function liveCommand(
     }
     case "dismissNotRun":
       return Promise.resolve();
+    case "sendAtReset":
+      update((transcript) => ({
+        ...transcript,
+        runs: transcript.runs.map((run) => {
+          if (run.id !== command.runId) return run;
+          const { atReset: _, ...rest } = run;
+          const at = run.error?.resetsAt;
+          return command.cancel || at === undefined
+            ? rest
+            : { ...rest, atReset: { at, state: "waiting" as const } };
+        }),
+      }));
+      return Promise.resolve();
     case "retryNotRun": {
       const transcript = get().transcripts[OPEN_TASK];
       const run = transcript?.runs.find((each) => each.id === command.runId);

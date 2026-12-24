@@ -621,6 +621,8 @@ export type BridgeCommand =
   | { type: "callFeedback"; key: string; callId: string; feedback: "good" | "bad" | null }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | { type: "sendAgain"; key: string; messageId: string; pastWeekLimit?: true }
+  /** On the engine, that of a run its plan's limit stopped, once the limit resets; or no longer. */
+  | { type: "sendAtReset"; key: string; runId: string; cancel?: true }
   | {
       type: "retryNotRun" | "dismissNotRun";
       key: string;
@@ -2039,6 +2041,7 @@ export type BridgeResultByType = {
   heard: void;
   callFeedback: void;
   sendAgain: { messageId: string };
+  sendAtReset: void;
   retryNotRun: void;
   dismissNotRun: void;
   changeNotRunComputerUse: ComputerUseChange;
@@ -5324,6 +5327,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.type === "takeBackMessage" &&
           command.replyQuotes === true && { replyQuotes: true as const }),
         ...(command.type === "sendAgain" && pastWeekLimitOf(command.pastWeekLimit)),
+      };
+    case "sendAtReset":
+      return {
+        type: "sendAtReset",
+        key: sessionKey(command.key),
+        runId: id(command.runId, "run id"),
+        ...(command.cancel === true && { cancel: true as const }),
       };
     case "unlinkThread":
       return {

@@ -555,6 +555,12 @@ export type Run = {
   messageId: string | null;
   /** Whether this device still holds the files for a retry after the message left the outbox. */
   retryFiles?: "held" | "gone";
+  /**
+   * On the engine, on a run its plan's limit stopped, once the person asked for its message to go
+   * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running then
+   * (`missed`) or its bot couldn't run (`not-sent`). None once anything else ended the wait.
+   */
+  atReset?: { at: number; state: "waiting" | "sent" | "missed" | "not-sent" };
   /** The direct address now answers as another gateway. This run's message stays here. */
   retryGatewayChanged?: true;
   /** A Computer Use change from this card belongs to the previous gateway. */

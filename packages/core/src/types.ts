@@ -122,6 +122,8 @@ export type ConnectionState = {
    * once with Undo. False on a gateway and on an engine from before: Delete asks first.
    */
   routineRestore?: boolean;
+  /** The engine can send a message again at its plan's reset (its welcome's `sendsAtReset`). */
+  sendsAtReset?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */

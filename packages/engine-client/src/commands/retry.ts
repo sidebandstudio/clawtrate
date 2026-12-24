@@ -79,9 +79,16 @@ function sendCopy(
     sizeBytes: file.size,
   }));
   const files = message.files.map((file) => ({ fileId: file.id }));
+  const answered = message.replyTo?.messageId;
   return client.sending(
     key,
-    { text: message.text, attachments, files, quotes: message.quotes },
+    {
+      text: message.text,
+      attachments,
+      files,
+      quotes: message.quotes,
+      ...(answered && { replyToId: answered }),
+    },
     async (outgoing) => {
       // A link the person took back stays taken back.
       const keys = message.links
@@ -93,6 +100,7 @@ function sendCopy(
         text: message.text,
         ...(message.quotes?.length && { quotes: message.quotes }),
         ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
+        ...(answered !== undefined && { replyTo: answered }),
         ...links,
         ...(past && { pastWeekLimit: true as const }),
       };
@@ -161,6 +169,12 @@ export const RETRY_COMMANDS = {
     const key = viewer.mine(command.key);
     const { messageId, pastWeekLimit } = command;
     return { messageId: (await sendAgain(viewer, key, messageId, pastWeekLimit)).messageId };
+  },
+  async sendAtReset(command, viewer) {
+    const taskId = viewer.mine(command.key);
+    const { runId: turnId, cancel } = command;
+    if (cancel) await viewer.client.command("turn.retry.cancel", { turnId });
+    else await viewer.client.command("message.at-reset", { taskId, turnId });
   },
   async retryMessage(command, viewer) {
     const key = viewer.mine(command.key);

@@ -3,6 +3,7 @@
 // a message whose turn never started is sent again and its copy that never ran removed, or
 // dismissed.
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
@@ -12,9 +13,10 @@ import {
 } from "@clawtrate/core";
 import type { ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { readWhole } from "../src/commands/files.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
-import { createEngineSession } from "../src/index.ts";
+import { accountIdOf, createEngineSession, DEFAULT_MODEL } from "../src/index.ts";
 import { EngineRefusal } from "../src/requests.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -156,6 +158,116 @@ describe("Try again on a turn that failed, on the engine", () => {
     );
     expect(persons(me, key)).toHaveLength(1);
     expect(frames(me, "file.put.begin")).toHaveLength(1);
+  });
+});
+
+describe("#5276: a message sent again when the plan resets", () => {
+  const HOUR = 3_600_000;
+  /** A chat whose last message answers an earlier one and stopped on a limit that resets in an hour. */
+  async function stopped() {
+    const resetsAt = new Date(1_000_000 + HOUR).toISOString();
+    const failure = { kind: "usage_limit" as const, message: "Used up.", resetsAt };
+    const out: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+    const e = await engine([ANSWER, out, ANSWER, ANSWER]);
+    const me = await peer(e.address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    const send = (text: string, more = {}) =>
+      me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [], ...more });
+    await send("Which beds?");
+    await answered(me, key);
+    const answer = me.client.record(key)!.messages.find((each) => each.role === "bot")!;
+    await send("Water these", { replyToId: answer.id });
+    const runs = () => me.client.state.transcripts[key]!.runs;
+    const runId = (await until(me.client, () => runs().find((run) => run.state === "failed"))).id;
+    return {
+      ...e,
+      me,
+      botId,
+      key,
+      answer,
+      send,
+      runId,
+      run: () => runs().find((r) => r.id === runId)!,
+    };
+  }
+
+  it("#5276: waits, goes at the reset with the reply it was, and says so on the first", async () => {
+    const { address, clock, me, key, runId, run, answer } = await stopped();
+    expect(me.client.state.connection.sendsAtReset).toBe(true);
+    const at = clock.now() + HOUR;
+    await me.apply({ type: "sendAtReset", key, runId });
+    await until(me.client, () => run().atReset?.state === "waiting");
+    expect(run().atReset).toEqual({ at, state: "waiting" });
+    expect(persons(me, key)).toHaveLength(2);
+    clock.advance(HOUR);
+    await until(me.client, () => run().atReset?.state === "sent" && persons(me, key).length === 3);
+    expect(persons(me, key).at(-1)).toMatchObject({
+      text: "Water these",
+      replyTo: { messageId: answer.id },
+    });
+    // Read anew, as after the app was closed, it says the same.
+    const again = await peer(address);
+    await again.apply({ type: "openSession", key });
+    const read = await until(again.client, () =>
+      again.client.state.transcripts[key]?.runs.find((each) => each.id === runId),
+    );
+    expect(read.atReset).toEqual({ at, state: "sent" });
+  });
+
+  it("#5276: Cancel and a message of the person's end the wait, and it can be asked for again", async () => {
+    const { clock, me, key, runId, run, send } = await stopped();
+    await me.apply({ type: "sendAtReset", key, runId });
+    await until(me.client, () => run().atReset?.state === "waiting");
+    await me.apply({ type: "sendAtReset", key, runId, cancel: true });
+    await until(me.client, () => run().atReset === undefined);
+    await me.apply({ type: "sendAtReset", key, runId });
+    await until(me.client, () => run().atReset?.state === "waiting");
+    await send("Never mind");
+    await until(me.client, () => run().atReset === undefined);
+    await until(me.client, () => persons(me, key).length === 3);
+    clock.advance(HOUR);
+    // Sent after that time, it would stand behind one that went at it.
+    await send("Later");
+    await until(me.client, () => persons(me, key).at(-1)!.text === "Later");
+    expect(
+      persons(me, key)
+        .map(({ text }) => text)
+        .slice(-2),
+    ).toEqual(["Never mind", "Later"]);
+    expect(persons(me, key)).toHaveLength(4);
+  });
+
+  it("#5276: a move to another plan ends the wait, and nothing goes at the reset", async () => {
+    const { clock, me, key, botId, runId, run, send } = await stopped();
+    const { made } = await me.client.command("subscription.add", {
+      ...{ agent: "codex", name: "Work" },
+      home: realpathSync(tempDir("engine-client-codex-")),
+    });
+    const account = accountIdOf({ agent: "codex", id: made[0]! });
+    await until(me.client, (state) => state.accounts.accounts.some(({ id }) => id === account));
+    await me.apply({ type: "sendAtReset", key, runId });
+    await until(me.client, () => run().atReset?.state === "waiting");
+    // As the card's Move to sends it.
+    await me.apply({
+      ...{ type: "changeBotAccount", botId, account, provider: "codex", model: DEFAULT_MODEL },
+      ...{ effort: null, stamp: stamp(me.client) },
+    });
+    await until(me.client, () => run().atReset === undefined);
+    clock.advance(HOUR);
+    await send("Later");
+    await until(me.client, () => persons(me, key).at(-1)!.text === "Later");
+    const said = persons(me, key).map(({ text }) => text);
+    expect(said).toEqual(["Which beds?", "Water these", "Later"]);
+  });
+
+  it("#5276: Try again keeps what the message was a reply to", async () => {
+    const { me, key, answer } = await stopped();
+    const messageId = persons(me, key).at(-1)!.id;
+    await me.apply({ type: "sendAgain", key, messageId });
+    await until(me.client, () => persons(me, key).length === 3);
+    expect(persons(me, key).at(-1)).toMatchObject({ replyTo: { messageId: answer.id } });
   });
 });
 

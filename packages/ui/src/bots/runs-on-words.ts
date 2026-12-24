@@ -62,6 +62,13 @@ export const RUNS_ON_WORDS = {
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Claude Code is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
+  /** On the used-up card: the message goes again at the reset, once pressed for. */
+  tryAt: (time: string) => `Try again at ${time}`,
+  tryingAt: (time: string) => `Trying again at ${time}`,
+  /** Under the first of the two messages that then say the same. */
+  triedAt: (time: string) => `Tried again at ${time}`,
+  /** `why`: the computer was away, as a routine's missed run says it, or the bot couldn't run. */
+  notTriedAt: (time: string, why: string) => `Not tried again: ${why} at ${time}.`,
   /** On the used-up card: that subscription's own page under Providers. */
   viewInProviders: "View in Providers",
   /** A subscription its own look found signed in, as its row's dot says. */
