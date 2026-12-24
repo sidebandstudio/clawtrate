@@ -851,6 +851,40 @@ it("#5135: once a page closed the accounts, a call that names no account, or a w
   expect(read(f)).toBe(0);
 });
 
+it("#4187: once a page closed the accounts, a bot with two open that names neither is told why, and the person is offered a new chat", async () => {
+  const { f, linked } = await atWork();
+  const home = await f.connect(HOME);
+  f.grant("calendar-read", "allow", home);
+  const { turnId, taskId } = f.ask(linked, [...page(), tool("read_calendar")]);
+  await f.press(turnId, "allow_once");
+  await f.over(turnId);
+  expect(f.calls(turnId)[0]).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining(CLOSED.page),
+  });
+  expect(f.lines(taskId)[0]).toBe(CLOSED.page);
+  expect(f.offers).toEqual([[turnId, CLOSED.page]]);
+  // A refused try on each it could have meant.
+  for (const connectionId of [f.desk, home])
+    expect(f.record.readers()["connection.log"]!({ connectionId })).toMatchObject({
+      value: { entries: [{ capability: "calendar-read", outcome: "blocked" }] },
+    });
+});
+
+it("#4187: once a page closed someone else's chat, a bot with only the owner's account open isn't told of theirs, and no new chat is offered", async () => {
+  const f = await open({ team: true });
+  f.grant("calendar-read", "allow");
+  const { turnId, taskId } = f.ask(f.working(SAM), [...page(), tool("read_calendar")]);
+  await f.press(turnId, "allow_once", SAM);
+  await f.over(turnId);
+  expect(f.calls(turnId)[0]).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining("Not everything said in this task"),
+  });
+  expect(f.lines(taskId)).not.toContain(CLOSED.page);
+  expect([f.offers, read(f)]).toEqual([[], 0]);
+});
+
 it("#4187: Don't allow refuses every use for the rest of the request, sending too", async () => {
   const { f, linked } = await atWork();
   f.grant("send", "ask");

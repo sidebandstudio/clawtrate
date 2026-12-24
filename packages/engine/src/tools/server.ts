@@ -102,7 +102,7 @@ import type { AppRequests } from "../app-settings.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { addSubscription, setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import { createTurnReads } from "./turn-reads.ts";
-import { allowedAccounts, asksInWork, heldToItsWork, workTools } from "./work.ts";
+import { allowedAccounts, asksInWork, closedToUnnamed, heldToItsWork, workTools } from "./work.ts";
 import {
   RuledOut,
   SESSION_ENDED,
@@ -938,6 +938,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           heldToWork();
           heldToWords(tool, turnId);
           // From here the call is for one account, also while a card waits.
+          if (grant.work) closedToUnnamed(tool, input, call);
           input = withAccount(tool.name, input, call);
           if (grant.work) {
             await allowedAccounts(tool, input, call, () => {
