@@ -204,7 +204,9 @@ export function useConnectionsSection({
   const adds = connects || offersServices;
   /** Where the bot answers in Slack or Discord. */
   const placesOf = (id: string) =>
-    services.places.filter((place) => place.bots.some((each) => each.id === id));
+    services.places
+      .filter((place) => place.bots.some((each) => each.id === id))
+      .map((place) => ({ ...place, where: place.whereBot(id) }));
   // A refusal, the answer of an account's last write when it went wrong (a write that worked is
   // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
   // on that account's page, while that bot is shown. It goes only when a new write for that
