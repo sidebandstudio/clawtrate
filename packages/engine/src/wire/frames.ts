@@ -4086,6 +4086,11 @@ export interface DeviceSummary {
   /** Whether a socket of it is open now. */
   connected: boolean;
   /**
+   * A machine's alone: two computers have connected on its join, so nothing new starts there until
+   * it is removed. Absent otherwise.
+   */
+  twoConnected?: true;
+  /**
    * A device's alone: when it last sent the engine anything but the keep-alive `ping`, since the
    * engine started; absent before then.
    */

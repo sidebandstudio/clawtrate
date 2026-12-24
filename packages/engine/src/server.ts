@@ -155,6 +155,7 @@ import { connectedAccounts } from "./connections/record.ts";
 import {
   answersInWords,
   arrivingAwayLine,
+  arrivingFromTwoLine,
   DECLINE,
   MAIL_SEND,
   STILL_ARRIVING,
@@ -2822,7 +2823,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (session !== undefined) markedMeanwhile(connection, session);
     // Only a session with `work`, which no other scope comes with, runs turns.
     if (session !== undefined && given.includes("work")) {
-      connection.work = machines?.link(session.id, (body) => send(connection, { t: "work", body }));
+      const { socket } = connection;
+      connection.work = machines?.link(
+        session.id,
+        (body) => send(connection, { t: "work", body }),
+        (value) => socket.readyState === WebSocket.OPEN && socket.ping(value),
+      );
       queueShell();
     }
   };
@@ -2883,9 +2889,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       .map((each) => each.id);
   /**
    * What `bot.relocate` finds where it would move a bot, as the command comes: for a machine bots work
-   * on, its name, whether it runs turns and is linked, whether it has said its sign-ins, and the
-   * agents signed in there, each by its kind as the one sign-in a machine runs; for this engine
-   * (null), its own signed-in subscriptions.
+   * on, its name, whether it runs turns and is linked, whether two computers have connected on its
+   * join, whether it has said its sign-ins, and the agents signed in there, each by its kind as the
+   * one sign-in a machine runs; for this engine (null), its own signed-in subscriptions.
    */
   const thereNow = (worksOn: unknown): Payload => {
     if (worksOn === null) return { known: true, ready: readyHere() };
@@ -2897,6 +2903,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       known: true,
       name: names.machine(machine.id) ?? machine.name,
       runs: machines !== undefined,
+      two: machine.twoConnected === true,
       connected: machine.connected && linked,
       reported: signIns !== undefined,
       ready: Object.entries(signIns ?? {}).flatMap(([agent, state]) =>
@@ -2911,8 +2918,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const name = record.view((state) => state.bot(id)?.name);
     if (from === undefined || name === undefined) return STILL_ARRIVING;
     const there = thereNow(from);
+    const machine = typeof there.name === "string" ? there.name : undefined;
+    if (there.two === true) return arrivingFromTwoLine(name, machine);
     if (there.connected === true) return STILL_ARRIVING;
-    return arrivingAwayLine(name, typeof there.name === "string" ? there.name : undefined);
+    return arrivingAwayLine(name, machine);
   };
   const pairedDevices: PairedDevices = {
     list: () =>
@@ -3434,7 +3443,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // The record was closed first: what it last wrote stands.
       }
     });
-    socket.on("pong", () => (connection.answered = true));
+    socket.on("pong", (value) => {
+      connection.answered = true;
+      try {
+        connection.work?.answered(String(value));
+      } catch {
+        // The record was closed first: nothing more is kept.
+      }
+    });
     // `ws` closes the socket after an error of its own (a frame past its limit, bad UTF-8).
     socket.on("error", () => {});
   };
