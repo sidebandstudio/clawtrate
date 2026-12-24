@@ -8427,7 +8427,10 @@ describe("the iOS app", () => {
         see({ id: "bot-job-field", text: lit(draft) }),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(job);
-      await steps("engine-new-bot-job-typed", [typeInto("bot-job-field", changed), still]);
+      // Maestro aims a tap from the screen as it read it before waiting for it to stop moving. On a
+      // hosted Mac the profile moved after that read, and the tap meant for the field opened How it
+      // works below it, which closes the field. Waiting first aims from the profile at rest.
+      await steps("engine-new-bot-job-typed", [still, typeInto("bot-job-field", changed), still]);
       await aboveKeyboard("typing");
       // One press, with the keyboard up.
       await steps("engine-new-bot-job-save", [
@@ -12234,7 +12237,9 @@ describe("the iOS app", () => {
           start: await layout(),
           toward: "above",
           most: 16,
-          perFlow: 4,
+          // One drag a flow: more carry the chat past the title to its top, where the card is out
+          // of view and the Jump to latest pill sits on the down drags' start, so they move nothing.
+          perFlow: 1,
           shown,
           done: (at) => {
             const title = at.get("question-title")?.[0];
