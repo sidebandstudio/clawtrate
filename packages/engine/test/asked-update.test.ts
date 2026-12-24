@@ -364,6 +364,24 @@ describe("#3873: a bot updates the engine it runs on", () => {
     expect(await s.update("idle")).toBe(installed);
   });
 
+  it("#5144: an update that was cut off is said as that, and asked for again it is begun again", async () => {
+    const s = engineRecord();
+    for (const [at, printed] of ["\n", '{"refused":"failed"}\n'].entries()) {
+      const turnId = s.asked();
+      await s.update("idle");
+      s.ended(turnId);
+      await expect.poll(() => s.stand.updates.length).toBe(at + 1);
+      s.stand.updates[at]!.answer(printed);
+      await expect.poll(() => s.said().length).toBe(2 * (at + 1));
+    }
+    expect(s.said()).toEqual([
+      UPDATING,
+      "The update of Clawtrate on mini-2 was cut off. Ask again to finish it.",
+      UPDATING,
+      `The update to 1.1.0 didn't go through. A file of Clawtrate's on mini-2 couldn't be changed. ${STILL}`,
+    ]);
+  });
+
   it("#3873: an update whose task was deleted before it began isn't made", async () => {
     const s = engineRecord();
     const kits = s.asked("kit");

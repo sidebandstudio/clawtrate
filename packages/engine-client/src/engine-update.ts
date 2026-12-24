@@ -132,6 +132,7 @@ export function createEngineUpdates(options: {
     // The engine answered, so it was not restarted: the new version runs at its next start.
     if (result === "updated" && typeof was === "string" && typeof to === "string")
       return { phase: "updated", from: was, to, atNextStart: true };
+    if (reason === "cut-off") return { phase: "failed", reason: "failed", cutOff: true };
     return { phase: "failed", reason: failure(reason) };
   };
   /** The answer to an update the person asked for, which a check's never is. */
