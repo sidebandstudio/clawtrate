@@ -59,20 +59,22 @@ const SHARED_TOOLS = new Set(["remember", "forget", "save_gmail_draft"]);
 /**
  * A call's line, with the Clawtrate tool row's words for the engine's memory tools and a Gmail
  * draft: "Remembered “…”", or "Forgot “…”" once the person forgot it from the chat, and "Tried to
- * save a draft to …" for a failed draft that may be there, or "Tried to save a draft" for someone
- * else's. Any other call, and one that ended any other way, keeps its line.
+ * save a draft to …" for a failed draft that may be there, "Tried to save a draft" for someone else's
+ * and "Couldn't save a draft" for one Gmail refused. Any other call, and one that ended any other
+ * way, keeps its line.
  */
 export function shownLineOf(call: ActionCall, ctx: ReadingContext, forgot = false): ActionLine {
   const line = lineOf(call, ctx);
   if (!call.engineTool || !SHARED_TOOLS.has(call.engineTool)) return line;
   const row = clawtrateToolRow(call, ctx, true);
-  // Someone else's draft that may be there has no title: its words name no one.
-  if (!row || (!row.title && call.mayBeSaved !== true)) return line;
+  const draft = call.engineTool === "save_gmail_draft";
+  // A draft with no title, such as someone else's, has words that name no one.
+  if (!row || (!row.title && !draft)) return line;
   const words =
     line.outcome === "running"
       ? row.running
       : line.outcome === "failed"
-        ? row.failed
+        ? (row.failed ?? (draft ? `Couldn't ${row.action}` : undefined))
         : line.outcome !== "done" && line.outcome !== "made"
           ? undefined
           : forgot

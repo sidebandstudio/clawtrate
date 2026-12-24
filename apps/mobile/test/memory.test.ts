@@ -117,4 +117,20 @@ describe("a Gmail draft's line", () => {
     ]);
     expect(shownLineOf(others, {}).title).not.toMatch(/^Tried/);
   });
+
+  it("#3617: someone else's saved draft says the bot saved it, and never to whom", () => {
+    const { engineTitle: _, ...others } = draft({ isError: false, text: "Saved." });
+    expect(shownLineOf(others, {}).title).toBe("Saved a draft");
+  });
+
+  it("#3617: a draft Gmail refused says the bot couldn't save it, with the reason", () => {
+    const no = "Google refused the request on desk@example.com.";
+    const { engineTitle: _, ...refused } = draft({ text: no });
+    const line = shownLineOf(refused, {});
+    expect([line.verb, line.object, line.title]).toEqual([
+      "Couldn't save a draft",
+      "",
+      `Couldn't save a draft · ${no}`,
+    ]);
+  });
 });
