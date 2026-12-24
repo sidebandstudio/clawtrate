@@ -8,12 +8,12 @@
   - text: Connect a phone Makes a setup code to scan.
   - button "Make a code"
   - heading "Sharing" [level=4]
-  - text: Turning off Tailscale… Tailscale is still adding the address. Clawtrate removes it as soon as it shows.
+  - text: Turning off Tailscale… Tailscale may still add the address, and Clawtrate removes it if it does within two minutes.
   - button "Turn off sharing…"
   - alertdialog "Turn off Tailscale?":
     - heading "Turn off Tailscale?" [level=2]
     - paragraph: Phones that connect with Tailscale can't reach this PC until you turn it on again. They aren't removed.
-    - alert: Tailscale is still adding the address. Clawtrate removes it as soon as it shows.
+    - alert: Tailscale may still add the address, and Clawtrate removes it if it does within two minutes.
     - button "Close"
   - region "Paired devices":
     - heading "Paired devices" [level=4]

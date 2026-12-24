@@ -348,7 +348,7 @@ test.describe("#2112: With Tailscale, refused once and then made, and the rest o
         page,
       }) => {
         const pending =
-          "Tailscale is still adding the address. Clawtrate removes it as soon as it shows.";
+          "Tailscale may still add the address, and Clawtrate removes it if it does within two minutes.";
         const settings = await computer(page, "off-pending", "dark");
         await settings.getByRole("button", { name: "Turn off Tailscale…" }).click();
         const ask = page.getByTestId("tailscale-off");

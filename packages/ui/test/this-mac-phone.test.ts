@@ -658,7 +658,8 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
   });
 
   it("#2112: never says off while Tailscale may still add the address after Turn off: the card, the sheet and the question", () => {
-    const line = "Tailscale is still adding the address. Clawtrate removes it as soon as it shows.";
+    const line =
+      "Tailscale may still add the address, and Clawtrate removes it if it does within two minutes.";
     const pending: TunnelState = { ...idle, offPending: true };
     const card = render(createElement(ThisMacSharing, { connection: pc(pending) }), pc(pending));
     expect(card).toContain("Turning off Tailscale…");
