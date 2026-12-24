@@ -699,17 +699,22 @@ it("#3617: the owner takes a routine that is nobody's as theirs, and nobody else
   const id = commit("checkin.create", { botId: ada, ...ROUTINE }).receipt.made[0]!;
   const shown = async (peer: Peer) =>
     (await ask(peer, "read", "checkin.get", { checkInId: id })).value as Frame;
-  expect(await shown(me)).toMatchObject({ nobodys: true });
+  const { nobodys, mark } = await shown(me);
+  expect({ nobodys, mark }).toEqual({ nobodys: true, mark: expect.any(String) });
   const kit = await joins("Kit", "manager");
   const noor = await joins("Noor", "owner");
   for (const { peer } of [kit, noor]) {
-    expect(await shown(peer)).not.toHaveProperty("nobodys");
-    expect(await ask(peer, "command", "checkin.claim", { checkInId: id })).toMatchObject({
+    for (const key of ["nobodys", "mark"]) expect(await shown(peer)).not.toHaveProperty(key);
+    expect(await ask(peer, "command", "checkin.claim", { checkInId: id, mark })).toMatchObject({
       reason: OWNER_DOES,
     });
   }
-  expect(await ask(me, "command", "checkin.claim", { checkInId: id })).toMatchObject({ ok: true });
-  expect(await shown(me)).not.toHaveProperty("nobodys");
+  // The answer can be lost: the same again is no change.
+  for (const _ of [1, 2])
+    expect(await ask(me, "command", "checkin.claim", { checkInId: id, mark })).toMatchObject({
+      ok: true,
+    });
+  for (const key of ["nobodys", "mark"]) expect(await shown(me)).not.toHaveProperty(key);
   expect(record.view((state) => state.checkInSpeaker(id))).toEqual({
     person: record.view((state) => state.ownerPerson()),
     allowed: "owner",
@@ -720,4 +725,52 @@ it("#3617: the owner takes a routine that is nobody's as theirs, and nobody else
   expect(await ask(me, "command", "checkin.claim", { checkInId: kits })).toMatchObject({
     reason: "This routine belongs to Kit.",
   });
+  // Once they are gone the owner may take it, with its mark.
+  await ask(me, "command", "person.remove", { personId: kit.person });
+  const { value } = await ask(me, "read", "checkin.get", { checkInId: kits });
+  const left = { checkInId: kits, mark: (value as Frame).mark };
+  expect(await ask(me, "command", "checkin.claim", left)).toMatchObject({ ok: true });
 });
+
+it.each([
+  ["its message", "checkin.update", { text: "Another digest." }],
+  ["the end of a long message", "checkin.update", { text: `${"Digest. ".repeat(500)}And more.` }],
+  ["its name", "checkin.update", { name: "News" }],
+  ["its time", "checkin.update", { schedule: { kind: "every", ms: 7_200_000, anchor: 0 } }],
+  ["where its runs go", "checkin.update", { target: "one-task" }],
+  ["whether it is on", "checkin.disable", {}],
+  [
+    "what it reads",
+    "checkin.update",
+    { purpose: "brief", reads: [{ kind: "overnight" }], deliver: { chat: true, phone: false } },
+  ],
+])(
+  "#3617: the owner takes a routine only as the list showed it: once %s changed, it is refused and the list has its new mark",
+  async (_, kind, change) => {
+    const { me, commit, ada, record } = await engine();
+    // From a device nobody marked, so it stays nobody's.
+    const from: From = { allowed: "manage", owner: false };
+    const made = { botId: ada, ...ROUTINE, text: "Digest. ".repeat(500) };
+    const checkInId = commit("checkin.create", made, from).receipt.made[0]!;
+    const listed = async () => {
+      const { value } = await ask(me, "read", "checkins.list", { limit: 50 });
+      return (value as { checkIns: Frame[] }).checkIns.find(({ id }) => id === checkInId)!;
+    };
+    const claim = (mark?: unknown) =>
+      ask(me, "command", "checkin.claim", { checkInId, ...(mark !== undefined && { mark }) });
+    const { mark } = await listed();
+    commit(kind, { checkInId, ...change }, from);
+    const now = await listed();
+    expect(now).toMatchObject({ nobodys: true, mark: expect.any(String) });
+    expect(now.mark).not.toBe(mark);
+    // Nor with no mark at all.
+    for (const old of [mark, undefined, null])
+      expect(await claim(old)).toMatchObject({
+        ok: false,
+        reason: "the routine has changed since.",
+      });
+    expect(record.view((state) => state.checkInSpeaker(checkInId)).person).toBeNull();
+    expect(await claim(now.mark)).toMatchObject({ ok: true });
+    expect(await listed()).not.toHaveProperty("nobodys");
+  },
+);

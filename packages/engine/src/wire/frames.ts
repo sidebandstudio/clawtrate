@@ -1242,6 +1242,17 @@ export type TaskLine =
       you?: true;
     }
   /**
+   * `main-started`: with a team, who started this main chat, which is somebody else's: the owner
+   * (`owner`) or a person, by the `name` they had then; no name while the owner gave none. Sent to
+   * that person's own devices, it says so (`you`).
+   */
+  | {
+      kind: "main-started";
+      name?: string;
+      owner?: true;
+      you?: true;
+    }
+  /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (itself or another, named `bot` then,
    * one line) from what it ran on (`from`) to `to`, with its `set_bot_model` tool, in the one
    * `bot.update` the bot's settings send. `bot.runs-on.undo` naming `changeId` puts `from` back

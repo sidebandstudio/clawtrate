@@ -1471,7 +1471,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /**
    * With a team, the viewer an event of a request, of a person's message or file, or of a line
-   * about the owner's accounts or a stopped run is told apart for, and without one that of a card
+   * about the owner's accounts or what one person did is told apart for, and without one that of a card
    * only some may allow, as it opens; undefined for any other.
    */
   const eventViewer = ({ kind, payload }: StoredEvent, to: Connection): Viewer | undefined =>

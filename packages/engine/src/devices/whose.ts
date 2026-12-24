@@ -6,12 +6,12 @@
 import { takenBack } from "../bots/team-stop.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
-import type { ShownCheckIn } from "../checkins/state.ts";
+import { routineMark, type ShownCheckIn } from "../checkins/state.ts";
 import { wordsPutBack } from "../checkins/bot-changes.ts";
 import { reworded } from "../checkins/words.ts";
 import type { Message, Payload, PersonShown, Task, TaskLine } from "../wire/frames.ts";
 import type { Devices } from "./devices.ts";
-import { REMOVED_WITH } from "./people-commands.ts";
+import { REMOVED_WITH, routineOf } from "./people-commands.ts";
 import { NOBODYS_KINDS } from "./roles.ts";
 import { shown, theOwner, type Viewer } from "./people.ts";
 import {
@@ -27,7 +27,8 @@ import {
 } from "./writes.ts";
 
 type AccountsEnded = Extract<TaskLine, { kind: "accounts-ended" }>;
-type RunStopped = Extract<TaskLine, { kind: "run-stopped" }>;
+/** A line about what one person did, which says so to their own devices. */
+type Did = Extract<TaskLine, { kind: "run-stopped" | "main-started" }>;
 
 /** Why a Member's change of someone else's message is refused. */
 export const MESSAGE_REFUSED = "Only a Manager or the owner can change this message.";
@@ -54,7 +55,7 @@ const MESSAGE_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /** What puts words or files into a chat that is there, or sends on what waits there. */
-const WRITES: ReadonlySet<string> = new Set([
+export const WRITES: ReadonlySet<string> = new Set([
   "message.send",
   "task.handTo",
   "queued.send-now",
@@ -63,7 +64,7 @@ const WRITES: ReadonlySet<string> = new Set([
   "file.put.begin",
 ]);
 /** What starts a chat, or a routine with words of its own: anyone's but a device's that is nobody's. */
-const STARTS: ReadonlySet<string> = new Set([
+export const STARTS: ReadonlySet<string> = new Set([
   "task.create",
   "task.main.new",
   "botTeam.chat",
@@ -240,33 +241,41 @@ const isLine = <K extends TaskLine["kind"]>(
   kind: K,
 ): line is Extract<TaskLine, { kind: K }> => (line as TaskLine | null | undefined)?.kind === kind;
 
+const isDid = (line: unknown): line is Did =>
+  isLine(line, "run-stopped") || isLine(line, "main-started");
+
 /** Whether a message's line is told apart for whoever it is sent to (`lineFor`). */
-export const isToldApart = (line: unknown): line is AccountsEnded | RunStopped =>
-  isLine(line, "accounts-ended") || isLine(line, "run-stopped");
+export const isToldApart = (line: unknown): line is AccountsEnded | Did =>
+  isLine(line, "accounts-ended") || isDid(line);
 
 /**
  * Whose a routine is, to someone who may change it: the person's of the team it is from, and to the
- * owner, that it is nobody's the engine knows; and whose removal turned it off.
+ * owner, that it is nobody's the engine knows; and whose removal turned it off. To the owner also
+ * the mark of one they may take as theirs.
  */
 export function whoseRoutine(
   state: StateView,
   { id, enabled, changeId }: Pick<ShownCheckIn, "id" | "enabled" | "changeId">,
   viewer: Viewer,
-): Pick<ShownCheckIn, "person" | "nobodys" | "offWith"> {
+): Pick<ShownCheckIn, "person" | "nobodys" | "mark" | "offWith"> {
   const person = state.checkInFrom(id);
-  if (person === null) return viewer.owner ? { nobodys: true } : {};
-  if (person === state.ownerPerson()) return {};
+  const routine =
+    viewer.owner && routineOf(state, id) === undefined ? state.checkIn(id) : undefined;
+  const mark = routine === undefined ? {} : { mark: routineMark(routine) };
+  if (person === null) return viewer.owner ? { nobodys: true, ...mark } : {};
+  if (person === state.ownerPerson()) return mark;
   const theirs = shown(state, person, viewer);
   const off = !enabled && changeId?.startsWith(REMOVED_WITH) === true;
   return {
     ...(theirs !== undefined && { person: theirs }),
+    ...mark,
     ...(off && theirs?.name !== undefined && { offWith: theirs.name }),
   };
 }
 
 /**
- * Such a line as the viewer is told it. Who stopped a run is told it was them (`you`), by whose the
- * line is and never by its name, which can change.
+ * Such a line as the viewer is told it. Who stopped a run, or started a main chat, is told it was
+ * them (`you`), by whose the line is and never by its name, which can change.
  *
  * That the owner's accounts ended comes with the device it names as it is now (`markOf`): its name,
  * and whether the owner marked it since or can mark it. For one that can't be marked yet, also where
@@ -282,8 +291,8 @@ export function lineFor(
   line: unknown,
   { owner, nobodys, person }: Viewer,
   devices: Pick<Devices, "markOf" | "hasOwners">,
-): { line?: AccountsEnded | RunStopped } {
-  if (isLine(line, "run-stopped")) {
+): { line?: AccountsEnded | Did } {
+  if (isDid(line)) {
     const own = line.owner ? owner : person !== null && state.speakerOf(id).person === person;
     return own ? { line: { ...line, you: true } } : {};
   }

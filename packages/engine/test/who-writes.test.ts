@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
+  chatPerson,
   RUN_READ_OTHERS,
   NOT_MANAGING,
   RUN_TAKES_NO_ANSWER,
@@ -11,6 +12,7 @@ import {
   unmarkedWrites,
 } from "../src/devices/writes.ts";
 import { SOMEONE_ELSES } from "../src/checkins/bot-changes.ts";
+import { STARTS, WRITES } from "../src/devices/whose.ts";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
 import { asksForWords, READ_MEMBERS, READ_OTHERS, type From } from "../src/turns/speaker.ts";
 import type { Scope } from "../src/wire/frames.ts";
@@ -308,6 +310,152 @@ describe("#3617: each person writes only in their own chats", () => {
       expect(await request(nobody, kind, payload), kind).toMatchObject(UNMARKED);
     expect(await request(marked, "task.create", { botId: "ada" })).toMatchObject({ ok: true });
   });
+});
+
+describe("#3617: a bot's next main chat", () => {
+  /** What the bot's main chat is made of when `from` starts one. */
+  const next = (e: Awaited<ReturnType<typeof engine>>, from: From) => {
+    const { events, receipt } = e.done("task.main.new", { botId: "ada" }, from);
+    const taskId = receipt.made[0]!;
+    const whose = e.record.view((state) => chatPerson(state, taskId));
+    const said = events.flatMap(({ kind, taskId: at, payload }) =>
+      kind === "message.sent"
+        ? [{ here: at === taskId, text: payload.text, line: payload.line }]
+        : [],
+    );
+    return { taskId, whose, said };
+  };
+  const line = (text: string, more: Frame) => [
+    { here: true, text, line: { kind: "main-started", ...more } },
+  ];
+
+  it("#3617: it belongs to the person the last one belonged to, whoever starts it, and says who did when it was somebody else", async () => {
+    const e = await engine();
+    next(e, FROM.me);
+    e.team();
+    // One from before the team is the original owner's.
+    expect(next(e, FROM.kit)).toMatchObject({
+      whose: null,
+      said: line("kit started a new main chat.", { name: "kit" }),
+    });
+    expect(next(e, FROM.me)).toMatchObject({ whose: null, said: [] });
+    e.db.exec("UPDATE tasks SET person_id = 'kit' WHERE bot_id = 'ada' AND main = 1");
+    expect(next(e, FROM.kit)).toMatchObject({ whose: "kit", said: [] });
+    const { taskId, ...made } = next(e, FROM.noor);
+    expect(made).toEqual({
+      whose: "kit",
+      said: line("noor started a new main chat.", { name: "noor" }),
+    });
+    for (const [who, peer] of Object.entries(e.peers)) {
+      expect(await request(peer, "message.send", { taskId, text: "Hi" }), who).toMatchObject(
+        who === "kit" ? { ok: true } : who === "nobody" ? UNMARKED : chatOf("kit"),
+      );
+      peer.send({ t: "follow", stream: "task", taskId });
+      const { messages } = await until(
+        peer,
+        (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
+      );
+      // Whoever started it is told so on their own devices.
+      const you = who === "noor" && { you: true };
+      expect((messages as Frame[])[0], who).toMatchObject({ role: "system" });
+      expect((messages as Frame[])[0]!.line, who).toEqual({
+        ...{ kind: "main-started", name: "noor" },
+        ...you,
+      });
+    }
+    // The owner by their name, once they gave one.
+    expect(next(e, FROM.me)).toMatchObject({
+      whose: "kit",
+      said: line("The owner started a new main chat.", { owner: true }),
+    });
+    await request(e.peers.me, "owner.name.set", { name: "Robin" });
+    expect(next(e, FROM.me)).toMatchObject({
+      whose: "kit",
+      said: line("Robin started a new main chat.", { name: "Robin", owner: true }),
+    });
+  });
+
+  it("#3617: once that person isn't in the team any more it is the starter's, with nothing said", async () => {
+    const e = await engine();
+    e.team();
+    // The bot had none: it is the starter's.
+    expect(next(e, FROM.kit)).toMatchObject({ whose: "kit", said: [] });
+    e.db.exec("UPDATE people SET removed_at = 5 WHERE id = 'kit'");
+    expect(next(e, FROM.noor)).toMatchObject({ whose: "noor", said: [] });
+    e.db.exec("UPDATE people SET removed_at = 5 WHERE id = 'noor'");
+    expect(next(e, FROM.me)).toMatchObject({ whose: null, said: [] });
+  });
+
+  it("#3617: with one person it is theirs, with nothing said, from any of their devices", async () => {
+    const e = await engine();
+    for (const from of [FROM.me, FROM.nobody, FROM.me]) {
+      const { taskId, whose, said } = next(e, from);
+      expect([whose, said]).toEqual([null, []]);
+      expect(e.record.snapshot(taskId).messages).toEqual([]);
+    }
+  });
+});
+
+/** What is no words of a person's in a chat, and starts none, by what it is about. */
+const WRITES_NOT = [
+  // The run, and what waits or is there: whose each is decides (`notTheirs`), and a card has its own
+  // rule (`maySettle`).
+  ...["turn.stop", "turn.retry.cancel", "queued.cancel", "message.delete", "message.unlink"],
+  ...["message.react", "request.answer", "request.skip", "botTeam.stop"],
+  // A chat's own name, place and model.
+  ...["task.rename", "task.name.again", "task.pin", "task.mark", "task.unseen", "task.archive"],
+  ...["task.restore", "task.delete", "task.model.set"],
+  // A file on from its first piece, by the person who began it.
+  ...["file.put.piece", "file.put.end", "file.keep", "file.drop"],
+  // A call on from its start.
+  ...["call.settle", "call.end", "call.heard", "call.feedback"],
+  // A routine's words and Run now go by whose the routine is, and the rest of it by the role.
+  ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.claim", "checkin.enable"],
+  ...["checkin.disable", "checkin.remove", "checkin.restore"],
+  // A chat's notes go by whose the chat is, where they are changed.
+  ...["bot.memory.item", "bot.memory.restore", "bot.memory.revert", "bot.memory.add"],
+  // Bots, and what they have.
+  ...["bot.create", "bot.duplicate", "bot.rename", "bot.rename.undo", "bot.runs-on.undo"],
+  ...["bot.run-setting.undo", "bot.setting.undo", "bot.make.undo", "bot.update", "bot.relocate"],
+  ...["bot.picture", "bot.remove", "bot.restore", "bot.purge", "bots.deleted.said", "bots.move"],
+  ...["bot.file.write", "bot.kept-always.remove", "bot.reference.add", "bot.reference.remove"],
+  ...["bot.skill.add", "bot.skill.remove", "bot.skill.undo", "botTeam.create", "botTeam.update"],
+  ...["botTeam.remove", "botTeam.restore", "library.share", "library.edit", "library.rename"],
+  ...["library.switch", "library.delete", "library.restore", "library.undo"],
+  ...["profile.memory.item", "profile.memory.add"],
+  // Bringing bots over is the original owner's alone.
+  ...["import.start", "import.stop", "import.settle", "import.undo.task"],
+  // Agent programs, subscriptions and the question a bot's page asks one.
+  ...["agent.ask", "agent.ask.stop", "agent.ask.subscriptions", "agents.look", "agent.install"],
+  ...["agent.sign-in", "agent.sign-in.stop", "agent.sign-in.away", "agent.sign-in.code"],
+  ...["agent.sign-in.away.stop", "limits.read", "subscription.add", "subscription.rename"],
+  ...["subscription.remove", "subscription.add.undo", "subscription.default.set"],
+  "subscription.home.confirm",
+  // Accounts, and the places in Slack and Discord: only who linked one starts work there.
+  ...["grant.set", "grant.remove", "connection.understands", "connection.connect"],
+  ...["connection.reconnect", "connection.scope.add", "connection.scope.remove"],
+  ...["connection.finish", "connection.cancel", "connection.disconnect.ask"],
+  ...["connection.disconnect", "connection.forget", "connection.refresh", "serviceLinks.start"],
+  ...["serviceLinks.channel", "serviceLinks.finish", "serviceLinks.confirm", "serviceLinks.cancel"],
+  ...["serviceLinks.bot", "serviceLinks.use", "serviceLinks.read", "serviceLinks.unlink"],
+  ...["serviceLinks.retry", "serviceLinks.waiting", "serviceLinks.run", "serviceLinks.post"],
+  ...["serviceLinks.dismiss", "serviceLinks.again"],
+  // The people, their devices, the engine and its computer.
+  ...["owner.name.set", "person.role.set", "person.remove", "person.invite"],
+  ...["person.invite.cancel", "person.device.code", "device.code.create", "device.revoke"],
+  ...["device.join.answer", "device.here", "device.rename", "device.owner.set"],
+  ...["device.owner.ask", "device.owner.get", "device.owner.drop", "device.push.set"],
+  ...["device.push.clear", "machine.code.create", "machine.remove", "machine.move.allow"],
+  ...["settings.set", "setting.undo", "sharing.off", "tunnel.on", "tunnel.off", "tunnel.look"],
+  ...["lan.on", "lan.off", "key.renew", "engine.update.check", "engine.update", "computer.set"],
+  ...["computer.level", "computer.level.undo", "computer.settings", "computer.view"],
+  ...["computer.control", "computer.input", "computer.stop"],
+];
+
+it("#3617: every command and call either writes in a chat, starts one or a routine, or is known to do neither", () => {
+  const every = [...Object.keys(COMMAND_SCOPES), ...Object.keys(CALL_SCOPES)];
+  // A new one fails here until it is sorted: into `WRITES` or `STARTS` in `whose.ts`, or above.
+  expect([...WRITES, ...STARTS, ...WRITES_NOT].sort()).toEqual(every.sort());
 });
 
 describe("#3617: a device nobody marked, with a team", () => {
