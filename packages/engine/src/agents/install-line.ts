@@ -18,6 +18,11 @@ export const isInstallKey = (key: string): boolean => key.startsWith(SETTING);
 /** `unchecked`: the installer finished, and the look after it didn't, so it isn't known to be there. */
 type Failure = Extract<InstallAnswer, { result: "failed" }>["reason"] | "unchecked";
 
+/** Where a person installs an agent's program themselves: Providers lists only the ones there. */
+const COMPUTERS = "Settings › Computers";
+const ROW = "under What your bots run on";
+const PLACE = `${COMPUTERS}, ${ROW}`;
+
 export const INSTALL_WORDS = {
   card: (program: string) =>
     `Install ${program} on the bot's computer? Clawtrate can't uninstall it.`,
@@ -32,13 +37,12 @@ export const INSTALL_WORDS = {
   /** Said to the bot, and in the task when the run was over before the install was. */
   failed: {
     "not-supported": (program) =>
-      `Clawtrate can't install ${program} on the bot's computer. Settings › Providers shows the ` +
-      "command to run there.",
+      `Clawtrate can't install ${program} on the bot's computer. ${COMPUTERS} shows how to do ` +
+      `it, ${ROW}.`,
     unfinished: (program) =>
-      `The last install of ${program} didn't finish. Settings › Providers shows the command to ` +
-      "run instead.",
+      `The last install of ${program} didn't finish. Start it again in ${PLACE}.`,
     busy: (program) =>
-      `${program} is being installed already. Look again in a minute, in Settings › Providers.`,
+      `${program} is being installed already. Look again in a few minutes, in ${PLACE}.`,
     "cannot-start": (program) => `${program}'s installer couldn't be started.`,
     "download-failed": (program) =>
       `${program} didn't finish installing. The download didn't finish.`,
@@ -48,7 +52,7 @@ export const INSTALL_WORDS = {
       `The installer finished, but ${program} still isn't on the bot's computer.`,
     unchecked: (program) =>
       `The installer finished. Clawtrate couldn't check whether ${program} is there. Look in ` +
-      "Settings › Providers.",
+      `${PLACE}.`,
     "timed-out": (program) =>
       `Installing ${program} is taking longer than usual. It may still finish by itself.`,
   } satisfies Record<Failure, (program: string) => string>,

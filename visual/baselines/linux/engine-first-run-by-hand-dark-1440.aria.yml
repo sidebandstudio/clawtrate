@@ -30,10 +30,9 @@
       - list:
         - listitem:
           - paragraph: Install Claude Code
-          - paragraph: Clawtrate can't install it on this PC yet. Run Anthropic's command in PowerShell, then press Check again.
-          - code: irm https://claude.ai/install.ps1 | iex
-          - button "Copy"
+          - paragraph: Clawtrate can't install it on this PC yet. Other ways has Anthropic's command.
           - button "Check again"
+          - group: Other ways
         - listitem:
           - paragraph: Sign in
   - button "Skip for now"

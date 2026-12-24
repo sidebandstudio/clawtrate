@@ -1,0 +1,29 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on your own Claude or ChatGPT plan. Set up the one you have.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan. Not on this Mac.
+      - button "Set up"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Step 1 of 2
+      - list:
+        - listitem:
+          - paragraph: Codex didn't finish installing.
+          - paragraph: Its last install was cut off.
+          - button "Try again"
+          - group: Other ways
+        - listitem:
+          - paragraph: Sign in
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status

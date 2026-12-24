@@ -905,6 +905,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const installs = new Map<BotAgent, Installing>();
   /** Installs whose installer has started: only they show `installing`. */
   const installersRunning = new Set<BotAgent>();
+  /**
+   * The agents whose installer this engine started and hasn't seen end, past its time limit too.
+   * Known by the program's own handle, never by its process id, which another program can get.
+   */
+  const installersAlive = new Set<BotAgent>();
   const signIns = new Map<string, SignIn>();
   /** By subscription, its last sign-in to end, until that one's program has exited. */
   const leaving = new Map<string, Leaving>();
@@ -1310,15 +1315,18 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /**
    * The install of `agent`, as the desktop app's Set up does it: the lock usable; a look that
    * finds no program (one installed by hand since clears the start records and answers `already`);
-   * no start on record; the installer fetched and written whole to a new folder of its own; then,
-   * with no wait after it, a fresh look that finds no program, the lock still usable and the shared
-   * start record reserved for this attempt; and the start, which lets only the command built here
-   * through. An end that can't be told apart from `lockf`'s own leaves the record and the script.
-   * `stopped` is asked with no wait before the start: true, nothing starts and the answer is
-   * `cannot-start`. `began` is called once the installer has started.
+   * no installer of this engine's own still running, whatever its record's age;
+   * no start on record, or only of an install that did not finish and a `person` who asked, never
+   * a bot; the installer fetched and written whole to a new folder of its own; then, with no wait
+   * after it, a fresh look that finds no program, the lock still usable, those old records removed
+   * and the shared start record reserved for this attempt; and the start, which lets only the
+   * command built here through. An end that can't be told apart from `lockf`'s own leaves the
+   * record and the script. `stopped` is asked with no wait before the start: true, nothing starts
+   * and the answer is `cannot-start`. `began` is called once the installer has started.
    */
   const install = async (
     agent: BotAgent,
+    person: boolean,
     stopped: () => boolean,
     began: () => void,
   ): Promise<InstallAnswer> => {
@@ -1335,8 +1343,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (!first.finished) return failed("cannot-start");
     // A program that is there is never installed again.
     if (first.state !== "not-found") return { result: "already" };
+    // The records there first, then what they mean: one published in between is never set aside.
+    let there: readonly string[];
+    try {
+      there = record.names();
+    } catch {
+      return failed("unfinished");
+    }
+    // Its own installer from before still runs: said before anything is fetched or set aside.
+    if (installersAlive.has(agent)) return failed("busy");
     const onRecord = recordState(agent);
-    if (onRecord !== "none") return failed(onRecord);
+    if (onRecord === "busy" || (onRecord === "unfinished" && !person)) return failed(onRecord);
     let bytes: Uint8Array;
     try {
       bytes = await fetchInstaller(
@@ -1372,6 +1389,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     let mine: Reservation | null;
     try {
+      // Of an install that did not finish. The lock is held for as long as that start's `lockf`
+      // runs its installer, and this start's then ends `busy`.
+      record.remove(there);
       mine = record.reserve(clock.now());
     } catch {
       mine = null;
@@ -1394,6 +1414,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return failed("cannot-start");
     }
     installersRunning.add(agent);
+    installersAlive.add(agent);
+    void child.exited.then(() => installersAlive.delete(agent));
     began();
     changed();
     try {
@@ -1459,7 +1481,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (answering === undefined) {
       const wanted = bots === undefined;
       const stopped = () => bots?.signal.aborted === true && installs.get(agent)?.wanted !== true;
-      answering = install(agent, stopped, () => bots?.began());
+      answering = install(agent, wanted, stopped, () => bots?.began());
       installs.set(agent, { answer: answering, wanted });
       void answering.finally(() => installs.delete(agent));
     }

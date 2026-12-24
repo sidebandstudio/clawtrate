@@ -125,6 +125,22 @@ function Step({
   );
 }
 
+/** What the page doesn't lead with: closed until it is asked for. */
+function OtherWays({ line, children }: { line: string; children: ReactNode }) {
+  return (
+    <details className="b-disclosure fr-other">
+      <summary>
+        <ChevronIcon aria-hidden="true" />
+        {W.otherWays}
+      </summary>
+      <div className="b-disclosure-body">
+        <p className="fr-line">{line}</p>
+        {children}
+      </div>
+    </details>
+  );
+}
+
 /** The engine's address as a page to open: an https one only, never another scheme. */
 function httpsPage(url: string): string | null {
   try {
@@ -740,8 +756,8 @@ export function followSetUp<T extends SetUpPress>(row: EngineAgent, press: T): T
 
 /**
  * What a Set up under way shows, from the engine's record: the install words, with the installer's
- * line and its command toggle, while an installer runs, here or in another copy (`busy`), and
- * after one has run in this press until it settles; pressed with none run yet, the engine is
+ * line and its command toggle, while the engine shows an installer running, and after one has run
+ * in this press until it settles; pressed with none run yet, the engine is
  * looking again first, and an agent already there is never installed. The command shows only
  * beside its toggle. Null when none is under way.
  */
@@ -751,8 +767,7 @@ export function setUpUnderWay(
 ): { title: string; installer: boolean; command: boolean } | null {
   const { name } = AGENT_FACTS[row.agent];
   const { install } = press;
-  const installer =
-    row.installing || install === "busy" || (install === "pending" && press.installerRan === true);
+  const installer = row.installing || (install === "pending" && press.installerRan === true);
   if (!installer && install !== "pending") return null;
   return {
     title: installer ? W.installing(name) : W.checking(name),
@@ -880,9 +895,9 @@ export function FirstRun({
     setOpen(agent);
     const row = find(agent);
     // Never a second one while one runs, from here or elsewhere; where the engine can't, the
-    // open row shows the maker's command.
+    // open row says so.
     if (done[agent]?.install === "pending" || row?.installing) return;
-    if (!row?.canInstall || row.installUnfinished) return;
+    if (!row?.canInstall) return;
     mark(agent, { install: "pending" });
     bridge.invoke({ type: "installAgent", agent }).then(
       (end) =>
@@ -1038,8 +1053,16 @@ export function FirstRun({
       const underWay = setUpUnderWay(row, mine);
       const installing = underWay !== null;
       const byHand = !row.canInstall || mine.install === "not-supported";
-      const unfinished = row.installUnfinished || mine.install === "unfinished";
-      const ended = mine.install === undefined ? undefined : INSTALL_ENDS[mine.install as Failure];
+      // What this page's own press came to says more than the engine's note of an earlier one.
+      const how = mine.install ?? (row.installUnfinished ? "unfinished" : undefined);
+      /** The maker's command, behind Other ways, with `more` under it. */
+      const byCommand = (more?: ReactNode) =>
+        row.installCommand && (
+          <OtherWays line={W.runCommand(facts.maker, shell)}>
+            <Code line={row.installCommand} />
+            {more}
+          </OtherWays>
+        );
       let first: ReactNode;
       if (installing)
         first = (
@@ -1066,24 +1089,20 @@ export function FirstRun({
             {underWay.command && row.installCommand && <Code line={row.installCommand} />}
           </Step>
         );
-      else if ((byHand || unfinished) && row.installCommand)
+      else if (byHand && row.installCommand)
         first = (
           <Step
             n={1}
             at="now"
             title={W.install(facts.name)}
-            line={
-              byHand
-                ? W.cantInstall(computer, facts.maker, shell)
-                : W.unfinished(facts.maker, shell)
-            }
+            line={W.cantInstall(computer, facts.maker)}
           >
-            <Code line={row.installCommand} />
             <div className="fr-acts">
               <Button primary={primary} onClick={() => checkAgain(agent)}>
                 {W.checkAgain}
               </Button>
             </div>
+            {byCommand()}
           </Step>
         );
       else if (mine.install === "timed-out")
@@ -1101,18 +1120,21 @@ export function FirstRun({
           <Step
             n={1}
             at="now"
-            title={W.didntInstall(facts.name)}
-            line={`${ended?.(facts.name, computer) ?? ""} ${W.tryOrRun(facts.name, shell)}`.trim()}
+            title={how === "busy" ? W.beingInstalled(facts.name) : W.didntInstall(facts.name)}
+            line={INSTALL_ENDS[how as Failure]?.(facts.name, computer)}
           >
-            {row.installCommand && <Code line={row.installCommand} />}
             <div className="fr-acts">
               <Button primary={primary} onClick={() => install(agent)}>
                 {W.tryAgain}
               </Button>
-              <Button primary={false} onClick={() => checkAgain(agent)}>
-                {W.checkAgain}
-              </Button>
             </div>
+            {byCommand(
+              <div className="fr-acts">
+                <Button primary={false} onClick={() => checkAgain(agent)}>
+                  {W.checkAgain}
+                </Button>
+              </div>,
+            )}
           </Step>
         );
       return (
