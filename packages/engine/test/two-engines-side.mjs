@@ -69,7 +69,14 @@ const agent = {
           if (!existsSync(report)) writeFileSync(report, randomBytes(REPORT_BYTES));
         }
         const toldToSend = input.instructions.includes("send_file");
-        wrote({ did: "started", words, folder: input.cwd, toldToSend });
+        const { url, bearerToken } = input.toolServer ?? {};
+        wrote({
+          did: "started",
+          words,
+          folder: input.cwd,
+          toldToSend,
+          tools: { url, bearerToken },
+        });
         turns.push(SCRIPTS[words] ?? [{ type: "say", pieces: [`No script for: ${words}`] }]);
         return session.startTurn(turn);
       },
