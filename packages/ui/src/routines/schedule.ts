@@ -319,6 +319,14 @@ function scheduled(
 export const runKey = (jobId: string, runId: string | null, runAt: number) =>
   runId === null ? `${jobId}:at:${runAt}` : `${jobId}:run:${runId}`;
 
+/** Whether its last run failed; not one whose computer disconnected first, which may have done well. */
+export const lastFailed = (routine: Pick<Routine, "lastStatus" | "lastFailure">): boolean =>
+  routine.lastStatus === "error" && routine.lastFailure !== "machine-away";
+
+/** Whether its last run's computer disconnected before how it ended was known. */
+export const lastCutOff = (routine: Pick<Routine, "lastStatus" | "lastFailure">): boolean =>
+  routine.lastStatus === "error" && routine.lastFailure === "machine-away";
+
 /** A run on the engine that sent its message, by how its turn went (`RoutineRun.turn`). */
 export const ENGINE_RUN = {
   started: "Started",
@@ -332,6 +340,8 @@ export function runOutcome(
   run: RoutineRun,
   engine = false,
 ): { text: string; mark: "failed" | "stopped" | null } {
+  // The engine's own sentence: it couldn't confirm how the run ended, so it isn't said to have failed.
+  if (run.cutOff && run.error) return { text: run.error, mark: "stopped" };
   if (run.status === "error")
     return { text: `Failed: ${(run.error ?? "no reason given").split("\n")[0]}`, mark: "failed" };
   if (run.status === "skipped") {

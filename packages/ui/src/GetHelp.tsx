@@ -118,7 +118,11 @@ function CheckRow({
         </span>
       )}
       <InfoCard id={`${id}-why`} block>
-        <p>{check.reason}</p>
+        <p>
+          {check.reason}
+          {/* The engine names that computer only to a device that may remove it. */}
+          {check.id === "computer" && check.outcome === "problem" && ` ${HELP_WORDS.goneForGood}`}
+        </p>
         {check.causes && (
           <p className="help-causes">Possible causes, not confirmed: {check.causes}</p>
         )}

@@ -73,6 +73,7 @@ import { runTask, useRunRefresh } from "./runHistory.ts";
 import { useKeyedRead, type Read } from "./read.ts";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
+  lastCutOff,
   ownerOf,
   routineZone,
   runKey,
@@ -362,6 +363,11 @@ function Page({
             ) : (
               "Paused. It won't run until resumed."
             )
+          ) : lastCutOff(routine) ? (
+            <>
+              <span className="glyph" data-state="stopped" aria-hidden="true" />
+              The computer disconnected during the last run.
+            </>
           ) : routine.lastStatus === "error" ? (
             <>
               <span className="glyph" data-state="failed" aria-hidden="true" />

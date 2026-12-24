@@ -138,6 +138,7 @@ import {
   useTaskMoves,
   useTaskHighlight,
 } from "./rail-motion.ts";
+import { lastFailed } from "./routines/schedule.ts";
 import {
   botRowLabel,
   listKey,
@@ -273,13 +274,15 @@ function RunTime({ start }: { start: number }) {
 function faceFor(state: RunState | null): FaceState {
   if (state === "done-with-failures") return "done";
   if (state === null || state === "queued") return "idle";
+  if (state === "disconnected") return "stopped";
   return state;
 }
 
-/** The 12 px mark for a state. Done with failures shows the failed mark. */
+/** The 12 px mark for a state. Done with failures shows the failed mark, disconnected the stopped. */
 function StateMark({ state }: { state: RunState | null }) {
   if (!state) return null;
-  const shape = state === "done-with-failures" ? "failed" : state;
+  const shape =
+    state === "done-with-failures" ? "failed" : state === "disconnected" ? "stopped" : state;
   return <span className="glyph" data-state={shape} aria-hidden="true" />;
 }
 
@@ -333,7 +336,8 @@ type Tip = { text: string; top: number; left: number };
 
 /** A routine run counts as working; anything more urgent the bot's tasks show wins (automation.md section 8). */
 function withRoutine(summary: BotSummary, running: Routine | null): BotSummary {
-  return running && (!summary.state || summary.state === "stopped")
+  return running &&
+    (!summary.state || summary.state === "stopped" || summary.state === "disconnected")
     ? { ...summary, state: "working" }
     : summary;
 }
@@ -361,7 +365,7 @@ function RoutineRow({
   now: number;
   onOpen: (id: string, runAt: number | null) => void;
 }) {
-  const failed = routine.runningAt === null && routine.lastStatus === "error";
+  const failed = routine.runningAt === null && lastFailed(routine);
   const at = routine.runningAt ?? routine.lastRunAt!;
   return (
     <button
@@ -495,6 +499,7 @@ const SPOKEN: Record<RunState, string> = {
   failed: ", last run failed",
   "done-with-failures": ", done with failures",
   stopped: ", stopped",
+  disconnected: ", disconnected",
   queued: ", queued",
 };
 
@@ -778,7 +783,9 @@ function TaskRows({
     /** It waits, works or failed with no good run since. Unread alone keeps no run in view. */
     const speaks = (run: Task) => {
       const state = past.has(run.key) ? null : taskState(run, seenHere, onScreenHere);
-      return state !== null && state !== "queued" && state !== "stopped";
+      return (
+        state !== null && state !== "queued" && state !== "stopped" && state !== "disconnected"
+      );
     };
     const shortRuns = short(under.runs, speaks);
     // Closed, only the run on screen stays under it, as under a folded bot.
@@ -1242,7 +1249,7 @@ export const Rail = memo(function Rail({
    */
   const runsUnder = (bot: Bot) =>
     recentRoutineRuns(bot, routines, now).filter(
-      (each) => showRoutineRuns || (each.runningAt === null && each.lastStatus === "error"),
+      (each) => showRoutineRuns || (each.runningAt === null && lastFailed(each)),
     );
   // The arrangement belongs to the gateway. Its identity arrives with its bots,
   // so the scope is settled only once there are bots.

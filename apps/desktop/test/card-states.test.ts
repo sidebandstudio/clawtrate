@@ -218,6 +218,16 @@ describe("approval cards from the engine's state", () => {
     ]);
   });
 
+  it("#2532: a request whose computer disconnected before the answer says the request wasn't done, never that the run failed", () => {
+    const { card, run } = approval("approval-closed-failed");
+    const error = { kind: "machine-away", message: "Spare laptop disconnected." };
+    const cut = { ...run!, error } as typeof run;
+    expect(resolvedView({ ...card, reason: "run-ended" }, bots, otto, cut)).toMatchObject({
+      tag: "Closed: disconnected",
+      sentence: "The computer disconnected before this was answered, so the request wasn't done.",
+    });
+  });
+
   it("F-325 F-165 F-168 F-169 F-032: each settled outcome says what the gateway reported and no more", () => {
     const words = (name: CardSceneName) => {
       const { card, run } = approval(name);

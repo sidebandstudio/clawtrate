@@ -496,7 +496,10 @@ export function resolvedView(
   card: ApprovalCard,
   bots: Bot[],
   taskBot: Bot | undefined,
-  run: Pick<Run, "state" | "stopRequestedAt" | "restarted" | "recovery"> | undefined,
+  run:
+    | (Pick<Run, "state" | "stopRequestedAt" | "restarted" | "recovery"> &
+        Partial<Pick<Run, "error">>)
+    | undefined,
   /** On the engine, the machine the request was for. */
   on?: string,
 ): ResolvedView {
@@ -600,6 +603,17 @@ export function resolvedView(
       const failed = run?.state === "failed";
       // On the engine, one nobody answered before its run ended: what it asked for never ran.
       const never = ended && card.reason === "run-ended";
+      // Its computer went first: how the run itself went isn't known, so it isn't said to have failed.
+      if (never && failed && run.error?.kind === "machine-away") {
+        return {
+          tag: "Closed: disconnected",
+          tone: null,
+          sentence:
+            "The computer disconnected before this was answered, so the request wasn't done.",
+          saved: null,
+          winner,
+        };
+      }
       if (never || (card.outcomeUnknown && !card.inferred)) {
         return {
           tag: ended ? (failed ? "Closed: the run failed" : "Closed: the run ended") : "Closed",

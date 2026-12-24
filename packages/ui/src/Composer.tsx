@@ -3588,12 +3588,14 @@ export function ShelfRow({
   const recovery = useRef<HTMLButtonElement>(null);
   const canEdit = takesBack && (engine ? !message.replyToId : message.status === "held");
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
+  // Nothing can be told on a computer that isn't connected.
+  const waits = wait !== undefined;
   useLayoutEffect(() => {
-    if (wait?.removed && steering.current) {
+    if (waits && steering.current) {
       steering.current = false;
       recovery.current?.focus();
     }
-  }, [wait?.removed]);
+  }, [waits]);
   const writes = (type: string) => type !== "deleteMessage";
   const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") => {
     if (offline && writes(type)) return;
@@ -3734,29 +3736,23 @@ export function ShelfRow({
         </span>
       </span>
       {!going && canEdit && !message.cantChange && edit}
-      {!held &&
-        !message.cantChange &&
-        !stopping &&
-        !asking &&
-        steers &&
-        !closed &&
-        !wait?.removed && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            {...writing}
-            onFocus={() => {
-              steering.current = true;
-            }}
-            onBlur={() => {
-              steering.current = false;
-            }}
-            onClick={() => send("sendQueuedNow")}
-          >
-            Tell it now
-          </button>
-        )}
+      {!held && !message.cantChange && !stopping && !asking && steers && !closed && !waits && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          {...writing}
+          onFocus={() => {
+            steering.current = true;
+          }}
+          onBlur={() => {
+            steering.current = false;
+          }}
+          onClick={() => send("sendQueuedNow")}
+        >
+          Tell it now
+        </button>
+      )}
       {!going && !message.cantChange && (
         <button
           type="button"
