@@ -363,7 +363,7 @@ describe("the engine's own key", () => {
     expect(await ask(me, "lan.on")).toEqual({ refused: KEY_GONE });
     expect(existsSync(path)).toBe(false);
     // The local network was left on: it listens again as soon as there is a key.
-    expect(await ask(me, "key.renew")).toEqual({ value: { key: expect.any(String) } });
+    expect(await ask(me, "key.renew")).toEqual({ value: { key: expect.any(String), made: true } });
     expect(await shellLan(me)).toMatchObject({ on: true, listening: true });
     const again = await turnOn(me);
     expect(again.port).toBe(on.port);

@@ -32,7 +32,7 @@ import {
 } from "../src/control-client.ts";
 import { answerControl, askControl, type ControlEngine } from "../src/control.ts";
 import { ENGINE_PROTOCOL, type WaitForYes } from "../src/index.ts";
-import type { LanSetUp } from "../src/lan/lan.ts";
+import { LAN_NO_ADDRESS, type LanSetUp } from "../src/lan/lan.ts";
 import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN } from "../src/lan/key.ts";
 import { Refusal } from "../src/refusal.ts";
 import {
@@ -752,6 +752,36 @@ describe("#4124: pair by the administrator", () => {
     expect(await said({ ok: false, reason: "starting" }, [])).toBe(
       "Error: The engine refused: starting.",
     );
+  });
+
+  it("#5146: run as root, pair says no more than before when another program has the port", async () => {
+    const folder = shortDir();
+    const lan = { on: true, listening: false, port: 4791, addresses: [], reason: "port-taken" };
+    const own =
+      "This engine has no address of its own. Run the same command again with --host <name>, the address you reach it at, or with --tailscale, which adds one on Tailscale.";
+    for (const [flags, reason, said] of [
+      [[], "no-address", own],
+      [["--new-key"], "no-address", own],
+      [["--lan"], LAN_NO_ADDRESS, LAN_NO_ADDRESS],
+    ] as const) {
+      const { home, asked } = await standIn(({ request }) =>
+        request === "status"
+          ? { ok: true, port: 1, lan }
+          : request === "key-renew"
+            ? { ok: true, key: "k", made: true }
+            : request === "administrator-challenge"
+              ? { ok: true, challenge: CHALLENGE }
+              : { ok: false, reason },
+      );
+      await expect(pair(home, folder, 0, [...flags])).rejects.toThrow(said);
+      // Nor does it ask the engine for more: no `status`, and no `lan-on` to try the port again.
+      const requests = asked().map((each) => (each as ControlRequest).request);
+      expect(requests).toEqual([
+        ...(flags[0] === "--new-key" ? ["key-renew"] : []),
+        "administrator-challenge",
+        "administrator-code",
+      ]);
+    }
   });
 
   it("#4551: with the engine's key gone, root is told so and gets a code only with a new key", async () => {
