@@ -3033,7 +3033,10 @@ export function Shell({
             models={state.accounts.models}
             onClose={(open, said) => {
               setImporting(false);
-              if (open) selection.selectBot(open);
+              if (open) {
+                selection.selectBot(open);
+                openDetail();
+              }
               if (said) setChatNote(said);
             }}
           />
@@ -3046,7 +3049,10 @@ export function Shell({
             accounts={state.accounts.accounts}
             onClose={(open, said) => {
               setDuplicating(null);
-              if (open) selection.selectBot(open);
+              if (open) {
+                selection.selectBot(open);
+                openDetail();
+              }
               if (said) setChatNote(said);
             }}
           />

@@ -358,6 +358,10 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
     if (!read.ok) return refuse(read.reason);
     fields[field] = read.value;
   }
+  // Both are one line, as the review's field shows them and the engine keeps them.
+  const oneLine = (value: string) => value.replace(/\s*[\n\r\u2028\u2029]\s*/g, " ").trim();
+  const name = oneLine(fields.name!);
+  const label = oneLine(fields.label ?? "") || null;
   const model = fields.model ?? null;
   if (model !== null) {
     if (model.includes("@"))
@@ -396,8 +400,8 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
   const picture = typeof bot.picture === "string" ? bot.picture : null;
   const file: BotFile = {
     writtenBy: fields.writtenBy ?? null,
-    name: fields.name!,
-    label: fields.label ?? null,
+    name,
+    label,
     picture,
     model,
     effort: fields.effort ?? null,
