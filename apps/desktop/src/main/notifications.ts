@@ -21,14 +21,19 @@ import {
   MAX_TASK_NOTIFY_CHOICES,
   noticeStillOpens,
   notifyTaskListed,
+  offUntil,
   QUIET_HOURS_DEFAULT,
   requestSettled,
+  stillOff,
   type ClockTime,
   type Notifier,
   type NoticeState,
   type NoticeTarget,
   type NotificationsSnapshot,
   type NotifyTask,
+  type OffFor,
+  type OffForAWhile,
+  type OffWhat,
   type QuietHours,
   type SystemNotifications,
   type TaskNotice,
@@ -263,20 +268,62 @@ const sameQuiet = (a: QuietHours, b: QuietHours) =>
 const sameTask = (a: NotifyTask, b: NotifyTask) =>
   a.gatewayId === b.gatewayId && a.taskKey === b.taskKey && a.sessionId === b.sessionId;
 
-/** What the file keeps: the device-wide switch, the bots switched off, quiet hours and the tasks' own settings. */
+/** Untrusted, from the renderer: an hour, tomorrow morning or a time of day; null for anything else. */
+export function parseOffFor(raw: unknown): OffFor | null {
+  return raw === "hour" || raw === "morning" ? raw : parseClockTime(raw);
+}
+
+/** Untrusted, from the renderer: this device, a bot or a task; null for anything else. */
+export function parseOffWhat(raw: unknown): OffWhat | null {
+  if (raw === "device") return raw;
+  const { botId, task: rawTask } = (raw ?? {}) as { botId?: unknown; task?: unknown };
+  const id = parseBotId(botId);
+  const task = parseNotifyTask(rawTask);
+  return id !== null ? { botId: id } : task !== null ? { task } : null;
+}
+
+/** An untrusted end from the file: a moment in milliseconds, or null. */
+const parseEnd = (raw: unknown): number | null =>
+  Number.isSafeInteger(raw) && (raw as number) > 0 ? (raw as number) : null;
+
+/**
+ * What the file keeps: the device-wide switch, the bots switched off, quiet hours and the tasks' own
+ * settings; and what is off for a while over them, its bots as in `off`, absent when nothing is.
+ */
 export type NotificationSettings = {
   enabled: boolean;
   off: string[];
   quiet: QuietHours;
   tasks: TaskNotifyChoice[];
+  forAWhile?: OffForAWhile;
 };
+
+const NONE_FOR_A_WHILE: OffForAWhile = { device: null, bots: [], tasks: [] };
+
+/** `settings` with `next` off for a while: without the field when that is nothing. */
+const withForAWhile = (
+  { forAWhile: _, ...settings }: NotificationSettings,
+  next: OffForAWhile,
+): NotificationSettings =>
+  next.device === null && next.bots.length === 0 && next.tasks.length === 0
+    ? settings
+    : { ...settings, forAWhile: next };
+
+/** What of `forAWhile` still stands at `now`. */
+const standing = (forAWhile: OffForAWhile, now: number): OffForAWhile => ({
+  device: forAWhile.device !== null && stillOff(forAWhile.device, now) ? forAWhile.device : null,
+  bots: forAWhile.bots.filter(({ until }) => stillOff(until, now)),
+  tasks: forAWhile.tasks.filter(({ until }) => stillOff(until, now)),
+});
+const countOf = ({ device, bots, tasks }: OffForAWhile) =>
+  (device === null ? 0 : 1) + bots.length + tasks.length;
 
 /**
  * The settings as the file has them, each field on its own: a field that is missing, unknown, of
  * the wrong kind or out of range is as its default (or left out, for a bot id or a task's
  * entry), never the whole file. A missing, damaged or too long file is the defaults: notifications
  * on, every bot on, quiet hours off, no task's own setting. An older file without `enabled` reads
- * as on.
+ * as on. What is off for a while has fields an app from before it leaves out, so there it is on.
  */
 export function readNotificationFile(text: string | null): NotificationSettings {
   const settings: NotificationSettings = {
@@ -292,21 +339,22 @@ export function readNotificationFile(text: string | null): NotificationSettings 
   } catch {
     return settings;
   }
-  const { enabled, off, quiet, tasks } = (value ?? {}) as {
-    enabled?: unknown;
-    off?: unknown;
-    quiet?: unknown;
-    tasks?: unknown;
-  };
+  const { enabled, off, quiet, tasks, until, offFor } = (value ?? {}) as Record<string, unknown>;
+  const forAWhile: OffForAWhile = { device: parseEnd(until), bots: [], tasks: [] };
   if (typeof enabled === "boolean") settings.enabled = enabled;
   if (Array.isArray(off))
     for (const raw of off) {
-      const id =
-        typeof raw === "string" && /^[a-f0-9]{32}:/.test(raw) && parseBotId(raw.slice(33))
-          ? raw
-          : parseBotId(raw);
+      const id = parseBotKey(raw);
       if (id !== null && !settings.off.includes(id) && settings.off.length < MAX_NOTIFICATIONS_OFF)
         settings.off.push(id);
+    }
+  if (Array.isArray(offFor))
+    for (const raw of offFor) {
+      const { bot, until } = (raw ?? {}) as Record<string, unknown>;
+      const [id, end] = [parseBotKey(bot), parseEnd(until)];
+      if (id === null || end === null || forAWhile.bots.some((each) => each.id === id)) continue;
+      if (settings.off.length + forAWhile.bots.length < MAX_NOTIFICATIONS_OFF)
+        forAWhile.bots.push({ id, until: end });
     }
   if (typeof quiet === "object" && quiet !== null) {
     const { on, from, to } = quiet as { on?: unknown; from?: unknown; to?: unknown };
@@ -318,14 +366,28 @@ export function readNotificationFile(text: string | null): NotificationSettings 
   }
   if (Array.isArray(tasks))
     for (const raw of tasks) {
-      const { gateway, key, session, on } = (raw ?? {}) as Record<string, unknown>;
+      const { gateway, key, session, on, until } = (raw ?? {}) as Record<string, unknown>;
       const task = parseNotifyTask({ gatewayId: gateway, taskKey: key, sessionId: session });
-      if (task === null || typeof on !== "boolean") continue;
-      if (settings.tasks.some((each) => sameTask(each, task))) continue;
-      if (settings.tasks.length < MAX_TASK_NOTIFY_CHOICES) settings.tasks.push({ ...task, on });
+      const end = parseEnd(until);
+      if (task === null || (typeof on !== "boolean" && end === null)) continue;
+      const kept = [...settings.tasks, ...forAWhile.tasks];
+      if (kept.some((each) => sameTask(each, task))) continue;
+      if (tasksKept(settings.tasks, forAWhile.tasks) >= MAX_TASK_NOTIFY_CHOICES) continue;
+      if (typeof on === "boolean") settings.tasks.push({ ...task, on });
+      if (end !== null) forAWhile.tasks.push({ ...task, until: end });
     }
-  return settings;
+  return withForAWhile(settings, forAWhile);
 }
+
+/** A bot as the file names it: its id, after its home's id and a colon where it is one home's. */
+const parseBotKey = (raw: unknown): string | null =>
+  typeof raw === "string" && /^[a-f0-9]{32}:/.test(raw) && parseBotId(raw.slice(33))
+    ? raw
+    : parseBotId(raw);
+
+/** How many tasks the file has an entry for: one with a setting and an end has one. */
+const tasksKept = (tasks: readonly NotifyTask[], ended: readonly NotifyTask[]): number =>
+  tasks.length + ended.filter((each) => !tasks.some((own) => sameTask(own, each))).length;
 
 /** The bots switched off, as the file has them: none when it is missing, damaged or too long. */
 export function readOff(text: string | null): string[] {
@@ -334,16 +396,27 @@ export function readOff(text: string | null): string[] {
 
 /** The file's text for `settings`: switches, times and ids, nothing else. */
 export function notificationFileText(settings: NotificationSettings): string {
+  const { device, bots, tasks } = settings.forAWhile ?? NONE_FOR_A_WHILE;
+  const named = ({ gatewayId, taskKey, sessionId }: NotifyTask) => ({
+    gateway: gatewayId,
+    key: taskKey,
+    session: sessionId,
+  });
   return JSON.stringify({
     enabled: settings.enabled,
     off: settings.off,
     quiet: settings.quiet,
-    tasks: settings.tasks.map((each) => ({
-      gateway: each.gatewayId,
-      key: each.taskKey,
-      session: each.sessionId,
-      on: each.on,
-    })),
+    tasks: [
+      ...settings.tasks.map((each) => {
+        const until = tasks.find((other) => sameTask(other, each))?.until;
+        return { ...named(each), on: each.on, ...(until !== undefined && { until }) };
+      }),
+      ...tasks
+        .filter((each) => !settings.tasks.some((own) => sameTask(own, each)))
+        .map((each) => ({ ...named(each), until: each.until })),
+    ],
+    ...(device !== null && { until: device }),
+    ...(bots.length > 0 && { offFor: bots.map(({ id, until }) => ({ bot: id, until })) }),
   });
 }
 
@@ -368,6 +441,9 @@ export const MAX_CHOICE_WAIT_MS = 15_000;
 /** How often, and how far apart in milliseconds, a closed notification is looked for again. */
 export const LATE_LOOKS = 4;
 export const LATE_LOOK_MS = 1_000;
+
+/** The longest between two looks at the clock while something is off for a while, in milliseconds. */
+export const LOOK_AT_ENDS_MS = 60_000;
 
 export function startNotifications(options: {
   system: SystemNotifier;
@@ -404,6 +480,9 @@ export function startNotifications(options: {
   let quiet: QuietHours = QUIET_HOURS_DEFAULT;
   // At most `MAX_TASK_NOTIFY_CHOICES`; a choice beyond it is refused.
   let tasks: TaskNotifyChoice[] = [];
+  // What is off for a while, as kept: `offNow` has what of it still stands.
+  let forAWhile = NONE_FOR_A_WHILE;
+  let lookAtEnds: unknown = null;
   let system: SystemNotifications = "unknown";
   let showing: string | null = null;
   let calling: string | null = null;
@@ -432,20 +511,35 @@ export function startNotifications(options: {
   const windows = platform === "win32";
   const mac = platform === "darwin";
   // Older switches apply to every home until the person changes one.
-  const offFor = (homeId: string | undefined) =>
-    off.flatMap((id) => {
-      const colon = id.indexOf(":");
-      if (colon < 0) return [id];
-      return id.slice(0, colon) === homeId ? [id.slice(colon + 1)] : [];
-    });
-  const snapshot = (): NotificationsSnapshot => ({
-    enabled,
-    off: offFor(options.current().botHomeId),
-    system,
-    platform,
-    quiet,
-    tasks: [...tasks],
-  });
+  const inHome = (key: string, homeId: string | undefined): string[] => {
+    const colon = key.indexOf(":");
+    if (colon < 0) return [key];
+    return key.slice(0, colon) === homeId ? [key.slice(colon + 1)] : [];
+  };
+  const offFor = (homeId: string | undefined) => off.flatMap((id) => inHome(id, homeId));
+  /** What is off for a while now, its bots those of the home `homeId`, by their ids there. */
+  const offNow = (homeId: string | undefined): OffForAWhile => {
+    const now = standing(forAWhile, options.now());
+    const bots = now.bots.flatMap(({ id, until }) =>
+      inHome(id, homeId).map((bot) => ({ id: bot, until })),
+    );
+    return { ...now, bots };
+  };
+  /** Off on this device as a whole, for a while or until it is turned on. */
+  const deviceOff = () => !enabled || standing(forAWhile, options.now()).device !== null;
+  const snapshot = (): NotificationsSnapshot => {
+    const { botHomeId } = options.current();
+    const now = offNow(botHomeId);
+    return {
+      enabled,
+      off: offFor(botHomeId),
+      system,
+      platform,
+      quiet,
+      tasks: [...tasks],
+      ...(countOf(now) > 0 && { forAWhile: now }),
+    };
+  };
   const setSystem = (next: SystemNotifications) => {
     if (system === next) return;
     system = next;
@@ -590,7 +684,7 @@ export function startNotifications(options: {
   };
 
   const show = (notice: HomeNotice) => {
-    if (stopped || !enabled) return;
+    if (stopped || deviceOff()) return;
     if (notice.homeId && !options.homes?.homeClients().has(notice.homeId)) return;
     if (!room(notice)) {
       waiting.push(notice);
@@ -724,13 +818,15 @@ export function startNotifications(options: {
       createNotifier({
         view: () => {
           const current = !id || options.current().botHomeId === id;
+          const now = offNow(id);
           return {
-            enabled,
+            enabled: !deviceOff(),
             onScreenBot: current ? showing : null,
             calling: current ? calling : null,
             focused: options.focused(),
-            off: offFor(id),
-            tasks,
+            off: [...offFor(id), ...now.bots.map((bot) => bot.id)],
+            // Off for a while goes before the task's own setting, which is what it is afterwards.
+            tasks: [...now.tasks.map((task) => ({ ...task, on: false })), ...tasks],
             quiet: clockSaysQuiet(),
           };
         },
@@ -774,10 +870,45 @@ export function startNotifications(options: {
 
   const takeSettings = (settings: NotificationSettings) => {
     enabled = settings.enabled;
-    if (!enabled) waiting.splice(0);
     off = settings.off;
     tasks = settings.tasks;
     quiet = settings.quiet;
+    forAWhile = settings.forAWhile ?? NONE_FOR_A_WHILE;
+    if (deviceOff()) waiting.splice(0);
+    watchEnds();
+  };
+
+  // While anything is off for a while, the clock is looked at when the next end is due, and at least
+  // every `LOOK_AT_ENDS_MS`: a timer stands still while the computer sleeps, and a clock can be set.
+  // What is over is off no more from that moment on (`standing`); the look tells the window, and
+  // takes it out of the file.
+  const watchEnds = () => {
+    if (lookAtEnds !== null) options.clearTimer(lookAtEnds);
+    lookAtEnds = null;
+    const kept = countOf(forAWhile);
+    if (stopped || kept === 0) return;
+    const now = options.now();
+    const left = standing(forAWhile, now);
+    const ends = [left.device ?? [], left.bots, left.tasks]
+      .flat()
+      .map((each) => (typeof each === "number" ? each : each.until));
+    const next = countOf(left) < kept ? 0 : Math.min(...ends) - now;
+    lookAtEnds = options.setTimer(look, Math.min(next, LOOK_AT_ENDS_MS));
+  };
+  const look = () => {
+    lookAtEnds = null;
+    if (stopped) return;
+    if (countOf(standing(forAWhile, options.now())) === countOf(forAWhile)) return watchEnds();
+    change((now) => {
+      const kept = now.forAWhile ?? NONE_FOR_A_WHILE;
+      return withForAWhile(now, standing(kept, options.now()));
+    }).catch(() => {
+      // Its file wasn't written: what is over is over all the same, here and at the next launch.
+      if (stopped) return;
+      forAWhile = standing(forAWhile, options.now());
+      options.changed(snapshot());
+      watchEnds();
+    });
   };
 
   // Nothing is compared until the switches are read: a bot switched off stays off from the start.
@@ -860,7 +991,7 @@ export function startNotifications(options: {
       }
       if (unread)
         throw new Error("The notification settings saved on this device couldn't be read.");
-      const settings = next({ enabled, off, quiet, tasks });
+      const settings = next(withForAWhile({ enabled, off, quiet, tasks }, forAWhile));
       if (settings !== null) {
         await options.file.write(notificationFileText(settings));
         takeSettings(settings);
@@ -870,6 +1001,43 @@ export function startNotifications(options: {
     });
     switching = done.catch(() => {});
     return done;
+  };
+
+  /** The bots off once `id` is on or off in the home `homeId`; null when it is that already. */
+  const offAfter = (off: string[], id: string, on: boolean, homeId: string | undefined) => {
+    const key = botKey(id, homeId);
+    const muted = off.includes(key) || off.includes(id);
+    if (muted === !on) return null;
+    const next = off.filter((each) => each !== key && each !== id);
+    if (!on) next.push(key);
+    else if (homeId && off.includes(id) && options.homes) {
+      for (const other of options.homes.homeClients().keys())
+        if (other !== homeId) next.push(`${other}:${id}`);
+    }
+    return next;
+  };
+  const botKey = (id: string, homeId: string | undefined) => (homeId ? `${homeId}:${id}` : id);
+
+  /** `now` with one off until `until`, or no longer off for a while (null); its switches as they are. */
+  const withEnd = (
+    now: NotificationSettings,
+    what: "device" | { key: string } | { task: NotifyTask },
+    until: number | null,
+  ): NotificationSettings => {
+    // What is over by now goes with it.
+    const kept = standing(now.forAWhile ?? NONE_FOR_A_WHILE, options.now());
+    if (what === "device") return withForAWhile(now, { ...kept, device: until });
+    if ("key" in what) {
+      const bots = kept.bots.filter(({ id }) => id !== what.key);
+      if (until !== null) bots.push({ id: what.key, until });
+      if (now.off.length + bots.length > MAX_NOTIFICATIONS_OFF)
+        throw new Error("Too many bots have notifications off on this device.");
+      return withForAWhile(now, { ...kept, bots });
+    }
+    const tasks = kept.tasks.filter((each) => !sameTask(each, what.task));
+    if (until !== null) tasks.push({ ...what.task, until });
+    if (tasksKept(now.tasks, tasks) > MAX_TASK_NOTIFY_CHOICES) throw new Error(TASK_CHOICES_FULL);
+    return withForAWhile(now, { ...kept, tasks });
   };
 
   return {
@@ -888,26 +1056,24 @@ export function startNotifications(options: {
     /** Notifications on this device as a whole: kept in the file first, leaving bots, tasks and quiet hours as they were. */
     async setEnabled(rawOn: unknown): Promise<NotificationsSnapshot> {
       if (typeof rawOn !== "boolean") throw new Error("invalid notification switch");
-      return change((now) => (now.enabled === rawOn ? null : { ...now, enabled: rawOn }));
+      return change((now) =>
+        now.enabled === rawOn && (now.forAWhile?.device ?? null) === null
+          ? null
+          : withEnd({ ...now, enabled: rawOn }, "device", null),
+      );
     },
     /** A bot's switch: kept in the file first, then taken; a write that fails changes nothing. */
     async setBot(rawId: unknown, rawOn: unknown, homeId?: unknown): Promise<NotificationsSnapshot> {
       const id = parseBotId(rawId);
       if (id === null || typeof rawOn !== "boolean" || homeId !== options.current().botHomeId)
         throw new Error("invalid notification switch");
-      const key = homeId ? `${homeId}:${id}` : id;
+      const { botHomeId } = options.current();
+      const key = botKey(id, botHomeId);
       return change((now) => {
-        const muted = now.off.includes(key) || now.off.includes(id);
-        if (muted === !rawOn) return null;
-        const next = now.off.filter((each) => each !== key && each !== id);
-        if (!rawOn) next.push(key);
-        else if (homeId && now.off.includes(id) && options.homes) {
-          for (const other of options.homes.homeClients().keys())
-            if (other !== homeId) next.push(`${other}:${id}`);
-        }
-        if (next.length > MAX_NOTIFICATIONS_OFF)
-          throw new Error("Too many bots have notifications off on this device.");
-        return { ...now, off: next };
+        const next = offAfter(now.off, id, rawOn, botHomeId);
+        const ends = now.forAWhile?.bots.some((each) => each.id === key) === true;
+        if (next === null && !ends) return null;
+        return withEnd({ ...now, off: next ?? now.off }, { key }, null);
       });
     },
     /** Quiet hours, from the window: taken only whole and valid (F-203). */
@@ -935,12 +1101,41 @@ export function startNotifications(options: {
           throw new Error("That task isn't listed on the gateway connected now.");
         const others = now.tasks.filter((each) => !sameTask(each, task));
         const had = now.tasks.find((each) => sameTask(each, task));
-        if (rawChoice === "bot") return had === undefined ? null : { ...now, tasks: others };
-        const on = rawChoice === "on";
-        if (had?.on === on) return null;
-        if (had === undefined && others.length >= MAX_TASK_NOTIFY_CHOICES)
-          throw new Error(TASK_CHOICES_FULL);
-        return { ...now, tasks: [...others, { ...task, on }] };
+        const ends = now.forAWhile?.tasks.some((each) => sameTask(each, task)) === true;
+        const same = rawChoice === "bot" ? had === undefined : had?.on === (rawChoice === "on");
+        if (same) return ends ? withEnd(now, { task }, null) : null;
+        const next =
+          rawChoice === "bot" ? others : [...others, { ...task, on: rawChoice === "on" }];
+        return withEnd({ ...now, tasks: next }, { task }, null);
+      });
+    },
+    /**
+     * One off for a while (#5081), by this device's clock: over its switch, which says what it is
+     * afterwards. One that was off is on then, and a task follows its bot. A bot is one of the home the
+     * window shows, and a task one listed there, as for their switches.
+     */
+    async setOffFor(
+      rawWhat: unknown,
+      rawFor: unknown,
+      homeId?: unknown,
+    ): Promise<NotificationsSnapshot> {
+      const what = parseOffWhat(rawWhat);
+      const offFor = parseOffFor(rawFor);
+      const { botHomeId } = options.current();
+      if (what === null || offFor === null) throw new Error("invalid end for notifications");
+      if (what !== "device" && "botId" in what && homeId !== botHomeId)
+        throw new Error("invalid notification switch");
+      return change((now) => {
+        const until = offUntil(offFor, new Date(options.now()), now.quiet);
+        if (what === "device") return withEnd({ ...now, enabled: true }, what, until);
+        if ("botId" in what) {
+          const off = offAfter(now.off, what.botId, true, botHomeId) ?? now.off;
+          return withEnd({ ...now, off }, { key: botKey(what.botId, botHomeId) }, until);
+        }
+        if (!notifyTaskListed(what.task, options.current()))
+          throw new Error("That task isn't listed on the gateway connected now.");
+        const tasks = now.tasks.filter((each) => each.on || !sameTask(each, what.task));
+        return withEnd({ ...now, tasks }, what, until);
       });
     },
     /** The bot whose conversation is on screen, from the window; anything else is none. */
@@ -952,7 +1147,7 @@ export function startNotifications(options: {
      * only while no window has the keyboard. What it returns takes it away; null for none shown.
      */
     showOwn(body: string, chosen: () => void): (() => void) | null {
-      if (stopped || !loaded || !enabled || options.focused() || clockSaysQuiet()) return null;
+      if (stopped || !loaded || deviceOff() || options.focused() || clockSaysQuiet()) return null;
       const id = mac ? `${OWN_ID}${randomUUID()}` : undefined;
       let handle: { close(): void } | null = null;
       let [made, over, gone] = [false, false, false];
@@ -1018,6 +1213,7 @@ export function startNotifications(options: {
         return left();
       }
       stopped = true;
+      if (lookAtEnds !== null) options.clearTimer(lookAtEnds);
       dropChoice();
       early = null;
       waiting.splice(0);
@@ -1055,7 +1251,7 @@ export function followEngine<State extends NoticeState>(
 }
 
 /**
- * The seven channels the window uses. Each answers only the app's own page (`fromAppPage`):
+ * The eight channels the window uses. Each answers only the app's own page (`fromAppPage`):
  * anything else gets nothing and changes nothing.
  */
 export function serveNotifications<Caller>(
@@ -1080,6 +1276,9 @@ export function serveNotifications<Caller>(
   );
   ipc.handle("clawtrate:notifications:task", (caller, task, choice) =>
     fromAppPage(caller) ? notifications.setTask(task, choice) : null,
+  );
+  ipc.handle("clawtrate:notifications:off-for", (caller, what, offFor, homeId) =>
+    fromAppPage(caller) ? notifications.setOffFor(what, offFor, homeId) : null,
   );
   ipc.on("clawtrate:notifications:showing", (caller, botId) => {
     if (fromAppPage(caller)) notifications.showing(botId);
@@ -1124,7 +1323,7 @@ export function notificationFileAt(path: string): NotificationFile {
     async write(text) {
       const bytes = Buffer.from(text, "utf8");
       if (bytes.length > MAX_NOTIFICATION_FILE_BYTES)
-        throw new Error("Too many bots have notifications off on this device.");
+        throw new Error("Too many notification settings are kept on this device.");
       await rm(staged, { force: true });
       await writeFile(staged, bytes, { flag: "wx", mode: 0o600 });
       await rename(staged, path);

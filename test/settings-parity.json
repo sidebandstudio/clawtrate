@@ -264,6 +264,7 @@
       "appUpdates.setIdleInstall",
       "notifications.setBot",
       "notifications.setEnabled",
+      "notifications.setOffFor",
       "notifications.setQuiet",
       "notifications.setTask"
     ],

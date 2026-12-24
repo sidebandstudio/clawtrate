@@ -148,6 +148,7 @@ export * from "./guide-text.ts";
 export * from "./gateway-version.ts";
 export * from "./nothing-new.ts";
 export * from "./notifications.ts";
+export * from "./off-for-a-while.ts";
 export * from "./service-waits.ts";
 export * from "./claude-code.ts";
 export * from "./drafts.ts";

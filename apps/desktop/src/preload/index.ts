@@ -236,6 +236,8 @@ const api: DesktopHostApi = {
     setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on, homeId),
     setQuiet: (quiet) => ipcRenderer.invoke("clawtrate:notifications:quiet", quiet),
     setTask: (task, choice) => ipcRenderer.invoke("clawtrate:notifications:task", task, choice),
+    setOffFor: (what, offFor) =>
+      ipcRenderer.invoke("clawtrate:notifications:off-for", what, offFor, homeId),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: NotificationsSnapshot) =>
         listener(snapshot);
