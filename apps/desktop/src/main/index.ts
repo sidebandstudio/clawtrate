@@ -12,6 +12,7 @@ import {
   type HostInfo,
   MAX_HANDED_FILES,
   NOT_OPEN_IN_VIEW,
+  OPEN_LINK,
   PendingSaves,
 } from "@clawtrate/core";
 import {
@@ -1795,6 +1796,7 @@ async function startInterface(): Promise<void> {
     homes: engine!,
     ownEngine: engine!.local.state.connection.gatewayId,
     openedWith,
+    startedAway: atLogin,
     now: () => Date.now(),
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
@@ -1806,6 +1808,11 @@ async function startInterface(): Promise<void> {
       if (quitting) return;
       openWindow();
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
+    },
+    // Opened as the link from Slack or Discord opens it: the one thing left, else the list.
+    showWaiting() {
+      links.receive(OPEN_LINK);
+      openWindow();
     },
   });
   // A question a bot on another computer brings up, while no window is in use to open it in.
@@ -2074,7 +2081,9 @@ app.on("before-quit", (event) => {
       .then(() => stopping.stop())
       .finally(() => {
         engineStopped = true;
-        app.quit();
+        // Never within this event, where an engine already down would bring it: Electron forgets a
+        // quit asked for before it has this one's answer, and the app stays with no window.
+        setImmediate(() => app.quit());
       });
   }
 });

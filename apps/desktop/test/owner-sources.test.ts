@@ -86,7 +86,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/computer-asks.ts:computerAsking>listeners":
     "one per follower, removed by its unfollow",
   "apps/desktop/src/main/notifications.ts:startNotifications>own":
-    "the notification of the one question that waits, gone with that question, and all at stop",
+    "the notification of the one question that waits, gone with that question, those in `several`, and all at stop",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
   "packages/core/src/des.ts:IP": "static, DES's initial permutation",
@@ -275,6 +275,10 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes; kept through stop",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
+  "apps/desktop/src/main/notifications.ts:startNotifications>several":
+    "at most `MAX_NOTICES_SHOWN` notifications for several things, the oldest closed first; each goes when chosen, once nothing it counts waits, or when a later one covers what does",
+  "apps/desktop/src/main/notifications.ts:startNotifications>toldAt":
+    "when each of the last `MAX_REQUESTS_KEPT` requests was told of, the oldest let go first",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
     "one notifier per home client, stopped and dropped when that home goes away or the host stops",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
