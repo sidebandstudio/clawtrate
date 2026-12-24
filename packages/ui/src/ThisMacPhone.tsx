@@ -121,6 +121,13 @@ export const TAILSCALE_WORDS = {
   close: "Close",
 } as const;
 
+/** What a screen says of its look at Tailscale as it opens, while it says anything. */
+export const TAILSCALE_LOOK_WORDS = {
+  checking: "Checking whether Tailscale is on…",
+  slow: "Tailscale didn't answer in time, so Clawtrate can't tell whether it's on.",
+  failed: "Clawtrate couldn't check whether Tailscale is on.",
+} as const satisfies Record<Exclude<TailscaleLooking, null>, string>;
+
 /** The words of a Tailscale failure, as the table has them. */
 export const tailscaleLine = (reason: TailscaleProblem, here: string) =>
   TAILSCALE_WORDS.problems[reason](here);
@@ -204,6 +211,71 @@ export function knownTailscale(tunnel: TunnelState | undefined): TailscaleStep {
   if (tunnel === undefined || tunnel.looking || tunnel.available || tunnel.reason === undefined)
     return { kind: "idle" };
   return { kind: "problem", reason: tunnel.reason };
+}
+
+/** How long a screen's look at Tailscale runs before the screen says so: a quick one shows nothing. */
+export const TAILSCALE_LOOK_QUIET_MS = 400;
+/** How long it runs before the screen says Tailscale didn't answer in time. */
+export const TAILSCALE_LOOK_SLOW_MS = 10_000;
+
+/**
+ * What a screen says of the engine's look at Tailscale: nothing, which is also what a quick look
+ * shows; that it is checking; that the look took too long; or that it couldn't read Tailscale.
+ */
+export type TailscaleLooking = "checking" | "slow" | "failed" | null;
+
+/** Whether `on` has held for `ms` without a break. */
+function useLasting(on: boolean, ms: number): boolean {
+  const [lasted, setLasted] = useState(false);
+  useEffect(() => {
+    if (!on) {
+      setLasted(false);
+      return;
+    }
+    const timer = setTimeout(() => setLasted(true), ms);
+    return () => clearTimeout(timer);
+  }, [on, ms]);
+  return on && lasted;
+}
+
+/**
+ * The Sharing card's and the phone's sheet's look at Tailscale: one as the screen opens, on the
+ * engine it shows, which looks unless it just did. Never again by itself, and never from a screen
+ * that isn't open. What the look saw comes in the state, as the engine recorded it; this says only
+ * how the look goes. A host or engine that can't look leaves the screen as it was.
+ */
+export function useTailscaleLook(connection: ConnectionState): TailscaleLooking {
+  const bridge = useBridge();
+  const engineId = connection.gatewayId;
+  const there = connection.tunnel !== undefined;
+  const [asked, setAsked] = useState<"running" | "slow" | "failed" | null>(null);
+  useEffect(() => {
+    if (!there || typeof engineId !== "string") return;
+    let open = true;
+    setAsked("running");
+    const slow = setTimeout(
+      () => setAsked((now) => (now === "running" ? "slow" : now)),
+      TAILSCALE_LOOK_SLOW_MS,
+    );
+    const settle = (said: "failed" | null) => {
+      if (!open) return;
+      clearTimeout(slow);
+      setAsked(said);
+    };
+    bridge.invoke({ type: "phoneTailscaleLook", engineId }).then(
+      (answer) => settle(answer.kind === "failed" && answer.reason === "failed" ? "failed" : null),
+      () => settle(null),
+    );
+    return () => {
+      open = false;
+      clearTimeout(slow);
+    };
+  }, [bridge, there, engineId]);
+  // The engine's own look counts too, such as its first.
+  const running = asked === "running" || connection.tunnel?.looking === true;
+  const long = useLasting(running, TAILSCALE_LOOK_QUIET_MS);
+  if (asked === "slow" || asked === "failed") return asked;
+  return long ? "checking" : null;
 }
 
 /** The host a code's link names, for the sheet's line under it. */
@@ -410,6 +482,9 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   const tunnel = connection.tunnel?.on === true ? connection.tunnel : null;
   const listening = connection.lan?.listening === true;
   const problem = knownProblem(connection.lan);
+  // While the look runs long, or when it couldn't tell, Tailscale's line says so, on or off.
+  const looking = useTailscaleLook(connection);
+  const lookLine = looking === null ? null : TAILSCALE_LOOK_WORDS[looking];
   const offButton = (
     <button type="button" className="button" data-tone="danger" onClick={() => setAskingOff(true)}>
       {WIFI_WORDS.turnOff}
@@ -468,7 +543,8 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
             <span className="settings-card-text">
               <span className="settings-card-title other-wrap">{TAILSCALE_WORDS.reachable}</span>
               <small>
-                {tunnel.ours === false ? TAILSCALE_WORDS.notOurs : TAILSCALE_WORDS.reachableLine}
+                {lookLine ??
+                  (tunnel.ours === false ? TAILSCALE_WORDS.notOurs : TAILSCALE_WORDS.reachableLine)}
               </small>
             </span>
             {tunnel.ours !== false && (
@@ -485,6 +561,14 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
             )}
           </div>
         )}
+        {tunnel === null && lookLine !== null && (
+          <div className="settings-card-row" data-testid="tailscale-look">
+            <span className="settings-card-text">
+              <span className="settings-card-title other-wrap">{TAILSCALE_WORDS.row}</span>
+              <small role="status">{lookLine}</small>
+            </span>
+          </div>
+        )}
         {/* With Tailscale on, Turn off sharing has a row of its own, apart from either way. */}
         {tunnel !== null && <div className="settings-card-row other-actions">{offButton}</div>}
       </div>
@@ -492,7 +576,7 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   );
   return (
     <>
-      {(wifi || tunnel !== null) && card}
+      {(wifi || tunnel !== null || lookLine !== null) && card}
       {/* The shell can hide the card before Turn off reports a failure. */}
       {askingOff && <TurnOffSharing here={here} onClose={() => setAskingOff(false)} />}
       {askingTailscale && (
@@ -521,6 +605,7 @@ export function ThisMacPhoneSheet({
   const [tailscale, setTailscale] = useState<TailscaleStep>(() =>
     knownTailscale(connection.tunnel),
   );
+  const looking = useTailscaleLook(connection);
   // Only the newest ask's answer is taken.
   const asked = useRef(0);
   const ask = (shown: WifiScreen | null) => {
@@ -656,7 +741,12 @@ export function ThisMacPhoneSheet({
           tailscale={
             connection.tunnel === undefined
               ? undefined
-              : { step: tailscale, tunnel: connection.tunnel, onPress: askTailscale }
+              : {
+                  step: tailscale,
+                  tunnel: connection.tunnel,
+                  looking,
+                  onPress: askTailscale,
+                }
           }
           onTurnOn={() => ask({ kind: "turning" })}
           onAddress={askAddress}
@@ -695,8 +785,13 @@ export function WifiOffer({
   wifiOn?: boolean;
   /** An ask of the sheet is under way: no button asks another. */
   busy?: boolean;
-  /** With Tailscale, where the engine has a tunnel: its step, as the engine shows it, and the press. */
-  tailscale?: { step: TailscaleStep; tunnel: TunnelState; onPress: () => void } | undefined;
+  /**
+   * With Tailscale, where the engine has a tunnel: its step, as the engine shows it, what the sheet's
+   * look at it says, and the press.
+   */
+  tailscale?:
+    | { step: TailscaleStep; tunnel: TunnelState; looking?: TailscaleLooking; onPress: () => void }
+    | undefined;
   onTurnOn: () => void;
   onAddress?: (text: string) => void;
   /** Make a new key pressed; `then` asks again for what needed it. */
@@ -753,7 +848,9 @@ export function WifiOffer({
         )}
         {tailscale && (
           <TailscaleRow
-            {...tailscale}
+            step={tailscale.step}
+            tunnel={tailscale.tunnel}
+            onPress={tailscale.onPress}
             first={!wifi}
             busy={busy}
             infoId={tailscaleInfo}
@@ -775,6 +872,12 @@ export function WifiOffer({
       {wifi && screen.kind === "problem" && (
         <p className="phone-stop" role="alert" data-testid="wifi-problem">
           {problemLine(screen.answer, here)}
+        </p>
+      )}
+      {/* Until something is asked: while the sheet's look runs long, or when it couldn't tell. */}
+      {tailscale?.looking && tailscale.step.kind === "idle" && (
+        <p className="phone-stop" role="status" data-testid="tailscale-look">
+          {TAILSCALE_LOOK_WORDS[tailscale.looking]}
         </p>
       )}
       {(tailscale?.step.kind === "problem" || tailscale?.step.kind === "no-key") && (

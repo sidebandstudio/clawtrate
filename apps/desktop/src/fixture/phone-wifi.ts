@@ -15,6 +15,7 @@ import type {
   ClawtrateState,
   PhoneTailscaleCode,
   PhoneWifiCode,
+  TailscaleLook,
   TailscaleOff,
   TailscaleProblem,
   TunnelLookReason,
@@ -288,6 +289,25 @@ export function tailscaleAnswer(
       return answered(answer, () => {
         const { ours: _gone, ...off } = on;
         if (answer.kind === "off") setTunnel({ ...off, on: false });
+      });
+    }
+    // A screen's look as it opens: at once, as the engine last looked. `look-late`, off, and the look
+    // finds the address Tailscale added after the add's wait; `look-fails`, the look can't read
+    // Tailscale; `look-slow`, it never ends.
+    case "phoneTailscaleLook": {
+      if (tailscale === "look-slow") return { value: new Promise<never>(() => {}) };
+      if (tailscale === "look-fails")
+        return answered({ kind: "failed", reason: "failed" } satisfies TailscaleLook, () =>
+          setTunnel({
+            looking: false,
+            working: false,
+            available: false,
+            reason: "failed",
+            on: false,
+          }),
+        );
+      return answered({ kind: "looked" } satisfies TailscaleLook, () => {
+        if (tailscale === "look-late") setTunnel(on);
       });
     }
     case "engineKeyRenew":
