@@ -10,6 +10,7 @@ import {
   initialState,
   MAX_LIMIT_TEXT_CHARS,
   parseLimits,
+  QUIET_HOURS_DEFAULT,
   type BridgeCommand,
   type ClawtrateState,
   type ConnectionState,
@@ -1409,7 +1410,7 @@ it("#4743: on the open iPhone Duo, the row whose page is open beside Settings' l
 it("#4743: on the open iPhone Duo, a page with nothing for the computer chosen in Settings for closes its pane instead of leaving it blank", () => {
   const push = {
     permission: createStore<Permission | null>("granted"),
-    choices: createStore<PushChoices>({ offKinds: [], off: [] }),
+    choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
     showWords: null,
   } as unknown as Push;
   const { renderer } = pairedSettings(true, openDuo("horizontal").layout, { push });
@@ -2885,22 +2886,26 @@ describe("F-206: Notifications in iPhone Settings", () => {
   ) {
     const permission = createStore<Permission | null>(said);
     const ask = vi.fn();
-    const choices = createStore<PushChoices>({ offKinds, off: [] });
+    const choices = createStore<PushChoices>({ offKinds, off: [], quiet: QUIET_HOURS_DEFAULT });
     const setKind = vi.fn((kind: PushKind, on: boolean) =>
       choices.set({
         ...choices.get(),
         offKinds: on ? choices.get().offKinds.filter((each) => each !== kind) : [kind],
       }),
     );
+    const setQuiet = vi.fn((quiet: PushChoices["quiet"]) =>
+      choices.set({ ...choices.get(), quiet }),
+    );
     const push = {
       permission,
       ask,
       choices,
       setKind,
+      setQuiet,
       showWords: showWords ?? null,
     } as unknown as Push;
     const { renderer } = settings(vi.fn(), connection, null, () => {}, undefined, true, { push });
-    return { renderer, permission, ask, setKind };
+    return { renderer, permission, ask, setKind, setQuiet };
   }
   const texts = (renderer: ReactTestRenderer) =>
     renderer.root
@@ -2991,6 +2996,51 @@ describe("F-206: Notifications in iPhone Settings", () => {
     expect(switchState(host(newer, "notifications-failed")[0]!).disabled).toBe(false);
     expect(host(newer, "notifications-kinds-not-yet")).toEqual([]);
     act(() => newer.unmount());
+  });
+
+  it("F-203 F-368: their page has the phone's own quiet hours, off with one line, and From and Until in the system's time picker once on", () => {
+    const { renderer, setQuiet } = open("granted");
+    press(renderer, "notifications");
+    const quiet = () => host(renderer, "quiet-hours")[0]!;
+    const time = (which: string) => host(renderer, `quiet-hours-${which}`)[0];
+    expect(nameOf(quiet())).toBe("Quiet hours");
+    expect(quiet().props.isOn).toBe(false);
+    expect(textOf(host(renderer, "quiet-hours-line")[0]!)).toBe(
+      "What needs you waits in Clawtrate until then.",
+    );
+    expect([time("from"), time("to")]).toEqual([undefined, undefined]);
+
+    act(() => quiet().props.onIsOnChange(true));
+    const night = { hour: 22, minute: 0 };
+    expect(setQuiet).toHaveBeenLastCalledWith({
+      on: true,
+      from: night,
+      to: { hour: 8, minute: 0 },
+    });
+    expect([time("from")!.props.title, time("to")!.props.title]).toEqual(["From", "Until"]);
+    expect(time("from")!.props.displayedComponents).toEqual(["hourAndMinute"]);
+    const shown = (which: string) => {
+      const at = time(which)!.props.selection as Date;
+      return [at.getHours(), at.getMinutes()];
+    };
+    expect([shown("from"), shown("to")]).toEqual([
+      [22, 0],
+      [8, 0],
+    ]);
+    act(() => time("to")!.props.onDateChange(new Date(2026, 11, 24, 6, 45)));
+    expect(setQuiet).toHaveBeenLastCalledWith({
+      on: true,
+      from: night,
+      to: { hour: 6, minute: 45 },
+    });
+    expect(shown("to")).toEqual([6, 45]);
+    act(() => renderer.unmount());
+
+    // An engine that can't take the phone's choices shows them but can't change them.
+    const older = open("granted", undefined, { ...connected, pushKinds: false }).renderer;
+    press(older, "notifications");
+    expect(switchState(host(older, "quiet-hours")[0]!).disabled).toBe(true);
+    act(() => older.unmount());
   });
 
   it("off in iOS: says so first, then Open iPhone Settings opens Clawtrate's notification page", () => {
@@ -3543,7 +3593,7 @@ describe("#3453: Settings as a system grouped list", () => {
       .filter((group) => group.rows.length > 0);
   const granted = (showWords = false) => {
     const on = createStore(false);
-    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    const choices = createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT });
     return {
       permission: createStore<Permission | null>("granted"),
       ask: vi.fn(),

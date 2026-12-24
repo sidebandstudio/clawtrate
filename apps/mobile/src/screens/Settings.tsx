@@ -9,6 +9,7 @@ import {
 } from "@clawtrate/core";
 import {
   Button as UIButton,
+  DatePicker,
   Form,
   HStack,
   Host,
@@ -138,6 +139,7 @@ import {
 } from "../presentation/engine-update.ts";
 import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
+import { NOTIFICATIONS_PAGE_WORDS as N } from "../../../../packages/ui/src/settings/notifications-words.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
 import { toldPlans } from "../presentation/usage.ts";
@@ -553,6 +555,40 @@ function NotificationSwitches({
         </Group>
       )}
     </>
+  );
+}
+
+/** This phone's own quiet hours, sent to the engine with its time zone (`push.ts`). */
+function QuietHoursGroup({ push, pushKinds }: { push: Push; pushKinds: boolean }) {
+  const { quiet } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
+  const time = (which: "from" | "to", title: string) => (
+    <DatePicker
+      testID={`quiet-hours-${which}`}
+      title={title}
+      displayedComponents={["hourAndMinute"]}
+      selection={new Date(2000, 0, 1, quiet[which].hour, quiet[which].minute)}
+      onDateChange={(picked) =>
+        push.setQuiet({
+          ...quiet,
+          [which]: { hour: picked.getHours(), minute: picked.getMinutes() },
+        })
+      }
+      modifiers={pushKinds ? [] : [disabled(true)]}
+    />
+  );
+  return (
+    <Group>
+      <SwitchRow
+        id="quiet-hours"
+        label={N.quiet}
+        line={N.phoneQuietLine}
+        on={quiet.on}
+        off={!pushKinds}
+        onSwitch={(on) => push.setQuiet({ ...quiet, on })}
+      />
+      {quiet.on && time("from", N.from)}
+      {quiet.on && time("to", N.until)}
+    </Group>
   );
 }
 
@@ -1593,6 +1629,7 @@ export function Settings({
         titles.notifications,
         <Form testID="notifications-settings" modifiers={look}>
           <NotificationSwitches push={push} pushKinds={connection.pushKinds === true} />
+          <QuietHoursGroup push={push} pushKinds={connection.pushKinds === true} />
         </Form>,
       ),
     conversation: () =>
