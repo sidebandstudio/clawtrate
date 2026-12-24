@@ -504,8 +504,8 @@ const isUnknown = (tool: string): boolean =>
 
 /**
  * The pattern of `deny` that refuses a call of `tool`, by Claude Code's name for it, with `input`;
- * or none. `web` refuses a tool of the program's own that the engine doesn't know, too. A tool
- * server and its tools are matched however either is spelled (`serverForm`).
+ * or none. `shell` and `web` each refuse a tool of the program's own that the engine doesn't know,
+ * too. A tool server and its tools are matched however either is spelled (`serverForm`).
  */
 export function denyingRule(
   deny: readonly string[],
@@ -515,7 +515,7 @@ export function denyingRule(
   return deny.find((pattern) => {
     switch (ruleKind(pattern)) {
       case "shell":
-        return SHELL_TOOLS.has(tool);
+        return SHELL_TOOLS.has(tool) || isUnknown(tool);
       case "web":
         return goesOnline(tool, input) || isUnknown(tool);
       case "server":
@@ -567,7 +567,8 @@ export const OPAQUE_ONLINE: ReadonlySet<string> = new Set(["Workflow", "REPL", "
  * one the web rule blocks for what it can't see (`OPAQUE_ONLINE`), goes by its name.
  */
 export const refusedWords = (pattern: string, tool: string): string =>
-  pattern === "web" && (isUnknown(tool) || OPAQUE_ONLINE.has(tool))
+  ((pattern === "shell" || pattern === "web") && isUnknown(tool)) ||
+  (pattern === "web" && OPAQUE_ONLINE.has(tool))
     ? `using ${tool}`
     : deniedWords(pattern);
 

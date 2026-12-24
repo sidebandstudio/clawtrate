@@ -256,6 +256,12 @@ describe("#3548: a bot's rules in words", () => {
     );
   });
 
+  it("names a tool Clawtrate doesn't know that the rule on running programs blocked", () => {
+    expect(blockedWords("using NewTool", "no shell")).toBe(
+      "Blocked: using NewTool. Rule: Can't run programs on this computer.",
+    );
+  });
+
   it("#3548: draws a blocked call as one row in plain words, on any screen", () => {
     expect(blockedWords("using mail's send", "no mcp__mail__send")).toBe(
       "Blocked: using mail's send. Rule: Can't use mail to send.",
