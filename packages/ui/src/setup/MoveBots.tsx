@@ -5,6 +5,7 @@
 // bring at most some of its bots.
 import { MOVE_BOTS_MAX, type EngineMove } from "@clawtrate/core";
 import { useId, useState, type ReactNode } from "react";
+import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { WarningIcon } from "../cards/parts.tsx";
@@ -285,7 +286,8 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
 export function AllowMovesRow({ here }: { here: string }) {
   const { connection, workMachines, botsElsewhere } = useClawtrateState();
   const [open, setOpen] = useState(false);
-  if (!connection.canManage || !botsElsewhere || !workMachines?.length) return null;
+  if (!connection.canManage || !runsComputer(connection)) return null;
+  if (!botsElsewhere || !workMachines?.length) return null;
   return (
     <>
       <OpenRow title={W.allowTitle} line={W.allowRow(here)} onOpen={() => setOpen(true)} />

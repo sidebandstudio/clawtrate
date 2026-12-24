@@ -348,6 +348,32 @@ describe("Get help on the engine", () => {
     expect(folder()).not.toHaveProperty("instead");
   });
 
+  it("#3617: signing in and installing on the engine's computer is offered to who may change it, and the rest read where", () => {
+    const line = (state: "not-signed-in" | "not-found", more: object) => {
+      const { bot: _, ...answer } = {
+        agents: [{ agent: "codex" as const, state, signInCommand: null }],
+        bot: undefined,
+        lowOnSpace: false,
+      };
+      const viewer = helpViewer({
+        ...{ computer: "studio", canManage: true, scopes: ["read", "operate", "manage"] },
+        ...more,
+      });
+      const { fix, instead } = engineHelpChecks(answer, viewer).find(({ id }) => id === "program")!;
+      return { fix, instead };
+    };
+    for (const [state, fix] of [
+      ["not-signed-in", "sign-in"],
+      ["not-found", "install"],
+    ] as const) {
+      expect(line(state, {})).toEqual({ fix });
+      expect(line(state, { cantRunComputer: true })).toEqual({ instead: "Fix this on studio." });
+      expect(line(state, { cantRunComputer: true, canManage: false })).toEqual({
+        instead: "Only someone who can change this bot's settings can fix this.",
+      });
+    }
+  });
+
   it("#1649: an engine's computer with no name is your bots' computer to another device, never this one", () => {
     const named = (computer: string | undefined, scopes: ("read" | "manage" | "owner")[]) =>
       helpViewer({ ...(computer && { computer }), canManage: true, scopes }).computer;

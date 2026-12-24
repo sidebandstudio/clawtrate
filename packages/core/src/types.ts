@@ -310,6 +310,13 @@ export type ConnectionState = {
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
   /**
+   * On an engine with a team: its computer is an Owner's to run, with its subscriptions, programs,
+   * updates, codes, devices and other computers, and this person is none.
+   */
+  cantRunComputer?: true;
+  /** On an engine with a team: this isn't the original owner's, who alone does some things there. */
+  ownersAlone?: true;
+  /**
    * On an engine with a team, while this device isn't marked as anyone's: it reads and stops runs, and
    * changes nothing else. `canManage` is false with it.
    */

@@ -345,7 +345,7 @@ it("#3617: once there is a team, a device that joins with a code that names nobo
     tasks: [],
     bots: [],
     subscriptions: [],
-    cantMakeBots: true,
+    ...{ cantMakeBots: true, cantRunComputer: true, ownersAlone: true },
   });
   mine.peer.send({ t: "follow", stream: "task", taskId });
   expect(await until(mine.peer, (frame) => frame.t === "task.snapshot")).toMatchObject({

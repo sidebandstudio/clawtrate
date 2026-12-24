@@ -31,7 +31,7 @@ import { notYetOf } from "./background-engine.ts";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
-import { useT3Code } from "./connections/T3Code.tsx";
+import { t3CodeListed, useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { OWN_MARK_ROW } from "./setup/own-mark-words.ts";
@@ -268,6 +268,8 @@ export function Settings({
     sectionRef.current?.querySelector<HTMLElement>(selector) ??
     navRef.current?.querySelector<HTMLElement>(selector) ??
     null;
+  /** The keyboard on the list: at the section that was open, or the first when it isn't listed. */
+  const toList = () => (find('.b-nav-item[aria-current="page"]') ?? find(".b-nav-item"))?.focus();
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
   // Connections: for the engine's owner, with an account or a service there, or a way to add one;
@@ -292,7 +294,7 @@ export function Settings({
   const accessNotYet = engine && !accessOwn && notYetOf(connection, botHomes).google;
   const shown = {
     people: known.people !== undefined,
-    access: accessOwn || t3Code.row !== null || accessNotYet,
+    access: accessOwn || t3CodeListed(t3Code, connection) || accessNotYet,
     computerUse: computerUseShown(useClawtrateState(), bridge),
     teams: connection.botTeams === true,
     skills: skillsShown(connection),
@@ -492,7 +494,7 @@ export function Settings({
           if (back && (narrow || back.dataset.b !== "to-nav")) back.click();
           else if (narrow) {
             setPane("nav");
-            requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
+            requestAnimationFrame(toList);
           } else return false;
           return true;
         }
@@ -528,7 +530,7 @@ export function Settings({
       aria-label="Back to settings"
       onClick={() => {
         setPane("nav");
-        requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
+        requestAnimationFrame(toList);
       }}
     >
       <ArrowBackIcon />

@@ -204,6 +204,7 @@ export function HeroText({
   bot,
   canEdit,
   explain,
+  why = heroAdminWords(bot.name),
   editing,
   seen,
   onOpen,
@@ -215,6 +216,8 @@ export function HeroText({
   canEdit: boolean;
   /** Not offered for a reason the "i" gives (below admin); false when nothing is said. */
   explain: boolean;
+  /** That reason, where it isn't the access of this connection. */
+  why?: string | undefined;
   /** Which of the two is a field now. */
   editing: "name" | "label" | null;
   /** The value the open field started from. */
@@ -258,7 +261,7 @@ export function HeroText({
       ) : (
         <h2>{bot.name}</h2>
       )}
-      {!canEdit && explain && <InfoCard id="work-hero-admin">{heroAdminWords(bot.name)}</InfoCard>}
+      {!canEdit && explain && <InfoCard id="work-hero-admin">{why}</InfoCard>}
       {editing === "label" ? (
         <InPlaceField
           value={seen ?? ""}

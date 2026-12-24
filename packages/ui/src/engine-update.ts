@@ -19,6 +19,7 @@ import {
   updateUnexpected,
   updateUnfinished,
 } from "@clawtrate/engine/update-words";
+import { runsComputer } from "./access.ts";
 import { machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
@@ -106,12 +107,12 @@ export const NO_ANSWER: readonly EngineUpdateFailure[] = [
 
 /**
  * Whether the card asks the engine first: it is behind and nothing is known of its update. Update
- * engine is offered only once the engine answered the check.
+ * engine is offered only once the engine answered the check. Never for a person who may not update it.
  */
 export const engineCheckDue = (
   behind: Behind | null | undefined,
-  state: Pick<ClawtrateState, "engineUpdate">,
-): boolean => !!behind && state.engineUpdate === undefined;
+  state: Pick<ClawtrateState, "engineUpdate" | "connection">,
+): boolean => !!behind && state.engineUpdate === undefined && runsComputer(state.connection);
 
 /**
  * The bots a restart now would stop, by the engine client's own rule: a task of theirs running,
@@ -140,11 +141,15 @@ export function workingBots(
   };
 }
 
-/** The card for where the update stands; null while the engine isn't behind and none is under way. */
+/**
+ * The card for where the update stands; null while the engine isn't behind and none is under way,
+ * and for a person who may not update it.
+ */
 export function engineCard(
   behind: Behind | null | undefined,
   state: Pick<ClawtrateState, "engineUpdate" | "connection" | "bots" | "tasksByBot">,
 ): EngineCard | null {
+  if (!runsComputer(state.connection)) return null;
   const update = state.engineUpdate;
   const on = machineName(state.connection);
   const On = machineName(state.connection, true);

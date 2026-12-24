@@ -10,6 +10,7 @@ import {
   useId,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { LogoShapes } from "../AgentLogo.tsx";
@@ -24,6 +25,13 @@ import "./parts.css";
  * is not there yet. Undefined (no frame) puts the action at the top of the page instead.
  */
 export const PageActionSlot = createContext<HTMLElement | null | undefined>(undefined);
+
+/** The page's heading, for a sheet whose own button may go with it (`Dialog`'s `fallbackFocus`). */
+export const PAGE_TITLE: RefObject<HTMLElement | null> = {
+  get current() {
+    return document.querySelector<HTMLElement>("#b-section-title");
+  },
+};
 
 /**
  * The title row: the way back, the page's mark and title, what the frame puts beside it, and the

@@ -27,6 +27,14 @@ export function othersChatWords(whose: Whose, connection: On, button = false): s
 export const unmarkedChangeWords = (connection: On): string =>
   `${unmarked("change this")} ${markIt(connection)}`;
 
+/** Why the paired devices aren't listed on such a device. */
+export const unmarkedListWords = (connection: On): string =>
+  `${unmarked("show these")} ${markIt(connection)}`;
+
+/** Why such a device can't allow what a bot asks to change of its own settings. */
+export const unmarkedAllowWords = (connection: On): string =>
+  `${unmarked("allow this")} ${markIt(connection)}`;
+
 /** What opens a routine's editor: on a device that is nobody's yet it is only read. */
 export const editorEntry = (routine: Pick<Routine, "cantReword" | "whose">): string =>
   routine.cantReword && routine.whose === undefined ? "Open routine" : "Edit routine";

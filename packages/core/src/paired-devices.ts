@@ -17,6 +17,8 @@ export type ListedDevice = {
   connected: boolean;
   /** The owner said it is theirs. Only their app on the engine's own computer is told. */
   mine?: true;
+  /** With a team, the engine refuses this app its new name and its removal. */
+  cantChange?: true;
   /** They may say so, there: with a `team`, it then does more than approve their bots' emails. */
   mayMark?: "alone" | "team";
   /** Beside `mayMark`: it is shown nothing there until they say so. */

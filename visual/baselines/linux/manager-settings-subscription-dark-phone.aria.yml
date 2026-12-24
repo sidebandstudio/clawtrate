@@ -1,0 +1,12 @@
+- status
+- region "Codex · Work":
+  - button "Back to Providers"
+  - heading "Codex · Work" [level=3]
+  - term: Name
+  - definition: Work
+  - term: Plan
+  - definition: Team
+  - term: Bots on it
+  - definition: Marlow
+  - status
+- status

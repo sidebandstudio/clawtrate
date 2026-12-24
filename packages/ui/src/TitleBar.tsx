@@ -177,7 +177,10 @@ export function UpdateButton({
     reading.snapshot,
     reading.pending,
     // A check made from its open panel that finds no newer engine still says so there.
-    (!!reading.engine && (!reading.engineNewest || openPanel === "engine")) || reading.engineFailed,
+    (!!reading.engine &&
+      !reading.engineKept &&
+      (!reading.engineNewest || openPanel === "engine")) ||
+      reading.engineFailed,
     reading.engineUpdating,
     result !== null,
     reading.engineWaits,
@@ -273,7 +276,7 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   const entry = updateEntry(
     reading.snapshot,
     reading.pending,
-    (!!reading.engine && !reading.engineNewest) || reading.engineFailed,
+    (!!reading.engine && !reading.engineKept && !reading.engineNewest) || reading.engineFailed,
     reading.engineUpdating,
     false,
     reading.engineWaits,

@@ -333,12 +333,15 @@ export const allowedOnlyOn = (computer: string | undefined): string =>
   `Only on ${computer ?? "another computer"}`;
 
 /**
- * Settings › Allowed without asking, over every bot's: with several computers, of which one. With
- * `kept`, the page also lists what a program kept, where another rule may still allow the same, so
- * it says which ones it is about.
+ * Settings › Allowed without asking, over every bot's: with several computers, of which one, and
+ * what Remove does where a row has it. With `kept`, the page also lists what a program kept, where
+ * another rule may still allow the same, so it says which ones it is about.
  */
-export const allowedPageLead = (computer: string | undefined, kept = false): string =>
-  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow${kept ? " in Clawtrate" : ""}. Remove one and that bot asks again.`;
+export const allowedPageLead = (
+  computer: string | undefined,
+  { kept = false, removes = true }: { kept?: boolean; removes?: boolean } = {},
+): string =>
+  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow${kept ? " in Clawtrate" : ""}.${removes ? " Remove one and that bot asks again." : ""}`;
 export const ALLOWED_NONE = "Nothing yet. When you answer Always allow, it shows here.";
 
 /** Under a bot's rows, for an agent program that may keep an "always" of its own from before. */

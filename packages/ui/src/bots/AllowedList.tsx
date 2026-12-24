@@ -35,8 +35,8 @@ export function AllowedList({
   testId: string;
   off: boolean;
   onRemove: (action: AllowedAction) => void;
-  /** With the computer among them: its row's words, and what takes it away. */
-  mac?: { title: string; off: boolean; onRemove: () => void } | undefined;
+  /** With the computer among them: its row's words, and what takes it away, for who may. */
+  mac?: { title: string; off: boolean; onRemove?: () => void } | undefined;
   /** The bot's name, for Remove's label on a page with several bots' lists. */
   from?: string;
 }) {
@@ -51,7 +51,9 @@ export function AllowedList({
           <span className="b-row-main">
             <span>{mac.title}</span>
           </span>
-          <Remove label={`${remove} ${mac.title}`} off={mac.off} onRemove={mac.onRemove} />
+          {mac.onRemove && (
+            <Remove label={`${remove} ${mac.title}`} off={mac.off} onRemove={mac.onRemove} />
+          )}
         </li>
       )}
       {(bot.allowed ?? []).map((action, index) => {

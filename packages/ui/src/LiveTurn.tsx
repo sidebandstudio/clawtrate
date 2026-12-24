@@ -4,6 +4,7 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { runsComputer } from "./access.ts";
 import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
@@ -844,7 +845,9 @@ function RunEndingCard({
           </p>
         )}
         {retries && refusedAtLimit}
-        {(retries ? resend !== null && !refusing : connection.canManage) && (
+        {(retries
+          ? resend !== null && !refusing
+          : connection.canManage && runsComputer(connection)) && (
           <div className="fr-acts">
             <button
               ref={retryRef}

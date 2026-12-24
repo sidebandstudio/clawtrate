@@ -23,6 +23,12 @@ export type T3CodeSetting = {
   missingOn: string | null;
 };
 
+/** Whether its row is enough to list Connections: not where only the owner of the engine turns it. */
+export const t3CodeListed = (
+  { row }: T3CodeSetting,
+  { ownersAlone }: Pick<ClawtrateState["connection"], "ownersAlone">,
+): boolean => row !== null && (row.why === undefined || ownersAlone !== true);
+
 /**
  * What the engine says of T3 Code, read once on each connection and again when this device is marked
  * as the owner's or no longer is; nothing from one that can't say. A device that may only read asks
