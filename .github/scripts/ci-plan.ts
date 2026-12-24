@@ -147,6 +147,10 @@ const DESKTOP_TEST_PATHS = [
   "e2e-updates/**",
   "e2e-packaged/desktop-driver.ts",
   "e2e-packaged/windows.ts",
+  // The update tests walk the first window on Windows with the upgrade trial's probe.
+  "e2e-packaged/windows-beta/app.ts",
+  "e2e-packaged/windows-beta/first-window.ts",
+  "e2e-packaged/real-update/verdict.ts",
 ];
 
 // The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
@@ -212,6 +216,8 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
+  // The upgrade trial's first-window probe. DESKTOP_TEST_PATHS has the trial files it loads.
+  "apps/desktop/test/windows-trial-native.test.ts",
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/agents/test/windows-attachments.test.ts",
