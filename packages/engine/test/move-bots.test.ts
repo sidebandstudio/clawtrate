@@ -43,6 +43,7 @@ import {
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
   MOVE_UPDATE_THERE,
+  moveLander,
   MoveRefused,
   moveOut,
   NOT_OURS,
@@ -54,6 +55,7 @@ import {
   type OwnBots,
   updateFirst,
 } from "../src/move.ts";
+import { botEffectHandlers } from "../src/bots/work.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { arrivingAwayLine, noSubscriptionLine, STILL_ARRIVING } from "../src/turns/commands.ts";
 import { rulesNotHeldLine } from "../src/turns/runner.ts";
@@ -2368,6 +2370,52 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await part(file("Second."))).toMatchObject({ ok: true });
     expect(await part(kit)).toMatchObject(tooMany);
     expect(await part({ ...pip, part: "arrived", on: [] })).toMatchObject({ ok: true });
+  });
+
+  it("#2531: where a moved bot's chats go on from is kept only until it arrives", async () => {
+    const record = testRecord();
+    const botsRoot = tempDir("move-carries-");
+    const worker = record.startWorker({
+      handlers: botEffectHandlers(record, botsRoot, async () => {}),
+    });
+    onTestFinished(() => worker.stop());
+    const carries = new Map();
+    const land = moveLander({ record, botsRoot, carries });
+    const part = (body: Payload) =>
+      land(
+        "machine-1",
+        body,
+        ["codex"],
+        () => true,
+        () => true,
+      );
+    const bring = async (from: string) => {
+      const key = { from, born: 1 };
+      const bot = {
+        ...{ name: from, label: null, picture: null, agent: "codex", model: null, effort: null },
+        ...{ fast: false, permissions: "full", usesProfile: true, rules: null },
+      };
+      const tasks = ["Plans", "Notes"].map((title) => ({ from: title, title, createdAt: 1 }));
+      const { botId } = await part({ ...key, part: "bot", bot, tasks, limits: MOVED_LIMITS });
+      for (const task of ["Plans", "Notes"]) {
+        const said = { type: "message", source: `${from}-${task}`, role: "person", text: "Hi." };
+        const entries = [{ ...said, at: 1 }];
+        await part({ ...key, part: "messages", task, first: true, entries });
+      }
+      const chats = [...carries.keys()].filter(
+        (taskId) => record.view((state) => state.task(taskId))?.botId === botId,
+      );
+      expect(chats).toHaveLength(2);
+      return { chats, arrive: () => part({ ...key, part: "arrived", on: [] }) };
+    };
+    const pip = await bring("pip");
+    const kit = await bring("kit");
+    const [plans, notes] = kit.chats;
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: notes }, at: 2 });
+    await pip.arrive();
+    expect([...carries.keys()]).toEqual([plans]);
+    await kit.arrive();
+    expect(carries.size).toBe(0);
   });
 });
 

@@ -942,6 +942,11 @@ export function moveLander(options: {
   /** What a sentence calls a machine (`computerNames`). */
   machineName?: (machineId: string) => string | undefined;
   now?: () => number;
+  /**
+   * Where each landing chat's next part goes on from, by its task here, as the import carries it.
+   * Kept only until its bot arrives; given by tests.
+   */
+  carries?: Map<string, Carry>;
 }): (
   machineId: string,
   body: Members,
@@ -949,9 +954,7 @@ export function moveLander(options: {
   mayBring: (source: string) => boolean,
   once: (part: string) => boolean,
 ) => Promise<Payload> {
-  const { record, botsRoot, machineName, now = Date.now } = options;
-  /** Where each landing chat's next part goes on from, by its task here, as the import carries it. */
-  const carries = new Map<string, Carry>();
+  const { record, botsRoot, machineName, now = Date.now, carries = new Map() } = options;
   const commit = (kind: string, payload: Payload) =>
     record.commit({ id: `${REPORT_ID_PREFIX}move:${randomUUID()}`, kind, payload, at: now() });
   const taken = (kind: string, payload: Payload) => {
@@ -1171,6 +1174,13 @@ export function moveLander(options: {
         // moved on here by its owner since: nothing changes.
         if (back(row) || (body.dropped === true && row.arrived)) return said;
         taken("move.arrived", { botId: landing(row), machineId });
+        // No more of its chats comes, nor of one deleted before its bot arrived.
+        record.view((state) => {
+          for (const taskId of carries.keys()) {
+            const botId = state.task(taskId)?.botId;
+            if (botId === undefined || botId === row.id) carries.delete(taskId);
+          }
+        });
         for (const id of on) {
           const made = record.view((state) => state.checkInOfSource(`${source}:routine:${id}`));
           // On as it was on the machine; one a person here changed since is theirs.
