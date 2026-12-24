@@ -67,7 +67,7 @@ import type { ColorToken } from "../theme/tokens.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
-import { SHEET_TURNS } from "./ui.tsx";
+import { mainButton, SHEET_TURNS } from "./ui.tsx";
 import { MoveSheet } from "./WhereItWorks.tsx";
 
 const MARKS: Record<
@@ -505,9 +505,8 @@ export function HelpSheet({
                     label={HELP_ASK_WORDS.ask(taker.bot.name)}
                     onPress={ask}
                     modifiers={[
-                      buttonStyle(fixable ? "bordered" : "borderedProminent"),
+                      ...(fixable ? [buttonStyle("bordered"), tint(c.accent)] : mainButton(c)),
                       disabled(busy || asking),
-                      tint(c.accent),
                     ]}
                   />
                 )}

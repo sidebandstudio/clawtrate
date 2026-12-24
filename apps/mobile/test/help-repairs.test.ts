@@ -623,10 +623,15 @@ describe("#1649: Get help asks a bot to fix the problem, on iPhone", () => {
   it("#1649: on iPhone, Ask is the sheet's main button only when no check has a repair of its own", async () => {
     await open(answerable(), CHECKS_BOTS);
     expect(modifierOf(byId("help-ask").props, "buttonStyle")).toBe("borderedProminent");
+    // Its label takes the colour of the person's own messages on the accent, readable in dark too.
+    expect(modifierOf(byId("help-ask").props, "foregroundStyle")).toBe(
+      themeFor("light").c["accent-on"],
+    );
 
     await act(async () => view?.unmount());
     await open([engineCheck("not-connected"), ...answerable().slice(1)], CHECKS_BOTS);
     expect(byId("help-engine-fix").props.label).toBe("Reconnect");
     expect(modifierOf(byId("help-ask").props, "buttonStyle")).toBe("bordered");
+    expect(modifierOf(byId("help-ask").props, "foregroundStyle")).toBeUndefined();
   });
 });
