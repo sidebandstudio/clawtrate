@@ -342,6 +342,8 @@ function Screens({
   const [readProfile] = useState(createProfileReader);
   const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Settings opens at this device's own row, for a chat's Mark as yours. */
+  const [settingsAtMark, setSettingsAtMark] = useState(false);
   const settingsComputer = useRef<Runtime | null>(null);
   // Held here, not in Home: folding the Duo swaps Home's screen, and the sheet stays open.
   const [duplicating, setDuplicating] = useState<Bot | null>(
@@ -359,6 +361,11 @@ function Screens({
   // On iPhone Duo, Settings covers the whole window and keeps the Duo's own layout.
   const settingsOnStack = shape?.hasHinge !== true;
   const settingsInline = settingsOpen && (verticalBar || shape?.hasHinge === true);
+  const openSettings = (atMark: boolean) => {
+    setSettingsAtMark(atMark);
+    if (settingsOnStack) nav.dispatch(StackActions.push("settings"));
+    else setSettingsOpen(true);
+  };
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
   const { seen, onRead } = usePhoneReads(state, sample?.readsStore ?? READS_STORE, reads);
@@ -923,9 +930,7 @@ function Screens({
       onNewBot={newBot}
       onProfile={(botId) => openProfile(botId, true)}
       onNewTask={(botId) => newForBot(botId)}
-      onSettings={() =>
-        settingsOnStack ? nav.dispatch(StackActions.push("settings")) : setSettingsOpen(true)
-      }
+      onSettings={() => openSettings(false)}
       onSearch={() => (split ? setPaneSearching(true) : nav.dispatch(StackActions.push("search")))}
     />
   );
@@ -1046,6 +1051,8 @@ function Screens({
           }}
           onProfile={() => openProfile(bot.id, undefined, route)}
           onRules={() => openProfile(bot.id, undefined, route, true)}
+          onNewChat={() => newForBot(bot.id)}
+          onOwnMark={() => openSettings(true)}
           setupAsk={setupAsks.forTask(task, state)}
           sidebar={split ? { hidden: listHidden, toggle: toggleList } : undefined}
           onInfo={
@@ -1677,6 +1684,7 @@ function Screens({
                   () => (
                     <Settings
                       onStack
+                      atOwnMark={settingsAtMark}
                       stackComputer={settingsComputer}
                       onAddMachine={addMachine}
                       appearance={appearance}
@@ -1764,6 +1772,7 @@ function Screens({
           state={state}
           now={now}
           visible={settingsOpen}
+          atOwnMark={settingsAtMark}
           layout={layout}
           fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}

@@ -5,9 +5,11 @@ import {
   type BridgeCommand,
   type BridgeResultFor,
   type ClawtrateState,
+  type ConnectionState,
   type Routine,
   type RoutineWrite,
 } from "@clawtrate/core";
+import { editorEntry, othersRoutineWords } from "../../../../packages/ui/src/others-chat-words.ts";
 import type { Read } from "../../../../packages/ui/src/routines/read.ts";
 import {
   ordered,
@@ -23,6 +25,20 @@ import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.t
 import { switchNote } from "../../../../packages/ui/src/routines/refusals.ts";
 
 export const ROUTINES_BACK = "Back to routines";
+
+/**
+ * Someone else's routine on an engine several people share (`Routine.cantReword`): why its name and
+ * words are only read here, with no Run now, and what opens its editor, where time, pause and
+ * Delete stay this person's. Null for one's own.
+ */
+export const othersRoutine = (
+  routine: Pick<Routine, "cantReword" | "whose">,
+  connection: Pick<ConnectionState, "computer">,
+): { why: string; entry: string } | null =>
+  routine.cantReword
+    ? { why: othersRoutineWords(routine.whose, connection), entry: editorEntry(routine) }
+    : null;
+
 export const HISTORY_BACK = "Back to run history";
 
 export function allTimeZones(): string[] {

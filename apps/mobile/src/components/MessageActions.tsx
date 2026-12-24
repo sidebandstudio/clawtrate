@@ -186,6 +186,7 @@ export function useMessageActions({
   opened,
   covered,
   replies,
+  composer,
 }: {
   taskKey: string;
   transcript: Transcript | undefined;
@@ -196,6 +197,8 @@ export function useMessageActions({
    * top, where a reply would go unseen or be sent as the answer.
    */
   replies: boolean;
+  /** The chat has its message box, for Add to Chat to write into: not in someone else's chat. */
+  composer: boolean;
   /** The connection, whose gateway the composer's draft belongs to, and whether it takes quotes. */
   connection: Pick<ConnectionState, "gatewayId" | "target" | "status" | "replyQuotes">;
   /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
@@ -618,7 +621,7 @@ export function useMessageActions({
         canUse={open.whole?.current ?? (() => !!messageAtPress(open.messageId, open.bubbleKey))}
         onRetry={retry && (() => readSelection(open, retry))}
         onAddToChat={
-          writes
+          writes && composer
             ? (words) => drafts.set(open.draft, withQuote(drafts.get(open.draft), words))
             : null
         }

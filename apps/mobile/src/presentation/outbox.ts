@@ -37,6 +37,7 @@ import { atStart } from "../../../../packages/ui/src/format.ts";
 import { waitingComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows } from "./endings.ts";
+import type { ChatShownRow } from "./questions.ts";
 
 /** Core's commands for a message in the outbox. */
 export type MessageCommand =
@@ -244,6 +245,18 @@ function drawnRow(
       return row;
   }
 }
+
+/**
+ * The rows of a chat this person can't write in (`chatHere`): what waits there is read, with no
+ * Edit, Cancel or Tell it now, also where its message would let them; one of this device's own
+ * that didn't go can still be removed.
+ */
+export const othersRows = (rows: readonly ChatShownRow[]): ChatShownRow[] =>
+  rows.map((row) =>
+    row.kind === "outgoing"
+      ? { ...row, actions: row.actions.filter((action) => action.command === "deleteMessage") }
+      : row,
+  );
 
 /**
  * What VoiceOver reads of a message in the outbox: its words and its state, and its caption too
