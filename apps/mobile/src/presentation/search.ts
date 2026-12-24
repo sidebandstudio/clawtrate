@@ -343,7 +343,7 @@ export function searchView(input: SearchInput): SearchView {
             // With a team, a person's name is scrubbed as the snippet is, shown and heard.
             const sender =
               typeof found === "object" && hit.fromBot === undefined
-                ? { name: redactExcerpt(found.name), inside: redactExcerpt(found.inside) }
+                ? { ...found, name: redactExcerpt(found.name), inside: redactExcerpt(found.inside) }
                 : found;
             return {
               key: `message:${hit.sessionKey}:${hit.messageId}`,

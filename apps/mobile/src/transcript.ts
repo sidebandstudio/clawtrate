@@ -39,6 +39,7 @@ import {
   textBlockCut,
   type Thought,
   type ActionCall,
+  type ChatServiceName,
   type FeedEntry,
   type InterSessionMessage,
   type PersonShown,
@@ -109,7 +110,9 @@ export type ChatRow =
       quotes?: ReplyQuote[];
       /** With a team, who sent it (`TranscriptItem.from`). */
       from?: PersonShown;
-      /** Someone else's name over the first of their messages in a row (`withTeam`). */
+      /** The service it came through (`TranscriptItem.via`). */
+      via?: ChatServiceName;
+      /** Someone else's name over the first of theirs in a row, or its account (`withTeam`). */
       named?: string;
     }
   | {
@@ -619,6 +622,7 @@ function rowsOf(
         ...(item.answers ? { question: item.answers.question } : {}),
         ...(item.quotes?.length ? { quotes: item.quotes } : {}),
         ...(item.from ? { from: item.from } : {}),
+        ...(item.via ? { via: item.via } : {}),
       });
     rows.push(...noteRow(item));
     return rows;
