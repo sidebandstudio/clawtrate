@@ -25,6 +25,8 @@ import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
 import {
+  ASK_LABEL_MAX_CHARS,
+  ASK_PROMPT_MAX_CHARS,
   CantAskEveryTimeError,
   checkAskFirst,
   checkRules,
@@ -410,32 +412,71 @@ function changesWork(settings: OwnSettings, action: RequestAction | undefined): 
 }
 
 /**
- * An event as the home is sent it: a file a work item names inside the bot's folder here is named
- * from that folder, and the folder is taken out of its detail. No path here names the home's.
+ * Makes an event as the home is sent it: a file a work item names inside the bot's folder here is
+ * named from that folder, and the folder is "." in its detail, in a message and in a question. A
+ * question's option keeps its id, which the answer names. An approval stays exact. No path here
+ * names the home's.
  */
-function outward(event: AgentEvent, folders: readonly (string | undefined)[]): AgentEvent {
-  if (event.type !== "work_item") return event;
-  const named = (path: string): string => {
+function outwardFrom(given: readonly (string | undefined)[]): (event: AgentEvent) => AgentEvent {
+  // The longer first: one can end with the other.
+  const folders = given
+    .filter((folder) => folder !== undefined)
+    .sort((one, other) => other.length - one.length);
+  // Another bot's folder can go on from this one's name, in what a bot's id is made of.
+  const without = (text: string): string =>
+    folders.reduce(
+      (said, folder) =>
+        said.replaceAll(folder, (found, at: number) =>
+          /[A-Za-z0-9-]/.test(said.charAt(at + folder.length)) ? found : ".",
+        ),
+      text,
+    );
+  /** The same of a text that may go on: an end that can be the folder's, or its start, is left out. */
+  const soFar = (text: string): string => {
+    const ends = folders.map((folder) => {
+      let length = Math.min(folder.length, text.length);
+      while (!text.endsWith(folder.slice(0, length))) length -= 1;
+      return length;
+    });
+    return without(text.slice(0, text.length - Math.max(0, ...ends)));
+  };
+  /** One that a program's adapter cuts at `max` may be cut; its last space went with the cut. */
+  const asked = (text: string, max: number): string =>
+    text.length < max - 1 ? without(text) : soFar(text) || ".";
+  const inside = (path: string): string => {
     if (!isAbsolute(path)) return path;
     for (const folder of folders) {
-      if (folder === undefined) continue;
-      const inside = relative(folder, path);
-      if (inside !== "" && !inside.startsWith("..") && !isAbsolute(inside)) return inside;
+      const from = relative(folder, path);
+      if (from !== "" && !from.startsWith("..") && !isAbsolute(from)) return from;
     }
     return path;
   };
-  // What it read is this computer's, and the home reads nothing of it.
-  const { reads: _reads, ...rest } = event;
-  let { detail } = rest;
-  for (const folder of folders) {
-    if (folder !== undefined && detail !== undefined) detail = detail.replaceAll(folder, ".");
-  }
-  return {
-    ...rest,
-    ...(detail !== undefined && { detail }),
-    ...(event.changes && {
-      changes: event.changes.map((change) => ({ ...change, path: named(change.path) })),
-    }),
+  return (event) => {
+    if (event.type === "message") {
+      return { ...event, text: (event.streaming ? soFar : without)(event.text) };
+    }
+    if (event.type === "request" && event.kind === "question") {
+      return {
+        ...event,
+        prompt: asked(event.prompt, ASK_PROMPT_MAX_CHARS),
+        options: event.options.map((option) => ({
+          ...option,
+          label: asked(option.label, ASK_LABEL_MAX_CHARS),
+        })),
+        ...(event.text !== undefined && { text: without(event.text) }),
+      };
+    }
+    if (event.type !== "work_item") return event;
+    // What it read is this computer's, and the home reads nothing of it.
+    const { reads: _reads, ...rest } = event;
+    const thought = event.kind === "thinking" && event.status === "running";
+    return {
+      ...rest,
+      ...(rest.detail !== undefined && { detail: (thought ? soFar : without)(rest.detail) }),
+      ...(event.changes && {
+        changes: event.changes.map((change) => ({ ...change, path: inside(change.path) })),
+      }),
+    };
   };
 }
 
@@ -1277,7 +1318,7 @@ export function startWork(options: WorkOptions): Work {
       }
       const { session, folder, workSettings } = made;
       held.session = session;
-      const folders = [folder, realFolder(folder)];
+      const outward = outwardFrom([folder, realFolder(folder)]);
       const secret = proxy?.server.bearerToken;
       // Its program waits on what the home never heard: the turn ends, and the session with it.
       const stopFor = (turnId: string, message: string): void => {
@@ -1326,7 +1367,7 @@ export function startWork(options: WorkOptions): Work {
             held.requests.set(event.id, allowed);
           } else held.requests.delete(event.id);
         }
-        if (sendEvent(sid, hide(outward(event, folders))) || event.type !== "request") return;
+        if (sendEvent(sid, hide(outward(event))) || event.type !== "request") return;
         stopFor(event.turnId, ASKED_TOO_MUCH);
       });
       // The link ended while it opened.
@@ -1932,6 +1973,10 @@ export function startWork(options: WorkOptions): Work {
   return work;
 }
 
+/** What joining means for this computer, said before its code is asked for. */
+export const JOIN_MEANS =
+  "Whoever controls that computer can then do anything on this one that you can.";
+
 /** The first line of `stdin`, where a work code is given: never an argument, which others may see. */
 async function firstLine(stdin: Readable): Promise<string> {
   let text = "";
@@ -2015,6 +2060,7 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
     const { address, engine, pin, name = hostname() } = given;
     if (address === undefined || engine === undefined) throw new Refusal(USAGE, "usage");
     if (!isDeviceName(name)) throw new Refusal("Give this computer a name with --name.", "usage");
+    say(JOIN_MEANS);
     const code = await firstLine(addAbortSignal(options.signal, options.stdin));
     if (code === "") throw new Refusal("Give the work code on standard input.", "usage");
     const confirmed = await joinHome(

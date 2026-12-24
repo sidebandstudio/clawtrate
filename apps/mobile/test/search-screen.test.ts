@@ -739,6 +739,29 @@ describe("#3483: Search under the system navigation bar", () => {
   it("#3483: the bar's Cancel clears Search and goes Home", async () => {
     const { cancelled, options } = await barred();
     await act(async () => options().onCancelButtonPress!({} as never));
+    await settle(() => cancelled.length > 0);
+    expect(cancelled).toEqual([1]);
+  });
+
+  it("#3220: the bar's Close hides the scopes at once and goes a frame later with what it found, so they never show through its field as the bar grows back", async () => {
+    const { renderer, cancelled, options, typeInBar } = await barred();
+    await typeInBar("ott");
+    const frame = vi.fn<(run: () => void) => void>();
+    vi.stubGlobal("requestAnimationFrame", frame);
+    const row = () => one(renderer, "search-scope-row");
+    const opacity = () => Object.assign({}, ...[row().props.style].flat(Infinity)).opacity;
+    expect(opacity()).toBeUndefined();
+    expect(row().props.accessibilityElementsHidden).toBe(false);
+    await act(async () => options().onCancelButtonPress!({} as never));
+    // iOS empties the field as Close ends the search.
+    await typeInBar("");
+    expect(opacity()).toBe(0);
+    expect(all(renderer, "search-group-bots")).toHaveLength(1);
+    // Nothing VoiceOver or a finger reaches while the page closes.
+    expect(row().props).toMatchObject({ accessibilityElementsHidden: true, pointerEvents: "none" });
+    // Not in the same commit: that takes the page out of React before the row is drawn hidden.
+    expect(cancelled).toEqual([]);
+    await act(async () => frame.mock.lastCall![0]());
     expect(cancelled).toEqual([1]);
   });
 

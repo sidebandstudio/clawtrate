@@ -5,7 +5,7 @@ import type { ChatFailed, ChatSend } from "@clawtrate/core/chat-service";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { ONLY_ANSWERS_HERE } from "../src/chat/work.ts";
+import { CANT_ONLY_ANSWER, ONLY_ANSWERS_HERE } from "../src/chat/work.ts";
 import { noSubscriptionLine } from "../src/turns/commands.ts";
 import {
   chatEngine,
@@ -69,6 +69,13 @@ it.each<[string, Failure, object]>([
   expect(said()).toEqual([told]);
   expect(JSON.stringify(service.calls)).not.toContain("canary");
   expect(service.texts()).toEqual([]);
+});
+
+it("#4187: a program that doesn't start as one that only answers is said to need a look in Clawtrate, where its task says what to change", async () => {
+  const { engine, said } = await asked(fails({ kind: "other", notLimited: true }));
+  expect(said()).toEqual([failed("look")]);
+  const { turns } = await engine.snapshot(engine.tasks()[0]!.id);
+  expect(turns).toMatchObject([{ status: "failed", failureMessage: CANT_ONLY_ANSWER }]);
 });
 
 it("#4187: a run that fails in a channel is told of the same way", async () => {

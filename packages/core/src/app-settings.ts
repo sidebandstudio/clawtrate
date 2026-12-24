@@ -40,6 +40,34 @@ export interface AppUpdateAnswer {
   byItself?: true;
 }
 
+/**
+ * The key of a speech service, as the setting an app names when a bot may have its page offered
+ * there (#5132). Nothing reads or sets it: only the person adds one, on that page.
+ */
+export const SPEECH_KEY = "speech_key";
+/** What the host is asked: to offer the page of one service's key in the chat `of`. */
+export type SpeechKeyAsk = { do: "open"; setting: typeof SPEECH_KEY; value: string; of: string };
+/**
+ * What came of the person's yes to a service on its page, and all a bot is ever told of a key.
+ * `kept`: one kept before, which isn't tried again. After any but `refused`, Dictate uses it.
+ */
+export type SpeechKeyResult =
+  | "works"
+  | "refused"
+  | "unchecked"
+  | "no-credit"
+  | "not-allowed"
+  | "kept";
+export interface SpeechKeyAnswer {
+  /**
+   * `in-use`: Dictate uses that service already, so no page was offered. `closed`: the person left
+   * the page, and no key was taken there. `later`: they closed the line that shows the way to it.
+   */
+  result: SpeechKeyResult | "in-use" | "closed" | "later";
+  /** Whether Show microphone is on: without it, Dictate isn't beside Send. */
+  microphone: boolean;
+}
+
 /** A setting's value: as the app keeps it, to put it back, and as its control names it. */
 export type AppSettingValue = { value: string; name: string };
 
@@ -56,6 +84,7 @@ export type AppSettingAnswer =
       };
     }
   | { update: AppUpdateAnswer }
+  | { key: SpeechKeyAnswer }
   /**
    * Nothing was changed, but for `no-answer`, where that isn't known. `changed`: `was` stands no
    * more. `busy`: a theme is being edited. `notifications-off`: nothing else of them can be set

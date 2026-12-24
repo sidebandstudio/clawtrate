@@ -5,6 +5,10 @@
 // engine (accounts-engine.ts) runs scripted agents; nothing is signed in for real.
 
 import { expect, test, type Page } from "@playwright/test";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   carryOn,
   pageSettings,
@@ -15,6 +19,8 @@ import {
   NO_SYSTEM_NOTIFICATIONS,
   startNotifications,
 } from "../apps/desktop/src/main/notifications.ts";
+import { speechKeyAsks } from "../apps/desktop/src/main/speech-key-asks.ts";
+import { bindSpeechServices, speechServices } from "../apps/desktop/src/main/speech-services.ts";
 import { updateSettings } from "../apps/desktop/src/main/update/update-settings.ts";
 import type {
   AppSettingAnswer,
@@ -282,3 +288,155 @@ test("#3873: a bot sets this app's updates to Beta and back and downloads one wh
     await engine.remove();
   }
 });
+
+/** Made up. No service gave it out, and none is asked. */
+const KEY = "made-up-KEY-0123456789-abcdef";
+
+/**
+ * The desktop's own main process side of the speech services for `page`, in `folder`, on a stand-in
+ * for the system's storage and one for the service, which answers `answer.status`.
+ */
+async function speechHost(page: Page, folder: string) {
+  const answer = { status: 401 };
+  const sent: string[] = [];
+  const box = {
+    available: async () => true,
+    encrypt: async (text: string) => Buffer.from(text).map((byte) => byte ^ 0xa5),
+    decrypt: async (data: Uint8Array) => Buffer.from(data.map((byte) => byte ^ 0xa5)).toString(),
+  };
+  let host: ReturnType<typeof bindSpeechServices> | undefined;
+  const store = speechServices(
+    folder,
+    () => box as never,
+    () => host?.tell(),
+    async (url) => {
+      sent.push(String(url));
+      return Response.json({ text: "" }, { status: answer.status });
+    },
+  );
+  const asks = speechKeyAsks({
+    services: () => store.now(),
+    microphone: () => false,
+    hasPage: () => true,
+    changed: () => host?.tell(),
+  });
+  let handle: (event: unknown, ...args: unknown[]) => unknown = () => null;
+  const contents = Object.assign(new EventEmitter(), {
+    ipc: { handle: (_: string, given: typeof handle) => void (handle = given) },
+    send: (_: string, now: unknown) =>
+      void page
+        .evaluate(
+          (said) =>
+            (
+              globalThis as unknown as { clawtrateSpeechSaid?(now: unknown): void }
+            ).clawtrateSpeechSaid?.(said),
+          now,
+        )
+        .catch(() => {}),
+  });
+  host = bindSpeechServices({ webContents: contents } as never, store, () => () => true, asks);
+  await page.exposeFunction("clawtrateSpeechHost", (...args: unknown[]) =>
+    handle({ sender: contents }, ...args),
+  );
+  return { answer, sent, store, part: asks.part };
+}
+
+for (const width of [1440, 390]) {
+  test(`#5132: asked for dictation with the person's own key, a bot shows the way to its page, hears only what came of it, and no part of the key is in the engine or on its socket, ${width} wide`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const folder = mkdtempSync(join(tmpdir(), "clawtrate-voice-key-"));
+    const engine = await startAccountsEngine({ claude: true, codex: true });
+    const frames: string[] = [];
+    page.on("websocket", (socket) => {
+      for (const event of ["framesent", "framereceived"] as const)
+        socket.on(event as "framesent", ({ payload }) => void frames.push(String(payload)));
+    });
+    try {
+      const host = await speechHost(page, folder);
+      const { send, lines } = await withPip(page, engine, () => [host.part]);
+      await page.setViewportSize({ width, height: 900 });
+      const line = page.getByTestId("voice-key-line");
+      const sheet = page.getByTestId("speech-sheet");
+      const field = sheet.getByLabel("OpenAI API key");
+      const said = (text: string) =>
+        expect(page.getByTestId("transcript").getByText(text).first()).toBeVisible();
+      // A phone's page is one step further from the chat.
+      const leaveSettings = async () => {
+        for (let press = 0; press < (width < 640 ? 2 : 1); press += 1)
+          await page.keyboard.press("Escape");
+        await expect(page.getByTestId("voice-page")).toHaveCount(0);
+      };
+      const ask = () => send('#call open_voice_settings {"service":"openai"}');
+
+      await ask();
+      await expect(line.getByRole("status")).toHaveText(
+        "In Voice settings, paste your OpenAI API key and press Use OpenAI.",
+      );
+      await line.getByRole("button", { name: "Open Voice settings" }).click();
+      await field.fill(KEY);
+      await sheet.getByRole("button", { name: "Use OpenAI" }).click();
+      await expect(sheet.getByRole("alert")).toHaveText(
+        "OpenAI refused the key. Paste another one.",
+      );
+      await page.keyboard.press("Escape");
+      await expect(sheet).toHaveCount(0);
+      await leaveSettings();
+      await said("OpenAI refused the key. Paste another one on the same page.");
+      // The line stays, and the next try waits on it.
+      await expect(line).toHaveCount(1);
+      await ask();
+      host.answer.status = 200;
+      await line.getByRole("button", { name: "Open Voice settings" }).click();
+      await field.fill(KEY);
+      await sheet.getByRole("button", { name: "Use OpenAI" }).click();
+      await expect(sheet).toHaveCount(0);
+      await leaveSettings();
+      await said(
+        "Your OpenAI key works. Dictation uses it now. To get the Dictate button beside Send, " +
+          "turn on Show microphone on the same page.",
+      );
+      await expect(line).toHaveCount(0);
+      // It is no line of the record: nothing to undo, and nothing after the page loads again.
+      await expect(lines).toHaveCount(0);
+      expect(host.store.now()).toMatchObject({ dictation: "openai", keys: ["openai"] });
+      expect(host.sent).toHaveLength(2);
+
+      // The key stays while this Mac does the work, and the line asks for the press alone.
+      await host.store.leave("device");
+      await ask();
+      await expect(line.getByRole("status")).toHaveText(
+        "Your OpenAI key is saved. In Voice settings, press Use OpenAI.",
+      );
+      await line.getByRole("button", { name: "Open Voice settings" }).click();
+      await sheet.getByRole("button", { name: "Use OpenAI" }).click();
+      await expect(sheet).toHaveCount(0);
+      await leaveSettings();
+      const saved = "Dictation uses the OpenAI key you saved earlier.";
+      const show = "To get the Dictate button beside Send, turn on Show microphone";
+      await said(`${saved} ${show} on the same page.`);
+      // Asked once more, there is no page to open.
+      await ask();
+      await said(`${saved} To replace it, open Settings › Voice. ${show} in Settings › Voice.`);
+      await expect(line).toHaveCount(0);
+      expect(host.sent).toHaveLength(2);
+
+      const shown = await page.evaluate(() => document.documentElement.outerHTML);
+      await engine.close();
+      const kept = [engine.home, folder].flatMap((at) =>
+        readdirSync(at, { recursive: true, withFileTypes: true })
+          .filter((each) => each.isFile())
+          .map((each) => readFileSync(join(each.parentPath, each.name), "latin1")),
+      );
+      expect(frames.length).toBeGreaterThan(0);
+      expect(kept.length).toBeGreaterThan(1);
+      const everything = [shown, ...frames, ...kept].join("\n");
+      for (let at = 0; at + 6 <= KEY.length; at += 1)
+        expect(everything.includes(KEY.slice(at, at + 6)), "a part of the key").toBe(false);
+    } finally {
+      await engine.remove();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+}

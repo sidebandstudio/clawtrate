@@ -6,6 +6,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { isFull } from "./record-copy.ts";
 import type { EngineRecord } from "./record.ts";
 import type { DirectCall } from "./server.ts";
 import { VERSION_PATTERN } from "./version.ts";
@@ -34,8 +35,11 @@ export type UpdateOutcome =
    * restarts it stops this engine, and the call is never answered.
    */
   | { result: "updated"; from: string; to: string }
-  /** The program's refusal (`refusal.ts`), `cut-off`, `turns-running`, or `not-supported`. */
-  | { result: "failed"; reason: string };
+  /**
+   * The program's refusal (`refusal.ts`), `cut-off`, `turns-running`, or `not-supported`; `missing`
+   * with `no-room`: how many bytes more have to be free.
+   */
+  | { result: "failed"; reason: string; missing?: number };
 
 /**
  * Starts `clawtrate-engine update <args>` as a program outside the engine's service, its output to a
@@ -50,13 +54,14 @@ export const TURNS_RUNNING: UpdateOutcome = { result: "failed", reason: "turns-r
 const NOT_SUPPORTED: UpdateOutcome = { result: "failed", reason: "not-supported" };
 /** What an engine with no way to start the program answers: one not run from a release package. */
 const NOT_PACKAGED: UpdateOutcome = { result: "failed", reason: "not-packaged" };
-const FAILED: UpdateOutcome = { result: "failed", reason: "failed" };
+/** An answer that can't be read, or a program that could not be started: no file is the matter. */
+const UNEXPECTED: UpdateOutcome = { result: "failed", reason: "unexpected" };
 /** The program of `engine.update` had begun, and ended before it gave its answer: ended or crashed. */
 const CUT_OFF: UpdateOutcome = { result: "failed", reason: "cut-off" };
 /** What `update --json` prints first when an engine started it, so that one can be told (`CUT_OFF`). */
 export const UPDATE_BEGUN = "\n";
 
-/** What the program printed last, one JSON object, as an answer; `failed` for anything else. */
+/** What the program printed last, one JSON object, as an answer; `unexpected` for anything else. */
 export function outcomeOf(printed: string | undefined): UpdateOutcome {
   if (printed === undefined) return NOT_SUPPORTED;
   if (printed === UPDATE_BEGUN) return CUT_OFF;
@@ -64,11 +69,11 @@ export function outcomeOf(printed: string | undefined): UpdateOutcome {
   try {
     said = JSON.parse(printed.trim().split("\n").at(-1) ?? "") as Record<string, unknown>;
   } catch {
-    return FAILED;
+    return UNEXPECTED;
   }
   const version = (value: unknown): value is string =>
     typeof value === "string" && VERSION_PATTERN.test(value);
-  if (said === null || typeof said !== "object") return FAILED;
+  if (said === null || typeof said !== "object") return UNEXPECTED;
   if (version(said.available) && version(said.current)) {
     return { result: "available", current: said.current, newest: said.available };
   }
@@ -79,9 +84,14 @@ export function outcomeOf(printed: string | undefined): UpdateOutcome {
     return { result: "updated", from: said.from, to: said.to };
   }
   if (typeof said.refused === "string" && /^[a-z-]{1,32}$/.test(said.refused)) {
-    return { result: "failed", reason: said.refused };
+    const { missing } = said;
+    const more = Number.isSafeInteger(missing) && (missing as number) > 0;
+    return {
+      ...{ result: "failed", reason: said.refused },
+      ...(more && { missing: missing as number }),
+    };
   }
-  return FAILED;
+  return UNEXPECTED;
 }
 
 /** The two calls, and an update of this engine's own as it waits for turns before its restart. */
@@ -109,8 +119,8 @@ export function updateCallers(options: {
     if (start === undefined) return NOT_PACKAGED;
     try {
       return outcomeOf(await start([...args, "--json"], home));
-    } catch {
-      return FAILED;
+    } catch (error) {
+      return isFull(error) ? { result: "failed", reason: "disk-full" } : UNEXPECTED;
     }
   };
   // One of each at a time: a second call while one runs gets the first one's answer.

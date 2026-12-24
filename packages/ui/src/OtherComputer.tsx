@@ -48,7 +48,7 @@ import { CommandLine } from "./ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf } from "./EngineKey.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
 import { PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
-import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
+import { clockTime, daysAgo, fullDate, hereOf, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
@@ -61,6 +61,7 @@ import {
   type LinePart,
   type StopWords,
 } from "./setup/machine-words.ts";
+import { problemLine, WIFI_WORDS } from "./ThisMacPhone.tsx";
 
 /** The device session that engine ended: revoked there, or unused for 30 days. */
 const SESSION_ENDED = "DEVICE_SESSION_ENDED";
@@ -123,6 +124,9 @@ export const OTHER_WORDS = {
   ended: (here: string, name: string) => `${sentence(here)} is no longer connected to ${name}`,
   endedLine:
     "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
+  /** The person this device is was removed there: only a new invite lets them back in. */
+  noAccess: (name: string) => `You no longer have access to ${name}`,
+  noAccessLine: "An Owner removed you. If they invite you again, paste the new code.",
   /** The same, once the app saw that another engine answers at its address. */
   replacedLine:
     "Another Clawtrate answers at its address now. If you installed it again there, paste a new setup code.",
@@ -1862,8 +1866,9 @@ export function EndedCard({
   const [announcer, announce] = useAnnouncer();
   const { main, title } = useFocusOnShow(cover, announce);
   const bridge = useBridge();
-  const { botHomeId, botHomes } = useClawtrateState();
+  const { botHomeId, botHomes, connection: inUse } = useClawtrateState();
   const replaced = botHomes?.some((home) => home.current && home.replaced) === true;
+  const removed = inUse.error?.removed === true;
   const thisMac = botHomes?.find((home) => home.current)?.thisMac;
   const codeAgain = useCodeAgain(ssh ? undefined : botHomeId);
   const open = useOpenOtherComputer();
@@ -1918,7 +1923,10 @@ export function EndedCard({
             ref={title}
             tabIndex={cover ? -1 : undefined}
           >
-            {keyed?.title ?? OTHER_WORDS.ended(other.here, other.name)}
+            {keyed?.title ??
+              (removed
+                ? OTHER_WORDS.noAccess(other.name)
+                : OTHER_WORDS.ended(other.here, other.name))}
           </span>
           {failed ? (
             <AgainFailed words={failed} />
@@ -1929,9 +1937,11 @@ export function EndedCard({
                   ? OTHER_WORDS.connectingWord
                   : keyed
                     ? lineText(keyed.line)
-                    : (ssh ? MACHINES_WORDS : OTHER_WORDS)[
-                        replaced ? "replacedLine" : "endedLine"
-                      ])}
+                    : removed
+                      ? OTHER_WORDS.noAccessLine
+                      : (ssh ? MACHINES_WORDS : OTHER_WORDS)[
+                          replaced ? "replacedLine" : "endedLine"
+                        ])}
             </small>
           )}
         </span>
@@ -2014,6 +2024,8 @@ export function OtherPhone({
   >(null);
   const made = typeof code === "object" && code !== null && "link" in code ? code : null;
   const noKey = typeof code === "object" && code !== null && "why" in code ? code : null;
+  // The port that stopped the last ask: the button says Try again until another answer comes.
+  const [port, setPort] = useState<number | null>(null);
   // A code past its time is no use: Make a code takes its place.
   useEffect(() => {
     if (made === null) return;
@@ -2032,8 +2044,14 @@ export function OtherPhone({
       setCode(next);
     };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
-      (answer) => settled(answer.kind === "made" || answer.kind === "no-key" ? answer : "failed"),
-      () => settled("failed"),
+      (answer) => {
+        setPort(answer.kind === "port-taken" ? answer.port : null);
+        settled(answer.kind === "made" || answer.kind === "no-key" ? answer : "failed");
+      },
+      () => {
+        setPort(null);
+        settled("failed");
+      },
     );
   };
   usePressOnAsk(ask, made === null && code !== "asking", make, onAsked);
@@ -2057,7 +2075,7 @@ export function OtherPhone({
               aria-disabled={code === "asking" || undefined}
               onClick={make}
             >
-              {OTHER_WORDS.makeCode}
+              {port === null ? OTHER_WORDS.makeCode : WIFI_WORDS.tryAgain}
             </button>
           )}
         </div>
@@ -2068,7 +2086,11 @@ export function OtherPhone({
         )}
         {(code === "failed" || noKey) && (
           <p className="form-error" role="alert">
-            {noKey ? keyWords[noKey.why](other.name) : OTHER_WORDS.problems.phone}
+            {noKey
+              ? keyWords[noKey.why](other.name)
+              : port === null
+                ? OTHER_WORDS.problems.phone
+                : problemLine({ kind: "port-taken", port }, hereOf(connection))}
           </p>
         )}
         {noKey && keyWords.command && (

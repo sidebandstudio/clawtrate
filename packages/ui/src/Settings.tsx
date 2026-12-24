@@ -59,6 +59,8 @@ import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { BotTeamsSection, type OpenTask } from "./settings/BotTeams.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { PeoplePage } from "./settings/PeoplePage.tsx";
+import { PEOPLE_NAME } from "./settings/people-words.ts";
 import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
 import { UpdatesPage } from "./settings/UpdatesPage.tsx";
 import {
@@ -72,6 +74,7 @@ import {
   CommandIcon,
   DevicesIcon,
   NodesIcon,
+  PeopleIcon,
   PaletteIcon,
   ScreenPointerIcon,
   SearchIcon,
@@ -151,6 +154,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
   switch (id) {
     case "accounts":
       return <BlocksIcon />;
+    case "people":
+      return <PeopleIcon />;
     case "access":
       return <NodesIcon />;
     case "usage":
@@ -357,6 +362,7 @@ export function Settings({
   const { botHomes } = useClawtrateState();
   const accessNotYet = engine && !accessOwn && notYetOf(connection, botHomes).google;
   const shown = {
+    people: known.people !== undefined,
     access: accessOwn || t3Code.row !== null || accessNotYet,
     computerUse: computerUseShown(useClawtrateState(), bridge),
     teams: connection.botTeams === true,
@@ -381,6 +387,9 @@ export function Settings({
   if (section === "skills" && skillsGone(connection)) setSectionState(first);
   // Or on one that keeps no bot teams, which each welcome says.
   if (section === "teams" && connection.status === "connected" && connection.botTeams !== true)
+    setSectionState(first);
+  // Or on one whose people this device may not read, or no longer.
+  if (section === "people" && connection.status === "connected" && !shown.people)
     setSectionState(first);
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
@@ -821,6 +830,20 @@ export function Settings({
         };
       case "skills":
         return skillsSection;
+      case "people":
+        return {
+          title: PEOPLE_NAME,
+          back: toNav,
+          body: (
+            <PeoplePage
+              key={connection.gatewayId}
+              announce={announce}
+              onComputers={() => setSection("gateway")}
+              focusTitle={() => find("#b-section-title")?.focus()}
+            />
+          ),
+          foot: null,
+        };
       case "access":
         return connections;
       case "computer-use":

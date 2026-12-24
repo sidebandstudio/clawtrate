@@ -97,6 +97,7 @@ function draw(
   device: Partial<ClawtrateBridge> = {},
   keeps: { botTeams?: boolean; cantSetTurnLimit?: true } = {},
   homes?: BotHome[],
+  people?: number,
 ): string {
   const connection = { ...connectionOf(engine), ...keeps };
   const accounts: AccountsState = { ...ready, accounts: list };
@@ -106,6 +107,7 @@ function draw(
     accounts,
     ...(limits && { usage: { ...initialState.usage!, limits } }),
     ...(homes && { botHomes: homes }),
+    ...(people !== undefined && { people }),
   };
   const bridge = {
     info: host,
@@ -571,6 +573,7 @@ describe("#3737: Settings in plain words", () => {
 
 /** Every page that has something in it on some devices or engines, here with something in it. */
 const ALL_SHOWN = {
+  people: true,
   access: true,
   computerUse: true,
   teams: true,
@@ -653,12 +656,30 @@ describe("#4654: what has moved is found by its old words", () => {
           missing.push(`${section}: ${name}`);
     }
     expect(missing).toEqual([]);
-    // Every page but Skills and Bot teams, which the engine drawn here keeps none of.
+    // Every page but Skills, Bot teams and People, which the engine drawn here has none of.
     expect(walked).toEqual(
       settingEntries(true, ALL_SHOWN)
         .map(([section]) => section)
-        .filter((section) => section !== "skills" && section !== "teams"),
+        .filter((section) => !["skills", "teams", "people"].includes(section)),
     );
+  });
+
+  it("#3617: People is listed, opened and found only where the engine lets this device read who uses it", () => {
+    const shown = (people?: number) =>
+      draw("people", true, [CODEX], info, undefined, {}, {}, undefined, people);
+    expect(nav(shown(1))).toContain("People");
+    expect(shown(1)).toContain('<h3 id="b-section-title" tabindex="-1">People');
+    expect(nav(shown())).not.toContain("People");
+    expect(shown()).not.toContain('tabindex="-1">People');
+    expect(found(true, "people")).toEqual([["people", null]]);
+    expect(found(true, "invite someone")).toEqual([["people", "invite-someone"]]);
+    for (const [engine, people] of [
+      [true, false],
+      [false, true],
+    ] as const)
+      expect(
+        settingEntries(engine, { ...ALL_SHOWN, people }).map(([section]) => section),
+      ).not.toContain("people");
   });
 
   it("#4654: limit finds Plan limits under Usage, and sound finds Notifications", () => {

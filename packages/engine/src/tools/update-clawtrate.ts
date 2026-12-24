@@ -39,8 +39,7 @@ function held(context: ToolContext): { updates: AskedUpdates; turnId: string } {
 async function newer(context: ToolContext, updates: AskedUpdates) {
   const found = await context.waitsFor(updates.check());
   const computer = context.computerName?.();
-  if (found.result === "failed")
-    return refuse(UPDATE_TOOL_WORDS.notChecked(updates.why(found.reason)));
+  if (found.result === "failed") return refuse(UPDATE_TOOL_WORDS.notChecked(updates.why(found)));
   if (found.result === "current") return UPDATE_WORDS.newest(computer, found.current);
   if (found.result === "updated") return UPDATE_WORDS.atNextStart(computer, found.to);
   return { from: found.current, to: found.newest, computer };

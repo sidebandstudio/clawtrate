@@ -205,6 +205,12 @@ describe("the engine's own tool rows", () => {
       "Looked for an app update",
     ],
     [
+      "open_voice_settings",
+      "wait for a speech key",
+      "Waiting for a speech key",
+      "Waited for a speech key",
+    ],
+    [
       "list_devices",
       "list your paired devices",
       "Listing your paired devices",

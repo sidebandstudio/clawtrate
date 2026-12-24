@@ -851,6 +851,40 @@ it("#5135: once a page closed the accounts, a call that names no account, or a w
   expect(read(f)).toBe(0);
 });
 
+it("#4187: once a page closed the accounts, a bot with two open that names neither is told why, and the person is offered a new chat", async () => {
+  const { f, linked } = await atWork();
+  const home = await f.connect(HOME);
+  f.grant("calendar-read", "allow", home);
+  const { turnId, taskId } = f.ask(linked, [...page(), tool("read_calendar")]);
+  await f.press(turnId, "allow_once");
+  await f.over(turnId);
+  expect(f.calls(turnId)[0]).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining(CLOSED.page),
+  });
+  expect(f.lines(taskId)[0]).toBe(CLOSED.page);
+  expect(f.offers).toEqual([[turnId, CLOSED.page]]);
+  // A refused try on each it could have meant.
+  for (const connectionId of [f.desk, home])
+    expect(f.record.readers()["connection.log"]!({ connectionId })).toMatchObject({
+      value: { entries: [{ capability: "calendar-read", outcome: "blocked" }] },
+    });
+});
+
+it("#4187: once a page closed someone else's chat, a bot with only the owner's account open isn't told of theirs, and no new chat is offered", async () => {
+  const f = await open({ team: true });
+  f.grant("calendar-read", "allow");
+  const { turnId, taskId } = f.ask(f.working(SAM), [...page(), tool("read_calendar")]);
+  await f.press(turnId, "allow_once", SAM);
+  await f.over(turnId);
+  expect(f.calls(turnId)[0]).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining("Not everything said in this task"),
+  });
+  expect(f.lines(taskId)).not.toContain(CLOSED.page);
+  expect([f.offers, read(f)]).toEqual([[], 0]);
+});
+
 it("#4187: Don't allow refuses every use for the rest of the request, sending too", async () => {
   const { f, linked } = await atWork();
   f.grant("send", "ask");
@@ -1423,6 +1457,35 @@ it("#4187: an email keeps its own approval of the exact words", async () => {
   f.commit("request.answer", { turnId, requestId: up.id, answer, digest }, APP);
   await f.over(turnId);
   expect(f.fake.sent).toHaveLength(1);
+});
+
+const DRAFT = {
+  account: DESK,
+  to: ["kit@example.com"],
+  cc: ["dock@example.com"],
+  subject: "Berths for Monday",
+  body: "The quay is free from nine.",
+};
+
+it("#5153: a draft asked for in the private chat is shown and answered in Clawtrate alone, and none of its words go to the service", async () => {
+  const { f, linked } = await atWork();
+  f.grant("draft", "allow");
+  const { turnId } = f.ask(linked, [tool("save_gmail_draft", DRAFT), say("Saved it.")]);
+  await f.press(turnId, "allow_request");
+  const { id, action } = await f.card(turnId);
+  const { account: from, ...words } = DRAFT;
+  expect(action).toMatchObject({ draft: { from, ...words } });
+  const service = () => JSON.stringify([f.posts, f.notices, f.offers]);
+  const kept = [DESK, ...DRAFT.to, ...DRAFT.cc, DRAFT.subject, DRAFT.body];
+  for (const each of kept) expect(service()).not.toContain(each);
+  expect(f.posts).toEqual([]);
+  expect(f.fake.drafts).toEqual([]);
+  expect(f.answer(turnId, id, "allow_once")).toBeNull();
+  await f.over(turnId);
+  expect(f.fake.drafts).toHaveLength(1);
+  // The bot's own answer is the one post.
+  expect(f.posts.map((post) => post.text)).toEqual(["Saved it."]);
+  for (const each of kept) expect(service()).not.toContain(each);
 });
 
 it("#4187: a web page read closes the accounts, in this request and in the next message of the chat", async () => {

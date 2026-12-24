@@ -181,6 +181,7 @@ export function CodeBlock({ code }: { code: string }) {
 type Choice = {
   value: string;
   label: string;
+  /** It stays in the list, greyed, and can't be chosen: its note says why. */
   disabled?: boolean;
   note?: string;
   /** Choices one after another with the same group stand under its name. */
@@ -361,8 +362,9 @@ export function Select({
     label: choice.label,
     checked: choice.value === value,
     ...(choice.note ? { note: choice.note } : {}),
+    ...(choice.disabled ? { disabled: true } : {}),
     onSelect: () => {
-      if (unavailable || choice.disabled) return;
+      if (unavailable) return;
       close(true);
       if (choice.value === value) onKeep?.();
       else onChoose(choice.value);
@@ -459,10 +461,10 @@ export function Select({
   const below = rect ? floor - (rect.bottom + 6) : wanted;
   const above = rect ? rect.top - 6 - ceiling : 0;
   const under = below >= wanted || below >= above;
-  const height = Math.max(MENU_ROW, Math.min(wanted, under ? below : above));
+  // A long name can take more lines than its row counts for, so the menu is as tall as they are.
+  const height = Math.max(MENU_ROW, Math.min(MENU_MAX_HEIGHT, under ? below : above));
   const right = box?.right ?? wide;
   const left = rect ? Math.max(8, Math.min(rect.left, right - 228)) : 0;
-  const top = rect ? (under ? rect.bottom + 6 : rect.top - 6 - height) : 0;
   return (
     <>
       <button
@@ -520,7 +522,7 @@ export function Select({
           style={{
             position: "fixed",
             left,
-            top,
+            ...(under ? { top: rect.bottom + 6 } : { bottom: tall - rect.top + 6 }),
             minWidth: Math.max(200, rect.width),
             maxWidth: right - left - 8,
             maxHeight: height,

@@ -329,6 +329,18 @@ describe("a card for one of the engine's tools", () => {
     );
   });
 
+  it("#5153: a draft's card line names the account alone, never what the draft says or who it is to", () => {
+    const input = {
+      account: "desk@example.com",
+      to: ["ferry@example.com"],
+      cc: ["dock@example.com"],
+      subject: "Berths for Monday",
+      body: `The quay is free from nine. ${"word ".repeat(200)}`,
+    };
+    expect(engineToolPrompt("save_gmail_draft", input)).toBe("Save gmail draft: desk@example.com");
+    expect(cardText("save_gmail_draft", input)).toBeUndefined();
+  });
+
   it("still says something with its fields missing, and is never the bare title", () => {
     expect(engineToolPrompt("message_bot", {})).toBe("Message a bot");
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");
@@ -410,6 +422,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   read_app_settings: {},
   change_app_setting: { setting: "appearance", value: "dark" },
   check_app_update: {},
+  open_voice_settings: { service: "openai" },
   // The engine puts its own card up, which says the computer's address.
   add_computer: { computer: "mini-2" },
   remove_computer: { computer: "c0123456789ab" },

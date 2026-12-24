@@ -60,6 +60,7 @@ import { showsKey } from "./key-way.ts";
 import { pairingId, savedBot, savedTask } from "./saved-view.ts";
 import { windowSession } from "./engine-runtime.ts";
 import type { DevicesOn } from "./paired-devices.ts";
+import { takenPort } from "./phone-wifi.ts";
 import type { EngineHostRuntime } from "./runtime.ts";
 import type { RunsHere } from "./same-computer.ts";
 
@@ -920,6 +921,7 @@ export function pairByCode(options: {
       showsFiles: true,
       showsMailFiles: true,
       showsT3Code: true,
+      showsDrafts: true,
       readsProgress: true,
       showsServiceWaits: true,
       here,
@@ -1376,6 +1378,7 @@ export async function withOtherComputer(
       showsFiles: true,
       showsMailFiles: true,
       showsT3Code: true,
+      showsDrafts: true,
       readsProgress: true,
       showsServiceWaits: true,
       liveness: true,
@@ -2036,6 +2039,8 @@ export async function withOtherComputer(
           expiresAtMs: made.expiresAt,
         };
       } catch (error) {
+        const port = takenPort(error);
+        if (port !== undefined) return { kind: "port-taken", port };
         return keyMissing(error) ?? { kind: "failed" };
       }
     },

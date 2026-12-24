@@ -337,7 +337,7 @@ it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", 
   const smuggled = { ...draft, to: ["ferry@example.com\r\nBcc: x@example.com"] };
   expect(await s.call("bot-1", "save_gmail_draft", smuggled)).toEqual({
     refused: true,
-    text: "Each address must be a plain address, such as name@example.com.",
+    text: "Each address must be a plain address, such as name@example.com, with at most 20 in To and Cc together.",
   });
   expect(s.fake.drafts).toHaveLength(1);
   // Refused for its own input, on an account it names: logged as blocked, with nothing sent.
@@ -379,7 +379,7 @@ it("#3634: a call refused for its own input, on an account it names, is logged a
     }),
   ).toEqual({
     refused: true,
-    text: "Each address must be a plain address, such as name@example.com.",
+    text: "Each address must be a plain address, such as name@example.com, with at most 20 in To and Cc together.",
   });
   expect(s.fake.api).toEqual([]);
   expect(s.history(desk)).toEqual([

@@ -1977,7 +1977,7 @@ button.draft-head {
   }
 }
 
-/* An email a bot asks to send (MailCard.tsx): the exact email, whole. */
+/* An email a bot asks to send (MailCard.tsx) or to save as a draft (SaveDraftCard.tsx): all of it. */
 .card .mail-line {
   color: var(--text-muted);
 }

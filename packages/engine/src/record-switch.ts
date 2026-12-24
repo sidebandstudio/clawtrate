@@ -36,6 +36,7 @@ import {
   isCopyOf,
   isOwnCopy,
   RECORD,
+  isFull,
   restoreRecord,
   roomFor,
   schemaOf,
@@ -271,12 +272,6 @@ export class HeldStart extends Error {
     this.room = room;
   }
 }
-
-/** A disk or quota that is full, as the system or SQLite (`SQLITE_FULL`) says it. */
-const isFull = (error: unknown): boolean => {
-  const { code, errcode } = (error ?? {}) as { code?: unknown; errcode?: unknown };
-  return code === "ENOSPC" || code === "EDQUOT" || errcode === 13;
-};
 
 /** The version this record was opened by is a newer one: `current` names it again, and this start ends. */
 export class NewerVersionError extends Error {

@@ -125,7 +125,7 @@ export function PhoneSheetHead({
 }
 
 /** Whether `expiresAtMs` has passed, told the moment it does. */
-function useExpired(expiresAtMs: number): boolean {
+export function useExpired(expiresAtMs: number): boolean {
   const [passed, setPassed] = useState<number | null>(null);
   useEffect(() => {
     const timer = setTimeout(() => setPassed(expiresAtMs), Math.max(0, expiresAtMs - Date.now()));

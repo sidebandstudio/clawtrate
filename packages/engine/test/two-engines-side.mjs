@@ -4,7 +4,8 @@
 // line each.
 //   node two-engines-side.mjs <root> <journal> home <folder> <owner secret> <address>   an engine that answers to <address>; prints its port and id
 //   node two-engines-side.mjs <root> <journal> work [arguments]               `clawtrate-engine work [arguments]`
-import { appendFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -34,7 +35,12 @@ const SCRIPTS = {
     { type: "say", pieces: ["I've started."] },
     { type: "pause", ms: 1 },
   ],
+  "Send the report.": [
+    { type: "tool", id: "send", tool: "send_file", input: { path: "report.pdf" }, tell: true },
+  ],
 };
+/** What it sends, made once in the bot's folder: more than three of the parts a file goes in. */
+const REPORT_BYTES = 3 * 1024 * 1024 + 5;
 /** A pause that only a stop ends. */
 const clock = { sleep: () => new Promise(() => {}) };
 const capabilities = {
@@ -56,7 +62,12 @@ const agent = {
       subscribe: (listener) => session.subscribe(listener),
       startTurn(turn) {
         words = turn.text;
-        wrote({ did: "started", words });
+        if (words === "Send the report.") {
+          const report = join(input.cwd, "report.pdf");
+          if (!existsSync(report)) writeFileSync(report, randomBytes(REPORT_BYTES));
+        }
+        const toldToSend = input.instructions.includes("send_file");
+        wrote({ did: "started", words, folder: input.cwd, toldToSend });
         turns.push(SCRIPTS[words] ?? [{ type: "say", pieces: [`No script for: ${words}`] }]);
         return session.startTurn(turn);
       },

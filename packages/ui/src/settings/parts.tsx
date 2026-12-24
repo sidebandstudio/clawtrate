@@ -260,11 +260,14 @@ export function SettingsOpenRow({
   line,
   value,
   onOpen,
+  off = false,
   testId,
   page,
 }: Omit<RowLook, "info"> & {
   value?: ReactNode;
   onOpen: () => void;
+  /** It opens nothing for now, and keeps the keyboard if it had it. */
+  off?: boolean;
   /** What it opens, for the frame to put focus back on this row on the way back. */
   page?: string | undefined;
 }) {
@@ -278,7 +281,8 @@ export function SettingsOpenRow({
       data-testid={testId}
       aria-labelledby={value ? `${id}-title ${id}-value` : `${id}-title`}
       aria-describedby={line ? `${id}-line` : undefined}
-      onClick={onOpen}
+      aria-disabled={off || undefined}
+      onClick={off ? undefined : onOpen}
     >
       <RowIcon icon={icon} tile={tile} agent={agent} />
       <RowWords id={id} title={title} line={line} />

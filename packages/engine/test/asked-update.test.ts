@@ -382,6 +382,36 @@ describe("#3873: a bot updates the engine it runs on", () => {
     ]);
   });
 
+  it("#5164: an update that doesn't go through says in the chat what was the matter", async () => {
+    const s = engineRecord();
+    const cases = [
+      [
+        '{"refused":"no-room","missing":1600000000}',
+        "There isn't enough free space there to back up your data before the update. Free up about 2 GB, then try again.",
+      ],
+      ['{"refused":"disk-full"}', "There isn't enough free space there for the update."],
+      [
+        '{"refused":"not-running"}',
+        "An earlier update there isn't finished. Try again in a minute.",
+      ],
+      ["no answer", "Something went wrong with the update there. Try again in a minute."],
+    ] as const;
+    for (const [at, [printed]] of cases.entries()) {
+      const turnId = s.asked();
+      await s.update("idle");
+      s.ended(turnId);
+      await expect.poll(() => s.stand.updates.length).toBe(at + 1);
+      s.stand.updates[at]!.answer(`${printed}\n`);
+      await expect.poll(() => s.said().length).toBe(2 * (at + 1));
+    }
+    expect(s.said()).toEqual(
+      cases.flatMap(([, says]) => [
+        UPDATING,
+        `The update to 1.1.0 didn't go through. ${says} ${STILL}`,
+      ]),
+    );
+  });
+
   it("#3873: an update whose task was deleted before it began isn't made", async () => {
     const s = engineRecord();
     const kits = s.asked("kit");
@@ -613,7 +643,7 @@ describe("#3873: a bot's update across the engine's restart", () => {
     const s = engineRecord();
     s.asked();
     const inApp = s.engineAt("1.0.0", true);
-    expect(inApp.why("not-packaged")).toBe(
+    expect(inApp.why({ result: "failed", reason: "not-packaged" })).toBe(
       "The Clawtrate app on mini-2 updates it. Update the app there.",
     );
     // Each as the app's update card says it, with Clawtrate for the engine.
@@ -626,7 +656,13 @@ describe("#3873: a bot's update across the engine's restart", () => {
       ["bad-download", "The download didn't finish intact."],
       ["bad-package", "The download didn't pass its checks, so it wasn't installed."],
       ["busy", "Another install or update is already running on mini-2."],
-      ["no-room", "There isn't enough free space there for a backup first."],
+      [
+        "no-room",
+        "There isn't enough free space there to back up your data before the update. Make some room, then try again.",
+      ],
+      ["disk-full", "There isn't enough free space there for the update."],
+      ["not-running", "An earlier update there isn't finished. Try again in a minute."],
+      ["unexpected", "Something went wrong with the update there. Try again in a minute."],
       ["root", "Clawtrate runs as an administrator account on mini-2, so it can't update itself."],
       [
         "not-supported",
@@ -637,7 +673,7 @@ describe("#3873: a bot's update across the engine's restart", () => {
         "It wasn't installed from a release, so update it the way it was installed.",
       ],
       ["failed", "A file of Clawtrate's on mini-2 couldn't be changed."],
-      ["another-word", "Something went wrong while updating."],
+      ["another-word", "Something went wrong with the update there. Try again in a minute."],
     ] as const) {
       s.stand.offers.push(`{"refused":"${reason}"}\n`);
       expect(await s.update("idle"), reason).toEqual({

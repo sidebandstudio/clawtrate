@@ -142,6 +142,9 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Looks for an update of the app the person writes from, or has it download one, with a line in
   // the task; the restart is only ever theirs.
   "check_app_update",
+  // Shows the person the way to the page for a speech service's key, and what came of it, never the
+  // key: only they add one.
+  "open_voice_settings",
   // Lists the devices paired with the bot's computer as Settings does; it changes nothing.
   "list_devices",
   // Asks the update feed whether a newer Clawtrate is out; it changes nothing.
@@ -383,6 +386,8 @@ export function engineToolPrompt(
       return "Change one of the app's settings";
     case "check_app_update":
       return "Look for an update of the app";
+    case "open_voice_settings":
+      return "Offer to open Voice settings";
     case "list_devices":
       return "List your paired devices";
     case "check_for_update":
@@ -453,6 +458,9 @@ export function engineToolPrompt(
       return joined(`Change when ${routine} runs`, newTimes(input));
     case "change_routine_message":
       return joined(`Change the message of ${routine}`, firstWords(input.message));
+    // Never its words: the engine's own card shows the whole draft (`tools/asking.ts`).
+    case "save_gmail_draft":
+      return joined(readable(tool), firstWords(input.account));
     // Asked about only in real work from a private chat: elsewhere these run with no card.
     case "remember":
       return joined("Save a note", firstWords(input.text));
@@ -507,6 +515,8 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return input.message;
     case "change_routine_message":
       return input.message;
+    case "save_gmail_draft":
+      return input.account;
     case "make_bot":
       return input.job;
     case "send_file":

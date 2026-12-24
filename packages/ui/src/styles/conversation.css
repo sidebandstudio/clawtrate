@@ -2841,6 +2841,14 @@ button.reaction {
   overflow-wrap: anywhere;
 }
 
+/* What a bot's change still lacks to hold, under it. */
+.name-line-more {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .name-line-actions {
   display: flex;
   gap: 4px;

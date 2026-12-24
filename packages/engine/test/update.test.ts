@@ -24,11 +24,11 @@ import {
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
-import { Refusal, refusalOf } from "../src/refusal.ts";
+import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import {
   backFromNewer,
@@ -68,7 +68,14 @@ import {
 import { outcomeOf } from "../src/update-calls.ts";
 import { UPDATE_KEYS } from "../src/update-keys.ts";
 import { openRecord } from "../src/record.ts";
-import { copyName, KEPT_MS, keptUntil, SWITCH_FILE, WRITTEN_FILE } from "../src/record-copy.ts";
+import {
+  copyName,
+  KEPT_MS,
+  keptUntil,
+  roomFor,
+  SWITCH_FILE,
+  WRITTEN_FILE,
+} from "../src/record-copy.ts";
 import { BEFORE_LAST_MIGRATION, createTask, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
@@ -1729,6 +1736,104 @@ const homeFiles = (s: Stand) =>
     )
     .sort();
 
+/** What an app or a bot is answered for `update`, by what its program prints. */
+const told = (s: Stand, change: Partial<UpdateOptions> = {}) =>
+  runUpdate(s.options(["--json"], change)).then(
+    () => outcomeOf(s.printed()),
+    (error: unknown) => outcomeOf(refusalJson(error)),
+  );
+
+describe("#5164: an update that doesn't go through says what was the matter", () => {
+  const FULL = Object.assign(new Error("ENOSPC: no space left on device, write"), {
+    ...{ code: "ENOSPC", syscall: "write" },
+  });
+  const failed = (reason: string) => ({ result: "failed", reason });
+
+  for (const [when, name] of [
+    ["the package is downloaded", "package.tar.gz"],
+    ["it is decompressed", "package.tar"],
+  ] as const)
+    it(`a disk that fills up while ${when} is a full disk, and nothing is changed`, async () => {
+      const s = stand();
+      serve(s, systemPackage("2.0.0"));
+      const before = tree(s.root);
+      onTestFinished(() => (switchSeam.beforeWrite = undefined));
+      switchSeam.beforeWrite = (file) => {
+        if (file.endsWith(`/${name}`)) throw FULL;
+      };
+      expect(await told(s)).toEqual(failed("disk-full"));
+      expect(tree(s.root)).toEqual(before);
+      expect([s.engine, s.service]).toEqual(["1.0.0", []]);
+      // Any other error in the same place is the download's or the package's, as before.
+      switchSeam.beforeWrite = (file) => {
+        if (file.endsWith(`/${name}`)) throw new Error("another");
+      };
+      const other = name === "package.tar" ? "bad-package" : "bad-download";
+      expect(await told(s)).toEqual(failed(other));
+      switchSeam.beforeWrite = undefined;
+      expect(await told(s)).toMatchObject({ result: "updated" });
+    });
+
+  it("unpacking that fails is a full disk only where less was free than the package holds", async () => {
+    const s = stand();
+    const archive = systemPackage("2.0.0");
+    serve(s, archive);
+    const holds = gunzipSync(archive).length;
+    const before = tree(s.root);
+    const { run } = s.options();
+    /** `tar` as it ends on a full disk: it says only that it failed. */
+    const stops: UpdateRun = (command, options) =>
+      command[0] === "tar"
+        ? Promise.resolve({ code: 1, stdout: "", stderr: "" })
+        : run(command, options);
+    expect(await told(s, { run: stops, free: () => holds - 1 })).toEqual(failed("disk-full"));
+    // A broken package on a nearly full disk that still had the room for it.
+    expect(await told(s, { run: stops, free: () => holds })).toEqual(failed("bad-package"));
+    const unsaid = () => {
+      throw new Error("The system does not say.");
+    };
+    expect(await told(s, { run: stops, free: unsaid })).toEqual(failed("bad-package"));
+    expect(tree(s.root)).toEqual(before);
+    // One that unpacks whole all the same is used, whatever the system said was free.
+    expect(await told(s, { free: () => 0 })).toMatchObject({ result: "updated" });
+  });
+
+  it("a full disk at any other file is that too, a file that can't be changed is told as that, and an error that is no file's is neither", async () => {
+    for (const [error, reason] of [
+      [FULL, "disk-full"],
+      [Object.assign(new Error("over"), { code: "EDQUOT", syscall: "write" }), "disk-full"],
+      [Object.assign(new Error("no"), { code: "EACCES", syscall: "rename" }), "failed"],
+      [Object.assign(new Error("no"), { code: "ENOENT", syscall: "spawn tar" }), "unexpected"],
+      [new TypeError("A fault of the program's own."), "unexpected"],
+    ] as const) {
+      const s = stand();
+      serve(s, systemPackage("2.0.0"));
+      expect(await told(s, { run: () => Promise.reject(error) }), error.message).toEqual(
+        failed(reason),
+      );
+      expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    }
+  });
+
+  it("the terminal says what to do about a full disk and an error that is no file's", async () => {
+    for (const [error, line] of [
+      [
+        FULL,
+        "There is not enough free space on this computer for the update. Make some room, then run this again.",
+      ],
+      [
+        new Error("A fault of the program's own."),
+        "Something went wrong, and the update was not finished. Run this again in a minute.",
+      ],
+    ] as const) {
+      const s = stand();
+      serve(s, systemPackage("2.0.0"));
+      const options = s.options([], { run: () => Promise.reject(error) });
+      await expect(runUpdate(options)).rejects.toThrow(line);
+    }
+  });
+});
+
 describe("an update that migrates the record", () => {
   it("50 to 51 failing before it opens: the old engine runs again on the record as it was", async () => {
     const { s, before } = await migrating();
@@ -1806,6 +1911,18 @@ describe("an update that migrates the record", () => {
       expect(homeFiles(s)).toEqual(comesUp ? ["record.sqlite"] : files);
       expect(heldRows(s)).toEqual(before);
     }
+  });
+
+  it("#5164: says how much room is missing for the copy, and no other word has a number", async () => {
+    const { s } = await migrating();
+    const free = 1024 * 1024;
+    const { needed } = roomFor(s.home);
+    expect(await told(s, { free: () => free })).toEqual({
+      ...{ result: "failed", reason: "no-room", missing: needed - free },
+    });
+    expect(await told(s, { free: () => needed - 1 })).toMatchObject({ missing: 1 });
+    s.bodies.delete(FEED);
+    expect(await told(s)).toEqual({ result: "failed", reason: "no-feed" });
   });
 
   it("without room for the copy, refuses before anything is switched or restarted", async () => {

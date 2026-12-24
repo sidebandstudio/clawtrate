@@ -114,6 +114,15 @@ export type ApprovalMail = {
   signInEnded?: true;
 };
 
+/** A draft a bot asks to save in Gmail, exactly as it would be saved (`save_gmail_draft`). */
+export type ApprovalDraft = {
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+};
+
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
   computer?: "consent" | "accessibility" | "recording";
@@ -431,6 +440,8 @@ export type ApprovalCard = {
   plugin: PluginApprovalDetail | null;
   /** On the engine, what the approval asks to do, when its agent's call showed it. */
   action?: ApprovalAction;
+  /** On the engine, the draft a yes saves, when that is what is asked. It has no `action`. */
+  draft?: ApprovalDraft;
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
   /** On the engine, the person's connected accounts were closed for its chat while it was open. */

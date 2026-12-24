@@ -2054,6 +2054,8 @@ export interface RequestAction {
   macControl?: "asked" | "given";
   /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */
   mail?: MailSend;
+  /** A draft a bot asks to save in Gmail (`save_gmail_draft`). Its kind is `access`. */
+  draft?: DraftSave;
   /** Only this consent card also asks to install the app on the engine's Mac. */
   installClawtrate?: true;
   /** An answer alone does not establish that access was granted. */
@@ -2121,6 +2123,21 @@ export interface MailSend {
   signInEnded?: true;
 }
 
+/**
+ * One draft exactly as it would be saved: every field the tool takes, and nothing else. A connection
+ * is sent it as an email is (`mail`), and only when its app says it shows one too (`drafts` in
+ * `connection.understands`); any other is sent the request without it.
+ */
+export interface DraftSave {
+  /** The connected account it is saved on, as the engine has its address. */
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  /** Its plain text, whole. */
+  body: string;
+}
+
 export interface AgentRequest {
   id: string;
   turnId: string;
@@ -2181,7 +2198,7 @@ export interface AgentRequest {
    * Only the original owner may allow it, by their credential or on a device they marked as theirs;
    * any that may answer it may decline. The engine's cards for T3 Code (#49). An app that doesn't
    * say it shows them (`t3Code` in `connection.understands`) is offered no yes, and none is taken
-   * from it.
+   * from it. With a team also an open card about a connected account, for everyone but its person.
    */
   byOwner?: true;
   /** On the engine's card for a message to T3 Code: whether a yes sends it or starts a thread with it. */
@@ -4158,11 +4175,13 @@ export interface ComputersRequest {
  * person's message came from, when it said it carries them (`appSettings`, #3873): to `read` them,
  * to `set` one to the value the bot gave, or for an Undo to `put-back` its `value` while `was`, as
  * that app keeps both, still stands. Or to `check` for an update of the app itself, or `download`
- * it. The app decides what it does, and answers with `app-settings.answer`.
+ * it. Or to `open`: to offer the person, in the chat `of`, the page where they add their key for the
+ * speech service `value`, and to say what came of it. The app decides what it does, and answers with
+ * `app-settings.answer`.
  */
 export interface AppSettingsRequest {
   requestId: string;
-  do: "read" | "set" | "put-back" | "check" | "download";
+  do: "read" | "set" | "put-back" | "check" | "download" | "open";
   setting?: string;
   value?: string;
   was?: string;

@@ -93,21 +93,52 @@ describe("checking", () => {
   });
 
   it("says why it failed, in the words it knows", async () => {
-    const cases: [(call: ReturnType<typeof stand>["calls"][number]) => void, string][] = [
+    const unexpected = { reason: "failed", detail: "unexpected" };
+    const cases: [
+      (call: ReturnType<typeof stand>["calls"][number]) => void,
+      string | typeof unexpected,
+    ][] = [
       [(call) => call.answer({ result: "failed", reason: "no-feed" }), "no-feed"],
-      [(call) => call.answer({ result: "failed", reason: "something-new" }), "failed"],
-      [(call) => call.answer(null), "failed"],
+      [(call) => call.answer({ result: "failed", reason: "something-new" }), unexpected],
+      [(call) => call.answer(null), unexpected],
       [(call) => call.fail(new NotAvailable()), "not-available"],
       [(call) => call.fail(new EngineRefusal("not allowed")), "not-allowed"],
-      [(call) => call.fail(new EngineRefusal("The engine is closing.")), "failed"],
+      [(call) => call.fail(new EngineRefusal("The engine is closing.")), unexpected],
       [(call) => call.fail(new Error(NOT_CONNECTED)), "not-connected"],
     ];
-    for (const [end, reason] of cases) {
+    for (const [end, says] of cases) {
       const s = stand();
       s.updates.check();
       end(s.calls[0]!);
       await s.settle();
-      expect(s.shown(), reason).toEqual({ phase: "failed", reason });
+      const why = typeof says === "string" ? { reason: says } : says;
+      expect(s.shown(), why.reason).toEqual({ phase: "failed", ...why });
+    }
+  });
+
+  it("#5164: keeps what was the matter beside the reason an app without its words says", async () => {
+    for (const [answer, kept] of [
+      [
+        { reason: "no-room", missing: 1_600_000_000 },
+        { reason: "failed", detail: "no-room", missing: 1_600_000_000 },
+      ],
+      // An engine from before the number, and one that says no number.
+      [{ reason: "no-room" }, { reason: "failed", detail: "no-room" }],
+      [
+        { reason: "no-room", missing: "2 GB" },
+        { reason: "failed", detail: "no-room" },
+      ],
+      [{ reason: "disk-full" }, { reason: "failed", detail: "disk-full" }],
+      [{ reason: "not-running" }, { reason: "not-running", detail: "unfinished" }],
+      [{ reason: "unexpected" }, { reason: "failed", detail: "unexpected" }],
+      // A file that couldn't be changed, or an engine from before the words.
+      [{ reason: "failed" }, { reason: "failed" }],
+    ] as const) {
+      const s = stand();
+      s.updates.update(false);
+      s.calls[0]!.answer({ result: "failed", ...answer });
+      await s.settle();
+      expect(s.shown()).toEqual({ phase: "failed", asked: true, ...kept });
     }
   });
 

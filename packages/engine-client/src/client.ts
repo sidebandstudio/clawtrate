@@ -20,6 +20,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { shownComputer as nameBeside } from "@clawtrate/engine/computer-name";
+import { PEOPLE } from "@clawtrate/engine/people";
 import {
   ENGINE_PROTOCOL,
   isDeviceName,
@@ -186,6 +187,11 @@ export type EngineClientOptions = {
    */
   showsT3Code?: boolean;
   /**
+   * The app's card shows a draft a bot asks to save (`ApprovalCard.draft`). An app says so for
+   * itself: without it the engine sends the request without the draft.
+   */
+  showsDrafts?: boolean;
+  /**
    * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
    * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
    * the engine marks none.
@@ -196,6 +202,8 @@ export type EngineClientOptions = {
    * lets them answer it. An app says so for itself: without it nothing says that anything waits.
    */
   showsServiceWaits?: boolean;
+  /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
+  people?: boolean;
   /**
    * The app shows the code that marks this device as the owner's own (`device.owner.ask`). An app
    * says so for itself, as `markCode`.
@@ -455,8 +463,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsFiles = false,
     showsMailFiles = false,
     showsT3Code = false,
+    showsDrafts = false,
     readsProgress = false,
     showsServiceWaits = false,
+    people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
     liveness = false,
@@ -775,6 +785,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And whether its email card shows an email's files: no other app is sent them.
         // And that it reads a routine's mark for its bot's daily run limit: no other app is sent it.
         // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
+        // And whether its card shows a draft a bot asks to save: no other app is sent its words.
         // And whether it shows a code to be marked as the owner's own.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
@@ -792,6 +803,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             dailyNotRun: true,
             t3Code: showsT3Code,
             markCode: showsMarkCode,
+            drafts: showsDrafts,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
@@ -844,7 +856,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const nobody = pair !== null && frame.nobody === true;
         connection({
           status: "error",
-          error: refusal(frame.reason, as),
+          error: refusal(frame.reason, as, frame.removed === true),
           retryAt: null,
           ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
         });
@@ -878,6 +890,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   read,
                   pictures.urlOf,
                   showsServiceWaits,
+                  people,
                 ),
                 frame,
                 read,

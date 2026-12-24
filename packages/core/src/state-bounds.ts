@@ -930,6 +930,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   plugin: pluginDetail,
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
+  draft: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
   accountsClosed: FLAG,
   byOwner: FLAG,
@@ -1554,6 +1555,7 @@ const connectionError = object<ConnectionError>()({
   message: text(MAX_MESSAGE_LINE_CHARS),
   hint: text(MAX_MESSAGE_LINE_CHARS),
   protocol: object<NonNullable<ConnectionError["protocol"]>>()({ gateway: NUMBER, client: NUMBER }),
+  removed: FLAG,
 });
 const upgrade = object<ScopeUpgradeState>()({
   status: ENUM,
@@ -2632,6 +2634,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     chats: object<EngineImport["chats"]>()({ done: NUMBER, total: NUMBER }),
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
   }),
+  people: NUMBER,
   joining: object<Joining>()({
     letIn: FLAG,
     requests: list(
@@ -2725,6 +2728,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       reason: ENUM,
       asked: FLAG,
       cutOff: FLAG,
+      detail: ENUM,
+      missing: NUMBER,
     }),
   }),
   showChannelChats: FLAG,

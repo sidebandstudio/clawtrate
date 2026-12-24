@@ -60,7 +60,7 @@ type Schedule =
   | { kind: "once"; at: number }
   | { kind: "every"; ms: number; anchor: number }
   | { kind: "cron"; expression: string; timeZone: string };
-interface CheckIn {
+export interface CheckIn {
   changeId?: string;
   id: string;
   botId: string;
@@ -111,12 +111,12 @@ interface CheckInRun {
 }
 /** A run as `checkins.runs` gives it: with its check-in's bot and name. */
 type HistoryRun = CheckInRun & { botId: string; name: string };
-type Cursor = { at: number; id: string };
-type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
+export type Cursor = { at: number; id: string };
+export type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
 
 const NO_FIELDS = { expr: null, tz: null, everyMs: null, at: null, name: null };
 
-function scheduleOf(schedule: Schedule): RoutineSchedule {
+export function scheduleOf(schedule: Schedule): RoutineSchedule {
   if (schedule.kind === "cron")
     return { ...NO_FIELDS, kind: "cron", expr: schedule.expression, tz: schedule.timeZone };
   if (schedule.kind === "every")

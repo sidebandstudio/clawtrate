@@ -154,6 +154,7 @@ export function useConnectionsSection({
   const bridge = useBridge();
   const land = useLanding();
   const state = useClawtrateState();
+  const { people } = state;
   const accounts = state.connections?.accounts ?? NO_ACCOUNTS;
   const reviewed = state.connections?.reviewed ?? 0;
   const { gatewayId, target, hello } = state.connection;
@@ -990,7 +991,8 @@ export function useConnectionsSection({
             )}
           </div>
         )}
-        <DeletedBots />
+        {/* With Settings › People they stand at its foot (`deletedPlace`). */}
+        {people === undefined && <DeletedBots />}
         {over === "task" && (
           <SetUpTaskDialog
             accounts={accounts}

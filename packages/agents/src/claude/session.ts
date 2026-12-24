@@ -72,8 +72,6 @@ export const CHANGE_DEADLINE_MS = 30_000;
 export const REFUSAL_SETTLE_MS = 200;
 /** The model Claude Code names on a message it made itself, such as its own error's. */
 const OWN_MESSAGE_MODEL = "<synthetic>";
-/** Why a limited session gives no answer when its program doesn't say it started as one. */
-const NOT_LIMITED = "Claude Code did not say it started with nothing to act with.";
 /** What a limited session's answer says in place of the account's address. */
 const ADDRESS_LEFT_OUT = "(address left out)";
 /** An address by its usual characters. Each part is bounded, so a long run of letters costs little. */
@@ -663,7 +661,7 @@ export class ClaudeSession implements AgentSession {
     }
     if (this.#turn) {
       const failure = limited
-        ? ({ kind: "other", message: NOT_LIMITED } as const)
+        ? ({ kind: "other", notLimited: true } as const)
         : ({ kind: "other", notKept: true } as const);
       this.#endTurn(this.#turn, { outcome: "failed", failure });
     }

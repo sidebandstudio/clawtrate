@@ -220,7 +220,10 @@ describe("a session that answers from what it is given alone", () => {
     "#4187: a program that says it started with $has is ended, and its answer withheld",
     async ({ more }) => {
       const { ended, events, closed } = await turnOf([init(more), answer, result()]);
-      expect(ended).toMatchObject({ outcome: "failed", failure: { kind: "other" } });
+      expect(ended).toMatchObject({
+        outcome: "failed",
+        failure: { kind: "other", notLimited: true },
+      });
       expect(events.filter(({ type }) => type === "message")).toEqual([]);
       expect(closed).toEqual([1]);
     },
@@ -347,7 +350,10 @@ describe("a session that answers from what it is given alone", () => {
     "#4187: $what that comes before the program said how it started is withheld",
     async ({ frame }) => {
       const { ended, events, closed } = await turnOf([frame, init(), result()]);
-      expect(ended).toMatchObject({ outcome: "failed", failure: { kind: "other" } });
+      expect(ended).toMatchObject({
+        outcome: "failed",
+        failure: { kind: "other", notLimited: true },
+      });
       expect(events.filter(({ type }) => type === "message")).toEqual([]);
       expect(closed).toEqual([1]);
     },
@@ -357,9 +363,7 @@ describe("a session that answers from what it is given alone", () => {
     const failed = { is_error: true, api_error_status: 401, result: "Please run /login" };
     const { ended } = await turnOf([result(failed)]);
     expect(ended).toMatchObject({ outcome: "failed" });
-    expect(ended).not.toMatchObject({
-      failure: { message: expect.stringContaining("nothing to") },
-    });
+    expect(ended).not.toMatchObject({ failure: { notLimited: true } });
   });
 
   it.each(["2.1.336", "2.0.400", "2.1.337-beta.1", "unknown"])(

@@ -47,6 +47,8 @@ export function desktopServices(
       return { used, says: problem };
     },
     stopUse: () => void ask("stop-use"),
+    onAsked: (id) => void ask("on-asked", id),
+    closeAsked: (id) => void ask("close-asked", id),
     leave: (dictation) => ask("leave", dictation),
     disconnect: () => ask("disconnect"),
   };

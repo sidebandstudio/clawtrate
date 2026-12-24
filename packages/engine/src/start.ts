@@ -25,6 +25,7 @@ import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { canAsk } from "./bots/can-ask.ts";
 import { botCreate, botUpdate } from "./bots/record.ts";
+import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
   botCallers,
@@ -525,7 +526,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   // The owner's apps that carry out a change to their computers, as the server and the tools share it.
   const computers = createComputerRequests();
   // And the one app a message came from, for the settings it keeps itself.
-  const appSettings = createAppRequests();
+  const appSettings = createAppRequests((ms, fn) => clock.after(ms, fn));
   let asked: ReturnType<typeof askedUpdates> | undefined;
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
@@ -630,6 +631,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         // One that hasn't said counts as one that can, as an agent there does (`there`).
         notGivenTo(here, reachesT3)(agent, rules, worksOn != null, sendsFiles(worksOn) !== false),
     });
+    // A bot's change of its own list is held to the same as a person's.
+    const updateBot = botUpdate(canAskOf);
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
     const deciders = {
@@ -638,7 +641,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
       }),
       "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
-      "bot.update": botUpdate(canAskOf),
+      "bot.update": updateBot,
+      "setting.change.bot": settingChangeBot(updateBot),
       "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
       // A new grant only for a group this build offers, never on an account being disconnected.
       "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
@@ -822,6 +826,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? { computerHost: null }
           : {}),
       computerName: names.own,
+      canAsk: canAskOf,
       ...(t3Code && { t3Code }),
       offered: (word) => (machines || undefined)?.offered(word),
     });

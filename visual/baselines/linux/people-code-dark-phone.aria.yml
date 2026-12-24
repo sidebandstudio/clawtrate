@@ -1,0 +1,17 @@
+- status
+- region "People":
+  - button "Back to settings"
+  - heading "People" [level=3]
+  - button "Invite someone": Invite someone Sam's code works until 5:45 PM.
+  - status
+- status
+- dialog "Sam's code":
+  - heading "Sam's code" [level=2]
+  - button "Close"
+  - img "QR code of the setup code"
+  - paragraph: Give this to Sam yourself.
+  - paragraph: It works once, until 5:45 PM, on the same Wi-Fi as Studio.
+  - text: Waiting for Sam
+  - button "Cancel code"
+  - button "Copy code"
+  - status

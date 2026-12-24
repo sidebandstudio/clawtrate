@@ -527,7 +527,8 @@ describe("#3617: what each role may ask for", () => {
       "removed",
     ] as const;
     const mail = { to: [], cc: [], bcc: [], subject: "", body: "", from: "", digest: "" };
-    const who = (asked: Frame) => every.filter((role) => mayAllow(role, asked as never));
+    const who = (asked: Frame) =>
+      every.filter((role) => mayAllow({} as never, role, asked as never));
     const all = [undefined, "original", "owner", "manager"];
     expect(who({})).toEqual(all);
     expect(who({ action: { kind: "command", command: "ls" } })).toEqual(all);
@@ -2281,6 +2282,7 @@ describe("#3617: what each role may ask for", () => {
         "set_messages_from",
         "set_reads_about_you",
         "ask_again",
+        "ask_before_each_use",
         "set_mac_access",
         "set_mac_level",
         "connect_computer_again",
@@ -2300,7 +2302,12 @@ describe("#3617: what each role may ask for", () => {
         "read_t3_thread",
       ],
       // Theirs who wrote every word of the turn, for the app they wrote them in.
-      writers: ["read_app_settings", "change_app_setting", "check_app_update"],
+      writers: [
+        "read_app_settings",
+        "change_app_setting",
+        "check_app_update",
+        "open_voice_settings",
+      ],
       // Theirs who connected the account.
       connected: ["read_calendar", "read_gmail", "save_gmail_draft", "send_gmail"],
       // Refused in a turn with a Member's words: a bot's settings and routines, then its memory.
@@ -3821,8 +3828,8 @@ describe("#3617: who answered a card, and who can", () => {
     // A device nobody was given may be its owner's own, so it is told how to make it so.
     expect(await told(phone, id)).toEqual({ you: MAY_NOT });
     expect(await send(phone)).toBe(
-      "Only the person who connected desk@example.com can send this email. If that's you, use " +
-        "Clawtrate on this bot's computer, or mark this device as yours there.",
+      "Theo is asked about an email. If that's you, use Clawtrate on this bot's computer, or mark " +
+        "this device as yours there.",
     );
     for (const peer of [me, marked]) expect(await told(peer, id)).toEqual(MAY);
     expect(e.record.snapshot(taskId).requests.find((each) => each.id === id)?.status).toBe("open");

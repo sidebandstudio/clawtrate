@@ -130,6 +130,15 @@ import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { ComputerAskAnswer } from "./computer-asks.ts";
 import type { JoinAnswer } from "./joining.ts";
+import {
+  PERSON_ROLES,
+  type CodeFor,
+  type PeopleRead,
+  type PersonChange,
+  type PersonCode,
+  type PersonRole,
+  type UnclaimedRoutines,
+} from "./people.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -424,6 +433,20 @@ export type BridgeCommand =
   | { type: "moveAllow"; machineId: string; bots: number }
   /** A yes or a no to a device waiting to join the engine in use (`ClawtrateState.joining`). */
   | { type: "answerJoin"; requestId: string; yes: boolean }
+  /**
+   * The people of the engine in use (`people.ts`): read them, make a code for one (answered by the
+   * desktop host, as a code lets a device in), take a code back, change what someone may do, remove
+   * them, say how others see the owner, and read and take the routines that are nobody's.
+   */
+  | { type: "listPeople" }
+  /** `instead`: the open code this one takes the place of. */
+  | { type: "personCode"; person: CodeFor; instead?: string }
+  | { type: "cancelPersonCode"; codeId: string }
+  | { type: "setPersonRole"; personId: string; role: PersonRole }
+  | { type: "removePerson"; personId: string }
+  | { type: "setOwnerName"; name: string }
+  | { type: "listUnclaimedRoutines" }
+  | { type: "claimRoutine"; routineId: string; mark: string }
   /** A yes or a no to a change to the computers a bot elsewhere asks for (`computerAsks`). */
   | { type: "answerComputerAsk"; askId: string; yes: boolean }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
@@ -1966,6 +1989,14 @@ export type BridgeResultByType = {
   moveBots: MoveStart;
   moveAllow: MoveAllow;
   answerJoin: JoinAnswer;
+  listPeople: PeopleRead;
+  personCode: PersonCode;
+  cancelPersonCode: PersonChange;
+  setPersonRole: PersonChange;
+  removePerson: PersonChange;
+  setOwnerName: PersonChange;
+  listUnclaimedRoutines: UnclaimedRoutines;
+  claimRoutine: PersonChange;
   answerComputerAsk: ComputerAskAnswer;
   suspend: void;
   retry: void;
@@ -5099,6 +5130,41 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "answerJoin",
         requestId: id(command.requestId, "request id"),
         yes: command.yes,
+      };
+    case "listPeople":
+    case "listUnclaimedRoutines":
+      return { type: command.type };
+    case "personCode": {
+      const person = record(command.person, "person");
+      return {
+        type: "personCode",
+        person:
+          person.personId === undefined
+            ? {
+                name: shortText(person.name, MAX_NAME_CHARS, "name"),
+                role: oneOf(person.role, PERSON_ROLES, "role"),
+              }
+            : { personId: id(person.personId, "person") },
+        ...(command.instead !== undefined && { instead: id(command.instead, "code") }),
+      };
+    }
+    case "setPersonRole":
+      return {
+        type: "setPersonRole",
+        personId: id(command.personId, "person"),
+        role: oneOf(command.role, PERSON_ROLES, "role"),
+      };
+    case "cancelPersonCode":
+      return { type: "cancelPersonCode", codeId: id(command.codeId, "code") };
+    case "removePerson":
+      return { type: "removePerson", personId: id(command.personId, "person") };
+    case "setOwnerName":
+      return { type: "setOwnerName", name: shortText(command.name, MAX_NAME_CHARS, "name") };
+    case "claimRoutine":
+      return {
+        type: "claimRoutine",
+        routineId: id(command.routineId, "routine"),
+        mark: id(command.mark, "routine's mark"),
       };
     case "answerComputerAsk":
       if (typeof command.yes !== "boolean") throw new Error("invalid answer");

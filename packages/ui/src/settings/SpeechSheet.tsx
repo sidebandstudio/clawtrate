@@ -85,18 +85,22 @@ export function SpeechSheet({
   host,
   now,
   from,
+  asked,
   announce,
   onClose,
 }: {
   host: NonNullable<SpeechSource["services"]>;
   now: SpeechServices;
-  from: "list" | "own";
+  from: Place;
+  /** The bot's ask it opened for, on the service's own sheet, until the person leaves that. */
+  asked?: number | undefined;
   announce: (text: string) => void;
   onClose: () => void;
 }) {
   const title = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [place, setPlace] = useState<Place>(from);
+  const [askedHere, setAskedHere] = useState(asked);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   /** A service in use now, with something the person should know of its key. */
@@ -111,6 +115,7 @@ export function SpeechSheet({
   }, [at]);
   const go = (next: Place) => {
     setProblem(null);
+    setAskedHere(undefined);
     setPlace(next);
   };
   const leave = async (next: "device" | "off") => {
@@ -165,6 +170,7 @@ export function SpeechSheet({
             key={service}
             host={host}
             service={service}
+            asked={askedHere}
             kept={now.keys.includes(service)}
             onBack={() => go("list")}
             onUsed={(says) => {
@@ -276,12 +282,14 @@ const Problem = ({ children }: { children: ReactNode }) =>
 function ServiceConsent({
   host,
   service,
+  asked,
   kept,
   onBack,
   onUsed,
 }: {
   host: NonNullable<SpeechSource["services"]>;
   service: SpeechServiceId;
+  asked: number | undefined;
   /** This Mac already keeps a key for it. */
   kept: boolean;
   onBack: () => void;
@@ -302,14 +310,19 @@ function ServiceConsent({
   const here = useRef(false);
   // The host may be handed over as a new copy each time: only leaving the sheet ends a try.
   const stopUse = useRef(host.stopUse);
+  const onAsked = useRef(asked === undefined ? undefined : host.onAsked);
   useEffect(() => {
     here.current = true;
     const stop = stopUse.current;
+    const say = onAsked.current;
+    say?.(asked!);
     return () => {
       here.current = false;
       stop();
+      // Not where React only runs the effect twice, as it does in development.
+      if (say) queueMicrotask(() => here.current || say(null));
     };
-  }, []);
+  }, [asked]);
   const use = async () => {
     const input = field.current!;
     const key = input.value.trim();
