@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { keepRevealed, leaveLanding, prepareHistoryJump } from "./reading-line.ts";
+import { keepRevealed, keepShown, leaveLanding, prepareHistoryJump } from "./reading-line.ts";
 import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
 import { foldCase } from "./work/reader-find.ts";
@@ -212,9 +212,9 @@ export function FindBar({
     const band = Number.parseFloat(
       getComputedStyle(scroller.firstElementChild ?? scroller).paddingTop,
     );
-    if (at.top < box.top + band || at.bottom > box.bottom - 80) {
-      scroller.scrollTop += at.top - box.top - band - (box.height - band) / 3;
-    }
+    const away = at.top < box.top + band || at.bottom > box.bottom - 80;
+    if (away) scroller.scrollTop += at.top - box.top - band - (box.height - band) / 3;
+    if (away || moved) keepShown(match.startContainer);
     // Only for the person's move: a run that ends folds its updates, and a chat that follows its end
     // goes on to the answer though the search run again opens them (#4410).
     if (opened && moved) keepRevealed(scroller);

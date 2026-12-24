@@ -16,7 +16,7 @@ import {
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
-import { landOn, scrollToMessage } from "./reading-line.ts";
+import { keepShown, landOn, scrollToMessage } from "./reading-line.ts";
 import { canOperate } from "./access.ts";
 import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
@@ -2324,6 +2324,7 @@ export function Shell({
         const scroller = opener.closest<HTMLElement>(".transcript");
         if (!scroller) return;
         scroller.scrollTop += opener.getBoundingClientRect().top - top;
+        keepShown(opener);
         scroller.dispatchEvent(new Event("scroll"));
         opener.focus({ preventScroll: true });
       }),
