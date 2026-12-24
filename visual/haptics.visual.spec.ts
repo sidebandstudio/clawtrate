@@ -123,7 +123,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       await step("Framing", ["align"], () => choose("Framing", "Left"));
       await step("Composition", ["align"], () => choose("Composition", "Wide"));
       await step("Atmosphere", ["align"], () =>
-        sheet.getByRole("combobox", { name: "Atmosphere" }).selectOption({ label: "Petals" }),
+        pickFrom(sheet.getByRole("button", { name: /^Atmosphere: / }), "Petals"),
       );
       await step("Motion", ["align"], () => choose("Motion", "Lively"));
       await step("Light", ["align"], () => choose("Light", "Glints"));
@@ -136,7 +136,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       await step("Interface tab", [], () => tab("Interface"));
       await step("Headings", ["align"], () => choose("Headings", "Serif"));
       await step("Motif", ["align"], () =>
-        sheet.getByRole("combobox", { name: "Motif" }).selectOption({ label: "Leaf" }),
+        pickFrom(sheet.getByRole("button", { name: /^Motif: / }), "Leaf"),
       );
       await step("Edges", ["align"], () => choose("Edges", "Etched"));
       await step("Message box", ["align"], () => choose("Message box", "Glow"));

@@ -153,12 +153,7 @@
         - radio "Bars" [checked]
         - radio "Line"
       - text: By
-      - combobox "By category":
-        - option "trail" [selected]
-        - option "km out"
-        - option "km back"
-        - option "day"
-        - option "Row number"
+      - 'button "By category: trail"': trail
       - group "Values drawn":
         - button "km out values" [pressed]: km out
         - button "km back values": km back
