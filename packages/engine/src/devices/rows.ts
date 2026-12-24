@@ -58,6 +58,9 @@ export interface DeviceRows {
   joined(): Joined | undefined;
   setJoined(joined: Joined): void;
   remove(id: string): void;
+  /** Whether two computers have connected on the machine's join: kept until its session ends. */
+  twoConnected(id: string): boolean;
+  setTwoConnected(id: string): void;
   /** Removes a machine's session, keeping its token's hash to tell that machine it ended. */
   endMachine(id: string, tokenHash: string): void;
   /** The ended machine session whose token has this hash, or undefined. */
@@ -85,6 +88,9 @@ const SHARING = "sharing";
 const JOINED = "joined";
 /** In `machines_ended`, for a device whose person was removed, where a machine's own id stands. */
 const REMOVED = "person-removed";
+
+/** The key in `meta` that says `DeviceRows.twoConnected` of the machine `id`. */
+export const TWO_CONNECTED = "two-connected:";
 
 /** What a record says of the devices that ever connected (`DeviceRows.joined`). */
 export type Joined = "device" | "here";
@@ -114,6 +120,7 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
   const endKept = (id: string, tokenHash: string, as: string): void =>
     transaction(db, () => {
       db.prepare("DELETE FROM devices WHERE id = ?").run(id);
+      db.prepare("DELETE FROM meta WHERE key = ?").run(TWO_CONNECTED + id);
       db.prepare("INSERT OR IGNORE INTO machines_ended (token_hash, id) VALUES (?, ?)").run(
         tokenHash,
         as,
@@ -159,6 +166,8 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
     },
     setJoined: (joined) => writeMeta(db, JOINED, joined),
     remove: (id) => void db.prepare("DELETE FROM devices WHERE id = ?").run(id),
+    twoConnected: (id) => readMeta(db, TWO_CONNECTED + id) !== undefined,
+    setTwoConnected: (id) => writeMeta(db, TWO_CONNECTED + id, 1),
     endMachine: (id, tokenHash) => endKept(id, tokenHash, id),
     endedMachine(tokenHash) {
       const id = endedAs(tokenHash);

@@ -187,6 +187,20 @@ describe("where a bot works", () => {
     ]);
   });
 
+  it("#2531: a machine two computers are on is shown as any other by an app that doesn't know it", () => {
+    const machine = {
+      id: MACHINE,
+      name: "MacBook Air",
+      createdAt: AT,
+      lastSeenAt: AT,
+      connected: true,
+    };
+    const one = foldShell(initialState, shell({ machines: [machine] }), read);
+    const two = shell({ machines: [{ ...machine, twoConnected: true }] });
+    expect(foldShell(initialState, two, read).workMachines).toEqual(one.workMachines);
+    expect(foldShell(one, two, read)).toBe(one);
+  });
+
   it("#2535: bots can work elsewhere in the state only while the engine says so: one that says no, or nothing, counts as no", () => {
     const yes = foldShell(initialState, shell({ machines: [], botsElsewhere: true }), read);
     expect(yes.botsElsewhere).toBe(true);

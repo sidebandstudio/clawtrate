@@ -6,13 +6,16 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 import {
   choiceFromPicture,
   MAX_BOT_FILE_BYTES,
   pictureWithChoice,
   type AvatarChoice,
   type BotReferences,
+  type BridgeClientMessage,
+  type BridgeCommand,
+  type BridgeServerMessage,
 } from "../packages/core/src/index.ts";
 import { botFile, botNamed, botsRoot, keptBot, pictureBytes } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
@@ -551,4 +554,108 @@ test("#1458: a file just within 5 MB is added as the review shows it: whole with
     expect(keptBot(botId)!.picture).toBeNull();
     expect(readdirSync(join(botsRoot(), botId, "references"))).toHaveLength(5);
   }
+});
+
+/**
+ * The page's first Add Bot is answered as one the engine didn't confirm: `made`, the engine has it
+ * by then; `kept`, it waits for `arrives`. Every later one goes through. `sent`: each as sent.
+ */
+async function loseFirstAdd(page: Page, how: "made" | "kept") {
+  const sent: Extract<BridgeCommand, { type: "importBot" }>[] = [];
+  let arrives = () => {};
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
+    const server = ws.connectToServer();
+    let first: string | null = null;
+    const lost = (id: string): string =>
+      JSON.stringify({
+        type: "result",
+        id,
+        ok: false,
+        error: "The engine didn't confirm it.",
+      } satisfies BridgeServerMessage);
+    ws.onMessage((message) => {
+      const asked = JSON.parse(String(message)) as BridgeClientMessage;
+      if (asked.command.type !== "importBot") return server.send(message);
+      sent.push(asked.command);
+      if (sent.length > 1) return server.send(message);
+      first = asked.id;
+      if (how === "made") return server.send(message);
+      arrives = () => server.send(message);
+      ws.send(lost(asked.id));
+    });
+    server.onMessage((message) => {
+      const answered = JSON.parse(String(message)) as BridgeServerMessage;
+      if (answered.type !== "result" || answered.id !== first) return ws.send(message);
+      if (how === "made") ws.send(lost(answered.id));
+    });
+  });
+  return { sent, arrives: () => arrives() };
+}
+const inList = (page: Page, name: string) =>
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
+
+test("#1458: an import whose answer was lost after the engine made the bot says it may have been made, finds it and gives it its files", async ({
+  page,
+}) => {
+  const { sent } = await loseFirstAdd(page, "made");
+  await page.goto(URL);
+  const references = [{ name: "trip.txt", text: "Platform 4.\n" }];
+  const file = { ...PLAIN, formatVersion: 2, bot: { ...PLAIN.bot, references } };
+  const review = await reviewed(page, file, "Skylark");
+  await review.getByTestId("import-add").click();
+  const note = review.getByTestId("half-way");
+  await expect(note).toContainText(
+    "Skylark may have been made, but without the files that come with it.",
+  );
+  await review.getByRole("button", { name: "Check again" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(inList(page, "Skylark")).toHaveCount(1);
+  await expect(inList(page, "Skylark")).toHaveAttribute("aria-current", "true");
+  const botId = botNamed("Skylark")!;
+  expect(readFileSync(join(botsRoot(), botId, "references", "trip.txt"), "utf8")).toBe(
+    references[0]!.text,
+  );
+  expect(sent).toHaveLength(1);
+});
+
+test("#1458: an import that arrives after a look found nothing, and after Try again, makes one bot", async ({
+  page,
+}) => {
+  const { sent, arrives } = await loseFirstAdd(page, "kept");
+  await page.goto(URL);
+  const review = await reviewed(page, PLAIN, "Jackdaw");
+  await review.getByTestId("import-add").click();
+  await review.getByRole("button", { name: "Check again" }).click();
+  await expect(review.getByTestId("half-way")).toHaveText(
+    /^Jackdaw isn't on .*\. Nothing was made\.$/,
+  );
+  expect(botNamed("Jackdaw")).toBeNull();
+  await review.getByRole("button", { name: "Try again" }).click();
+  await expect(review).toHaveCount(0);
+  arrives();
+  // Something the engine does after it: the late one has been answered by then.
+  await seedBot(URL, "Kingcup");
+  await expect(inList(page, "Kingcup")).toBeVisible();
+  await expect(inList(page, "Jackdaw")).toHaveCount(1);
+  expect(sent.map((each) => each.commandId)).toEqual([sent[0]!.commandId, sent[0]!.commandId]);
+});
+
+test("#1458: a bot of the same name made by someone else isn't opened as the one of a lost import", async ({
+  page,
+}) => {
+  await loseFirstAdd(page, "kept");
+  await page.goto(URL);
+  const review = await reviewed(page, PLAIN, "Meadowlark");
+  await review.getByTestId("import-add").click();
+  await expect(review.getByTestId("half-way")).toBeVisible();
+  await seedBot(URL, "Meadowlark");
+  await expect(inList(page, "Meadowlark")).toHaveCount(1);
+  await review.getByRole("button", { name: "Check again" }).click();
+  await expect(review.getByTestId("half-way")).toContainText("Nothing was made.");
+  await review.getByRole("button", { name: "Try again" }).click();
+  await expect(review.getByTestId("import-note")).toContainText(
+    "Another bot is already called Meadowlark.",
+  );
+  await expect(review.getByTestId("import-name")).toHaveValue("Meadowlark");
+  await expect(inList(page, "Meadowlark")).toHaveCount(1);
 });

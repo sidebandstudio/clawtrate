@@ -538,7 +538,8 @@ describe("a Clawtrate bot file added on iPhone", () => {
     await settle(() => !textOf(one(renderer, "import-settings")).includes("Reading"));
     await press(one(renderer, "import-settings-toggle"));
     expect(all(renderer, "import-settings-line").map(textOf)).toEqual([
-      "Model: codex/gpt-z · Not available here, left out",
+      // The engine has no list of Codex's models yet.
+      "Model: codex/gpt-z · Can't be checked now, left out",
       "How hard it thinks: high · Left out with the model",
       expect.stringContaining("With its model left out, Codex picks Wren's model"),
     ]);

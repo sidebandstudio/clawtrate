@@ -1,13 +1,14 @@
 // Duplicate <Bot> (docs/design/bots.md section 24, F-048): the dialog reads the bot, asks for the
 // copy's name, and on the person's Duplicate makes the copy once, whole, in one write; the copy
-// then opens. A create whose answer didn't come is followed only by reading. The dialog belongs
-// to the connection it opened on: once it changes, it offers nothing more.
+// then opens. The dialog belongs to the connection it opened on: once it changes, it offers
+// nothing more, but for a copy that stopped half way, which stays with its engine (`HalfWay.tsx`).
 
 import {
   ACCOUNT_CHANGED,
   copyName,
   gatewayStamp,
   nameTaken,
+  randomId,
   sameStamp,
   type Bot,
   type BotCopyOutcome,
@@ -22,12 +23,14 @@ import { CloseIcon } from "../icons.tsx";
 import {
   elsewhereLine,
   copyOffer,
+  copyUnavailable,
   defaultCopyName,
   NAME_LABEL,
-  unconfirmedLine,
 } from "./copy-words.ts";
 import { newestOnly } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
+import { HalfWay, pressedOn, type Press } from "./HalfWay.tsx";
+import { leftAt, leftBy, madeWords, onNow, readStampOf, type HalfWayAt } from "./half-way-words.ts";
 import { Note, Wait } from "./parts.tsx";
 import { machineName } from "../format.ts";
 
@@ -36,13 +39,8 @@ type Phase =
   | { at: "read-failed"; message: string }
   | { at: "form"; source: BotCopySource; note: string | null }
   | { at: "making"; source: BotCopySource }
-  | {
-      at: "unconfirmed";
-      source: BotCopySource;
-      listed: boolean | null;
-      botId: string | null;
-      checking?: boolean;
-    };
+  /** It isn't known whether the copy was made, or nothing was sent. */
+  | { at: "half-way"; source: BotCopySource; press: Press; why: HalfWayAt };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -58,8 +56,8 @@ export function DuplicateBot({
   connection: ConnectionState;
   /** Unused: the copy's account was the gateway's to choose. */
   accounts?: GatewayAccount[];
-  /** `open`: the copy to open, once it is made or the person chose "Open". */
-  onClose: (open: string | null) => void;
+  /** `open`: the copy to open, once it is made. `said`: as for Import a bot. */
+  onClose: (open: string | null, said?: string) => void;
 }) {
   const bridge = useBridge();
   const [phase, setPhase] = useState<Phase>({ at: "reading" });
@@ -73,9 +71,11 @@ export function DuplicateBot({
   const [said, setSaid] = useState("");
   // Where the dialog opened: the connection's identity, the target and the connection's start.
   // Another of any of them, a reconnect to the same engine included, ends it.
-  const origin = useRef<ReadStamp>({
-    ...gatewayStamp(connection),
-    connectedAt: connection.connectedAt,
+  const origin = useRef<ReadStamp>(readStampOf(connection));
+  // As now, for what ends after a wait.
+  const latest = useRef(connection);
+  useEffect(() => {
+    latest.current = connection;
   });
   const [elsewhere, setElsewhere] = useState<"gateway" | "connection" | null>(null);
   const fromElsewhere = useCallback((stamp: ReadStamp) => {
@@ -121,22 +121,34 @@ export function DuplicateBot({
   const sourceName = "source" in phase ? phase.source.name : bot.name;
   const offer = copyOffer(connection);
   const on = machineName(connection);
-  const busy = phase.at === "making" || (phase.at === "unconfirmed" && phase.checking === true);
+  const busy = phase.at === "making";
 
-  const ended = (source: BotCopySource, outcome: BotCopyOutcome) => {
+  const halfWay = (source: BotCopySource, press: Press, why: HalfWayAt) => {
+    if (live.current) setPhase({ at: "half-way", source, press, why });
+  };
+  /** The form again, on the connection there is now, for a copy refused after a reconnect. */
+  const refusedNow = (source: BotCopySource, message: string) => {
+    const stamp = readStampOf(latest.current);
+    origin.current = stamp;
+    setElsewhere(null);
+    ended({ ...source, stamp }, null, { kind: "not-sent", message });
+  };
+  const ended = (source: BotCopySource, press: Press | null, outcome: BotCopyOutcome) => {
     if (!live.current) return;
+    if (press !== null) {
+      const at = leftAt(outcome, press.earlier);
+      if (at !== null) return halfWay(source, press, at);
+      if (outcome.kind === "not-sent") return refusedNow(source, outcome.message);
+    }
     // A name another bot has, by the list the app holds, is said under the name. Anything else
     // is said above Duplicate, where it was pressed.
     if (outcome.kind === "not-sent" && nameTaken(bots, "", name)) {
       setPhase({ at: "form", source, note: null });
       setRefused(outcome.message);
       setSaid(`Couldn't duplicate ${source.name}`);
-    } else if (outcome.kind === "unconfirmed") {
-      setPhase({ at: "unconfirmed", source, listed: outcome.listed, botId: outcome.botId });
-      setSaid("Couldn't confirm creation");
     } else if (outcome.kind === "made") {
       onClose(outcome.plan.botId);
-    } else {
+    } else if (outcome.kind !== "unconfirmed") {
       let reason = outcome.message;
       if (outcome.kind === "refused" && /^agent "[^"]+" already exists$/.test(reason))
         reason = "That name is already in use. Choose another name.";
@@ -151,38 +163,31 @@ export function DuplicateBot({
     }
   };
 
-  // The dialog's one create, once. Nothing here sends it again.
-  const send = (source: BotCopySource) => {
-    const named = copyName(name);
-    if (named === null) return;
+  // One try of a press: sent once, on the connection there is now, and always under its own id.
+  const send = (source: BotCopySource, pressed: Press) => {
+    const press = onNow(pressed, latest.current);
     setRefused(null);
     setPhase({ at: "making", source });
     bridge
       .invoke({
         type: "duplicateBot",
         botId: bot.id,
-        stamp: source.stamp,
-        name: named,
+        stamp: press.stamp,
+        name: press.name,
         copy: [],
         job: "",
+        commandId: press.id,
       })
       .then(
-        (outcome) => ended(source, outcome),
-        // No outcome came back, so nothing says the copy wasn't made: Check again reads, only.
-        () => ended(source, { kind: "unconfirmed", name: named, listed: null, botId: null }),
+        (outcome) => ended(source, press, outcome),
+        (error: unknown) => halfWay(source, press, leftBy(error, press.earlier)),
       );
   };
-
-  const findAgain = (source: BotCopySource) => {
-    setPhase((was) => (was.at === "unconfirmed" ? { ...was, checking: true } : was));
-    bridge.invoke({ type: "findBotCopy", name: copyName(name) ?? name, stamp: source.stamp }).then(
-      (outcome) => ended(source, outcome),
-      () =>
-        live.current &&
-        setPhase((was) =>
-          was.at === "unconfirmed" ? { ...was, checking: false, listed: null } : was,
-        ),
-    );
+  // Duplicate: a press of its own.
+  const duplicate = (source: BotCopySource) => {
+    const named = copyName(name);
+    if (named === null) return;
+    send(source, { ...pressedOn(connection), id: randomId(), name: named, copyOf: bot.id });
   };
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -190,7 +195,7 @@ export function DuplicateBot({
     const target =
       phase.at === "form" && !elsewhere
         ? rootRef.current?.querySelector<HTMLElement>("[data-b-focus]")
-        : phase.at === "read-failed" || phase.at === "unconfirmed" || elsewhere
+        : phase.at === "read-failed" || phase.at === "half-way" || elsewhere
           ? rootRef.current?.querySelector<HTMLElement>("h2")
           : null;
     target?.focus();
@@ -207,7 +212,9 @@ export function DuplicateBot({
 
   let body: ReactNode;
   let foot: ReactNode;
-  if (elsewhere && phase.at !== "making") {
+  if (phase.at === "half-way") {
+    // Its own, below.
+  } else if (elsewhere && phase.at !== "making") {
     body = (
       <Note tone="warn" testId="copy-elsewhere">
         <p>{elsewhereLine(elsewhere)}</p>
@@ -235,31 +242,6 @@ export function DuplicateBot({
         >
           Read again
         </button>
-      </div>
-    );
-  } else if (phase.at === "unconfirmed") {
-    body = (
-      <Note tone="warn" testId="copy-unconfirmed">
-        <p>{unconfirmedLine(copyName(name) ?? name, phase.listed, on)}</p>
-      </Note>
-    );
-    foot = (
-      <div className="b-actions b-delete-actions">
-        {closeButton()}
-        {phase.listed === true && phase.botId ? (
-          <button type="button" className="button" onClick={() => close(phase.botId)}>
-            Open
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="button"
-            disabled={phase.checking}
-            onClick={() => findAgain(phase.source)}
-          >
-            Check again
-          </button>
-        )}
       </div>
     );
   } else {
@@ -298,7 +280,7 @@ export function DuplicateBot({
               if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
                 return;
               event.preventDefault();
-              if (canSend) send(source);
+              if (canSend) duplicate(source);
             }}
           />
         </label>
@@ -331,7 +313,7 @@ export function DuplicateBot({
             className="button"
             data-variant="primary"
             disabled={!canSend}
-            onClick={() => send(source)}
+            onClick={() => duplicate(source)}
             data-testid="copy-send"
           >
             {making ? "Duplicating…" : "Duplicate"}
@@ -359,8 +341,24 @@ export function DuplicateBot({
             <CloseIcon />
           </button>
         </header>
-        <div className="b-body">{body}</div>
-        <footer className="b-foot">{foot}</footer>
+        {phase.at === "half-way" ? (
+          <HalfWay
+            press={phase.press}
+            at={phase.why}
+            connection={connection}
+            needs={copyUnavailable(sourceName, "needs-admin")!}
+            onFound={(copy) => onClose(copy, madeWords(phase.press.name))}
+            onRefused={(message) => refusedNow(phase.source, message)}
+            onRetry={(earlier) => send(phase.source, { ...phase.press, earlier })}
+            onClose={() => close()}
+            onSay={setSaid}
+          />
+        ) : (
+          <>
+            <div className="b-body">{body}</div>
+            <footer className="b-foot">{foot}</footer>
+          </>
+        )}
         <p className="visually-hidden" role="status" aria-live="polite">
           {said}
         </p>

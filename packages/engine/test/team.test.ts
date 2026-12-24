@@ -2082,6 +2082,7 @@ describe("#3617: what each role may ask for", () => {
       "person.device.code",
       "bot.create",
       "bot.duplicate",
+      "bot.created",
       "bot.rename",
       "bot.rename.undo",
       "bot.runs-on.undo",

@@ -24,7 +24,7 @@ import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { canAsk } from "./bots/can-ask.ts";
-import { botCreate, botUpdate } from "./bots/record.ts";
+import { botCreate, botUpdate, moveFromTwoLine } from "./bots/record.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
@@ -857,6 +857,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     /** When each machine's link last closed. */
     const lostAt = new Map<string, number>();
+    const joinRows = record.deviceRows();
     const machines =
       options.remoteTurns === true &&
       createMachineHub({
@@ -887,6 +888,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           }
         },
         lost: (machineId) => lostAt.set(machineId, clock.now()),
+        twoConnected: (machineId) => joinRows.twoConnected(machineId),
+        foundTwo: (machineId) => joinRows.setTwoConnected(machineId),
         machineName: names.machine,
         free: () => freeBytes(folder),
         land: moveLander({ record, botsRoot, machineName: names.machine, now: clock.now }),
@@ -1016,9 +1019,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ) {
             return { refused: `Allow from 1 to ${MOVE_BOTS_MAX} bots.` };
           }
-          return typeof machineId === "string" && machines.allowMoves(machineId, bots as number)
-            ? { value: null }
-            : { refused: "That machine isn't connected." };
+          if (typeof machineId === "string") {
+            if (machines.allowMoves(machineId, bots as number)) return { value: null };
+            if (joinRows.twoConnected(machineId))
+              return { refused: moveFromTwoLine(names.machine(machineId)) };
+          }
+          return { refused: "That machine isn't connected." };
         },
         "bots.move": async () => ({ refused: moveWords(names.own())(MOVE_NOT_JOINED) }),
         // A move drops bots from the record: only on the engine an update ends on.
@@ -1217,13 +1223,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(machines && {
           away: (botId) => {
             const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);
-            if (machine === null || machines.connected(machine)) return undefined;
+            if (machine === null) return undefined;
+            const name = names.machine(machine) ?? ITS_MACHINE;
+            if (joinRows.twoConnected(machine)) return { away: name, two: true };
+            if (machines.connected(machine)) return undefined;
             // Until a machine has had time to dial again after the home starts or its link is lost
             // (its longest wait between dials, and the dial), a routine's run waits for it as a
             // message does.
             const since = lostAt.get(machine) ?? scheduledFrom;
             if (clock.now() - since < RECONNECT_MAX_MS + DIAL_MS) return undefined;
-            return names.machine(machine) ?? ITS_MACHINE;
+            return { away: name };
           },
         }),
       });
