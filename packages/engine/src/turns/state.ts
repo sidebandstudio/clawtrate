@@ -383,6 +383,7 @@ type TurnView = Pick<
   | "answeredBy"
   | "personSpokeIn"
   | "openRequests"
+  | "everyOpenRequest"
   | "requestsOf"
   | "stopAskingCard"
   | "stopAskingRefused"
@@ -618,6 +619,15 @@ export function turnView(db: DatabaseSync): TurnView {
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
         .all(taskId)
+        .map(toRequest),
+    everyOpenRequest: () =>
+      db
+        .prepare(
+          `SELECT requests.* FROM requests JOIN turns ON turns.id = requests.turn_id
+           WHERE requests.status = 'open'
+           ORDER BY turns.status = 'running' DESC, requests.rowid`,
+        )
+        .all()
         .map(toRequest),
     mailAsked: (turnId) =>
       db

@@ -440,7 +440,10 @@ it.each([
         answer: null,
         createdAt: expect.any(Number),
         itemId: "card",
-        you: who === "phone" || who === "sam" ? { answer: false, decline: false } : MAY_DECLINE,
+        you: {
+          ...(who === "phone" || who === "sam" ? { answer: false, decline: false } : MAY_DECLINE),
+          team: true,
+        },
         ...(who !== "phone" && {
           canAnswer: [{ ...(named && { name: "Robin" }), owner: true }],
         }),

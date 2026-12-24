@@ -253,7 +253,7 @@ async function engine({
     peer.send({ t: "follow", stream: "task", taskId });
     for (;;) {
       const frame = await peer.next();
-      if (frame.t !== "task.snapshot") continue;
+      if (frame.t !== "task.snapshot" || frame.taskId !== taskId) continue;
       peer.send({ t: "unfollow", stream: "task", taskId });
       return frame as Frame & Record<"requests" | "messages", Frame[]>;
     }

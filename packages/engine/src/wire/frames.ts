@@ -2240,9 +2240,10 @@ export interface AgentRequest {
   /**
    * With a team, on an open one, and without one on an open email or card only the owner may allow
    * (`byOwner`): whether the engine takes an answer to it, or a yes, from this connection, and
-   * whether it takes a no or a skip. As it was when this was sent.
+   * whether it takes a no or a skip. As it was when this was sent. `team`: with a team, so it may
+   * wait for someone else; without it, it waits for the one person, on each of their devices.
    */
-  you?: { answer: boolean; decline: boolean };
+  you?: { answer: boolean; decline: boolean; team?: true };
   /**
    * On an open question, when words typed as the answer here would end what its bot may do with
    * this person's connected accounts in this chat, for good. Choosing one of its options doesn't.

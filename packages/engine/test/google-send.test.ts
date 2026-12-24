@@ -739,7 +739,10 @@ it("#4146: on a device that belongs to someone else the card says only the owner
   theirs.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
   await readsMail(theirs);
   theirs.send({ t: "follow", stream: "task", taskId });
-  expect(await told(theirs)).toEqual({ you: MAY_DECLINE, canAnswer: [{ owner: true }] });
+  expect(await told(theirs)).toEqual({
+    you: { ...MAY_DECLINE, team: true },
+    canAnswer: [{ owner: true }],
+  });
   const { digest } = (request.payload.action as { mail: MailSend }).mail;
   const press = (optionId: string) =>
     s.answer(theirs, "request.answer", request, { answer: { optionId }, digest });
@@ -769,7 +772,7 @@ it("#3617: the card of an email in a run someone else started offers a Member no
   await readsMail(theirs);
   theirs.send({ t: "follow", stream: "task", taskId });
   expect(await told(theirs)).toEqual({
-    you: { answer: false, decline: false },
+    you: { answer: false, decline: false, team: true },
     canAnswer: [{ owner: true }],
   });
   expect(
