@@ -20,6 +20,7 @@ import { CardEnvContext, type CardEnv } from "./context.tsx";
 import { mailShown, mailWords, mayDecline, maySend } from "./mail-words.ts";
 import { cardDomId, pendingCards, refKey } from "./placement.ts";
 import { QuestionCardView } from "./QuestionCard.tsx";
+import { RequestBoundary } from "./RequestBoundary.tsx";
 
 /** What a card's line says while its bot waits on the person. */
 export const WAITING_WORD = "Waiting for you";
@@ -100,13 +101,21 @@ export function BotRequests({
         if (runId !== undefined && (question ?? approval)?.runId !== runId) return null;
         return (
           <BotRequest key={refKey(ref)}>
-            {ref.kind === "question" ? (
-              <QuestionCardView card={question!} domId={domId} answerOnly />
-            ) : answeredThere(approval!) ? (
-              <p className="exchange-note">{thereLine(approval!, bot, env)}</p>
-            ) : (
-              <ApprovalCardView card={approval!} domId={domId} />
-            )}
+            <RequestBoundary
+              shows={question ?? approval}
+              asks={ref.kind === "question" ? "question" : "approval"}
+              bot={bot.name}
+              domId={domId}
+              elsewhere
+            >
+              {ref.kind === "question" ? (
+                <QuestionCardView card={question!} domId={domId} answerOnly />
+              ) : answeredThere(approval!) ? (
+                <p className="exchange-note">{thereLine(approval!, bot, env)}</p>
+              ) : (
+                <ApprovalCardView card={approval!} domId={domId} />
+              )}
+            </RequestBoundary>
           </BotRequest>
         );
       })}

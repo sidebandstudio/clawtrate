@@ -1,18 +1,21 @@
 // Settings › Allowed without asking, on the engine: for every bot of the computer in use, what a
-// person answered "Always allow" for, each with Remove, and the bots that never ask.
+// person answered "Always allow" for, each with Remove, and the bots that never ask. What a bot's
+// program kept in the bot's folder from before that list is read as the page opens.
 
-import type { AllowedAction, Bot, BridgeCommand } from "@clawtrate/core";
-import { Fragment, useEffect, useRef, useState } from "react";
+import type { AllowedAction, Bot, BridgeCommand, KeptRules } from "@clawtrate/core";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { availableMac, machineName } from "../format.ts";
-import { screenStamp, shownStamp } from "../stamp.ts";
-import { AllowedList } from "./AllowedList.tsx";
+import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
+import { AllowedList, KeptList } from "./AllowedList.tsx";
 import {
   ALLOWED_NONE,
   allowedPageLead,
   allowedRemoved,
   keptAlwaysLine,
+  keptRuleRemoved,
+  keptRulesLead,
   macRowTitle,
   neverAskWords,
 } from "./rule-words.ts";
@@ -20,7 +23,11 @@ import { requestBotSettings } from "./settings-request.ts";
 
 type Change =
   | { type: "removeAllowedAction"; action: AllowedAction }
+  | { type: "removeKeptRule"; index: number; hash: string }
   | { type: "setBotComputer"; on: false };
+
+/** The agent whose kept entries can be listed: it has them in the bot's own folder. */
+const LISTED_AGENT = "claude";
 
 export function AllowedSection({
   bots,
@@ -34,18 +41,61 @@ export function AllowedSection({
   const bridge = useBridge();
   const { connection, botHomes } = useClawtrateState();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ botId: string; text: string } | null>(null);
+  // A bot by its engine too: its id comes from its name, so another computer's bot can have the same.
+  const { gatewayId, target, connectedAt } = connection;
+  const here = useCallback((botId: string) => `${gatewayId} ${botId}`, [gatewayId]);
+  const [error, setError] = useState<{ bot: string; text: string } | null>(null);
+
+  // By bot: null where it can't be told what was kept, as on an engine from before.
+  const [kept, setKept] = useState<Readonly<Record<string, KeptRules | null>>>({});
+  /** Whether the app is still on the connection this was drawn on. */
+  const stillHere = useCallback(
+    () => sameShown({ gatewayId, target, connectedAt }, shownStamp(bridge.getState().connection)),
+    [bridge, gatewayId, target, connectedAt],
+  );
+  /** Keeps what was asked on this connection, unless the app has gone to another since. */
+  const keep = useCallback(
+    (botId: string, found: KeptRules | null) => {
+      if (stillHere()) setKept((all) => ({ ...all, [here(botId)]: found }));
+    },
+    [here, stillHere],
+  );
+  const mayRead = (bot: Bot) =>
+    bot.keptAlways?.includes(LISTED_AGENT) === true &&
+    connection.canManage &&
+    bot.worksOn === undefined;
+  const readKept = useCallback(
+    (botId: string) =>
+      bridge
+        .invoke({ type: "listKeptRules", botId })
+        .catch(() => null)
+        .then((found) => keep(botId, found)),
+    [bridge, keep],
+  );
+  const toRead = bots
+    .filter(mayRead)
+    .map((bot) => bot.id)
+    .join("\n");
+  // Again on each connection: one that dropped may have left a read unanswered.
+  useEffect(() => {
+    if (toRead !== "") for (const botId of toRead.split("\n")) void readKept(botId);
+  }, [toRead, readKept]);
 
   // The Remove pressed last. Once its row has gone, and the keyboard with it, the keyboard goes to
   // the Remove that took its place, or to the section's heading when none is left.
   const page = useRef<HTMLDivElement>(null);
-  const pressed = useRef<{ button: Element; at: number } | null>(null);
+  const pressed = useRef<{ button: Element; at: number; refused?: true } | null>(null);
   const removes = () => [
     ...(page.current?.querySelectorAll<HTMLElement>("li button:not(:disabled)") ?? []),
   ];
   useEffect(() => {
     const was = pressed.current;
-    if (!was || was.button.isConnected) return;
+    if (!was) return;
+    if (was.button.isConnected) {
+      // Refused, and its row is still there: the keyboard is too.
+      if (was.refused) pressed.current = null;
+      return;
+    }
     pressed.current = null;
     if (document.activeElement !== null && document.activeElement !== document.body) return;
     const left = removes();
@@ -65,11 +115,17 @@ export function AllowedSection({
     screenStamp(bridge, shownStamp(connection))
       .then((stamp) => bridge.invoke({ ...change, botId: bot.id, stamp } satisfies BridgeCommand))
       .then(
-        () => announce(said),
-        (failure: unknown) => {
-          pressed.current = null;
+        (left) => {
+          if (change.type === "removeKeptRule") keep(bot.id, left as KeptRules | null);
+          announce(said);
+        },
+        async (failure: unknown) => {
+          // The line may say that the list is as the file is now: it is, by then. On another
+          // connection it isn't asked: coming back reads it again.
+          if (change.type === "removeKeptRule" && stillHere()) await readKept(bot.id);
+          if (pressed.current) pressed.current.refused = true;
           setError({
-            botId: bot.id,
+            bot: here(bot.id),
             text:
               change.type === "setBotComputer"
                 ? "Couldn't change Mac access."
@@ -84,60 +140,101 @@ export function AllowedSection({
 
   const mac = availableMac(connection);
   const hasRows = (bot: Bot) => bot.allowed !== undefined || bot.canUseMac === true;
-  const listed = bots.filter((bot) => hasRows(bot) || bot.keptAlways !== undefined);
+  /** What its program kept: the entries listed, and the agents that may have others. */
+  const keptBy = (bot: Bot) => {
+    const found = mayRead(bot) ? kept[here(bot.id)] : null;
+    const others = (bot.keptAlways ?? []).filter(
+      (agent) => agent !== LISTED_AGENT || found === null || found?.more === true,
+    );
+    return { found: found && found.rules.length > 0 ? found : undefined, others };
+  };
+  const errorOf = (bot: Bot) => (error?.bot === here(bot.id) ? error.text : undefined);
+  // One whose Remove was refused stays for its error, also with nothing left to list.
+  const listed = bots.filter((bot) => {
+    const { found, others } = keptBy(bot);
+    return hasRows(bot) || found !== undefined || others.length > 0 || errorOf(bot) !== undefined;
+  });
+  const waiting = bots.some((bot) => mayRead(bot) && kept[here(bot.id)] === undefined);
   const free = bots.filter((bot) => bot.permissions === "full");
   const never = neverAskWords(free.map((bot) => bot.name));
   return (
     <div ref={page} className="b-allowed" data-testid="allowed-section">
       {listed.some(hasRows) && (
-        <p className="b-lead">{allowedPageLead(botHomes?.find((home) => home.current)?.name)}</p>
+        <p className="b-lead">
+          {allowedPageLead(
+            botHomes?.find((home) => home.current)?.name,
+            listed.some((bot) => keptBy(bot).found !== undefined),
+          )}
+        </p>
       )}
-      {listed.length === 0 && <p className="b-hint">{ALLOWED_NONE}</p>}
-      {listed.map((bot) => (
-        <Fragment key={bot.id}>
-          <h4 className="b-group b-allowed-bot">
-            <Avatar bot={bot} />
-            <span>{bot.name}</span>
-          </h4>
-          {hasRows(bot) && (
-            <AllowedList
-              bot={bot}
-              label={bot.name}
-              from={bot.name}
-              className="facts settings-card b-rules"
-              testId={`allowed-${bot.id}`}
-              off={!connection.canManage}
-              onRemove={(action) =>
-                remove(
-                  bot,
-                  { type: "removeAllowedAction", action },
-                  allowedRemoved(bot.name, bot.permissions !== "full"),
-                )
-              }
-              mac={
-                bot.canUseMac === true
-                  ? {
-                      title: macRowTitle(mac ?? machineName(connection), bot.macLevel),
-                      off: mac === undefined,
-                      onRemove: () =>
-                        remove(bot, { type: "setBotComputer", on: false }, "Mac access off"),
-                    }
-                  : undefined
-              }
-            />
-          )}
-          {error?.botId === bot.id && (
-            <p className="b-field-error" role="alert">
-              {error.text}
-            </p>
-          )}
-          {bot.keptAlways?.map((agent) => (
-            <p key={agent} className="b-hint">
-              {keptAlwaysLine(agent, bot.name)}
-            </p>
-          ))}
-        </Fragment>
-      ))}
+      {listed.length === 0 && !waiting && <p className="b-hint">{ALLOWED_NONE}</p>}
+      {listed.map((bot) => {
+        const { found, others } = keptBy(bot);
+        return (
+          <Fragment key={bot.id}>
+            <h4 className="b-group b-allowed-bot">
+              <Avatar bot={bot} />
+              <span>{bot.name}</span>
+            </h4>
+            {hasRows(bot) && (
+              <AllowedList
+                bot={bot}
+                label={bot.name}
+                from={bot.name}
+                className="facts settings-card b-rules"
+                testId={`allowed-${bot.id}`}
+                off={!connection.canManage}
+                onRemove={(action) =>
+                  remove(
+                    bot,
+                    { type: "removeAllowedAction", action },
+                    allowedRemoved(bot.name, bot.permissions !== "full"),
+                  )
+                }
+                mac={
+                  bot.canUseMac === true
+                    ? {
+                        title: macRowTitle(mac ?? machineName(connection), bot.macLevel),
+                        off: mac === undefined,
+                        onRemove: () =>
+                          remove(bot, { type: "setBotComputer", on: false }, "Mac access off"),
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {errorOf(bot) !== undefined && (
+              <p className="b-field-error" role="alert">
+                {errorOf(bot)}
+              </p>
+            )}
+            {found && (
+              <>
+                <p id={`kept-${bot.id}`} className="b-hint b-allowed-kept">
+                  {keptRulesLead(LISTED_AGENT, bot.name)}
+                </p>
+                <KeptList
+                  rules={found.rules}
+                  labelledBy={`kept-${bot.id}`}
+                  from={bot.name}
+                  onRemove={(index) =>
+                    remove(
+                      bot,
+                      { type: "removeKeptRule", index, hash: found.hash },
+                      keptRuleRemoved(bot.name),
+                    )
+                  }
+                />
+              </>
+            )}
+            {others.map((agent) => (
+              <p key={agent} className="b-hint">
+                {keptAlwaysLine(agent, bot.name)}
+              </p>
+            ))}
+          </Fragment>
+        );
+      })}
       {free.length > 0 && (
         <p className="b-hint b-allowed-never" data-testid="never-ask">
           {free.slice(0, never.named).map((bot, index) => (

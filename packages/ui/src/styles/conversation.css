@@ -776,6 +776,15 @@ button.status-line[data-tool]:hover > .status-meter {
   justify-content: flex-end;
 }
 
+/* That a message is its plain text: at the message's own edge, as a reply has no bubble around it. */
+.msg[data-role="assistant"] + .msg-caption[data-plain] {
+  padding: 0;
+}
+
+.turn[data-role="user"] .msg-caption[data-plain] {
+  justify-content: flex-end;
+}
+
 /* Where a message came from, over it. */
 .msg-caption[data-over] {
   margin: 0 0 4px;
@@ -2857,6 +2866,8 @@ button.reaction {
 
 .picture:hover .picture-more,
 .picture:focus-within .picture-more,
+.reader-svg:hover .picture-more,
+.reader-svg:focus-within .picture-more,
 [data-input="touch"] .picture-more {
   opacity: 1;
 }
@@ -2864,6 +2875,14 @@ button.reaction {
 /* Its menu sits over everything, the picture's view included. */
 .picture-menu {
   z-index: 60;
+}
+
+/* What the menu couldn't do, where it was. */
+.picture-failed {
+  padding: 10px 12px;
+  font-size: var(--text-sm);
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 
 /* The files you sent, above your words and on their side (#451). */

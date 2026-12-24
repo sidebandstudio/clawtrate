@@ -36,6 +36,8 @@ export type MemoryEntry = {
   scope: MemoryScope;
   /** The task whose notes hold it, for scope `task`. */
   taskId?: string;
+  /** In the notes of another person's chat, on an engine several people share: only they change it. */
+  cantChange?: true;
   file: string;
   text: string;
   source: MemorySource;
@@ -54,6 +56,7 @@ export interface BotReferences {
     id: string;
     scope: MemoryScope;
     taskId?: string;
+    cantChange?: true;
     text: string;
     from: ReferenceOrigin;
     updatedAt: number;

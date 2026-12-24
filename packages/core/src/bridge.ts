@@ -327,6 +327,16 @@ export type MacInput =
   | { action: "type"; text: string };
 type MacTarget = { key: string; view: string };
 
+/**
+ * What a bot's program kept of "Always allow" in the bot's folder: the texts as its settings file
+ * has them. `more`: a repository above the folder may hold others.
+ */
+export interface KeptRules {
+  rules: string[];
+  hash: string;
+  more?: true;
+}
+
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
   /** Forget the gateway at this address, the one the viewer shows; refused if another is selected. */
@@ -1377,6 +1387,13 @@ export type BridgeCommand =
     }
   /** Takes one action off the bot's list: it asks again next time. */
   | { type: "removeAllowedAction"; botId: string; action: AllowedAction; stamp: GatewayStamp }
+  /**
+   * On the engine: what the bot's program kept of "Always allow" in the bot's folder, from before
+   * the bot's own list. Null where that can't be told; an engine from before refuses it.
+   */
+  | { type: "listKeptRules"; botId: string }
+  /** On the engine: takes the `index`th of them out, held to the `hash` they were listed with. */
+  | { type: "removeKeptRule"; botId: string; index: number; hash: string; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
   | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
   /** On the engine: how many runs the bot may have in a day; null for no limit. */
@@ -2360,6 +2377,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotRules: void;
   setBotAskFirst: void;
   removeAllowedAction: void;
+  listKeptRules: KeptRules | null;
+  removeKeptRule: KeptRules | null;
   setBotFastMode: void;
   setBotPermissions: void;
   setBotRunLimit: void;
@@ -4736,6 +4755,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "removeAllowedAction",
         botId: botId(command.botId),
         action: allowedAction(command.action),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "listKeptRules":
+      return { type: command.type, botId: botId(command.botId) };
+    case "removeKeptRule":
+      if (!Number.isSafeInteger(command.index) || (command.index as number) < 0)
+        throw new Error("invalid entry");
+      if (typeof command.hash !== "string" || !/^[a-f0-9]{64}$/u.test(command.hash))
+        throw new Error("invalid file revision");
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        index: command.index as number,
+        hash: command.hash,
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotRules":

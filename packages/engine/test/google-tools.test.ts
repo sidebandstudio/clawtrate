@@ -2062,8 +2062,10 @@ it("#3617: with a team, a routine's run from before it began reads as the owner'
 it("#3617: with a team, the new chat of a routine scheduled where two people wrote never uses the owner's accounts", async () => {
   const { s, w, run, schedule, read } = await afterRoutines();
   addPerson(s.db, SOMEONE_ELSE, "manager");
-  const { taskId } = w.turn(PHONES, SOMEONE_ELSE);
-  w.send(taskId, PHONES);
+  // Another person's words are in the owner's chat, and the turn that schedules it is the owner's alone.
+  const { taskId, turnId } = w.turn(PHONES, SOMEONE_ELSE);
+  w.end(turnId);
+  w.begin(w.send(taskId, OWNERS));
   const asked = { botId: "bot-1", taskId, text: "Check again", schedule, target: "new-task" };
   const made = w.commit("checkin.schedule", asked).events;
   const { checkIn } = made.find((event) => event.kind === "checkin.created")!.payload;

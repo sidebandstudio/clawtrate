@@ -936,6 +936,14 @@ export function Shell({
       ...{ id, name, isDefault },
       open: selection.bot?.id === id ? (selection.task?.key ?? null) : null,
     });
+  /** A chat of one's own with the bot, from another person's: open, with the cursor in its composer. */
+  const newChat = async ({ id }: { id: string }) => {
+    const { key } = await bridge.invoke({ type: "newTask", botId: id, label: null });
+    if (bridge.getState().botHomeId !== botHomeId) return;
+    focusCreatedComposer.current = { botId: id, target: firstTarget };
+    setComposerAsks((n) => n + 1);
+    selection.selectTask(id, key);
+  };
   /** Said once the bot is gone, with Undo, as a settled task is: shown while it is still gone. */
   const offerRestore = (gone: DeletedBot, name: string, stamp: GatewayStamp) => {
     const still = () => !bridge.getState().bots.some((bot) => bot.id === gone.id);
@@ -2773,6 +2781,7 @@ export function Shell({
                         onBack={backToList}
                         onReload={reload}
                         onDeleteBot={askDelete}
+                        onNewChat={newChat}
                         strip={
                           strip && (
                             <StatusStrip

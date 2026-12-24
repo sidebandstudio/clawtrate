@@ -195,9 +195,14 @@ export interface DevicesOptions {
   clock: DevicesClock;
   /**
    * The sessions given have ended, whatever ended them: their sockets are told and closed.
-   * `machines` are those of them that were machines'; `removed`: their person was removed.
+   * `machines` are those of them that were machines', with the name each had; `removed`: their
+   * person was removed.
    */
-  ended(ids: readonly string[], machines: readonly string[], removed: boolean): void;
+  ended(
+    ids: readonly string[],
+    machines: readonly { id: string; name: string }[],
+    removed: boolean,
+  ): void;
   /** What `sharing()` says has changed. */
   sharingChanged(): void;
   /** What `joins()` says has changed. */
@@ -462,7 +467,7 @@ export function createDevices(options: DevicesOptions): Devices {
       else if (removed) rows.endRemoved(session.id, session.hash.toString("hex"));
       else rows.remove(session.id);
     }
-    const machines = gone.filter(isMachine).map(({ id }) => id);
+    const machines = gone.filter(isMachine).map(({ id, name }) => ({ id, name }));
     if (gone.length > 0)
       ended(
         gone.map(({ id }) => id),
@@ -940,6 +945,8 @@ export interface Caller {
   role?: Standing;
   /** Who it is, as a command's messages keep them; undefined for one that may send none. */
   from?: From;
+  /** With a team, why it can't write in the chat, nor change its notes; undefined where it can. */
+  cantWrite?: (taskId: string) => string | undefined;
   /** The name from this authenticated pairing, never from the call's payload. */
   deviceName?: string;
   /** Whether its device session has ended since the call came, for a call that was held. */

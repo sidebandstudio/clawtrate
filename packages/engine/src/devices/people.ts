@@ -149,7 +149,7 @@ export const viewerShown = (state: StateView, viewer: Viewer): PersonShown | und
       ? theOwner(state, viewer)
       : shown(state, viewer.person, viewer);
 
-function theOwner(state: StateView, viewer: Viewer): PersonShown {
+export function theOwner(state: StateView, viewer: Viewer): PersonShown {
   const name = state.ownerName();
   return {
     owner: true,

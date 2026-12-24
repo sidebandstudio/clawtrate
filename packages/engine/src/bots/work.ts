@@ -69,6 +69,7 @@ import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError, inTurns } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { keepChanges, lookOutside } from "./changes.ts";
+import { keptAlways, removeKeptAlways } from "./kept-always.ts";
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
@@ -564,6 +565,12 @@ function aboutReadyBot(
   };
 }
 
+/** Whether the bot may have an "Always allow" its program keeps, in its folder on this computer. */
+const keepsAlwaysHere = (record: EngineRecord, botId: string): boolean => {
+  const bot = record.view((state) => state.bot(botId));
+  return bot !== undefined && bot.keptAlways.length > 0 && bot.worksOn === null;
+};
+
 /** How the person saw the file listed that a removal names, or undefined when it doesn't say. */
 function listedOf({ listed }: Payload): ListedReference | undefined {
   if (listed === undefined) return undefined;
@@ -577,15 +584,17 @@ function listedOf({ listed }: Payload): ListedReference | undefined {
 const seesProfile = (record: EngineRecord, caller: Caller | undefined): boolean =>
   caller === undefined || caller.owner === true || !record.view((state) => state.team());
 
-/** Where the bot's memory is for `caller`: shut from the profile for one who may not see it. */
+/**
+ * Where the bot's memory is for `caller`: shut from the profile for one who may not see it, and with
+ * a chat's notes changed only by the person whose chat it is.
+ */
 function placeFor(
   { record, botsRoot, profile }: { record: EngineRecord; botsRoot: string; profile?: string },
   caller: Caller | undefined,
 ): MemoryPlace {
-  if (profile === undefined) return { record, botsRoot };
-  return seesProfile(record, caller)
-    ? { record, botsRoot, profile }
-    : { record, botsRoot, shutProfile: profile };
+  const place = { record, botsRoot, ...(caller?.cantWrite && { cantNote: caller.cantWrite }) };
+  if (profile === undefined) return place;
+  return seesProfile(record, caller) ? { ...place, profile } : { ...place, shutProfile: profile };
 }
 
 /** A request about the person's profile alone; whoever may not see it is refused with `shut`. */
@@ -937,6 +946,9 @@ export function botReaders(options: {
       typeof payload.botId === "string"
         ? folderFile(record, botsRoot, payload.botId, payload)
         : { refused: BAD_READ },
+    "bot.kept-always": aboutReadyBot(record, (botId) =>
+      keepsAlwaysHere(record, botId) ? keptAlways(join(botsRoot, botId)) : null,
+    ),
     "bot.picture": aboutReadyBot(record, (botId) => {
       const picture = readBotPicture(botsRoot, botId);
       if (picture === undefined) return null;
@@ -982,6 +994,7 @@ function botReferences(
         id: item.id,
         scope: item.scope,
         ...(item.taskId === undefined ? {} : { taskId: item.taskId }),
+        ...(item.cantChange && { cantChange: item.cantChange }),
         text: item.text,
         from: source.from,
         updatedAt: item.updatedAt,
@@ -1027,10 +1040,12 @@ export function botCallers(options: {
   profile?: string;
   /** The shared skills in the bots' folders: one removed here is off for the bot. */
   shared?: LibraryCopies;
+  /** Has each of the bot's next turns open a new session of its program. */
+  reopen?: (botId: string) => void;
 }): Record<string, DirectRequest> {
   const { record, botsRoot, shared } = options;
   const callers: Record<string, DirectRequest> = {
-    "bot.file.write": aboutReadyBot(record, (botId, payload) => {
+    "bot.file.write": aboutReadyBot(record, (botId, payload, caller) => {
       // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
@@ -1041,13 +1056,28 @@ export function botCallers(options: {
       }
       const name = payloadText(payload, "name");
       const text = payloadText(payload, "text");
-      const written = writtenByPerson(options, botId, name, text, Date.now(), () =>
+      const place = placeFor(options, caller);
+      const written = writtenByPerson(place, botId, name, text, Date.now(), () =>
         writeBotFile(botsRoot, botId, name, text, hash),
       );
       // A bot a bot made can no longer be undone once a client has written to it.
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return { hash: written };
+    }),
+    "bot.kept-always.remove": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      if (!keepsAlwaysHere(record, botId)) throw new BotError("changed", "nothing is kept there");
+      // One that names none is refused: -1 is no entry.
+      const index = wholeNumber(payload, "index", 0, -1);
+      const left = removeKeptAlways(join(botsRoot, botId), index, payloadText(payload, "hash"));
+      // Its program read the file as its session opened.
+      options.reopen?.(botId);
+      const id = `bot-file-written:${randomUUID()}`;
+      record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return left;
     }),
     "bot.memory.item": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {

@@ -39,7 +39,12 @@ import {
 } from "./carry.ts";
 import { MOVE_NOT_ALLOWED, MOVE_NOT_TAKEN, MoveRefused } from "./move.ts";
 import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
-import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES, NAME_CHARS } from "./tools/server.ts";
+import {
+  CALL_ASKS_HEADER,
+  CALL_TURN_HEADER,
+  MAX_TOOL_REQUEST_BYTES,
+  NAME_CHARS,
+} from "./tools/server.ts";
 import type { Payload } from "./types.ts";
 import type { AgentState } from "./wire/frames.ts";
 
@@ -845,6 +850,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     // The endpoint runs a call only while this turn still runs, and only this side says it: a
     // machine's own headers never reach the endpoint (`TOOL_HEADERS`).
     if (!discovery && turn !== undefined) sent[CALL_TURN_HEADER] = turn.id;
+    // It can only add a card.
+    if (body.asks === true) sent[CALL_ASKS_HEADER] = "yes";
     try {
       const response = await fetch(server.url, {
         method: "POST",
@@ -997,6 +1004,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           // Held there by that machine's own program, as here: a bot never runs without its rules.
           ...(rules !== undefined && { rules }),
           ...(askFirst !== undefined && { askFirst }),
+          // An older machine doesn't read it, and asks about these as well.
+          ...(input.engineAsks !== undefined && { homeAsks: input.engineAsks.tools }),
           // The cards' words come from these there; the token stays here.
           ...(input.toolServer !== undefined && {
             names: options.names(asked.botId, link.machineId),

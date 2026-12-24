@@ -18,6 +18,8 @@ export interface ToolRequest {
   readonly turnId: string | undefined;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
+  /** This computer's own limit asks before changes, and its program leaves that to the home. */
+  readonly asks?: true;
 }
 
 export interface ToolAnswer {

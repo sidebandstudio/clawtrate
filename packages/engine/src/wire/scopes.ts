@@ -112,6 +112,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bots.changers": "read",
   // The bots others deleted, to the owner alone.
   "bots.deleted": "read",
+  // What the bot's program was told to always allow before the engine kept the list.
+  "bot.kept-always": "manage",
   "bot.reference": "read",
   // How the files an answer read stand now, for those named alone (#3867).
   "bot.references.check": "read",
@@ -247,6 +249,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // The menu bar's Stop computer use, from Settings: never a paired manager's.
   "computer.stop": "owner",
   "bot.file.write": "manage",
+  // One of the entries `bot.kept-always` lists, taken out of its file.
+  "bot.kept-always.remove": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
   // An item a bot forgot, put back from its archive as the bot saved it.

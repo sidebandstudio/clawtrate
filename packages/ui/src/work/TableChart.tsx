@@ -23,12 +23,16 @@ import {
   type ChartChoice,
   type ChartData,
   type ColumnKind,
+  type Geometry,
   type Measure,
 } from "./chart.ts";
 import { MAX_CHART_SERIES } from "@clawtrate/core";
 
 /** Markers are drawn on a line with no more points than this; past it the line alone. */
 const MARKED_POINTS = 60;
+
+/** Each series' line past that: whole, dashed, dotted, dashed and dotted. */
+const DASHES = [undefined, "8 6", "1 6", "10 6 1 6"] as const;
 
 export function TableChart({
   head,
@@ -102,7 +106,13 @@ function ChartControls({
   const xs =
     choice.kind === "line"
       ? lineXs
-      : [...head.map((_, column) => column).filter((c) => kinds[c] !== "empty"), ROW_NUMBER];
+      : [
+          // Never the only column of numbers: bars by it would have nothing to draw.
+          ...head
+            .map((_, column) => column)
+            .filter((c) => kinds[c] !== "empty" && valueColumns(kinds, c).length > 0),
+          ROW_NUMBER,
+        ];
   const values = valueColumns(kinds, choice.x);
   // A new kind or x keeps the columns of values chosen, or takes the first one left: never none.
   const setKind = (kind: ChartChoice["kind"]) => {
@@ -208,6 +218,8 @@ export function ChartDrawing({
 }) {
   const id = useId().replace(/:/g, "");
   const boxRef = useRef<HTMLDivElement>(null);
+  // What scrolls in the box when the chart is wider: what a value says stands over it, uncut.
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [measure, setMeasure] = useState<Measure>(() => estimate);
   useLayoutEffect(() => {
@@ -221,23 +233,31 @@ export function ChartDrawing({
     watch.observe(box);
     return () => watch.disconnect();
   }, []);
-  // The row inspected, for the data it was inspected in: a new choice or new rows clear it.
-  const [inspect, setInspect] = useState<{ data: ChartData; at: number | null }>({
+  // The row inspected, for the data it was inspected in: a new choice or new rows clear it. `from`
+  // is how far a chart wider than its box was scrolled then, so what it says is placed in view.
+  const [inspect, setInspect] = useState<{ data: ChartData; at: number | null; from: number }>({
     data,
     at: null,
+    from: 0,
   });
   const at = inspect.data === data ? inspect.at : null;
-  const setAt = (next: number | null) => setInspect({ data, at: next });
+  const setAt = (next: number | null) =>
+    setInspect({ data, at: next, from: scrollRef.current?.scrollLeft ?? 0 });
   const geometry = useMemo(
     () => (width > 0 ? chartLayout(data, width, measure) : null),
     [data, width, measure],
   );
   const count = data.rows.length;
+  // Too many bars for the width: the chart scrolls sideways, its scale held in place (#1584).
+  const wide = geometry !== null && geometry.width > width;
 
   const nearest = (clientX: number) => {
-    const box = boxRef.current?.getBoundingClientRect();
+    const box = boxRef.current;
     if (!box || !geometry || count === 0) return null;
-    const x = clientX - box.left;
+    const inBox = clientX - box.getBoundingClientRect().left;
+    // Over the scale the pointer names no value: the bars pass under it.
+    if (inBox < geometry.left) return null;
+    const x = inBox + (scrollRef.current?.scrollLeft ?? 0);
     let best = 0;
     for (let row = 1; row < count; row += 1)
       if (Math.abs(geometry.xs[row]! - x) < Math.abs(geometry.xs[best]! - x)) best = row;
@@ -256,6 +276,11 @@ export function ChartDrawing({
     }
     if (next === null || next === "clear") return;
     event.preventDefault();
+    const scroll = scrollRef.current;
+    if (scroll && geometry && wide) {
+      const x = geometry.xs[next]! - scroll.scrollLeft;
+      if (x < geometry.left + 12 || x > width - 12) scroll.scrollLeft += x - width / 2;
+    }
     setAt(next);
   };
 
@@ -270,6 +295,14 @@ export function ChartDrawing({
         `${shownText(each)}: ${shown.values[index] === null ? valueWords(null) : shownText(shown.cells[index]!)}`,
     ),
   };
+  // Beside the value's place in view, on the side with more room, and never wider than that.
+  const tipAt = (row: number, { left, xs }: Geometry) => {
+    const x = Math.min(width, Math.max(left, xs[row]! - inspect.from));
+    return x > width / 2
+      ? { right: width - x + 10, maxWidth: Math.min(220, x - 18) }
+      : { left: x + 10, maxWidth: Math.min(220, width - x - 18) };
+  };
+  const long = data.kind === "line" && count > MARKED_POINTS;
   const title = `${data.series.map(shownText).join(", ")} by ${shownText(data.xName)}`;
 
   return (
@@ -278,13 +311,20 @@ export function ChartDrawing({
         <ul className="chart-legend" aria-hidden="true">
           {data.series.map((each, index) => (
             <li key={index}>
-              <svg width="14" height="14" viewBox="0 0 14 14" className={`chart-s${index + 1}`}>
-                {data.kind === "bars" ? (
+              {data.kind === "bars" ? (
+                // Its bars' own pattern: a series' class would paint it one colour.
+                <svg width="14" height="14" viewBox="0 0 14 14">
                   <rect x="1" y="1" width="12" height="12" rx="2" fill={`url(#${id}-p${index})`} />
-                ) : (
+                </svg>
+              ) : long ? (
+                <svg width="32" height="14" viewBox="0 0 32 14" className={`chart-s${index + 1}`}>
+                  <path d="M2 7H30" className="chart-line" strokeDasharray={DASHES[index]} />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 14 14" className={`chart-s${index + 1}`}>
                   <Marker series={index} x={7} y={7} size={8} />
-                )}
-              </svg>
+                </svg>
+              )}
               <span>{shownText(each)}</span>
             </li>
           ))}
@@ -312,110 +352,143 @@ export function ChartDrawing({
             {CHART_WORDS.cannotDraw}
           </p>
         )}
-        {geometry && (
-          <svg
-            width={geometry.width}
-            height={geometry.height}
-            viewBox={`0 0 ${geometry.width} ${geometry.height}`}
-            aria-hidden="true"
-            className="chart-svg"
-          >
-            <defs>
-              {data.series.map((_, index) => (
-                <pattern
-                  key={index}
-                  id={`${id}-p${index}`}
-                  width="6"
-                  height="6"
-                  patternUnits="userSpaceOnUse"
-                  patternTransform="rotate(45)"
-                >
-                  <rect width="6" height="6" className={`chart-fill-${index + 1}`} />
-                  {index === 1 && <line x1="0" y1="0" x2="0" y2="6" className="chart-hatch" />}
-                  {index === 2 && <circle cx="3" cy="3" r="1.2" className="chart-dot" />}
-                  {index === 3 && <path d="M0 3H6M3 0V6" className="chart-hatch" />}
-                </pattern>
+        <div
+          className="chart-scroll"
+          data-wide={wide || undefined}
+          ref={scrollRef}
+          // The box is what has focus: this is no stop of its own, and a press on it goes there.
+          tabIndex={-1}
+          onFocus={() => boxRef.current?.focus({ preventScroll: true })}
+          onScroll={() => {
+            if (at !== null) setAt(at);
+          }}
+        >
+          {geometry && wide && (
+            <div className="chart-scale" style={{ width: geometry.width }} aria-hidden="true">
+              {/* Down to the last tick's words: the labels under the bars pass beside it, whole. */}
+              <svg width={geometry.left} height={geometry.top + geometry.plotHeight + 6}>
+                {geometry.yTicks.map((tick, index) => (
+                  <text
+                    key={index}
+                    x={geometry.left - 6}
+                    y={tick.y}
+                    dy="0.32em"
+                    textAnchor="end"
+                    className="chart-tick"
+                  >
+                    {tick.words}
+                  </text>
+                ))}
+              </svg>
+            </div>
+          )}
+          {geometry && (
+            <svg
+              width={geometry.width}
+              height={geometry.height}
+              viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+              aria-hidden="true"
+              className="chart-svg"
+            >
+              <defs>
+                {data.series.map((_, index) => (
+                  <pattern
+                    key={index}
+                    id={`${id}-p${index}`}
+                    width="6"
+                    height="6"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="rotate(45)"
+                  >
+                    <rect width="6" height="6" className={`chart-fill-${index + 1}`} />
+                    {index === 1 && <line x1="0" y1="0" x2="0" y2="6" className="chart-hatch" />}
+                    {index === 2 && <circle cx="3" cy="3" r="1.2" className="chart-dot" />}
+                    {index === 3 && <path d="M0 3H6M3 0V6" className="chart-hatch" />}
+                  </pattern>
+                ))}
+              </defs>
+              {geometry.yTicks.map((tick, index) => (
+                <g key={index}>
+                  <line
+                    x1={geometry.left}
+                    x2={geometry.left + geometry.plotWidth}
+                    y1={tick.y}
+                    y2={tick.y}
+                    className={tick.zero ? "chart-zero" : "chart-grid"}
+                  />
+                  <text
+                    x={geometry.left - 6}
+                    y={tick.y}
+                    dy="0.32em"
+                    textAnchor="end"
+                    className="chart-tick"
+                  >
+                    {tick.words}
+                  </text>
+                </g>
               ))}
-            </defs>
-            {geometry.yTicks.map((tick, index) => (
-              <g key={index}>
-                <line
-                  x1={geometry.left}
-                  x2={geometry.left + geometry.plotWidth}
-                  y1={tick.y}
-                  y2={tick.y}
-                  className={tick.zero ? "chart-zero" : "chart-grid"}
-                />
+              {geometry.xTicks.map((tick, index) => (
                 <text
-                  x={geometry.left - 6}
-                  y={tick.y}
-                  dy="0.32em"
-                  textAnchor="end"
+                  key={index}
+                  x={tick.x}
+                  y={geometry.top + geometry.plotHeight + 18}
+                  textAnchor="middle"
                   className="chart-tick"
                 >
                   {tick.words}
                 </text>
-              </g>
-            ))}
-            {geometry.xTicks.map((tick, index) => (
-              <text
-                key={index}
-                x={tick.x}
-                y={geometry.top + geometry.plotHeight + 18}
-                textAnchor="middle"
-                className="chart-tick"
-              >
-                {tick.words}
-              </text>
-            ))}
-            {geometry.bars.map((bar) => (
-              <rect
-                key={`${bar.row}-${bar.series}`}
-                x={bar.x}
-                y={bar.y}
-                width={bar.width}
-                height={bar.height}
-                rx={Math.min(2, bar.width / 2)}
-                fill={`url(#${id}-p${bar.series})`}
-                className={at === bar.row ? "chart-mark chart-on" : "chart-mark"}
-              />
-            ))}
-            {geometry.lines.map((line) => (
-              <g key={line.series} className={`chart-s${line.series + 1}`}>
-                {line.paths.map((d, index) => (
-                  <path key={index} d={d} className="chart-line" />
-                ))}
-                {line.points.map((point) =>
-                  count <= MARKED_POINTS || point.alone || at === point.row ? (
-                    <Marker
-                      key={point.row}
-                      series={line.series}
-                      x={point.x}
-                      y={point.y}
-                      size={at === point.row ? 11 : 8}
+              ))}
+              {geometry.bars.map((bar) => (
+                <rect
+                  key={`${bar.row}-${bar.series}`}
+                  x={bar.x}
+                  y={bar.y}
+                  width={bar.width}
+                  height={bar.height}
+                  rx={Math.min(2, bar.width / 2)}
+                  fill={`url(#${id}-p${bar.series})`}
+                  className={at === bar.row ? "chart-mark chart-on" : "chart-mark"}
+                />
+              ))}
+              {geometry.lines.map((line) => (
+                <g key={line.series} className={`chart-s${line.series + 1}`}>
+                  {line.paths.map((d, index) => (
+                    <path
+                      key={index}
+                      d={d}
+                      className="chart-line"
+                      strokeDasharray={long ? DASHES[line.series] : undefined}
                     />
-                  ) : null,
-                )}
-              </g>
-            ))}
-            {at !== null && data.kind === "line" && (
-              <line
-                x1={geometry.xs[at]}
-                x2={geometry.xs[at]}
-                y1={geometry.top}
-                y2={geometry.top + geometry.plotHeight}
-                className="chart-rule"
-              />
-            )}
-          </svg>
-        )}
+                  ))}
+                  {line.points.map((point) =>
+                    !long || point.alone || at === point.row ? (
+                      <Marker
+                        key={point.row}
+                        series={line.series}
+                        x={point.x}
+                        y={point.y}
+                        size={at === point.row ? 11 : 8}
+                      />
+                    ) : null,
+                  )}
+                </g>
+              ))}
+              {at !== null && data.kind === "line" && (
+                <line
+                  x1={geometry.xs[at]}
+                  x2={geometry.xs[at]}
+                  y1={geometry.top}
+                  y2={geometry.top + geometry.plotHeight}
+                  className="chart-rule"
+                />
+              )}
+            </svg>
+          )}
+        </div>
         {inspected && at !== null && geometry && (
           <div
             className="chart-tip"
-            style={{
-              left: Math.min(Math.max(8, geometry.xs[at]! + 10), Math.max(8, width - 230)),
-              top: geometry.top + 4,
-            }}
+            style={{ ...tipAt(at, geometry), top: geometry.top + 4 }}
             data-testid="chart-tip"
           >
             <strong>{inspected.label}</strong>

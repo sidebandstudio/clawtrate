@@ -10,7 +10,7 @@
 // spreadsheets of packages/ui/test/xlsx-fixtures.ts, all made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import { KINDS_TABLE } from "../apps/desktop/src/fixture/bot-kinds.ts";
-import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
+import { TRAIL_LOG, WATER_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
 import { tableOf } from "../packages/ui/src/work/table.ts";
 import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -174,6 +174,16 @@ for (const size of [WIDE, PHONE]) {
       await expect(pill(page)).toContainText("3 rows, 2 columns");
       await still(page);
       await expect(page).toHaveScreenshot(`table-range-dark-${size.name}.png`);
+    });
+
+    test("#1514: a TSV file's Copy table choices name it TSV", async ({ page }) => {
+      await open(page, "artifact-tsv");
+      await show(page, "water-log.tsv");
+      await copyTable(page).click();
+      await expect(page.getByRole("menuitem", { name: "Copy as TSV", exact: true })).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`table-copy-tsv-dark-${size.name}.png`);
     });
 
     test("F-636: the Copy table choices, open, match their baseline", async ({ page }) => {
@@ -722,6 +732,16 @@ test.describe("table copy cells behaviour", () => {
     await heading(page, "km").getByRole("button").click();
     await copyTable(page).click();
     await expect(page.getByRole("menuitem", { name: "Copy as CSV", exact: true })).toBeVisible();
+  });
+
+  test("#1514: a TSV file is copied as it is, and said to be TSV", async ({ page }) => {
+    await open(page, "artifact-tsv");
+    await show(page, "water-log.tsv");
+    await copyTable(page).click();
+    await expect(page.getByRole("menuitem", { name: /CSV/ })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Copy as TSV", exact: true }).click();
+    await expect(said(page)).toHaveText("Copied as TSV");
+    expect(await clipboard(page)).toBe(WATER_LOG);
   });
 
   test("F-636: a table shown in part selects and copies only the part, and says so", async ({

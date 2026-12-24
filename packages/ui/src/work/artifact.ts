@@ -127,12 +127,17 @@ const TEXT_TYPES = new Set([
 
 /**
  * Whether a text is an SVG document: past a byte-order mark, spaces, an XML declaration,
- * comments and a doctype, its first element is `<svg`.
+ * comments and a doctype, its first element is `<svg`,
+ * or one with a namespace's prefix (`<svg:svg`).
  */
 export function looksLikeSvg(text: string): boolean {
-  const head = text.slice(0, 4096).replace(/^\uFEFF/, "");
-  const prolog = /^(?:\s+|<\?xml[^>]*\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)*/i.exec(head)?.[0] ?? "";
-  return /^<svg[\s/>]/i.test(head.slice(prolog.length));
+  // A doctype may carry its own list of entities, in brackets, and a comment may be any length.
+  const before = /^(?:<\?xml[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>[]*(?:\[[\s\S]*?\]\s*)?>)/i;
+  // `trimStart` takes a byte-order mark too.
+  let rest = text.trimStart();
+  for (let part = before.exec(rest); part; part = before.exec(rest))
+    rest = rest.slice(part[0].length).trimStart();
+  return /^<(?:[a-z_][\w.-]*:)?svg[\s/>]/i.test(rest);
 }
 
 /** The types a Word document is served as: the document, and the one with macros. */
@@ -317,7 +322,8 @@ export function comparableName(name: string, mimeType: string | null): boolean {
  * the bytes are one; when they aren't (a PDF served as a zip, a report served as a PDF), it is
  * what the name says, when the bytes are that, so nothing the name alone opened loses its preview.
  * With no type or a generic one, bytes that are text and none of those are shown as text, except a
- * Word document's, a spreadsheet's or a presentation's: one that isn't a zip has no preview.
+ * Word document's, a spreadsheet's or a presentation's: one that isn't a zip has no preview. So is
+ * a drawing that isn't one.
  */
 export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array): ArtifactBody {
   // The same type the words read (`kindOf`): lower case, its parameters aside.
@@ -330,7 +336,7 @@ export function bodyOf(name: string, mimeType: string | null, bytes: Uint8Array)
   if (byName !== "none") return byName;
   const unknown = type === null || GENERIC_TYPES.has(type);
   const office = kind === "word" || kind === "sheet" || kind === "deck";
-  return unknown && !office && textOf(bytes) !== null ? "code" : "none";
+  return (kind === "svg" || (unknown && !office)) && textOf(bytes) !== null ? "code" : "none";
 }
 
 /** What the pane draws for a file of `kind` served as `type`, from whether its bytes are one. */
@@ -352,9 +358,12 @@ function bodyAs(kind: Kind, type: string | null, bytes: Uint8Array): ArtifactBod
     const drawn = declared ?? pictureTypeOf(bytes);
     return drawn && isDrawnPicture(drawn, bytes) ? "picture" : "none";
   }
-  // A recording or a video by its type plays; by its name alone, only when its bytes are one.
+  // A recording or a video by its type plays; by its name alone, only when its bytes are one, and
+  // not a text that begins as one does ("RIFF raff").
   if (kind === "audio" || kind === "video")
-    return type?.startsWith(`${kind}/`) || looksLikeMedia(bytes) ? kind : "none";
+    return type?.startsWith(`${kind}/`) || (looksLikeMedia(bytes) && textOf(bytes) === null)
+      ? kind
+      : "none";
   // Text of any kind, or a file its name and type say nothing of, shown as text when it is text.
   const unknown = kind === "other" && (type === null || GENERIC_TYPES.has(type));
   if ((TEXT_KINDS.has(kind) || unknown) && textOf(bytes) !== null) {
@@ -379,6 +388,28 @@ export function looksLikeMedia(bytes: Uint8Array): boolean {
   if (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0) return true;
   if (["ftyp", "moov", "mdat", "free", "wide"].some((box) => at(4, box))) return true;
   return bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+}
+
+/**
+ * The type a recording or a video is played as: the one it came as, its parameters aside, or, where
+ * that says nothing of it, the one its bytes are.
+ */
+export function playedType(
+  kind: "audio" | "video",
+  mimeType: string | null,
+  bytes: Uint8Array,
+): string {
+  const type = mimeType?.toLowerCase().split(";")[0]!.trim() ?? "";
+  if (/^(?:audio|video)\//.test(type)) return type;
+  const start = String.fromCharCode(...bytes.subarray(0, 4));
+  if (start.startsWith("ID3")) return "audio/mpeg";
+  if (start === "RIFF") return "audio/wav";
+  if (start === "fLaC") return "audio/flac";
+  if (start === "OggS") return `${kind}/ogg`;
+  if (start === "\x1a\x45\xdf\xa3") return `${kind}/webm`;
+  // A bare frame: AAC's has its layer's two bits clear, an MP3's never does.
+  if (bytes[0] === 0xff) return ((bytes[1] ?? 0) & 0x06) === 0 ? "audio/aac" : "audio/mpeg";
+  return `${kind}/mp4`;
 }
 
 /** Kinds whose bytes, when they are text, are shown as text. */
@@ -575,6 +606,9 @@ export const ARTIFACT_WORDS = {
   markdownNesting: `This file is shown as its source: it nests deeper than ${MAX_MARKDOWN_NESTING} levels, more than the preview draws.`,
   /** JSON nested deeper than it is laid out: shown as its source. */
   jsonNesting: `This file is shown as its source: it nests deeper than ${MAX_JSON_NESTING} levels, more than the preview lays out.`,
+  /** JSON longer than is laid out: shown as its source. */
+  jsonCut: (cut: NonNullable<Preview["cut"]>) =>
+    `This file is shown as its source: it has more than ${count(cut.shown)} ${cut.by === "lines" ? "lines" : "characters"}, which is more than the preview lays out.`,
   /**
    * A table cut at its bounds, or read from a text cut before it was read. `copies` is whether
    * Copy gives the whole file too: a table file's text does, a spreadsheet has none to give.

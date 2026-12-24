@@ -45,13 +45,11 @@ export function placeOf(engine: boolean, on: string | undefined) {
 
 /** A file's draft: the text typed, and the read it was typed over. */
 type Draft = { text: string; base: InstructionRead };
-/** At most this many bots' drafts are kept: one per bot the state lists (`MAX_BOTS`). */
-export const MAX_KEPT_DRAFTS = 32;
 type Drafts = Partial<Record<InstructionFile, Draft>>;
 /**
- * What the person typed, by gateway and bot (`MAX_KEPT_DRAFTS` bots, the latest kept), in memory
- * and, where the browser allows it, in its storage beside the message drafts. Nothing writes it to
- * the gateway but Save.
+ * What the person typed, by gateway and bot, in memory and, where the browser allows it, in its
+ * storage beside the message drafts: two files a bot at most, until each is saved or dropped or its
+ * bot or computer goes. Nothing writes it to the gateway but Save.
  */
 const kept = new Map<string, Drafts>();
 const STORED = "clawtrate.instructions-draft.";
@@ -103,11 +101,6 @@ function keep(key: string, name: InstructionFile, draft: Draft | null): void {
   const any = Object.keys(drafts).length > 0;
   if (any) kept.set(key, drafts);
   store(key, any ? drafts : null);
-  if (kept.size > MAX_KEPT_DRAFTS) {
-    const oldest = kept.keys().next().value!;
-    kept.delete(oldest);
-    store(oldest, null);
-  }
   if (had !== (drafts[name] !== undefined)) told();
 }
 /** Drops what was typed for a deleted bot, so no later bot of its id opens on it. */

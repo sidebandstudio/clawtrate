@@ -72,6 +72,7 @@ async function chat() {
             scope,
             place: { gatewayId, taskKey: key, sessionId: transcript?.sessionId || undefined },
             offline: false,
+            takesBack: true,
           },
           onAnnounce: () => {},
         })
@@ -176,14 +177,16 @@ it("#3617: the keyboard goes to the bar where it would have gone to the box", ()
     vi.stubGlobal("document", { activeElement: null, body: {}, querySelector });
     focusChat();
   };
-  const [box, bar, title] = [
+  const [box, bar, others, title] = [
     ".composer-input",
     '[data-testid="closed-chat"]',
+    '[data-testid="others-chat"]',
     ".conversation h1",
   ] as const;
   page([title, bar]);
+  page([title, others]);
   page([title, box]);
-  expect(taken).toEqual([bar, box]);
+  expect(taken).toEqual([bar, others, box]);
 });
 
 it("#3617: ⌘. and Escape stop the run from the bar, and nothing while none runs", async () => {
@@ -218,6 +221,7 @@ it("#3617: ⌘. and Escape stop the run from the bar, and nothing while none run
           scope: null,
           place: { gatewayId: null, taskKey: "task-1", sessionId: undefined },
           offline: false,
+          takesBack: true,
         },
         onAnnounce: () => {},
       }),

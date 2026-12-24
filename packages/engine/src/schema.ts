@@ -52,6 +52,8 @@ export const CHANNEL_READ_MIGRATION = 118;
  * given here alone.
  */
 export const DELETED_BOTS_MIGRATION = 119;
+/** Whose a routine of several people's words is (`checkins/state.ts`). Its number is given here alone. */
+export const KEPT_FOR_MIGRATION = 120;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2334,6 +2336,11 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE bot_changes ADD COLUMN device_name TEXT NOT NULL DEFAULT '';
       ALTER TABLE bot_changes ADD COLUMN devices_differ INTEGER NOT NULL DEFAULT 0;
     `,
+  },
+  {
+    version: KEPT_FOR_MIGRATION,
+    // With a team, whose a routine of several people's words is (`forRoutine`); null for any other.
+    sql: "ALTER TABLE check_ins ADD COLUMN kept_for TEXT;",
   },
 ];
 

@@ -849,6 +849,57 @@ test.describe("an attached picture opens larger", () => {
     expect(await hostCalls(page)).toEqual([]);
   });
 
+  /** From now on a picture's file is read only when `release` lets that press's read go on. */
+  const holdReads = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { reads: (() => void)[] };
+      w.reads = [];
+      const read = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = function (this: Blob) {
+        return new Promise((resolve) => w.reads.push(() => resolve(read.call(this))));
+      };
+    });
+  const release = (page: Page, press: number) =>
+    page.evaluate((press) => {
+      (window as unknown as { reads: (() => void)[] }).reads[press]!();
+    }, press);
+
+  test("#1394: of two pictures pressed before either is read, only the last opens", async ({
+    page,
+  }) => {
+    await open(page);
+    await attachTaken(page, [HARBOUR, SKETCH]);
+    await holdReads(page);
+    await opener(page, "harbour.png").click();
+    await opener(page, "sketch.png").click();
+    await release(page, 1);
+    await expect(viewer(page)).toHaveAttribute("aria-label", "Your picture: sketch.png");
+    await release(page, 0);
+    await settle(page);
+    await expect(viewer(page)).toHaveCount(1);
+    await expect(viewer(page)).toHaveAttribute("aria-label", "Your picture: sketch.png");
+  });
+
+  test("#1394: a picture closed again stays closed when an earlier press's read ends", async ({
+    page,
+  }) => {
+    await open(page);
+    await attachTaken(page, [HARBOUR]);
+    await holdReads(page);
+    await opener(page, "harbour.png").click();
+    await opener(page, "harbour.png").click();
+    await release(page, 1);
+    await showsHarbour(page);
+    await page.keyboard.press("Escape");
+    await release(page, 0);
+    await settle(page);
+    await expect(viewer(page)).toHaveCount(0);
+    // A new press opens it as ever.
+    await opener(page, "harbour.png").click();
+    await release(page, 2);
+    await showsHarbour(page);
+  });
+
   test("#1369: a file the app can't draw as a picture keeps today's chip, with nothing to open", async ({
     page,
   }) => {
@@ -941,6 +992,28 @@ for (const size of [WIDE, PHONE]) {
         await settle(page);
         await expect(page.locator(".composer")).toHaveScreenshot(
           `composer-picture-focused-${theme}-${size.name}.png`,
+        );
+      });
+
+      test("#1394: a picture whose file is gone says so once, and stays attached", async ({
+        page,
+      }) => {
+        await open(page, theme);
+        await attachTaken(page, [HARBOUR, NOTES]);
+        await page.evaluate(() => {
+          Blob.prototype.arrayBuffer = () => Promise.reject(new Error("NotReadableError"));
+        });
+        await opener(page, "harbour.png").click();
+        const said = page.locator(".composer").getByRole("alert");
+        await expect(said).toContainText("Couldn't open harbour.png.");
+        await opener(page, "harbour.png").click();
+        await settle(page);
+        await expect(said).toHaveCount(1);
+        await expect(viewer(page)).toHaveCount(0);
+        await expect(chips(page)).toHaveCount(2);
+        await page.mouse.move(0, 0);
+        await expect(page.locator(".composer")).toHaveScreenshot(
+          `composer-picture-gone-${theme}-${size.name}.png`,
         );
       });
 

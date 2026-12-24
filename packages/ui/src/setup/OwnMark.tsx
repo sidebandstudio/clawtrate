@@ -12,7 +12,7 @@ import { CommandLine } from "../ConnectScreen.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { CheckIcon } from "../icons.tsx";
 import { clock, PhoneSheetHead } from "../PhoneCodeSheet.tsx";
-import { OWN_MARK_WORDS as W } from "./own-mark-words.ts";
+import { OWN_MARK_ROW, OWN_MARK_WORDS as W } from "./own-mark-words.ts";
 import { outcomeNote, type Note } from "./PairedDevices.tsx";
 import { PAIRED_WORDS } from "./paired-device-words.ts";
 
@@ -28,6 +28,7 @@ const halves = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
  * one. `connectedOn`: the connection it is on; null while it isn't connected, when only a sheet
  * already open shows. `told`: how many times the engine told this device of a mark; at each its own
  * mark is read again, whichever window made the code and however the connection went meanwhile.
+ * `opened`: Settings was opened for this row, so it takes the keyboard once it is there.
  */
 export function OwnMark({
   here,
@@ -35,6 +36,7 @@ export function OwnMark({
   homeId,
   connectedOn,
   told,
+  opened = false,
   announce,
 }: {
   here: string;
@@ -42,6 +44,7 @@ export function OwnMark({
   homeId: string | undefined;
   connectedOn: string | null;
   told?: number | undefined;
+  opened?: boolean;
   announce: ((text: string) => void) | null;
 }) {
   const bridge = useBridge();
@@ -145,10 +148,18 @@ export function OwnMark({
   };
 
   const mine = mark.kind === "mine";
+  const listed = connectedOn !== null && mark.kind !== "none";
+  const toRow = useRef(opened);
+  useEffect(() => {
+    if (!listed || !toRow.current) return;
+    toRow.current = false;
+    row.current?.scrollIntoView?.({ block: "center" });
+    (row.current?.querySelector("button") ?? row.current)?.focus({ preventScroll: true });
+  }, [listed]);
   return (
     <>
-      {connectedOn !== null && mark.kind !== "none" && (
-        <div className="facts settings-card" data-testid="own-mark" ref={row} tabIndex={-1}>
+      {listed && (
+        <div className="facts settings-card" data-testid={OWN_MARK_ROW} ref={row} tabIndex={-1}>
           <div className="settings-card-row pd-row">
             <span className="settings-card-text">
               <span className="settings-card-title">{mine ? W.mine(here) : W.title(here)}</span>

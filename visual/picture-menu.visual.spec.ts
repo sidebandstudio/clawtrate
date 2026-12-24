@@ -24,6 +24,15 @@ const items = (page: Page, name: string) => menu(page, name).getByRole("menuitem
 const item = (page: Page, name: string, label: string) =>
   menu(page, name).getByRole("menuitem", { name: label, exact: true });
 const viewer = (page: Page, name: string) => page.getByRole("dialog", { name });
+/** What an item couldn't do, on screen. */
+const failure = (page: Page) => page.getByTestId("picture-failed");
+const NOT_DRAWN = "Couldn't open calendar.png. The picture couldn't be drawn.";
+/** From here on the page can draw no picture into a PNG. */
+const breakDrawing = (page: Page) =>
+  page.evaluate(() => {
+    HTMLCanvasElement.prototype.getContext = (() =>
+      null) as typeof HTMLCanvasElement.prototype.getContext;
+  });
 
 async function drawn(page: Page, name: string) {
   await expect
@@ -368,6 +377,112 @@ test.describe("a picture's menu", () => {
     expect((await download).suggestedFilename()).toBe("calendar.png");
   });
 
+  test("#1412: a large photo opens in the default app, drawn as large as the host takes", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    // A photo's own detail: 2400 by 1600 pixels that no PNG makes small.
+    const whole = await page
+      .getByRole("img", { name: MINE })
+      .first()
+      .evaluate(async (img: HTMLImageElement) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 2400;
+        canvas.height = 1600;
+        const context = canvas.getContext("2d")!;
+        const pixels = context.createImageData(canvas.width, canvas.height);
+        const words = new Uint32Array(pixels.data.buffer);
+        let seed = 1;
+        for (let at = 0; at < words.length; at++) {
+          seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+          words[at] = (seed >>> 8) | 0xff000000;
+        }
+        context.putImageData(pixels, 0, 0);
+        const png = await new Promise<Blob>((done) => canvas.toBlob((blob) => done(blob!)));
+        const read = new FileReader();
+        const address = new Promise<string>((done) => {
+          read.onload = () => done(read.result as string);
+        });
+        read.readAsDataURL(png);
+        img.src = await address;
+        await img.decode();
+        return png.size;
+      });
+    expect(whole).toBeGreaterThan(5_242_880);
+    await picture(page, MINE).click({ button: "right" });
+    await item(page, MINE, "Open in default app").click();
+    await expect.poll(async () => (await host(page)).opened.length, { timeout: 15_000 }).toBe(1);
+    const [opened] = (await host(page)).opened;
+    const bytes = Buffer.from(opened!.data, "base64");
+    expect(bytes.length).toBeLessThanOrEqual(5_242_880);
+    // Its header's width and height: the photo's shape, and no smaller than it has to be.
+    const [width, height] = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+    expect(width).toBeLessThan(2400);
+    expect(width).toBeGreaterThan(1000);
+    expect(Math.abs(width / height - 1.5)).toBeLessThan(0.01);
+    await expect(failure(page)).toHaveCount(0);
+  });
+
+  test("#1412: what an item couldn't do shows on screen until the next press, in the conversation and in the view", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    await breakDrawing(page);
+    await picture(page, MINE).click({ button: "right" });
+    await item(page, MINE, "Open in default app").click();
+    await expect(failure(page)).toBeVisible();
+    await expect(failure(page)).toHaveText(NOT_DRAWN);
+    await page.keyboard.press("Shift");
+    await expect(failure(page)).toHaveCount(0);
+    await picture(page, MINE).click();
+    const more = viewer(page, MINE).getByRole("button", { name: "More" });
+    await more.click();
+    await item(page, MINE, "Open in default app").click();
+    await expect(failure(page)).toBeVisible();
+    // Over the view, not behind it.
+    const box = (await failure(page).boundingBox())!;
+    expect(
+      await page.evaluate(
+        ([x, y]) =>
+          document.elementFromPoint(x!, y!)?.closest('[data-testid="picture-failed"]') !== null,
+        [box.x + box.width / 2, box.y + box.height / 2],
+      ),
+    ).toBe(true);
+    await more.click();
+    await expect(failure(page)).toHaveCount(0);
+    await expect(menu(page, MINE)).toBeVisible();
+    // Escape closes what it says first, then the view.
+    await item(page, MINE, "Open in default app").click();
+    await expect(failure(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(failure(page)).toHaveCount(0);
+    await expect(viewer(page, MINE)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(viewer(page, MINE)).toHaveCount(0);
+  });
+
+  test("#1412: what an item couldn't do stays on screen while the person types", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    await breakDrawing(page);
+    await picture(page, MINE).click({ button: "right" });
+    await item(page, MINE, "Open in default app").click();
+    await expect(failure(page)).toBeVisible();
+    // Focus without a press, as when it is in the field already as the answer comes.
+    const field = page.getByTestId("composer-input");
+    await field.focus();
+    await page.keyboard.type("Bins on Friday");
+    await expect(field).toHaveValue("Bins on Friday");
+    await expect(failure(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(failure(page)).toHaveCount(0);
+    await expect(field).toHaveValue("Bins on Friday");
+  });
+
   test("#1385: a picture that can't be drawn into a PNG says it couldn't open it, and nothing escapes the menu", async ({
     page,
   }) => {
@@ -503,9 +618,49 @@ test.describe("a picture's menu on a phone", () => {
     await item(page, MINE, "Open in default app").tap();
     await expect.poll(async () => (await host(page)).opened.length).toBe(1);
   });
+
+  test("#1412: a tap on what an item couldn't do closes that alone", async ({ page }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    await breakDrawing(page);
+    // Over the picture, then over the large view beside it.
+    await page.locator(".sent-picture").getByRole("button", { name: "More" }).tap();
+    await item(page, MINE, "Open in default app").tap();
+    await failure(page).tap();
+    await expect(failure(page)).toHaveCount(0);
+    await expect(viewer(page, MINE)).toHaveCount(0);
+    await picture(page, MINE).tap();
+    await viewer(page, MINE).getByRole("button", { name: "More" }).tap();
+    await item(page, MINE, "Open in default app").tap();
+    await failure(page).tap();
+    await expect(failure(page)).toHaveCount(0);
+    await expect(viewer(page, MINE)).toBeVisible();
+  });
 });
 
 for (const size of [WIDE, PHONE]) {
+  test.describe(`picture menu failed ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1412: a picture that couldn't be opened says why where its menu was", async ({
+      page,
+    }) => {
+      await open(page, "pictures-sent");
+      await drawn(page, MINE);
+      await expect(page.locator(".sent-picture-loading")).toHaveCount(0);
+      await breakDrawing(page);
+      await page.getByTestId("sent-files").last().scrollIntoViewIfNeeded();
+      await page.locator(".sent-picture").getByRole("button", { name: "More" }).click();
+      await item(page, MINE, "Open in default app").click();
+      await expect(failure(page)).toHaveText(NOT_DRAWN);
+      const box = (await failure(page).boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(8);
+      expect(box.x + box.width).toBeLessThanOrEqual(size.width - 8);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`picture-menu-failed-dark-${size.name}.png`);
+    });
+  });
+
   for (const theme of [...THEMES].reverse()) {
     test.describe(`picture menu ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));

@@ -1,10 +1,23 @@
 // With a team, what the engine says this person can't do with a bot, and who sent a message: read
 // from the record's own fields (`cantChat`, `from`), never from a role. A chat's are in its menu's
 // one list (`task-menu.ts`). With one person nothing here applies.
-import type { Bot, BotHome, ClawtrateState, PersonShown, Transcript } from "@clawtrate/core";
+import type {
+  Bot,
+  BotHome,
+  ClawtrateState,
+  ConnectionState,
+  PersonShown,
+  Transcript,
+} from "@clawtrate/core";
 
 /** Whether the bot takes a new chat, or a message, of this person's. */
 export const takesChats = (bot: Pick<Bot, "cantChat">): boolean => bot.cantChat !== true;
+
+/** Whether a new chat with it may be started from here: never on a device nobody marked. */
+export const startsChats = (
+  { onlyReads }: Pick<ConnectionState, "onlyReads">,
+  bot: Pick<Bot, "cantChat">,
+): boolean => onlyReads !== true && takesChats(bot);
 
 /** Why it takes none, in the engine's own words. */
 export const CANT_ASK_WORDS =
@@ -35,10 +48,14 @@ export const makesBotsSomewhere = (
 
 /**
  * Whether Settings lists what every bot used and what is allowed without asking: not where the
- * engine tells this person nothing of a plan's use, or lets them make no bot.
+ * engine tells this person nothing of a plan's use, or lets them make no bot. A device nobody marked
+ * makes none and is told both.
  */
-export const runsBots = (state: Pick<ClawtrateState, "bots" | "cantMakeBots" | "usage">): boolean =>
-  makesBots(state) && !state.usage?.limits.providers.some((each) => each.notTold === true);
+export const runsBots = (
+  state: Pick<ClawtrateState, "bots" | "cantMakeBots" | "usage" | "connection">,
+): boolean =>
+  (state.connection.onlyReads === true || makesBots(state)) &&
+  !state.usage?.limits.providers.some((each) => each.notTold === true);
 
 /** Who sent a message that is someone else's, by name where it is known; null for one's own. */
 export const sentBy = (from: PersonShown | undefined): string | null =>

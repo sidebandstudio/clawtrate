@@ -1109,7 +1109,7 @@ describe("notifications to a closed device", () => {
     expect(words.open(by.answers!.brief!)).toBe("Wants to run a command");
   });
 
-  it("#3617: on a team, an approval goes only to those who may allow it, a question to everyone who may answer it, and neither to a device the owner has yet to mark", async () => {
+  it("#3617: on a team, an approval goes only to those who may allow it, a question to the person whose chat it is, and neither to a device the owner has yet to mark", async () => {
     const sender = await standInSender();
     const home = join(tempDir("engine-push-"), "home");
     const first = await engineWith([], { pushUrl: sender.url, home });
@@ -1146,11 +1146,11 @@ describe("notifications to a closed device", () => {
     const member = await connect(second.engine.port);
     member.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: other.token });
     await until(member, (frame) => frame.t === "welcome");
-    /** Who is told of the next request, in `by`'s turn, once as many were as should be. */
+    /** Who is told of the next request, in a chat of `by`'s, once as many were as should be. */
     const told = async (count: number, by = second.me) => {
-      const taskId = await newTask(second.me, botId);
+      const taskId = await newTask(by, botId);
       await command(by, "message.send", { taskId, text: "Hi" });
-      await eventOf(second.me, taskId, "request.changed");
+      await eventOf(by, taskId, "request.changed");
       await sender.received((sent += count));
       await settle();
       return parsed(sender)
@@ -1158,12 +1158,11 @@ describe("notifications to a closed device", () => {
         .map((body) => body.address)
         .sort();
     };
-    expect(await told(3)).toEqual(["manager", "marked", "nobody"]);
+    expect(await told(2)).toEqual(["manager", "marked"]);
     // The use of this Mac isn't a Manager's to allow.
-    expect(await told(2)).toEqual(["marked", "nobody"]);
-    // Nor is a question a Member's to answer, but for one in a turn their own message started.
-    expect(await told(3)).toEqual(["manager", "marked", "nobody"]);
-    expect(await told(4, member)).toEqual(["manager", "marked", "member", "nobody"]);
+    expect(await told(1)).toEqual(["marked"]);
+    expect(await told(1)).toEqual(["marked"]);
+    expect(await told(1, member)).toEqual(["member"]);
   });
 
   it("#3617: on a team, a card of real work from Slack or Discord goes only to the person who sent it", async () => {
@@ -1207,7 +1206,7 @@ describe("notifications to a closed device", () => {
         .map((body) => body.address)
         .sort();
     };
-    expect(await told("typed", 4)).toEqual(["kit", "marked", "nobody", "noor"]);
+    expect(await told("typed", 3)).toEqual(["kit", "marked", "noor"]);
     // The same turn, once its message is one the owner sent from their private chat there.
     db.prepare(
       `INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id, sender_id,

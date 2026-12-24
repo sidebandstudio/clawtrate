@@ -31,6 +31,7 @@
 }
 
 .md-diagram-actions {
+  container: diagram-actions / inline-size;
   position: relative;
   margin-top: 4px;
 }
@@ -93,6 +94,14 @@
   font: inherit;
   font-size: var(--text-sm);
   cursor: zoom-in;
+}
+
+/* Too narrow for both on one line: under Source, never over it. */
+@container diagram-actions (max-width: 170px) {
+  .md-diagram-larger {
+    position: static;
+    margin-top: 4px;
+  }
 }
 
 .md-diagram-larger:hover {

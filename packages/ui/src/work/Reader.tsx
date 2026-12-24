@@ -28,6 +28,7 @@ import { Markdown } from "../Markdown.tsx";
 import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
+import { useExactCopy } from "./exact-copy.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
@@ -42,7 +43,14 @@ import {
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
-import { drawnKind, drawnPdf, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
+import {
+  drawnKind,
+  drawnPdf,
+  hasPreview,
+  kindScope,
+  sourceWhy,
+  WorkspaceKind,
+} from "./WorkspaceKind.tsx";
 import { ArtifactBodyView } from "./ArtifactReader.tsx";
 import { ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
 import { headPdfControls, reopenedZoom, zoomAfter, zoomKey, type Zoom } from "./pdf-view.ts";
@@ -286,7 +294,15 @@ export function Reader({
   const sourceStep = transcript && source.kind === "task" ? fileSource(transcript, path) : null;
 
   const kind = shown?.kind ?? null;
-  const drawn = useMemo(() => drawnKind(name, shown), [name, shown]);
+  const kindPhase = useMemo(() => drawnKind(name, shown), [name, shown]);
+  // A drawing this device couldn't draw is its text, under the line that says so.
+  const [undrawn, setUndrawn] = useState<typeof kindPhase>(null);
+  const failed = undrawn !== null && undrawn === kindPhase;
+  const drawn = failed ? null : kindPhase;
+  const why = useMemo(
+    () => (failed ? ARTIFACT_WORDS.pictureNotDrawn : drawn ? null : sourceWhy(name, shown)),
+    [failed, drawn, name, shown],
+  );
   // A PDF the reader sent whole is drawn by the viewer a handed-over PDF is, until it can't be:
   // then it is the file nothing here draws, with Save, as before.
   const pdf = useMemo(() => drawnPdf(name, held), [name, held]);
@@ -377,8 +393,9 @@ export function Reader({
     } else {
       const body = bodyRef.current?.querySelector(".code-view, .reader-preview");
       if (body) selectContents(body);
-      setActionNote("Couldn't copy. The text is selected.");
-      announce("Couldn't copy. The text is selected.");
+      const said = body ? "Couldn't copy. The text is selected." : "Couldn't copy.";
+      setActionNote(said);
+      announce(said);
     }
   };
   const bytes = shown?.data ?? held?.data ?? null;
@@ -596,7 +613,13 @@ export function Reader({
               now={now}
             />
           ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
-            <WorkspaceKind phase={drawn} name={name} view={current} wrap={tools.wrap} />
+            <WorkspaceKind
+              phase={drawn}
+              name={name}
+              view={current}
+              wrap={tools.wrap}
+              onCannotDraw={() => setUndrawn(drawn)}
+            />
           ) : kind === "text" && markdownWhy ? (
             <>
               <p className="reader-why artifact-cut" data-testid="artifact-source-only">
@@ -614,7 +637,14 @@ export function Reader({
               />
             </div>
           ) : kind === "text" ? (
-            <CodeView text={shown.text ?? ""} wrap={tools.wrap} />
+            <>
+              {why !== null && (
+                <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+                  {why}
+                </p>
+              )}
+              <CodeView text={shown.text ?? ""} wrap={tools.wrap} />
+            </>
           ) : (
             <MediaView
               shown={shown}
@@ -814,8 +844,14 @@ export function CodeView({
   lines?: Line[] | undefined;
 }) {
   const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
+  const viewRef = useExactCopy(text);
   return (
-    <pre className="code-view" data-wrap={wrap} data-highlighted={pieces ? true : undefined}>
+    <pre
+      ref={viewRef}
+      className="code-view"
+      data-wrap={wrap}
+      data-highlighted={pieces ? true : undefined}
+    >
       {lines.map((line, index) => (
         <span className="code-line" key={index}>
           <span className="ln" aria-hidden="true">

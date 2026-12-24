@@ -159,6 +159,7 @@ async function engineAt(
   agents: ScriptedAgent[] = [],
   named: string[] = [],
   remoteTurns = true,
+  computer?: { host: string; os: string; arch: string },
 ) {
   const adapter = (signedIn: boolean): AgentAdapter => ({
     kind: "scripted",
@@ -182,6 +183,7 @@ async function engineAt(
     ]),
     env: {},
     clock,
+    ...(computer && { computer }),
   });
   onTestFinished(() => running.close());
   return { running, clock, me: await owner(running.port) };
@@ -1296,13 +1298,18 @@ describe("after a machine is removed", () => {
     await (await engineAt(engineHome)).running.close();
     const after = new DatabaseSync(join(engineHome, "record.sqlite"), { readOnly: true });
     onTestFinished(() => after.close());
-    // Nothing has looked at a subscription yet at a start, so none is known to be signed in.
     expect(
       after.prepare("SELECT works_on, subscription_chosen FROM bots WHERE id = ?").get(botId),
     ).toEqual({ works_on: null, subscription_chosen: 0 });
+    // Neither computer's name is known here.
+    expect(after.prepare("SELECT text FROM messages").all()).toEqual([
+      {
+        text: "Pip is back on the computer your bots live on. Its instructions, memory and routines may have been changed on the other computer. Check them before you choose a subscription.",
+      },
+    ]);
   });
 
-  it("F-710 a bot with no subscription chosen here, or one no longer signed in, starts nothing, and its waiting message stays bound", async () => {
+  it("F-710 #2531: a bot back from a machine starts nothing until a subscription is chosen here, one chosen before included, and its waiting message stays bound", async () => {
     const engineHome = join(tempDir("engine-home-"), "home");
     const agents: ScriptedAgent[] = [];
     const start = () => engineAt(engineHome, agents);
@@ -1408,7 +1415,13 @@ describe("after a machine is removed", () => {
     });
     expect(await update("codex")).toMatchObject({ ok: true });
 
-    // Otto works on this engine from its next task.
+    // Otto works on this engine once its subscription, still signed in here, is chosen again.
+    const chosen = { botId: otto.botId, subscription: "codex" };
+    expect(await command(me, "message.send", { taskId: otto.taskId, text: "Go" })).toMatchObject({
+      ok: false,
+      reason: "Otto needs a subscription chosen here before it can work.",
+    });
+    expect(await command(me, "bot.update", chosen)).toMatchObject({ ok: true });
     await command(me, "message.send", { taskId: otto.taskId, text: "Go" });
     await vi.waitFor(async () =>
       expect(await turns(me, otto.taskId)).toMatchObject([{ status: "finished" }]),
@@ -1433,11 +1446,89 @@ describe("after a machine is removed", () => {
     expect(agents).toHaveLength(2);
   });
 
+  it("#2531: a bot back from a removed computer says so once in its chat, and its routines and its copy wait with it for a subscription", async () => {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const agents: ScriptedAgent[] = [];
+    const computer = { host: "studio.local", os: "macOS", arch: "arm64" };
+    const start = () => engineAt(engineHome, agents, [], true, computer);
+    const first = await start();
+    const joined = await joinWith(
+      first.running.port,
+      await codeOf(first.me, "machine.code.create"),
+    );
+    const machineId = (joined.frame as { machine: { id: string } }).machine.id;
+    const { botId } = await newBot(first.me, "Otto");
+    const { tasks } = await shellOf(first.me);
+    const taskId = tasks.find((task) => task.isMain)!.id as string;
+    const created = await command(first.me, "checkin.create", {
+      botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "cron", expression: "0 * * * *", timeZone: "UTC" },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    await first.running.close();
+    const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+    db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(machineId, botId);
+    db.close();
+
+    let at = await start();
+    const shown = async () => {
+      at.me.send({ t: "follow", stream: "task", taskId });
+      const task = await until(
+        at.me,
+        (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
+      );
+      at.me.send({ t: "unfollow", stream: "task", taskId });
+      return (task.messages as Frame[]).map(({ role, text }) => [role, text]);
+    };
+    const bots = async () => (await shellOf(at.me)).bots;
+    expect(await shown()).toEqual([]);
+    expect(await ask(at.me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    const back = [
+      "system",
+      `Otto is back on studio. Its instructions, memory and routines may have been changed on ${NAME}. Check them before you choose a subscription.`,
+    ];
+    expect(await shown()).toEqual([back]);
+    expect(await bots()).toMatchObject([{ id: botId, needsSubscription: true }]);
+
+    // One due, then one missed by hours: both wait for the subscription, and neither is a miss.
+    at.clock.advance(3_600_000);
+    at.clock.advance(5 * 3_600_000 + 30 * 60_000);
+    const { value } = await ask(at.me, "read", "checkin.runs", { checkInId });
+    const statuses = (value as { runs: Frame[] }).runs.map((run) => run.status);
+    expect(statuses.length).toBeGreaterThan(1);
+    expect(new Set(statuses)).toEqual(new Set(["skipped-no-subscription"]));
+
+    expect(await command(at.me, "bot.duplicate", { botId, name: "Rue" })).toMatchObject({
+      ok: true,
+    });
+    await vi.waitFor(async () =>
+      expect(await bots()).toContainEqual(
+        expect.objectContaining({ name: "Rue", status: "ready", needsSubscription: true }),
+      ),
+    );
+
+    // Said once, over a restart too, and nothing ran.
+    await at.running.close();
+    at = await start();
+    expect(await shown()).toEqual([back]);
+    expect(agents).toEqual([]);
+    expect(await command(at.me, "bot.update", { botId, subscription: "codex" })).toMatchObject({
+      ok: true,
+    });
+    expect(await command(at.me, "message.send", { taskId, text: "Go" })).toMatchObject({
+      ok: true,
+    });
+    await vi.waitFor(() => expect(agents).toHaveLength(1));
+  });
+
   const shellOf = async (me: Peer) => {
     me.send({ t: "follow", stream: "shell" });
     const shell = await until(me, (frame) => frame.t === "shell");
     me.send({ t: "unfollow", stream: "shell" });
-    return shell as Frame & { bots: Frame[]; machines?: Frame[]; subscriptions: Frame[] };
+    return shell as Frame &
+      Record<"bots" | "tasks" | "subscriptions", Frame[]> & { machines?: Frame[] };
   };
 
   /**

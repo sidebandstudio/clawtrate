@@ -1,6 +1,6 @@
 // A new bot's chat opens on a stand-in at the bot's own key until the engine lists its main
 // conversation under its own id (#3784): the stand-in's draft follows it there, its words, files and
-// passages, and is never written over a draft kept there already.
+// passages, and goes under a draft kept there already.
 import { describe, expect, it } from "vitest";
 import { followDraft } from "../src/Composer.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
@@ -61,13 +61,24 @@ describe("#3784: a new bot's stand-in draft follows its main conversation", () =
     expect(quotesAt(listed)).toHaveLength(1);
   });
 
-  it("never writes over a draft the listed conversation already keeps", () => {
+  it("goes under a draft the listed conversation already keeps, and nothing of either is lost", () => {
     const { scope, gatewayId } = engine();
     writeDraft(`${scope}|${STAND_IN}`, "Water the beds");
     writeDraft(`${scope}|${LISTED}`, "Pick the beans");
+    const [first, second] = [FILE, { ...FILE, key: "host-2" }];
+    keepFiles(scope, STAND_IN, [first]);
+    keepFiles(scope, LISTED, [second]);
+    addQuote({ gatewayId, taskKey: STAND_IN }, PASSAGE);
+    addQuote({ gatewayId, taskKey: LISTED }, { ...PASSAGE, text: "Right: beans." });
     expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(false);
-    expect(readDraft(`${scope}|${LISTED}`)).toBe("Pick the beans");
-    expect(readDraft(`${scope}|${STAND_IN}`)).toBe("Water the beds");
+    expect(readDraft(`${scope}|${LISTED}`)).toBe("Pick the beans\n\nWater the beds");
+    expect(keptFilesOf(scope, LISTED)).toEqual([second, first]);
+    expect(quotesAt({ gatewayId, taskKey: LISTED }).map((each) => each.text)).toEqual([
+      "Right: beans.",
+      PASSAGE.text,
+    ]);
+    expect(readDraft(`${scope}|${STAND_IN}`)).toBe("");
+    expect(keptFilesOf(scope, STAND_IN)).toEqual([]);
   });
 
   it("moves nothing from an empty stand-in, or to the same key", () => {

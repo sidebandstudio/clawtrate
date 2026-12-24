@@ -13,7 +13,7 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { LINK_WORDS } from "../src/chat-links.ts";
@@ -24,6 +24,12 @@ import { useSelection } from "../src/selection.ts";
 import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
 import type { NeedsYouRow } from "../src/needs-you/words.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
+
+// No page here: what goes over the window is drawn in place, in a "portal" of its own.
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: ReactNode) => createElement("portal", null, children),
+}));
 
 setUpRailWorld();
 
@@ -190,6 +196,8 @@ function scriptedHost(first: ClawtrateState) {
 const waitingShown: (string | null)[] = [];
 /** The sidebar is inert, as under the Work drawer or a whole-window file. Read as Rail draws. */
 let railInert = false;
+/** The window shows one pane at a time, as on a phone. */
+let railOnePane = false;
 
 function RailOnState() {
   const state = useClawtrateState();
@@ -204,7 +212,7 @@ function RailOnState() {
     connection: state.connection,
     catchingUp: false,
     selection,
-    onePane: false,
+    onePane: railOnePane,
     onOpen: () => {},
     onShowList: () => {},
     onShowWaiting: (only: NeedsYouRow | null) => {
@@ -335,6 +343,7 @@ describe("A chat link taken while another computer connects", () => {
     page.clear();
     waitingShown.length = 0;
     railInert = false;
+    railOnePane = false;
     vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: unknown) => {
       page.set(type, (page.get(type) ?? new Set()).add(listener as EventListener));
     });
@@ -846,5 +855,70 @@ describe("A chat link taken while another computer connects", () => {
     await app.step(windowOn("here", "connected", null, 4));
     await app.settle();
     expect(app.said()).toBe("");
+  });
+
+  it("#4977: in one pane, a link's wait and its offer are each said once, and one offered under Work as Work closes", async () => {
+    railOnePane = true;
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, TASK_LINK);
+    await app.settle();
+    expect(app.said()).toBe(WAITING);
+    // The announcer floats with the line, outside a sidebar that isn't drawn beside a chat.
+    const floating = app.tree.root.findAll((node) => node.type === "portal");
+    expect(
+      floating.flatMap((card) =>
+        card.findAllByProps({ className: "visually-hidden", role: "status" }),
+      ),
+    ).toHaveLength(1);
+    const line = () =>
+      app.tree.root.findAllByProps({ "data-testid": "rail-notice" })[0]!.props.role;
+    expect(line(), "the wait's line").toBeUndefined();
+    await app.wait(2000);
+
+    // Work covers the chat, and Studio connects under it.
+    await touch();
+    railInert = true;
+    await app.step(windowOn("here", "connected"));
+    await app.settle();
+    expect(app.notices()).toEqual([READY]);
+    expect(app.said(), "not where it can't be heard").toBe("");
+    expect(line(), "the offer's line").toBeUndefined();
+
+    railInert = false;
+    await app.step(windowOn("here", "connected", null, 2));
+    await app.settle();
+    expect(app.said()).toBe(LINK_WORDS.ready("Studio"));
+    await app.wait(2000);
+    await app.step(windowOn("here", "connected", null, 3));
+    await app.settle();
+    expect(app.said()).toBe("");
+  });
+
+  it("#4977: a newer link that waits for another computer is said, and so is a link's wait after one was dismissed", async () => {
+    // Lab said its engine's id before, and is offline now.
+    const state = windowOn("here", "connecting", "connecting");
+    const app = await launch({
+      ...state,
+      botHomes: state.botHomes!.map((home) =>
+        home.id === "lab" ? { ...home, gatewayId: LAB } : home,
+      ),
+    });
+    await app.link(1, TASK_LINK);
+    await app.settle();
+    expect(app.said()).toBe(WAITING);
+    await app.wait(2000);
+
+    await app.link(2, link(LAB, "text=Second"));
+    await app.settle();
+    expect(app.notices()).toEqual([LINK_WORDS.waiting("Lab")]);
+    expect(app.said()).toBe(LINK_WORDS.waiting("Lab"));
+    await app.wait(2000);
+
+    await app.press("Dismiss notice");
+    expect(app.notices()).toEqual([]);
+    await app.link(3, TASK_LINK);
+    await app.settle();
+    expect(app.notices()).toEqual([WAITING]);
+    expect(app.said()).toBe(WAITING);
   });
 });

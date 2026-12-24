@@ -28,14 +28,22 @@ export async function say(who: Peer, key: string, text: string) {
 /**
  * The same engine with a team: the owner's app, and Sam's, a Member or a Manager, whose own chat is
  * `own`. With `asks` false the bot's program can't be held to ask first, so no Member can use it.
+ * `before` is a message in the owner's chat from a device nobody marked, sent before the team.
  */
-export async function team(asks = true, role: "member" | "manager" = "member") {
+export async function team(asks = true, role: "member" | "manager" = "member", before?: string) {
   const { e, me, botId, key } = await alone();
   me.client.stop();
   await e.close();
   const path = join(e.home, "record.sqlite");
   const record = testRecord(path);
   const db = new DatabaseSync(path);
+  if (before !== undefined) {
+    const { at } = db.prepare("SELECT max(occurred_at) AS at FROM events").get() as { at: number };
+    record.commit({
+      ...{ id: "before", kind: "message.send", payload: { taskId: key, text: before } },
+      ...{ at: at + 1, from: { allowed: "manage", owner: false } },
+    });
+  }
   addPerson(db, "sam", role);
   const credential = addDevice(record, db, "sam", [
     "read",
@@ -43,7 +51,7 @@ export async function team(asks = true, role: "member" | "manager" = "member") {
     ...(role === "manager" ? (["manage"] as const) : []),
   ]);
   /** One of the owner's kind of devices, from before the team, that nobody was given. */
-  const unmarked = addDevice(record, db, null, ["read", "operate"]);
+  const unmarked = addDevice(record, db, null, ["read", "operate", "manage"]);
   db.close();
   record.close();
   const agent = { clock: { sleep }, capabilities: { asksEveryTime: asks } };

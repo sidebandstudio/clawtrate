@@ -15,10 +15,12 @@ import {
   type TurnFailure,
 } from "@clawtrate/agents";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   carriedOnLine,
+  type EngineRecord,
   FRESH_CONVERSATION_LINE,
   SESSION_IDLE_MS,
   startEngine,
@@ -34,7 +36,7 @@ import {
   HISTORY_OPEN,
   taskHandoff,
 } from "../src/turns/handoff.ts";
-import { createTask, taskIdOf, testRecord } from "./helpers.ts";
+import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
@@ -642,6 +644,10 @@ describe("a handoff's quoted words", () => {
 });
 
 describe("a handoff's budget", () => {
+  type Commit = (
+    kind: string,
+    payload: Record<string, unknown>,
+  ) => ReturnType<EngineRecord["commit"]>;
   /** Text heavy in combining marks: each grapheme is a letter and twenty marks, 21 code units. */
   const heavy = (graphemes: number) => `e${"\u0301".repeat(20)} `.repeat(graphemes);
 
@@ -679,13 +685,21 @@ describe("a handoff's budget", () => {
     expect(cutUnits("short", 10)).toBe("short");
   });
 
-  it("F-723: keeps a person's opening request past the messages read, read on its own", () => {
-    const record = testRecord();
+  /**
+   * What a handoff gives in a task opened by a person's request, given to its program and answered,
+   * then `exchanges` more of a person's message and the bot's reply, each given, before a person's
+   * message not yet given. `first` commits what comes before the opening. The opening and the
+   * newest exchange go through the engine, so the replies these checks look for belong to a turn.
+   * The exchanges between go into the record's file directly, with no turns: committed one by one,
+   * they took over 15 seconds in all on a busy runner, and these checks don't need their turns.
+   */
+  function longTask(exchanges: number, first?: (commit: Commit, taskId: string) => void) {
+    const path = recordPath();
+    const record = testRecord(path);
     const taskId = taskIdOf(createTask(record));
     let at = 2000;
-    const commit = (kind: string, payload: Record<string, unknown>) =>
-      record.commit({ id: `c-${++at}`, kind, payload, at });
-    /** A person's message and the bot's reply, each given to the program. */
+    const commit: Commit = (kind, payload) => record.commit({ id: `c-${++at}`, kind, payload, at });
+    /** A person's message and the bot's reply in its turn, each given to the program. */
     const exchange = (text: string, reply: string) => {
       const sent = commit("message.send", { taskId, text });
       const turnId = String(
@@ -696,15 +710,37 @@ describe("a handoff's budget", () => {
       commit("turn.message", { turnId, messageId: `b-${at}`, text: reply, whole: true });
       commit("turn.end", { turnId, status: "finished" });
     };
+    first?.(commit, taskId);
     exchange("Plan the bakery's Saturday orders", "On it.");
-    for (let index = 0; index < HANDOFF_READ_MESSAGES / 2 + 5; index++) {
-      exchange(`Update ${index}`, `Noted ${index}.`);
+    const db = new DatabaseSync(path);
+    try {
+      let ordinal = Number(
+        db.prepare("SELECT max(ordinal) AS last FROM messages WHERE task_id = ?").get(taskId)?.last,
+      );
+      const put = db.prepare(
+        `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      db.exec("BEGIN");
+      for (let index = 0; index < exchanges - 1; index++) {
+        at += 5;
+        put.run(`p-${index}`, taskId, "person", `Update ${index}`, "sent", at, ++ordinal, at);
+        put.run(`b-${index}`, taskId, "bot", `Noted ${index}.`, "whole", at, ++ordinal, null);
+      }
+      db.exec("COMMIT");
+    } finally {
+      db.close();
     }
+    exchange(`Update ${exchanges - 1}`, `Noted ${exchanges - 1}.`);
     const last = commit("message.send", { taskId, text: "What is this task for?" });
     const before = String(
       last.events.find((event) => event.kind === "message.sent")?.payload.messageId,
     );
-    const handed = taskHandoff(record, { taskId, before, timeZone: "UTC", readTask: true })!;
+    return taskHandoff(record, { taskId, before, timeZone: "UTC", readTask: true })!;
+  }
+
+  it("F-723: keeps a person's opening request past the messages read, read on its own", () => {
+    const handed = longTask(HANDOFF_READ_MESSAGES / 2 + 5);
     expect(handed).toContain("Plan the bakery's Saturday orders");
     // Kept first, ahead of the newest, with the newest kept too and those between left out.
     expect(handed.indexOf("Plan the bakery's")).toBeLessThan(handed.indexOf("Noted 104."));
@@ -712,38 +748,95 @@ describe("a handoff's budget", () => {
     expect(handed).not.toContain("What is this task for?");
   });
 
+  it.each(["another bot", "a routine the bot made"])(
+    "#2838: keeps the first message of a task opened by %s, as a person's, among the messages read and past them",
+    (opener) => {
+      const path = recordPath();
+      const record = testRecord(path);
+      let at = 2000;
+      const commit = (kind: string, payload: Record<string, unknown>) => {
+        const result = record.commit({ id: `c-${++at}`, kind, payload, at });
+        expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+        return result.events;
+      };
+      const ask = "Plan the bakery's Saturday orders";
+      let opened;
+      if (opener !== "another bot") {
+        // Scheduled from a task of its own, each run a new task.
+        const from = commit("task.create", { botId: "bot-1" })[0]!.taskId!;
+        const asked = commit("message.send", { taskId: from, text: "Remind yourself." });
+        commit("turn.begin", {
+          turnId: asked.find((event) => event.kind === "message.sent")!.payload.startsTurn,
+        });
+        const made = commit("checkin.schedule", {
+          botId: "bot-1",
+          taskId: from,
+          name: "Orders",
+          text: ask,
+          target: "new-task",
+          schedule: { kind: "every", ms: 3_600_000 },
+        });
+        const checkIn = made.find((event) => event.kind === "checkin.created")!.payload.checkIn;
+        opened = commit("checkin.run", { checkInId: (checkIn as { id: string }).id });
+      } else {
+        const db = new DatabaseSync(path);
+        db.prepare(
+          `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+           VALUES ('ada', 'Ada', 'null', 'codex', 'full', 0, 'ready')`,
+        ).run();
+        db.close();
+        const from = commit("task.create", { botId: "ada" })[0]!.taskId;
+        const startedBy = { botId: "ada", taskId: from };
+        opened = commit("task.start", { botId: "bot-1", text: ask, startedBy });
+      }
+      const first = opened.find((event) => event.kind === "message.sent")!;
+      const taskId = first.taskId!;
+      const answer = (events: typeof opened, reply: string) => {
+        const turnId = events.find((event) => event.kind === "message.sent")!.payload.startsTurn;
+        commit("turn.begin", { turnId });
+        commit("turn.hand", { turnId, told: [] });
+        commit("turn.message", { turnId, messageId: `b-${at}`, text: reply, whole: true });
+        commit("turn.end", { turnId, status: "finished" });
+      };
+      answer(opened, "On it.");
+      const handed = () =>
+        taskHandoff(record, { taskId, before: "none", timeZone: "UTC", readTask: true })!;
+      const long = "and more words ".repeat(220);
+      for (let index = 0; index < 8; index++)
+        answer(commit("message.send", { taskId, text: `Update ${index}` }), long);
+      expect(handed()).toContain("are left out here");
+      expect(handed().split(ask)).toHaveLength(2);
+      for (let index = 8; index < HANDOFF_READ_MESSAGES / 2 + 5; index++)
+        answer(commit("message.send", { taskId, text: `Update ${index}` }), `Noted ${index}.`);
+      const later = handed();
+      expect(later.indexOf(ask)).toBeGreaterThan(-1);
+      expect(later.indexOf(ask)).toBeLessThan(later.indexOf("Noted 104."));
+      expect(later.length).toBeLessThanOrEqual(HANDOFF_MAX_CHARS);
+    },
+  );
+
+  it("#2838: a task's first message is not kept for being first when it is the bot's own", () => {
+    const entries = Array.from({ length: 30 }, (_, index) => ({
+      id: `m${index}`,
+      who: index === 0 ? "You" : "The person",
+      text: index === 0 ? "Good morning." : "and more words ".repeat(220),
+      at: Date.UTC(2026, 11, 14, 8, index),
+      files: [],
+    }));
+    const parts = { intro: "", files: [], moreFiles: false, timeZone: "UTC", readTask: true };
+    expect(buildHandoff({ ...parts, entries, earlier: false })).not.toContain("Good morning.");
+  });
+
   it("F-723: hands the opening request over once when it is also the first message read", () => {
-    const record = testRecord();
-    const taskId = taskIdOf(createTask(record));
-    let at = 2000;
-    const commit = (kind: string, payload: Record<string, unknown>) =>
-      record.commit({ id: `c-${++at}`, kind, payload, at });
-    const exchange = (text: string, reply: string) => {
-      const sent = commit("message.send", { taskId, text });
-      const turnId = String(
-        sent.events.find((event) => event.kind === "message.sent")?.payload.startsTurn,
-      );
-      commit("turn.begin", { turnId });
-      commit("turn.hand", { turnId, told: [] });
-      commit("turn.message", { turnId, messageId: `b-${at}`, text: reply, whole: true });
-      commit("turn.end", { turnId, status: "finished" });
-    };
     // A chat brought over from another app, then its line, just before the messages read.
-    const brought = commit("import.messages", {
-      taskId,
-      entries: [{ type: "message", source: "s1", role: "person", text: "Old chat", at: 1000 }],
-      line: { importId: "i1", product: "openclaw" },
+    const handed = longTask(HANDOFF_READ_MESSAGES / 2 - 1, (commit, taskId) => {
+      const brought = commit("import.messages", {
+        taskId,
+        entries: [{ type: "message", source: "s1", role: "person", text: "Old chat", at: 1000 }],
+        line: { importId: "i1", product: "openclaw" },
+      });
+      expect(brought.receipt.status).toBe("accepted");
     });
-    expect(brought.receipt.status).toBe("accepted");
-    exchange("Plan the bakery's Saturday orders", "On it.");
-    for (let index = 0; index < HANDOFF_READ_MESSAGES / 2 - 1; index++) {
-      exchange(`Update ${index}`, `Noted ${index}.`);
-    }
-    const last = commit("message.send", { taskId, text: "What is this task for?" });
-    const before = String(
-      last.events.find((event) => event.kind === "message.sent")?.payload.messageId,
-    );
-    const handed = taskHandoff(record, { taskId, before, timeZone: "UTC", readTask: true })!;
     expect(handed.split("Plan the bakery's Saturday orders")).toHaveLength(2);
     expect(handed).toContain("Noted 98.");
     expect(handed).not.toContain("Old chat");
