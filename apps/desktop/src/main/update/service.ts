@@ -47,6 +47,8 @@ export interface UpdateServiceOptions {
   /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
   signedFeedKeys?: readonly string[];
   quitAfterLaunch?: () => void;
+  /** Whether installing asks for an administrator's password: then nothing installs by itself. */
+  asksPassword?: () => boolean;
   loopbackHttpForTests?: LoopbackHttpForTests;
 }
 
@@ -277,6 +279,28 @@ export class DesktopUpdateService {
     }
   }
 
+  /**
+   * Whether the update there is installs with no press once the Mac is idle: what `installIfIdle`
+   * goes by, and what a snapshot says as `installsByItself`. A version that began once, in this run
+   * or an earlier one, is left for Restart to Update.
+   */
+  private installsByItself(at: DesktopUpdateSnapshot): boolean {
+    const { state, install, idleInstall, backgroundDownload, lastAttempt } = at;
+    if (state.kind !== "offered" && state.kind !== "downloading" && state.kind !== "verified")
+      return false;
+    if (!idleInstall || !backgroundDownload || !this.installs) return false;
+    if (state.kind === "verified" && install.kind !== "restart-available") return false;
+    if (this.idleTried === state.version || lastAttempt?.target === state.version) return false;
+    return this.options.asksPassword?.() !== true;
+  }
+
+  /** The snapshot with what follows from the rest of it. */
+  private complete(snapshot: DesktopUpdateSnapshot): DesktopUpdateSnapshot {
+    const rest = this.withNotes(snapshot);
+    delete rest.installsByItself;
+    return this.installsByItself(rest) ? { ...rest, installsByItself: true } : rest;
+  }
+
   private publish(state: DesktopUpdateState) {
     let install = idleCapability(this.options.installer);
     if (state.kind === "verified") install = this.pendingInstall ?? install;
@@ -299,7 +323,7 @@ export class DesktopUpdateService {
       install = { kind: "unavailable-in-this-build", reason: "artifact-changed" };
       state = { kind: "failed", stage: "download", reason: "artifact-changed", retry: "check" };
     }
-    this.snapshot = this.withNotes({
+    this.snapshot = this.complete({
       ...this.snapshot,
       state,
       install,
@@ -314,7 +338,7 @@ export class DesktopUpdateService {
 
   /** The same state and install with a new fact beside them, such as the last check's time. */
   private republish() {
-    this.snapshot = this.withNotes({ ...this.snapshot, revision: this.snapshot.revision + 1 });
+    this.snapshot = this.complete({ ...this.snapshot, revision: this.snapshot.revision + 1 });
     try {
       this.options.changed(this.snapshot);
     } catch {
@@ -699,20 +723,18 @@ export class DesktopUpdateService {
   }
 
   /**
-   * Restart to Update with no press and no dialog, while the person's switch and background
-   * downloads are on, a downloaded update waits and `idle` holds: `idle` is read again just before
-   * the update goes to macOS. A version that began once, in this run or an earlier one, is left for
-   * Restart to Update.
+   * Restart to Update with no press and no dialog, while a downloaded update waits that
+   * `installsByItself`, and `idle` holds: `idle` is read again just before the update goes to macOS.
    */
   async installIfIdle(
     idle: () => Promise<boolean>,
     working: () => "keep" | undefined,
   ): Promise<void> {
-    const { state, install, idleInstall, backgroundDownload, lastAttempt } = this.get();
+    const at = this.get();
+    const { state, install } = at;
     if (this.closed || this.idleLook || this.restarting || this.switching || this.work) return;
-    if (!idleInstall || !backgroundDownload || state.kind !== "verified") return;
+    if (state.kind !== "verified" || !this.installsByItself(at)) return;
     if (install.kind !== "restart-available" || install.offerId !== state.offerId) return;
-    if (this.idleTried === state.version || lastAttempt?.target === state.version) return;
     // A look that fails holds the update, as a condition would; the next minute looks again.
     const holds = () => idle().catch(() => false);
     const look = (async () => {
@@ -720,7 +742,10 @@ export class DesktopUpdateService {
       this.idleTried = state.version;
       await this.restart(state.offerId, working, holds);
       // Held just before the handoff: nothing began, and a later minute may try again.
-      if (this.snapshot.state.kind === "verified") this.idleTried = null;
+      if (this.snapshot.state.kind === "verified") {
+        this.idleTried = null;
+        this.republish();
+      }
     })();
     this.idleLook = look;
     await look.finally(() => {
