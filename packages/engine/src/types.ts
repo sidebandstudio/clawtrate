@@ -36,6 +36,7 @@ import type {
   Payload,
   RefusalKind,
   ShellAsking,
+  ShellModel,
   StoredEvent,
   TargetEnd,
   Task,
@@ -164,6 +165,9 @@ export interface MacYes {
   chats: Record<string, number>;
 }
 
+/** The models `agent`'s program lists on another computer, as it last said; undefined until then. */
+export type ModelsThere = (machineId: string, agent: string) => readonly ShellModel[] | undefined;
+
 export interface StateView
   extends
     BotView,
@@ -185,6 +189,7 @@ export interface StateView
     SettingChangeView,
     AskedUpdateView {
   readonly engineId: string;
+  modelsThere: ModelsThere;
   task(id: string): Task | undefined;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own

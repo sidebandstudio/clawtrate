@@ -46,6 +46,7 @@ import type {
   FollowCursor,
   FollowResult,
   Message,
+  ModelsThere,
   NewEvent,
   Payload,
   Projector,
@@ -137,6 +138,8 @@ export class EngineRecord {
       stop?: () => void;
     }
   >();
+  /** The models an agent's program lists on another computer (`MachineHub.models`). */
+  modelsThere: ModelsThere = () => undefined;
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -275,11 +278,7 @@ export class EngineRecord {
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
-        tasks: withTeamChats(
-          this.#db,
-          stateView(this.#db, this.#botsRoot, this.pendingMail),
-          shellTasks(this.#db, computer),
-        ),
+        tasks: withTeamChats(this.#db, this.#state(this.#db), shellTasks(this.#db, computer)),
         bots: withLastUse(
           this.#db,
           withArchivedTasks(
@@ -313,11 +312,7 @@ export class EngineRecord {
       Object.entries(READERS).map(([kind, reader]) => [
         kind,
         (payload: Payload) =>
-          transaction(
-            this.#db,
-            () => reader(this.#db, payload, stateView(this.#db, this.#botsRoot, this.pendingMail)),
-            "DEFERRED",
-          ),
+          transaction(this.#db, () => reader(this.#db, payload, this.#state(this.#db)), "DEFERRED"),
       ]),
     );
   }
@@ -666,11 +661,7 @@ export class EngineRecord {
 
   /** Reads the state as a decider sees it, in one read. */
   view<T>(read: (state: StateView) => T): T {
-    return transaction(
-      this.#db,
-      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail)),
-      "DEFERRED",
-    );
+    return transaction(this.#db, () => read(this.#state(this.#db)), "DEFERRED");
   }
 
   /**
@@ -779,6 +770,11 @@ export class EngineRecord {
     if (this.#db.isOpen) this.#db.close();
   }
 
+  /** The rows of `db` to read, with what only a running engine knows. */
+  #state(db: DatabaseSync): StateView {
+    return stateView(db, this.#botsRoot, this.pendingMail, this.modelsThere);
+  }
+
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
     const { result, queued } = transaction(this.#db, () => {
       const written = this.#write(command);
@@ -827,7 +823,7 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const state = stateView(db, this.#botsRoot, this.pendingMail);
+    const state = this.#state(db);
     const decision = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);

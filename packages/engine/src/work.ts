@@ -85,6 +85,7 @@ import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
 import { messagesOf, startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
 import { engineCard } from "./tools/message-bot.ts";
 import { setEffort } from "./tools/run-settings.ts";
+import { shellModels, type KeptModel } from "./agents/models.ts";
 import { sendFile } from "./tools/send-file.ts";
 import { processStartedAt } from "./update.ts";
 import { ENGINE_PROTOCOL, isDeviceName, isOffered } from "./wire/frames.ts";
@@ -1166,15 +1167,16 @@ export interface Work {
 }
 
 /**
- * Each offered agent's own sign-in on this computer, as a look of its program finds it, by kind:
- * an agent whose adapter can't look is left out. A look never rejects.
+ * Each offered agent's own sign-in on this computer, and the models its program lists, as a look of
+ * it finds them, by kind: an agent whose adapter can't look is left out, and one that gave no list
+ * has no `models`. A look never rejects.
  */
-async function signInsHere(
+async function looksHere(
   agents: ReadonlyMap<string, AgentAdapter>,
   env: Readonly<Record<string, string>>,
   cwd: string,
   signal: AbortSignal,
-): Promise<Record<string, string>> {
+): Promise<{ signIns: Record<string, string>; models: Record<string, KeptModel[]> }> {
   const looks = [...agents]
     .filter(([kind, adapter]) => isOffered(kind) && adapter.look !== undefined)
     .map(async ([kind, adapter]) => {
@@ -1188,9 +1190,15 @@ async function signInsHere(
             : look.signedIn === false
               ? "not-signed-in"
               : "unknown";
-      return [kind, state] as const;
+      return { kind, state, models: "models" in look ? shellModels(look.models) : null };
     });
-  return Object.fromEntries(await Promise.all(looks));
+  const seen = await Promise.all(looks);
+  return {
+    signIns: Object.fromEntries(seen.map(({ kind, state }) => [kind, state])),
+    models: Object.fromEntries(
+      seen.flatMap(({ kind, models }) => (models === null ? [] : [[kind, models]])),
+    ),
+  };
 }
 
 /**
@@ -1934,15 +1942,16 @@ export function startWork(options: WorkOptions): Work {
         const does = { asksWhenTold: true, takesFiles: true, sendsFiles: true, oneLink: true };
         out({ kind: "agents", agents: offered(), ...does });
         // Then what each one's own sign-in here is, once looked at, and again whenever the home
-        // asks: it moves a bot here only onto one signed in (#2534). One look at a time.
+        // asks: it moves a bot here only onto one signed in (#2534). With them the models each
+        // lists, which a bot here is held to. One look at a time.
         let looking = false;
         look = () => {
           if (looking) return;
           looking = true;
-          void signInsHere(agents, env, home, signal).then((signIns) => {
+          void looksHere(agents, env, home, signal).then(({ signIns, models }) => {
             looking = false;
             if (link?.socket === socket && Object.keys(signIns).length > 0)
-              out({ kind: "agents", agents: offered(), ...does, signIns });
+              out({ kind: "agents", agents: offered(), ...does, signIns, models });
           });
         };
         look();
