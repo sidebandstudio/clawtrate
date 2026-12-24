@@ -112,7 +112,7 @@ const send = (engine: StandInEngine, delivery: ChatDelivery, what: object, more:
   });
 
 describe("Discord", () => {
-  it("#4187: tells who is linking once, and its sign-in is given back in the same step", async () => {
+  it("#5426: tells who is linking once, and its sign-in is neither kept nor given back", async () => {
     const engine = await world.engine({}, own);
     const { finished, there } = await signIn(engine);
     expect(there.searchParams.get("redirect_uri")).toBe(`${ORIGIN}/discord/return`);
@@ -123,9 +123,24 @@ describe("Discord", () => {
     expect(world.discord.calls.map(({ call }) => call)).toEqual([
       "POST /oauth2/token",
       "GET /users/@me",
-      "POST /oauth2/token/revoke",
     ]);
-    expect(world.host.everything()).not.toMatch(/bearer|Bea"/);
+    expect(world.host.everything()).not.toMatch(/bearer|renews|Bea"/);
+  });
+
+  it("#5426: linking a second place leaves the first one standing", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    await shared(engine, "link-2");
+    expect(world.discord.calls.map(({ call }) => call)).toEqual(
+      Array.from({ length: 2 }, () => ["POST /oauth2/token", "GET /users/@me"]).flat(),
+    );
+    const data = { type: 1, name: "ask", options: [{ type: 3, name: "question", value: "Hello" }] };
+    const direct = { guild_id: undefined, member: undefined, user: { id: BEA } };
+    await world.post(command(data, { ...direct, channel_id: "600000000000000009" }));
+    await world.post(command(data));
+    await vi.waitFor(() =>
+      expect(engine.deliveries.map(({ linkId }) => linkId)).toEqual(["link-1", "link-2"]),
+    );
   });
 
   it("#4187: the place of the first link command stays, and the engine hears once of a later one", async () => {
