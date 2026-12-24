@@ -479,7 +479,8 @@ const SQL_NOT_FROM = `SELECT 1 FROM messages
            LIMIT 1`;
 const SQL_TITLE = "SELECT title_person, title_source FROM tasks WHERE id = ?";
 const SQL_CHATS_FROM = "SELECT id, person_id FROM tasks WHERE person_id IS NOT NULL";
-const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, ${PERSON_WROTE} AS wrote,
+// `sent_by`: the person a message is of, also one from Slack or Discord, as its link has it.
+const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, person_id AS sent_by, ${PERSON_WROTE} AS wrote,
              ${UNKNOWN_WORDS} AS unknown
            FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
 const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1
@@ -704,7 +705,8 @@ export function stateView(
           .all(JSON.stringify(messageIds))
           .map((row) => {
             const { person } = speakerFrom(row);
-            const sender = person ?? (row.unknown === 1 ? null : owner);
+            const by = row.sent_by == null ? null : String(row.sent_by);
+            const sender = by ?? (row.unknown === 1 ? null : owner);
             return [String(row.id), { person, sender: row.wrote === 1 ? sender : undefined }];
           }),
       );

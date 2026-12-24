@@ -320,7 +320,8 @@ export interface StateView
   ): ShellAsking | undefined;
   /**
    * Of each of these messages, by its id, whose words it holds (`speakerOf`) and who sent it: null
-   * for nobody's device, undefined for a message no person sent. One with no person from before
+   * for nobody's device, undefined for a message no person sent. One from Slack or Discord holds
+   * several people's words, and who linked the bot there sent it. One with no person from before
    * the team began is the original owner's, as in `wordsOf`.
    */
   writersOf(

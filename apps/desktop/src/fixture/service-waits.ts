@@ -17,6 +17,8 @@
 //   failed     #desk is gone, so it isn't there
 //   again      Slack was too busy, and it can go again
 //   part       only the start of a long one is there, and the rest can go again
+//   accounts   nothing waits: the person's own message from Clawtrate, their own from Slack, and one
+//              from a Slack account nobody knows
 // `clawtrateWaits(step)` in the page has something else happen meanwhile: `posted` from Slack's own
 // card, the answer `changed`, or its link `unlinked`. After `refuse`, no press goes through; after
 // `hold`, a post is taken and never confirmed.
@@ -25,6 +27,7 @@ import {
   openServiceWaits,
   type BridgeCommand,
   type ClawtrateState,
+  type PersonShown,
   type ServiceWaitCard,
   type TaskServiceWait,
 } from "@clawtrate/core";
@@ -49,6 +52,7 @@ const SCENES = [
   "failed",
   "again",
   "part",
+  "accounts",
 ] as const;
 export type WaitsScene = (typeof SCENES)[number];
 export const isWaitsScene = (value: string | null): value is WaitsScene =>
@@ -74,6 +78,10 @@ type Row = Partial<Pick<ServiceWaitCard, "stands" | "service" | "place" | "read"
   ask?: string;
   ago?: number;
   reply?: Partial<Reply>;
+  /** With a team, who sent it: only the message and its answer, and nothing waits. */
+  from?: PersonShown;
+  /** It was sent from Clawtrate. */
+  here?: true;
 };
 
 const ROWS: Record<WaitsScene, Row[]> = {
@@ -97,6 +105,20 @@ const ROWS: Record<WaitsScene, Row[]> = {
   failed: [{ stands: "failed", reply: { why: "place-gone" } }],
   again: [{ stands: "failed", reply: { why: "slow-down", again: true } }],
   part: [{ stands: "failed", reply: { text: LONG, why: "slow-down", again: true, part: true } }],
+  accounts: [
+    { ago: 12, from: { owner: true, you: true }, here: true },
+    {
+      ago: 8,
+      from: { owner: true, you: true },
+      ask: "When is the next check?",
+      reply: { text: "On Monday." },
+    },
+    {
+      from: { unknown: true },
+      ask: "Who looks after the rack?",
+      reply: { text: "The desk does." },
+    },
+  ],
 };
 
 let cards: ServiceWaitCard[] = [];
@@ -128,9 +150,9 @@ const withWaits = (state: ClawtrateState): ClawtrateState => {
 export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number): ClawtrateState {
   const messages: NonNullable<TaskRows["messages"]> = [];
   const turns: NonNullable<TaskRows["turns"]> = [];
-  cards = ROWS[scene].map((row, index) => {
+  cards = ROWS[scene].flatMap((row, index): ServiceWaitCard[] => {
     const { ago = 5, ask = ASK, place = "#desk", reply, service = "slack", stands = "post" } = row;
-    const { read, readFirst } = row;
+    const { from, here, read, readFirst } = row;
     const seq = index + 1;
     const [messageId, turnId] = [`asked-${seq}`, `turn-${seq}`];
     const sentAt = now - ago * MINUTE;
@@ -143,7 +165,8 @@ export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number
         text: ask,
         createdAt: sentAt,
         ordinal,
-        via: service,
+        ...(!here && { via: service }),
+        ...(from && { from }),
       }),
     );
     if (stands !== "start") {
@@ -162,7 +185,8 @@ export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number
         }),
       );
     }
-    return {
+    if (from) return [];
+    const card = {
       seq,
       stands,
       service,
@@ -185,6 +209,7 @@ export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number
         },
       }),
     };
+    return [card];
   });
   const linked = servicesScene("answers", state);
   return withWaits({

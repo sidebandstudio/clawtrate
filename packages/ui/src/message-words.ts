@@ -4,6 +4,7 @@
 // message actions read the same words from here.
 
 import {
+  type ChatServiceName,
   GATEWAY_CUT_NOTE,
   OVERSIZED_PLACEHOLDER,
   saidErrorRows,
@@ -36,6 +37,8 @@ export type MessageRef = {
   text: string;
   /** With a team, who sent a person's message. */
   from?: PersonShown | undefined;
+  /** The service a person's message came through. */
+  via?: ChatServiceName | undefined;
   /** The message is drawn only in part (#1257): Copy and the thread read it whole first. */
   cut?: CutRef | undefined;
 };
@@ -110,6 +113,7 @@ export function messageOf(
         text: itemText(item),
         cut: userCut(item),
         ...(item.from && { from: item.from }),
+        ...(item.via && { via: item.via }),
       };
     if (item.role !== "assistant") continue;
     for (const [index, block] of item.blocks.entries()) {

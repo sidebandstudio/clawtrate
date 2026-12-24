@@ -48,7 +48,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { itemText } from "../message-words.ts";
 import { missedRunWords } from "../routines/schedule.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
-import { sentBy } from "../whose.ts";
+import { writtenBy } from "../whose.ts";
 import { AT_ATTRIBUTE, indexBrief, keepStoredWords } from "./quote.ts";
 import { RepeatBrief } from "./Repeat.tsx";
 import { readLine } from "./words.ts";
@@ -217,7 +217,7 @@ type Quoted = { head: string; when: string; words: string | null; note: string |
 
 const LOADING: Quoted = { head: "", when: "", words: null, note: "Loading…" };
 
-function quoteOf(
+export function quoteOf(
   state: ClawtrateState,
   source: Extract<BriefSource, { kind: "message" | "request" | "file" }>,
   transcript: Transcript | undefined,
@@ -251,7 +251,7 @@ function quoteOf(
         note: "This message is further back in its task.",
       };
     return {
-      head: item.role === "user" ? (sentBy(item.from) ?? "You") : bot,
+      head: item.role === "user" ? (writtenBy(item) ?? "You") : bot,
       when: rowTime(item.timestamp),
       words: itemText(item),
       note: null,

@@ -293,6 +293,32 @@ it("#3617: with a team, a message found names who sent it, and says You only of 
     expect(said(own)).toEqual(["You to Ada", row("you"), at("the user")]);
 });
 
+it("#4187: a message found from Slack or Discord names the account it came from", () => {
+  const said = (via: "slack" | "discord", from?: PersonShown) => {
+    const sender = hitSender({ role: "user", botId: "ada", via, ...(from && { from }) });
+    return [
+      messageSender(sender, "Ada"),
+      messageRowName(TITLE, sender, "Ada", null, SENT),
+      openedSaid(TITLE, sender, "Ada", null),
+    ];
+  };
+  const words = (plain: string, inside: string) => [
+    `${plain} to Ada`,
+    `Message in ${TITLE}, from ${inside} to Ada: ${SENT}`,
+    `Opened ${TITLE}, at the message from ${inside}`,
+  ];
+  const own = words("Your Slack account", "your Slack account");
+  expect(said("slack")).toEqual(own);
+  expect(said("slack", { name: "Robin", you: true })).toEqual(own);
+  expect(said("discord", { name: "Sam" })).toEqual(
+    words("Sam's Discord account", "Sam's Discord account"),
+  );
+  expect(said("slack", { owner: true })).toEqual(
+    words("The owner's Slack account", "the owner's Slack account"),
+  );
+  expect(said("slack", { unknown: true })).toEqual(words("A Slack account", "a Slack account"));
+});
+
 it("task results age in place and keep the full activity time in their name", async () => {
   await search("garden", []);
   const [row] = tree!.root.findAllByProps({ "data-kind": "task" });

@@ -940,6 +940,8 @@ export type OutgoingMessage = {
   waitsFor?: string;
   /** On the engine, with a team, a waiting message's: who sent it (`TranscriptItem.from`). */
   from?: TranscriptItem["from"];
+  /** On the engine, the service a waiting message came through (`TranscriptItem.via`). */
+  via?: TranscriptItem["via"];
   /** On the engine, with a team, to a Member: a waiting message that isn't theirs to change. */
   cantChange?: true;
   /**

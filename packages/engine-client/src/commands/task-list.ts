@@ -7,6 +7,7 @@ import {
   REGENERATE_FAILED,
   taskLabel,
   type ArchivedTask,
+  type ChatServiceName,
   type MessageHit,
   type MessageSearch,
   type PersonShown,
@@ -17,7 +18,7 @@ import type { EngineClient } from "../client.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { titleOf } from "../fold/shell.ts";
-import { personOf } from "../fold/transcript.ts";
+import { personOf, viaOf } from "../fold/transcript.ts";
 import { heldTo, heldToHello } from "./bots.ts";
 
 /**
@@ -46,6 +47,7 @@ type Hit = {
   checkInId?: string;
   fromBot?: string;
   from?: PersonShown;
+  via?: ChatServiceName;
   createdAt: number;
   excerpt: string;
   excerptPlain?: true;
@@ -188,6 +190,7 @@ export const TASK_LIST_COMMANDS = {
           ...(hit.checkInId === undefined ? {} : { routine: true as const }),
           ...(typeof hit.fromBot === "string" ? { fromBot: hit.fromBot } : {}),
           ...(hit.from && { from: personOf(hit.from) }),
+          ...viaOf(hit),
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
           ...(hit.excerptPlain ? { plain: true as const } : {}),
