@@ -2811,7 +2811,7 @@ export interface ShellBot {
   canAsk?: CanAsk;
   /**
    * What it does without asking, each as a person answered "Always allow" for it; there only when
-   * it has any. `bot.update` with `allowed` only takes some away.
+   * it has any. `bot.update` with `allowed` only takes some away. Never sent to a Member.
    */
   allowed?: AllowedAction[];
   /**

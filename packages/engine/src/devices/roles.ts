@@ -31,6 +31,7 @@ export const ANSWER_REFUSED = "Only a Manager or the owner can answer this.";
 
 /** Why a yes of anyone but the owner is refused to what is theirs alone to allow. */
 export const OWNER_ALLOWS = "Only the owner can allow this.";
+/** Why anyone but the owner is refused what is theirs alone. */
 export const OWNER_DOES = "Only the owner can do this.";
 /** Why a Member's Run now is refused. */
 const RUN_REFUSED = "Only a Manager or the owner can run a routine.";
@@ -126,12 +127,15 @@ export const IMPORT_KINDS: ReadonlySet<string> = new Set([
  * What a bot adds, or changes of the owner's settings, is the original owner's to ask for and allow,
  * so its Undo is theirs too. (That of what a bot did to its own skill is judged as
  * `bot.skill.undo`: the server's `judgedAs`.) So is a routine that is nobody's, which runs with
- * their accounts once it is theirs.
+ * their accounts once it is theirs, and the end of what Claude Code kept in a bot's folder, which
+ * holds their own answers to it. To read that isn't refused: it answers everyone else that it can't
+ * be told (`bots/work.ts`).
  */
 export const OWNERS_KINDS: ReadonlySet<string> = new Set([
   "subscription.add.undo",
   "setting.undo",
   "checkin.claim",
+  "bot.kept-always.remove",
 ]);
 
 /**

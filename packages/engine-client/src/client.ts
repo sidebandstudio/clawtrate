@@ -61,6 +61,7 @@ import {
   applyLive,
   fromSnapshot,
   excerptWithoutOwn,
+  hiddenIn,
   runningTurn,
   shownQuotes,
   shownRecord,
@@ -499,6 +500,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     const preview = hideOwnExcerpt(task.preview);
     return preview === task.preview ? task : { ...task, preview };
   };
+  /** What a bot may do without asking, as a card shows the same command. */
+  const shownAllowed = <B extends ShellBot>(bot: B): B => {
+    const allowed = hiddenIn(bot.allowed, hideOwn);
+    return allowed === undefined || allowed === bot.allowed ? bot : { ...bot, allowed };
+  };
   const clientId = randomId();
   const requests = createRequests(randomId(), () => store.get().connection);
   const follows = new Map<string, number>();
@@ -886,7 +892,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
               foldAccounts(
                 foldShell(
                   state,
-                  { ...frame, tasks: frame.tasks.map(shownPreview) },
+                  {
+                    ...frame,
+                    bots: frame.bots.map(shownAllowed),
+                    tasks: frame.tasks.map(shownPreview),
+                  },
                   read,
                   pictures.urlOf,
                   showsServiceWaits,
