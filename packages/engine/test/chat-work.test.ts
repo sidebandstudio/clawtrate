@@ -797,6 +797,37 @@ it("#4187: the first use of an account in a request asks, once, and Allow for th
   expect(read(f)).toBe(2);
 });
 
+it("#5135: a call that names no account asks for the one open to the bot, by its address", async () => {
+  const { f, linked } = await atWork();
+  const { turnId } = f.ask(linked, [tool("read_calendar"), say("Lunch.")]);
+  const up = await f.press(turnId, "allow_request");
+  expect(up.prompt).toBe(`Can Maple use ${DESK} for this request from Slack?`);
+  await f.over(turnId);
+  expect(f.calls(turnId).map((each) => each.status)).toEqual(["completed"]);
+  expect(read(f)).toBe(1);
+});
+
+it("#5135: once a page closed the accounts, a call that names no account, or a wrong one, is told no address", async () => {
+  const { f, linked } = await atWork();
+  const home = await f.connect(HOME);
+  const wrong = tool("read_calendar", { account: "guess@example.com" }, "wrong");
+  const { turnId } = f.ask(linked, [...page(), tool("read_calendar"), wrong]);
+  await f.press(turnId, "allow_once");
+  await f.over(turnId);
+  // With one account open the bot is told why it is closed, as when it names it.
+  expect(f.calls(turnId)[0]!.detail).toContain(CLOSED.page);
+  f.grant("calendar-read", "allow", home);
+  const next = f.ask(linked, [tool("read_calendar"), wrong]);
+  await f.over(next.turnId);
+  const calls = [...f.calls(turnId), ...f.calls(next.turnId)];
+  expect(calls.map((each) => each.status)).toEqual(Array(4).fill("failed"));
+  for (const { detail } of calls) {
+    expect(detail).not.toContain(DESK);
+    expect(detail).not.toContain(HOME);
+  }
+  expect(read(f)).toBe(0);
+});
+
 it("#4187: Don't allow refuses every use for the rest of the request, sending too", async () => {
   const { f, linked } = await atWork();
   f.grant("send", "ask");

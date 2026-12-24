@@ -1,8 +1,8 @@
-// A bot's use of a connected Google account. Each call names the account, and the engine checks
-// this bot's grant for that capability on it at the moment of use, before each request to Google.
-// Every attempt, allowed or refused, goes in the account's access history, which keeps no content;
-// one on an account that isn't connected goes in a history of its own, without what the bot called
-// it. For a bot that asks before changes, a switch that is on is the yes for reading, and a
+// A bot's use of a connected Google account. Each call is for one account, the one it names or the
+// only one open to the bot for that (`withAccount`), and the engine checks this bot's grant for
+// that capability on it at the moment of use, before each request to Google. Every attempt, allowed
+// or refused, goes in the account's access history, which keeps no content; one on an account that
+// isn't connected goes in a history of its own, without what the bot called it. For a bot that asks before changes, a switch that is on is the yes for reading, and a
 // call it has no access for is refused before any card. Nothing here sends mail: `send_gmail`
 // (google-send.ts) asks the person first. A run tried again after a usage limit saves no draft the
 // runs before it saved already, and no run saves again one Gmail never confirmed in it or in those,
@@ -22,7 +22,17 @@ import type { StateView } from "../types.ts";
 import type { ConnectionCapability } from "../wire/frames.ts";
 import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
-import { elsewhere, hasAccess, notTheirs, sendGmail, WHERE, wordsMay } from "./google-send.ts";
+import {
+  askable,
+  elsewhere,
+  hasAccess,
+  heldFor,
+  notTheirs,
+  sendGmail,
+  WHERE,
+  within,
+  wordsMay,
+} from "./google-send.ts";
 import {
   askedIn,
   askId,
@@ -351,11 +361,8 @@ function fitted<T>(fields: Record<string, unknown>, key: string, items: T[]): st
   return text();
 }
 
-const account = z
-  .string()
-  .min(3)
-  .max(254)
-  .describe("The address of the connected Google account to use.");
+/** The tool server gives every call its account (`withAccount`), so no tool gets one without. */
+const account = z.string().min(3).max(254);
 
 const instant = (value: string | undefined, fallback: number): string | undefined => {
   if (value === undefined) return new Date(fallback).toISOString();
@@ -618,18 +625,46 @@ function saveDraft(use: GoogleUse) {
 }
 
 /** Each tool that uses a connected account, by its name, with what it uses the account for. */
-export const ACCOUNT_TOOLS: Readonly<Record<string, ConnectionCapability>> = {
+const ACCOUNT_TOOLS: Readonly<Record<string, Ability | "send">> = {
   read_calendar: "calendar-read",
   read_gmail: "read",
   [DRAFT_TOOL]: "draft",
   send_gmail: "send",
 };
 
+/** What a call of the tool uses an account for; undefined for any other tool. */
+export const usedFor = (tool: string): Ability | "send" | undefined =>
+  Object.hasOwn(ACCOUNT_TOOLS, tool) ? ACCOUNT_TOOLS[tool] : undefined;
+
+/**
+ * A call's input with the account it is for. A call may leave the account out: with one the bot has
+ * access to for this and its words may use, it is for that one, settled here before any card and
+ * never another later. With several the bot is asked to name one, and with none it is told so. Where
+ * its words may use none, a single one the bot has access to is still the one meant: the tool then
+ * says why not, and never which.
+ */
+export function withAccount(
+  tool: string,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Record<string, unknown> {
+  const capability = usedFor(tool);
+  if (capability === undefined || input.account !== undefined) return input;
+  const { held, theirs, usable: open } = within(context, capability);
+  const meant = theirs.length > 0 ? theirs : held;
+  // First, as a card says the first text a call has.
+  if (meant.length === 1) return { account: meant[0]!.address, ...input };
+  // Asked which of several, it was refused none of them.
+  if (open.length === 0) refusedAccess(context.record, context.botId, tool, input);
+  return refuse(capability === "send" ? askable(context) : usable(context, capability));
+}
+
 /**
  * A row in the access history of the account a call of `tool` names, for a call refused before it
  * began, by the bot's rules or before its card: the bot, what the call would use the account for,
  * and `blocked`, never anything the call holds. One that names no account the engine knows goes in
- * the history of those. A call of another tool has none to go in.
+ * the history of those. One that left the account out was a try on each account the bot has access
+ * to for this, else on each one connected. A call of another tool has none to go in.
  */
 export function refusedAccess(
   record: EngineRecord,
@@ -637,14 +672,25 @@ export function refusedAccess(
   tool: string,
   input: unknown,
 ): void {
-  const capability = Object.hasOwn(ACCOUNT_TOOLS, tool) ? ACCOUNT_TOOLS[tool] : undefined;
+  const capability = usedFor(tool);
   const named = typeof input === "object" && input !== null ? Reflect.get(input, "account") : null;
-  if (capability === undefined || typeof named !== "string") return;
-  const found = record.view((state) => state.connectionFor(named.trim()));
+  if (capability === undefined || (typeof named !== "string" && named !== undefined)) return;
+  const tried = (): readonly { id: string }[] => {
+    if (named !== undefined) {
+      const found = record.view((state) => state.connectionFor(named.trim()));
+      return found ? [found] : [];
+    }
+    const held = heldFor({ record, botId }, capability);
+    if (held.length > 0) return held;
+    return record.view((state) => state.connections()).filter((each) => each.state === "connected");
+  };
   try {
-    if (!found) return record.logUnknownAccount(botId, capability);
-    const finish = record.beginConnectionAccess({ connectionId: found.id, botId, capability });
-    finish({ outcome: "blocked", count: 0, itemIds: [], atOnce: true });
+    const accounts = tried();
+    if (accounts.length === 0) return record.logUnknownAccount(botId, capability);
+    for (const { id } of accounts) {
+      const finish = record.beginConnectionAccess({ connectionId: id, botId, capability });
+      finish({ outcome: "blocked", count: 0, itemIds: [], atOnce: true });
+    }
   } catch {
     // A bot removed meanwhile has no row to keep. The call is refused all the same.
   }
@@ -654,12 +700,21 @@ export function refusedAccess(
 const usesIt = (context: ToolContext, connectionId: string, capability: ConnectionCapability) =>
   hasAccess(context, connectionId, capability) && wordsMay(context, connectionId);
 
+/** The account as the bot is told of it: a call may leave it out (`withAccount`). */
+const offered = account
+  .optional()
+  .describe(
+    "The address of the connected Google account to use. Leave it out unless the person named one " +
+      "or you were told which to choose from: the account open to you is found for you. Never guess it.",
+  );
+
 /**
  * The tool, held to what its turn read (`turn-reads.ts`). An address the engine doesn't know, one
  * the bot has no access to and one these words may not use are refused by the tool itself.
  */
 const heldToReads = (tool: Tool, capability: ConnectionCapability): Tool => ({
   ...tool,
+  input: { ...tool.input, account: offered },
   ...(tool.refusal && {
     refusal(input, context) {
       const found = connectionOf(context, (input as { account: string }).account);
