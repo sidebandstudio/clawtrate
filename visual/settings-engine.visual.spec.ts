@@ -3,6 +3,7 @@
 // grey line, and nothing empty is left. The fixture's state is made the engine's by its one flag;
 // the accounts are made up, as the engine's client folds them (packages/engine-client/src/fold).
 import { pairedMac } from "./paired-mac.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 import { test, type Page } from "@playwright/test";
 import {
   NO_FAST_MODE,
@@ -869,6 +870,88 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await choose("Every bot");
         await shows("Every bot");
         expect(await asked()).toEqual([[others[0]], "all", null]);
+      });
+
+      test("#5170: the keyboard is back in a choice after its save and after a press on an empty spot, unless something else has it", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        await botMessagesOtto(page);
+        // Each save waits for `answer`.
+        await page.evaluate(() => {
+          const shown = window as unknown as {
+            clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+            answer: () => void;
+          };
+          const fixture = shown.clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            if (command.type === "setBotClosedTo")
+              await new Promise<void>((done) => (shown.answer = done));
+            return invoke(command);
+          };
+        });
+        const answer = () =>
+          page.evaluate(() => (window as unknown as { answer: () => void }).answer());
+        const tab = page.getByTestId("bot-settings");
+        const choice = tab.getByRole("button", { name: /^Messages from other bots: / });
+        const checked = page.getByRole("menuitemradio", { checked: true });
+        // Chosen by the keyboard, and saved.
+        await choice.press("ArrowDown");
+        await expect(checked).toBeFocused();
+        await page.keyboard.press("End");
+        await page.keyboard.press("Enter");
+        await expect(choice).toBeDisabled();
+        await answer();
+        await expect(choice).toBeEnabled();
+        await expect(choice).toHaveAccessibleName("Messages from other bots: No bot");
+        await expect(choice).toBeFocused();
+        // Moved on while it saves: the keyboard stays where the person took it.
+        const other = tab.getByTestId("bot-ask-first").getByRole("switch");
+        await pickFrom(choice, "Every bot");
+        await expect(choice).toBeDisabled();
+        await other.focus();
+        await answer();
+        await expect(choice).toBeEnabled();
+        await expect(other).toBeFocused();
+        // So does the panel around it, which a press on it takes the keyboard to.
+        const line = tab.getByTestId("bot-messages-line");
+        const press = () => line.click({ position: { x: 2, y: 2 } });
+        await pickFrom(choice, "No bot");
+        await expect(choice).toBeDisabled();
+        await press();
+        await expect(page.locator("#work-tabpanel-settings")).toBeFocused();
+        await answer();
+        await expect(choice).toBeEnabled();
+        await expect(page.locator("#work-tabpanel-settings")).toBeFocused();
+        // A press on an empty spot closes the menu.
+        await choice.click();
+        await expect(checked).toBeFocused();
+        await press();
+        await expect(page.getByRole("menu")).toHaveCount(0);
+        await expect(choice).toBeFocused();
+        // Turned off while its menu is open, and on again.
+        const manages = (canManage: boolean) =>
+          page.evaluate((canManage) => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, canManage },
+            }));
+          }, canManage);
+        await choice.click();
+        await expect(checked).toBeFocused();
+        await manages(false);
+        await expect(choice).toBeDisabled();
+        await expect(page.getByRole("menu")).toHaveCount(0);
+        await manages(true);
+        await expect(choice).toBeEnabled();
+        await expect(choice).toBeFocused();
       });
     });
 
