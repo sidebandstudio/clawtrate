@@ -305,6 +305,49 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
     expect(lines(await e.now())).toEqual([REMOVED]);
   });
 
+  it("#5249: of two skills whose names differ in a space at the end, the one it names goes and comes back", async () => {
+    // No folder's name ends in a space there.
+    if (process.platform === "win32") return;
+    const e = await engineWith("ask");
+    const spaced = "tide-table ";
+    const at = join(e.folder, "skills", spaced);
+    const did = async (said: string, play: ScriptStep) => {
+      e.plays[said] = [play];
+      await e.say(said);
+      const { prompt } = await e.answerCard("allow_once");
+      return [prompt, messages(await e.ended(), "bot").at(-1)!.text];
+    };
+    const has = () => readdirSync(join(e.folder, "skills")).toSorted();
+    await e.run(() => {
+      mkdirSync(at);
+      writeFileSync(join(at, "SKILL.md"), "Other steps.\n");
+    });
+    expect(await did(REMOVE, remove(spaced))).toEqual([
+      "Remove Ada's skill \u201ctide-table \u201d? It's kept in Ada's archive.",
+      W.done("Ada removed its skill \u201ctide-table \u201d."),
+    ]);
+    expect(has()).toEqual(["tide-table"]);
+    // Now it has only the other: a space too many still finds that one, and the card says which.
+    expect(await did(REMOVE, remove(spaced))).toEqual([
+      W.removeCard("Ada", "tide-table"),
+      W.done(REMOVED),
+    ]);
+    expect(await did(BACK, back(spaced))).toEqual([
+      "Put Ada's skill \u201ctide-table \u201d back?",
+      W.done("Ada put its skill \u201ctide-table \u201d back."),
+    ]);
+    expect(has()).toEqual([spaced]);
+    // With only the one with the space there, its name without it is no skill's.
+    e.plays[REMOVE] = [remove("tide-table")];
+    expect(await e.told(REMOVE)).toBe(W.none("tide-table"));
+    expect(await did(REMOVE, remove(spaced))).toContain(
+      W.done("Ada removed its skill \u201ctide-table \u201d."),
+    );
+    expect(has()).toEqual([]);
+    expect(await did(BACK, back())).toEqual([W.backCard("Ada", "tide-table"), W.done(THERE)]);
+    expect(has()).toEqual(["tide-table"]);
+  });
+
   it("#3873: a skill the person shares with it is theirs to turn off, and stays", async () => {
     const e = await engineWith();
     await e.call("library.share", {

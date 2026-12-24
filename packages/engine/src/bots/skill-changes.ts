@@ -4,6 +4,7 @@
 // one every bot-made change has (`setting-changes.ts`): for its Undo the server moves the folder
 // back, and only then marks the line. A person's own Remove, or their Undo of it, of the same skill
 // takes the Undo of the bot's lines away.
+import { nameInWords } from "@clawtrate/core";
 import { SETTING_CHANGE_CHANGED_SINCE, settingKey, settingWritten } from "../setting-written.ts";
 import type { Decider, NewEvent, StateView } from "../types.ts";
 import type { SettingChange } from "../wire/frames.ts";
@@ -29,11 +30,12 @@ export function skillMoved({ setting, botId, from, to }: SettingChange) {
 }
 
 export const OWN_SKILL_WORDS = {
-  removed: (bot: string, name: string) => `${bot} removed its skill ${name}.`,
-  back: (bot: string, name: string) => `${bot} put its skill ${name} back.`,
+  removed: (bot: string, name: string) => `${bot} removed its skill ${nameInWords(name)}.`,
+  back: (bot: string, name: string) => `${bot} put its skill ${nameInWords(name)} back.`,
   /** The line of each, once it is undone. */
-  hasAgain: (bot: string, name: string) => `${bot} has its skill ${name} again.`,
-  removedAgain: (bot: string, name: string) => `${bot}'s skill ${name} was removed again.`,
+  hasAgain: (bot: string, name: string) => `${bot} has its skill ${nameInWords(name)} again.`,
+  removedAgain: (bot: string, name: string) =>
+    `${bot}'s skill ${nameInWords(name)} was removed again.`,
 } as const;
 
 /** The sentence of a line once it is undone. */

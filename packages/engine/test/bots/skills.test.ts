@@ -119,8 +119,7 @@ const ALLOWED_IMPORTS: Record<string, string[]> = {
     "codeOf",
     "confirmFolders",
     "entryAt",
-    "isDeviceName",
-    "PLAIN_NAME",
+    "isOwnName",
     "type Folder",
     "walk",
   ],
@@ -1083,8 +1082,8 @@ describe("skill metadata", () => {
         .filter((s) => s.source === "conflict")
         .map((s) => s.name)
         .sort(),
-    ).toEqual(["Beta", "alpha", "alpha", "beta", "gamma"]);
-    expect(new Set(page.skills.map((s) => s.id)).size).toBe(8);
+    ).toEqual(["Beta", "alpha", "alpha", "beta", "gamma", "ｇamma"]);
+    expect(new Set(page.skills.map((s) => s.id)).size).toBe(9);
     expect(page.skills.filter((s) => s.source === "unreadable")).toMatchObject([
       { name: "hard", fileVersion: null },
       { name: "large", fileVersion: null },

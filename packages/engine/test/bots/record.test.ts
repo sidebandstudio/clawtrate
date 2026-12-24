@@ -2061,9 +2061,12 @@ describe("a copy of a bot", () => {
     write(from, "skills/plan/scripts/run.sh", "echo plan");
     write(from, "skills/write/SKILL.md", "Writes.");
     write(from, "skills/write/notes.txt", new Uint8Array([0, 1, 2, 255]));
+    // Under any name that isn't hidden (#5249).
+    write(from, "skills/Caf\u00e9 plan/SKILL.md", "Orders.");
+    write(from, "skills/Caf\u00e9 plan/What to buy.md", "Beans.");
     // Not copied: what is not a skill of its own, its memory, and every other file.
     write(from, "skills/empty/readme.md", "No SKILL.md.");
-    write(from, "skills/.hidden/SKILL.md", "Not a plain name.");
+    write(from, "skills/.hidden/SKILL.md", "Hidden.");
     write(from, "MEMORY.md", "Remembered.");
     write(from, "memory/notes.md", "Kept.");
     write(from, "USER.md", "The person.");
@@ -2111,6 +2114,9 @@ describe("a copy of a bot", () => {
       "bot.json",
       "picture.png",
       "skills",
+      "skills/Caf\u00e9 plan",
+      "skills/Caf\u00e9 plan/SKILL.md",
+      "skills/Caf\u00e9 plan/What to buy.md",
       "skills/plan",
       "skills/plan/SKILL.md",
       "skills/plan/scripts",

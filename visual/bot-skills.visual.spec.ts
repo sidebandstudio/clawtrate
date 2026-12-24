@@ -3,6 +3,7 @@
 // saying whose it is; Add skill's page; a skill's page with its description, its text to edit,
 // Save and Remove; and Remove's Undo. The fixture's engine keeps the skills in memory
 // (apps/desktop/src/fixture/skills.ts); its agent program's skills are added here, as reported.
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
 import { holdFrames, onEngine, releaseFrames } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
@@ -33,6 +34,44 @@ for (const size of skillSizes)
   for (const theme of THEMES)
     test.describe(`bot skills ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
+
+      test("#5249: Back from a skill with a quote in its name returns to its row, and one that ends in a space is told apart", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page);
+        await page.evaluate(() => {
+          type Named = { name?: string };
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: {
+              invoke(command: { type: string } & Named): Promise<unknown>;
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          const invoke = fixture.invoke.bind(fixture);
+          const names = ["Ada's notes", "tide", "tide "];
+          fixture.invoke = async (command) => {
+            if (command.type === "listBotSkills")
+              return { own: names.map((name) => ({ name, editable: true })), agent: null };
+            if (command.type !== "readBotSkill") return invoke(command);
+            const { name } = command;
+            return { name, description: "", text: "Steps.", hash: "a".repeat(64), editable: true };
+          };
+          // The list is read again once the bot's agent reports another one.
+          fixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) => ({ ...bot, commandsRev: (bot.commandsRev ?? 0) + 1 })),
+          }));
+        });
+        const rows = skillsOf(page).locator(".b-row-main > span");
+        await expect(rows).toHaveText(["Ada's notes", "tide", "\u201ctide \u201d"]);
+        const row = skillsOf(page).getByRole("button", { name: "Ada's notes" });
+        await row.click();
+        const skill = page.getByTestId("skill-page");
+        await expect(skill.getByRole("heading", { name: "Ada's notes" })).toBeVisible();
+        await skill.getByRole("button", { name: "Back to settings" }).click();
+        await expect(row).toBeFocused();
+      });
 
       test("#3651: Skills sits after More and before Manage, the bot's own skills and its agent's each saying whose, and a new skill opens on its page", async ({
         page,

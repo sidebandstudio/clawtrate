@@ -3,7 +3,12 @@
 // words. One of its own opens on a page of Settings to read, edit and save, or remove; Remove
 // archives it on the engine, and Undo puts it back. The agent program's skills are only listed:
 // nothing here reads or writes the agent program's own home.
-import type { BotSkillRead, BotSkills, ConnectionState } from "@clawtrate/core";
+import {
+  nameInWords,
+  type BotSkillRead,
+  type BotSkills,
+  type ConnectionState,
+} from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
@@ -119,7 +124,7 @@ export function SkillsSection({
               >
                 <span className="b-open-body">
                   <span className="b-row-main">
-                    <span>{skill.name}</span>
+                    <span>{nameInWords(skill.name)}</span>
                     {whyOf(skill.name) && <small>{whyOf(skill.name)}</small>}
                     {changes.by("skill", skill.name) && (
                       <small>{changes.by("skill", skill.name)}</small>
@@ -168,7 +173,7 @@ export function SkillsSection({
         ))}
       {removed && (
         <p className="b-hint b-skill-removed" role="status">
-          {`Removed ${removed.name}. It's in ${name}'s archive.`}{" "}
+          {`Removed ${nameInWords(removed.name)}. It's in ${name}'s archive.`}{" "}
           <button
             type="button"
             className="button"
@@ -295,7 +300,7 @@ export function SkillPage({
         name: skill,
         stamp: await screenStamp(bridge, shownStamp(connection)),
       });
-      announce(`Removed ${skill}`);
+      announce(`Removed ${nameInWords(skill)}`);
       onRemoved({ name: skill, archived, botId, on: connection.gatewayId });
     });
 
@@ -305,7 +310,7 @@ export function SkillPage({
   const changed = read !== null && (text !== read.text || description !== read.description);
   return (
     <div data-testid="skill-page">
-      <SubHead title={skill} onBack={onBack} busy={busy} />
+      <SubHead title={nameInWords(skill)} onBack={onBack} busy={busy} />
       {!read && !error && <p role="status">Loading skill…</p>}
       {read && (
         <>

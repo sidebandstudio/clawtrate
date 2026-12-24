@@ -119,6 +119,43 @@ describe("a bot's files on the engine", () => {
     expect(changed.outcome).toBe("changed");
   });
 
+  it("#5249: lists and opens notes and skills under names in any language, and saves, removes and puts back such a skill", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const put = (path: string, text: string) => {
+      const file = join(home, "bots", botId, path);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, text);
+    };
+    const [note, name] = ["memory/Caf\u00e9 & \u65c5\u884c notes.md", "Caf\u00e9 orders (new)"];
+    put(note, "Trains.");
+    put(`skills/${name}/SKILL.md`, "---\ndescription: Orders.\n---\n\nAsk first.\n");
+    put(".agents/skills/\u6f6e\u6c50 table/SKILL.md", "Read it.");
+
+    const { files } = await me.apply({ type: "listMemory", botId });
+    expect(files.map(({ path }) => path)).toEqual([note]);
+    expect(await me.apply({ type: "readMemory", botId, path: note })).toMatchObject({
+      content: "Trains.",
+    });
+    const own = async () => (await me.apply({ type: "listBotSkills", botId })).own;
+    const other = { name: "\u6f6e\u6c50 table", editable: false };
+    expect(await own()).toEqual([{ name, editable: true }, other]);
+    const skill = await me.apply({ type: "readBotSkill", botId, name });
+    expect(skill).toMatchObject({ name, description: "Orders.", editable: true });
+
+    const at = stamp(me.client);
+    await me.apply({
+      ...{ type: "saveBotSkill", botId, name, description: "Orders." },
+      ...{ text: "Ask twice.", hash: skill.hash, stamp: at },
+    });
+    expect((await me.apply({ type: "readBotSkill", botId, name })).text).toContain("Ask twice.");
+    const { archived } = await me.apply({ type: "removeBotSkill", botId, name, stamp: at });
+    expect(await own()).toEqual([other]);
+    await me.apply({ type: "restoreBotSkill", botId, archived, stamp: at });
+    expect(await own()).toHaveLength(2);
+  });
+
   it("#3561: reads what the bot gets at the start of its next turn, its memory labelled, and changes nothing", async () => {
     const { address, home } = await engine([]);
     const me = await peer(address);
