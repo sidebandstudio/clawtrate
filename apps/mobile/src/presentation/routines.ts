@@ -20,7 +20,8 @@ import {
   folderWaitWords,
   waitingSince,
 } from "../../../../packages/ui/src/routines/words.ts";
-import { viewerZone, when } from "../../../../packages/ui/src/routines/schedule.ts";
+import { partsIn, viewerZone, when } from "../../../../packages/ui/src/routines/schedule.ts";
+import { capital } from "../../../../packages/ui/src/settings/skills-words.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { switchNote } from "../../../../packages/ui/src/routines/refusals.ts";
 
@@ -126,12 +127,26 @@ export function routineRow(
   };
 }
 
-/** The offset distinguishes runs in the repeated hour when clocks go back. */
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+/** Counted from the wall clock: Hermes splits a "GMT-4" offset at its sign and calls "GMT" the zone. */
+function offsetMinutes(at: number, zone: string) {
+  const p = partsIn(at, zone);
+  return (
+    (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(at / MINUTE) * MINUTE) /
+    MINUTE
+  );
+}
+
+/** In the person's own zone; only in the hour the clocks repeat does the offset tell two runs apart. */
 export function runTime(at: number, now: number, zone: string) {
-  const offset = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
-    .formatToParts(at)
-    .find((part) => part.type === "timeZoneName")?.value;
-  return `${when(at, now, zone)} ${offset ?? zone}`;
+  const time = capital(when(at, now, zone));
+  const offset = offsetMinutes(at, zone);
+  if (offsetMinutes(at - HOUR, zone) <= offset && offsetMinutes(at + HOUR, zone) >= offset)
+    return time;
+  const size = Math.abs(offset);
+  return `${time} GMT${offset < 0 ? "-" : "+"}${Math.floor(size / 60)}${size % 60 ? `:${size % 60}` : ""}`;
 }
 
 /** Include the connection's hello and the live cron changes that affect history. */
