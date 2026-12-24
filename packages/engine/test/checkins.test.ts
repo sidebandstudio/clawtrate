@@ -240,6 +240,193 @@ describe("check-ins", () => {
     expect(sent(e.record, missed)).toHaveLength(0);
   });
 
+  describe("#5276: a routine whose bot's plan is used up", () => {
+    const HALF = 30 * MINUTE;
+    const usedUp = (e: Engine, until: number | null, subscriptionId = "codex") =>
+      e.command("subscription.out", { subscriptionId, until });
+    /** The clock moved to each half hour after T0, by its number, and what came due then run. */
+    async function due(e: Engine, ...halves: number[]) {
+      for (const half of halves) {
+        e.clock.set(T0 + half * HALF);
+        e.scheduler.tick();
+        await e.worker.drain();
+      }
+    }
+    const lines = (e: Engine, id: string) =>
+      messagesOf(e.record, id).filter((message) => message.role === "system");
+    const chats = (e: Engine) => e.record.shell().tasks.length;
+
+    it("#5276: is skipped until the reset with one line in its chat, and runs by itself after it", async () => {
+      const e = engine();
+      const id = create(e, { kind: "every", ms: HALF, anchor: T0 });
+      await due(e, 1);
+      expect([chats(e), sent(e.record, id).length]).toEqual([1, 1]);
+      const until = T0 + 4 * HALF - MINUTE;
+      usedUp(e, until);
+      await due(e, 2, 3);
+      expect(runs(e.record, id).map((run) => [run.status, run.reason, run.turnId])).toEqual([
+        ["skipped-run-limit", "Codex was used up.", null],
+        ["skipped-run-limit", "Codex was used up.", null],
+        ["sent", null, expect.any(String)],
+      ]);
+      expect(checkIn(e.record, id)).toMatchObject({ enabled: true, nextRunAt: T0 + 4 * HALF });
+      // No chat of its own for either: the one line stands in the chat of the last run.
+      expect([chats(e), sent(e.record, id).length]).toEqual([1, 1]);
+      expect(lines(e, id)).toMatchObject([
+        {
+          text: "“Morning” didn't run: Codex was used up.",
+          line: null,
+          missedRun: {
+            kind: "routine-plan-out",
+            name: "Morning",
+            dueAt: T0 + 2 * HALF,
+            plan: { id: "codex", name: "Codex", until },
+          },
+        },
+      ]);
+      // An app from before would say that the computer was away of a chat whose shell names a miss.
+      expect(e.record.shell().tasks[0]).not.toHaveProperty("missedRun");
+      // Nothing is caught up on: the next one due runs.
+      await due(e, 4);
+      expect([chats(e), sent(e.record, id).length]).toEqual([2, 2]);
+      expect(checkIn(e.record, id)?.lastStatus).toBe("sent");
+    });
+
+    it("#5276: leaves another line when the plan runs out again", async () => {
+      const e = engine();
+      const id = create(e, { kind: "every", ms: HALF, anchor: T0 }, { target: "one-task" });
+      await due(e, 1);
+      usedUp(e, T0 + 4 * HALF - MINUTE);
+      await due(e, 2, 3);
+      expect(lines(e, id)).toHaveLength(1);
+      usedUp(e, T0 + 9 * HALF);
+      await due(e, 4, 5);
+      expect(lines(e, id).map(({ missedRun }) => missedRun?.dueAt)).toEqual([
+        T0 + 2 * HALF,
+        T0 + 4 * HALF,
+      ]);
+      expect([chats(e), sent(e.record, id).length]).toEqual([1, 1]);
+    });
+
+    it("#5276: makes no chat for a routine that never ran, or whose chat is archived", async () => {
+      const e = engine();
+      const id = create(e, { kind: "every", ms: HALF, anchor: T0 });
+      usedUp(e, T0 + 2 * HALF - MINUTE);
+      await due(e, 1);
+      expect([chats(e), checkIn(e.record, id)?.lastStatus]).toEqual([0, "skipped-run-limit"]);
+      await due(e, 2);
+      const [chat] = e.record.shell().tasks;
+      expect(e.command("task.archive", { taskId: chat!.id }).receipt.error).toBeNull();
+      const before = messagesOf(e.record, id).length;
+      usedUp(e, T0 + 9 * HALF);
+      await due(e, 3);
+      expect(runs(e.record, id)[0]).toMatchObject({ status: "skipped-run-limit", taskId: null });
+      expect([chats(e), messagesOf(e.record, id).length]).toEqual([0, before]);
+    });
+
+    const window = (windowId: string, usedPercent: number) => ({
+      id: windowId,
+      usedPercent,
+      resetsAt: new Date(T0 + 99 * HALF).toISOString(),
+    });
+    const read = (e: Engine, ...windows: object[]) =>
+      e.command("subscription.limits", { subscriptionId: "codex", limits: { windows } });
+    const quota = `window_${"a1".repeat(16)}_primary`;
+
+    it.each<[string, "sent" | "skipped-run-limit", (e: Engine) => void]>([
+      ["no reset known", "sent", (e) => usedUp(e, null)],
+      ["another plan used up", "sent", (e) => usedUp(e, T0 + 99 * HALF, "claude")],
+      ["no limits ever read", "skipped-run-limit", (e) => usedUp(e, T0 + 99 * HALF)],
+      ...["five_hour", "seven_day", "primary", "secondary"].map(
+        (id): [string, "skipped-run-limit", (e: Engine) => void] => [
+          `the whole plan's ${id} full, as read since`,
+          "skipped-run-limit",
+          (e) => {
+            usedUp(e, T0 + 99 * HALF);
+            e.clock.set(e.clock.now() + 1);
+            read(e, window(id, 100), window(quota, 100));
+          },
+        ],
+      ),
+      [
+        "room in the plan as read before, by an older reading",
+        "skipped-run-limit",
+        (e) => {
+          read(e, window("primary", 60));
+          e.clock.set(e.clock.now() + 1);
+          usedUp(e, T0 + 99 * HALF);
+        },
+      ],
+      [
+        "a lower reading since",
+        "sent",
+        (e) => {
+          read(e, window("primary", 100));
+          usedUp(e, T0 + 99 * HALF);
+          e.clock.set(e.clock.now() + 1);
+          read(e, window("primary", 3));
+        },
+      ],
+      [
+        "one model's own limit full",
+        "sent",
+        (e) => {
+          read(e, window("five_hour", 40), window("seven_day_opus", 100));
+          usedUp(e, T0 + 99 * HALF);
+        },
+      ],
+      [
+        "another quota full while the plan has room",
+        "sent",
+        (e) => {
+          read(e, window("primary", 40), window(quota, 100));
+          usedUp(e, T0 + 99 * HALF);
+        },
+      ],
+      [
+        "another account signed in since",
+        "sent",
+        (e) => {
+          read(e, window("primary", 100));
+          usedUp(e, T0 + 99 * HALF);
+          e.command("subscription.limits", { subscriptionId: "codex", forget: true });
+        },
+      ],
+      [
+        "another account signed in since, with no limits ever read",
+        "sent",
+        (e) => {
+          usedUp(e, T0 + 99 * HALF);
+          e.command("subscription.limits", { subscriptionId: "codex", forget: true });
+        },
+      ],
+    ])("#5276: with %s, a routine that comes due is %s", async (_, status, given) => {
+      const e = engine();
+      const id = create(e, { kind: "every", ms: HALF, anchor: T0 });
+      given(e);
+      // The app leaves out Run now by the same rule.
+      const { out } = e.record
+        .shell(e.clock.now())
+        .subscriptions.find((each) => each.id === "codex")!;
+      expect(out?.skips).toBe(status === "sent" ? undefined : true);
+      await due(e, 1);
+      expect(runs(e.record, id).map((run) => run.status)).toEqual([status]);
+    });
+
+    it("#5276: one time only, it is off and stays, and Run now runs it", async () => {
+      const e = engine();
+      const id = create(e, { kind: "once", at: T0 + HALF });
+      usedUp(e, T0 + 2 * HALF);
+      await due(e, 1);
+      const held = checkIn(e.record, id);
+      expect(held).toMatchObject({ enabled: false, lastStatus: "skipped-run-limit" });
+      // Neither of its bot's own limits stopped it.
+      expect(held).not.toHaveProperty("notRun");
+      expect(e.command("checkin.run", { checkInId: id }).receipt.error).toBeNull();
+      expect(sent(e.record, id)).toHaveLength(1);
+    });
+  });
+
   function firstMiss(path: string, name = "Morning") {
     const e = engine(path);
     const timeZone = "America/New_York";

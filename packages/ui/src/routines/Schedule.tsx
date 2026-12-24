@@ -103,9 +103,14 @@ function lastWords(routine: Routine, now: number): string {
 const runningNow = (routine: Routine) =>
   routine.runningAt !== null || (routine.lastTurn === "running" && !routine.waitingSessionKey);
 
-/** A one-time routine its bot's daily limit skipped: it is off with no run made, and Run now runs it. */
+/**
+ * A one-time routine its bot's daily limit or used-up plan skipped: it is off with no run made, and
+ * Run now runs it.
+ */
 const skippedOnce = (routine: Routine) =>
-  !routine.enabled && routine.schedule.kind === "at" && routine.lastSkip === "run-limit";
+  !routine.enabled &&
+  routine.schedule.kind === "at" &&
+  (routine.lastSkip === "run-limit" || routine.lastSkip === "plan-out");
 
 /** A row's line under its name: who, how often, and what is happening now. */
 function RowLine({ routine, bot, now }: { routine: Routine; bot: string; now: number }) {
@@ -117,11 +122,17 @@ function RowLine({ routine, bot, now }: { routine: Routine; bot: string; now: nu
         {when(routine.runningAt, now, zoneOf(routine)).replace(/^today /u, "")}
       </span>
     );
+  // The engine's own reason, which names the plan. A chat says it only where its runs have one.
+  const planOut =
+    routine.lastSkip === "plan-out" && (routine.enabled || skippedOnce(routine))
+      ? routine.lastError?.replace(/\.$/u, "")
+      : undefined;
   return (
     <span className="r-row-line">
       {who} · {cadence(routine)}
       {/* One that didn't run at its bot's weekly or daily run limit says so under its row. */}
-      {skippedOnce(routine) && !routine.notRun && "\u00a0· Skipped"}
+      {skippedOnce(routine) && !routine.notRun && !planOut && "\u00a0· Skipped"}
+      {planOut && ` · Skipped: ${planOut}`}
       {routine.enabled && routine.lastSkip === "week-limit" && ` · ${WEEK_LIMIT_WORDS.skipped}`}
       {runningNow(routine) && " · Running now"}
       {routine.enabled && lastCutOff(routine) && " · Last run disconnected"}

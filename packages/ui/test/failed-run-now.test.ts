@@ -48,12 +48,12 @@ const failed: Run = {
 };
 
 /** The card of a failed run in a chat, whose message is the routine's or the person's own. */
-async function drawn(held: Routine[], own = false, run = failed) {
+async function drawn(held: Routine[], own = false, run = failed, after: object[] = []) {
   const asked = own ? {} : { sender: "check-in", routineId: "backup" };
   const transcript = {
     ...emptyActivity,
     sessionKey: "chat-1",
-    items: [{ id: "m1", role: "user", timestamp: 9, blocks: [], model: null, ...asked }],
+    items: [{ id: "m1", role: "user", timestamp: 9, blocks: [], model: null, ...asked }, ...after],
     runs: [run],
     outbox: [],
   } as unknown as Transcript;
@@ -144,6 +144,15 @@ describe("Run now on a routine's failed run", () => {
     const stopped = { ...failed, state: "stopped" as const, error: null, restarted: true };
     const card = await drawn([routine], false, stopped as Run);
     expect(card.names()).toEqual(["Run now"]);
+  });
+
+  it("#5276: leaves the button to the line of a later run the plan was used up for, in its chat", async () => {
+    const skipped = { ...routine, lastStatus: "skipped" as const, lastSkip: "plan-out" as const };
+    const line = (routineId: string) => [{ id: "m2", missedRun: { routineId } }];
+    expect((await drawn([skipped], false, failed, line("backup"))).names()).not.toContain(
+      "Run now",
+    );
+    expect((await drawn([skipped], false, failed, line("other"))).names()).toContain("Run now");
   });
 
   it("#5276: putting its card away asks the engine for nothing, as its message stays", async () => {
