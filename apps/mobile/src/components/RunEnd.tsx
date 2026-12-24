@@ -50,7 +50,8 @@ import { Button, RoundButton, Txt } from "./ui.tsx";
 
 /**
  * What an ending acts in: the task, its bot's id and name, the gateway the chat was opened on, and
- * how Get help's Change model opens the model the run went by.
+ * how Get help's Change model opens the model the run went by, and how it opens the chat it made,
+ * where the chat can open another.
  */
 export type EndingEnv = {
   taskKey: string;
@@ -58,6 +59,7 @@ export type EndingEnv = {
   bot: string;
   opened: GatewayStamp;
   onModel?: () => void;
+  onOpenTask?: ((target: { botId: string; key: string }) => void) | undefined;
 };
 
 /** The stop's note, or a finish that beat Stop: 13 points of muted text after the run's mark. */
@@ -469,6 +471,7 @@ export function TurnError({
           subject={{ botId: env.botId, run: { key: env.taskKey, runId: row.runId } }}
           onClose={() => setHelpOpen(false)}
           onModel={env.onModel}
+          onOpenTask={env.onOpenTask}
         />
       )}
     </View>
