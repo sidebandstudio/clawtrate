@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
+  closedVerdict,
   lookForWindow,
   offerVerdict,
   remaining,
@@ -330,10 +331,92 @@ it("summarizes each image apart, with its macOS version, offer and install", () 
     [
       "Real update 0.1.1-beta.20261123.6 to 0.1.1-beta.20261123.6: FAILED",
       "",
-      "- macos-15 (26.7.2): failed, not offered a restart: inspection-failed",
-      "- xcode-27 (26.7.2): inconclusive, not this candidate: offered 0.1.1-beta.20261123.7, expected 0.1.1-beta.20261123.6",
+      "- macos-15, window open (26.7.2): failed, not offered a restart: inspection-failed",
+      "- xcode-27, window open (26.7.2): inconclusive, not this candidate: offered 0.1.1-beta.20261123.7, expected 0.1.1-beta.20261123.6",
       "",
     ].join("\n"),
+  );
+});
+
+const away = { dock: true };
+const stayedClosed = {
+  inPlace: true,
+  pid: APP,
+  before: away,
+  after: { look: missing, dock: true },
+  sameData: true,
+};
+
+it("#5137: an update with the window closed passes only without one, its Dock icon as it was", () => {
+  expect(closedVerdict(stayedClosed)).toEqual({
+    verdict: "passed",
+    outcome: "updated in place with its window closed, and it stayed closed",
+  });
+  expect(
+    closedVerdict({
+      ...stayedClosed,
+      before: { dock: false },
+      after: { look: missing, dock: false },
+    }).verdict,
+  ).toBe("passed");
+  expect(closedVerdict({ ...stayedClosed, after: { look: shown, dock: true } })).toEqual({
+    verdict: "failed",
+    outcome:
+      "updated in place with its window closed, but process 41 opened one after 900 ms; on screen: Clawtrate (process 41, layer 0, 1200x800)",
+  });
+  expect(closedVerdict({ ...stayedClosed, after: { look: missing, dock: false } })).toEqual({
+    verdict: "failed",
+    outcome:
+      "updated in place with its window closed, but process 41 has no Dock icon, and the previous version had one",
+  });
+  expect(closedVerdict({ ...stayedClosed, before: { dock: false } }).verdict).toBe("failed");
+  // An app that isn't running has no window either.
+  expect(closedVerdict({ ...stayedClosed, inPlace: false }).verdict).toBe("failed");
+  expect(closedVerdict({ ...stayedClosed, pid: null, after: null }).verdict).toBe("failed");
+});
+
+it.each([
+  [
+    "the window couldn't be closed",
+    { before: null },
+    "the previous version's window couldn't be closed before it",
+  ],
+  [
+    "the windows couldn't be listed",
+    { after: { look: unlisted, dock: true } },
+    "the windows on screen couldn't be listed",
+  ],
+  [
+    "the Dock icon couldn't be read",
+    { after: { look: missing, dock: null } },
+    "its Dock icon couldn't be read",
+  ],
+  [
+    "the new version is in another data folder",
+    { after: { look: shown, dock: true }, sameData: false },
+    "into another data folder than the previous version's",
+  ],
+])("#5137: a closed window says nothing when %s", (_, change, why) => {
+  expect(closedVerdict({ ...stayedClosed, ...change })).toEqual({
+    verdict: "inconclusive",
+    outcome: `updated in place, but ${why}`,
+  });
+});
+
+it("#5137: the summary says which failed, the window open or the window closed", () => {
+  const lines = (open: object | null, closed: object | null) =>
+    summaryMarkdown(
+      summarize("1.0.0", "1.1.0", { "macos-15": open, "macos-15-window-closed": closed }),
+    ).split("\n");
+  expect(lines(passed, null)).toEqual([
+    "Real update 1.0.0 to 1.1.0: FAILED",
+    "",
+    "- macos-15, window open (26.7.2): passed, updated in place",
+    "- macos-15, window closed before the restart (unknown macOS): failed, no result",
+    "",
+  ]);
+  expect(lines(failed, passed)).toContain(
+    "- macos-15, window open (26.7.2): failed, not offered a restart: inspection-failed",
   );
 });
 

@@ -7,12 +7,15 @@
 // open again.
 //
 //   node e2e-packaged/real-update/check.ts --app /Applications/Clawtrate.app --out <dir>
-//     [--expect <version>] [--probe <running-signature-probe binary>]
+//     [--expect <version>] [--probe <running-signature-probe binary>] [--window-closed]
+//
+// With --window-closed it closes the window before the restart, and the updated app has to come
+// back without one, its Dock icon as it was.
 //
 // It writes <out>/result.json and the app's output. Its `verdict` is `passed` when the app at
 // --app was replaced in place by the offered version, `inconclusive` when the feed offered a
 // newer release than --expect (a release published mid-run, say) or the check couldn't tell
-// whether the window came back, and `failed` otherwise, any other offer included.
+// whether the window is as it was, and `failed` otherwise, any other offer included.
 // It exits 1 only for `failed`.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -21,13 +24,14 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
+import { closeWindow, dockIcon, listWindows } from "./mac.ts";
 import {
+  closedVerdict,
   lookForWindow,
   offerVerdict,
   remaining,
   updateVerdict,
   withinLimit,
-  type SeenWindow,
   type Verdict,
 } from "./verdict.ts";
 
@@ -48,6 +52,7 @@ const { values } = parseArgs({
     out: { type: "string" },
     expect: { type: "string" },
     probe: { type: "string" },
+    "window-closed": { type: "boolean", default: false },
   },
 });
 if (!values.app || !values.out) throw new Error("--app and --out are required");
@@ -103,15 +108,6 @@ function holdsData(pid: number): boolean {
   } catch {
     return false;
   }
-}
-
-/** The windows on screen, from the window server: nothing in the app is touched. */
-async function listWindows(): Promise<SeenWindow[]> {
-  const script = join(import.meta.dirname, "..", "first-run", "window-server.js");
-  const args = ["-l", "JavaScript", script];
-  return JSON.parse(
-    execFileSync("/usr/bin/osascript", args, { encoding: "utf8", timeout: 20_000 }),
-  ) as SeenWindow[];
 }
 
 async function until<T>(what: string, ms: number, probe: () => Promise<T | null> | T | null) {
@@ -336,6 +332,12 @@ async function drive(page: Page, pid: number): Promise<Verdict> {
   // The app comes back with its window only where it had one.
   const windowBefore = await lookForWindow(listWindows, pid, Date.now());
   result.windowBefore = windowBefore;
+  // Closed, the app and the page this check speaks to run on.
+  const closedBefore =
+    values["window-closed"] && windowBefore.shown && (await closeWindow(pid))
+      ? { dock: dockIcon(pid) }
+      : null;
+  if (values["window-closed"]) result.closedBefore = closedBefore;
   log("restarting to update");
   const asked = Date.now();
   await page
@@ -369,6 +371,8 @@ async function drive(page: Page, pid: number): Promise<Verdict> {
   const windowAfter =
     reopened === null ? null : await lookForWindow(listWindows, reopened, Date.now());
   result.windowAfter = windowAfter;
+  const dockAfter = values["window-closed"] && reopened !== null ? dockIcon(reopened) : null;
+  if (values["window-closed"]) result.dockAfter = dockAfter;
   if (windowAfter) log(`window ${windowAfter.shown ? "shown" : "missing"} at ${windowAfter.ms} ms`);
   // The reopened process runs the replacement's code, not a copy started before the swap.
   const cdhash = (target: string) =>
@@ -385,20 +389,21 @@ async function drive(page: Page, pid: number): Promise<Verdict> {
   }
   // Passing needs the replacement, its signature meeting the previous release's requirement,
   // and the updated app open again, running the replacement's code, still open after startup, and
-  // with its window back.
+  // with its window as it was.
   const inPlace =
     result.installedVersion === offered.state.version &&
     !!requirement &&
     (result.replacedSignature as string).includes("\nexit 0\n") &&
     result.reopenedRunsReplacement === true &&
     result.reopenedStayedOpen === true;
-  const { verdict, outcome } = updateVerdict({
-    inPlace,
-    pid: reopened,
-    before: windowBefore,
-    after: windowAfter,
-    sameData: result.reopenedInSameData === true,
-  });
+  const update = { inPlace, pid: reopened, sameData: result.reopenedInSameData === true };
+  const { verdict, outcome } = values["window-closed"]
+    ? closedVerdict({
+        ...update,
+        before: closedBefore,
+        after: windowAfter && { look: windowAfter, dock: dockAfter },
+      })
+    : updateVerdict({ ...update, before: windowBefore, after: windowAfter });
   result.outcome = outcome;
   return verdict;
 }

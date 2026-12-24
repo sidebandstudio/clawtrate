@@ -81,7 +81,7 @@ export const WINDOW_MS = 30_000;
  * An ordinary window of process `pid`: at the ordinary level, where no alert, menu bar item or Dock
  * icon is, and of a size a person can use.
  */
-const isWindowOf = (pid: number) => (window: SeenWindow) =>
+export const isWindowOf = (pid: number) => (window: SeenWindow) =>
   window.pid === pid &&
   window.layer === 0 &&
   window.bounds.Width >= 400 &&
@@ -156,6 +156,44 @@ export function updateVerdict(update: {
   return { verdict: "passed", outcome: "updated in place" };
 }
 
+/** How the app was without its window: whether it had its Dock icon, null when that wasn't said. */
+export type Closed = { dock: boolean | null };
+
+/**
+ * The answer where the window was closed before the restart, `before` being null when it couldn't be:
+ * the new version runs in the same data folder without a window, its Dock icon as it was. It says
+ * nothing where the check couldn't close the window or read one of these.
+ */
+export function closedVerdict(update: {
+  inPlace: boolean;
+  pid: number | null;
+  before: Closed | null;
+  after: (Closed & { look: WindowLook }) | null;
+  sameData: boolean;
+}): { verdict: Verdict; outcome: string } {
+  const { inPlace, pid, before, after, sameData } = update;
+  if (!inPlace || pid === null || after === null)
+    return { verdict: "failed", outcome: "not updated in place" };
+  const updated = "updated in place with its window closed";
+  const untold = (why: string) =>
+    ({ verdict: "inconclusive", outcome: `updated in place, but ${why}` }) as const;
+  if (before === null) return untold("the previous version's window couldn't be closed before it");
+  if (!sameData) return untold("into another data folder than the previous version's");
+  if (after.look.shown)
+    return {
+      verdict: "failed",
+      outcome: `${updated}, but process ${pid} opened one after ${after.look.ms} ms; on screen: ${seenWindows(after.look.windows ?? [], pid)}`,
+    };
+  if (after.look.windows === null) return untold("the windows on screen couldn't be listed");
+  if (before.dock === null || after.dock === null) return untold("its Dock icon couldn't be read");
+  if (before.dock !== after.dock)
+    return {
+      verdict: "failed",
+      outcome: `${updated}, but process ${pid} ${after.dock ? "has a Dock icon the previous version didn't have" : "has no Dock icon, and the previous version had one"}`,
+    };
+  return { verdict: "passed", outcome: `${updated}, and it stayed closed` };
+}
+
 /** What an image's result.json says, as far as the summary needs it. */
 export interface ImageResult {
   verdict?: Verdict;
@@ -222,7 +260,16 @@ export function summarize(
   return { previous, candidate, verdict, passed: verdict === "passed", images };
 }
 
-/** The step summary: the run's answer, then one line per image. */
+/** The end of a result's name where the window was closed before the restart. */
+const CLOSED = "-window-closed";
+
+/** A result's name in words, with what became of the window before the restart. */
+const caseWords = (name: string) =>
+  name.endsWith(CLOSED)
+    ? `${name.slice(0, -CLOSED.length)}, window closed before the restart`
+    : `${name}, window open`;
+
+/** The step summary: the run's answer, then one line per image and case. */
 export function summaryMarkdown(summary: Summary): string {
   const word = { passed: "passed", failed: "FAILED", inconclusive: "inconclusive" }[
     summary.verdict
@@ -232,7 +279,7 @@ export function summaryMarkdown(summary: Summary): string {
     "",
     ...Object.entries(summary.images).map(
       ([image, each]) =>
-        `- ${image} (${each.system ?? "unknown macOS"}): ${each.verdict}, ${each.outcome}`,
+        `- ${caseWords(image)} (${each.system ?? "unknown macOS"}): ${each.verdict}, ${each.outcome}`,
     ),
     "",
   ].join("\n");
