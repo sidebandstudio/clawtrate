@@ -1383,14 +1383,12 @@ export function Shell({
   });
   // A read the gateway refused, or that failed, leaves the task unread here too, as the gateway has it.
   const forgetRead = selection.forgetReadHere;
-  const readTask = useCallback(
-    (key: string, explicitToo: boolean) => {
+  const readNow = useCallback(
+    (key: string) => {
       if (
         bridge.getState().botHomeId !== botHomeId ||
         savedRef.current ||
-        keptRef.current.has(key) ||
-        bridge.getState().connection.onlyReads ||
-        (!explicitToo && (markersRef.current[key] ?? null) !== null)
+        bridge.getState().connection.onlyReads
       )
         return;
       void send({ type: "markTask", key, unread: false, opened: true }).catch(() =>
@@ -1398,6 +1396,14 @@ export function Shell({
       );
     },
     [send, forgetRead, bridge, botHomeId],
+  );
+  const readTask = useCallback(
+    (key: string, explicitToo: boolean) => {
+      if (keptRef.current.has(key) || (!explicitToo && (markersRef.current[key] ?? null) !== null))
+        return;
+      readNow(key);
+    },
+    [readNow],
   );
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
@@ -2726,6 +2732,7 @@ export function Shell({
                 narrow={onePane || layout === "narrow"}
                 phone={onePane}
                 openBot={bot?.id ?? null}
+                reading={{ shown: windowShown, kept: selection.keptUnread, read: readNow }}
                 onUnsaved={setRoutineUnsaved}
               />
             </PanelBoundary>
