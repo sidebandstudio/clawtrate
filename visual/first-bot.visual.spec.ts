@@ -292,11 +292,15 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.name === 
       page,
     }) => {
       const dialog = await setup(page);
-      const jobs = dialog.getByRole("combobox", { name: "Choose a job" });
+      const jobs = dialog.getByRole("button", { name: /^Choose a job: / });
+      const pick = async (job: string) => {
+        await jobs.click();
+        await page.getByRole("menuitemradio", { name: job, exact: true }).click();
+      };
       const field = dialog.getByRole("textbox", { name: "What is it for?" });
-      await jobs.selectOption("Research");
+      await pick("Research");
       await expect(field).toHaveValue(/original sources/);
-      await jobs.selectOption("Daily brief");
+      await pick("Daily brief");
       const job = await field.inputValue();
       expect(job).toContain("Ask before setting up a recurring brief");
       expect(await madeAndAsked(page)).toEqual([]);

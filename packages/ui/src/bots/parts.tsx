@@ -8,6 +8,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { spokenAfter } from "../announcer.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
+import { isTyped, typedOn, type Typed } from "../type-ahead.ts";
 import { CheckIcon, ChevronIcon, ClockIcon, CloseIcon, CopyIcon, WarnIcon } from "../icons.tsx";
 import { CopyValue } from "../AccessBar.tsx";
 import { CommandText } from "../CommandText.tsx";
@@ -230,7 +231,11 @@ export function Select({
   roomy?: boolean;
 }) {
   // Where the menu opens: the select's own box, taken when it opens.
-  const [anchor, setAnchor] = useState<{ rect: DOMRect; element: HTMLButtonElement } | null>(null);
+  const [anchor, setAnchor] = useState<{
+    rect: DOMRect;
+    element: HTMLButtonElement;
+    typed: Typed | null;
+  } | null>(null);
   // Nothing to choose, or not allowed: an open menu closes, and none opens (#406). The rows after
   // the choices ("View more", a typed id) and the second section count as something to choose.
   const unavailable =
@@ -253,11 +258,11 @@ export function Select({
     },
     [anchor],
   );
-  const openFrom = (element: HTMLButtonElement) => {
+  const openFrom = (element: HTMLButtonElement, typed: Typed | null = null) => {
     if (unavailable) return;
     setExpanding(false);
     setMoreFor(null);
-    setAnchor({ rect: element.getBoundingClientRect(), element });
+    setAnchor({ rect: element.getBoundingClientRect(), element, typed });
   };
   const radio = (choice: Choice): MenuEntry => ({
     kind: "radio",
@@ -339,7 +344,9 @@ export function Select({
   // The menu stays inside the dialog it opens in (or the window): under the select when it fits,
   // else above it where there is more room, and it scrolls past that height.
   const box = anchor?.element.closest("dialog")?.getBoundingClientRect() ?? null;
-  const floor = Math.min(innerHeight, box?.bottom ?? innerHeight) - 8;
+  // Only an open one asks how large the window is.
+  const [wide, tall] = anchor ? [innerWidth, innerHeight] : [0, 0];
+  const floor = Math.min(tall, box?.bottom ?? tall) - 8;
   const ceiling = Math.max(0, box?.top ?? 0) + 8;
   // A panel of text takes about a row for each of its lines.
   const rowsTall = entries.reduce(
@@ -367,10 +374,10 @@ export function Select({
         data-testid={testId}
         onClick={(event) => (open ? setAnchor(null) : openFrom(event.currentTarget))}
         onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            openFrom(event.currentTarget);
-          }
+          const typed = isTyped(event) ? typedOn(null, event.key, event.timeStamp) : null;
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && !typed) return;
+          event.preventDefault();
+          openFrom(event.currentTarget, typed);
         }}
       >
         {labelShown && <small>{label}</small>}
@@ -383,12 +390,13 @@ export function Select({
           entries={entries}
           onClose={close}
           trigger={anchor.element}
+          typed={anchor.typed}
           onEscape={onEscape}
           className="b-menu"
           {...(focusAt !== undefined ? { focusAt } : {})}
           style={{
             position: "fixed",
-            left: Math.max(8, Math.min(rect.left, innerWidth - 228)),
+            left: Math.max(8, Math.min(rect.left, (box?.right ?? wide) - 228)),
             top,
             minWidth: Math.max(200, rect.width),
             maxHeight: height,
