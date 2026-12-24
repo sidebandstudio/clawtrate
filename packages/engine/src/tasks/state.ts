@@ -339,7 +339,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
     db,
     `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
          CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
-         last.missed_run_json,
+         CASE WHEN json_extract(last.missed_run_json, '$.kind') = 'routine-missed'
+           THEN last.missed_run_json END AS missed_run_json,
          CASE WHEN tasks.status = 'failed' THEN (
            SELECT turns.failure_kind FROM turns
              JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL

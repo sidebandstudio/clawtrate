@@ -1449,6 +1449,41 @@ describe("notifications to a closed device", () => {
     expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address", "paired-again"]);
   });
 
+  it("#5276: sends nothing for a routine's runs skipped while its bot's plan is used up", async () => {
+    const sender = await standInSender();
+    const HALF = 1_800_000;
+    const failure = {
+      kind: "usage_limit" as const,
+      message: "Used up.",
+      resetsAt: new Date(4 * HALF - 1).toISOString(),
+    };
+    const out: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+    const sessions = [[out], [say("Checked")]];
+    const { engine, me, clock } = await engineWith(sessions, { pushUrl: sender.url });
+    const { botId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    const { made } = await command(me, "checkin.create", {
+      botId,
+      name: "Inbox",
+      text: "Check the inbox.",
+      schedule: { kind: "every", ms: HALF, anchor: 0 },
+    });
+    clock.advance(HALF);
+    await sender.received(1);
+    for (let n = 0; n < 3; n++) clock.advance(HALF);
+    await sender.received(2);
+    const runs = await ask(me, "read", "checkin.runs", { checkInId: (made as string[])[0] });
+    const listed = (runs as { value: { runs: { status: string }[] } }).value.runs;
+    expect(listed.map((run) => run.status)).toEqual([
+      "sent",
+      "skipped-run-limit",
+      "skipped-run-limit",
+      "sent",
+    ]);
+    // The run that found the plan used up, and the first after its reset.
+    expect(parsed(sender).map(({ kind }) => kind)).toEqual(["failed", "routine"]);
+  });
+
   it("sends a routine's reply once, and its question, approval and failure; a routine with no reply and a stopped turn send nothing", async () => {
     const sender = await standInSender();
     // Each run is a task of its own, its session the next; the person's task opens last.

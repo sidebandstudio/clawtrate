@@ -28,7 +28,7 @@ import {
   type RoutineSchedule,
   type RoutineWrite,
 } from "@clawtrate/core";
-import { WEEK_SKIPPED } from "@clawtrate/engine/wire";
+import { PLAN_SKIPPED, WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { shownRecord } from "../fold/record.ts";
@@ -153,9 +153,12 @@ const SKIPS: Record<string, RoutineSkip> = {
   "skipped-away": "away",
   "skipped-run-limit": "run-limit",
 };
-/** The daily and the weekly limit skip under one status, told apart by the engine's own sentence. */
-const skipFor = (status: string | null, reason: string | null): RoutineSkip | undefined =>
-  status === "skipped-run-limit" && reason === WEEK_SKIPPED ? "week-limit" : own(SKIPS, status);
+/** The daily, the weekly and the plan's limit skip under one status, told apart by the engine's own sentence. */
+const skipFor = (status: string | null, reason: string | null): RoutineSkip | undefined => {
+  if (status !== "skipped-run-limit") return own(SKIPS, status);
+  if (reason === WEEK_SKIPPED) return "week-limit";
+  return reason?.endsWith(PLAN_SKIPPED) ? "plan-out" : "run-limit";
+};
 const skipOf = (
   status: string | null,
   reason: string | null,

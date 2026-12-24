@@ -96,7 +96,11 @@ export type GatewayAccount = {
   /** On the engine, on one whose folder has moved or changed until the person confirms it. */
   homeChanged?: true;
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
-  out?: { until: number | null };
+  out?: {
+    until: number | null;
+    /** While the engine skips the routines due on it for that. Absent from one that doesn't say. */
+    skips?: true;
+  };
   /**
    * On the engine, a named one's own sign-in, as its program's last finished look of its own folder
    * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its

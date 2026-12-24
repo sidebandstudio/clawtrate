@@ -1,6 +1,7 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
 import { runsIn } from "../devices/writes.ts";
+import { planOutUntil, subscriptionName } from "../subscriptions/record.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import {
   needsSubscription,
@@ -10,7 +11,7 @@ import {
 } from "../turns/commands.ts";
 import { routinePastLimit } from "../turns/run-limit.ts";
 import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
-import { isOffered, NOT_OFFERED_LINE, type ChatService } from "../wire/frames.ts";
+import { isOffered, NOT_OFFERED_LINE, PLAN_SKIPPED, type ChatService } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { reworded } from "./words.ts";
 import { carriedRoutine, chatOfRoutine, SENDER, SERVICE_NAMES } from "../turns/speaker.ts";
@@ -165,12 +166,30 @@ function missedFields(checkIn: CheckIn, dueAt: number) {
   } satisfies Message["missedRun"];
 }
 
+type PlanOut = NonNullable<NonNullable<Message["missedRun"]>["plan"]>;
+
+/** The plan of the check-in's bot while it is used up: a run would only fail (`planOutUntil`). */
+function planOut(state: StateView, checkIn: CheckIn, at: number): PlanOut | undefined {
+  const bot = state.bot(checkIn.botId);
+  // The plan of a bot that works on another computer is that computer's.
+  if (bot === undefined || bot.worksOn !== null) return undefined;
+  const subscription = state.subscription(bot.subscription ?? bot.agent);
+  const until = subscription && planOutUntil(state.subscriptionState(subscription.id), at);
+  return until === undefined
+    ? undefined
+    : { id: subscription!.id, name: subscriptionName(subscription!), until };
+}
+
+/** The line the first run skipped while a plan is used up leaves, as an older app shows it. */
+const planOutLine = (checkIn: CheckIn, plan: PlanOut): string =>
+  `“${checkIn.name}” didn't run: ${plan.name}${PLAN_SKIPPED}`;
+
 /**
  * One run of a check-in: its record, and what it sends. With `next`, the schedule moves to it
  * (null: no run is left, so it turns off); without, it stays where it was. `away`: why the
  * machine its bot works on couldn't run it when it came due. `pastLimit`: why its bot's limit skips
  * it, when nothing else does, with the lines that says in the bot's chat; `week`, for its weekly
- * limit.
+ * limit. `out`: its bot's plan, used up at `at`, when the run came due.
  */
 function run(
   state: StateView,
@@ -182,6 +201,7 @@ function run(
   tooSoon = false,
   away?: string,
   pastLimit?: { reason: string; lines: NewEvent[]; week: boolean },
+  out?: { plan: PlanOut; at: number },
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -215,6 +235,21 @@ function run(
     }
     return (taskId = made);
   };
+  /** A line about a run that didn't happen, in the chat its runs go to. */
+  const say = (words: string, missedRun: NonNullable<Message["missedRun"]>): void => {
+    const at = task();
+    const ordinal = (state.messages(at).at(-1)?.ordinal ?? 0) + 1;
+    const payload = {
+      messageId: newId(),
+      role: "system",
+      status: "whole",
+      ordinal,
+      checkInId: checkIn.id,
+      text: words,
+      missedRun,
+    };
+    events.push({ kind: "message.sent", taskId: at, payload });
+  };
   const unrunnable = whyNotRun(state, checkIn);
   let status: RunStatus = "sent";
   let reason: string | null = null;
@@ -230,20 +265,8 @@ function run(
     status = "skipped-missed";
     reason = "The engine was not running when it was due.";
     // One line for a run of misses.
-    if (checkIn.lastStatus !== "skipped-missed") {
-      const at = task();
-      const ordinal = (state.messages(at).at(-1)?.ordinal ?? 0) + 1;
-      const payload = {
-        messageId: newId(),
-        role: "system",
-        status: "whole",
-        ordinal,
-        checkInId: checkIn.id,
-        text: missedLine(checkIn, due),
-        missedRun: missedFields(checkIn, due),
-      };
-      events.push({ kind: "message.sent", taskId: at, payload });
-    }
+    if (checkIn.lastStatus !== "skipped-missed")
+      say(missedLine(checkIn, due), missedFields(checkIn, due));
   } else if (tooSoon) {
     status = "skipped-too-soon";
     reason = `It ran less than ${BOT_MIN_EVERY_MS / 60_000} minutes before.`;
@@ -279,6 +302,25 @@ function run(
     status = "skipped-run-limit";
     reason = pastLimit.reason;
     events.push(...pastLimit.lines);
+  } else if (out !== undefined) {
+    // A run would only fail, in a chat of its own and with a notification each time.
+    const { plan, at } = out;
+    const latest = state.lastRunWithTask(checkIn.id)?.taskId ?? null;
+    taskId ??= openTask(state, checkIn, latest)?.id ?? null;
+    status = "skipped-run-limit";
+    reason = `${plan.name}${PLAN_SKIPPED}`;
+    // One line for each time the plan runs out: none while the last one's reset is still ahead, and
+    // none without a chat its runs go to, as no chat is made for it. The routine's row says it.
+    const told = (taskId === null ? [] : state.messages(taskId)).some(
+      ({ checkInId, missedRun: { plan: before } = {} }) =>
+        checkInId === checkIn.id && before?.id === plan.id && before.until > at,
+    );
+    if (taskId !== null && !told)
+      say(planOutLine(checkIn, plan), {
+        ...missedFields(checkIn, due),
+        kind: "routine-plan-out",
+        plan,
+      });
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
@@ -791,7 +833,9 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const week = routinePastWeek(state, checkIn, command.at, newId);
     const daily = week ? undefined : routinePastLimit(state, checkIn, command.at, newId);
     const pastLimit = week ? { ...week, week: true } : daily && { ...daily, week: false };
-    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit);
+    const plan = planOut(state, checkIn, command.at);
+    const out = plan && { plan, at: command.at };
+    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out);
   },
 
   /**

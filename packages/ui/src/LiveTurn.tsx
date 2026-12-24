@@ -424,12 +424,18 @@ function RoutineRunEnding({
 }: Omit<Parameters<typeof RunEndingCard>[0], "runNow"> & { routineId: string }) {
   const announce = useAnnounce();
   const env = useContext(CardEnvContext);
-  const { run } = props;
+  const { run, transcript } = props;
+  // The line of a later run that didn't happen, in the same chat, has the button.
+  const later = transcript.items
+    .slice(transcript.items.findIndex((item) => item.id === run.anchorItemId) + 1)
+    .some((item) => item.missedRun?.routineId === routineId);
   return (
     <RunNow
       routineId={routineId}
       offers={(routines, connection) =>
-        failedRunOffer(routineId, run.startedAt ?? run.endedAt ?? 0, routines, connection)
+        later
+          ? null
+          : failedRunOffer(routineId, run.startedAt ?? run.endedAt ?? 0, routines, connection)
       }
       announce={announce}
       taskKey={props.taskKey}

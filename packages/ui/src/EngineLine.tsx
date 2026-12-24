@@ -10,6 +10,7 @@ import { awayWords } from "./background-engine.ts";
 import { botChangedWords, thingsIn } from "./bots/changed-words.ts";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
+import { providerName, untilWords } from "./bots/runs-on-words.ts";
 import {
   AddedLine,
   AskingOffLine,
@@ -20,7 +21,9 @@ import {
 import { type BotSettingsPart, requestBotSettings } from "./bots/settings-request.ts";
 import { SkillLine } from "./bots/SkillLine.tsx";
 import { TeamProposal } from "./bots/TeamProposal.tsx";
+import { useNowUntil } from "./bots/UsedUp.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
+import { useClawtrateSelector } from "./bridge.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
 import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
@@ -88,10 +91,20 @@ export function MissedRunLine({
 }) {
   const { connection } = useCardEnv();
   const now = useMinuteClock();
+  const accounts = useClawtrateSelector((state) => state.accounts.accounts);
+  const { plan } = line;
+  const account = plan && accounts.find((each) => each.subscription === plan.id);
+  const ahead = useNowUntil([plan?.until]) < (plan?.until ?? 0);
   const words = missedRunWords(
     line,
     now,
     `${connection.computer ?? "this computer"} ${awayWords(connection)}`,
+    plan && {
+      plan: account ? providerName(account, accounts) : plan.name,
+      // The clock alone on the day it was due, however much later the line is read.
+      until: untilWords(plan.until, line.dueAt ?? now),
+      still: ahead && account?.out?.skips === true,
+    },
   );
   if (words === null) return null;
   return (

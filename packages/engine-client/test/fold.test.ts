@@ -3163,6 +3163,29 @@ describe("a routine's message", () => {
     );
   });
 
+  it("#5276: a run its bot's plan was used up for carries that plan, and one without it keeps its words", () => {
+    const text = "“A_B” didn't run: Codex was used up.";
+    const row = { role: "system", checkInId: "c1", status: "whole", text };
+    const fields = { name: "A_B", dueAt: 5, timeZone: "UTC", wallAt: 5 };
+    const plan = { id: "codex", name: "Codex", until: 9 };
+    const kind = "routine-plan-out";
+    const missed = [
+      { ...fields, kind, plan },
+      { ...fields, kind },
+      { ...fields, kind: "routine-later-kind", plan },
+    ];
+    const events = missed.map((missedRun, i) =>
+      event("message.sent", { ...row, messageId: `s${i}`, ordinal: i + 1, missedRun }),
+    );
+    const items = transcriptOf("t1", applyEvents(empty, events), 5).items;
+    expect(items.map((item) => item.missedRun)).toEqual([
+      { ...fields, kind, routineId: "c1", plan },
+      undefined,
+      undefined,
+    ]);
+    expect(items[1]?.blocks).toEqual([{ kind: "text", text }]);
+  });
+
   it("#3612: a missed run uses its recorded fields alone and an older row keeps its words", () => {
     const missedRun = {
       kind: "routine-missed",
