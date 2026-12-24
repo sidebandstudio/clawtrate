@@ -14,8 +14,6 @@
 //   &files=loaded          the Work pane's Files states (files.ts), with &checkout=1, &fileload=failed
 //   &tab=files             the Work pane's tab
 //   &access=admin, &lock=locked, &signin=failed …   accounts (accounts.ts)
-//   &computer=control      the Work pane's Computer states (computer.ts), with &takerace=grant,
-//                          &access=read
 //   ?sheet=avatars         every creature in every state at every size (avatars.tsx)
 //   &routines=running, &routines=many …            routines (routines.ts)
 //   &usage=…, &budget=…, &plimit=…, &uview=usage     usage and budgets (usage.ts)
@@ -52,7 +50,6 @@ import { createFixtureBridge, GATEWAY_ID, GATEWAY_URL, isScene } from "./bridge-
 import { CARD_TASKS, isCardScene } from "./cards.ts";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
 import { fileParams } from "./files.ts";
-import { computerParams } from "./computer.ts";
 import { accountParams } from "./accounts.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
@@ -199,7 +196,6 @@ const sceneName = params.get("scene");
 const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopUpdates: fixtureUpdates(params),
   files: fileParams(params),
-  computer: computerParams(params),
   accounts: accountParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
