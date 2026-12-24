@@ -2,6 +2,7 @@
 // sections 3 and 4): text in one family and two weights, pill buttons, round
 // icon buttons and the status dot.
 
+import { buttonStyle, foregroundStyle, tint } from "@expo/ui/swift-ui/modifiers";
 import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
 import {
   Pressable,
@@ -232,6 +233,16 @@ export function Button({
     </Pressable>
   );
 }
+
+/**
+ * A system button's look as a screen's one main button: the accent fill, its label in the colour the
+ * person's own messages take on the accent, so it reads in dark as in light.
+ */
+export const mainButton = (c: Palette) => [
+  buttonStyle("borderedProminent"),
+  tint(c.accent),
+  foregroundStyle(c["accent-on"]),
+];
 
 /** A round icon button: the raised fill with its hairline shadow, 40 points on touch. */
 export function RoundButton({

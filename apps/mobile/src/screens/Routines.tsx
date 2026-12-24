@@ -1106,6 +1106,7 @@ function RoutineDetail({
         <HelpSheet
           subject={{ botId: routine.botId, routine: id }}
           onClose={() => setHelpOpen(false)}
+          onOpenTask={onTask}
         />
       )}
     </>

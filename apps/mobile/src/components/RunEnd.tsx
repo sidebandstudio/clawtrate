@@ -551,6 +551,7 @@ export function TurnError({
           subject={{ botId: env.botId, run: { key: env.taskKey, runId: row.runId } }}
           onClose={() => setHelpOpen(false)}
           onModel={env.onModel}
+          onOpenTask={env.onOpenTask}
         />
       )}
     </View>

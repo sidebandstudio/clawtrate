@@ -23,6 +23,7 @@ import {
   type Bot,
   type Run,
   type Transcript,
+  type WorkMachine,
   isPersonsOwn,
 } from "@clawtrate/core";
 import {
@@ -38,6 +39,7 @@ import {
   type RunEnding,
   type TurnErrorEnding,
 } from "../../../../packages/ui/src/live.ts";
+import { ranOnComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { isElses } from "../../../../packages/ui/src/whose.ts";
 import { createKept } from "./kept.ts";
 
@@ -246,8 +248,12 @@ export function turnErrorPlan(
   bot: string,
   /** On the engine, its machine's name. */
   on: string | undefined,
+  /** On the engine, the machines bots work on: a run on one of them names it, as the desktop's. */
+  machines?: readonly WorkMachine[],
 ) {
-  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot, onEngine(on));
+  const there = run.error?.worksOn;
+  const ranOn = there === undefined ? on : ranOnComputer(machines, there);
+  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot, onEngine(ranOn));
   // Only the person's own message: a routine's or another bot's is never sent again as theirs.
   const anchor = transcript.items.find((item) => item.id === run.anchorItemId);
   const routineId = on === undefined ? null : (anchor?.routineId ?? null);
@@ -267,6 +273,7 @@ function turnError(
   bots: readonly Pick<Bot, "id" | "name">[],
   writes: boolean,
   on: string | undefined,
+  machines: readonly WorkMachine[] | undefined,
 ): TurnErrorRow | null {
   if (
     ending.kind === "stopped" ||
@@ -276,7 +283,7 @@ function turnError(
     return null;
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
-  const said = turnErrorPlan(run, ending, transcript, bot, on);
+  const said = turnErrorPlan(run, ending, transcript, bot, on, machines);
   if (said.resentAway) return null;
   const W = ENDING_WORDS;
   const retry = said.retry;
@@ -393,7 +400,8 @@ const NO_BOTS: readonly Pick<Bot, "id" | "name">[] = [];
  * receipt of each memory it replaced.
  * None while it goes on. `writes`: Try again is offered, where the connection writes to the
  * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped. `on`: the
- * chat is on the engine, on this machine (`turnErrorPlan`).
+ * chat is on the engine, on this machine, and `machines` the others its bots work on
+ * (`turnErrorPlan`).
  */
 export function endingRows(
   run: Run,
@@ -402,6 +410,7 @@ export function endingRows(
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] = NO_BOTS,
   on?: string,
+  machines?: readonly WorkMachine[],
 ): EndingRow[] {
   if (!isTerminal(run.state)) return [];
   const ending = endingOf(run, transcript, onEngine(on));
@@ -413,6 +422,7 @@ export function endingRows(
     writes,
     bots,
     on,
+    run.error?.worksOn !== undefined && machines,
     transcript.sessionKey,
     transcript.items,
     transcript.outbox,
@@ -444,7 +454,7 @@ export function endingRows(
     else if (ending) {
       const said =
         stopNote(run, ending, transcript, bot, bots, on) ??
-        turnError(run, ending, transcript, bot, bots, writes, on);
+        turnError(run, ending, transcript, bot, bots, writes, on, machines);
       if (said) rows.push(said);
     }
     if (unansweredMessage(run, transcript) !== null)
