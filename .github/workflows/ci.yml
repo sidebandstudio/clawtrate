@@ -537,13 +537,14 @@ jobs:
       # With Tailscale from the desktop app's host to a second app: the same stand-in reached
       # through Tailscale's Windows starter, a code made by the host, a second app paired over TLS
       # for the stand-in's name, the same history after the engine starts again, then Remove and
-      # Turn off Tailscale. The count is checked as above.
+      # Turn off Tailscale. The second case pastes such a code into the desktop app on another
+      # computer. The count is checked as above.
       - name: Check With Tailscale from the desktop host to a second app on Windows
         run: |
           pnpm exec vitest run ./apps/desktop/test/tailscale-pairing.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\tailscale-pairing.json"
           $ran = Get-Content -Raw "$env:RUNNER_TEMP\tailscale-pairing.json" | ConvertFrom-Json
-          if ($ran.numPassedTests -ne 1 -or $ran.numFailedTests -ne 0) {
-            throw "Expected the 1 case for With Tailscale from the desktop host to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          if ($ran.numPassedTests -ne 2 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 2 cases for With Tailscale from the desktop host to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
       # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
