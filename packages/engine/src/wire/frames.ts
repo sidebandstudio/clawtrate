@@ -4141,6 +4141,8 @@ export interface AppSettingsRequest {
   setting?: string;
   value?: string;
   was?: string;
+  /** The bot or chat whose setting it is, by its id; the chat a read is asked in. */
+  of?: string;
 }
 
 /** The most characters of a device's name. */

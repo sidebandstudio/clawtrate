@@ -19,6 +19,8 @@ const DARK = { do: "set", setting: "appearance", value: "dark" } as const;
 const DONE: AppSettingAnswer = {
   set: { from: { value: "light", name: "Light" }, to: { value: "dark", name: "Dark" } },
 };
+/** The engine that asked; the page keeps nothing of one. */
+const HOME = { id: "home-1", state: {} } as never;
 const now = <T>(work: () => Promise<T>) => work();
 
 /** A client the test drives: what the app says it carries, and the requests it is sent. */
@@ -60,6 +62,9 @@ describe("#3873: a bot's change to the app's own settings, as the app carries it
     const requestId = "r-1";
     expect(askOf({ requestId, do: "read" })).toEqual({ do: "read" });
     expect(askOf({ requestId, ...DARK })).toEqual(DARK);
+    const of = { ...DARK, setting: "bot_notifications", value: "off", of: "ada" };
+    expect(askOf({ requestId, ...of })).toEqual(of);
+    expect(askOf({ requestId, do: "read", of: "t-1" })).toEqual({ do: "read", of: "t-1" });
     const back = { ...DARK, do: "put-back", was: "light" };
     expect(askOf({ requestId, ...back })).toEqual(back);
     for (const bad of [
@@ -68,6 +73,8 @@ describe("#3873: a bot's change to the app's own settings, as the app carries it
       { do: "read" },
       { requestId: "a b", do: "read" },
       { requestId, do: "read", setting: "appearance" },
+      { requestId, do: "read", of: "" },
+      { requestId, ...DARK, of: 1 },
       { requestId, do: "restart" },
       { requestId, ...DARK, was: "light" },
       { requestId, ...DARK, force: true },
@@ -191,7 +198,7 @@ describe("#3873: the settings the window's page keeps", () => {
   it("#3873: the page is asked once and its answer is taken once", async () => {
     const sent: [number, AppSettingAsk][] = [];
     const page = pageSettings((id, ask) => sent.push([id, ask]) > 0);
-    const answer = page.ask(DARK);
+    const answer = page.ask(DARK, HOME);
     expect(sent).toEqual([[1, DARK]]);
     page.answered(7, { refused: "changed" });
     page.answered(1, "done");
@@ -203,8 +210,8 @@ describe("#3873: the settings the window's page keeps", () => {
   it("#3873: with no window of the app open, nothing is changed; a page that never answers leaves it unknown", async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    expect(await pageSettings(() => false).ask(DARK)).toEqual({ refused: "no-window" });
-    const waiting = pageSettings(() => true).ask(DARK);
+    expect(await pageSettings(() => false).ask(DARK, HOME)).toEqual({ refused: "no-window" });
+    const waiting = pageSettings(() => true).ask(DARK, HOME);
     await vi.advanceTimersByTimeAsync(PAGE_WAIT_MS);
     expect(await waiting).toEqual({ refused: "no-answer" });
   });

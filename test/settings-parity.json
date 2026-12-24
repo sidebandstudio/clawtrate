@@ -252,6 +252,11 @@
       "appearance.chooseMode": "change_app_setting",
       "appearance.chooseSidebarPictures": "change_app_setting",
       "appearance.chooseTheme": "change_app_setting",
+      "notifications.setBot": "change_app_setting",
+      "notifications.setEnabled": "change_app_setting",
+      "notifications.setOffFor": "change_app_setting",
+      "notifications.setQuiet": "change_app_setting",
+      "notifications.setTask": "change_app_setting",
       "preference.commands": "change_app_setting",
       "preference.thinking": "change_app_setting"
     },
@@ -261,12 +266,7 @@
       "appUpdates.download",
       "appUpdates.restart",
       "appUpdates.setBackgroundDownload",
-      "appUpdates.setIdleInstall",
-      "notifications.setBot",
-      "notifications.setEnabled",
-      "notifications.setOffFor",
-      "notifications.setQuiet",
-      "notifications.setTask"
+      "appUpdates.setIdleInstall"
     ],
     "reads": [
       "appUpdates.get",
