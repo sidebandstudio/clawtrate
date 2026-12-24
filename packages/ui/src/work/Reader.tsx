@@ -23,13 +23,14 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
-import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
+import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { useExactCopy } from "./exact-copy.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
+import { useAskAboutThis } from "./ask-about-this.tsx";
 import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import {
@@ -43,7 +44,8 @@ import {
 } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
-import { editable, selectAllKey, selectPageText } from "./ReadingBar.tsx";
+import { editable, ReadingBar, selectAllKey, selectPageText } from "./ReadingBar.tsx";
+import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import {
   drawnKind,
@@ -53,7 +55,14 @@ import {
   sourceWhy,
   WorkspaceKind,
 } from "./WorkspaceKind.tsx";
-import { ArtifactBodyView } from "./ArtifactReader.tsx";
+import {
+  ArtifactBodyView,
+  HeadActions,
+  headItems,
+  SaveButton,
+  useHeadWidth,
+  type HeadItem,
+} from "./ArtifactReader.tsx";
 import { ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
 import { headPdfControls, reopenedZoom, zoomAfter, zoomKey, type Zoom } from "./pdf-view.ts";
 import { keepZoom, keptZoom } from "./read-places.ts";
@@ -121,6 +130,9 @@ export function Reader({
   onShowInChat,
   announce,
   headingRef,
+  wide = false,
+  onWide = () => {},
+  creature = null,
 }: {
   bridge: ClawtrateBridge;
   source: ReaderSource;
@@ -136,6 +148,12 @@ export function Reader({
   onShowInChat: ((stepId: string) => void) | null;
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
+  /** The pane has the whole window, which a PDF's reading view asks for. */
+  wide?: boolean;
+  /** `asked` when a question about the file was just sent from the reading view. */
+  onWide?: (wide: boolean, asked?: boolean) => void;
+  /** The bot's creature, for the reading view's title pill. */
+  creature?: ReactNode;
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
@@ -165,6 +183,7 @@ export function Reader({
     shownRef.current = shown;
   }, [shown]);
   const generation = useRef(0);
+  const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   // A preview that goes while it has focus (a PDF that fails after it was drawn): focus to Back.
   useFocusAfterLoss(bodyRef, () => backOf(headingRef.current));
@@ -367,6 +386,45 @@ export function Reader({
     bodyRef,
     headingRef,
   });
+  // A PDF has the whole window as a handed-over one does, and a selection in it is quoted in the
+  // message field of the chat the Library is open beside.
+  const hasPdf = pdfShown !== null;
+  const whole = wide && hasPdf;
+  const gatewayId = where?.gateway.gatewayId ?? null;
+  const taskKey = source.key;
+  const asks = useMemo(() => ({ gatewayId, taskKey: taskKey ?? "" }), [gatewayId, taskKey]);
+  const fileKey = `library:${where?.fileKey ?? path}`;
+  const asked = useMemo(
+    (): ReadingFile | null =>
+      pdfShown && { key: fileKey, name, type: "application/pdf", data: pdfShown.data },
+    [pdfShown, fileKey, name],
+  );
+  const readingView = useReadingView({
+    bridge,
+    wide: whole,
+    onWide,
+    rootRef,
+    bodyRef,
+    place: taskKey === null ? null : asks,
+    file: asked,
+    paged: true,
+  });
+  const { action: ask } = useAskAboutThis({
+    bridge,
+    bodyRef,
+    title: name,
+    place: asks,
+    announce,
+  });
+  // The whole window ends when the PDF is closed, or is no longer drawn.
+  const onWideRef = useRef(onWide);
+  useEffect(() => {
+    onWideRef.current = onWide;
+  });
+  useEffect(() => {
+    if (hasPdf) return () => onWideRef.current(false);
+  }, [hasPdf]);
+  const { headRef, headWidth } = useHeadWidth();
   const pdfOpen = tools.pdf?.open ?? null;
   const pdfField = tools.pdf?.fieldRef ?? null;
   const pdfClose = tools.pdf?.onClose ?? null;
@@ -381,12 +439,23 @@ export function Reader({
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
           : null,
       onPlace: setPdfPlace,
+      reading: readingView.pages,
+      onPage: readingView.onPage,
       // The page it was read at, for the same content.
       place: where && pdfVersion !== null ? { where, version: pdfVersion } : null,
     }),
-    [zoom, slot, pdfOpen, pdfField, pdfClose, where, pdfVersion],
+    [
+      zoom,
+      slot,
+      pdfOpen,
+      pdfField,
+      pdfClose,
+      where,
+      pdfVersion,
+      readingView.pages,
+      readingView.onPage,
+    ],
   );
-  const pdfControls = pdfShown ? headPdfControls(pdfPlace) : [];
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
@@ -423,9 +492,23 @@ export function Reader({
     announce(result.announcement);
   };
 
+  // A PDF's head is a handed-over PDF's: what the room doesn't hold folds into More.
+  const pdfControls = headPdfControls(pdfPlace);
+  const pdfActions: HeadItem[] = pdfShown
+    ? [
+        ...(pdfControls.includes("page") ? [headItems.page(setSlot)] : []),
+        ...(pdfControls.includes("zoom") ? [headItems.zoom(pdfZoom, scale)] : []),
+        ...(tools.find ? [headItems.find(tools)] : []),
+        headItems.save(name, () => void save()),
+      ]
+    : [];
+
   return (
     <div
-      className="reader"
+      ref={rootRef}
+      className={pdfShown ? "reader artifact-reader" : "reader"}
+      tabIndex={whole ? -1 : undefined}
+      data-body={pdfShown ? "pdf" : undefined}
       data-testid="file-reader"
       onKeyDown={(event) => {
         // A PDF's zoom keys, from anywhere in the reader, as for a PDF handed over: ⌘ or Ctrl with
@@ -441,64 +524,79 @@ export function Reader({
         if (pdfShown && selectAllKey(event) && !editable(event.target)) {
           event.preventDefault();
           selectPageText(bodyRef.current);
+          return;
         }
+        readingView.onEscape(event);
       }}
     >
-      <div className="files-head">
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label={backLabel}
-          title={`${backLabel} (⌘[)`}
-          onClick={onBack}
-        >
-          <BackIcon />
-        </button>
-        <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
-          {name}
-        </h3>
-        {pdfControls.includes("page") && <span className="pdf-where-slot" ref={setSlot} />}
-        {pdfControls.includes("zoom") && <ZoomGroup zoom={pdfZoom} scale={scale} />}
-        {tools.button}
-        {bytes && (
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label={`Save ${name}`}
-            title="Save"
-            onClick={() => void save()}
-          >
-            <DownloadIcon />
-          </button>
-        )}
-        {shown?.text !== null && shown?.text !== undefined && (
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label={`Copy the text of ${name}`}
-            title="Copy"
-            onClick={() => void copy()}
-          >
-            <CopyFace copied={copied}>
-              <CopyIcon />
-            </CopyFace>
-          </button>
-        )}
-      </div>
-      <p className="reader-meta">
-        {[
-          folder || null,
-          formatSize(facts?.size ?? null) || null,
-          facts?.updatedAt ? stampTime(facts.updatedAt, now) : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      </p>
-      {source.kind === "task" && (
-        <SourceLine step={sourceStep} bot={bot} onShowInChat={onShowInChat} />
+      {whole && (
+        <ReadingBar
+          creature={creature}
+          bot={bot}
+          title={name}
+          pill={null}
+          slot={setSlot}
+          find={tools.find}
+          zoom={<ZoomGroup zoom={pdfZoom} scale={scale} />}
+          download={<SaveButton name={name} onSave={() => void save()} />}
+          onClose={() => onWide(false)}
+        />
+      )}
+      {!whole && (
+        <>
+          <div className="files-head" ref={headRef}>
+            <button
+              type="button"
+              className="icon-button"
+              data-variant="quiet"
+              aria-label={backLabel}
+              title={`${backLabel} (⌘[)`}
+              onClick={onBack}
+            >
+              <BackIcon />
+            </button>
+            <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
+              {name}
+            </h3>
+            {pdfShown ? (
+              <>
+                <HeadActions actions={pdfActions} width={headWidth} />
+                <WideButton wide={whole} onWide={onWide} />
+              </>
+            ) : (
+              <>
+                {tools.button}
+                {bytes && <SaveButton name={name} onSave={() => void save()} />}
+              </>
+            )}
+            {shown?.text !== null && shown?.text !== undefined && (
+              <button
+                type="button"
+                className="icon-button"
+                data-variant="quiet"
+                aria-label={`Copy the text of ${name}`}
+                title="Copy"
+                onClick={() => void copy()}
+              >
+                <CopyFace copied={copied}>
+                  <CopyIcon />
+                </CopyFace>
+              </button>
+            )}
+          </div>
+          <p className="reader-meta">
+            {[
+              folder || null,
+              formatSize(facts?.size ?? null) || null,
+              facts?.updatedAt ? stampTime(facts.updatedAt, now) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {source.kind === "task" && (
+            <SourceLine step={sourceStep} bot={bot} onShowInChat={onShowInChat} />
+          )}
+        </>
       )}
       {actionNote && (
         <p className="files-alert" role="status">
@@ -588,7 +686,8 @@ export function Reader({
           ref={bodyRef}
           tabIndex={0}
           role="region"
-          aria-labelledby={nameId}
+          // Named by the file's name in the head; the reading view draws no head, so its own.
+          {...(whole ? { "aria-label": name } : { "aria-labelledby": nameId })}
         >
           {/* Keyed by its content: a new version of the file, read while it is open, is a new viewer
               that keeps its place for that version, as a file opened afresh does. */}
@@ -603,6 +702,9 @@ export function Reader({
           />
         </div>
       )}
+      {pdfShown && taskKey !== null && ask}
+      {/* The conversation's own composer floats here, over the reading view. */}
+      {whole && <div className="reading-composer" ref={readingView.composerSlot} />}
       {shown && (
         <div
           className="reader-body"

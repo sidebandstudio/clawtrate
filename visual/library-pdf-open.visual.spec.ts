@@ -3,7 +3,7 @@
 // parse, or is past the engine's limit, says so in the words the reader already has; on a
 // gateway, which sends no PDF, nothing changes. Every file is the fixture's own.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const ENGINE = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=covers&wifi=off`;
@@ -208,4 +208,91 @@ test("F-784 F-634: a task's PDF read again unchanged keeps its viewer, its page 
       .locator(".pdf-viewer")
       .evaluate((viewer) => (viewer as HTMLElement & { seen?: boolean }).seen === true),
   ).toBe(true);
+});
+
+// A PDF from the Library in the whole window, and a question about it, as for a handed-over one.
+const bar = (page: Page) => page.getByTestId("reading-bar");
+const ask = (page: Page) => page.getByTestId("ask-about-this");
+const chips = (page: Page) => page.getByTestId("quote-chip");
+/** The first line of the page's text that reads `text`, selected as a drag over it would. */
+const selectLine = (page: Page, text: string) =>
+  reader(page)
+    .locator(".pdf-text span")
+    .filter({ hasText: text })
+    .first()
+    .evaluate((line) => getSelection()!.selectAllChildren(line));
+
+for (const size of [WIDE, SIZES.find((each) => each.phone)!])
+  test.describe(`#3136: a PDF from the Library, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#3136: it fills the window, and leaving goes back to it at the same page, then to its row", async ({
+      page,
+    }) => {
+      await openFixture(page, ENGINE);
+      await openPdf(page, "ledger.pdf");
+      await page.getByTestId("artifact-wide").click();
+      await expect(bar(page)).toBeVisible();
+      await expect(bar(page)).toContainText("ledger.pdf");
+      await expect(page.locator(".reading-composer .composer-box")).toBeVisible();
+      await page.getByTestId("reading-count").click();
+      await expect(page.getByTestId("pdf-strip")).toBeVisible();
+      await page.getByTestId("reading-count").click();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await picture(page, `library-pdf-wide-dark-${size.name}.png`);
+      await reader(page).locator(".pdf-scroll").focus();
+      const count = page.getByTestId("reading-count");
+      await expect(async () => {
+        await page.keyboard.press("PageDown");
+        await settle(page);
+        expect(await count.textContent()).not.toMatch(/^1\b/);
+      }).toPass();
+      const read = (await count.textContent())!.split(" ")[0]!;
+      await page.keyboard.press("Escape");
+      await expect(bar(page)).toHaveCount(0);
+      await expect(reader(page).getByRole("heading", { name: "ledger.pdf" })).toBeVisible();
+      await expect(pageField(page)).toHaveValue(read);
+      await reader(page).getByRole("button", { name: /^Back/ }).click();
+      await expect(row(page, "ledger.pdf")).toBeFocused();
+    });
+
+    test("#3136: a selection in it is quoted in the message field, and nothing is sent", async ({
+      page,
+    }) => {
+      await openFixture(page, ENGINE);
+      await openPdf(page, "quarterly.pdf");
+      await expect(reader(page).locator(".pdf-text").first()).toContainText("Quarterly", {
+        timeout: 20_000,
+      });
+      await selectLine(page, "Quarterly");
+      await expect(ask(page)).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await picture(page, `library-pdf-ask-dark-${size.name}.png`);
+      await ask(page).click();
+      await expect(chips(page)).toHaveCount(1);
+      await expect(chips(page)).toContainText("Quarterly");
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      const sent = await page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+          ).clawtrateFixture.sent.filter(({ type }) => type === "sendMessage").length,
+      );
+      expect(sent).toBe(0);
+    });
+  });
+
+test("#3136: in a chat this person can't write in, a selection isn't offered as a question", async ({
+  page,
+}) => {
+  await openFixture(page, `${ENGINE}&access=read`);
+  await openPdf(page, "quarterly.pdf");
+  await expect(reader(page).locator(".pdf-text").first()).toContainText("Quarterly", {
+    timeout: 20_000,
+  });
+  await selectLine(page, "Quarterly");
+  await settle(page);
+  await expect(ask(page)).toHaveCount(0);
 });
