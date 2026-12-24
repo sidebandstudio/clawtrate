@@ -440,3 +440,17 @@ it("#5230: under a bot's models, one grey note says which chats run on its model
   expect(byId("model-choices-note")).toHaveLength(0);
   expect(words()).not.toContain(BOT_MODEL_NOTE);
 });
+
+it("#1649: every group of rows on a chat's and a bot's Model page sits on the app's card colour, as the profile's", async () => {
+  const card = themeFor("dark").c["bg-bubble"];
+  const cards = () =>
+    view!.root
+      .findAllByType("Section" as never)
+      .map((each) => modifierOf(each.props, "listRowBackground"));
+  // The models, How hard it thinks, the fast switch and Use Ada's own.
+  await picker({ ...own, effort: "low" });
+  expect(cards()).toEqual(Array(4).fill(card));
+  await act(async () => view?.unmount());
+  await botPage({});
+  expect(cards()).toEqual([card]);
+});
