@@ -297,7 +297,7 @@ describe.runIf(process.platform === "win32")("Tailscale on Windows", () => {
       async function cutAdd() {
         const { stand, starter } = installed({ hang: ["serve"] });
         const made = tunnelOn(starter);
-        const press = async (kind: "tunnel.on" | "tunnel.off") => {
+        const press = async (kind: "tunnel.on" | "tunnel.off" | "tunnel.look") => {
           const answered = await made.tunnel.callers[kind]!({}, new AbortController().signal);
           if (!("value" in answered)) throw new Error(answered.refused);
           return answered.value;
@@ -344,16 +344,19 @@ describe.runIf(process.platform === "win32")("Tailscale on Windows", () => {
         expect(await press("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
         const replaced = otherEntry(443, "http://127.0.0.1:9");
         stand.change((state) => void (state.served = replaced));
-        const calls = stand.calls().length;
         clock.advance(TUNNEL_OFF_LOOK_MS);
-        await vi.waitFor(() => expect(stand.calls().length).toBeGreaterThanOrEqual(calls + 3), {
-          timeout: 10_000,
-        });
+        // A look asked for takes its turn once the engine's own look has ended.
+        await press("tunnel.look");
         expect(tunnel.shell()).toMatchObject({ offPending: true });
+        // Its wait is over: no longer pending, and nothing more is looked at by itself.
         clock.jump(TUNNEL_ADD_WAIT_MS);
         clock.advance(TUNNEL_OFF_LOOK_MS);
-        await vi.waitFor(() => expect(recorded()).toEqual([]), { timeout: 10_000 });
         expect(tunnel.shell()).not.toHaveProperty("offPending");
+        const calls = stand.calls().length;
+        // One look asked for: its three commands alone, and it forgets the add.
+        await press("tunnel.look");
+        expect(stand.calls()).toHaveLength(calls + 3);
+        expect(recorded()).toEqual([]);
         expect(changes(stand)).toHaveLength(1);
         expect(stand.read().served).toEqual(replaced);
       });

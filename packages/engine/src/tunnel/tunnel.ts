@@ -307,7 +307,22 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   const read = (): Added[] => readTunnelRecord(recordPath);
   const ownRecord = (): Added | undefined => read().find(ours);
   const leftovers = (): Added[] => read().filter((added) => !ours(added));
-  const offAsked = (): boolean => ownRecord()?.off === true;
+  /**
+   * Whether an add is inside its wait: `TUNNEL_ADD_WAIT_MS` from its write, by this engine's clock.
+   * One written ahead of that clock (a clock set back) has no age that can be told, and is not.
+   */
+  const inWait = (added: Added): boolean => {
+    const age = clock.now() - added.writtenAt;
+    return age >= 0 && age < TUNNEL_ADD_WAIT_MS;
+  };
+  /**
+   * Turn off counts on an add not seen yet only inside its wait, whatever happened since: the engine
+   * stopped, Tailscale unable to answer, a record it couldn't write, or an older engine in between.
+   */
+  const offAsked = (): boolean => {
+    const own = ownRecord();
+    return own?.off === true && inWait(own);
+  };
 
   /**
    * Writes the record whole: a new file made only where nothing is (a stale temporary file is
@@ -465,7 +480,10 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     if (!looked.available) return;
     const before = read();
     const now = clock.now();
-    const after = before.flatMap((added): Added[] => {
+    const after = before.flatMap((each): Added[] => {
+      // A Turn off past its add's wait counts for nothing.
+      const { off: _asked, ...unmarked } = each;
+      const added = each.off === true && !inWait(each) ? unmarked : each;
       if (exactAt(looked, added)) return [ours(added) ? { ...added, confirmed: true } : added];
       const waiting = !added.confirmed && now - added.writtenAt < TUNNEL_ADD_WAIT_MS;
       return waiting ? [added] : [];
@@ -480,7 +498,8 @@ export function createTunnel(options: TunnelOptions): Tunnel {
    */
   const withdraw = async (looked: Looked): Promise<Looked> => {
     const own = ownRecord();
-    if (own?.off !== true || !exactAt(looked, own)) return looked;
+    // The wait is checked again here, after the look's commands.
+    if (own === undefined || !offAsked() || !exactAt(looked, own)) return looked;
     await run(removeArgs(own.httpsPort));
     if (stopped()) return looked;
     const after = await query();
@@ -522,7 +541,9 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     if (following !== undefined || closed() || port === undefined || !offAsked()) return;
     following = clock.after(TUNNEL_OFF_LOOK_MS, () => {
       following = undefined;
+      // Past the add's wait nothing more is looked at, and the shell drops `offPending`.
       if (offAsked()) void inTurn(look).then(followOff, followOff);
+      else changed();
     });
   };
 
@@ -595,7 +616,7 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     const own = ownRecord();
     if (own === undefined || !exactAt(before, own)) {
       const now = own === undefined ? undefined : before.served.get(own.httpsPort);
-      const waiting = own !== undefined && !own.confirmed;
+      const waiting = own !== undefined && !own.confirmed && inWait(own);
       // An add not seen yet stays on record, turned off, for a later look to remove if it shows;
       // any other is forgotten.
       if (own !== undefined) {
