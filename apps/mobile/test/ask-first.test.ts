@@ -106,16 +106,16 @@ async function draw(element: ReturnType<typeof createElement>) {
   });
 }
 
-/** The bot's Rules page on Claude Code, as the profile opens it. */
-async function rules(bot: Bot, change: Partial<ConnectionState> = {}) {
+/** The bot's Rules page on `agent`, Claude Code unless given, as the profile opens it. */
+async function rules(bot: Bot, change: Partial<ConnectionState> = {}, agent = "claude") {
   const state = serve(bot, change);
   await draw(
     createElement(ProfileRules, {
       bot,
-      agent: "claude",
+      agent,
       name: "Pip",
       shown: STAMP,
-      offer: askOffer(bot, "claude", state.connection.askFirst),
+      offer: askOffer(bot, agent, state.connection.askFirst),
       t3Code: false,
     }),
   );
@@ -128,6 +128,17 @@ const found = (testID: string) =>
 const press = (testID: string) =>
   act(async () => found(testID)[0]!.props.onPress({ nativeEvent: {} }));
 const edits = () => sent.filter((command) => command.type !== "listWorkspace");
+/** What adding the rule about `pattern` offers: "Can't use", "Ask first" or both. */
+const kinds = (pattern: string) =>
+  view!.root
+    .findAll(
+      (node) =>
+        (node.type as unknown) === "Button" &&
+        String(node.props.testID).startsWith(`profile-rule-add-${pattern}-`),
+    )
+    .map(textOf);
+const CANT_USE = "Can't useIt's turned off for this bot.";
+const ASK_FIRST = "Ask firstYou're asked before each use.";
 
 describe("#5004: what a bot asks about first, on iPhone", () => {
   it("#5004: a card asked because its tool is on the bot's Ask first list says the bot asks before each use", async () => {
@@ -179,21 +190,9 @@ describe("#5004: what a bot asks about first, on iPhone", () => {
       },
     ]);
 
-    // What can be asked about offers both; what can't, only Can't use.
-    const kinds = (pattern: string) =>
-      view!.root
-        .findAll(
-          (node) =>
-            (node.type as unknown) === "Button" &&
-            String(node.props.testID).startsWith(`profile-rule-add-${pattern}-`),
-        )
-        .map(textOf);
-    expect(kinds("mcp__mail")).toEqual([
-      "Can't useIt's turned off for this bot.",
-      "Ask firstYou're asked before each use.",
-    ]);
+    // What can be asked about offers both.
+    expect(kinds("mcp__mail")).toEqual([CANT_USE, ASK_FIRST]);
     expect(kinds("mcp__clawtrate__start_task")).toHaveLength(2);
-    expect(kinds("web")).toEqual(["Can't useIt's turned off for this bot."]);
     // Neither list offers what is on one already.
     expect(found("profile-rule-add-mcp__mail__send")).toEqual([]);
     expect(found("profile-rule-add-mcp__clawtrate__message_bot")).toEqual([]);
@@ -251,5 +250,28 @@ describe("#5004: what a bot asks about first, on iPhone", () => {
         stamp: { gatewayId: "engine-1", target: 1 },
       },
     ]);
+  });
+});
+
+describe("#5080: Ask first for running programs and the web, on iPhone", () => {
+  it("#5080: running programs and the web offer Ask first where the bot can ask, and on Codex say why they can only be turned off", async () => {
+    const bot = { ...PIP, askFirst: [] } as Bot;
+    await rules(bot);
+    expect(kinds("shell")).toEqual([CANT_USE, ASK_FIRST]);
+    expect(kinds("web")).toEqual([CANT_USE, ASK_FIRST]);
+    await press("profile-rule-add-shell-ask");
+    expect(edits()).toEqual([
+      expect.objectContaining({ type: "setBotAskFirst", add: ["shell"], remove: [] }),
+    ]);
+
+    await act(async () => view?.unmount());
+    await rules({ ...bot, canAsk: { connected: false } } as Bot, {}, "codex");
+    expect(kinds("shell")).toEqual([CANT_USE]);
+    expect(textOf(found("profile-rule-add-shell")[0]!)).toContain(
+      "Codex can't ask before running programs. You can turn it off instead.",
+    );
+    expect(textOf(found("profile-rule-add-web")[0]!)).toContain(
+      "Codex can't ask before using the web. You can turn it off instead.",
+    );
   });
 });

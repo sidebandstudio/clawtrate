@@ -2632,8 +2632,9 @@ export interface CanAsk {
    */
   without?: string[];
   /**
-   * Whether its connected tools can, such as those `ShellBot.tools` names. "needs-update": once its
-   * agent's program is updated where it works. "needs-update-there": once Clawtrate is, there.
+   * Whether its connected tools can, such as those `ShellBot.tools` names, and with them `shell`
+   * and `web`, which its agent's program asks about too. "needs-update": once that program is
+   * updated where it works. "needs-update-there": once Clawtrate is, there.
    */
   connected: boolean | "needs-update" | "needs-update-there";
 }
@@ -4248,7 +4249,8 @@ export type ServerFrame =
       /**
        * `bot.update` takes `askFirst`. `tools` are the engine's own a bot can ask about, by name;
        * `on` says for a bot on each agent program whether it can ask about those (`own`) and about
-       * the connected ones its `tools` list (`connected`). A program not there can't.
+       * the connected ones its `tools` list, `shell` and `web` (`connected`). A program not there
+       * can't.
        */
       askFirst?: { tools: string[]; on: Readonly<Record<string, readonly AskKind[]>> };
       /**

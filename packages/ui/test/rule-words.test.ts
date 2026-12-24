@@ -381,8 +381,8 @@ describe("#4320: the tools a bot asks about first", () => {
     const asks = (agent: string, offer: AskOffer, t3Code = false) =>
       toolChoices({ tools }, agent, offer, t3Code).map((each) => [each.title, each.asks]);
     expect(asks("claude", claude, true)).toEqual([
-      ["Run programs on this computer", false],
-      ["Browse the web", false],
+      ["Run programs on this computer", true],
+      ["Browse the web", true],
       ["Message another bot", true],
       ["Change routines", true],
       ["Send to a T3 Code thread", true],
@@ -502,6 +502,54 @@ describe("#4320: the tools a bot asks about first", () => {
     for (const offer of [claude, codex, old])
       expect(note(tools, "Message another bot", offer)).toBeNull();
     expect(note(tools, "Use mail to send", claude)).toBeNull();
+  });
+
+  it("#5080: running programs and browsing the web can be set to Ask first where connected tools can, and where they can't the page says why", () => {
+    const line = (title: string, offer: AskOffer, agent = "claude") =>
+      toolChoices({ tools }, agent, offer, false).find((each) => each.title === title)!;
+    for (const title of ["Run programs on this computer", "Browse the web"])
+      expect(line(title, claude).asks).toBe(true);
+    const note = (title: string, offer: AskOffer, agent = "claude", worksOn?: string) => {
+      const bot = worksOn === undefined ? {} : { worksOn };
+      return cantAskNote(line(title, offer, agent), agent, bot, offer, "Juniper");
+    };
+    expect(note("Run programs on this computer", codex, "codex")).toBe(
+      "Codex can't ask before running programs. You can turn it off instead.",
+    );
+    expect(note("Browse the web", codex, "codex")).toBe(
+      "Codex can't ask before using the web. You can turn it off instead.",
+    );
+    expect(note("Run programs on this computer", { ...claude, connected: "needs-update" })).toBe(
+      "To be asked before running programs, update Claude Code. You can turn it off instead.",
+    );
+    const there = { ...claude, connected: "needs-update-there" } as const;
+    expect(note("Browse the web", there, "claude", "far")).toBe(
+      "To be asked before using the web, update Clawtrate on the computer Juniper works on. You can turn it off instead.",
+    );
+    expect(note("Run programs on this computer", claude)).toBeNull();
+
+    const list = ["shell", "web"];
+    expect(titles(list)).toEqual([
+      ["Run programs on this computer", "Commands and scripts."],
+      ["Browse the web", "Searches, pages and other online tools."],
+    ]);
+    expect(titles(list, ["shell"])).toEqual([
+      ["Browse the web", "Searches, pages and other online tools."],
+    ]);
+    expect(offered([], list)).not.toContain("Run programs on this computer");
+    const stops = (offer: AskOffer, agent: string) =>
+      askRows(list, [], offer.held).map((row) => stopsLine(row, agent, {}, offer, "Juniper"));
+    expect(stops(codex, "codex")).toEqual(
+      Array(2).fill("Codex can't ask before this. Juniper won't run until you remove it."),
+    );
+    expect(stops({ ...claude, connected: "needs-update" }, "claude")).toEqual([
+      "To be asked before running programs, update Claude Code. Juniper won't run until you do, or remove this rule.",
+      "To be asked before using the web, update Claude Code. Juniper won't run until you do, or remove this rule.",
+    ]);
+    expect(moveLine({ askFirst: list }, "codex", on, "Juniper")).toBe(
+      "Codex can't ask before running programs or using the web. Juniper won't run until you change that in Rules.",
+    );
+    expect(pageSummary({ askFirst: list })).toBe("2 ask first");
   });
 
   it("#4320: a move to a program that can't be held to the list says so, and where to change it", () => {

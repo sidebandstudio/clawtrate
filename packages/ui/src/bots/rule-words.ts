@@ -405,9 +405,20 @@ export function askOffer(
   const { without = [], connected } = canAsk;
   return { tools: (all?.tools ?? []).filter((tool) => !without.includes(tool)), connected, held };
 }
-/** A tool a bot asks about is the engine's own or a connected one (`ConnectionState.askFirst`). */
+/**
+ * A tool a bot asks about is the engine's own, or one its program asks about: a connected one,
+ * running programs or the web (`ConnectionState.askFirst`).
+ */
 const EITHER = ["own", "connected"];
 const askKind = (pattern: string) => (pattern.startsWith(OWN) ? "own" : "connected");
+/** Programs and the web in a line on asking before them, in the words of the chat's rows. */
+const ASKED_BEFORE: Readonly<Record<string, string>> = {
+  shell: "running programs",
+  web: "using the web",
+};
+/** What a line on why `pattern` can't be asked about names: "can't ask before running programs". */
+const askedBefore = (pattern: string): string =>
+  ASKED_BEFORE[pattern] ?? "each use of a connected tool";
 
 type OwnTool = {
   tools: readonly string[];
@@ -563,12 +574,14 @@ export function stopsLine(
 ): string | null {
   if (!asks)
     return `${programOf(agent)} can't ask before this. ${name} won't run until you remove it.`;
-  if (askKind(patterns[0]!) === "own" || typeof connected === "boolean") return null;
-  return `${updateFirst(connected, agent, bot, name)} ${name} won't run until you do, or remove this rule.`;
+  const pattern = patterns[0]!;
+  if (askKind(pattern) === "own" || typeof connected === "boolean") return null;
+  return `${updateFirst(pattern, connected, agent, bot, name)} ${name} won't run until you do, or remove this rule.`;
 }
 
-/** What to update before a connected tool can be asked about, and where. */
+/** What to update before `pattern` can be asked about, and where. */
 function updateFirst(
+  pattern: string,
   connected: "needs-update" | "needs-update-there",
   agent: string | null,
   bot: Pick<Bot, "worksOn">,
@@ -579,7 +592,7 @@ function updateFirst(
     connected === "needs-update-there"
       ? `Clawtrate${there}`
       : `${programOf(agent)}${bot.worksOn === undefined ? "" : there}`;
-  return `To be asked before each use of a connected tool, update ${what}.`;
+  return `To be asked before ${askedBefore(pattern)}, update ${what}.`;
 }
 
 /**
@@ -609,10 +622,10 @@ export function toolChoices(
           .map(({ pattern }) => ({
             ...toolLine(pattern, deny),
             patterns: [pattern],
+            // Programs and the web are asked about where connected tools are.
             asks:
-              pattern.startsWith("mcp__") &&
               offer.connected === true &&
-              nameable(pattern, bot.tools ?? []),
+              (!pattern.startsWith("mcp__") || nameable(pattern, bot.tools ?? [])),
           }))
       : [];
   const connected = rest.filter((each) => each.key.startsWith("mcp__"));
@@ -637,7 +650,7 @@ const nameable = (pattern: string, tools: readonly string[]): boolean =>
 export const takenIn = (line: ToolLine, askFirst: readonly string[]): string[] =>
   askFirst.filter((each) => covers(line.patterns, each));
 
-/** Under the choice, why a connected tool can only be turned off for this bot. */
+/** Under the choice, why a connected tool, programs or the web can only be turned off for this bot. */
 export function cantAskNote(
   line: ToolLine | undefined,
   agent: string | null,
@@ -646,12 +659,13 @@ export function cantAskNote(
   name: string,
 ): string | null {
   const pattern = line?.patterns[0];
-  if (!line || line.asks || !pattern?.startsWith("mcp__") || offer.connected === true) return null;
+  if (!line || line.asks || pattern === undefined || offer.connected === true) return null;
+  const kind = kindOf(pattern);
   const why =
     offer.connected === false
-      ? `${programOf(agent)} can't ask before each use of a connected tool.`
-      : updateFirst(offer.connected, agent, bot, name);
-  const what = kindOf(pattern) === "tool" ? "the tool" : "its whole server";
+      ? `${programOf(agent)} can't ask before ${askedBefore(pattern)}.`
+      : updateFirst(pattern, offer.connected, agent, bot, name);
+  const what = kind === "tool" ? "the tool" : kind === "server" ? "its whole server" : "it";
   return `${why} You can turn ${what} off instead.`;
 }
 
@@ -669,7 +683,10 @@ export function moveLine(
   const held = (agent !== null && on[agent]) || [];
   const lost = askRows(askFirst ?? [], rules?.deny, held).filter(({ asks }) => !asks);
   if (lost.length === 0) return null;
-  const words = lost.map(({ patterns }) => ownOf(patterns[0]!)?.doing ?? toolWords(patterns[0]!));
+  const words = lost.map(
+    ({ patterns }) =>
+      ownOf(patterns[0]!)?.doing ?? ASKED_BEFORE[patterns[0]!] ?? toolWords(patterns[0]!),
+  );
   const what =
     words.length > 2 ? `${words.length} of ${name}'s Ask first tools` : words.join(" or ");
   return `${programOf(agent)} can't ask before ${what}. ${name} won't run until you change that in ${RULES_LABEL}.`;

@@ -630,7 +630,8 @@ function refusedForWork(
 /**
  * "Always allow": the request's action added to its bot's list, when the answer is the option
  * that allows it once and the action is one exact thing (`allowedOf`). The agent itself is only
- * ever told "once": the list is the engine's, which it checks before the next card.
+ * ever told "once": the list is the engine's, which it checks before the next card. Never for a
+ * tool the bot asks about before each use (`ruleAsked`).
  */
 function allowingForGood(
   state: StateView,
@@ -642,6 +643,7 @@ function allowingForGood(
   const bot = state.bot(state.task(request.taskId)?.botId ?? "");
   if (
     request.kind !== "approval" ||
+    request.ruleAsked === true ||
     allowed === undefined ||
     bot === undefined ||
     !("optionId" in answer) ||

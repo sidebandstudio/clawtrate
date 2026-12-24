@@ -94,7 +94,7 @@ import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
-import { heldByEngine } from "../rules.ts";
+import { heldByEngine, SHELL_TOOLS } from "../rules.ts";
 import { foldersAbove, ownSkills } from "./asks.ts";
 
 /**
@@ -341,9 +341,18 @@ export function instructionsAbove(folder: string): string[] {
   });
 }
 
-/** The connected tools each call of which is put to the person; the engine asks about its own. */
+/** The tools each call of which is put to the person; the engine asks about its own. */
 export const connectedAsks = (input: OpenSessionInput): string[] =>
   (input.askFirst ?? []).filter((pattern) => !heldByEngine(pattern));
+
+/**
+ * Claude Code's own rules to ask for `askFirst`, by its names: running commands is its shell's
+ * tools. The web has none: only the hook sees whether a call goes online.
+ */
+const askRules = (askFirst: readonly string[]): string[] =>
+  askFirst.flatMap((pattern) =>
+    pattern === "shell" ? [...SHELL_TOOLS] : pattern === "web" ? [] : [pattern],
+  );
 
 /** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
 export function queryOptions(
@@ -410,7 +419,7 @@ export function queryOptions(
       ...((input.ownFolderOnly === true || askFirst.length > 0) && {
         permissions: {
           // Claude Code's own rule to ask, beside the hook's: either alone puts the call to us.
-          ...(askFirst.length > 0 && { ask: askFirst }),
+          ...(askFirst.length > 0 && { ask: askRules(askFirst) }),
           ...(input.ownFolderOnly === true && {
             blockReadsOutsideWorkingDirectories: true,
             ...(input.filesFolder !== undefined && { blockReadsExemptPaths: [input.filesFolder] }),

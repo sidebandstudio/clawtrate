@@ -548,6 +548,47 @@ describe("#3548: a bot's rules on the engine", () => {
   });
 });
 
+describe("#5080: Ask first for running commands and going online", () => {
+  it("#5080: running commands and going online can be set to Ask first for a bot on Claude Code, and the engine keeps the choice, reads it back and gives it to the next session", async () => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Done."] }]],
+      capabilities: { askFirst: true },
+    });
+    const { peer, botId, opened } = await engineWith("claude", agent);
+    const update = (askFirst: Frame) => command(peer, "bot.update", { botId, edit: { askFirst } });
+    expect(await update({ add: ["shell", "web"] })).toMatchObject({ ok: true });
+    const bot = await shownBot(peer, botId, (each) => each.askFirst !== undefined);
+    expect(bot).toMatchObject({ askFirst: ["shell", "web"], canAsk: { connected: true } });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Repo" }));
+    await command(peer, "message.send", { taskId, text: "Check the repo" });
+    expect((await ended(peer, taskId)).turns).toMatchObject([{ status: "finished" }]);
+    expect(opened[0]?.askFirst).toEqual(["shell", "web"]);
+    expect(opened[0]?.instructions).toContain(
+      "The person is asked before each use of a command and a tool that goes online:",
+    );
+    expect(await update({ remove: ["shell"] })).toMatchObject({ ok: true });
+    const left = await shownBot(peer, botId, (each) => (each.askFirst as string[]).length === 1);
+    expect(left.askFirst).toEqual(["web"]);
+  });
+
+  it("#5080: a bot on Codex can't be set to ask before running commands, going online or using a connected tool, and the engine says why", async () => {
+    const agent = new ScriptedAgent({ turns: [], capabilities: { askFirst: true } });
+    const { peer, botId } = await engineWith("codex", agent);
+    for (const [pattern, words] of [
+      ["shell", "running commands"],
+      ["web", "using the web"],
+      ["mcp__mail__send", "using mail's send"],
+    ]) {
+      expect(
+        await command(peer, "bot.update", { botId, edit: { askFirst: { add: [pattern] } } }),
+      ).toMatchObject({ ok: false, reason: `Codex can't be held to asking before ${words}.` });
+    }
+    const bot = await shownBot(peer, botId, () => true);
+    expect(bot.askFirst).toBeUndefined();
+    expect(bot.canAsk).toMatchObject({ connected: false });
+  });
+});
+
 describe("#4486: a change to a bot's lists, put on them as they are when it arrives", () => {
   async function adaWith(settings: Frame) {
     const { peer, botId } = await engineWith("claude", new ScriptedAgent({ turns: [] }));

@@ -129,6 +129,23 @@ describe("#3705: Always allow on the engine", () => {
     expect((shown.requests as Frame[]).at(-1)).toMatchObject({ answer: { optionId: "decline" } });
   });
 
+  it("#5080: a command the bot asks about before each use can't be allowed for good, and a yes is for that one call", async () => {
+    const said: ScriptStep = { type: "say", pieces: ["Done."] };
+    const { peer, taskId, send, bot } = await engineWith([[ask("asked", GIT_STATUS, true), said]]);
+    await send("Check the repo");
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once", always: true })).toMatchObject({
+      ok: false,
+      reason: "That approval can't be allowed for good.",
+    });
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once" })).toMatchObject({ ok: true });
+    const shown = await snapshotWhen(peer, taskId, turnsEnded(1));
+    expect((shown.requests as Frame[]).at(-1)).toMatchObject({
+      ruleAsked: true,
+      answer: { optionId: "allow_once" },
+    });
+    expect((await bot()).allowed).toBeUndefined();
+  });
+
   it("#3705: Always allow lets only that exact action through next time, and Remove brings the card back", async () => {
     const said = (words: string): ScriptStep => ({ type: "say", pieces: [words] });
     const { peer, botId, taskId, send, bot } = await engineWith([

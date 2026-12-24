@@ -112,13 +112,18 @@ export const ASK_FIRST_TOOLS: readonly string[] = [
   "remove_routine",
 ];
 
-/** A tool a bot asks about first: one of `ASK_FIRST_TOOLS`, or a connected server or its tool. */
+/**
+ * A tool a bot asks about first: one of `ASK_FIRST_TOOLS`, or one its agent program asks about
+ * (`connected`): a connected server or its tool, running commands (`shell`) or going online (`web`).
+ */
 export type AskKind = "own" | "connected";
 
 /**
  * Which of them a bot on each agent program can be held to ask about. The engine asks about its own
- * tools as a call comes to it, on a program that waits for the answer. Of connected tools only
- * Claude Code's are asked about, before each is used.
+ * tools as a call comes to it, on a program that waits for the answer. Of the rest only Claude
+ * Code's are asked about, by the hook it calls before each tool is used. Codex has no such hook:
+ * its approval policy decides by itself which commands and tool calls ask, and its web search never
+ * does, so it can only turn them off.
  */
 export const ASKS_HELD: Readonly<Record<string, readonly AskKind[]>> = {
   claude: ["own", "connected"],
@@ -137,14 +142,15 @@ export const asksHeld = (
 
 /**
  * `value` as the tools a bot asks about before each use, none for null, or why it is refused: each
- * `mcp__clawtrate__<tool>` for one of `ASK_FIRST_TOOLS`, or `mcp__<server>` or
- * `mcp__<server>__<tool>` for a connected one.
+ * `mcp__clawtrate__<tool>` for one of `ASK_FIRST_TOOLS`, `mcp__<server>` or
+ * `mcp__<server>__<tool>` for a connected one, `shell` or `web`.
  */
 export function checkAskFirst(value: unknown): string[] | { refused: string } {
   if (value === null) return [];
   if (!isList(value))
     return { refused: `The tools a bot asks about are a list of at most ${RULES_MAX} names.` };
   const bad = value.find((pattern) => {
+    if (pattern === "shell" || pattern === "web") return false;
     if (!isRulePattern(pattern) || !pattern.startsWith("mcp__")) return true;
     const { server, tool = "" } = serverOf(pattern);
     // Its server's name spelled another way could be about another server too.

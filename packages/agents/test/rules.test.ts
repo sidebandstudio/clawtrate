@@ -331,6 +331,30 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     });
   });
 
+  it("#5080: Claude Code is told to ask before each command by its shell's tools, and the hook alone asks before going online", () => {
+    const callbacks = {
+      canUseTool: async () => ({ behavior: "allow" as const }),
+      beforeTool: async () => ({}),
+      stderr: () => {},
+    };
+    const start = (askFirst: string[]) =>
+      queryOptions(
+        { cwd: "/tmp/bot", instructions: "", env: {}, askFirst },
+        "/bin/claude",
+        callbacks,
+      );
+    const both = start(["shell", "mcp__mail__send", "web"]);
+    expect(both.settings).toEqual({
+      fastMode: false,
+      permissions: { ask: ["Bash", "PowerShell", "Monitor", "mcp__mail__send"] },
+    });
+    expect(both.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+    const web = start(["web"]);
+    expect(web.settings).toEqual({ fastMode: false, permissions: { ask: [] } });
+    expect(web.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+    expect(web.hooks?.PreSkillShellCommand?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+  });
+
   it("#3548: installs the hook in every mode for a bot with rules, and only then outside asking", () => {
     const input = { cwd: "/tmp/bot", instructions: "", env: {} };
     const callbacks = {
