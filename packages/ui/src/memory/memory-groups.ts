@@ -15,6 +15,7 @@ export const profileOffLine = (bot: string) =>
   `${bot} doesn't use your profile, so About you isn't shown here.`;
 export const NOTES = "Notes";
 export const notesLine = (bot: string) => `Files ${bot} wrote for itself.`;
+export const BACK_TO_MEMORY = "Back to memory";
 export const USES_PROFILE = "Uses your profile";
 /** What a forgotten item's Undo stands beside: "Forgot “…”", cut at 60 characters. */
 export const forgotLine = (text: string) =>

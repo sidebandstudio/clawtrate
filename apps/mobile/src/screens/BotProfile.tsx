@@ -68,7 +68,11 @@ import { Markdown } from "../components/Markdown.tsx";
 import { MemoryList } from "../components/MemoryList.tsx";
 import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
-import { USES_PROFILE, usesProfileLine } from "../../../../packages/ui/src/memory/memory-groups.ts";
+import {
+  BACK_TO_MEMORY,
+  USES_PROFILE,
+  usesProfileLine,
+} from "../../../../packages/ui/src/memory/memory-groups.ts";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
 import { FormSwitch, Uncovered, useFormAlert, ValueRow, Words } from "../components/FormWords.tsx";
 import { FastModeRow } from "../components/FastModeRow.tsx";
@@ -120,7 +124,8 @@ const IDLE_EFFORT: EffortSave = { busy: false, problem: null };
 type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
   | { kind: "instruction"; name: InstructionFile }
-  | { kind: "memory"; path: string }
+  /** `inMemories`: opened from the Memory page, which Back goes back to. */
+  | { kind: "memory"; path: string; inMemories?: true }
   | { kind: "memories" }
   | { kind: "skill"; key: string }
   | { kind: "rules" }
@@ -712,7 +717,9 @@ export function BotProfile({
   const instruction = (file: InstructionFile) => (file === "AGENTS.md" ? agents : soul);
   const retryInstruction = (file: InstructionFile) =>
     file === "AGENTS.md" ? retryAgents : retrySoul;
-  const close = () => (detail ? setDetail(null) : onBack());
+  const inMemories = detail?.kind === "memory" && detail.inMemories === true;
+  const close = () => (detail ? setDetail(inMemories ? { kind: "memories" } : null) : onBack());
+  const detailBack = inMemories ? BACK_TO_MEMORY : "Back to profile";
   const rootName = (path: string) =>
     path === "USER.md" ? knowsHeading(name) : remembersHeading(name);
   const detailTitle =
@@ -774,9 +781,55 @@ export function BotProfile({
     settings.status === "ready" &&
     // Offered unless the model says it has no fast mode: unknown, or still being read, it is.
     (fastRefusedNow || offersFastMode(details.status === "ready" ? details.value : null));
+  const memoryList = pageItems && (
+    <MemoryList
+      items={pageItems}
+      bot={name}
+      usesProfile={usesProfile}
+      canEdit={connection.canManage && roster !== null}
+      missingFolder={folderWords(bot)}
+      inRail={foldedBar || left > 0}
+      clean={clean}
+      botName={(id) => {
+        const each = state.bots.find((one) => one.id === id);
+        return each ? clean(each.name, each.cut?.includes("name")) : null;
+      }}
+      taskName={(id) => {
+        const task = Object.values(state.tasksByBot)
+          .flat()
+          .find((each) => each.key === id);
+        return task ? clean(task.title) : null;
+      }}
+      change={(id, text) =>
+        changed(
+          send({
+            type: "changeMemoryItem",
+            botId: bot.id,
+            id,
+            text,
+            stamp: memoryStamp(),
+          }),
+        )
+      }
+      add={(scope, text, taskId) =>
+        changed(
+          send({
+            type: "addMemoryItem",
+            botId: bot.id,
+            scope,
+            ...(taskId === undefined ? {} : { taskId }),
+            text,
+            stamp: memoryStamp(),
+          }),
+        )
+      }
+      files={memory.status === "ready" ? memory.value.files : []}
+      open={(path) => setDetail({ kind: "memory", path, inMemories: true })}
+    />
+  );
   return (
     <View style={{ flex: 1 }}>
-      {foldedBar && <VerticalBar actions={[barBack(detail ? "Back to profile" : backTo, close)]} />}
+      {foldedBar && <VerticalBar actions={[barBack(detail ? detailBack : backTo, close)]} />}
       <BackLayer shown={detail === null} reveal={detail ? reveal : null}>
         <ScreenFrame
           top={!navBar}
@@ -788,7 +841,11 @@ export function BotProfile({
           {navBar ? (
             <NavBar
               title={detail && detailTitle ? detailTitle : "Profile"}
-              inner={detail ? { back: "Profile", onBack: close } : undefined}
+              inner={
+                detail
+                  ? { back: inMemories ? MEMORY_WORDS.title : "Profile", onBack: close }
+                  : undefined
+              }
             />
           ) : (
             <Header
@@ -1199,7 +1256,14 @@ export function BotProfile({
         </ScreenFrame>
       </BackLayer>
       {detail && detailTitle && (
-        <SwipeBack page={detail.kind} left={left} onBack={close} onPreview={setReveal}>
+        <SwipeBack
+          page={detail.kind}
+          left={left}
+          onBack={close}
+          // A note opened from Memory goes back to it, not to the profile under both.
+          onPreview={inMemories ? undefined : setReveal}
+          preview={inMemories ? memoryList : null}
+        >
           <ScreenFrame
             top={!navBar}
             rail={rail || folded}
@@ -1212,7 +1276,7 @@ export function BotProfile({
                 <ScreenScrollHeader bodyID="profile-detail-body">
                   {!foldedBar && !navBar && (
                     <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
-                      <BackButton label="Back to profile" onPress={close} />
+                      <BackButton label={detailBack} onPress={close} />
                     </ClockRow>
                   )}
                   {(sideIndicators || foldedBar || memoriesPage) && !navBar && (
@@ -1224,48 +1288,7 @@ export function BotProfile({
                   )}
                 </ScreenScrollHeader>
                 {memoriesPage ? (
-                  <MemoryList
-                    items={pageItems!}
-                    bot={name}
-                    usesProfile={usesProfile}
-                    canEdit={connection.canManage && roster !== null}
-                    missingFolder={folderWords(bot)}
-                    inRail={foldedBar || left > 0}
-                    clean={clean}
-                    botName={(id) => {
-                      const each = state.bots.find((one) => one.id === id);
-                      return each ? clean(each.name, each.cut?.includes("name")) : null;
-                    }}
-                    taskName={(id) => {
-                      const task = Object.values(state.tasksByBot)
-                        .flat()
-                        .find((each) => each.key === id);
-                      return task ? clean(task.title) : null;
-                    }}
-                    change={(id, text) =>
-                      changed(
-                        send({
-                          type: "changeMemoryItem",
-                          botId: bot.id,
-                          id,
-                          text,
-                          stamp: memoryStamp(),
-                        }),
-                      )
-                    }
-                    add={(scope, text, taskId) =>
-                      changed(
-                        send({
-                          type: "addMemoryItem",
-                          botId: bot.id,
-                          scope,
-                          ...(taskId === undefined ? {} : { taskId }),
-                          text,
-                          stamp: memoryStamp(),
-                        }),
-                      )
-                    }
-                  />
+                  memoryList
                 ) : detail.kind === "rules" || detail.kind === "model" ? (
                   <>
                     {!sideIndicators && !foldedBar && !navBar && (

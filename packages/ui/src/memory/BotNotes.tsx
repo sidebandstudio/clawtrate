@@ -8,7 +8,7 @@ import { ChevronIcon } from "../icons.tsx";
 import { Reader } from "../work/Reader.tsx";
 import { ReadingContext } from "../work/reading.ts";
 import { MemoryList } from "./BotMemory.tsx";
-import { noteName, NOTES, notesLine, noteTime, ownNotes } from "./memory-groups.ts";
+import { BACK_TO_MEMORY, noteName, NOTES, notesLine, noteTime, ownNotes } from "./memory-groups.ts";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -138,7 +138,7 @@ export function NotePage({
           now={now}
           initialView={null}
           focusStep={null}
-          backLabel="Back to memory"
+          backLabel={BACK_TO_MEMORY}
           onBack={onBack}
           onShowInChat={null}
           announce={announce}
