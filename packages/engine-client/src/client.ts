@@ -389,6 +389,8 @@ export interface EngineClient extends HostClient {
   subscriptions(): readonly ShellSubscription[] | null;
   /** The engine's own key, as its welcome on this connection named it; null when it named none. */
   readonly engineKey: string | null;
+  /** The local network as the welcome on this connection said it; undefined when it said none. */
+  readonly lan: Welcome["lan"];
   /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
   toldLimits(): boolean;
   /**
@@ -588,7 +590,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** The engine this client last spoke to: what it holds is that engine's. */
   let engineId: string | null = null;
   /** What that engine last said of its computer, and how its name is shown (`computersBeside`). */
-  let said: Pick<Welcome, "scopes" | "computer" | "key"> | null = null;
+  let said: Pick<Welcome, "scopes" | "computer" | "key" | "lan"> | null = null;
   let shown = shownComputer;
   let socket: EngineSocket | null = null;
   let ready = false;
@@ -1401,6 +1403,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     get engineKey() {
       const key: unknown = ready ? said?.key : undefined;
       return typeof key === "string" && PIN_PATTERN.test(key) ? key : null;
+    },
+    get lan() {
+      return ready ? said?.lan : undefined;
     },
     async start() {},
     async savedSettings(): Promise<ConnectionSettings | null> {
