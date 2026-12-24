@@ -5,11 +5,14 @@
 // client and session. Every name and text is invented.
 
 import {
+  createStore,
   emptyActivity,
+  initialState,
   newRun,
   type BridgeCommand,
   type ClawtrateState,
   type GatewayStamp,
+  type Routine,
   type Run,
   type Task,
   type Transcript,
@@ -19,10 +22,13 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
 import { until } from "../../../packages/core/test/helpers.ts";
+import { stamp } from "../../../packages/engine-client/test/engine.ts";
 import { HELP_WORDS, OUTCOME_WORDS } from "../../../packages/ui/src/help-prompt.ts";
+import { runNoteWords } from "../../../packages/ui/src/routines/refusals.ts";
 import { ChevronIcon } from "../src/components/icons.tsx";
 import type { MessageEnv } from "../src/components/MessageActions.tsx";
 import { RunActivity } from "../src/components/RunActivity.tsx";
+import { TurnError } from "../src/components/RunEnd.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createSecrets } from "../src/host/secrets.ts";
@@ -31,14 +37,16 @@ import {
   stopNotices,
   type EndingRow,
   type RunLineRow,
+  type TurnErrorRow,
 } from "../src/presentation/endings.ts";
 import { withOutgoing } from "../src/presentation/outbox.ts";
-import { RuntimeContext } from "../src/runtime.ts";
+import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { chatRows } from "../src/transcript.ts";
 import {
+  drawOver,
   engineChat,
   paced,
   PAUSE,
@@ -47,7 +55,8 @@ import {
 } from "./fixtures/engine-chat.ts";
 import { toolStep } from "./fixtures/run-model.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
-import { sleep } from "./fixtures/waits.ts";
+import { waitForScreen } from "./fixtures/render.ts";
+import { deferred, sleep } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
@@ -1003,5 +1012,237 @@ describe("#5230: Change model in Get help on a run whose model was refused, on i
       expect(one(drawn, page)).toBeDefined();
       expect(all(drawn, other)).toHaveLength(0);
     }
+  });
+});
+
+describe("#5276: Run now on a routine's failed run, on iPhone", () => {
+  const ROUTINE = {
+    id: "backup",
+    botId: "otto",
+    name: "Nightly backup",
+    enabled: true,
+    lastStatus: "error",
+    lastRunAt: 10,
+    runningAt: null,
+  } as unknown as Routine;
+  const failed = ended("failed", {
+    id: "run-r",
+    anchorItemId: "m1",
+    startedAt: 11,
+    endedAt: 12,
+    error: { message: REASON, kind: "other" },
+  });
+  /** The failed run's card, its message the routine's or, `own`, the person's. */
+  const cardOf = (own = false) =>
+    endingRows(
+      failed,
+      blank({
+        items: [
+          {
+            ...{ id: "m1", role: "user", timestamp: 9, model: null },
+            blocks: [{ kind: "text", text: ASK }],
+            ...(!own && { sender: "check-in" as const, routineId: ROUTINE.id }),
+          },
+        ],
+        runs: [failed],
+      }),
+      "Otto",
+      true,
+      [],
+      "Mac",
+    ).find((row): row is TurnErrorRow => row.kind === "turn-error")!;
+  const CONNECTION = {
+    ...initialState.connection,
+    ...{ status: "connected" as const, engine: true as const, computer: "Mac" },
+    ...{ canOperate: true, canManage: true, gatewayId: "engine-a", target: 1 },
+  };
+
+  /** The card drawn over `held` routines; `answer` stands for the engine's answer to Run now. */
+  async function drawCard(
+    held: Routine[],
+    options: {
+      own?: boolean;
+      connection?: Partial<ClawtrateState["connection"]>;
+      answer?: () => Promise<unknown>;
+    } = {},
+  ) {
+    const store = createStore<ClawtrateState>({
+      ...initialState,
+      connection: { ...CONNECTION, ...options.connection },
+      routines: { ...initialState.routines, status: "loaded", listedOn: 4, routines: held },
+      tasksByBot: { otto: [TASK as Task] },
+    });
+    const commands: BridgeCommand[] = [];
+    const opened: unknown[] = [];
+    const runtime = {
+      client: { store },
+      engine: true,
+      redact: (text: string) => text,
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return options.answer?.() ?? Promise.resolve({ status: "started", runId: null });
+      },
+    } as unknown as Runtime;
+    const env = {
+      ...{ taskKey: KEY, botId: "otto", bot: "Otto", opened: { gatewayId: "engine-a", target: 1 } },
+      onOpenTask: (target: unknown) => opened.push(target),
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        createElement(
+          RuntimeContext.Provider,
+          { value: runtime },
+          createElement(
+            ThemeContext.Provider,
+            { value: themeFor("light") },
+            createElement(TurnError, { row: cardOf(options.own), env, onToggle: () => {} }),
+          ),
+        ),
+        { createNodeMock },
+      );
+    });
+    onTestFinished(async () => {
+      await act(async () => renderer.unmount());
+    });
+    return { drawn: { renderer, commands }, store, opened };
+  }
+  const label = (drawn: Drawn) => all(drawn, "turn-error-run-now")[0]?.props.accessibilityLabel;
+  const notes = (drawn: Drawn) => all(drawn, "turn-error-run-note").map(textOf);
+
+  it("#5276: a routine's failed run offers Run now in place of Try again, and Run once now while the routine is paused", async () => {
+    expect(cardOf()).toMatchObject({ tryAgain: null, routine: { id: ROUTINE.id, at: 11 } });
+    const { drawn } = await drawCard([ROUTINE]);
+    expect(label(drawn)).toBe("Run now");
+    expect(all(drawn, "turn-error-retry")).toHaveLength(0);
+    const paused = await drawCard([{ ...ROUTINE, enabled: false }]);
+    expect(label(paused.drawn)).toBe("Run once now");
+  });
+
+  it("#5276: no Run now once the routine is gone, for who may not run it, while it runs, or once it has run since; a skipped run since doesn't count", async () => {
+    for (const [held, connection] of [
+      [[], {}],
+      [[ROUTINE], { canManage: false }],
+      [[{ ...ROUTINE, cantReword: true }], {}],
+      [[{ ...ROUTINE, lastTurn: "running" }], {}],
+      [[{ ...ROUTINE, lastRunAt: 20, lastStatus: "ok" }], {}],
+    ] as const) {
+      const { drawn } = await drawCard([...held] as Routine[], { connection });
+      expect(all(drawn, "turn-error-run-now")).toHaveLength(0);
+      expect(all(drawn, "turn-error-retry")).toHaveLength(0);
+    }
+    const skipped = await drawCard([{ ...ROUTINE, lastRunAt: 20, lastStatus: "skipped" }]);
+    expect(label(skipped.drawn)).toBe("Run now");
+  });
+
+  it("#5276: the person's own failed message keeps Try again, and offers no Run now", async () => {
+    expect(cardOf(true)).toMatchObject({ tryAgain: "offered", routine: null });
+    const { drawn } = await drawCard([ROUTINE], { own: true });
+    expect(all(drawn, "turn-error-retry")).toHaveLength(1);
+    expect(all(drawn, "turn-error-run-now")).toHaveLength(0);
+  });
+
+  it("#5276: Run now sends Routines' start once, says how it went in Routines' words, and opens the chat of the run it started", async () => {
+    const answer = deferred<unknown>();
+    const { drawn, store, opened } = await drawCard([ROUTINE], { answer: () => answer.promise });
+    await act(async () => {
+      one(drawn, "turn-error-run-now").props.onPress({ nativeEvent: {} });
+      one(drawn, "turn-error-run-now").props.onPress({ nativeEvent: {} });
+    });
+    expect(drawn.commands).toEqual([
+      {
+        type: "runRoutineNow",
+        id: ROUTINE.id,
+        listedOn: 4,
+        stamp: { gatewayId: "engine-a", target: 1 },
+      },
+    ]);
+    expect(label(drawn)).toBe("Starting…");
+    expect(notes(drawn)).toEqual([runNoteWords({ status: "starting" }, false)]);
+    await act(async () => answer.resolve({ status: "started", runId: null }));
+    expect(notes(drawn)).toEqual(["Queued"]);
+    expect(native.announced).toContain("Queued");
+    expect(all(drawn, "turn-error-run-now")).toHaveLength(0);
+    expect(all(drawn, "turn-error-open-chat")).toHaveLength(0);
+    // The run's chat comes: the routine's new one among its bot's.
+    const made = { ...TASK, key: "chat-2", routine: { id: ROUTINE.id, at: 13 } } as Task;
+    await act(async () => store.set({ ...store.get(), tasksByBot: { otto: [TASK, made] } }));
+    await press(one(drawn, "turn-error-open-chat"));
+    expect(opened).toEqual([{ botId: "otto", key: "chat-2" }]);
+  });
+
+  it("#5276: a refused Run now says why in Routines' words and is offered again; a run in this same chat offers no Open chat", async () => {
+    const refused = await drawCard([ROUTINE], {
+      answer: async () => ({ status: "refused", error: "Otto has no subscription." }),
+    });
+    await press(one(refused.drawn, "turn-error-run-now"));
+    expect(notes(refused.drawn)).toEqual(["Couldn't start a run: Otto has no subscription."]);
+    expect(label(refused.drawn)).toBe("Run now");
+
+    const here = await drawCard([{ ...ROUTINE, sharedSessionKey: KEY }]);
+    await press(one(here.drawn, "turn-error-run-now"));
+    expect(notes(here.drawn)).toEqual(["Queued"]);
+    expect(all(here.drawn, "turn-error-open-chat")).toHaveLength(0);
+  });
+
+  it("#5276: on the engine, a routine's failed run in its chat offers Run now, whose run goes to a chat of its own that Open chat opens", async () => {
+    const made = await onEngine([
+      [{ type: "end", outcome: "failed", failure: { kind: "other", message: REASON } }],
+      [{ type: "say", pieces: ["All backed up."] }],
+    ]);
+    const { chat } = made;
+    const client = chat.me.client;
+    await until(() => client.state.routines.status === "loaded");
+    const saved = (await chat.session.apply({
+      type: "createRoutine",
+      input: {
+        botId: chat.botId,
+        name: "Nightly backup",
+        text: "Back up the notes.",
+        schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null, name: null },
+        target: "isolated",
+        delivery: "none",
+      },
+      key: "draft-1",
+      stamp: stamp(client),
+    } as BridgeCommand)) as { routine: Routine };
+    const { id } = saved.routine;
+    await chat.session.apply({
+      type: "runRoutineNow",
+      id,
+      listedOn: client.state.routines.listedOn,
+      stamp: stamp(client),
+    });
+    const { runs } = await chat.session.apply({ type: "readRoutineRuns", id, offset: 0 });
+    const key = runs[0]!.sessionKey!;
+    await chat.session.apply({ type: "openSession", key });
+    await until(() => client.state.transcripts[key]?.runs[0]?.state === "failed");
+    const opened: unknown[] = [];
+    const renderer = await drawOver(
+      chat,
+      (state) =>
+        createElement(Chat, {
+          state,
+          bot: chat.bot(),
+          task: state.tasksByBot[chat.botId]!.find((each) => each.key === key)!,
+          now: 0,
+          onBack: () => {},
+          onRead: () => {},
+          onOpenTask: (target) => opened.push(target),
+        }),
+      { createNodeMock },
+    );
+    const drawn = { renderer, commands: chat.commands };
+    expect(all(drawn, "turn-error-retry")).toHaveLength(0);
+    await press(one(drawn, "turn-error-run-now"));
+    expect(of(drawn, "runRoutineNow")).toEqual([
+      expect.objectContaining({ type: "runRoutineNow", id }),
+    ]);
+    await waitForScreen(() => all(drawn, "turn-error-open-chat").length === 1);
+    await press(one(drawn, "turn-error-open-chat"));
+    const next = client.state.tasksByBot[chat.botId]!.find(
+      (each) => each.routine?.id === id && each.key !== key,
+    )!;
+    expect(opened).toEqual([{ botId: chat.botId, key: next.key, runId: null }]);
   });
 });

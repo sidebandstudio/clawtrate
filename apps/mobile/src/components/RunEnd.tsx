@@ -3,6 +3,7 @@
 // (presentation/endings.ts). The card leads with the triangle and its title, says the reason, and
 // offers Try again first, Get help on the engine (HelpSheet.tsx), Raw with Copy request ID inside
 // it, and its round Dismiss; dismissed, it folds to a line with its title that opens it again.
+// A routine's run offers its routine's Run now in place of Try again, as Routines' (run-now.ts).
 // Try again sends what the desktop's does (`turnErrorOf`): the same message as a new run, on the
 // gateway the chat was opened on, with write held, once per press; a refusal is said under it,
 // scrubbed. Raw is read from core when it opens and shown scrubbed.
@@ -18,9 +19,10 @@ import {
   type BridgeCommand,
   type GatewayStamp,
   type RunRawRead,
+  type Task,
 } from "@clawtrate/core";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
@@ -29,6 +31,8 @@ import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { endingOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
+import { failedRunOffer, startedChat } from "../../../../packages/ui/src/routines/runnable.ts";
+import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { scrubValue } from "../presentation/action-details.ts";
 import { refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
@@ -39,8 +43,10 @@ import {
   type StopNoteRow,
   type TurnErrorRow,
 } from "../presentation/endings.ts";
+import { routineActionTarget } from "../presentation/routines.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { notAvailable } from "../not-available.ts";
+import { useRunNow } from "../run-now.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
@@ -138,6 +144,45 @@ function RunRaw({
   );
 }
 
+const unchanging = () => () => {};
+const NO_TASKS: readonly Task[] = [];
+
+/**
+ * A routine's run's Run now, as Routines' (`useRunNow`): offered until the routine has run since
+ * (`failedRunOffer`), then, once it started a run, how that goes and the chat the run is in.
+ */
+function useRoutineRunNow(routine: TurnErrorRow["routine"]) {
+  const { client } = useRuntime();
+  // Only a routine's card follows the routines and its bot's chats.
+  const state = useSyncExternalStore(
+    routine ? client.store.subscribe : unchanging,
+    client.store.get,
+  );
+  const held = routine ? state.routines.routines.find((each) => each.id === routine.id) : undefined;
+  const run = useRunNow(
+    held,
+    held ? routineActionTarget(state, held) : null,
+    false,
+    held ? JSON.stringify(shownStamp(state.connection)) : null,
+  );
+  // Its bot's chats before the press that started a run: the run's own is the new one.
+  const [before, setBefore] = useState<ReadonlySet<string> | null>(null);
+  const chats = (held && state.tasksByBot[held.botId]) ?? NO_TASKS;
+  return {
+    ...run,
+    offered:
+      routine && !before
+        ? failedRunOffer(routine.id, routine.at, state.routines.routines, state.connection)
+        : null,
+    press: async () => {
+      const was = new Set(chats.map(({ key }) => key));
+      if (await run.start()) setBefore(was);
+    },
+    line: before && run.line,
+    chat: before && held ? startedChat(held, chats, before) : undefined,
+  };
+}
+
 /**
  * The failed turn's card. Dismissed, it is a line with its title, which opens it again; VoiceOver
  * goes to whichever took the other's place.
@@ -176,6 +221,10 @@ export function TurnError({
   const [retrying, setRetrying] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  const runNow = useRoutineRunNow(row.routine);
+  const { onOpenTask } = env;
+  // The new run's chat, when it is another than this one.
+  const chat = onOpenTask && runNow.chat !== env.taskKey ? runNow.chat : undefined;
   // The reported reset is said only while it is ahead: the card wakes as it comes.
   const [now, setNow] = useState(Date.now);
   const resetsAt = row.resetsAt !== null && row.resetsAt > now ? row.resetsAt : null;
@@ -370,7 +419,21 @@ export function TurnError({
           {refused}
         </Txt>
       )}
-      {(row.tryAgain || row.help || row.raw) && (
+      {[runNow.line, runNow.message].flatMap((said) =>
+        said
+          ? [
+              <Txt
+                key={said}
+                testID="turn-error-run-note"
+                size={S["text-sm"]}
+                color={runNow.failed && said === runNow.message ? "danger" : "text-muted"}
+              >
+                {said}
+              </Txt>,
+            ]
+          : [],
+      )}
+      {(row.tryAgain || row.help || row.raw || runNow.offered || chat) && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
           {row.tryAgain && (
             <Button
@@ -380,6 +443,23 @@ export function TurnError({
               busy={retrying || row.tryAgain === "busy"}
               disabled={retrying || row.tryAgain === "busy"}
               onPress={tryAgain}
+            />
+          )}
+          {runNow.offered && (
+            <Button
+              testID="turn-error-run-now"
+              label={runNow.label}
+              variant={row.tryAgainLeads ? "primary" : "default"}
+              busy={runNow.starting}
+              disabled={runNow.starting}
+              onPress={() => void runNow.press()}
+            />
+          )}
+          {chat && (
+            <Button
+              testID="turn-error-open-chat"
+              label="Open chat"
+              onPress={() => onOpenTask?.({ botId: env.botId, key: chat })}
             />
           )}
           {row.help && (

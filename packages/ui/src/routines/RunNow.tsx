@@ -1,40 +1,16 @@
 // Run now where a run of a routine is told of: what Run now in Routines does, and under it, in the
 // same words, how that went, with the way to the chat the new run is in. Who shows it says when it
-// is offered: on a missed run's line (`RunMissed.tsx`), and on a failed run (`failedRunOffer`).
+// is offered: on a missed run's line (`RunMissed.tsx`), and on a failed run (`failedRunOffer` in
+// `runnable.ts`).
 import type { ConnectionState, Routine, Task } from "@clawtrate/core";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useNowUntil } from "../bots/UsedUp.tsx";
 import { useClawtrateState } from "../bridge.tsx";
 import { shownStamp } from "../stamp.ts";
-import { canManage, RunAtLimit, RunNoteLine, useRoutineActions } from "./Actions.tsx";
+import { RunAtLimit, RunNoteLine, useRoutineActions } from "./Actions.tsx";
+import { running, startedChat } from "./runnable.ts";
 
 const NO_TASKS: readonly Task[] = [];
-
-const running = (routine: Routine) => routine.runningAt !== null || routine.lastTurn === "running";
-
-/** The routine `routineId`, when it is there, may be run from here, and doesn't run now. */
-export function runnable(
-  routineId: string,
-  routines: readonly Routine[],
-  connection: ConnectionState,
-): Routine | null {
-  const routine = routines.find((each) => each.id === routineId);
-  if (!routine || routine.cantReword || !canManage(connection)) return null;
-  return running(routine) ? null : routine;
-}
-
-/** The routine a failed run that began at `at` offers to run: until it has run since. */
-export function failedRunOffer(
-  routineId: string,
-  at: number,
-  routines: readonly Routine[],
-  connection: ConnectionState,
-): Routine | null {
-  const routine = runnable(routineId, routines, connection);
-  // A run skipped since did nothing the failed one was for.
-  const ranSince = routine?.lastStatus !== "skipped" && (routine?.lastRunAt ?? 0) > at;
-  return ranSince ? null : routine;
-}
 
 /** Before its press: the bot's chats, so the run's own is the new one, and the routine as it was. */
 type Started = { chats: ReadonlySet<string>; last: Routine };
@@ -149,11 +125,7 @@ export function RunNow({
     focused.current = presses.current;
     under.current.focus({ preventScroll: true });
   });
-  const chat =
-    started &&
-    held &&
-    (held.sharedSessionKey ??
-      tasks.find((each) => each.routine?.id === held.id && !started.chats.has(each.key))?.key);
+  const chat = started && held && startedChat(held, tasks, started.chats);
   const button = (primary: boolean) =>
     routine &&
     !started && (

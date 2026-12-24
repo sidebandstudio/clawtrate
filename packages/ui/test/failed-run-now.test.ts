@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
-import { failedRunOffer } from "../src/routines/RunNow.tsx";
+import { failedRunOffer } from "../src/routines/runnable.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
 setUpRailWorld();
