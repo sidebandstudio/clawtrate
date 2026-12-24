@@ -178,11 +178,16 @@ const app = (page: Page, name: string) =>
 const addApp = (page: Page) => page.getByRole("button", { name: "Add app", exact: true }).click();
 
 /**
- * A service's page, opened from its row or, by the service alone while nothing is linked there,
- * from Add an app, with the keyboard on its title.
+ * A service's page, opened from its row or, while nothing is linked there, from Add an app, with
+ * the keyboard on its title.
  */
-async function service(page: Page, id: string, name: "Slack" | "Discord") {
-  if (id.includes(":")) await row(page, id).click();
+async function service(
+  page: Page,
+  id: string,
+  name: "Slack" | "Discord",
+  offered = id === "slack",
+) {
+  if (!offered) await row(page, id).click();
   else {
     await expect(row(page, id)).toHaveCount(0);
     await addApp(page);
@@ -304,7 +309,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("add-slack"));
         await page.getByRole("button", { name: "Back to Connections" }).click();
         await expect(title(page)).toBeFocused();
-        await service(page, "discord", "Discord");
+        await service(page, "discord", "Discord", true);
         await expect(page.getByTestId("service-discord")).toContainText(
           "Clawtrate checks who you are once so only you can ask this bot.",
         );
