@@ -63,8 +63,10 @@ import {
   MAX_SESSIONS,
   PLACED_FILE,
   readWork,
+  RECONNECT_MAX_MS,
   setWork,
   startWork,
+  type WorkClock,
 } from "../src/work.ts";
 import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -119,6 +121,13 @@ vi.mock("node:fs", async (original) => {
 });
 
 const settle = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000, interval: 10 });
+/** The computer dials its home again soon: only its pauses between dials are this short. */
+const dialsSoon: WorkClock = {
+  after(ms, fn) {
+    const timer = setTimeout(fn, ms <= RECONNECT_MAX_MS ? 20 : ms);
+    return () => clearTimeout(timer);
+  },
+};
 let ids = 0;
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -270,6 +279,7 @@ async function movedBot(agent = scripted(SAID, SAID), had?: (folder: string) => 
       ...{ home: work, env: { PATH: "/usr/bin" }, signal: stop.signal },
       agents: new Map([["codex", signedIn(agent)]]),
       own: mac.running.own!,
+      clock: dialsSoon,
     });
     onTestFinished(async () => (stop.abort(), await running.done));
     await connected();
