@@ -161,10 +161,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         type Host = Fixture & { invoke(command: { type: string }): Promise<unknown> };
         const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Host };
         const invoke = fixture.invoke.bind(fixture);
-        fixture.invoke = (command) =>
-          command.type === "ownMark"
-            ? Promise.resolve({ kind: "offered", by: "terminal" })
-            : invoke(command);
+        fixture.invoke = (command) => {
+          const mine = fixture.getState().connection.ownersDevice === true;
+          if (command.type === "ownMark")
+            return Promise.resolve(mine ? { kind: "mine" } : { kind: "offered", by: "terminal" });
+          if (command.type === "lookT3Code" && mine) return Promise.resolve({ found: true });
+          return invoke(command);
+        };
         fixture.setState((state: ClawtrateState) => ({
           ...state,
           t3Code: false,
@@ -185,15 +188,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const mark = row.getByRole("button", { name: "Mark this Mac as yours" });
       await expect(mark).toHaveText("Mark as yours");
       await picture(page.getByTestId("settings"), `t3-code-row-markable-dark-${size.name}.png`);
+      const own = settings.getByTestId("own-mark").getByRole("button");
       await mark.focus();
       await page.keyboard.press("Enter");
-      await expect(settings.getByTestId("machine-page")).toBeVisible();
-      await expect(settings.getByTestId("own-mark").getByRole("button")).toBeFocused();
+      await expect(own).toBeFocused();
       await page.keyboard.press("Escape");
-      await expect(settings.getByTestId("machine-page")).toHaveCount(0);
-      await expect(
-        settings.locator("[data-machine]").filter({ hasText: "studio" }).locator(".mh-open"),
-      ).toBeFocused();
+      await expect(mark).toBeFocused();
+      // Marked this time: Back leads to the switch it was for.
+      await page.keyboard.press("Enter");
+      await expect(own).toBeFocused();
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, ownersDevice: true, marksTold: 1 },
+        }));
+      });
+      await expect(own).toHaveText("Not mine");
+      await settings.getByRole("button", { name: "Back to Connections" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId("t3-code-switch")).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect(page.getByTestId("t3-code-switch")).toBeChecked();
     });
 
     test("#48: where it isn't there it has no row, and Add an app says how it is added", async ({

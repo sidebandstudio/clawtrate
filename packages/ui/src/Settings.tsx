@@ -34,7 +34,7 @@ import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { t3CodeListed, useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
-import { OWN_MARK_ROW } from "./setup/own-mark-words.ts";
+import { OWN_MARK_FROM_CONNECTIONS, OWN_MARK_ROW } from "./setup/own-mark-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
 import { NotificationsPage } from "./settings/NotificationsPage.tsx";
@@ -646,7 +646,15 @@ export function Settings({
     onClose,
     announce,
     initialMachine,
-    initialOwnMark: initialRow === OWN_MARK_ROW,
+    initialOwnMark: initialRow === OWN_MARK_ROW || initialRow === OWN_MARK_FROM_CONNECTIONS,
+    // Its switch, once this device is marked; until then the button that led there.
+    ownMarkBack:
+      initialRow === OWN_MARK_FROM_CONNECTIONS
+        ? () => {
+            setSection("access");
+            find('[data-testid="t3-code-switch"], [data-testid="t3-code"] button')?.focus();
+          }
+        : null,
     phoneAsk,
     onPhone: () => setSection("gateway", true),
     machineAsk,

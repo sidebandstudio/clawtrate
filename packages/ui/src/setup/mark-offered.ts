@@ -7,17 +7,19 @@ export function useMarkOffered(asked: boolean, connection: ConnectionState): boo
   const bridge = useBridge();
   const { gatewayId, target, hello, marksTold } = connection;
   const asks = asked && connection.status === "connected";
-  const [offered, setOffered] = useState(false);
+  // Kept with the engine that said it: the next one's rows never show the last one's answer.
+  const of = JSON.stringify([gatewayId, target]);
+  const [offeredOn, setOfferedOn] = useState<string | null>(null);
   useEffect(() => {
     if (!asks) return;
     let current = true;
     bridge.invoke({ type: "ownMark" }).then(
-      (mark) => current && setOffered(mark.kind === "offered"),
-      () => current && setOffered(false),
+      (mark) => current && setOfferedOn(mark.kind === "offered" ? of : null),
+      () => current && setOfferedOn(null),
     );
     return () => {
       current = false;
     };
-  }, [bridge, asks, gatewayId, target, hello, marksTold]);
-  return asked && offered;
+  }, [bridge, asks, of, hello, marksTold]);
+  return asked && offeredOn === of;
 }

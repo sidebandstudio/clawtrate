@@ -37,6 +37,7 @@ import {
   usePressOnAsk,
   type ShownPhoneCode,
 } from "../PhoneCodeSheet.tsx";
+import { ACCESS_WORDS } from "../connections/words.ts";
 import { useMachineChange } from "../machine-change.ts";
 import {
   phoneOffered,
@@ -1585,6 +1586,7 @@ export function useEngineMachines({
   announce = null,
   initialMachine = null,
   initialOwnMark = false,
+  ownMarkBack = null,
   phoneAsk,
   onPhone,
   machineAsk = null,
@@ -1600,6 +1602,8 @@ export function useEngineMachines({
   initialMachine?: Machine["kind"] | null;
   /** Open on the page of the computer the bots live on, at this device's own row (`OwnMark`). */
   initialOwnMark?: boolean;
+  /** Where Back leads from that row, when Connections opened it. */
+  ownMarkBack?: (() => void) | null;
   /** Your iPhone's presses, counted: each opens the bots' machine's page and its code. */
   phoneAsk: number;
   /** Your iPhone pressed on the list: Settings counts it. */
@@ -1617,6 +1621,8 @@ export function useEngineMachines({
   if (wasActive !== active) {
     setWasActive(active);
     if (!active) setRemoved(null);
+    // The way back to Connections is for the one visit it was opened for.
+    if (!active && ownMarkBack) setAt({ page: "list" });
   }
   // The entry whose Remove sheet is open, by its key: it closes once that entry leaves the list.
   const [removing, setRemoving] = useState<string | null>(null);
@@ -1769,13 +1775,13 @@ export function useEngineMachines({
     </p>
   );
   const other = connection.otherComputer ?? null;
-  const back = (to: At, label: string) => (
+  const back = (to: At | (() => void), label: string) => (
     <button
       type="button"
       className="icon-button b-back"
       data-variant="quiet"
       aria-label={`Back to ${label}`}
-      onClick={() => setAt(to)}
+      onClick={typeof to === "function" ? to : () => setAt(to)}
     >
       <BackIcon />
     </button>
@@ -1945,7 +1951,10 @@ export function useEngineMachines({
         {shown.current && <span className="mh-tag">{W.yourBots}</span>}
       </span>
     ),
-    back: back({ page: "list", from: entryKey(shown) }, W.name),
+    back:
+      page.ownMark && ownMarkBack
+        ? back(ownMarkBack, ACCESS_WORDS.section)
+        : back({ page: "list", from: entryKey(shown) }, W.name),
     foot: null,
     body: (
       <>
