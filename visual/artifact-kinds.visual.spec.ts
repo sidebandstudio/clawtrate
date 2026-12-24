@@ -142,6 +142,21 @@ for (const size of [WIDE, PHONE]) {
 test.describe("artifact kinds states 1440", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  test("#1512: a drawing opened larger has no More, as its menu would be empty", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "loop-map.svg", "svg");
+    await reader(page).locator(".reader-svg img").click({ button: "right" });
+    await expect(page.getByRole("menuitem")).toHaveText(["Open"]);
+    await page.getByRole("menuitem", { name: "Open" }).click();
+    const view = page.getByTestId("picture-viewer");
+    await expect(view.getByRole("button", { name: "Close" })).toBeFocused();
+    await expect(view.getByRole("button", { name: "More" })).toHaveCount(0);
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
+
   test("#1370: a table past its bounds says how many of how many, and matches its baseline", async ({
     page,
   }) => {
