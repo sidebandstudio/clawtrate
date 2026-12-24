@@ -651,6 +651,20 @@ it("#3837: the update handlers are there as the page loads, and an early ask wai
   await vi.waitFor(() => expect(answered).toMatchObject({ state: expect.anything() }));
 });
 
+it("#5276: on a Mac the updater is told whether installing asks for a password", async () => {
+  const { DesktopUpdateService } = await import("../src/main/update/service.ts");
+  const start = vi.spyOn(DesktopUpdateService, "start");
+  onTestFinished(() => {
+    start.mockRestore();
+    Reflect.deleteProperty(process, "resourcesPath");
+  });
+  await startUp("darwin", true);
+  await vi.waitFor(() => expect(start).toHaveBeenCalled());
+  // An app nobody can write to: there is none there.
+  Object.defineProperty(process, "resourcesPath", { value: "/nowhere/a/b", configurable: true });
+  expect(start.mock.calls[0]![0].asksPassword?.()).toBe(true);
+});
+
 it("passes the build's engine package to Machines at startup", async () => {
   const pkg = enginePackageText("0.2.0");
   vi.stubGlobal("__CLAWTRATE_ENGINE_PACKAGE__", pkg);

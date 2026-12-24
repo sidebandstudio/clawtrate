@@ -1404,6 +1404,7 @@ async function startInterface(): Promise<void> {
   const { client, info } = engine!;
   const policy = { ...engine!.policy, openService: servicePages.open };
   const userDir = app.getPath("userData");
+  const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
     packaged: app.isPackaged,
@@ -1413,6 +1414,7 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it.
     ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
+    ...(process.platform === "darwin" && { asksPassword }),
     changed(snapshot) {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);
@@ -1455,7 +1457,7 @@ async function startInterface(): Promise<void> {
                 .read?.("devices.list", {})
                 .catch(() => undefined)
             : [],
-          asksPassword: asksForPassword(join(process.resourcesPath, "..", "..")),
+          asksPassword: asksPassword(),
           now: Date.now(),
         }) === null,
       () => idleInstallQuit(thisMac?.state ?? null),

@@ -97,7 +97,7 @@ function standing(at: DesktopUpdateSnapshot): AppUpdateAnswer | undefined {
   const { state, install } = at;
   const as = (kind: "offered" | "downloading" | "ready", version: string) => ({
     ...{ state: kind, version: versionLabel(version, at.selectedTrack) },
-    ...(kind === "ready" && installsItself(at, version) && { byItself: true as const }),
+    ...(kind === "ready" && at.installsByItself && { byItself: true as const }),
   });
   switch (state.kind) {
     case "offered":
@@ -117,16 +117,6 @@ function standing(at: DesktopUpdateSnapshot): AppUpdateAnswer | undefined {
   }
 }
 
-/**
- * Whether this Mac installs `version` with no press once it is idle (`installIfIdle`): both switches
- * are on, and it wasn't tried once already.
- */
-const installsItself = (at: DesktopUpdateSnapshot, version: string) =>
-  at.backgroundDownload === true &&
-  at.idleInstall === true &&
-  at.state.kind !== "handoff-unconfirmed" &&
-  at.lastAttempt?.target !== version;
-
 /** `found`, or its download begun where that was asked. It isn't waited for: it can take minutes. */
 async function downloaded(
   updates: Updates,
@@ -143,6 +133,6 @@ async function downloaded(
     new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined))),
   ]);
   if (refused !== undefined && refused !== "accepted") return { state: "busy" };
-  const byItself = installsItself(at, state.version) && { byItself: true as const };
+  const byItself = at.installsByItself && { byItself: true as const };
   return { ...found, state: "downloading", started: true, ...byItself };
 }

@@ -10,7 +10,12 @@ import { useClawtrateSelector } from "./bridge.tsx";
 import { CheckIcon, ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import { keyKept } from "./undo-shortcut.ts";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { keepWorkingLine, restartCapability, restartStopsLine } from "./update-restart.ts";
+import {
+  OR_LEAVE_IT,
+  keepWorkingLine,
+  restartCapability,
+  restartStopsLine,
+} from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
 import { EngineUpdate, useEngineResult } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
@@ -126,7 +131,12 @@ function UpdatePanel({
           )}
           <div className="update-panel-foot">
             {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
-            {stops && <p className="update-panel-keep">{stops}</p>}
+            {stops && (
+              <p className="update-panel-keep">
+                {stops}
+                {s.installsByItself && ` ${OR_LEAVE_IT}`}
+              </p>
+            )}
             <button
               ref={action}
               type="button"

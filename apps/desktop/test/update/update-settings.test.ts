@@ -152,6 +152,16 @@ describe("#3873: a bot sets and looks for updates of the app it was asked from",
     expect(await update("check")).toEqual({ update: { state: "ready", version: "1.1.0" } });
   });
 
+  it("#5276: where installing asks for a password, it never says that it installs by itself", async () => {
+    const { update, service } = await app({ asksPassword: () => true });
+    await service.setBackgroundDownload(true);
+    expect(await update("download")).toEqual({
+      update: { state: "downloading", version: "1.1.0", started: true },
+    });
+    await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"));
+    expect(await update("check")).toEqual({ update: { state: "ready", version: "1.1.0" } });
+  });
+
   it("#3873: with nothing newer it says what is running, and one that failed or is under way says that", async () => {
     server.route("/stable", offers("1.0.0"));
     const { update } = await app();

@@ -244,3 +244,7 @@ export function restartStopsLine(state: BotsShown): string | null {
     ? `1 run on ${here.name} stops when Clawtrate restarts.`
     : `${runs} runs on ${here.name} stop when Clawtrate restarts.`;
 }
+
+/** After that warning, where the update also installs with no press (`installsByItself`). */
+export const OR_LEAVE_IT =
+  "Or leave it. It installs by itself while you're away and no bot is working.";

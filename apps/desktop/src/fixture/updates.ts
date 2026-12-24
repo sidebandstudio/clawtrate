@@ -203,6 +203,8 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
         : null,
     install: installFor(initialState),
     idleInstall: true,
+    // `leave=on`: the update also installs by itself.
+    ...(params.get("leave") === "on" && { installsByItself: true as const }),
     ...(params.get("build") === "1" && { build: FIXTURE_BUILD }),
   };
   /**
