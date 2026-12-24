@@ -221,6 +221,7 @@ import {
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { useQuickSteps } from "../../../../packages/ui/src/actions/quick-steps.ts";
 import { allowedOn, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
 import {
@@ -1230,6 +1231,9 @@ export function Chat({
     if (ready && !obscured) onRead(task);
   }, [ready, task, onRead, obscured]);
   useGatewayRead(state.connection, task, ready && !obscured, send);
+  const current = liveFlags(state, phase, task.key).current;
+  // A step that ends at once keeps its running words for a moment, in its card and the live line.
+  const quick = useQuickSteps(transcript?.runs ?? [], current);
   const cards = useActionCards(
     task.key,
     transcript,
@@ -1237,6 +1241,7 @@ export function Chat({
     opened,
     taskOpen && !obscured,
     task.botId,
+    quick,
   );
   // The Messaged cards: core's selection, each state only moving forward from the last, and each
   // card's view, kept while it says the same, so only a card that changed is drawn again.
@@ -1369,7 +1374,7 @@ export function Chat({
   const failed = retry.shown;
   const inChat = failureInChat(state, phase);
   // The run's line says what was last seen until the task has caught up with this connection.
-  const fresh = { ...link, current: liveFlags(state, phase, task.key).current };
+  const fresh = { ...link, current, quick };
   const tryAgain = (testID: string) => (
     <Button
       label={retry.pending ? W.retrying : W.tryAgain}

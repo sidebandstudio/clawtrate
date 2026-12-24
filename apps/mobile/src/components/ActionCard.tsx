@@ -45,6 +45,7 @@ import {
   type AccessibilityActionEvent,
 } from "react-native";
 import { rawContentOf, type RawEnv } from "../../../../packages/ui/src/actions/raw-content.ts";
+import { asRunning } from "../../../../packages/ui/src/live.ts";
 import {
   readView,
   useView,
@@ -106,9 +107,9 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
   rawState: (stepId: string, panel: RawPanel) => StepRawState;
   /**
    * The same object while what a card reads here apart from its calls' steps is the same: the
-   * task's session, the gateway the chat was opened on, Raw's whole reads, and whether the
-   * connection is on that gateway. A card is drawn again only when this or its row changes
-   * (`Chat`), and its row is a new object when a step of its calls or their run changes
+   * task's session, the gateway the chat was opened on, Raw's whole reads, whether the
+   * connection is on that gateway, and `quick`. A card is drawn again only when this or its row
+   * changes (`Chat`), and its row is a new object when a step of its calls or their run changes
    * (`chatRows`).
    */
   drawn: object;
@@ -118,6 +119,8 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
   release: (panel: RawPanel) => void;
   /** On the engine, the task's bot and the gateway the chat was opened on: a memory is forgotten there. */
   forgetIn: { botId: string; stamp: GatewayStamp } | null;
+  /** The calls that have just ended and still say they run (`useQuickSteps`). */
+  quick?: ReadonlySet<string> | undefined;
 };
 
 /** A whole read asked for: what it is kept under, and whether its answer came too late to take. */
@@ -172,6 +175,7 @@ export function useActionCards(
   /** The chat's opening of its task has settled: a read of it may go. */
   taskOpen = true,
   botId: string | null = null,
+  quick?: ReadonlySet<string>,
 ): ActionCards | null {
   const { send, redact, engine } = useRuntime();
   const [reads, setReads] = useState<ReadonlyMap<string, Read>>(NO_READS);
@@ -212,7 +216,7 @@ export function useActionCards(
   const [scrubbed] = useState(() => createKept<StepRaw, StepRaw>());
   const [last] = useState(() => createLast<object>());
   const drawn = last(
-    [transcript?.sessionKey, opened.gatewayId, opened.target, reads, pending, here],
+    [transcript?.sessionKey, opened.gatewayId, opened.target, reads, pending, here, quick],
     () => ({}),
   );
   const settled = (key: string) =>
@@ -301,6 +305,7 @@ export function useActionCards(
           },
           taskKey,
           forgetIn: engine && botId ? { botId, stamp: opened } : null,
+          quick,
           thoughtScope: JSON.stringify([opened.gatewayId, opened.target, taskKey]),
           sessionKey: transcript.sessionKey,
           ctx: readingContextOf(transcript),
@@ -550,7 +555,9 @@ export function ActionCard({
   };
 
   const [forgot] = useView<boolean>(taskKey, forgotKey(first), false);
-  const line = cardLine(calls, ctx, single && forgot);
+  // A call that ended at once still reads as running for a moment; a fold's line says what is so.
+  const quick = single && cards.quick?.has(first) === true;
+  const line = cardLine(quick ? [asRunning(calls[0]!)] : calls, ctx, single && forgot);
   const result = single
     ? resultToCopy(
         readableShown(calls[0]!, ctx, cutByGateway(calls[0]!, cards.stepOf(first)?.step)),
@@ -612,7 +619,11 @@ export function ActionCard({
         testID="action-line"
         accessibilityRole="button"
         accessibilityLabel={
-          open && line.uncut !== undefined ? undefined : single && forgot ? line.spoken : row.spoken
+          open && line.uncut !== undefined
+            ? undefined
+            : single && (forgot || quick)
+              ? line.spoken
+              : row.spoken
         }
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: W.collapsed }}
@@ -690,7 +701,7 @@ function FoldRow({
   const { c } = useTheme();
   const [open, setOpen] = useView<boolean>(cards.taskKey, viewKeys.call(call.id), false);
   const [forgot] = useView<boolean>(cards.taskKey, forgotKey(call.id), false);
-  const line = callLine(call, cards.ctx, forgot);
+  const line = callLine(cards.quick?.has(call.id) ? asRunning(call) : call, cards.ctx, forgot);
   const choices = commandChoice(line);
   const heldAt = useRef<number | null>(null);
   return (
