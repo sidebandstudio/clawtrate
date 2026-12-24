@@ -90,6 +90,9 @@ export const ownNotes = (files: readonly MemoryFile[]): MemoryFile[] =>
 export const noteName = (path: string): string =>
   path.replace(/^memory\/|\.md$/gi, "").replace(/\p{Bidi_Control}/gu, "");
 
+/** An open note's title: the last part of its name, "schedule" for watering/schedule. */
+export const noteTitle = (path: string): string => noteName(path).split("/").at(-1)!;
+
 /** A note's day in the list, with its year when that is another one. */
 export const noteTime = (at: number, now = Date.now()): string =>
   daysAgo(at, now) < 7 ? rowTime(at, now) : listDay(at, now);

@@ -70,6 +70,7 @@ import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
 import {
   BACK_TO_MEMORY,
+  noteTitle,
   USES_PROFILE,
   usesProfileLine,
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
@@ -732,7 +733,7 @@ export function BotProfile({
         : detail?.kind === "memory"
           ? isRoot
             ? rootName(detail.path)
-            : clean(detail.path)
+            : clean(inMemories ? noteTitle(detail.path) : detail.path)
           : detail?.kind === "rules"
             ? RULES_LABEL
             : detail?.kind === "model"
