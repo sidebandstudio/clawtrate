@@ -757,6 +757,7 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["rename_bot", "set_bot_picture", "send_file", "preview_page", "render_page"],
     ...["message_task", "schedule_check_in", "make_bot", "publish_brief", "propose_brief"],
     ...["remember", "forget", "replace_memory", "set_job", "set_instructions", "set_asking"],
+    "remove_skill",
     ...["set_effort", "set_fast_mode", "set_run_limit", "set_week_limit"],
     ...["set_messages_from", "set_reads_about_you", "ask_again"],
     ...["list_subscriptions", "set_bot_model"],
@@ -768,7 +769,7 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["check_for_update", "update_clawtrate", "cancel_update"],
     ...["list_computers", "connect_computer_again", "rename_computer", "add_computer"],
     "remove_computer",
-    ...["read_app_settings", "change_app_setting"],
+    ...["read_app_settings", "change_app_setting", "check_app_update"],
     // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
     ...["list_bot_teams", "propose_bot_team"],
   ];

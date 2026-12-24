@@ -182,6 +182,7 @@ describe("the engine's own tool rows", () => {
       "Connecting a computer again",
       "Connected a computer again",
     ],
+    ["remove_skill", "change its skills", "Changing its skills", "Changed its skills"],
     ["rename_computer", "rename a computer", "Renaming a computer", "Renamed a computer"],
     ["add_computer", "add a computer", "Adding a computer", "Added a computer"],
     ["remove_computer", "remove a computer", "Removing a computer", "Removed a computer"],
@@ -196,6 +197,12 @@ describe("the engine's own tool rows", () => {
       "change an app setting",
       "Changing an app setting",
       "Changed an app setting",
+    ],
+    [
+      "check_app_update",
+      "look for an app update",
+      "Looking for an app update",
+      "Looked for an app update",
     ],
     [
       "list_devices",

@@ -192,8 +192,11 @@ export type SelectRow = {
   label: string;
   note?: string;
   disabled?: boolean;
-  /** Whether the menu closes before it runs; "back" gives the keyboard back to the select. */
-  close?: boolean | "back";
+  /**
+   * The menu closes before it runs, and the keyboard goes back to the select, or on to what the
+   * row opens.
+   */
+  close?: "back" | "on";
   /** It shows a second section in place: focus moves to that section's first choice. */
   expands?: boolean;
   /** One line of text under the row, such as what its action found. */
@@ -325,6 +328,28 @@ export function Select({
   useEffect(() => {
     if (opened?.matches?.(":disabled")) close(false);
   });
+  // Turned off for a moment, by a save or a lost connection, it loses the keyboard, and so does its
+  // open menu. The keyboard is back in the select after, unless anything else had it meanwhile.
+  const had = useRef(false);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (!unavailable || !(had.current || wasOpen.current)) return;
+    const field = button.current;
+    had.current = true;
+    const moved = () => {
+      had.current = false;
+    };
+    document.addEventListener("focusin", moved, true);
+    return () => {
+      document.removeEventListener("focusin", moved, true);
+      const at = document.activeElement;
+      if (had.current && (!at || at === document.body)) field?.focus({ preventScroll: true });
+    };
+  }, [unavailable]);
+  // After the one above, which asks whether the menu was open until now.
+  useEffect(() => {
+    wasOpen.current = open;
+  }, [open]);
   const openFrom = (element: HTMLButtonElement, typed: Typed | null = null) => {
     if (unavailable) return;
     setExpanding(false);
@@ -452,6 +477,13 @@ export function Select({
         data-label={labelShown ? undefined : "hidden"}
         disabled={unavailable}
         data-testid={testId}
+        onFocus={() => {
+          had.current = true;
+        }}
+        // Turned off, it can lose the keyboard and still have had it last.
+        onBlur={(event) => {
+          if (!event.currentTarget.disabled) had.current = false;
+        }}
         onClick={(event) => (open ? setAnchor(null) : openFrom(event.currentTarget))}
         onKeyDown={(event) => {
           const typed = isTyped(event) ? typedOn(null, event.key, event.timeStamp) : null;
@@ -468,7 +500,17 @@ export function Select({
         <Menu
           label={label}
           entries={entries}
-          onClose={close}
+          onClose={(refocus) => {
+            close(refocus);
+            if (refocus) return;
+            // A press on an empty spot leaves the keyboard on the page, or on the panel or dialog
+            // around the select: it goes back to the select, never from anything else.
+            requestAnimationFrame(() => {
+              const field = anchor.element;
+              if (document.activeElement?.contains(field) ?? true)
+                field.focus({ preventScroll: true });
+            });
+          }}
           trigger={anchor.element}
           typed={anchor.typed}
           onEscape={onEscape}

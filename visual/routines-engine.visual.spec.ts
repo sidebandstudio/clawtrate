@@ -113,8 +113,7 @@ async function onEngine(page: Page, scene?: RunScene) {
         })),
       };
     }) as ClawtrateBridge["invoke"];
-    // The engine's check-ins are its routines: no bot has check-ins of its own.
-    clawtrateFixture.setState(({ checkIns: _, ...state }) => ({
+    clawtrateFixture.setState((state) => ({
       ...state,
       bots: state.bots.map((bot) =>
         scene === "folder" && bot.id === "pip"

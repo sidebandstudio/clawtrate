@@ -391,7 +391,7 @@ export function TaskModel({
               : [
                   {
                     label: `Use ${bot.name}'s own`,
-                    close: true,
+                    close: "back",
                     onSelect: () => void save({ model: null, thinkingLevel: null }),
                   },
                 ]

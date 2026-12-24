@@ -22,6 +22,9 @@
     "refreshAccounts": "refresh_models",
     "refreshModels": "refresh_models",
     "removeAllowedAction": "ask_again",
+    "removeBotSkill": "remove_skill",
+    "renameBot": "rename_bot",
+    "restoreBotSkill": "remove_skill",
     "setAccountLabel": "rename_subscription",
     "setBotClosedTo": "set_messages_from",
     "setBotComputer": "set_mac_access",
@@ -51,8 +54,8 @@
     "otherComputerForget": "remove_computer",
     "otherComputerRename": "rename_computer"
   },
+  "files": ["addBotSkill", "saveBotSkill"],
   "notYet": [
-    "addBotSkill",
     "importRelease",
     "importSettle",
     "importStart",
@@ -69,10 +72,6 @@
     "phoneAddressCode",
     "phoneWifiCode",
     "phoneWifiOn",
-    "removeBotSkill",
-    "renameBot",
-    "restoreBotSkill",
-    "saveBotSkill",
     "sendSetupMessage",
     "setBotAskFirst",
     "setBotRules",
@@ -215,7 +214,6 @@
     "useClaudeCode"
   ],
   "otherTools": [
-    "rename_bot",
     "set_bot_picture",
     "send_file",
     "preview_page",
@@ -242,8 +240,11 @@
     "forget"
   ],
   "device": {
-    "about": "What Settings changes on the device itself, with no bridge command, as test/settings-parity.test.ts finds it in each host's and store's own type: each member is sorted as the bridge's actions are, and tools names the bot tool that has the app make it. notYet may only shrink.",
+    "about": "What Settings changes on the device itself, with no bridge command, as test/settings-parity.test.ts finds it in each host's and store's own type: each member is sorted as the bridge's actions are, and tools names the bot tool that has the app make it. notYet may only shrink. In it: a speech service's key, where only the person's half is done, and a bot can't open that page yet (#5132).",
     "tools": {
+      "appUpdates.check": "check_app_update",
+      "appUpdates.chooseTrack": "change_app_setting",
+      "appUpdates.download": "check_app_update",
       "appearance.chooseBubbles": "change_app_setting",
       "appearance.chooseMode": "change_app_setting",
       "appearance.chooseSidebarPictures": "change_app_setting",
@@ -256,14 +257,7 @@
       "preference.commands": "change_app_setting",
       "preference.thinking": "change_app_setting"
     },
-    "notYet": [
-      "appUpdates.check",
-      "appUpdates.chooseTrack",
-      "appUpdates.download",
-      "appUpdates.restart",
-      "appUpdates.setBackgroundDownload",
-      "appUpdates.setIdleInstall"
-    ],
+    "notYet": ["speechServices.use"],
     "reads": [
       "appUpdates.get",
       "appUpdates.subscribe",
@@ -302,6 +296,9 @@
       "spokenReplies.names"
     ],
     "person": [
+      "appUpdates.restart",
+      "appUpdates.setBackgroundDownload",
+      "appUpdates.setIdleInstall",
       "appearance.adjustTheme",
       "appearance.chooseExtended",
       "appearance.conflictCopy",
@@ -324,7 +321,6 @@
       "speechServices.disconnect",
       "speechServices.leave",
       "speechServices.stopUse",
-      "speechServices.use",
       "spokenReplies.chooseSpeed",
       "spokenReplies.chooseVoice"
     ]

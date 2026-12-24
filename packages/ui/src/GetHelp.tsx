@@ -278,7 +278,6 @@ export function HelpSheet({
         build,
         os: systemName(globalThis.navigator as Parameters<typeof systemName>[0]),
         connection: state.connection,
-        setup: state.setup,
         help,
       }),
     );

@@ -39,6 +39,8 @@ const ALLOWED: Record<string, string> = {
     "static, the settings the app's page changes for a bot",
   "apps/desktop/src/main/notification-settings.ts:NOTIFICATION_SETTINGS":
     "static, the notification settings a bot changes",
+  "apps/desktop/src/main/update/update-settings.ts:UPDATE_SETTINGS":
+    "static, the one setting of the app's updates a bot changes",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
@@ -196,7 +198,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/scopes.ts:ADMIN_SCOPES": "static, five scopes",
   "packages/core/src/accounts.ts:SIGN_IN_BILLING":
     "static, the gateway's sign-ins known to be a plan or per token",
-  "packages/core/src/machines.ts:KNOWN_HOSTS": "static, the four exec hosts",
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
   "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
   "packages/core/src/chat-service.ts:CHAT_SERVICES": "static, the two services a bot can answer in",

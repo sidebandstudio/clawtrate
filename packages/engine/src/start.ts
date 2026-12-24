@@ -22,6 +22,7 @@ import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
 import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
+import { createOwnSkills } from "./bots/own-skills.ts";
 import { canAsk } from "./bots/can-ask.ts";
 import { botCreate, botUpdate } from "./bots/record.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -809,6 +810,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       appSettings,
       devices: () => server?.pairedDevices,
       ...(IN_APP_UPDATE && { updates: asked }),
+      skills: () => ownSkills,
       botsRoot,
       home: folder,
       files,
@@ -843,6 +845,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       botsRoot,
       store: createFileStore(folder, { under: "library", log: log ?? fileNotRemovedToStderr }),
       now: clock.now,
+    });
+    const ownSkills = createOwnSkills({
+      ...{ record, botsRoot, shared: library.copies },
+      moved: (botId, name) => runner?.skillMoved(botId, name),
     });
     /** When each machine's link last closed. */
     const lostAt = new Map<string, number>();
@@ -984,6 +990,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...botCallers({
           ...{ record, botsRoot, profile, shared: library.copies },
           reopen: (botId) => runner?.reopen(botId),
+          skillMoved: (botId, name) => runner?.skillMoved(botId, name),
         }),
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
@@ -1049,6 +1056,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         },
       }),
       sessionsChanged: settlePort,
+      skills: ownSkills,
       ...(machines && { machines }),
       computers,
       appSettings,

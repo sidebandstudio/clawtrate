@@ -174,6 +174,21 @@ describe("F-790: the engine's update card", () => {
     ).toMatchObject({ line: "The engine hasn't come back after 5 minutes." });
   });
 
+  it("#5144: says an update was cut off only when it was, with Try again beside it", () => {
+    const failed: EngineUpdateState = { phase: "failed", reason: "failed", asked: true };
+    const actions = [{ label: "Try again", send: "update", filled: true }];
+    expect(engineCard(behind, at({ ...failed, cutOff: true }))).toEqual({
+      title: "Couldn't update the engine.",
+      line: "The update on Devbox was cut off. Try again to finish it.",
+      actions,
+    });
+    expect(engineCard(behind, at(failed))).toEqual({
+      title: "Couldn't update the engine.",
+      line: "A file of the engine's on Devbox couldn't be changed.",
+      actions,
+    });
+  });
+
   it("is not there while the engine isn't behind and nothing is under way", () => {
     expect(engineCard(null, at())).toBeNull();
     expect(engineCard(null, at({ phase: "current", current: "0.1.0" }))).toBeNull();

@@ -9,12 +9,10 @@ import {
   ACCOUNTS,
   APPROVAL,
   type Bound,
-  CHECK_INS,
   COMPUTER,
   CREATION,
   hostWorstCase,
   hostWorstTotal,
-  MAX_CHECKIN_PROMPT_CHARS,
   MAX_PENDING_APPROVAL_COUNT,
   MAX_PENDING_QUESTIONS_PER_TASK,
   MAX_SETTLED_APPROVAL_COUNT,
@@ -53,7 +51,6 @@ import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
 import * as desktop from "../../../packages/core/src/desktop.ts";
 import * as fileNames from "../../../packages/core/src/file-names.ts";
 import * as files from "../../../packages/core/src/files.ts";
-import * as gatewaySchema from "../../../packages/core/src/gateway-schema.ts";
 import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
 import * as notifications from "../../../packages/core/src/notifications.ts";
@@ -227,11 +224,6 @@ const stateParts: Row[] = [
     size(S, "usage"),
   ],
   [
-    "Check-ins",
-    [max(CHECK_INS, "settings"), max(CHECK_INS, "defaults.inherited"), MAX_CHECKIN_PROMPT_CHARS],
-    size(S, "checkIns"),
-  ],
-  [
     "Computer tab",
     [max(COMPUTER, "panes"), max(COMPUTER, "panes.value.tabs"), max(COMPUTER, "control")],
     size(S, "computer"),
@@ -343,7 +335,6 @@ const constantModules = {
   diagnostics,
   fileNames,
   files,
-  gatewaySchema,
   gatewaySettings,
   mapping,
   notifications,

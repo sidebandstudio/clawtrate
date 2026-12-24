@@ -17,7 +17,6 @@ import {
   type HelpRepair,
   type HelpState,
   type HostInfo,
-  type SetupState,
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
@@ -113,7 +112,6 @@ export type HelpPromptFacts = {
   /** The system, in fixed words (`systemName`), or null when it can't be told. */
   os: string | null;
   connection: ConnectionState;
-  setup: SetupState | undefined;
   help: HelpState;
 };
 
@@ -138,7 +136,6 @@ const APP_VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.]{1,24})?$/;
 const COMMIT = /^[0-9a-f]{7,40}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
-const KIND = /^[a-z][a-z-]{0,39}$/;
 
 const parsed = (url: string | null | undefined) => {
   try {
@@ -152,7 +149,7 @@ const hostOf = (url: string | null | undefined) =>
 
 /** What the address is, never the address: its kind of WebSocket and whether it is loopback. */
 function arrangement(facts: HelpPromptFacts): string[] {
-  const { connection, setup } = facts;
+  const { connection } = facts;
   const lines: string[] = [];
   const url = parsed(connection.gatewayUrl);
   if (connection.gatewayUrl === null) lines.push("No gateway is chosen on this device yet.");
@@ -173,27 +170,15 @@ function arrangement(facts: HelpPromptFacts): string[] {
         : `This device connects to ${scheme} on another computer. The address is left out.`,
     );
   }
-  if (setup?.code) lines.push("This device is connecting with a pasted setup code.");
   lines.push(
     "This build of Clawtrate keeps no SSH route of its own, so none is recorded for this connection.",
   );
   return lines;
 }
 
-/** The stage that failed, from the connection and the setup as the app holds them. */
+/** The stage that failed, from the connection as the app holds it. */
 function failingStage(facts: HelpPromptFacts): string {
-  const { connection, setup, help } = facts;
-  const install = setup?.install?.failure;
-  if (setup?.phase === "install-failed")
-    return `Setting OpenClaw up on this computer (failure: ${fixed(install?.kind, KIND) ?? NOT_KNOWN}${
-      install && install.step >= 0 ? `, step ${install.step + 1}` : ""
-    }).`;
-  if (setup?.phase === "failed")
-    return `Connecting through setup on this computer (failure: ${fixed(setup.failure?.kind, KIND) ?? NOT_KNOWN}${
-      fixed(setup.failure?.reason, KIND) ? `, reason: ${setup.failure!.reason}` : ""
-    }).`;
-  if (setup?.code?.phase === "failed")
-    return `Connecting with a setup code (failure: ${fixed(setup.code.failure, KIND) ?? NOT_KNOWN}).`;
+  const { connection, help } = facts;
   switch (connection.status) {
     case "idle":
       return "None yet: no gateway is chosen on this device.";
@@ -222,7 +207,7 @@ function failingStage(facts: HelpPromptFacts): string {
 
 /** The prompt, exactly as the preview shows it and the copy takes it. */
 export function helpPrompt(facts: HelpPromptFacts): string {
-  const { info, build, connection, setup, help } = facts;
+  const { info, build, connection, help } = facts;
   // Everything that names this gateway, this device or a bot, taken out wherever it turns up.
   const host = hostOf(connection.gatewayUrl);
   const known = [
@@ -232,13 +217,11 @@ export function helpPrompt(facts: HelpPromptFacts): string {
     connection.gatewayId,
     help.origin.gatewayId,
     connection.deviceId,
-    setup?.code?.host,
     info.deviceName,
     help.subject?.botId,
     help.subject?.run?.key,
     help.subject?.run?.runId,
     help.subject?.routine,
-    ...(setup?.look?.others ?? []),
   ].filter((each): each is string => typeof each === "string" && each.length > 0);
   const scrub = (text: string | null | undefined) => gatewayWords(text, [], { known });
 

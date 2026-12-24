@@ -2694,6 +2694,7 @@ if (process.argv[2] === "serve") {
       "set_job",
       "set_instructions",
       "set_asking",
+      "remove_skill",
       "set_effort",
       "set_fast_mode",
       "set_run_limit",
@@ -2727,6 +2728,7 @@ if (process.argv[2] === "serve") {
       "remove_computer",
       "read_app_settings",
       "change_app_setting",
+      "check_app_update",
     ]);
     // Its one other bot is the one kept out: it names none whose own messages change.
     expect(Object.keys(setMessagesFrom.input)).toEqual(["on", "bot"]);

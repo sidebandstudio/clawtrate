@@ -590,6 +590,7 @@
             <div class="rail-fold">
               <ol class="rail-tasks">
                 <li><a href="#where-settings-live">Where settings live</a></li>
+                <li><a href="#notifications">Choose when Clawtrate notifies you</a></li>
                 <li><a href="#ask-a-bot-to-change">Ask a bot to change settings</a></li>
                 <li><a href="#ask-first">Choose what a bot asks about first</a></li>
                 <li><a href="#always-allowed">See what a bot may do without asking</a></li>
@@ -2208,9 +2209,9 @@
                     <td><b>Preferences</b></td>
                     <td>
                       <b>General</b> (what your bots remember about you, and how long a reply may
-                      run), <b>Appearance</b>, <b>Notifications</b> (this device's notifications and
-                      quiet hours) and <b>Voice</b> (Dictate, what turns your speech into text, the
-                      language it listens for, and <b>Where speech goes</b>)
+                      run), <b>Appearance</b>, <b>Notifications</b> (this device’s notifications,
+                      each bot’s, and quiet hours) and <b>Voice</b> (Dictate, what turns your speech
+                      into text, the language it listens for, and <b>Where speech goes</b>)
                     </td>
                   </tr>
                   <tr>
@@ -2257,6 +2258,49 @@
                 Under <b>Sidebar pictures</b>, choose <b>Small</b>, <b>Medium</b> or <b>Large</b>.
               </li>
             </ul>
+          </section>
+          <section class="sec" id="notifications" aria-labelledby="notifications-title">
+            <h3 id="notifications-title">
+              Choose when Clawtrate notifies you<a
+                class="mark"
+                href="#notifications"
+                aria-label="Link to Choose when Clawtrate notifies you"
+                >#</a
+              >
+            </h3>
+            <p>
+              Open <b>Settings</b> → <b>Notifications</b>. <b>Notifications on this Mac</b> turns
+              them all on or off. Under <b>Bots</b>, each bot has its own switch. Even when
+              notifications are off, a bot that needs you still shows in Clawtrate.
+            </p>
+            <p>
+              For one task, open <b>Details</b> in the Work pane and choose <b>On</b> or
+              <b>Off</b> under <b>Notifications</b>. The choice with the bot’s name, such as
+              <b>Otto’s own</b>, follows the bot’s switch again.
+            </p>
+            <p>
+              Turn on <b>Quiet hours</b> to pause notifications every day between two times you set.
+            </p>
+            <p>
+              To pause notifications for a while, turn off <b>Notifications on this Mac</b> or a
+              bot’s switch, then choose <b>Off for a while</b> beside it. Pick <b>For an hour</b>,
+              <b>Until tomorrow morning</b> or <b>Until…</b> with a time. Morning is 8 AM, or the
+              end of your quiet hours if that’s in the morning. Notifications come on again by
+              themselves, or sooner if you turn the switch on.
+            </p>
+            <p>
+              In a task’s <b>Details</b>, the <b>Notifications</b> menu has the same choices, and
+              <b>Turn on now</b> turns notifications on sooner.
+            </p>
+            <p>
+              When quiet hours end or notifications come on again by themselves, you get one
+              notification for what still waits for your answer. If several things wait, it shows
+              how many and opens <b>Needs you</b>.
+            </p>
+            <p>
+              An iPhone keeps its own notification settings, in Clawtrate’s <b>Settings</b> on the
+              phone.
+            </p>
           </section>
           <section class="sec" id="ask-a-bot-to-change" aria-labelledby="ask-a-bot-to-change-title">
             <h3 id="ask-a-bot-to-change-title">
@@ -2341,6 +2385,15 @@
                   </tr>
                   <tr>
                     <td>
+                      Turn notifications on or off on the computer you’re writing from: all of them,
+                      one bot or this chat. Turn them off for a while, or set
+                      <b>Quiet hours</b> there
+                    </td>
+                    <td>No</td>
+                    <td>Yes, while Clawtrate is open there</td>
+                  </tr>
+                  <tr>
+                    <td>
                       Have the bot stop taking messages from your other bots, stop reading
                       <b>About you</b> in <b>Settings</b> → <b>General</b>, ask again before
                       computer use on its Mac, or ask again before actions you set to
@@ -2404,10 +2457,17 @@
               </table>
             </div>
             <p>
-              A bot changes how Clawtrate looks, or turns <b>Show commands</b> or
-              <b>Show thinking</b> on or off, only when you ask in your own message, never in a
-              routine. It changes only the app you’re writing from. If you ask on an iPhone, nothing
-              changes, and the bot tells you to look in <b>Settings</b> in the app there.
+              A bot changes how Clawtrate looks, notifications, <b>Quiet hours</b>,
+              <b>Show commands</b> or <b>Show thinking</b> only when you ask in your own message,
+              never in a routine. It changes only the app you’re writing from. If you ask on an
+              iPhone, nothing changes, and the bot tells you to look in <b>Settings</b> in the app
+              there.
+            </p>
+            <p>
+              Ask, for example, “No notifications from this chat until tomorrow morning.”
+              Notifications come on again by themselves. If you ask for longer than a day, the bot
+              turns them off until you or a bot turns them on again. For a bot on another computer,
+              check in <b>Settings</b> → <b>Updates</b> that Clawtrate’s engine there is up to date.
             </p>
             <p>
               A bot can ask with a card to switch back to <b>View and control</b> only if your own
@@ -2630,6 +2690,11 @@
               instead with your own API key. Open <b>Settings</b> → <b>Voice</b> →
               <b>Transcribe with</b>, pick the service, paste your key and choose
               <b>Use OpenAI</b> or <b>Use ElevenLabs</b>.
+            </p>
+            <p>
+              Clawtrate tries a new key once, with a second of silence. If the service refuses the
+              key, Clawtrate doesn’t save it, and you can paste another. If Clawtrate can’t check
+              the key or your account is out of credit, it saves the key and says so.
             </p>
             <p>
               Your recording then goes from this Mac straight to that service. The service bills

@@ -26,6 +26,20 @@ export type AppSettingAsk<Name extends string = string> =
   | { do: "set"; setting: Name; value: string; of?: string }
   | { do: "put-back"; setting: Name; value: string; was: string; of?: string };
 
+/** What the host is asked of the app's own update: to look for one, or to download it as well. */
+export type AppUpdateAsk = { do: "check" } | { do: "download" };
+export type AppUpdateAct = AppUpdateAsk["do"];
+/** What there is of one. `failed`: Settings › Updates there says why. `busy`: it is looking already. */
+export interface AppUpdateAnswer {
+  state: "none" | "offered" | "downloading" | "ready" | "failed" | "busy";
+  /** The version it is of, as Settings writes it; with `none`, the one that is running. */
+  version?: string;
+  /** This request began the download. */
+  started?: true;
+  /** With a download begun or ready: this Mac installs it by itself once idle, as the person set it. */
+  byItself?: true;
+}
+
 /** A setting's value: as the app keeps it, to put it back, and as its control names it. */
 export type AppSettingValue = { value: string; name: string };
 
@@ -33,11 +47,20 @@ export type AppSettingAnswer =
   /** `choices`: the names it has, for one whose names are the person's own. */
   | { settings: { setting: string; name: string; choices?: string[] }[] }
   /** What it was, and what it is now; the same where there was nothing to change. */
-  | { set: { from: AppSettingValue; to: AppSettingValue } }
+  | {
+      set: {
+        from: AppSettingValue;
+        to: AppSettingValue;
+        /** The Beta version that goes on running until a newer Stable one is out. */
+        stays?: string;
+      };
+    }
+  | { update: AppUpdateAnswer }
   /**
    * Nothing was changed, but for `no-answer`, where that isn't known. `changed`: `was` stands no
    * more. `busy`: a theme is being edited. `notifications-off`: nothing else of them can be set
-   * while they are off here. `passed`: the end to put back is over. `not-saved`: this device didn't keep it.
+   * while they are off here. `passed`: the end to put back is over. `not-here`: this copy of the app
+   * doesn't show the setting now. `not-saved`: this device didn't keep it.
    */
   | {
       refused:
@@ -47,6 +70,7 @@ export type AppSettingAnswer =
         | "busy"
         | "notifications-off"
         | "passed"
+        | "not-here"
         | "not-saved"
         | "no-window"
         | "no-answer";

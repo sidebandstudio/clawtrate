@@ -409,6 +409,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   list_devices: {},
   read_app_settings: {},
   change_app_setting: { setting: "appearance", value: "dark" },
+  check_app_update: {},
   // The engine puts its own card up, which says the computer's address.
   add_computer: { computer: "mini-2" },
   remove_computer: { computer: "c0123456789ab" },
@@ -417,6 +418,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   set_job: { job: "Plans the garden." },
   set_instructions: { text: "Water the beds on Mondays." },
   set_asking: { on: true },
+  remove_skill: { skill: "tide-table" },
   set_mac_access: { without_asking: false },
   set_mac_level: { level: "view_only" },
   list_routines: {},

@@ -272,7 +272,7 @@ export function ModelPair({
   rows.push({
     label: "Use another model…",
     note: "Type its id",
-    close: true,
+    close: "on",
     onSelect: () => setTyping(true),
   });
 

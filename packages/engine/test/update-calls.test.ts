@@ -12,6 +12,7 @@ import type { ServerOwner } from "../src/server.ts";
 import {
   outcomeOf,
   TURNS_RUNNING,
+  UPDATE_BEGUN,
   updateCallers,
   updateStarter,
   type StartUpdate,
@@ -407,6 +408,27 @@ describe("the program's start", () => {
       }),
     ]);
     expect(readdirSync(home)).toEqual([]);
+  });
+
+  it("#5144: a program ended or crashed after it began is cut off, and one that never began is not", async () => {
+    for (const [does, reason] of [
+      [`process.kill(process.pid, "SIGKILL")`, "cut-off"],
+      [`throw new Error("crashed")`, "cut-off"],
+      [`process.stdout.write('{"refused":"failed"}\\n')`, "failed"],
+      [undefined, "failed"],
+    ] as const) {
+      const entry = join(tempDir("update-entry-"), "engine.mjs");
+      const begins = `process.stdout.write(${JSON.stringify(UPDATE_BEGUN)}); ${does};`;
+      writeFileSync(entry, does === undefined ? `throw new Error("no start");` : begins);
+      const { callers } = updateCallers({
+        record: { turnsRunning: () => false },
+        home: tempDir("update-home-"),
+        start: updateStarter(process.execPath, entry, "darwin"),
+      });
+      expect(await callers["engine.update"]!({}, signal), does).toEqual({
+        value: { result: "failed", reason },
+      });
+    }
   });
 
   it("runs it as a scope of its own on Linux, and starts nothing where it can't", async () => {

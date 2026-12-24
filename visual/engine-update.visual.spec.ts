@@ -384,6 +384,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ["Try again"],
       ],
       [
+        "cut-off",
+        "Couldn't update the engine.",
+        "The update on Devbox was cut off. Try again to finish it.",
+        ["Try again"],
+      ],
+      [
         "not-available",
         "Couldn't update the engine.",
         "This engine is too old to update from the app, so run clawtrate-engine update on Devbox once.",
