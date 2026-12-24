@@ -20,6 +20,6 @@
     - paragraph: Send Clawtrate a message in Discord to ask Otto.
     - button "Done"
     - link "Open Discord":
-      - /url: https://discord.com/channels/@me
+      - /url: https://discord.com/users/900000000000000001
   - status
 - status
