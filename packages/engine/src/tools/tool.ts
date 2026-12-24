@@ -20,6 +20,7 @@ import type {
 import type { OwnWords } from "../turns/speaker.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
+import type { OfferedFile } from "../offer.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 import type { FilesRefused, MemoryScope } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
@@ -63,6 +64,8 @@ export interface ToolContext {
    * file of the folder here is read for it (`botFile`).
    */
   readonly elsewhere?: true;
+  /** For such a session: the file this call names on that machine, as it offers it (`offer.ts`). */
+  readonly offered?: OfferedFile;
   /** The session is one for real work from a person's private chat (`tools/work.ts`). */
   readonly work?: true;
   /**

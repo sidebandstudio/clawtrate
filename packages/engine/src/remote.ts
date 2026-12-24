@@ -39,9 +39,18 @@ import {
   sendParts,
 } from "./carry.ts";
 import { MOVE_NOT_ALLOWED, MOVE_NOT_TAKEN, MoveRefused } from "./move.ts";
+import {
+  dailyCount,
+  NotTakenError,
+  type OfferedFile,
+  offeredOf,
+  TAKE_MS,
+  takeParts,
+} from "./offer.ts";
 import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
 import {
   CALL_ASKS_HEADER,
+  CALL_OFFER_HEADER,
   CALL_TURN_HEADER,
   MAX_TOOL_REQUEST_BYTES,
   NAME_CHARS,
@@ -73,6 +82,13 @@ export interface MachineHub {
   linked(machineId: string): boolean;
   /** A session of the machine's is open, whether or not it has said what its agents can do yet. */
   connected(machineId: string): boolean;
+  /**
+   * Whether the machine offers a file its bot sends, as it last said, also while it is away: a bot
+   * there is given `send_file` only then. Undefined for one that hasn't said since this engine started.
+   */
+  sendsFiles(machineId: string): boolean | undefined;
+  /** The tool endpoint's: the file a call from a machine names, by the word it came with. */
+  offered(word: string): OfferedFile | undefined;
   /**
    * The state of each agent's own sign-in there, by kind, as the machine last said it on a link
    * that is ready; undefined while none is, or while it has said none, as an older build. An
@@ -178,6 +194,7 @@ export class FilesNotSentError extends Error {
         return NO_FILES_THERE;
       case "too-large":
         return `These files are over ${MAX_CARRY_BYTES / MB} MB together. That's the most you can send at once to a bot on another computer.`;
+      case "changed":
       case "not-whole":
         return `${this.file} didn't arrive whole on ${machine}. Send the message again.`;
       case "not-placed":
@@ -655,8 +672,10 @@ interface Link {
   ready: boolean;
   /** It said there that it takes the files of a message; one from before doesn't. */
   takesFiles: boolean;
-  /** Settles once no message's files wait to go or are going: they go one message at a time. */
+  /** Settles once no files wait to go or come on it: one message's, or one file from there, at a time. */
   carrying: Promise<unknown>;
+  /** Aborts once the machine links again: no file comes on this socket from then. */
+  readonly replaced: AbortController;
   readonly sessions: Map<string, Remote>;
   readonly calls: Map<string, Call>;
   closed: boolean;
@@ -701,6 +720,10 @@ export interface MachineHubOptions {
   lost?(machineId: string): void;
   /** The bot's own name now, for a card of its own settings: sent with each turn that has tools. */
   name?(botId: string): string | undefined;
+  /** What a person here calls the machine. */
+  machineName?(machineId: string): string | undefined;
+  /** The bytes free for the files that come from machines. */
+  free?(): number;
 }
 
 const unanswered = (error: unknown): boolean =>
@@ -758,6 +781,12 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     if (link?.ready !== true || says === "unknown") return undefined;
     return says === "needs-update" ? says : says === true;
   };
+  /** Counts what each machine sends here in a day, whatever its socket. */
+  const mayCome = dailyCount();
+  /** What each machine last said of `MachineHub.sendsFiles`. */
+  const sending = new Map<string, boolean>();
+  /** The file each call now at this engine's endpoint names, by a word made here for that call. */
+  const offers = new Map<string, OfferedFile>();
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
   const heardOutside = new Map<string, number[]>();
   /** A part of a move the machine sends, landed only while a person here allows it. */
@@ -884,12 +913,76 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       discovery || turn === undefined
         ? remote.calls.signal
         : AbortSignal.any([remote.calls.signal, turn.calls.signal]);
+    const offered = !discovery && turn && isText(sid) ? offeredOf(body.offer) : undefined;
+    const word = randomUUID();
+    if (offered !== undefined) {
+      const ended = [signal, link.replaced.signal];
+      offers.set(word, offeredFile(link, sid as string, ended, offered));
+      sent[CALL_OFFER_HEADER] = word;
+    }
     try {
       const { status, contentType, said } = await askEndpoint(server.url, sent, given, signal);
       answer(status, contentType, said);
     } catch {
       answer(502);
+    } finally {
+      offers.delete(word);
     }
+  };
+
+  /** A file the machine offered with a call of the session `sid`, whose bytes come while none of `ended` aborts. */
+  const offeredFile = (
+    link: Link,
+    sid: string,
+    ended: readonly AbortSignal[],
+    file: OfferedFile["file"],
+  ): OfferedFile => {
+    const from = options.machineName?.(link.machineId) ?? THAT_COMPUTER;
+    let asked = false;
+    /** Throws where the day or the disk has no room for `size` more; counts it only with `count`. */
+    const fits = (name: string, size: number, count: boolean): void => {
+      if (!mayCome(link.machineId, size, count)) throw new NotTakenError("too-many", name, from);
+      if ((options.free?.() ?? Infinity) < 2 * size) throw new NotTakenError("no-room", name, from);
+    };
+    return {
+      from,
+      file,
+      look() {
+        if (typeof file !== "string") fits(file.name, file.size, false);
+      },
+      take(signal) {
+        if (typeof file === "string" || asked) return Promise.reject(new Error("No file to take."));
+        asked = true;
+        const { id, name, size } = file;
+        const before = link.carrying;
+        const coming = (async () => {
+          const over = AbortSignal.any([signal, ...ended]);
+          await untilEnded(before, over);
+          fits(name, size, true);
+          const late = AbortSignal.timeout(TAKE_MS);
+          const until = AbortSignal.any([over, late]);
+          const part = (offset: number) =>
+            call(
+              link,
+              { kind: "call", sid, call: "file.part", input: { id, offset } },
+              CALL_WAIT_MS,
+              undefined,
+              until,
+            );
+          try {
+            return await takeParts(file, part);
+          } catch (error) {
+            if (error instanceof NotCarriedError) throw new NotTakenError(error.why, name, from);
+            if ((late.aborted && !over.aborted) || unanswered(error)) {
+              throw new NotTakenError("too-slow", name, from);
+            }
+            throw error;
+          }
+        })();
+        link.carrying = Promise.allSettled([before, coming]).then(() => {});
+        return coming;
+      },
+    };
   };
 
   /**
@@ -1200,6 +1293,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         lookedAt: Number.NEGATIVE_INFINITY,
         ready: false,
         takesFiles: false,
+        replaced: new AbortController(),
         carrying: Promise.resolve(),
         sessions: new Map(),
         calls: new Map(),
@@ -1216,6 +1310,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       };
       const previous = links.get(machineId);
       links.set(machineId, link);
+      previous?.replaced.abort();
       if (previous) for (const remote of previous.sessions.values()) remote.retire();
       return {
         receive(body) {
@@ -1225,6 +1320,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               // Counted as a list is: what it says goes to every app that follows the shell.
               if (link.ready && !heardNow()) return;
               link.takesFiles = body.takesFiles === true;
+              if (links.get(machineId) === link) {
+                sending.set(machineId, body.sendsFiles === true);
+              }
               const said = isObject(body.agents) ? body.agents : {};
               link.agents = Object.fromEntries(
                 Object.entries(said).flatMap(([agent, value]) => {
@@ -1326,6 +1424,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     },
     linked: (machineId) => links.get(machineId)?.ready === true,
     connected: (machineId) => links.has(machineId),
+    sendsFiles: (machineId) => sending.get(machineId),
+    offered: (word) => offers.get(word),
     signIns(machineId) {
       const link = links.get(machineId);
       return link?.ready === true ? link.signIns : undefined;

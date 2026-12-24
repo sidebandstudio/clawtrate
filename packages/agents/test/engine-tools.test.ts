@@ -126,6 +126,13 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("tidy_folder", { folder: "out", depth: 2 })).toBe("Tidy folder: out");
   });
 
+  it("#2531: names the other computer a file comes from", () => {
+    const file = { path: "out/report.pdf", caption: "The report" };
+    expect(engineToolPrompt("send_file", file, { from: "Studio" })).toBe(
+      'Send you the file "out/report.pdf" from Studio: The report',
+    );
+  });
+
   it("#4345: says when a new routine runs in the Routines page's words, and the city its time is in", () => {
     // The card's words for when, the same whether its text is short or cut.
     const runs = (when: Record<string, unknown>, timeZone?: string) => {

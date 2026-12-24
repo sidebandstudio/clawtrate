@@ -2928,6 +2928,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         moves: true as const,
         movesWeekLimit: true as const,
         movesLimits: MOVED_LIMITS,
+        // And it takes a file a bot there sends (`offer.ts`).
+        takesFiles: true as const,
       }),
       ...(record.inventory && given.includes("read") && { skillInventory: true as const }),
       ...(Object.hasOwn(readTable, "library.own") &&
