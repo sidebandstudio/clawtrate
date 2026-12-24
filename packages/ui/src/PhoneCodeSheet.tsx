@@ -1,8 +1,9 @@
 // Connect a phone's code sheet on the engine: the code as a QR with where it leads and when it ends
 // (panel 1), "This code has expired." once it has, and, by itself, the phone that joined with it
-// with Remove (panel 2), which asks first (panel 6). It shows a code it is given and never makes
-// one: the page that holds the code makes it, and says when a phone joined with it, so this
-// computer's sheet and a machine's page draw the same sheet. Drawn inside a `Dialog`.
+// with Remove (panel 2), which asks first (panel 6). Under the code, a person without the app gets it
+// on TestFlight, whose own QR takes the code's place: one QR at a time. It shows a code it is given
+// and never makes one: the page that holds the code makes it, and says when a phone joined with it,
+// so this computer's sheet and a machine's page draw the same sheet. Drawn inside a `Dialog`.
 
 import type { ConnectionState } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
@@ -12,7 +13,11 @@ import { toQR } from "toqr";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
+import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
+
+/** Where a person gets the iPhone app. */
+export const TESTFLIGHT = "https://testflight.apple.com/join/eHGeScRV";
 
 /** The QR code as one SVG path, with a quiet zone of four modules, drawn here on the device. */
 export function PhoneQr({
@@ -96,6 +101,16 @@ export const PHONE_SHEET_WORDS = {
   joined: (name: string) => `${name} is connected`,
   /** `machine`: the machine the code was made for, "this Mac" for this Mac. */
   joinedLine: (machine: string) => `It can do everything in Clawtrate on ${machine}.`,
+  /** For a phone that joined over Wi-Fi; `tailscale`: Tailscale is offered for `machine`. */
+  joinedWifi: (machine: string, tailscale: boolean) =>
+    `Away from this Wi-Fi it can't reach ${machine}.${tailscale ? " With Tailscale it can." : ""}`,
+  noApp: "Don't have the app?",
+  getApp: "Get it on TestFlight",
+  /** Beside TestFlight's own code, which leads there. */
+  haveApp: "Have the app now?",
+  showCode: "Show setup code",
+  /** Not "Show QR code": the setup code beside it is one too. */
+  showApp: "Show TestFlight code",
   notYours: "If that wasn't your phone, remove it.",
   remove: "Remove",
   done: "Done",
@@ -173,6 +188,7 @@ export function PhoneCodeSheet({
   code,
   machine,
   joined,
+  tailscale = false,
   making = false,
   onNewCode,
   onRemove,
@@ -182,6 +198,8 @@ export function PhoneCodeSheet({
   /** The machine the code was made for, as panel 2 names it. */
   machine: string;
   joined: JoinedPhone | null;
+  /** Whether Tailscale is offered for it, which a phone that joined over Wi-Fi is told. */
+  tailscale?: boolean;
   making?: boolean;
   onNewCode: () => void;
   onRemove: (phone: JoinedPhone) => Promise<"removed" | "failed">;
@@ -210,12 +228,15 @@ export function PhoneCodeSheet({
       {making ? W.making : W.newCode}
     </button>
   );
+  // TestFlight's QR in the code's place; the code may run out meanwhile.
+  const [app, setApp] = useState(false);
   const titleRef = useRef<HTMLDivElement>(null);
-  const screen = joined ? "joined" : expired ? "expired" : "code";
-  // A sheet that changes its content moves focus to its title.
+  const screen = joined ? "joined" : app ? "app" : expired ? "expired" : "code";
+  // A sheet that changes its content moves focus to its title. TestFlight's button keeps it.
+  const content = screen === "app" ? "code" : screen;
   useEffect(() => {
     titleRef.current?.querySelector<HTMLElement>("h2")?.focus();
-  }, [screen]);
+  }, [content]);
   return (
     <div className="b-confirm other-sheet phone-sheet" data-screen={screen} ref={titleRef}>
       <PhoneSheetHead onClose={onClose} />
@@ -237,6 +258,38 @@ export function PhoneCodeSheet({
           </div>
         </>
       )}
+      {screen === "app" && (
+        <>
+          <PhoneQr text={TESTFLIGHT} label={MACHINES_WORDS.downloadQr} />
+          <p className="phone-sheet-line">{MACHINES_WORDS.scanDownload}</p>
+        </>
+      )}
+      {content === "code" && (
+        <div className="phone-sheet-app" data-testid="phone-get-app">
+          {app ? (
+            <span>{W.haveApp}</span>
+          ) : (
+            <span>
+              {W.noApp}{" "}
+              <a href={TESTFLIGHT} target="_blank" rel="noopener noreferrer">
+                {W.getApp}
+              </a>
+            </span>
+          )}
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => {
+              setApp(!app);
+              // Back to a code that ran out meanwhile: a new one, with no other press.
+              if (app && expired && !making) onNewCode();
+            }}
+          >
+            {app ? W.showCode : W.showApp}
+          </button>
+        </div>
+      )}
       {screen === "expired" && (
         <>
           <p className="phone-sheet-line" role="status" data-testid="phone-expired">
@@ -251,6 +304,7 @@ export function PhoneCodeSheet({
             phone={joined}
             machine={machine}
             marksOn={code.marksOn}
+            wifi={code.leads.kind === "wifi" ? W.joinedWifi(machine, tailscale) : null}
             removal={removal}
             onRemove={() => {
               // Asked first once; after a failure, Try again removes at once.
@@ -283,6 +337,7 @@ export function JoinedPanel({
   phone,
   machine,
   marksOn,
+  wifi = null,
   removal,
   onRemove,
   onDone,
@@ -291,6 +346,8 @@ export function JoinedPanel({
   machine: string;
   /** As its code had it (`ShownPhoneCode`). */
   marksOn?: string | undefined;
+  /** Where a phone that joined over Wi-Fi can't reach it. */
+  wifi?: string | null;
   removal: "removing" | "failed" | null;
   onRemove: () => void;
   onDone: () => void;
@@ -305,6 +362,7 @@ export function JoinedPanel({
         <p className="phone-sheet-line">
           {marksOn === undefined ? W.joinedLine(machine) : OWN_MARK_WORDS.onIPhone(marksOn)}
         </p>
+        {wifi !== null && <p className="phone-sheet-line">{wifi}</p>}
       </div>
       {removal === "failed" ? (
         <p className="phone-stop" role="alert" data-testid="phone-remove-failed">

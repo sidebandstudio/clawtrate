@@ -33,6 +33,7 @@ import {
   PhoneCodeSheet,
   PhoneQr,
   PHONE_SHEET_WORDS,
+  TESTFLIGHT,
   usePressOnAsk,
   type ShownPhoneCode,
 } from "../PhoneCodeSheet.tsx";
@@ -327,8 +328,6 @@ export function SubState({
     )
   );
 }
-
-const TESTFLIGHT = "https://testflight.apple.com/join/eHGeScRV";
 
 export function IPhoneDownload() {
   const [shown, setShown] = useState(false);

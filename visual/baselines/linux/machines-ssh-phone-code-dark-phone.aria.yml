@@ -17,6 +17,10 @@
     - button "Copy code"
     - status
     - button "Make a new code"
+    - text: Don't have the app?
+    - link "Get it on TestFlight":
+      - /url: https://testflight.apple.com/join/eHGeScRV
+    - button "Show TestFlight code"
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - paragraph: Remove any you don't know.
