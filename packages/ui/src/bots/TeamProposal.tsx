@@ -15,6 +15,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
 import { ChatsIcon, CheckIcon } from "../icons.tsx";
+import { unmarkedChangeWords } from "../others-chat-words.ts";
 import { BotTeamSheet } from "../settings/BotTeams.tsx";
 import { OpenSettings } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
@@ -67,7 +68,8 @@ function whyNot(
       !team?.members.some((member) => member.botId === botId),
   );
   if (lost !== undefined) return W.lost(lost.name, bot);
-  return connection.canManage ? null : W.notYours;
+  if (connection.canManage) return null;
+  return connection.onlyReads ? unmarkedChangeWords(connection) : W.notYours;
 }
 
 export function TeamProposal({

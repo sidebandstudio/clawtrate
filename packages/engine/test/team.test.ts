@@ -761,6 +761,61 @@ describe("#3617: what each role may ask for", () => {
     expect([await told(sam), await told(kit)]).toEqual([new Set([true]), new Set([undefined])]);
   });
 
+  it("#4443: a bot's list of what it may do without asking goes to the original owner, another Owner, a Manager and a device nobody was given, and no text of it to a Member, by their role as it is now", async () => {
+    const e = engine();
+    const action = { kind: "command", command: "deploy --quietly" };
+    e.db
+      .prepare("UPDATE bots SET allowed_json = ?, allowed_at_json = '[5]' WHERE id = ?")
+      .run(JSON.stringify([action]), e.ada);
+    const tokens = {
+      second: deviceOf(e, "noor", DEVICES),
+      manager: deviceOf(e, "kit", DEVICES),
+      member: deviceOf(e, "sam", DEVICES),
+      unmarked: deviceOf(e, null, DEVICES),
+      marked: deviceOf(e, null, DEVICES, true),
+    };
+    const server = await serve(e.record);
+    const peers: Record<string, Peer> = { local: await owner(server.port) };
+    for (const [who, credential] of Object.entries(tokens))
+      peers[who] = (await welcomed(server.port, { credential })).peer;
+    /** Who is sent the list in the next shell on their open connection, with the days it was given. */
+    const sent = async (next: (peer: Peer) => Promise<Frame>) => {
+      const who: string[] = [];
+      for (const [name, peer] of Object.entries(peers)) {
+        const shell = await next(peer);
+        const ada = (shell.bots as Frame[]).find((bot) => bot.id === e.ada)!;
+        const told = JSON.stringify(shell).includes("deploy --quietly");
+        expect([told, "allowed" in ada, "allowedAt" in ada], name).toEqual(Array(3).fill(told));
+        if (told) expect(ada).toMatchObject({ allowed: [action], allowedAt: [5] });
+        if (told) who.push(name);
+      }
+      return who;
+    };
+    const follow = (peer: Peer) => {
+      peer.send({ t: "follow", stream: "shell" });
+      return until(peer, (frame) => frame.t === "shell");
+    };
+    const all = ["local", "second", "manager", "member", "unmarked", "marked"];
+    // With no team it is everyone's, as before.
+    expect(await sent(follow)).toEqual(all);
+    addPerson(e.db, "noor", "owner");
+    addPerson(e.db, "kit", "manager");
+    addPerson(e.db, "sam", "member");
+    const change = (label: string) => {
+      e.commit("task.create", { botId: e.ada, title: label });
+      return (peer: Peer) =>
+        until(
+          peer,
+          ({ t, tasks }) =>
+            t === "shell" && (tasks as Frame[]).some((task) => task.title === label),
+        );
+    };
+    expect(await sent(change("One"))).toEqual(all.filter((who) => who !== "member"));
+    e.db.exec("UPDATE people SET role = 'member' WHERE id = 'kit'");
+    e.db.exec("UPDATE people SET role = 'manager' WHERE id = 'sam'");
+    expect(await sent(change("Two"))).toEqual(all.filter((who) => who !== "manager"));
+  });
+
   it("#3617: a Member changes only their own message, in any chat, and each other is marked for them", async () => {
     const e = engine();
     const { sam, kit } = await apps(e);
@@ -1554,6 +1609,8 @@ describe("#3617: what each role may ask for", () => {
       ["read", "import.preview"],
       ["read", "import.result"],
       ["read", "import.started"],
+      // One of the owner's own answers, which Claude Code kept in a bot's folder.
+      ["call", "bot.kept-always.remove"],
     ] as const;
     const computer = [
       ["command", "subscription.add"],
@@ -2104,8 +2161,8 @@ describe("#3617: what each role may ask for", () => {
       "devices.list",
       "machines.list",
       "bot.file.write",
+      // It answers everyone but the original owner that it can't be told (`kept-always.test.ts`).
       "bot.kept-always",
-      "bot.kept-always.remove",
       "bot.memory.item",
       "bot.memory.restore",
       "bot.memory.revert",

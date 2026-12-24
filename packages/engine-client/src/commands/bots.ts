@@ -51,6 +51,7 @@ import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
+import { hiddenIn } from "../fold/record.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { sharedSkills } from "./shared-skills.ts";
@@ -332,28 +333,37 @@ export const BOT_COMMANDS = {
   },
   async removeAllowedAction(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, action } = command;
+    const { botId } = command;
+    const pressed = JSON.stringify(command.action);
+    // The page shows this device's own credential hidden: the engine is sent what it keeps, every
+    // action that reads as the one pressed, so the bot asks again for all the person sees in it.
+    const kept = (client.bot(botId)?.allowed ?? []).filter(
+      (each) => JSON.stringify(hiddenIn(each, client.hideOwn)) === pressed,
+    );
+    const remove = kept.length > 0 ? kept : [command.action];
     if (client.state.connection.botEdits === true) {
-      // Always with where it was given, so it never means the same action given elsewhere.
-      const edit: BotEdit = { allowed: { remove: [{ ...action, on: action.on ?? null }] } };
+      // Each always with where it was given, so it never means the same action given elsewhere.
+      const edit: BotEdit = {
+        allowed: { remove: remove.map((each) => ({ ...each, on: each.on ?? null })) },
+      };
       return void (await client.command("bot.update", { botId, edit }));
     }
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("This bot no longer exists.");
-    const allowed = (bot.allowed ?? []).filter(
-      (each) => JSON.stringify(each) !== JSON.stringify(action),
-    );
+    const gone = new Set(remove.map((each) => JSON.stringify(each)));
+    const allowed = (bot.allowed ?? []).filter((each) => !gone.has(JSON.stringify(each)));
     await client.command("bot.update", { botId, allowed });
   },
   async listKeptRules({ botId }, { client }) {
-    return (await client.read("bot.kept-always", { botId })) as KeptRules | null;
+    const kept = await client.read("bot.kept-always", { botId });
+    return hiddenIn(kept, client.hideOwn) as KeptRules | null;
   },
   async removeKeptRule(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, index, hash } = command;
     try {
       const left = await client.call("bot.kept-always.remove", { botId, index, hash });
-      return left as unknown as KeptRules | null;
+      return hiddenIn(left, client.hideOwn) as unknown as KeptRules | null;
     } catch (error) {
       if (!(error instanceof EngineRefusal)) throw error;
       const line = error.reason === STALE ? FILE_CHANGED : CHANGE_NOT_SAVED;

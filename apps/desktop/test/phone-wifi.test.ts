@@ -220,6 +220,18 @@ describe("a phone on the same Wi-Fi, on the desktop host", () => {
     });
   });
 
+  it("#3617: says that a phone will wait to be marked, only where the engine does", async () => {
+    for (const waits of [true, undefined, "yes"]) {
+      const { engine } = engineOf({
+        "lan.on": listening,
+        "device.code.create": () => ({ ...made(), waitsForMark: waits }),
+      });
+      const answer = await answerPhoneWifiCommand({ type: "phoneWifiCode" }, engine, () => true);
+      expect(answer.kind).toBe("made");
+      expect("waitsForMark" in answer).toBe(waits === true);
+    }
+  });
+
   it("says each refusal as a kind, never the engine's words", async () => {
     const cases = [
       [{ "lan.on": refuse(lanPortTaken(4791)) }, { kind: "port-taken", port: 4791 }],

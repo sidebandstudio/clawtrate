@@ -516,6 +516,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, name("mark-team"));
     });
 
+    test("#3617: a device that joins comes onto the open list and says that it waits to be marked, and the question says where its code is", async ({
+      page,
+    }) => {
+      const LAPTOP = { ...PHONE_NEW, name: "Laptop", mayMark: "team", waits: true };
+      const { section } = await openHere(page, [own([IPAD]), own([IPAD, LAPTOP])]);
+      const waiting = row(section, LAPTOP.id);
+      await expect(row(section, IPAD.id)).toBeVisible();
+      await expect(waiting).toHaveCount(0);
+      // It joins while the list is on screen, as the engine says it.
+      await page.evaluate(({ id, name }) => {
+        const joined = { codeId: "code-1", deviceId: id, name };
+        (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, joined },
+        }));
+      }, LAPTOP);
+      await expect(waiting).toContainText("Waiting to be marked as yours · Connected");
+      await expect(waiting.getByRole("button")).toHaveText(["This is mine", "Rename", "Remove"]);
+      await picture(page, name("waits"));
+      await waiting.getByTestId("device-mark").click();
+      await expect(page.getByTestId("device-mark-confirm")).toContainText(
+        "Laptop shows the code. If it doesn't, go to Settings › Computers there, choose Studio and press Mark as yours.",
+      );
+      await picture(page, name("mark-waits"));
+    });
+
     test("#4146: an iPhone's row offers This is mine, or says to open Clawtrate on it, or that it needs a newer version", async ({
       page,
     }) => {

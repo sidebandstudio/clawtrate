@@ -349,13 +349,14 @@ export function citedPlace(
 }
 
 /**
- * What a press opens while the conversation's older part isn't loaded, from the task's files of that
- * name sent before the question (`listHandedFiles` with `named`, null when they couldn't be read):
- * with the loaded ones, exactly one opens. Of more than one, newest first, the person picks; none is
- * no longer in this conversation. With files that couldn't be read, or not all of them, nothing
- * opens (null): the loaded one may not be the only one. A name cut short may be another kind of
- * file's too: a file that has no such places is never one to pick, and with one beside it nothing
- * opens by itself, since the question may be about that one.
+ * What a press opens while the conversation's older part isn't loaded, from the task's files of
+ * that name sent before the question, and beside one of those before the answer (`listHandedFiles`
+ * with `named`, null when they couldn't be read): with the loaded ones, exactly one opens. Of more
+ * than one, newest first, the person picks; none is no longer in this conversation. With files that
+ * couldn't be read, or not all of them, nothing opens (null): the loaded one may not be the only
+ * one. A name cut short may be another kind of file's too: a file that has no such places is never
+ * one to pick, and with one beside it nothing opens by itself, since the question may be about that
+ * one.
  */
 export function pressChoice(
   cited: Extract<Cited, { check: true }>,

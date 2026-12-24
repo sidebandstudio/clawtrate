@@ -121,6 +121,14 @@ async function shown(
     ),
     sent,
     press,
+    /** Presses the button of its row that says `word`. */
+    pressWord: (word: string) =>
+      act(() =>
+        (
+          all(({ type, children }) => type === "button" && children.includes(word))[0]!.props
+            .onClick as () => void
+        )(),
+      ),
     commandEnter,
     close: () => act(() => view.unmount()),
   };
@@ -209,6 +217,53 @@ it("#3617: a Manager can allow a command, but not the use of the computer, whose
   const mac = await shown(request({ ...MAC, you: NO_YES, canAnswer: ROBIN }), DEVICE);
   expect(mac).toMatchObject({ words: [], lines: ["Only Robin can allow this."] });
   await mac.close();
+});
+
+const AGAIN: Partial<AgentRequest> = {
+  prompt: "Otto wants to use this Mac",
+  action: {
+    ...{ kind: "access", computer: "consent", macAccess: "checking" },
+    ...{ installClawtrate: true, reinstallFor: "Otto" },
+  },
+  options: [
+    { id: "allow_once", label: "Allow" },
+    { id: "decline", label: "Stop" },
+  ],
+};
+
+it.each([
+  ["a Manager", DEVICE, true],
+  ["a Member, in a run of their own", MEMBER, true],
+  ["a Manager, where the app isn't told of the Mac", DEVICE, false],
+])(
+  "#3617: a card to install Clawtrate on the bots' computer again keeps Stop for %s, whose no the engine takes, and has no Allow",
+  async (_, scopes, sharesMac) => {
+    const on = [scopes, true, "studio", sharesMac] as const;
+    const says = { canAnswer: ROBIN };
+    const line = { lines: ["Only Robin can allow this."] };
+    const card = await shown(request({ ...AGAIN, ...says, you: NO_YES }), ...on);
+    expect(card).toMatchObject({ words: ["Stop"], ...line });
+    await card.pressWord("Stop");
+    expect(card.sent).toEqual(["deny"]);
+    await card.close();
+    // Not where the engine takes no answer of theirs at all, nor on a card that has no Stop.
+    for (const change of [
+      { ...AGAIN, you: NEITHER },
+      { ...MAC, you: NO_YES },
+    ]) {
+      const none = await shown(request({ ...change, ...says }), ...on);
+      expect(none).toMatchObject({ words: [], ...line });
+      await none.close();
+    }
+  },
+);
+
+it("#3617: who can allow installing Clawtrate again has both Allow and Stop", async () => {
+  for (const says of [{}, { you: BOTH }]) {
+    const card = await shown(request({ ...AGAIN, ...says }), OWNER);
+    expect(card).toMatchObject({ words: ["Allow", "Stop"], lines: [] });
+    await card.close();
+  }
 });
 
 it.each([

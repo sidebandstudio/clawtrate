@@ -2,15 +2,14 @@
 // refuses the task's files, the same read failing on a gateway, and the line under the title.
 // React Native's components are host elements that keep their props, as in settings.test.ts.
 
+import { readFileSync } from "node:fs";
 import { initialState, type Bot, type BridgeCommand, type ClawtrateState } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initialComputerState, type ComputerPane } from "../../../packages/core/src/computer.ts";
 import { seenWords } from "../../../packages/ui/src/bots/works-on-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
-import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import type { Attachment } from "../src/task-files.ts";
@@ -85,7 +84,6 @@ const state: ClawtrateState = {
     tasksRead: { ...stamp, connectedAt: 5 },
   },
 };
-const VIEWER = "viewer-1";
 /** What the engine client answers when a task's file is opened. */
 let taskFileRead: () => Promise<unknown> = () => new Promise(() => {});
 const drawn: ReactTestRenderer[] = [];
@@ -116,7 +114,6 @@ async function draw(
     send,
     previews: { open },
     client: { store: { get: () => shown, subscribe: () => () => {} } },
-    session: { computerViewer: () => VIEWER },
     redact: (text: string) => text,
     readOn: () => null,
     ...(engine && { engine: true }),
@@ -182,18 +179,19 @@ describe("Task details", () => {
       (node) => String(node.type) === "Pressable" && node.props.accessibilityLabel === "Preview",
     );
 
+  const machine: ClawtrateState = {
+    ...state,
+    connection: {
+      ...state.connection,
+      engine: true,
+      virtualScreen: true,
+      scopes: ["manage"],
+      computer: "Garden",
+      hello: 7,
+    },
+  };
+
   it("#3764: Watch screen requests only live pictures while this task is open in front", async () => {
-    const machine: ClawtrateState = {
-      ...state,
-      connection: {
-        ...state.connection,
-        engine: true,
-        virtualScreen: true,
-        scopes: ["manage"],
-        computer: "Garden",
-        hello: 7,
-      },
-    };
     const screen = await draw(TASK, listed([]), true, machine);
     const shots = () => byId(screen, "virtual-screen-picture");
     const open = () => byId(screen, "virtual-screen-open");
@@ -229,6 +227,25 @@ describe("Task details", () => {
     expect(open()).toHaveLength(0);
     await screen.redraw(state);
     expect(open()).toHaveLength(0);
+  });
+
+  it("#2185: the app switcher covers the computer screen being watched", async () => {
+    const screen = await draw(TASK, listed([]), true, machine);
+    screen.send.mockResolvedValueOnce({ status: "frame", jpeg: "picture" });
+    await act(async () =>
+      byId(screen, "virtual-screen-open")[0]!.props.onPress({ nativeEvent: {} }),
+    );
+    const picture = screen.root.find(
+      (node) =>
+        String(node.type) === "Image" && node.props.accessibilityLabel === "Desktop of Garden",
+    );
+    // The scene delegate finds the screens it covers by these testIDs as the app leaves the front.
+    const swift = readFileSync(
+      new URL("../config/switcher-privacy.swift", import.meta.url),
+      "utf8",
+    );
+    const covered = swift.match(/privateViews: Set<String> = \[([^\]]*)\]/)![1];
+    expect(covered).toContain(`"${picture.props.testID}"`);
   });
 
   it("#4316: on the engine, a row names the computer the bot works on and whether it's connected, with when it was last seen", async () => {
@@ -304,34 +321,6 @@ describe("Task details", () => {
     });
     expect(texts(renderer)).toContain("GIFs play only when Reduce Motion is off.");
     expect(buttons(renderer)).not.toContain("Preview");
-  });
-
-  it("keeps the computer's login fields above the keyboard as the chat's composer is kept (#2060)", async () => {
-    const signIn: ClawtrateState = {
-      ...state,
-      computer: {
-        ...initialComputerState,
-        desktop: true,
-        panes: {
-          [VIEWER]: {
-            key: TASK.key,
-            desktop: {
-              status: "sign-in",
-              n: 0,
-              asks: "account",
-              refused: false,
-              control: false,
-            },
-          } as ComputerPane,
-        },
-      },
-    };
-    const renderer = await draw(TASK, () => Promise.resolve({ files: [] }), false, signIn);
-    const padding = renderer.root.findByType(KeyboardPadding);
-    const inside = (id: string) =>
-      padding.findAll((node) => typeof node.type === "string" && node.props.testID === id);
-    expect(inside("phone-computer-name")).toHaveLength(1);
-    expect(inside("phone-computer-password")).toHaveLength(1);
   });
 
   it("says in one grey line that the task's files the engine refuses aren't available yet, with no Try again, Modified, Refresh or Checking…", async () => {

@@ -6,6 +6,7 @@
 // it proposed is a card to turn on (`BriefProposal`), and a bot team one to review (`TeamProposal`);
 // what others changed of the bot is a quiet line to press (`BotChangedLine`).
 import type { BotChangedPart, EngineLine as Line, MissedRun } from "@clawtrate/core";
+import { awayWords } from "./background-engine.ts";
 import { botChangedWords, thingsIn } from "./bots/changed-words.ts";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
@@ -24,6 +25,7 @@ import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
 import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { RoutineLine } from "./routines/RoutineLine.tsx";
+import { RunMissed } from "./routines/RunMissed.tsx";
 import { missedRunWords } from "./routines/schedule.ts";
 import { accountsEndedWords, engineLineWords, freshStartWords } from "./engine-lines.ts";
 
@@ -77,15 +79,25 @@ const CHANGED_OPENS: Record<BotChangedPart["what"], BotSettingsPart> = {
   asking: "ask-first",
 };
 
-export function MissedRunLine({ line }: { line: MissedRun }) {
+export function MissedRunLine({
+  line,
+  announce,
+}: {
+  line: MissedRun;
+  announce: (text: string) => void;
+}) {
   const { connection } = useCardEnv();
   const now = useMinuteClock();
-  const words = missedRunWords(line, now, connection.computer ?? "this computer");
+  const words = missedRunWords(
+    line,
+    now,
+    `${connection.computer ?? "this computer"} ${awayWords(connection)}`,
+  );
   if (words === null) return null;
   return (
-    <p className="event-line engine-line" data-side="center" data-testid="engine-line">
+    <RunMissed line={line} announce={announce}>
       {words}
-    </p>
+    </RunMissed>
   );
 }
 

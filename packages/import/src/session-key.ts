@@ -28,7 +28,7 @@ function fold(key: string): string {
     : folded;
 }
 
-function parseAgentKey(key: string): { agentId: string; rest: string } | undefined {
+export function parseAgentKey(key: string): { agentId: string; rest: string } | undefined {
   if (key.slice(0, 6).toLowerCase() !== "agent:") return undefined;
   const end = key.indexOf(":", 6);
   if (end === -1) return undefined;

@@ -4,9 +4,11 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { runsComputer } from "./access.ts";
 import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
+import { canOperate } from "./access.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
 import { modelsOf } from "./bots/words.ts";
@@ -16,6 +18,7 @@ import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./help-context.tsx";
 import {
+  chatsOwnModel,
   echoesRunError,
   gatewayStamp,
   type ComputerUseChange,
@@ -808,6 +811,14 @@ function RunEndingCard({
       onOver={() => setAtLimit(null)}
     />
   );
+  // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
+  // like, and how the gateway ended this run, with the same repairs.
+  const askHelp = openHelp && (
+    <GetHelpButton
+      subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
+      quiet={false}
+    />
+  );
   // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
   // the first-run page at that agent's row. Once the record shows that agent ready, it says so,
   // with Try again. That page and record are the engine's computer's alone: of a turn on another
@@ -844,19 +855,25 @@ function RunEndingCard({
           </p>
         )}
         {retries && refusedAtLimit}
-        {(retries ? resend !== null && !refusing : connection.canManage) && (
+        {(retries
+          ? resend !== null && !refusing
+          : (connection.canManage && runsComputer(connection)) || askHelp) && (
           <div className="fr-acts">
-            <button
-              ref={retryRef}
-              type="button"
-              className="button"
-              data-size="sm"
-              data-variant="primary"
-              disabled={retries && (retrying || behind)}
-              onClick={retries ? () => tryAgain() : () => requestAgentsPage(agent)}
-            >
-              {retries ? "Try again" : missing ? FR.setUp : FR.signIn}
-            </button>
+            {(retries || (connection.canManage && runsComputer(connection))) && (
+              <button
+                ref={retryRef}
+                type="button"
+                className="button"
+                data-size="sm"
+                data-variant="primary"
+                disabled={retries && (retrying || behind)}
+                onClick={retries ? () => tryAgain() : () => requestAgentsPage(agent)}
+              >
+                {retries ? "Try again" : missing ? FR.setUp : FR.signIn}
+              </button>
+            )}
+            {/* Also for someone who can't sign it in: Get help says who can. */}
+            {!retries && askHelp}
           </div>
         )}
       </div>
@@ -874,6 +891,7 @@ function RunEndingCard({
         binding={binding}
         accounts={accounts}
         connection={connection}
+        help={askHelp}
         retry={
           resend
             ? {
@@ -970,19 +988,22 @@ function RunEndingCard({
   const also =
     ending.kind === "turn-limit" ? stoppedWithLines(run, (key) => botOfSession(bots, key)) : [];
   // A refused model: the menu of the model the run went by, as a model the gateway couldn't run offers it.
-  const ways = run.retryGatewayChanged ? [] : refused ? (["model"] as const) : (notRun?.ways ?? []);
-  // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
-  // like, and how the gateway ended this run, with the same repairs.
+  // On the engine, each only where the menu it leads to can be used: a chat's own model by who may
+  // change that chat, and what is the bot's by who may change bots.
+  const usable = (way: "model" | "account") => {
+    if (connection?.engine !== true) return true;
+    const state = bridge.getState();
+    if (way !== "model" || !chatsOwnModel(state, bot.id, taskKey)) return connection.canManage;
+    const task = state.tasksByBot[bot.id]?.find((each) => each.key === taskKey);
+    return canOperate(connection) && !task?.cantChange;
+  };
+  const offered = refused ? (["model"] as const) : (notRun?.ways ?? []);
+  const ways = run.retryGatewayChanged ? [] : offered.filter(usable);
   const helpable =
     Boolean(openHelp) &&
     !run.retryGatewayChanged &&
     (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout");
-  const helpButton = helpable && (
-    <GetHelpButton
-      subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
-      quiet={false}
-    />
-  );
+  const helpButton = helpable && askHelp;
   // A refused model leads with Change model: the same one sent again is refused again.
   const tryFirst =
     !refused && !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");

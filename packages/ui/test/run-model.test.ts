@@ -312,6 +312,32 @@ describe("Change model on a run its agent wouldn't run on its model", () => {
     ).press("Change model");
     expect(opened).toEqual(["settings of ada", "settings of ada"]);
   });
+
+  it.each([
+    ["who may not change bots, on the bot's model", undefined, { canManage: false }, false],
+    [
+      "who may not change bots, on the chat's own",
+      "opencode/bravo/small",
+      { canManage: false },
+      true,
+    ],
+    [
+      "who only reads, on the chat's own",
+      "opencode/bravo/small",
+      { canManage: false, canOperate: false },
+      false,
+    ],
+    ["in another person's chat, on that chat's own", "opencode/bravo/small", {}, false, true],
+  ])(
+    "#1718: is offered to a person %s: only where its menu can be used",
+    async (_, own, may, offered, theirs = false) => {
+      const state = stateWith(own === undefined ? {} : { own });
+      if (theirs) state.tasksByBot.ada![0]!.cantChange = true;
+      const shown = await card(REFUSED, { ...state, connection: { ...connection, ...may } });
+      expect(shown.said()).toContain("didn't run");
+      expect(shown.buttons().includes("Change model")).toBe(offered);
+    },
+  );
 });
 
 describe("a model that doesn't count where the bot runs now", () => {

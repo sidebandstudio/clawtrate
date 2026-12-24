@@ -416,6 +416,22 @@ describe("Paired devices on a client without manage, whose connection changes, o
     expect(writes).toEqual(["device.revoke", "device.revoke", "device.revoke"]);
   });
 
+  it("#3617: a device the engine says this person can't change is listed as one, and no other", async () => {
+    const device = { name: "iPhone", createdAt: 1, lastSeenAt: 1, connected: false };
+    const { client } = fakeClient({
+      read: () =>
+        Promise.resolve([
+          { ...device, id: "owners", cantChange: true },
+          { ...device, id: "own" },
+        ]),
+    });
+    const { devices } = await listed(pairedDevicesHost(() => ({ client, self: "own" })));
+    expect(devices.map(({ id, cantChange }) => [id, cantChange])).toEqual([
+      ["owners", true],
+      ["own", undefined],
+    ]);
+  });
+
   it("takes no list that isn't one, nor one read across a reconnect", async () => {
     const connection = {
       status: "connected",

@@ -2,11 +2,14 @@
 // as a sentence names it ("this Mac"), `there` the computer it is marked on. What the
 // administrator's Terminal says is the engine's own. For this Mac's own background engine the row says
 // this Mac, and the sheet the network name, which Terminal asks about too.
-import type { OwnMarkEnd } from "@clawtrate/core";
+import type { MarkMissing, OwnMarkEnd } from "@clawtrate/core";
 import { atStart } from "../format.ts";
 
 /** This device's own row on its computer's page: its test id, and what Settings opens at. */
 export const OWN_MARK_ROW = "own-mark";
+
+/** A computer's own page in the iPhone's Settings. */
+const pageOf = (there: string) => `Settings › Computers${there && ` › ${there}`}`;
 
 /** What is said of a request that ended with nothing marked. */
 const ENDED: Record<Exclude<OwnMarkEnd, "marked">, (here: string, there: string) => string> = {
@@ -18,6 +21,12 @@ const ENDED: Record<Exclude<OwnMarkEnd, "marked">, (here: string, there: string)
   gone: (here, there) => `${atStart(here)} can't be marked as yours on ${there} any more.`,
   lost: (_here, there) => `The connection to ${there} was lost. Once it's back, get a new code.`,
 };
+
+/** Why no device can be marked as the owner's on `there`. */
+export const cannotMark = (why: MarkMissing["why"], there: string): string =>
+  why === "unconfirmable"
+    ? OWN_MARK_WORDS.unconfirmable(there)
+    : OWN_MARK_WORDS.notAdministrator(there);
 
 export const OWN_MARK_WORDS = {
   title: (here: string) => `Mark ${here} as yours`,
@@ -66,6 +75,26 @@ export const OWN_MARK_WORDS = {
   ended: (end: Exclude<OwnMarkEnd, "marked">, here: string, there: string) =>
     ENDED[end](here, there),
   done: "Done",
+  // In place of the bots, on a device that joined a shared engine and isn't marked yet.
+  joined: (here: string, there: string) =>
+    here === there ? `This app has joined ${there}` : `${atStart(here)} has joined ${there}`,
+  waits: "It shows your bots once it's marked as yours.",
+  // On Connect a phone, for an iPhone that will wait: the way to its own Mark as yours. `there` is
+  // the computer as the iPhone lists it, or none where it has told no name.
+  onceJoined: (there: string) =>
+    `Once it has joined, open ${pageOf(there)} on the iPhone and tap Mark as yours.`,
+  onIPhone: (there: string) =>
+    `It shows your bots once it's marked as yours. On the iPhone, open ${pageOf(there)} and tap Mark as yours.`,
+  /** Its connection dropped: the next one has a code of its own, asked for by itself. */
+  dropped: (there: string) =>
+    `The connection to ${there} was lost. Once it's back, a new code comes by itself.`,
+  /** New bot there meanwhile, with no other computer to make one on. */
+  noBots: (here: string, there: string) =>
+    here === there
+      ? "This app can add bots once it's marked as yours."
+      : `${atStart(here)} can add bots on ${there} once it's marked as yours.`,
+  /** With neither Terminal nor the owner's app there to take a code now. */
+  nowhere: (there: string) => `Open Clawtrate on ${there}, then get a code here.`,
   /**
    * Another device marked as theirs, said once wherever the app is, and what to do about it. Only
    * the owner's app on that computer (`app`) has Not mine; where there is none, Remove does it.

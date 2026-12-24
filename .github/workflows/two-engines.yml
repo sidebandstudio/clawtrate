@@ -7,8 +7,9 @@ name: two-engines
 #
 # It covers a run there and back, an approval, a cut connection, a Stop, a file the bot there sends,
 # a bot that the other computer's own engine moves to the home, the other computer removed at home,
-# and one side on a release pinned in two-engines.json. It doesn't cover a real network, a Mac going
-# to sleep, two operating systems, two clocks, or the encrypted connection on a local network.
+# or standing still for more than a minute, and one side on a release pinned in two-engines.json. It
+# doesn't cover a real network, a Mac going to sleep, two operating systems, two clocks, or the
+# encrypted connection on a local network.
 #
 # The release from before runs on another computer is checked as the other computer only. The one
 # from before files came from there keeps its own pin when the newest moves on.

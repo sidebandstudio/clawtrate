@@ -661,10 +661,11 @@ describe("another person's chat on a shared engine", () => {
     more: Partial<Task>,
     items: Partial<TranscriptItem>[],
     held: Partial<ClawtrateState> = {},
+    told: Partial<ConnectionState> = {},
   ) =>
     drawn(
       more,
-      MANAGES,
+      { ...MANAGES, ...told },
       {
         items: [
           ...transcript.items,
@@ -697,7 +698,7 @@ describe("another person's chat on a shared engine", () => {
     expect(theirs).not.toContain("Want this brief every weekday");
   });
 
-  it("#3617: a bot's proposal there says what it proposed, with nothing to press", () => {
+  it("#3617: a bot's proposal there says what it proposed, with nothing to press, and who may save a bot team", () => {
     const proposed: EngineLine = {
       ...{ kind: "brief-proposed", botId: "ada", proposalId: "p1", routineId: null, change: null },
       ...{ days: [1, 2, 3, 4, 5], time: "08:00", timeZone: "UTC", phone: null, receipt: null },
@@ -718,10 +719,19 @@ describe("another person's chat on a shared engine", () => {
         members: [{ botId: "ada", name: "Ada", role: "Leads." }],
       },
     } as unknown as EngineLine;
-    const card = (more: Partial<Task>) => withItems(more, [{ engineLine: team }], { botTeams: [] });
+    const card = (more: Partial<Task>, told?: Partial<ConnectionState>) =>
+      withItems(more, [{ engineLine: team }], { botTeams: [] }, told);
     expect(card({})).toContain('data-testid="review-team"');
     expect(card(SAMS)).toContain("New bot team: Garden team");
     expect(card(SAMS)).not.toContain('data-testid="review-team"');
+    // Whoever may not save it is told who may; a device nobody marked, how it comes to.
+    const ROLES = "Only an Owner or a Manager can save a bot team.";
+    const UNMARKED = "so it can&#x27;t change this. Mark it in Settings › Computers on studio.</p>";
+    const member = card({}, { canManage: false });
+    expect([member.includes(ROLES), member.includes(UNMARKED)]).toEqual([true, false]);
+    const nobodys = card({}, { canManage: false, onlyReads: true, computer: "studio" });
+    expect([nobodys.includes(ROLES), nobodys.includes(UNMARKED)]).toEqual([false, true]);
+    expect(nobodys).not.toContain('data-testid="review-team"');
   });
 
   it("#3617: a routine's line has no Undo that would put back another person's words, and still its Undo of a time or a pause", () => {

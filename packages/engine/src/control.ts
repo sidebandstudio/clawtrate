@@ -164,7 +164,10 @@ export async function answerControl(
     if (signal.aborted) return { ok: false, reason: "gone" };
     const answered = await owner.call("device.code.create", payload, signal, byAdministrator);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
-    const { code, codeId, expiresAt, host, pin, key } = answered.value as Record<string, unknown>;
+    const { code, codeId, expiresAt, host, pin, key, waitsForMark } = answered.value as Record<
+      string,
+      unknown
+    >;
     // The engine's own port and id with the code, so a caller knows which engine made it.
     const made = { code, codeId, expiresAt, host, port: engine.port, engineId: engine.engineId };
     // The app's codes are for a phone, by the engine's own address: not for this computer itself,
@@ -183,6 +186,7 @@ export async function answerControl(
       ...(typeof key === "string" && { key }),
       ...(!byAdministrator && owner.codeWaits() && { waits: true }),
       ...(instead !== undefined && { instead }),
+      ...(!byAdministrator && waitsForMark === true && { waitsForMark }),
     };
   };
   const byAdministrator = kind === "administrator-code" && terminals !== undefined;

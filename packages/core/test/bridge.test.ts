@@ -13,6 +13,8 @@ describe("parseBridgeCommand", () => {
       ...command,
       named,
     });
+    const until = { ...command, named: { ...named, until: "m2" } };
+    expect(parseBridgeCommand(until)).toEqual(until);
     expect(() => parseBridgeCommand({ ...command, named: { title: "report.csv" } })).toThrow(
       "invalid message id",
     );

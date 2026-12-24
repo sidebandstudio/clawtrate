@@ -5,6 +5,7 @@ import {
   mapSessionRow,
   MAX_BOTS,
   NOT_OPEN_IN_VIEW,
+  waitsForMark,
   type BridgeCommand,
   type ClawtrateState,
   type HostInfo,
@@ -17,7 +18,7 @@ import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
 import { keepShown, landOn, scrollToMessage } from "./reading-line.ts";
-import { canOperate } from "./access.ts";
+import { canOperate, runsComputer } from "./access.ts";
 import { OpenTaskContext } from "./cards/index.ts";
 import {
   useCallback,
@@ -647,7 +648,9 @@ export function Shell({
   // Another machine can still make a bot while this one is offline or read-only.
   const multipleHomes = !!state.botHomes;
   const makesHere = makesBots(state);
-  const canOpenNewBot = (interactive || multipleHomes) && makesBotsSomewhere(state);
+  // One its owner hasn't marked yet says so there.
+  const canOpenNewBot =
+    ((interactive || multipleHomes) && makesBotsSomewhere(state)) || waitsForMark(state.connection);
   const [newBot, setNewBot] = useState<"first" | "regular" | null>(null);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
@@ -870,26 +873,26 @@ export function Shell({
     state.connection.status === "connecting" ||
     (state.connection.status === "connected" &&
       (firstGateway === null || state.discovery.status === "loading"));
-  const canManage = state.connection.canManage;
+  const setsUp = state.connection.canManage && runsComputer(state.connection);
   const [lastSettled, setLastSettled] = useState({
     target: firstTarget,
     first: firstBotSetup,
-    canManage,
+    setsUp,
   });
   const holding = comingBack && lastSettled.target === firstTarget;
   if (
     !holding &&
     (lastSettled.target !== firstTarget ||
       lastSettled.first !== firstBotSetup ||
-      lastSettled.canManage !== canManage)
+      lastSettled.setsUp !== setsUp)
   )
-    setLastSettled({ target: firstTarget, first: firstBotSetup, canManage });
+    setLastSettled({ target: firstTarget, first: firstBotSetup, setsUp });
   const firstRunOn = holding ? lastSettled.first : firstBotSetup;
   // On the engine, the first run of a connection that may set agents up opens on what the bots run
   // on (FirstRun): by itself, and again from the welcome's Get started, Settings or a chat's card
   // (with its agent's row open); Start goes on to New bot. A paired app's sign-ins go by code.
   const engineAgents =
-    state.connection.engine && (holding ? lastSettled.canManage : canManage)
+    state.connection.engine && (holding ? lastSettled.setsUp : setsUp)
       ? (state.engineAgents ?? [])
       : [];
   // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.
@@ -1268,11 +1271,17 @@ export function Shell({
   // What the engine found to bring over, read when the first run opens, and again on each engine
   // the app connects to (a machine set up from here is another); the run itself is held here, so it
   // carries on after its sheet is closed.
+  // Of several people on the engine, only its owner brings bots over.
+  const brings = state.connection.ownersAlone !== true;
   const {
     found,
     again: lookAgain,
     choose: chooseHome,
-  } = useFound(bridge, agentsPageOpen || bringOpen !== null, connectedEngine(state.connection));
+  } = useFound(
+    bridge,
+    brings && (agentsPageOpen || bringOpen !== null),
+    connectedEngine(state.connection),
+  );
   // Each opening reads what is there again: a bot brought over since is no longer new.
   const openBring = useCallback(() => {
     lookAgain();
@@ -2624,7 +2633,10 @@ export function Shell({
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
-          onOpenRoutines={() => openRoutines(ROUTINES_HOME)}
+          // None to show, nor a place for them, until its owner marked this device.
+          {...(!waitsForMark(state.connection) && {
+            onOpenRoutines: () => openRoutines(ROUTINES_HOME),
+          })}
           onOpenRoutineRun={(id, runAt) =>
             openRoutines({ ...ROUTINES_HOME, routine: id, run: runAt === null ? null : { runAt } })
           }
@@ -2957,7 +2969,7 @@ export function Shell({
                   ? { lingerCommand: typeof lingerCommand === "string" ? lingerCommand : null }
                   : null
               }
-              found={found}
+              found={brings ? found : null}
               onBringOver={openBring}
               folderNote={folderNote}
               gateway={firstRunOn && info.gatewayBefore !== undefined}

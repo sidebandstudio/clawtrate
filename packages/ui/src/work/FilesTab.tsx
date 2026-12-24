@@ -220,7 +220,7 @@ export function FilesTab({
   onShowArtifact?: ((rowId: string) => void) | undefined;
   /** The file open in the reader, or null: so a step's "Back to <file>" knows. */
   onPathChange: (path: string | null) => void;
-  /** The pane has the whole window (a handed-over file's view asks for it). */
+  /** The pane has the whole window (the view of a handed-over file or a PDF asks for it). */
   wide?: boolean | undefined;
   onWide?: ((wide: boolean, asked?: boolean) => void) | undefined;
 }) {
@@ -721,6 +721,9 @@ export function FilesTab({
           onShowInChat={onShowInChat && ((stepId) => onShowInChat(stepId, { path: level.path }))}
           announce={announce}
           headingRef={headingRef}
+          wide={wide}
+          onWide={onWide}
+          creature={creature}
         />
       )}
       {level.kind === "artifact" && (

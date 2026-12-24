@@ -239,10 +239,11 @@ export const checkBot = defineTool({
     "does it. Repair what you can once, then call it again to check that it worked. If something " +
     "is still wrong then, tell the person and stop: don't try one repair after another. Once you " +
     "have called it, moving a bot to another subscription, install_agent and update_clawtrate ask " +
-    "the person on a card for the rest of the run, and in the tasks it starts.",
+    "the person on a card for the rest of the run, and in the tasks it starts and the routines it " +
+    "makes.",
   input: { bot: z.string().describe("The bot to look at, by its name or id.") },
   async run({ bot: wanted }, context) {
-    const { programs, record, turnId, checks } = context;
+    const { programs, record, taskId, turnId, checks } = context;
     if (programs === undefined) return refuse(SUBSCRIPTION_REFUSALS.noPrograms);
     if (turnId === undefined || checks === undefined) return refuse(NO_TURN);
     const row = record.view((state) =>
@@ -254,7 +255,7 @@ export const checkBot = defineTool({
     );
     if (row === undefined) return refuse(SUBSCRIPTION_REFUSALS.noBot);
     // Held from here, whatever the look then says.
-    const ended = checks.look(turnId, row.id);
+    const ended = checks.look({ taskId, turnId }, row.id);
     const reach = context.help?.();
     // Which computer a bot works on, and how it stands, is told to a connection that manages alone.
     // With a team someone who doesn't can read this chat, whoever asks in it.

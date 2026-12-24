@@ -74,8 +74,10 @@ const READ_OTHERS =
   "This run read a chat someone else wrote in, so it can't make this change. Ask again in a new message.";
 const LEFT_OUT = " Say in your reply what you left out.";
 
-const unasked = (who: string, then = "To allow it, turn on Ask before changes for this bot.") =>
-  `This run changes things without asking, so it can't read a chat ${who} wrote in. ${then}`;
+const unasked = (
+  who: string,
+  then = "Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings.",
+) => `This run changes things without asking, so it can't read a chat ${who} wrote in. ${then}`;
 
 /** What an engine leaves for the next one on its home. */
 interface Before {

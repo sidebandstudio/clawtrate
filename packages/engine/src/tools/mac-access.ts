@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { macYesTo } from "../bots/mac-access.ts";
 import { MAC_LEVEL_WORDS } from "../bots/mac-level.ts";
-import { changeSetting, runAsks } from "./change-setting.ts";
+import { changeSetting, heldToOwner, runAsks } from "./change-setting.ts";
 import { defineTool, refuse } from "./tool.ts";
 
 const FREE_ALREADY = "You may use this Mac without asking already. Nothing was changed.";
@@ -30,6 +30,7 @@ export const setMacAccess = defineTool({
   },
   ownCard: true,
   async run({ without_asking: free }, context) {
+    heldToOwner(context, "uses-mac");
     const to = context.record.view((state) => macYesTo(state, context.botId, free));
     if (to === undefined) return refuse(MAC_LEVEL_WORDS.cantHere);
     const { botId, taskId, turnId } = context;

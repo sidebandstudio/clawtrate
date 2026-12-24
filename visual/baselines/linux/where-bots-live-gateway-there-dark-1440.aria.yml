@@ -39,7 +39,7 @@
       - button "Use mac-mini"
     - listitem:
       - paragraph: This Mac
-      - paragraph: Ready now. Bots work while this Mac is on.
+      - paragraph: Ready now. Bots work while Clawtrate is open and this Mac is awake.
       - button "Use this Mac"
     - listitem:
       - paragraph: gamebox

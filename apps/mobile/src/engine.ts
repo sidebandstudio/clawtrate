@@ -285,7 +285,6 @@ export function noEngine(): { client: PhoneClient; session: BridgeSession } {
   const session: BridgeSession = {
     apply: refuseRead,
     openTasks: () => new Set(),
-    computerViewer: () => null,
     dispose: () => {},
   };
   return { client, session };

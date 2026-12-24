@@ -245,7 +245,6 @@ export function createEngineSession(
         });
     },
     openTasks: () => new Set(opened),
-    computerViewer: () => null,
     away(on) {
       if (disposed || on === away) return;
       away = on;

@@ -137,7 +137,7 @@ test("F-191: the list shows each routine by its next run with its schedule in wo
   // The engine's scheduler is always on; it runs while the app is open, and the view says so.
   await expect(view(page).getByTestId("scheduler-off")).toHaveCount(0);
   await expect(view(page).getByTestId("routines-local")).toContainText(
-    "run only while Clawtrate is open",
+    "run only while Clawtrate is open and ",
   );
   // One bot's routines only.
   const bots = view(page).getByRole("button", { name: /^Bots: / });

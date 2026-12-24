@@ -268,8 +268,14 @@ export function ApprovalCard({
       </Txt>
       <FileNames files={card.plugin?.files} />
       {webText && mono("approval-asked", webText)}
+      {/* What a command is for comes before it, for whoever doesn't read code. */}
+      {command && reason && (
+        <Txt testID="approval-reason" size={S["text-sm"]} numberOfLines={3}>
+          {redact(reason)}
+        </Txt>
+      )}
       {command && <CommandStart text={commandStart(command)} />}
-      {reason && (
+      {!command && reason && (
         <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
           {redact(reason)}
         </Txt>
@@ -292,6 +298,12 @@ export function ApprovalCard({
             // Its words line up with the card's text above.
             style={{ paddingHorizontal: 0 }}
           />
+          {/* The card shows three lines of a command's reason at most, as on the Mac: all of it is here. */}
+          {details && command && reason && (
+            <Txt testID="approval-reason-whole" size={S["text-sm"]}>
+              {redact(reason)}
+            </Txt>
+          )}
           {details && mono("approval-call", call)}
         </View>
       )}

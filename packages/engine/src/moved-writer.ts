@@ -1,28 +1,37 @@
-// Who wrote each message of a moved chat (`move.ts`): how its computer says it, how its home keeps
-// it on the message's row, and what an app and the bot are told, in the one name every app shows
-// (`Message.from`).
+// Who wrote each message of a moved chat (`move.ts`), or of one brought over from OpenClaw (`import/`):
+// how it is said of it, how its home keeps it on the message's row, and what an app and the bot are
+// told, in the one name every app shows (`Message.from`).
 import { cleanText } from "@clawtrate/agents";
+import type { OpenClawWriter } from "@clawtrate/import";
+import type { ROUTINE_SKIPPED_LINE } from "./turns/run-limit.ts";
 import { SERVICE_NAMES } from "./turns/speaker.ts";
 import type { Message, StateView } from "./types.ts";
 import { DEVICE_NAME_MAX_CHARS, type ChatService } from "./wire/frames.ts";
 
-/** Every label of a moved chat. */
+/** Every label of such a chat. */
 const LABELS = {
   on: (who: string, computer = "another computer") => `${who}, on ${computer}`,
   from: (computer = "another computer") => `From ${computer}`,
+  in: (who: string, product: string) => `${who}, in ${product}`,
   unknown: "Not known who",
   person: "Someone else",
   routine: (name?: string) => (name === undefined ? "A routine" : `Routine ${name}`),
   bot: "A bot",
   t3Code: "T3 Code",
+  webhook: (name?: string) => (name === undefined ? "A webhook" : `Webhook ${name}`),
   account: (whose: string, via: ChatService) => `${whose} ${SERVICE_NAMES[via]} account`,
 };
 
-const KINDS = ["owner", "person", "routine", "bot", "t3-code"] as const;
+const KINDS = ["owner", "person", "routine", "bot", "t3-code", "webhook"] as const;
+const PRODUCTS = { openclaw: "OpenClaw" };
 const NAME_CHARS = 80;
-const KIND = "moved-writer";
+/**
+ * An engine from before this reads the kind as no line at all, so it still shows the message: an app
+ * leaves out one with a line it doesn't know. No other message with a `source` has a line kept.
+ */
+const KIND: typeof ROUTINE_SKIPPED_LINE = "run-limit-routine-skipped";
 
-/** Who wrote a message, as its computer says it. */
+/** Who wrote a message, as its computer, or the reader of another product's chat, says it. */
 export interface Writer {
   who: (typeof KINDS)[number];
   name?: string;
@@ -30,6 +39,10 @@ export interface Writer {
   via?: ChatService;
   /** That computer's owner wrote it, or it was sent for them. */
   owners?: true;
+  /** The product it was written in, once its chat was brought over from there. */
+  in?: keyof typeof PRODUCTS;
+  /** The label over the message before it stands for this one too (`OpenClawWriter`). */
+  same?: true;
 }
 
 /** The same as the message's row keeps it, in `line_json`. With no `by`, it isn't known who. */
@@ -40,19 +53,30 @@ export interface KeptWriter {
   on?: string;
 }
 
+/** Who wrote a message of an OpenClaw chat, as its reader says it (`import/`). */
+export const writtenIn = ({ who, name, same }: OpenClawWriter): Writer => ({
+  who,
+  ...(name !== undefined && { name }),
+  ...(who === "owner" && { owners: true }),
+  in: "openclaw",
+  ...(same && { same }),
+});
+
 /** What a computer said of a message's writer, as the home takes it: undefined unless it knows it. */
 function writerIn(value: unknown): Writer | undefined {
-  const { who, name, via, owners } = (value ?? {}) as Record<string, unknown>;
+  const { who, name, via, owners, in: product, same } = (value ?? {}) as Record<string, unknown>;
   const known = KINDS.find((each) => each === who);
   if (known === undefined) return undefined;
   if (via !== undefined && !(typeof via === "string" && Object.hasOwn(SERVICE_NAMES, via)))
     return undefined;
   const called = typeof name === "string" ? cleanText(name, NAME_CHARS) : "";
+  const unnamed = known === "person" && called === "";
   return {
     who: known,
     ...(called !== "" && { name: called }),
     ...(via !== undefined && { via: via as ChatService }),
     ...(owners === true && known !== "person" && via === undefined && { owners }),
+    ...(product === "openclaw" && { in: product, ...(same === true && unnamed && { same }) }),
   };
 }
 
@@ -84,6 +108,12 @@ export function writerLabel(kept: KeptWriter, owner: string): string | undefined
   const { by, on } = kept;
   if (by === undefined) return LABELS.on(LABELS.unknown, on);
   if (ownersOwn(kept)) return undefined;
+  if (by.in !== undefined) {
+    const product = PRODUCTS[by.in];
+    if (by.who === "owner") return LABELS.from(product);
+    const webhook = by.who === "webhook" && LABELS.webhook(by.name);
+    return LABELS.in(webhook || (by.name ?? LABELS.unknown), product);
+  }
   const { who, name, via } = by;
   if (via !== undefined) {
     const whose = who === "owner" ? owner : name === undefined ? "A" : `${name}'s`;
@@ -96,14 +126,20 @@ export function writerLabel(kept: KeptWriter, owner: string): string | undefined
       return LABELS.on(LABELS.routine(name), on);
     case "t3-code":
       return LABELS.on(LABELS.t3Code, on);
+    case "webhook":
+      return LABELS.on(LABELS.webhook(name), on);
     default:
       return LABELS.on(name ?? LABELS[who], on);
   }
 }
 
+/** As a chat shows it, where one label may stand for several messages. */
+export const labelShown = (kept: KeptWriter, owner: string): string | undefined =>
+  kept.by?.same ? undefined : writerLabel(kept, owner);
+
 /** The same as the bot is told it: undefined for the owner's own, and for any chat's not moved here. */
-export function writerTold(state: StateView, { id, from }: Message): string | undefined {
-  const moved = from && state.writersOf([id]).get(id)?.moved;
+export function writerTold(state: StateView, { id, role }: Message): string | undefined {
+  const moved = role === "person" ? state.writersOf([id]).get(id)?.moved : undefined;
   return moved && writerLabel(moved, "The person's");
 }
 

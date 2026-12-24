@@ -19,7 +19,6 @@
     "test/chat-header.test.ts",
     "test/held-tasks.test.ts",
     "test/task-and-chat.test.ts",
-    "test/task-computer.test.ts",
     "test/attachments.test.ts",
     "test/question-card.test.ts",
     "test/question-lines.test.ts",

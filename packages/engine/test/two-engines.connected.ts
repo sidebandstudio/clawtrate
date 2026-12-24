@@ -8,9 +8,10 @@
 // It covers what the home's record and the other side's own journal say of each run, and a file sent
 // from the other computer, with what either side keeps of one that didn't come whole. It covers too
 // what the home has of a bot that the other computer's own engine moved there, also when that engine
-// was killed part way and moved it again, and what is left on both sides once the other computer is
-// removed at home. It doesn't cover a real network, a Mac going to sleep, two operating systems, two
-// clocks, or the encrypted connection on a local network.
+// was killed part way and moved it again, what is left on both sides once the other computer is
+// removed at home, and what each has open while its program stands still for more than a minute. It
+// doesn't cover a real network, a Mac going to sleep, two operating systems, two clocks, or the
+// encrypted connection on a local network.
 //
 // Not part of `pnpm test`: it needs the releases' sources prepared first, which needs the network,
 // and it waits out the engines' own time limits. `.github/workflows/two-engines.yml` runs it. Here:
@@ -38,7 +39,7 @@ import { CARRY_PART_BYTES } from "../src/carry.ts";
 import { cutOffLine } from "../src/remote.ts";
 import { STOP_UNCONFIRMED } from "../src/turns/runner.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
-import { INCOMING_FOLDER, JOINED_FILE } from "../src/work.ts";
+import { INCOMING_FOLDER, JOINED_FILE, LINK_QUIET_MS } from "../src/work.ts";
 import { road } from "./two-engines-road.ts";
 
 type Frame = Record<string, unknown>;
@@ -158,11 +159,13 @@ function start(root: string, folder: string, args: string[], input?: string) {
   );
   onTestFinished(async () => {
     child.kill("SIGTERM");
+    // One asleep hears it once it goes on.
+    child.kill("SIGCONT");
     const late = setTimeout(() => child.kill("SIGKILL"), 10_000);
     await ended;
     clearTimeout(late);
   });
-  return { said: () => said, code: () => code };
+  return { said: () => said, code: () => code, signal: (name: NodeJS.Signals) => child.kill(name) };
 }
 
 /** The owner's connection to the home. */
@@ -345,7 +348,7 @@ async function joined(sides: Sides) {
 async function pair(sides: Sides = {}) {
   const both = await joined(sides);
   const { atHome, away, did, way, me, last, saw, run, connected } = both;
-  run(["work"]);
+  const work = run(["work"]);
   const machine = await connected();
   const { botId, taskId } = await me.makePip();
   const { done } = me;
@@ -359,7 +362,16 @@ async function pair(sides: Sides = {}) {
     return shown;
   };
   return {
-    ...{ road: way, done, look, remove: both.remove, leftHome: both.leftHome },
+    ...{ me, botId, road: way, done, look, remove: both.remove, leftHome: both.leftHome },
+    /** Its program stands still and nothing passes, as on a computer asleep. */
+    sleep: () => {
+      way.silence();
+      work.signal("SIGSTOP");
+    },
+    wake: () => {
+      way.open();
+      work.signal("SIGCONT");
+    },
     /** Asks the home to have the bot work on the other computer. */
     place: async () => {
       const on = { botId, worksOn: machine.id, subscription: "codex" };
@@ -537,6 +549,86 @@ describe("two engines, both on this version", { timeout: 300_000 }, () => {
     at.road.open();
     await at.send(HELLO);
     await goesOn(at);
+  });
+});
+
+const ASK_DAY = "Ask which day.";
+/** Longer than either side waits to hear from the other. */
+const ASLEEP_MS = LINK_QUIET_MS + 5_000;
+
+describe("the other computer asleep for more than a minute", { timeout: 300_000 }, () => {
+  it("#2532: a run, an approval and a question open meanwhile end or wait as the home says, and each goes on once after it wakes", async () => {
+    const at = await placed();
+    const chat = async (words: string) => {
+      const [taskId] = await at.done("task.create", { botId: at.botId, title: words });
+      await at.done("message.send", { taskId, text: words });
+      return {
+        shown: () => at.me.task(taskId!),
+        send: (text: string) => at.done("message.send", { taskId, text }),
+      };
+    };
+    const open = ({ requests }: { requests: Frame[] }) =>
+      requests.some(({ status }) => status === "open") || undefined;
+    const run = await chat(LONG);
+    const approval = await chat(NOTE);
+    const question = await chat(ASK_DAY);
+    await at.until("the run's first words", async () =>
+      (await run.shown()).messages.some(({ text }) => text === LONG_SAID) ? true : undefined,
+    );
+    await at.until("the approval", async () => open(await approval.shown()));
+    await at.until("the question", async () => open(await question.shown()));
+
+    at.sleep();
+    const since = Date.now();
+    for (const each of [run, approval, question]) {
+      const cut = await at.until(
+        "the run to end at home",
+        async () => {
+          const [turn] = (await each.shown()).turns;
+          return turn!.status === "running" ? undefined : turn;
+        },
+        QUIET_MS,
+      );
+      expect(cut).toMatchObject({ status: "failed", failureMessage: cutOffLine(COMPUTER) });
+    }
+    const asked = await approval.shown();
+    expect(asked.requests).toMatchObject([{ status: "closed" }]);
+    const allow = {
+      ...{ turnId: asked.turns[0]!.id, requestId: asked.requests[0]!.id },
+      answer: { optionId: "allow" },
+    };
+    expect(await at.me.ask("command", "request.answer", allow)).toMatchObject({ ok: false });
+    const which = await question.shown();
+    expect(which.requests).toMatchObject([{ status: "open" }]);
+    await at.done("request.answer", {
+      ...{ turnId: which.turns[0]!.id, requestId: which.requests[0]!.id },
+      answer: { text: "Friday" },
+    });
+    await run.send(HELLO);
+    expect((await run.shown()).turns).toMatchObject([{ status: "failed" }, { status: "queued" }]);
+    expect(at.there().map(({ did }) => did)).toEqual(["started", "started", "started"]);
+    await new Promise((resolve) => setTimeout(resolve, since + ASLEEP_MS - Date.now()));
+
+    at.wake();
+    for (const each of [run, question]) {
+      await at.until("what waited to run", async () =>
+        (await each.shown()).turns[1]?.status === "finished" ? true : undefined,
+      );
+    }
+    const said = async (each: typeof run) =>
+      (await each.shown()).messages.flatMap(({ role, text }) => (role === "bot" ? [text] : []));
+    expect(await said(run)).toEqual([LONG_SAID, HELLO_SAID]);
+    expect((await said(question)).at(-1)).toContain("Friday");
+    expect((await approval.shown()).turns).toMatchObject([{ status: "failed" }]);
+    // There, each run from before ended once, none was answered, and nothing was played again.
+    for (const words of [LONG, NOTE, ASK_DAY]) {
+      await at.until(`"${words}" to end there`, () => endings(at, words)[0]);
+      expect(endings(at, words)).toHaveLength(1);
+      expect(starts(at).filter((each) => each === words)).toHaveLength(1);
+    }
+    expect(at.there().filter(({ did }) => did === "answered")).toEqual([]);
+    expect(starts(at)).toHaveLength(5);
+    expect(at.here()).toEqual([]);
   });
 });
 
@@ -776,6 +868,8 @@ async function withOwnEngine(sides: Sides = {}) {
       const schedule = { kind: "cron", expression: "30 7 * * *", timeZone: "UTC" };
       await own.me.done("checkin.create", { botId, name: "Morning", text: HELLO, schedule });
       writeFileSync(join(folder, "bots", botId, "notes.txt"), "Draft.");
+      mkdirSync(join(folder, "bots", botId, "memory"), { recursive: true });
+      writeFileSync(join(folder, "bots", botId, "memory", "2026-12-24.md"), DATED);
       return botId;
     },
     /** Asks its engine to move Pip, and has the home allow it. */
@@ -809,9 +903,18 @@ async function withOwnEngine(sides: Sides = {}) {
 }
 
 const MEMORY = "The launch is on Friday.";
+const DATED = "The tide turns at noon.";
+const READ_NOTE = "Read your note.";
 
-/** Pip lives at home, whole and once, and works on the other computer. */
-async function movedHome(at: Awaited<ReturnType<typeof withOwnEngine>>, from: string) {
+/**
+ * Pip lives at home, whole and once, and works on the other computer, where it opens its dated note
+ * unless a release on that computer is from before it kept one.
+ */
+async function movedHome(
+  at: Awaited<ReturnType<typeof withOwnEngine>>,
+  from: string,
+  keepsNote = true,
+) {
   const { me, saw } = at;
   // One deleted there is still listed, as deleted.
   const [pip, ...others] = (await at.pips()).filter(({ status }) => status !== "removed");
@@ -835,7 +938,8 @@ async function movedHome(at: Awaited<ReturnType<typeof withOwnEngine>>, from: st
   const taskId = String(plans[0]!.id);
   at.run(["work"]);
   await at.connected();
-  await me.done("message.send", { taskId, text: HELLO });
+  const [asked, said] = keepsNote ? [READ_NOTE, DATED] : [HELLO, HELLO_SAID];
+  await me.done("message.send", { taskId, text: asked });
   const chat = await waitFor(
     "Pip's reply at home",
     async () => {
@@ -847,8 +951,8 @@ async function movedHome(at: Awaited<ReturnType<typeof withOwnEngine>>, from: st
   expect(chat.messages.map(({ role, text }) => [role, text])).toEqual([
     ["person", HELLO],
     ["bot", HELLO_SAID],
-    ["person", HELLO],
-    ["bot", HELLO_SAID],
+    ["person", asked],
+    ["bot", said],
   ]);
   const folders = at.did(at.away).flatMap(({ did, folder }) => (did === "started" ? [folder] : []));
   expect(folders).toEqual([join(at.folder, "bots", from), place]);
@@ -874,7 +978,7 @@ describe("a bot moved from the other computer's own engine", { timeout: 300_000 
     const from = await at.pip(own);
     await at.move(own, from);
     expect(await at.ended(own)).toMatchObject({ state: "moved", moved: 1 });
-    await movedHome(at, from);
+    await movedHome(at, from, sides.there === undefined);
   });
 
   it.each(["kept", "deleted", "deleted for good"])(

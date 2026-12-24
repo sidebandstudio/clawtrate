@@ -1473,7 +1473,7 @@ const TranscriptView = memo(function TranscriptView({
           ) : item.handedTo && !item.team ? (
             <HandedCard item={item} handed={item.handedTo} />
           ) : item.missedRun ? (
-            <MissedRunLine line={item.missedRun} />
+            <MissedRunLine line={item.missedRun} announce={onAnnounce} />
           ) : item.runsUsed !== undefined ? (
             <RunsUsedLine
               botId={bot.id}
@@ -1541,7 +1541,15 @@ const TranscriptView = memo(function TranscriptView({
           <AnswerFiles key={`read-${item.id}`} botId={bot.id} files={answered.filesRead} />,
         );
       const cited = answered ? citedIn(item, answered.id) : null;
-      if (cited) rows.push(<CitedOpen key={`cited-${item.id}`} taskKey={task.key} cited={cited} />);
+      if (cited)
+        rows.push(
+          <CitedOpen
+            key={`cited-${item.id}`}
+            taskKey={task.key}
+            cited={cited}
+            answerId={item.id}
+          />,
+        );
     }
     const trailing = endingsBefore.get(null);
     if (trailing) rows.push(...trailing);

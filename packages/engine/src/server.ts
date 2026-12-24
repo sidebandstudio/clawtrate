@@ -89,10 +89,12 @@ import {
   ALLOW_REFUSED,
   ANSWER_REFUSED,
   CANT_ASK_REFUSED,
+  doesOwners,
   mayAllow,
   OWNER_ALLOWS,
   OWNER_DOES,
   roleRefusal,
+  runsComputer,
   scopesFor,
   standingOf,
   UNCLAIMED_KINDS,
@@ -806,27 +808,36 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         });
   const deviceConnected = (id: string): boolean =>
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
+  /** Another Owner removes and renames any device but the original owner's own. */
+  const isKeptFrom = (role: Standing | undefined, deviceId: string): boolean =>
+    role === "owner" && isOwners([], deviceId);
   const recordReads = record.readers();
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...recordReads,
     "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
-      value: devices.list(
-        deviceConnected,
-        caller?.localOwner ? "owner" : "devices",
-        record.view((state) => state.team()),
-        // A device nobody was given is told no one's name.
-        caller?.from !== undefined && caller.role !== "unassigned"
-          ? (id) => {
-              const person = record.view((state) => state.person(id));
-              return (
-                person && {
-                  name: person.name,
-                  ...(caller.from?.person === id && { you: true as const }),
-                }
-              );
-            }
-          : undefined,
-      ),
+      value: devices
+        .list(
+          deviceConnected,
+          caller?.localOwner ? "owner" : "devices",
+          record.view((state) => state.teamSince()),
+          // A device nobody was given is told no one's name.
+          caller?.from !== undefined && caller.role !== "unassigned"
+            ? (id) => {
+                const person = record.view((state) => state.person(id));
+                return (
+                  person && {
+                    name: person.name,
+                    ...(caller.from?.person === id && { you: true as const }),
+                  }
+                );
+              }
+            : undefined,
+        )
+        .map((each) => ({
+          ...each,
+          ...((roleRefusal(caller?.role, "device.rename") !== undefined ||
+            isKeptFrom(caller?.role, each.id)) && { cantChange: true as const }),
+        })),
     }),
     "people.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) =>
       record.view((state) => peopleList(state, devices, caller ?? { deviceId: undefined })),
@@ -866,6 +877,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return record.view((state) => deviceFor(state, devices, payload, by));
       },
       cancel: (payload, caller) => cancelInvite(devices, payload, asked(caller)),
+      waits: () => record.view((state) => standingOf(state, false, null, Infinity) === "unclaimed"),
     },
   );
   const deviceCallTable: typeof ownDeviceCalls = {
@@ -942,8 +954,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     shell = record.shell(clock.now(), tools?.computer !== undefined),
   ): ServerFrame => {
     if (isUnclaimed(connection))
-      return { t: "shell", sequence: shell.sequence, tasks: [], bots: [], subscriptions: [] };
-    const { connections: accounts, bots, tasks, botTeams, ...shared } = shell;
+      return {
+        ...{ t: "shell", sequence: shell.sequence, tasks: [], bots: [], subscriptions: [] },
+        // Settings can be opened there too: it offers nothing of the engine's to change.
+        ...{ cantMakeBots: true, cantRunComputer: true, ownersAlone: true },
+      };
+    const { connections: accounts, bots: all, tasks, botTeams, ...shared } = shell;
     const managing = seesMachines(connection);
     // Every bot of this shell goes by one answer of each program here, read once.
     const canAsk = managing ? options.canAsk?.() : undefined;
@@ -953,6 +969,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
+    // What bots may do without asking is on no page of a Member's, so none of it is sent there.
+    const bots = member ? all.map(({ allowed: _, allowedAt: _at, ...bot }) => bot) : all;
     const viewer = viewerOf(connection);
     const onlyReads = viewer.standing === "unassigned";
     const you = record.view((state) => viewerShown(state, viewer));
@@ -1033,6 +1051,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(updates?.waits() === true && { updateWaits: true as const }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
         ...(!setsTurnLimit(connection) && { cantSetTurnLimit: true as const }),
+        ...(!runsComputer(viewer.standing) && { cantRunComputer: true as const }),
+        ...(!doesOwners(viewer.standing) && { ownersAlone: true as const }),
         ...(seesPeople(connection) && { people: peopleVersion }),
       },
       connection.kinds,
@@ -1760,6 +1780,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       letsIn(connection),
       isOwnersDevice(connection),
       setsTurnLimit(connection),
+      standing(connection.scopes ?? [], connection.deviceId),
       seesPeople(connection),
       whoseLinks(connection),
       [...connection.kinds].sort(),
@@ -2227,11 +2248,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const refused =
       needs === undefined || leaves ? undefined : roleRefusal(role, kind, names.own());
     if (refused !== undefined) return { t: "answer", id, ok: false, reason: refused };
-    // Another Owner removes and renames any device but the original owner's own.
     if (
-      role === "owner" &&
       (kind === "device.revoke" || kind === "device.rename") &&
-      isOwners([], String(payload.deviceId))
+      isKeptFrom(role, String(payload.deviceId))
     )
       return { t: "answer", id, ok: false, reason: "not allowed" };
     if (!peopleManaged && PEOPLE_REQUESTS.has(kind))

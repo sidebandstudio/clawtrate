@@ -19,7 +19,7 @@ import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
-import { keptWriter, ownersOwn, writerLabel } from "./moved-writer.ts";
+import { keptWriter, labelShown, ownersOwn } from "./moved-writer.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
@@ -71,6 +71,7 @@ import type {
   ChatNote,
   LinkState,
   Message,
+  ModelsThere,
   Projector,
   StateView,
   StoredEvent,
@@ -259,7 +260,7 @@ function keptLine(
   // As the owner is told it; with a team, each person as `whoseMessages` says.
   const moved = keptWriter(row);
   if (moved !== undefined) {
-    const name = writerLabel(moved, "Your");
+    const name = labelShown(moved, "Your");
     return { line: null, ...(name !== undefined && { from: { name } }) };
   }
   const line = JSON.parse(String(row.line_json)) as
@@ -553,15 +554,18 @@ const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
 
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
- * email's card, by its request's id, which name the account the card itself doesn't.
+ * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
+ * what the programs on other computers list, as those said last.
  */
 export function stateView(
   db: DatabaseSync,
   botsRoot?: string,
   pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
+  modelsThere: ModelsThere = () => undefined,
 ): StateView {
   const turns = turnView(db);
   return {
+    modelsThere,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },

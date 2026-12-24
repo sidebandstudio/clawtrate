@@ -2,10 +2,12 @@
 // that opens the file in the Work pane there, beside the conversation. A file the engine answered
 // is gone, or one no longer in this conversation, is never offered: the line says so instead.
 // While the conversation's older part isn't loaded, the press reads the task's files of that name
-// sent before the question first, and opens only the one there is. With more than one, the line says
-// so, over a button for each with when it was sent and its size, newest first (the newest 200): the
-// one chosen opens at the same place (#4223). When the list can't be read to its end, nothing opens,
-// not even a file of that name that is loaded, since an older one may not be: the button stays, and
+// sent before the question first, and opens only the one there is. One sent since, before the answer,
+// is in that list too: the loaded part holds only its newest files, so it may be missing there while
+// the question isn't (#5262), and the answer may be about it. With more than one, the line says so,
+// over a button for each with when it was sent and its size, newest first (the newest 200): the one
+// chosen opens at the same place (#4223). When the list can't be read to its end, nothing opens, not
+// even a file of that name that is loaded, since an older one may not be: the button stays, and
 // the line says the files couldn't be loaded. A press on a chat left, a connection changed, or
 // another file chosen (#4223) before the list came opens nothing.
 
@@ -84,7 +86,15 @@ function CitedFiles({
 const sameStamp = (a: ShownStamp, b: ShownStamp) =>
   a.gatewayId === b.gatewayId && a.target === b.target && a.connectedAt === b.connectedAt;
 
-export function CitedOpen({ taskKey, cited }: { taskKey: string; cited: Cited }) {
+export function CitedOpen({
+  taskKey,
+  cited,
+  answerId,
+}: {
+  taskKey: string;
+  cited: Cited;
+  answerId: string;
+}) {
   const bridge = useBridge();
   const open = useContext(WorkLinksContext)?.openArtifact;
   // The file a press opened from the part not loaded: once it is found to be gone, the line says so
@@ -182,7 +192,7 @@ export function CitedOpen({ taskKey, cited }: { taskKey: string; cited: Cited })
         type: "listHandedFiles",
         key: taskKey,
         stamp: gatewayStamp(connection),
-        named: { title: cited.name, before: cited.before },
+        named: { title: cited.name, before: cited.before, until: answerId },
       });
     } catch {
       list = null;

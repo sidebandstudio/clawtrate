@@ -1,0 +1,12 @@
+- status
+- region "studio Your bots":
+  - button "Back to Computers"
+  - heading "studio Your bots" [level=3]
+  - text: Connected · with a setup code
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - text: MacBook ProThis device Connected · Joined Nov 7, 5:40 PM Ana's Mac Connected · Joined Oct 7, 6:40 PM iPhone Last seen yesterday 5:40 PM · Joined Nov 10, 5:40 PM
+  - button "Details"
+  - button "Remove studio from this Mac…"
+  - status
+- status

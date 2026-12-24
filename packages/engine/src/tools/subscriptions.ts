@@ -304,7 +304,7 @@ export const setBotModel = defineTool({
   },
   // Another model on the same subscription goes at once, with Undo.
   mustAsk(input, context) {
-    if (context.checks?.asks(context.turnId) !== true) return false;
+    if (context.checks?.asks(context) !== true) return false;
     const move = moveOf(input, context);
     return "payload" in move && "subscription" in move.payload;
   },
@@ -318,7 +318,7 @@ export const setBotModel = defineTool({
     const result = context.commit("bot.update", move.payload);
     const { row } = move;
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
-    context.checks?.repaired(context.turnId, (bot) => bot.id === row.id);
+    context.checks?.repaired(context, (bot) => bot.id === row.id);
     // Read back from the record, and the subscription's sign-in as its last look found it.
     const now = context.record.view((state) => {
       const bot = state.bot(row.id);

@@ -1463,7 +1463,7 @@ const PHONES: From = { allowed: "manage", owner: false };
 const SOMEONE_ELSE = "someone-else";
 const someoneElse = (what: string) => ({
   refused: true,
-  text: `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here.`,
+  text: `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here. They can ask you in a new chat with you.`,
 });
 
 /** People's words in a task of bot-1's, and its tools called from there. */
@@ -1556,7 +1556,7 @@ it("#3617: the Google tools refuse a turn another known person started, and neve
   );
   expect(await w.call(theirs.taskId, "send_gmail", { account: DESK, ...DRAFT })).toEqual({
     refused: true,
-    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not send Gmail here.",
+    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not send Gmail here. They can ask you in a new chat with you.",
   });
   expect(s.fake.drafts).toHaveLength(0);
   expect(s.history(desk).slice(-3)).toEqual([

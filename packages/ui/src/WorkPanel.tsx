@@ -30,6 +30,7 @@ import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
 import { atStart, availableScreen, engineMachine, stampTime } from "./format.ts";
 import { BackIcon, CloseIcon, GearIcon } from "./icons.tsx";
 import { taskIdentity, taskNotifyTarget } from "./notify.ts";
+import { unmarkedChangeWords } from "./others-chat-words.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
 import { ComputerPlace, MacComputer } from "./work/MacComputer.tsx";
 import type { ArtifactRequest } from "./work/artifact-request.ts";
@@ -440,6 +441,7 @@ export const WorkPanel = memo(function WorkPanel({
               bot={bot}
               canEdit={canEditHero}
               explain={online && botsShown !== null && !canEditHero}
+              why={connection.onlyReads ? unmarkedChangeWords(connection) : undefined}
               editing={heroEditing ? heroEdit.field : null}
               seen={heroEditing ? heroEdit.seen : null}
               onOpen={openHeroEdit}

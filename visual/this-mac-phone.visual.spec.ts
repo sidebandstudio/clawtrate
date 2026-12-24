@@ -137,6 +137,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, name("joined"));
       });
 
+      test("#3617: a phone that will wait: where to mark it, with the code", async ({ page }) => {
+        const shown = await sheet(page, "marks", theme);
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        await expect(shown.getByTestId("phone-marks")).toHaveText(
+          "Once it has joined, open Settings › Computers › homelab on the iPhone and tap Mark as yours.",
+        );
+        await picture(page, name("marks"));
+      });
+
+      test("#3617: a phone that waits: where to mark it, once it has joined", async ({ page }) => {
+        const shown = await sheet(page, "marks-joined", theme);
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        await expect(shown.getByText("iPhone is connected")).toBeVisible();
+        await expect(
+          shown.getByText(
+            "It shows your bots once it's marked as yours. On the iPhone, open Settings › Computers › homelab and tap Mark as yours.",
+          ),
+        ).toBeVisible();
+        await expect(shown.getByText(/It can do everything/)).toHaveCount(0);
+        await picture(page, name("marks-joined"));
+      });
+
       test("#4446: only Remove's question shows while it is open; Cancel brings the sheet back, on Remove", async ({
         page,
       }) => {

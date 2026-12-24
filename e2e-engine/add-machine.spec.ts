@@ -93,7 +93,6 @@ async function openHost(
               : session.apply(command);
         },
         openTasks: () => session.openTasks(),
-        computerViewer: () => session.computerViewer(),
         dispose: () => session.dispose(),
       };
     },

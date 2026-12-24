@@ -25,7 +25,6 @@ import type { StartTasks } from "./start-tasks.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { OpenQuestion } from "./open-questions.ts";
-import type { ComputerState } from "./computer.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
@@ -125,6 +124,8 @@ export type ConnectionState = {
   routineRestore?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
+  /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
+  checksBots?: boolean;
   /**
    * The engine lets this device see and change Google accounts (its welcome's `connections`). False
    * once it said hello without that; absent before.
@@ -309,6 +310,13 @@ export type ConnectionState = {
   ownersDevice?: true;
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
+  /**
+   * On an engine with a team: its computer is an Owner's to run, with its subscriptions, programs,
+   * updates, codes, devices and other computers, and this person is none.
+   */
+  cantRunComputer?: true;
+  /** On an engine with a team: this isn't the original owner's, who alone does some things there. */
+  ownersAlone?: true;
   /**
    * On an engine with a team, while this device isn't marked as anyone's: it reads and stops runs, and
    * changes nothing else. `canManage` is false with it.
@@ -2339,11 +2347,6 @@ export type ClawtrateState = {
    */
   openQuestions?: { kept: "gateway" | "device" | null; open: OpenQuestion[] };
   /**
-   * The gateway's own computer on the iPhone (`computer.ts`): whether the gateway has one, and
-   * each viewer's pane. Never a ticket. Absent where a host does not show it.
-   */
-  computer?: ComputerState;
-  /**
    * Get help with no model (`diagnostics.ts`, #1649): the checks of the connection, the gateway
    * and this computer, and the one repair, while the panel is open; absent or null otherwise.
    */
@@ -2550,7 +2553,6 @@ export const initialState: ClawtrateState = {
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
   openQuestions: { kept: null, open: [] },
-  computer: { desktop: null, panes: {} },
   usage: initialUsage,
 };
 

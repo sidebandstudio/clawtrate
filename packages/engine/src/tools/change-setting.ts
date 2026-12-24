@@ -10,13 +10,14 @@ import { z } from "zod";
 import {
   SETTINGS,
   settingCardId,
+  settingNotTheOwner,
   type SettingEntry,
   type SettingWords,
 } from "../setting-changes.ts";
 import { settingKey } from "../setting-written.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { personBegan } from "../turns/run-limit.ts";
-import { turnAsks, wordsMayManage } from "../turns/speaker.ts";
+import { ownersTurn, turnAsks, wordsMayManage } from "../turns/speaker.ts";
 import { TURN_LIMIT_MAX_MINUTES, TURN_LIMIT_MIN_MINUTES } from "../wire/frames.ts";
 import type { Scope } from "../wire/protocol.ts";
 import { commandScope } from "../wire/scopes.ts";
@@ -84,6 +85,18 @@ export function heldToRun(context: ToolContext): void {
 }
 
 /**
+ * Refuses a call that changes the setting `setting` in a run with words that aren't the original
+ * owner's (`ownersTurn`). Before anything is looked up: what is set, and what isn't, is for the
+ * owner's words alone to be told.
+ */
+export function heldToOwner(context: ToolContext, setting: string): void {
+  heldToRun(context);
+  const { record, turnId } = context;
+  if (turnId === undefined || !record.view((state) => ownersTurn(state, turnId)))
+    refuse(settingNotTheOwner(SETTINGS[setting]!.place));
+}
+
+/**
  * Puts the card up and returns once the person allowed it; else refuses, with nothing done. `who`:
  * whose Allow it takes, when that isn't only with a team the owner's alone.
  */
@@ -133,7 +146,7 @@ export async function changeSetting(
   to: unknown,
   already: string,
 ): Promise<string> {
-  heldToRun(context);
+  heldToOwner(context, setting);
   const before = now(context, setting, of, to);
   if (before.from === undefined) return refuse(NOT_SAVED);
   if (isDeepStrictEqual(before.from, to)) return already;
@@ -182,6 +195,7 @@ export const setNewBotsStart = defineTool({
   },
   ownCard: true,
   async run({ agent, subscription }, context) {
+    heldToOwner(context, "new-bots-start");
     const listed = context.record.view((state) => state.subscription(subscription));
     if (listed === undefined || listed.agent !== agent)
       return refuse(
@@ -217,6 +231,7 @@ export const renameSubscription = defineTool({
   },
   ownCard: true,
   async run({ subscription, name }, context) {
+    heldToOwner(context, "subscription-name");
     if (context.record.view((state) => state.subscription(subscription)) === undefined)
       return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
     return changeSetting(
@@ -247,6 +262,7 @@ export const removeSubscription = defineTool({
   },
   ownCard: true,
   async run({ subscription }, context) {
+    heldToOwner(context, "subscription-removed");
     if (context.record.view((state) => state.subscription(subscription)) === undefined)
       return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
     const on = context.record.view((state) =>
@@ -259,7 +275,7 @@ export const removeSubscription = defineTool({
       "gone",
       SUBSCRIPTION_REFUSALS.noSubscription,
     );
-    context.checks?.repaired(context.turnId, (bot) => on.includes(bot.id));
+    context.checks?.repaired(context, (bot) => on.includes(bot.id));
     return removed;
   },
 });

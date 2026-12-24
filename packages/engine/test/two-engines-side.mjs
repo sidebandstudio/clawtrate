@@ -6,7 +6,7 @@
 //   node two-engines-side.mjs <root> <journal> own <folder> <owner secret> [ends-at-drop]   the other computer's own engine, which moves its bots to the home that computer joined; with the last, it is killed once a bot's folder has gone to where `work` runs it
 //   node two-engines-side.mjs <root> <journal> work [arguments]               `clawtrate-engine work [arguments]`
 import { randomBytes } from "node:crypto";
-import fs, { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -33,6 +33,7 @@ const SCRIPTS = {
     },
     { type: "say", pieces: ["The note is written."] },
   ],
+  "Ask which day.": [{ type: "ask", id: "day", kind: "question", prompt: "Which day?" }],
   "Work until you're stopped.": [
     { type: "say", pieces: ["I've started."] },
     { type: "pause", ms: 1 },
@@ -41,6 +42,8 @@ const SCRIPTS = {
     { type: "tool", id: "send", tool: "send_file", input: { path: "report.pdf" }, tell: true },
   ],
 };
+/** Opens the bot's dated note in the folder it works in, and says what is in it. */
+const READS_NOTE = "Read your note.";
 /** What it sends, made once in the bot's folder: more than three of the parts a file goes in. */
 const REPORT_BYTES = 3 * 1024 * 1024 + 5;
 /** A pause that only a stop ends. */
@@ -77,7 +80,11 @@ const agent = {
           toldToSend,
           tools: { url, bearerToken },
         });
-        turns.push(SCRIPTS[words] ?? [{ type: "say", pieces: [`No script for: ${words}`] }]);
+        const note = words === READS_NOTE && join(input.cwd, "memory/2026-12-24.md");
+        const read = note && [{ type: "say", pieces: [readFileSync(note, "utf8")] }];
+        turns.push(
+          read || SCRIPTS[words] || [{ type: "say", pieces: [`No script for: ${words}`] }],
+        );
         return session.startTurn(turn);
       },
       steerTurn: (steer) => session.steerTurn(steer),

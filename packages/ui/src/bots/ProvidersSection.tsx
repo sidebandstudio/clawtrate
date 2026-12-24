@@ -17,6 +17,7 @@ import type {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
@@ -31,7 +32,13 @@ import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 import { PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
-import { SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "../settings/parts.tsx";
+import {
+  PAGE_TITLE,
+  SettingsCard,
+  SettingsGroup,
+  SettingsPage,
+  SettingsRow,
+} from "../settings/parts.tsx";
 import {
   addRefusedWords,
   botNames,
@@ -158,7 +165,9 @@ export function useProvidersSection({
     setBusy(false);
     setRemoval(null);
   }, [connection]);
-  const admin = connection.canManage;
+  // The subscriptions are the engine's computer's: a person kept from it has none of the controls.
+  const runs = runsComputer(connection);
+  const admin = connection.canManage && runs;
   // Only the owner's own app says a folder is still theirs.
   const owner = connection.scopes.includes("owner");
   // Another section shown: back to the list, with nothing being edited or asked.
@@ -170,6 +179,19 @@ export function useProvidersSection({
     setError(null);
     setRemoval(null);
   }
+
+  // No longer for this person: what was open for it closes, as its Cancel does, and the keyboard,
+  // left nowhere, goes to the page's heading.
+  const [closed, setClosed] = useState(0);
+  if (!runs && (adding !== null || editing || asking)) {
+    setAdding(null);
+    setEditing(false);
+    setAsking(false);
+    setClosed(closed + 1);
+  }
+  useEffect(() => {
+    if (closed > 0) requestAnimationFrame(focusLost);
+  }, [closed]);
 
   // Opening a page puts focus on its heading; back to the list, on the row that opened it.
   const go = (next: string | null) => {
@@ -202,11 +224,7 @@ export function useProvidersSection({
     setEditing(false);
     setAsking(false);
     setError(null);
-    requestAnimationFrame(() => {
-      const at = document.activeElement;
-      if (at !== null && at !== document.body && at.isConnected) return;
-      document.querySelector<HTMLElement>("#b-section-title")?.focus();
-    });
+    requestAnimationFrame(focusLost);
   };
 
   const failed = (failure: unknown) => {
@@ -659,6 +677,11 @@ export function useProvidersSection({
             </small>
           )}
         </div>
+      ) : !runs ? (
+        <div>
+          <dt>{W.name}</dt>
+          <dd>{account.label}</dd>
+        </div>
       ) : (
         <div>
           <button
@@ -748,25 +771,26 @@ export function useProvidersSection({
         <dl className="facts settings-card">
           {/* On, it stays on: new bots start elsewhere once another is chosen. Its agent's only
               subscription is where they start anyway. */}
-          {accounts.accounts.some(
-            (each) => each.provider === account.provider && each.id !== account.id,
-          ) && (
-            <div className="b-row">
-              <dt id="b-starts-here-label">{W.startsHere}</dt>
-              <dd>
-                <button
-                  type="button"
-                  className="b-switch"
-                  role="switch"
-                  aria-checked={account.startsHere === true}
-                  aria-labelledby="b-starts-here-label"
-                  data-bs="starts-here"
-                  disabled={!admin || busy || account.startsHere === true}
-                  onClick={() => void startHere()}
-                />
-              </dd>
-            </div>
-          )}
+          {runs &&
+            accounts.accounts.some(
+              (each) => each.provider === account.provider && each.id !== account.id,
+            ) && (
+              <div className="b-row">
+                <dt id="b-starts-here-label">{W.startsHere}</dt>
+                <dd>
+                  <button
+                    type="button"
+                    className="b-switch"
+                    role="switch"
+                    aria-checked={account.startsHere === true}
+                    aria-labelledby="b-starts-here-label"
+                    data-bs="starts-here"
+                    disabled={!admin || busy || account.startsHere === true}
+                    onClick={() => void startHere()}
+                  />
+                </dd>
+              </div>
+            )}
           <div>
             <dt>{W.botsOn}</dt>
             <dd className="b-wrap-value">{botNames(on)}</dd>
@@ -799,6 +823,7 @@ export function useProvidersSection({
             }
             action={W.remove}
             busy={busy}
+            fallbackFocus={PAGE_TITLE}
             onAction={() => void remove()}
             onCancel={() => setAsking(false)}
           />
@@ -848,6 +873,13 @@ export function useProvidersSection({
 type AddAgent = "claude" | "codex";
 /** The agents Providers offers to set up while there is no subscription at all. */
 const SET_UP_AGENTS: readonly AddAgent[] = ["claude", "codex"];
+
+/** The page's heading takes the keyboard when it was left nowhere. */
+const focusLost = () => {
+  const at = document.activeElement;
+  if (at !== null && at !== document.body && at.isConnected) return;
+  PAGE_TITLE.current?.focus();
+};
 
 const errorText = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);

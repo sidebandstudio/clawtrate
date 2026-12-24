@@ -2811,7 +2811,7 @@ export interface ShellBot {
   canAsk?: CanAsk;
   /**
    * What it does without asking, each as a person answered "Always allow" for it; there only when
-   * it has any. `bot.update` with `allowed` only takes some away.
+   * it has any. `bot.update` with `allowed` only takes some away. Never sent to a Member.
    */
   allowed?: AllowedAction[];
   /**
@@ -3911,7 +3911,7 @@ export interface Shell {
   membersCanChat?: boolean;
   /** With a team, whose device this connection's is; none for nobody's. */
   you?: PersonShown;
-  /** With a team, to a Member and a device that is nobody's: no bot is made from here. */
+  /** With a team, to a Member and any device that is nobody's: no bot is made from here. */
   cantMakeBots?: true;
   /**
    * With a team, to a device that is nobody's until it is marked: it reads and stops runs, and is
@@ -3955,6 +3955,19 @@ export interface Shell {
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.
    */
   cantSetTurnLimit?: true;
+  /**
+   * With a team, to a connection whose role leaves the engine's computer to an Owner: its programs,
+   * subscriptions and updates, where a bot works, and the codes, devices and other computers. Its app
+   * offers none of them. A device that is nobody's is told `onlyReads` instead, and one that waits to
+   * be marked this.
+   */
+  cantRunComputer?: true;
+  /**
+   * With a team, to every connection but the original owner's: bringing bots over from another
+   * program, the Undo of what a bot added or changed for the owner, and a code for a phone, are
+   * theirs alone.
+   */
+  ownersAlone?: true;
 }
 
 /** The devices waiting for a yes, as connected devices are shown them. Any of them may say no. */
@@ -4135,11 +4148,15 @@ export interface DeviceSummary {
    * person who asks.
    */
   person?: PersonShown;
+  /** With a team: the engine refuses this connection the device's new name and its removal. */
+  cantChange?: true;
   /**
    * To that owner alone: they may say the device is theirs, as it is nobody's yet. `team` with a
    * team, where that lets it do more than approve their emails.
    */
   mayMark?: "alone" | "team";
+  /** Beside `mayMark`: it joined once there was a team, and is shown nothing until they say so. */
+  waits?: true;
   /** Beside `mayMark`: it is an iPhone, whose app can't send an email yet. */
   iphone?: true;
   /**
@@ -4154,6 +4171,8 @@ export interface DeviceSummary {
  * the code, which `device.paired` names when the code is redeemed. `host` is null for a code for
  * the engine's computer itself; `pin` is there for a code for the local network. `key` is the pin of
  * the engine's own key, for a device to check however it reaches it; an older engine gives none.
+ * `waitsForMark` is there when a device that joins with it now is shown nothing until the owner
+ * marks it as theirs.
  */
 export interface DeviceCode {
   code: string;
@@ -4162,6 +4181,7 @@ export interface DeviceCode {
   host: string | null;
   pin?: string;
   key?: string;
+  waitsForMark?: true;
 }
 
 /**

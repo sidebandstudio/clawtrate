@@ -149,7 +149,7 @@ function engineRecord(permissions: "full" | "ask" = "full") {
 describe("#3873: a bot updates the engine it runs on", () => {
   it("#1649: in a run that looked at a bot with check_bot, an update asks first", async () => {
     const s = engineRecord();
-    s.checks.look(s.asked(), "ada");
+    s.checks.look({ taskId: s.main("ada"), turnId: s.asked() }, "ada");
     await s.update("idle");
     expect(s.cards).toHaveLength(1);
     expect(s.stand.updates).toEqual([]);

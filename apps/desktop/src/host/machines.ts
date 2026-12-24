@@ -2241,9 +2241,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         expiresAtMs: Date.parse(made.expiresAt),
         host: made.phone.host,
         ...(codeId === undefined ? {} : { codeId }),
+        ...(made.waitsForMark && { waitsForMark: true }),
       };
     }
     if (made.state === "no-key") return { kind: "no-key", why: made.why };
+    if (made.state === "no-mark") return { kind: "no-mark", why: made.why };
     return made.state === "phone-code-failed"
       ? { kind: "refused", state: made.state, at: made.at }
       : { kind: "refused", state: made.state };
@@ -2602,7 +2604,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           });
         },
         openTasks: () => held.inner.openTasks(),
-        computerViewer: () => null,
         away(on) {
           held.away = on;
           held.inner.away?.(on);

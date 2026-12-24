@@ -1619,6 +1619,17 @@ describe("the shell and the connection", () => {
     expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
   });
 
+  it("#1649: says whether a bot can check another, as each welcome does", () => {
+    const welcome = {
+      ...{ t: "welcome" as const, protocol: 1, engineId: "engine", startId: "s" },
+      ...{ version: "0.0.0", scopes: [] },
+    };
+    const on = welcomed(initialState.connection, { ...welcome, checksBots: true }, 9);
+    expect(on.checksBots).toBe(true);
+    // An engine from before it says nothing, and leaves none from the one before.
+    expect(welcomed(on, welcome, 10).checksBots).toBe(false);
+  });
+
   it("says what the engine let this device do, or why it refused", () => {
     const welcome = {
       t: "welcome",

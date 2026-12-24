@@ -751,7 +751,7 @@ it("#2531: a moved chat whose computer doesn't say who wrote it keeps that it is
   const { call, cards } = await s.started(s.send(chatOf("mine")));
   expect(await call("read_calendar")).toEqual({
     refused: true,
-    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here.",
+    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here. They can ask you in a new chat with you.",
   });
   expect(cards()).toEqual([]);
   const other = taskIdOf(s.commit("task.create", { botId, title: "" }, OWNERS));
@@ -921,7 +921,7 @@ it("#4249: with a team, a read is refused with no card once someone else wrote i
   s.send(taskId, SAMS);
   expect(await call("read_calendar")).toEqual({
     refused: true,
-    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here.",
+    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here. They can ask you in a new chat with you.",
   });
   expect(cards()).toHaveLength(1);
   expect(s.history()).toEqual([
@@ -1357,6 +1357,25 @@ for (const [state, sql] of Object.entries(STATES))
     },
   );
 
+it.each(READS)(
+  "#5239: where someone else wrote, $tool is refused with the way out, also in a chat the bot starts from there, and a new chat may use it",
+  async ({ tool, capability, what }) => {
+    const s = await setup();
+    addPerson(s.db);
+    s.grant(capability);
+    const there = await s.chat();
+    s.send(there.taskId, SAMS);
+    const text = `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here. They can ask you in a new chat with you.`;
+    expect(await there.call(tool)).toEqual({ refused: true, text });
+    const started = await s.start(there, BOT);
+    expect(started.taskId).not.toBe(there.taskId);
+    expect(await started.call(tool)).toEqual({ refused: true, text });
+    expect(started.cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+    expect(await (await s.chat()).asksTo(tool)).toBe(true);
+  },
+);
+
 it.each(ALL)(
   "#4249: where someone else wrote, $tool answers alike for an account the bot may use and for a guess",
   async ({ tool, capability, what, input }) => {
@@ -1365,7 +1384,7 @@ it.each(ALL)(
     s.grant(capability, capability === "send" ? "ask" : "allow");
     const { taskId, call, cards } = await s.chat();
     s.send(taskId, SAMS);
-    const text = `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here.`;
+    const text = `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here. They can ask you in a new chat with you.`;
     for (const address of [DESK, CLUB, NOBODY])
       expect(await call(tool, input, address)).toEqual({ refused: true, text });
     expect(cards()).toEqual([]);

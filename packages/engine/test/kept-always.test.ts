@@ -26,7 +26,9 @@ import {
 import { openRecord, startEngine } from "../src/index.ts";
 import { botCallers, botReaders } from "../src/bots/work.ts";
 import { CALL_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
-import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { ENGINE_PROTOCOL } from "../src/index.ts";
+import { addDevice, addPerson, testRecord } from "./helpers.ts";
+import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 vi.mock("../src/bots/files.ts", async (actual) => {
   const real = await actual<typeof files>();
@@ -319,5 +321,161 @@ describe("#4443: on the engine", { timeout: 30_000 }, () => {
       ok: false,
     });
     expect(readFileSync(file, "utf8")).toBe(SETTINGS);
+  });
+
+  it("#4443: with a team only the original owner lists and ends them, and everyone else is told they can't be told, and sent none of the text", async () => {
+    const made = await engineWithKept();
+    const { home, botId, taskId } = made;
+    await made.engine.close();
+    const path = join(home, "record.sqlite");
+    const record = testRecord(path);
+    const open = () => new DatabaseSync(path, { enableForeignKeyConstraints: false });
+    const db = open();
+    const all = ["read", "operate", "manage"] as const;
+    const others = {
+      owner: addDevice(record, db, "noor", [...all]),
+      manager: addDevice(record, db, "kit", [...all]),
+      member: addDevice(record, db, "sam", [...all]),
+      unmarked: addDevice(record, db, null, [...all]),
+    };
+    const marked = addDevice(record, db, null, [...all], true);
+    // The bot changed the file in a chat, so that chat lists it among its files too.
+    const kept = ".claude/settings.local.json";
+    db.prepare(
+      `INSERT INTO task_changes (task_id, path, outside, change, turn_id, changed_at)
+       VALUES (?, ?, 0, 'changed', 'turn-1', 1)`,
+    ).run(taskId, kept);
+    db.close();
+    record.close();
+    writeFileSync(join(home, "bots", botId, ".claude", "other.json"), "{}");
+    const start = async () => {
+      const engine = await startEngine({
+        ...{ home, ownerSecret: SECRET, env: {} },
+        agents: new Map([["claude", made.agent]]),
+      });
+      onTestFinished(() => engine.close());
+      return engine;
+    };
+    let engine = await start();
+
+    /** Every frame a connection was sent, and the bot as its latest list has it. */
+    const app = async (credential: string) => {
+      const peer = await connect(engine.port);
+      const sent: Frame[] = [];
+      const next = async (match: (frame: Frame) => boolean) => {
+        for (;;) {
+          sent.push(await peer.next());
+          if (match(sent.at(-1)!)) return sent.at(-1)!;
+        }
+      };
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      await next((frame) => frame.t === "welcome");
+      peer.send({ t: "follow", stream: "shell" });
+      peer.send({ t: "follow", stream: "task", taskId });
+      await next((frame) => frame.t === "task.snapshot");
+      const request = (t: "read" | "call", kind: string, payload: Frame) => {
+        const id = `k-${++ids}`;
+        peer.send({ t, id, kind, payload });
+        return next((frame) => frame.id === id);
+      };
+      const list = () => request("read", "bot.kept-always", { botId });
+      const file = (name: string) =>
+        request("read", "bot.workspace.file", { botId, path: name, offset: 0 });
+      const changed = () => request("read", "task.files.file", { taskId, path: kept, offset: 0 });
+      const remove = (hash: string) =>
+        request("call", "bot.kept-always.remove", { botId, index: 0, hash });
+      const bot = () => {
+        const shell = sent.findLast((frame) => frame.t === "shell")!;
+        return (shell.bots as Frame[]).find((each) => each.id === botId)!;
+      };
+      const texts = () => {
+        const files = sent.flatMap(({ value }) => (value as Frame | null)?.bytes ?? []);
+        const read = files.map((bytes) => Buffer.from(String(bytes), "base64").toString());
+        return [JSON.stringify(sent), ...read].join("\n");
+      };
+      return { list, file, changed, remove, bot, texts, next };
+    };
+    type App = Awaited<ReturnType<typeof app>>;
+    const reads = async (who: App) => {
+      expect(await who.list()).toMatchObject({ ok: true, value: { rules: RULES } });
+      expect(await who.file(kept)).toMatchObject({ ok: true });
+      expect(await who.changed()).toMatchObject({ ok: true });
+      expect(who.bot()).toMatchObject({ keptAlways: ["claude"] });
+      expect(who.texts()).toContain("WebFetch(domain:example.com)");
+    };
+
+    // No team yet: whoever could, still can.
+    for (const credential of [SECRET, marked, ...Object.values(others)])
+      await reads(await app(credential));
+
+    await engine.close();
+    const team = open();
+    addPerson(team, "noor", "owner");
+    addPerson(team, "kit", "manager");
+    addPerson(team, "sam", "member");
+    team.close();
+    engine = await start();
+    await reads(await app(SECRET));
+    const mine = await app(marked);
+    await reads(mine);
+    const file = join(home, "bots", botId, ...kept.split("/"));
+    const hash = files.hashText(readFileSync(file));
+    const theirs: App[] = [];
+    for (const [role, credential] of Object.entries(others)) {
+      const who = await app(credential);
+      theirs.push(who);
+      const refused = { ok: false, reason: "Only the owner can do this." };
+      const bare = role === "member" ? { ok: false, reason: "not allowed" } : refused;
+      // As where it can't be told what was kept, which a page of any version has a line for.
+      const untold = role === "member" ? bare : { ok: true, value: null };
+      expect(await who.list(), role).toMatchObject(untold);
+      expect(await who.remove(hash), role).toMatchObject(bare);
+      expect(await who.file(kept), role).toMatchObject(refused);
+      expect(await who.changed(), role).toMatchObject(refused);
+      expect(await who.file(".Claude/SETTINGS.local.json"), role).toMatchObject({ ok: false });
+      // That one file alone: the rest of the folder reads as before.
+      expect(await who.file(".claude/other.json"), role).toMatchObject({ ok: true });
+      expect(who.bot(), role).toMatchObject({ name: "Otto", keptAlways: ["claude"] });
+    }
+    expect(readFileSync(file, "utf8")).toBe(SETTINGS);
+    expect(await mine.remove(hash)).toMatchObject({ ok: true, value: { rules: RULES.slice(1) } });
+    for (const who of theirs) {
+      await who.file(".claude/other.json");
+      expect(who.texts()).not.toMatch(/npm test|example\.com|echo/);
+    }
+  });
+
+  it("#4443: an older app's plain request is told, with a team, that it can't be told to anyone but the original owner, and with one person the entries as they are", async () => {
+    const { engine, home, agent, botId } = await engineWithKept();
+    await engine.close();
+    const path = join(home, "record.sqlite");
+    const record = testRecord(path);
+    const db = new DatabaseSync(path, { enableForeignKeyConstraints: false });
+    const kit = addDevice(record, db, "kit", ["read", "operate", "manage"]);
+    db.close();
+    record.close();
+    /** What each is answered by an engine on that record, saying nothing of itself but the hello. */
+    const answers = async () => {
+      const { port, close } = await startEngine({
+        ...{ home, ownerSecret: SECRET, env: {} },
+        agents: new Map([["claude", agent]]),
+      });
+      onTestFinished(() => close());
+      const answer = async (credential: string) => {
+        const peer = await connect(port);
+        peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+        const { ok, value } = await ask(peer, "read", "bot.kept-always", { botId });
+        expect(ok).toBe(true);
+        return (value as { rules: string[] } | null)?.rules ?? value;
+      };
+      const both = [await answer(SECRET), await answer(kit)];
+      await close();
+      return both;
+    };
+    expect(await answers()).toEqual([RULES, RULES]);
+    const team = new DatabaseSync(path);
+    addPerson(team, "kit", "manager");
+    team.close();
+    expect(await answers()).toEqual([RULES, null]);
   });
 });

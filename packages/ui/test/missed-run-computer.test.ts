@@ -39,18 +39,25 @@ const brief = {
   read: { since: 0, bots: 1 },
 } as unknown as RoutineBrief;
 
+const inApp = "was asleep or Clawtrate was closed";
+const owner = { scopes: ["read", "operate", "manage", "owner"] };
+const background = { ...owner, backgroundEngine: { state: "open", app: "on" } };
 it.each([
-  ["this Mac", "this Mac"],
+  ["this Mac", "this Mac was away", {}],
+  // The app's own engine: the Mac slept, or Clawtrate was closed.
+  ["this Mac", `this Mac ${inApp}`, owner],
+  ["this Mac", "this Mac was away", background],
   // As a person called it.
-  ["This Mac", "This Mac"],
-  ["this computer", "this computer"],
-  ["This old Mac", "This old Mac"],
+  ["This Mac", `This Mac ${inApp}`, owner],
+  ["this computer", `this computer ${inApp}`, owner],
+  ["This old Mac", "This old Mac was away", {}],
 ])(
-  "#5163: on %s, a missed run says %s was away, in its chat and in a brief",
-  async (computer, said) => {
+  "#5163 #5255: on %s, a missed run says %s, in its chat and in a brief",
+  async (computer, said, more) => {
     const connection = {
       ...initialState.connection,
       ...{ status: "connected" as const, engine: true as const, computer },
+      ...(more as object),
     };
     const state = { ...initialState, connection, bots: [bot], tasksByBot: { ada: [task] } };
     const bridge = {
@@ -75,7 +82,7 @@ it.each([
             children: createElement(OpenTaskContext.Provider, {
               value: () => {},
               children: [
-                createElement(MissedRunLine, { key: "line", line } as never),
+                createElement(MissedRunLine, { key: "line", line, announce: () => {} } as never),
                 createElement(BriefReply, { key: "brief", brief, sentAt: null }),
               ],
             }),
@@ -92,7 +99,7 @@ it.each([
       });
     await press((node) => textOf(node) === "1 source");
     await press((node) => node.props["data-source"] === 0);
-    const away = `: ${said} was away at 7:30 AM.`;
+    const away = `: ${said} at 7:30 AM.`;
     expect(words("engine-line")[0]).toContain(away);
     expect(words("brief-quote")[0]).toContain(away);
   },

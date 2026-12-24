@@ -1,0 +1,47 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "studio, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Computers":
+  - heading "Computers" [level=3]
+  - button "Add computer"
+  - group "Where your bots live":
+    - heading "Where your bots live" [level=4]
+    - button "studio Your bots With a setup code · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
+    - text: Connected
+    - button "MacBook Air Otto works here"
+    - text: Connected
+    - button "This Mac Bots here work while Clawtrate is open and this Mac is awake."
+  - group "Paired with studio":
+    - heading "Paired with studio" [level=4]
+    - button "Phones and other apps Paired": Phones and other apps Ana's Mac, iPhone Paired
+    - paragraph: Open a computer to check its connection or switch to it.
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - status
+- status

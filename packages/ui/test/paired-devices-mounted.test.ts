@@ -146,6 +146,8 @@ function engine(marks: Record<string, object> = {}, self: string | null = null) 
     said,
     /** Whether a bot may send email, as the page knows it. */
     botsSend: true,
+    /** The latest device the engine said has joined. */
+    joined: undefined as string | undefined,
     holdWrites: () => (hold = true),
     refuseWrites: (why: string | null) => (refuse = why),
     release: () => release(),
@@ -171,6 +173,7 @@ const view = (at: Engine, machine = "homelab") =>
     connectedOn: `${at.connection.gatewayId} ${at.connection.target} ${at.connection.hello}`,
     botsSend: at.botsSend,
     computer: "Studio",
+    joined: at.joined,
     announce: (text: string) => at.said.push(text),
   });
 async function mount(at: Engine) {
@@ -254,6 +257,53 @@ describe("who is let in", () => {
     expect(await asked("tablet-1", false)).toBe(false);
     // This app is no device there, or not the only other one.
     expect(await asked(null, true)).toBe(false);
+  });
+});
+
+describe("#3617: a device of the owner's that waits to be marked", () => {
+  const text = () => JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON());
+  const WAITS = "Waiting to be marked as yours";
+
+  it("#3617: its row says that it waits, with This is mine first, and the question where its code is", async () => {
+    await mount(engine({ "phone-1": { mayMark: "team", waits: true } }));
+    expect(text()).toContain(`${WAITS} · Connected · Joined ${fullDate(AT)}`);
+    expect(text().split(WAITS)).toHaveLength(2);
+    expect(row("phone-1").findAllByType("button").map(textOf)).toEqual([
+      "This is mine",
+      "Rename",
+      "Remove",
+    ]);
+    await press(within(row("phone-1"), "device-mark")[0]!);
+    expect(text()).toContain(
+      "Phone shows the code. If it doesn't, go to Settings › Computers there, choose Studio and press Mark as yours.",
+    );
+  });
+
+  it("#3617: one that joins while the list is on screen comes onto it by itself, once nothing is open there", async () => {
+    const marks: Record<string, object> = {};
+    const at = engine(marks);
+    at.joined = "from-before";
+    await mount(at);
+    // Joined before the page was opened: the list has it.
+    expect(at.reads()).toHaveLength(1);
+    await openRemove("tablet-1");
+    marks["phone-1"] = { mayMark: "team", waits: true };
+    at.joined = "phone-1";
+    await rerender(at);
+    // The question keeps the list it was asked on.
+    expect(at.reads()).toHaveLength(1);
+    await press(one("device-remove-confirm").findAllByType("button")[0]!);
+    expect(at.reads()).toHaveLength(2);
+    expect(text()).toContain(`${WAITS} · Connected`);
+    await rerender(at);
+    expect(at.reads()).toHaveLength(2);
+  });
+
+  it("#3617: one that doesn't wait reads as before", async () => {
+    await mount(engine({ "phone-1": { mayMark: "alone" } }));
+    expect(text()).not.toContain(WAITS);
+    await press(within(row("phone-1"), "device-mark")[0]!);
+    expect(text()).toContain("On Phone, go to Settings › Computers, choose Studio");
   });
 });
 

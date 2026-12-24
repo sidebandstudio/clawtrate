@@ -15,6 +15,7 @@ import {
   BOT_MESSAGE_TOOL,
   GATEWAY_CUT_NOTE,
   OVERSIZED_PLACEHOLDER,
+  runWaits,
   selectMessageCards,
   type ApprovalCard,
   type Bot,
@@ -424,7 +425,10 @@ export function receivedView(
       raw,
     };
   const state = receivedState(run);
-  const [mark, word, tone] = RECEIVED_STATES[state];
+  const [mark, stateWord, tone] = RECEIVED_STATES[state];
+  const asked = state === "waiting" ? runWaits(run, env) : undefined;
+  const waits = asked && scrub(asked, env);
+  const word = waits ?? stateWord;
   const first = firstOf(text, env);
   const shown = env.lost && state === "working" ? "Last seen working" : word;
   const me = scrub(env.bot?.name ?? "This bot", env);
@@ -451,7 +455,7 @@ export function receivedView(
             kind: "note",
             who: env.bot ? named(env.bot, env) : null,
             name: me,
-            text: receivedNote(state, me, pending?.kind ?? null, { error: failure }),
+            text: receivedNote(state, me, pending?.kind ?? null, { error: failure }, waits),
             error: null,
           },
     open:

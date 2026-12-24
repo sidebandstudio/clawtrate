@@ -125,8 +125,9 @@ describe("#4146: this device's own mark on the host", () => {
     const { box, host, client, id, on } = await setup();
     expect(await host.read(() => false)).toEqual({ kind: "none" });
     const { call } = client;
+    // The engine couldn't be asked: that much is said, and nothing else is known.
     client.call = () => Promise.reject(new Error("anything"));
-    expect(await host.read(page)).toEqual({ kind: "none" });
+    expect(await host.read(page)).toEqual({ kind: "none", unread: true });
     client.call = call;
     on({ client: box.owner, self: null });
     expect(await host.read(page)).toEqual({ kind: "none" });
@@ -277,8 +278,8 @@ describe("#4146: this device's own mark on the host", () => {
     }
   });
 
-  it("#4146: an answer that comes after the computer in use changed gives no code", async () => {
-    const { host, client, on } = await setup();
+  it("#4146: an answer that comes after the computer in use changed gives no code, and leaves the mark unread", async () => {
+    const { host, client, id, on } = await setup();
     const { call } = client;
     client.call = async (kind, payload) => {
       const value = await call(kind, payload);
@@ -286,6 +287,8 @@ describe("#4146: this device's own mark on the host", () => {
       return value;
     };
     expect(await host.code(page)).toEqual({ kind: "failed" });
+    on({ client, self: id });
+    expect(await host.read(page)).toEqual({ kind: "none", unread: true });
   });
 });
 

@@ -69,7 +69,7 @@ import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError, inTurns } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { keepChanges, lookOutside } from "./changes.ts";
-import { keptAlways, removeKeptAlways } from "./kept-always.ts";
+import { isKeptAlwaysFile, keptAlways, removeKeptAlways } from "./kept-always.ts";
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removalId, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
@@ -107,6 +107,7 @@ import {
 } from "../memory/index.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import type { TrashPlace } from "./trash.ts";
+import { OWNER_DOES } from "../devices/roles.ts";
 
 const text = (payload: Payload, key: string): string => String(payload[key]);
 const entryOf = (payload: Payload): string | null =>
@@ -580,7 +581,10 @@ function listedOf({ listed }: Payload): ListedReference | undefined {
   return { addedAt, missing };
 }
 
-/** Whether `caller` may see and change the person's profile: with a team, only its owner may. */
+/**
+ * Whether `caller` may see and change the person's profile, and read what Claude Code kept of
+ * "Always allow" and the file it is in: with a team, only its owner may.
+ */
 const seesProfile = (record: EngineRecord, caller: Caller | undefined): boolean =>
   caller === undefined || caller.owner === true || !record.view((state) => state.team());
 
@@ -666,13 +670,15 @@ function wholeNumber(payload: Payload, key: string, least: number, fallback: num
  * A piece of the plain file at `payload.path` in the ready bot's folder: at most
  * `FOLDER_PIECE_BYTES` from `payload.offset`, never through a link at any part of the path, with
  * its type decided as `task.file` decides it. A file past `FOLDER_FILE_MAX_BYTES` gives its facts
- * and no bytes. `task.files.file` and `bot.workspace.file` both answer with it.
+ * and no bytes. `task.files.file` and `bot.workspace.file` both answer with it. With a team, the
+ * file `bot.kept-always` lists from is the original owner's alone here too.
  */
 export function folderFile(
   record: EngineRecord,
   botsRoot: string,
   botId: string,
   payload: Payload,
+  caller: Caller | undefined,
 ): { value: FolderFilePiece } | { refused: string } {
   const read = aboutReadyBot(record, (id, asked): FolderFilePiece => {
     const path = payloadText(asked, "path");
@@ -682,6 +688,8 @@ export function folderFile(
       FOLDER_PIECE_BYTES,
     );
     const piece = readBotPiece(botsRoot, id, path, offset, length, FOLDER_FILE_MAX_BYTES);
+    if (!seesProfile(record, caller) && isKeptAlwaysFile(join(botsRoot, id), path))
+      throw new BotError("invalid", asMessage(OWNER_DOES));
     const name = basename(path);
     const from = Math.min(offset, piece.size);
     return {
@@ -942,12 +950,16 @@ export function botReaders(options: {
         reading.delete(signal);
       }
     },
-    "bot.workspace.file": (payload: Payload) =>
+    "bot.workspace.file": (payload: Payload, _signal?: AbortSignal, caller?: Caller) =>
       typeof payload.botId === "string"
-        ? folderFile(record, botsRoot, payload.botId, payload)
+        ? folderFile(record, botsRoot, payload.botId, payload, caller)
         : { refused: BAD_READ },
-    "bot.kept-always": aboutReadyBot(record, (botId) =>
-      keepsAlwaysHere(record, botId) ? keptAlways(join(botsRoot, botId)) : null,
+    // With a team, null to everyone but the original owner: the page then says as it does wherever
+    // it can't be told that there may be some.
+    "bot.kept-always": aboutReadyBot(record, (botId, _payload, caller) =>
+      seesProfile(record, caller) && keepsAlwaysHere(record, botId)
+        ? keptAlways(join(botsRoot, botId))
+        : null,
     ),
     "bot.picture": aboutReadyBot(record, (botId) => {
       const picture = readBotPicture(botsRoot, botId);
@@ -1384,7 +1396,7 @@ export function taskFileReaders(options: {
       });
       return { value: { files, next: page.next, complete: page.complete } };
     },
-    "task.files.file"(payload) {
+    "task.files.file"(payload: Payload, _signal?: AbortSignal, caller?: Caller) {
       const { taskId, path } = payload;
       if (typeof taskId !== "string" || typeof path !== "string") return { refused: BAD_READ };
       const found = valueOf<{ botId: string; listed: boolean }>(
@@ -1392,7 +1404,7 @@ export function taskFileReaders(options: {
       );
       if ("refused" in found) return found;
       if (!found.listed) return { refused: "That file is not one the task changed." };
-      return folderFile(record, botsRoot, found.botId, payload);
+      return folderFile(record, botsRoot, found.botId, payload, caller);
     },
   };
 }

@@ -1255,7 +1255,9 @@ describe("#3873: a bot changes whether it uses the Mac without asking", () => {
     expect(await e.allowed(theirs, LOOK, "allow_once")).toMatchObject({ error: false });
     const already = "You ask before each use of this Mac already. Nothing was changed.";
     const other = await e.working(e.botId, kit);
-    expect((await other.call("set_mac_access", asks)).said).toContain(already);
+    // Nor are they told how it is set.
+    const refused = { said: settingNotTheOwner("the bot's settings"), error: true };
+    expect(await other.call("set_mac_access", asks)).toEqual(refused);
     expect(await theirs.use(LOOK)).toMatchObject({ error: false });
     const mine = await e.working();
     expect((await mine.call("set_mac_access", asks)).said).toContain(

@@ -669,6 +669,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           ),
         )
         .toMatchObject({ approvalId: "turn-1:reinstall", decision: "deny" });
+      // #3617: a Manager, whose no the engine takes and whose yes it doesn't.
+      await pairedMac(page);
+      await show({
+        you: { answer: false, decline: true, team: true },
+        canAnswer: [{ owner: true, name: "Robin" }],
+      });
+      await expect(card.locator(".request-ended")).toHaveText("Only Robin can allow this.");
+      await expect(card.locator(".request-actions button")).toHaveText(["Stop"]);
+      await picture(card, `mac-paired-reinstall-stop-dark-${size.name}.png`);
     });
 
     test("F-721 the Mac asks once in the chat and offers the missing permission", async ({

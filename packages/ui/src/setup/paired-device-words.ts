@@ -52,6 +52,8 @@ export const PAIRED_WORDS = {
   mark: "This is mine",
   unmark: "Not mine",
   yours: "Yours",
+  /** In the same place, on one that is shown nothing until it is marked. */
+  waits: "Waiting to be marked as yours",
   /** `which` tells it from another device of its name. */
   markTitle: (which: string, name: string) => `Is ${which}${which === name ? "" : ","} yours?`,
   /** The question's words, one after the other. */
@@ -66,6 +68,9 @@ export const PAIRED_WORDS = {
   markCode: (which: string) => `Code from ${which}`,
   markCodeHint: (name: string, computer: string) =>
     `On ${name}, go to Settings › Computers, choose ${computer} and press Mark as yours. If the button isn't there, update Clawtrate on ${name}.`,
+  /** The same for one that waits: its app shows the code by itself, unless it is an older one. */
+  markCodeShown: (name: string, computer: string) =>
+    `${name} shows the code. If it doesn't, go to Settings › Computers there, choose ${computer} and press Mark as yours.`,
   markCodeForm: "Type the 8 letters and numbers it shows.",
   markCodeWrong: MARK_WORDS.wrongCode,
   /** An unmarked iPhone's row, while its app can't show a code. */

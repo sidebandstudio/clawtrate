@@ -6,7 +6,7 @@ import { botsRoot } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedBot, seedConnection } from "./seed.ts";
 
-test("#3612: a missed routine in a scripted bot's chat says when it was due after restart", async ({
+test("#3612 #5255: a missed routine in a scripted bot's chat says when it was due after restart, and runs from there", async ({
   page,
 }) => {
   const run = engineRecord();
@@ -69,10 +69,21 @@ test("#3612: a missed routine in a scripted bot's chat says when it was due afte
     await page.locator("li[data-run]").getByTestId("task").click();
     const chat = page.getByTestId("transcript");
     const machine = computer ?? "this computer";
-    await expect(chat.getByTestId("engine-line")).toHaveText([
-      `“${name}” didn't run yesterday: ${machine} was away at 7:30 AM.`,
-    ]);
+    const line = chat.getByTestId("engine-line");
+    await expect(line).toHaveCount(1);
+    await expect(line).toContainText(
+      `“${name}” didn't run yesterday: ${machine} was asleep or Clawtrate was closed at 7:30 AM.`,
+    );
     await expect(chat).not.toContainText("was missed at");
+    // Paused since, it runs once from its line, in a chat of its own as each of its runs does.
+    const runOnce = line.getByRole("button", { name: `Run once now: ${name}` });
+    await runOnce.click();
+    await expect(runOnce).toHaveCount(0);
+    await expect(page.locator("li[data-run]")).toHaveCount(2);
+    // The way to that chat stands under the line.
+    await chat.getByRole("button", { name: `Open chat: ${name}` }).click();
+    await expect(line).toHaveCount(0);
+    await expect(chat).toContainText("Check the garden.");
   } finally {
     cleanUpEngine(run);
   }

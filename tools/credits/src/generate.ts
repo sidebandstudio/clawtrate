@@ -211,43 +211,6 @@ function findPackageDir(fromDir: string, depName: string, root: string): string 
   return null;
 }
 
-function extractNoVncNotice(noVncDir: string): string {
-  const mpl = readFileSync(join(noVncDir, "docs/LICENSE.MPL-2.0"), "utf8");
-  const desRaw = readFileSync(join(noVncDir, "core/crypto/des.js"), "utf8");
-  const desStart = desRaw.indexOf("Ported from Flashlight VNC");
-  const desEnd = desRaw.indexOf("*/", desStart);
-  if (desStart === -1 || desEnd === -1) {
-    throw new Error("Could not extract des.js attribution header from @novnc/novnc.");
-  }
-  const desAttribution = desRaw
-    .slice(desStart, desEnd)
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^[ \t]*\* ?/, ""))
-    .join("\n")
-    .trim();
-  const pako = readFileSync(join(noVncDir, "vendor/pako/LICENSE"), "utf8").trim();
-
-  return sanitizeText(
-    [
-      "https://github.com/novnc/noVNC (the source of the files shipped here)",
-      "",
-      "noVNC is Copyright (C) 2022 The noVNC authors. Its core library is licensed under",
-      "the Mozilla Public License 2.0, below. Its DES cipher (core/crypto/des.js) and pako",
-      "(vendor/pako), which it includes, carry the notices that follow the licence.",
-      "",
-      mpl.trim(),
-      "",
-      "noVNC's core/crypto/des.js:",
-      "",
-      desAttribution,
-      "",
-      "pako, in noVNC's vendor/pako:",
-      "",
-      pako,
-    ].join("\n"),
-  );
-}
-
 const ISC_TEMPLATE = `ISC License
 
 Copyright (c) {author}
@@ -295,8 +258,6 @@ function authorNameOf(pkg: PackageJson): string {
 
 function readPackageNotice(pkgDir: string, pkg: PackageJson): string {
   const pkgName = pkg.name ?? pkgDir;
-  if (pkgName === "@novnc/novnc") return extractNoVncNotice(pkgDir);
-
   const files = readdirSync(pkgDir);
   const licenseCandidates = files
     .filter((file) => /^(?:licen[cs]e|copying)(?:[.-].+)?$/i.test(file))
@@ -629,13 +590,8 @@ export function buildMobileLicenses(root = REPO_ROOT): {
     text: mobileFontLicenseText(pkg, root),
   }));
 
-  const noVncDir = realpathSync(join(mobileDir, "node_modules/@novnc/novnc"));
-  const noVncVersion = (
-    JSON.parse(readFileSync(join(noVncDir, "package.json"), "utf8")) as PackageJson
-  ).version!;
   const webViewDir = realpathSync(join(mobileDir, "node_modules/react-native-webview"));
   const desktop: MobileLicenseEntry[] = [
-    { name: `noVNC ${noVncVersion}`, text: extractNoVncNotice(noVncDir) },
     {
       name: "React Native WebView",
       text: readFileSync(join(webViewDir, "LICENSE"), "utf8"),
@@ -650,7 +606,6 @@ export function buildMobileLicenses(root = REPO_ROOT): {
 
   const handledOnMobile = new Set<string>([
     ...MOBILE_FONT_PACKAGES.map((font) => font.pkg),
-    "@novnc/novnc",
     "react-native-webview",
   ]);
   const mobilePackages = walkRuntimePackages(["apps/mobile", "packages/core"], root, {
@@ -742,13 +697,13 @@ export function buildThirdPartyNoticesMarkdown(root = REPO_ROOT): string {
 
   lines.push("## Embedded fonts and shipped runtime libraries", "");
   lines.push(
-    "- **Desktop and web builds:** [`apps/desktop/src/renderer/public/third-party-notices.txt`](apps/desktop/src/renderer/public/third-party-notices.txt) carries the notices for Figtree and JetBrains Mono (SIL OFL 1.1), pdf.js (Apache-2.0), noVNC (MPL-2.0, including its bundled DES cipher and pako notices), highlight.js (BSD-3-Clause), ported code, third-party marks, and every bundled runtime npm package. Packaged Electron builds also include `LICENSE.electron.txt` and `LICENSES.chromium.html` beside the app binary.",
+    "- **Desktop and web builds:** [`apps/desktop/src/renderer/public/third-party-notices.txt`](apps/desktop/src/renderer/public/third-party-notices.txt) carries the notices for Figtree and JetBrains Mono (SIL OFL 1.1), pdf.js (Apache-2.0), highlight.js (BSD-3-Clause), ported code, third-party marks, and every bundled runtime npm package. Packaged Electron builds also include `LICENSE.electron.txt` and `LICENSES.chromium.html` beside the app binary.",
   );
   lines.push(
     "- **Engine packages:** [`packages/engine/third-party-notices.txt`](packages/engine/third-party-notices.txt) carries the notices for every runtime npm package bundled into the engine. Each engine package ships it as `LICENSES/THIRD-PARTY-NOTICES.txt`.",
   );
   lines.push(
-    "- **iPhone builds:** [`apps/mobile/src/font-licenses.ts`](apps/mobile/src/font-licenses.ts) carries the full SIL OFL 1.1 texts for Figtree and JetBrains Mono, noVNC, React Native WebView, ported code, and bundled mobile runtime libraries, displayed under **Settings** → **Licenses**.",
+    "- **iPhone builds:** [`apps/mobile/src/font-licenses.ts`](apps/mobile/src/font-licenses.ts) carries the full SIL OFL 1.1 texts for Figtree and JetBrains Mono, React Native WebView, ported code, and bundled mobile runtime libraries, displayed under **Settings** → **Licenses**.",
   );
   lines.push(
     "- **Website:** [`site/fonts/OFL.txt`](site/fonts/OFL.txt) carries the SIL OFL 1.1 license for Figtree served on clawtrate.dev.",

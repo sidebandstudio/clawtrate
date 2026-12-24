@@ -3,7 +3,7 @@
 // holds the paired session and answers these; a window only says what was pressed.
 
 import type { JoinWait } from "./joining.ts";
-import type { KeyMissing } from "./phone-wifi.ts";
+import type { KeyMissing, MarkMissing } from "./phone-wifi.ts";
 import type { ConnectionState, KeyFound } from "./types.ts";
 
 /**
@@ -90,6 +90,17 @@ export const connectionEnded = ({
     engine.offer === "computer-removed" ||
     // The error is another computer's while that one is in use.
     (error?.code === "DEVICE_SESSION_ENDED" && !otherComputer?.current));
+
+/**
+ * The engine let this device in and lets it do nothing, as its last welcome said: its owner hasn't
+ * marked it as theirs yet. One whose session ended is refused instead.
+ */
+export const waitsForMark = ({
+  engine,
+  hello,
+  scopes,
+}: Pick<ConnectionState, "engine" | "hello" | "scopes">): boolean =>
+  engine === true && hello > 0 && scopes.length === 0;
 
 /** What a screen drew of the background engine when the person pressed one of its buttons. */
 export type BackgroundEngineDrawn = Pick<BackgroundEngine, "state" | "offer" | "app">;
@@ -202,9 +213,18 @@ export type OtherComputerAnswer =
  * port another program holds, which keeps the engine off the local network.
  */
 export type OtherComputerPhoneCode =
-  | { kind: "made"; link: string; expiresAtMs: number; host?: string; codeId?: string }
+  | {
+      kind: "made";
+      link: string;
+      expiresAtMs: number;
+      host?: string;
+      codeId?: string;
+      /** As `PhoneWifiCode` has it. */
+      waitsForMark?: true;
+    }
   | KeyMissing
   | { kind: "port-taken"; port: number }
+  | MarkMissing
   | { kind: "failed" }
   | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }
   | { kind: "refused"; state: "phone-code-failed"; at: "status" | "pair" };

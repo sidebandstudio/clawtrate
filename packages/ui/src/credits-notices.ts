@@ -30,7 +30,7 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
         url: "https://github.com/openclaw/openclaw",
         license: "MIT",
         credit:
-          "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.",
+          "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.",
       },
       {
         name: "T3 Code",
@@ -44,13 +44,6 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
   {
     title: "Viewers, parsers, and cryptography",
     items: [
-      {
-        name: "noVNC",
-        url: "https://github.com/novnc/noVNC",
-        license: "MPL-2.0",
-        credit:
-          "The noVNC authors build the VNC viewer used to watch and control a computer from the iPhone app, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).",
-      },
       {
         name: "pdf.js",
         url: "https://github.com/mozilla/pdf.js",
@@ -165,7 +158,6 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     license: "MIT",
     sourceUrl: "https://github.com/openclaw/openclaw",
     packages: [
-      "packages/core/src/desktop.ts (src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6))",
       "packages/engine/src/tools/computer.ts (extensions/cua-computer/src/actions.ts (v2026.12.2))",
       "packages/engine/src/mac/driver.ts (CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2))",
       "packages/engine/src/mac/host.ts (extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2))",

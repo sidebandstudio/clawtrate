@@ -48,9 +48,12 @@ import {
   setNewBotsStart,
   setRunTimeLimit,
 } from "../src/tools/change-setting.ts";
+import { setMacAccess } from "../src/tools/mac-access.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { notGivenTo } from "../src/tools/server.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
+import type { From } from "../src/turns/speaker.ts";
+import { TURN_LIMIT_DEFAULT_MINUTES } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { commandScope } from "../src/wire/scopes.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
@@ -149,10 +152,10 @@ function setting({
     own.close();
   };
   let at = 1000;
-  const commit = (kind: string, payload: Record<string, unknown>) =>
-    record.commit({ id: randomUUID(), kind, payload, at: ++at });
-  const ok = (kind: string, payload: Record<string, unknown>) => {
-    const result = commit(kind, payload);
+  const commit = (kind: string, payload: Record<string, unknown>, from?: From) =>
+    record.commit({ id: randomUUID(), kind, payload, at: ++at, ...(from && { from }) });
+  const ok = (kind: string, payload: Record<string, unknown>, from?: From) => {
+    const result = commit(kind, payload, from);
     expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
     return result;
   };
@@ -163,9 +166,9 @@ function setting({
   ok("task.main.check", {});
   /** The task the tool is called in: Ada's main chat, or the one a routine's run went to. */
   let taskId = record.view((state) => state.mainTask("ada")!.id);
-  /** The run a person's own message in Ada's main chat began; its id. */
-  const asked = () => {
-    ok("message.send", { taskId, text: "Start new Codex bots on Work." });
+  /** The run a person's own message in Ada's main chat began, `from`'s with a team; its id. */
+  const asked = (from?: From) => {
+    ok("message.send", { taskId, text: "Start new Codex bots on Work." }, from);
     const turnId = record.snapshot(taskId).turns.at(-1)!.id;
     ok("turn.begin", { turnId });
     return turnId;
@@ -1060,6 +1063,62 @@ describe("#3873: a bot changes its own access", () => {
       expect(await again(s, "/bots/ada/notes.md")).toBe(
         `Ada asks again before changing notes.md once Ask before changes is on.${TOLD}`,
       );
+    });
+
+    it("#4443: with a team, words that aren't the owner's are told so before anything is looked up, so a miss of ask_again holds nothing of the list, and the owner's own still get it", async () => {
+      const s = setting();
+      const first = s.asked();
+      always(s, first, PUSH);
+      always(s, first, { kind: "file_change", paths: ["/bots/ada/notes.md"] });
+      s.ended(first);
+      s.write(
+        "INSERT INTO people (id, name, role, added_at) VALUES ('sam', 'sam', 'member', 0), ('kit', 'kit', 'manager', 0)",
+      );
+      const before = ada(s);
+      const calls: [Tool, Record<string, unknown>, string][] = [
+        // Not on the list, and on it.
+        [askAgain, { action: "git status" }, "asks-again"],
+        [askAgain, { action: "git push" }, "asks-again"],
+        // No such bot, and as it is already.
+        [setMessagesFrom, { on: false, bot: "Nobody" }, "messages-from"],
+        [setMessagesFrom, { on: true, bot: "Kit" }, "messages-from"],
+        [setReadsAboutYou, { on: true }, "reads-about-you"],
+        // No such name, and one there is.
+        [askBeforeEachUse, { name: "none" }, "asks-first"],
+        [askBeforeEachUse, { name: "message_bot" }, "asks-first"],
+        [setMacAccess, { without_asking: false }, "uses-mac"],
+        // No such subscription, and as it is already.
+        [setNewBotsStart, { agent: "codex", subscription: "none" }, "new-bots-start"],
+        [setNewBotsStart, { agent: "codex", subscription: "codex" }, "new-bots-start"],
+        [renameSubscription, { subscription: "none", name: "Client" }, "subscription-name"],
+        [removeSubscription, { subscription: "none" }, "subscription-removed"],
+        [setRunTimeLimit, { minutes: TURN_LIMIT_DEFAULT_MINUTES }, "turn-limit"],
+      ];
+      for (const from of [
+        { allowed: "operate", owner: false, person: "sam" },
+        { allowed: "manage", owner: false, person: "kit" },
+      ] as const) {
+        const turnId = s.asked(from);
+        for (const [tool, input, of] of calls)
+          expect(await s.call(tool, input), `${from.person}: ${tool.name}`).toEqual({
+            refused: settingNotTheOwner(SETTINGS[of]!.place),
+          });
+        // Nor that the bot has no Mac here, as while it works on another machine.
+        s.write("UPDATE bots SET works_on = 'elsewhere' WHERE id = 'ada'");
+        expect(await s.call(setMacAccess, { without_asking: false }), from.person).toEqual({
+          refused: settingNotTheOwner(SETTINGS["uses-mac"]!.place),
+        });
+        s.write("UPDATE bots SET works_on = NULL WHERE id = 'ada'");
+        s.ended(turnId);
+      }
+      expect(s.cards).toEqual([]);
+      expect(ada(s)).toEqual(before);
+      s.asked({ allowed: "owner", owner: true });
+      expect(await again(s, "git status")).toEqual({
+        refused:
+          "That isn't on what you do without asking. Nothing was changed. On it: " +
+          '"git push", "/bots/ada/notes.md".',
+      });
     });
 
     it("#3873: Undo of an action a rule has come to stop says only that it is back on the list", async () => {

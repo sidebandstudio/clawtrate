@@ -1,7 +1,7 @@
 // What a request is for, on the iPhone's card. To open a web page or to search the web (#4904): the
 // card names the site and shows the address, whole in Details, and keeps it once answered. To run a
-// command (#4918): the card shows its start while it waits. The card is the engine client's own fold
-// of a made-up request.
+// command (#4918): the card shows its start while it waits, under what the bot says it is for (#5255).
+// The card is the engine client's own fold of a made-up request.
 import { initialState } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
@@ -116,6 +116,12 @@ async function drawn(
         }),
       ),
     most: (id: string) => named(id)[0]?.props.numberOfLines,
+    colour: (id: string) => Object.assign({}, ...[named(id)[0]?.props.style].flat()).color,
+    /** Which of `ids` the card draws, top to bottom. */
+    order: (...ids: string[]) =>
+      view!.root
+        .findAll((node) => typeof node.type === "string" && ids.includes(node.props.testID))
+        .map((node) => node.props.testID as string),
     label: (id: string) => named(id)[0]?.props.accessibilityLabel,
     details: () =>
       act(async () => named("approval-details")[0]!.props.onPress({ nativeEvent: {} })),
@@ -172,7 +178,7 @@ describe("#4918: a command on iPhone", () => {
     ...(reason && { reason }),
   });
 
-  it("#4918: the card shows the command over the bot's description, three lines at most, and all of it in Details", async () => {
+  it("#4918: the card shows the command under the bot's description, three lines at most, and all of it in Details", async () => {
     const command = `sort -u ${"beds.csv ".repeat(200)}`.trim();
     const card = await drawn(runs(command, "Sorts the beds."), command);
     expect(card.text("approval-title")).toBe("Run a command");
@@ -210,6 +216,69 @@ describe("#4918: a command on iPhone", () => {
     expect(answered.text("approval-call")).toBe(command);
     const change = await drawn({ kind: "file_change", paths: ["beds.csv"] }, "Write: beds.csv");
     expect(change.text("approval-asked")).toBeUndefined();
+  });
+});
+
+describe("#5255: what a command is for, on iPhone", () => {
+  const COMMAND = "df -h /srv";
+  const REASON = "To see how full the disks are.";
+  const LONG = `${REASON}${" It goes disk by disk, so nothing is missed.".repeat(20)}`;
+  const PARTS = ["approval-title", "approval-reason", "approval-asked", "approval-approve"];
+  const runs = (reason?: string): RequestAction => ({
+    kind: "command",
+    command: COMMAND,
+    ...(reason && { reason }),
+  });
+  const { c } = themeFor("dark");
+
+  it("#5255: a command's card says what it is for first, in the text's own colour, then shows the command", async () => {
+    const card = await drawn(runs(REASON), `${REASON}\n${COMMAND}`);
+    expect(card.order(...PARTS)).toEqual(PARTS);
+    expect(card.colour("approval-reason")).toBe(c.text);
+  });
+
+  it("#5255: a website's card and a file change's card keep the reason under what they ask", async () => {
+    const address = "https://example.com/beds";
+    const web: RequestAction = { kind: "tool", tool: "WebFetch", exact: true, reason: REASON };
+    const page = await drawn(web, `WebFetch: ${address}`);
+    expect(page.order(...PARTS)).toEqual([
+      "approval-title",
+      "approval-asked",
+      "approval-reason",
+      "approval-approve",
+    ]);
+    expect(page.colour("approval-reason")).toBe(c["text-muted"]);
+    const files: RequestAction = { kind: "file_change", paths: ["beds.csv"], reason: REASON };
+    const change = await drawn(files, "Write: beds.csv");
+    expect(change.order(...PARTS, "approval-details")).toEqual([
+      "approval-title",
+      "approval-reason",
+      "approval-details",
+      "approval-approve",
+    ]);
+    expect(change.colour("approval-reason")).toBe(c["text-muted"]);
+    // Only a command's card moves it.
+    expect((await drawn(runs(REASON), COMMAND)).order(...PARTS)).toEqual(PARTS);
+  });
+
+  it("#5255: a command without a reason shows the command under its title, and Details only the call", async () => {
+    const card = await drawn(runs(), COMMAND);
+    expect(card.order(...PARTS)).toEqual(["approval-title", "approval-asked", "approval-approve"]);
+    await card.details();
+    expect(card.text("approval-reason-whole")).toBeUndefined();
+    expect(card.text("approval-call")).toBe(COMMAND);
+    // With one, the reason leads.
+    expect((await drawn(runs(REASON), COMMAND)).order(...PARTS)).toEqual(PARTS);
+  });
+
+  it("#5255: a long reason is cut after three lines, and Details has all of it", async () => {
+    const card = await drawn(runs(LONG), `${LONG}\n${COMMAND}`);
+    expect(card.most("approval-reason")).toBe(3);
+    expect(card.text("approval-reason-whole")).toBeUndefined();
+    await card.details();
+    expect(card.text("approval-reason-whole")).toBe(LONG);
+    expect(card.most("approval-reason-whole")).toBeUndefined();
+    expect(card.text("approval-call")).toBe(COMMAND);
   });
 });
 

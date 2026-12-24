@@ -1,7 +1,7 @@
 // The offers of a conversation's answers, kept from one drawing to the next (#4223): only an answer
 // that something changed for is looked at again. The conversation is made up.
 
-import { quoteTitle, type TranscriptItem } from "@clawtrate/core";
+import { MAX_HISTORY_FILES, quoteTitle, type TranscriptItem } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { citedAnswers } from "../src/work/cited-answers.ts";
 import { citedPlace, loadedFiles } from "../src/work/cited-place.ts";
@@ -96,5 +96,17 @@ describe("a conversation drawn again", () => {
     const older = drawn()(items, runs, false);
     expect(older.looked).toHaveLength(3);
     expect(older.cited[0]).toMatchObject({ check: true, before: "q1" });
+  });
+
+  it("#5262: with as many files as a conversation holds, an older one is looked for, never said to be gone", () => {
+    const { items, runs } = answered(1);
+    const others = Array.from({ length: MAX_HISTORY_FILES }, (_, n) => hands(`o${n}`, `${n}.png`));
+    // The oldest file was left out as the conversation was cut to its newest.
+    const cut = [...others, ...items.slice(1)];
+    expect(drawing()(cut, runs).cited).toMatchObject([
+      { kind: "open", name: "report.csv", handed: null, check: true, before: "q1" },
+    ]);
+    // With one fewer nothing was left out: it is gone.
+    expect(drawing()(cut.slice(1), runs).cited).toEqual([{ kind: "not-here", name: "report.csv" }]);
   });
 });

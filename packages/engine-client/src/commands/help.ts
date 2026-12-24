@@ -13,6 +13,7 @@ import {
   type HelpState,
   type HelpSubject,
 } from "@clawtrate/core";
+import { programNameOf } from "@clawtrate/engine/subscription-name";
 import type { FailureKind, HelpAnswer, HelpProgram } from "@clawtrate/engine/wire";
 import { NotAvailable } from "../errors.ts";
 import { AGENT_NAMES } from "../fold/agent-names.ts";
@@ -39,6 +40,8 @@ export interface HelpViewer {
   computer: string;
   /** The connection may change bots and the engine (`manage`). */
   manage: boolean;
+  /** The engine's computer isn't theirs to change (`cantRunComputer`): no sign-in and no install. */
+  cantRunComputer?: true;
   /** The owner's own app (`owner`): only it confirms a moved folder. */
   owner: boolean;
 }
@@ -53,10 +56,11 @@ const engineComputer = ({
     : computer;
 
 export const helpViewer = (
-  connection: Pick<ConnectionState, "computer" | "canManage" | "scopes">,
+  connection: Pick<ConnectionState, "computer" | "canManage" | "cantRunComputer" | "scopes">,
 ): HelpViewer => ({
   computer: engineComputer(connection),
   manage: connection.canManage,
+  ...(connection.cantRunComputer && { cantRunComputer: true }),
   owner: connection.scopes.includes("owner"),
 });
 
@@ -133,6 +137,8 @@ function programCheck(
 ): HelpCheck {
   const name = AGENT_NAMES[agent];
   const { computer, manage } = viewer;
+  const repairs = manage && viewer.cantRunComputer !== true;
+  const instead = manage ? fixOn(computer) : NOT_YOURS;
   const found = version === undefined ? "" : ` The engine found version ${version}.`;
   switch (state) {
     case "ready":
@@ -152,7 +158,7 @@ function programCheck(
           "Bots on it can't answer until it's signed in.",
           LOOK_SOURCE,
         ),
-        ...repair("sign-in", manage, NOT_YOURS, account),
+        ...repair("sign-in", repairs, instead, account),
       };
     case "not-found":
       return {
@@ -163,7 +169,7 @@ function programCheck(
           "Bots on it can't answer until it is.",
           LOOK_SOURCE,
         ),
-        ...repair("install", manage, NOT_YOURS, account),
+        ...repair("install", repairs, instead, account),
       };
     case "looking":
       return check(
@@ -212,7 +218,12 @@ function subscriptionCheck(
       ),
       ...change,
     };
-  const { name, homeChanged, out } = subscription;
+  const { id, homeChanged, out } = subscription;
+  // Its one name, as Providers and `check_bot` have it: the agent's own goes by its program.
+  const name =
+    agent === undefined
+      ? subscription.name
+      : programNameOf(agent, id === agent ? null : subscription.name);
   if (homeChanged)
     return {
       ...check(
@@ -224,7 +235,7 @@ function subscriptionCheck(
       ),
       // Only the owner's own app confirms a folder; someone who manages does it on that computer.
       ...(viewer.owner && agent !== undefined
-        ? { fix: "confirm-folder" as const, account: `${agent}:${subscription.id}` }
+        ? { fix: "confirm-folder" as const, account: `${agent}:${id}` }
         : { instead: viewer.manage ? fixOn(viewer.computer) : NOT_YOURS }),
     };
   if (out !== null)

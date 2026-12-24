@@ -126,6 +126,7 @@
       - paragraph: Can you check the backup log from last night too?
     - paragraph: Claude Code is used up until 7:20 PM.
     - button "View in Providers"
+    - button "Get help"
     - status
   - button "Attach files"
   - textbox "Message Otto"

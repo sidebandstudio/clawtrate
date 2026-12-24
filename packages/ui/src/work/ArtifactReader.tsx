@@ -32,15 +32,7 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { stampTime } from "../format.ts";
 import { OpenablePicture, type PicturePlace } from "../PictureViewer.tsx";
 import { reopenedView } from "../zoom.ts";
-import {
-  BackIcon,
-  CollapseIcon,
-  CompareIcon,
-  CopyIcon,
-  DownloadIcon,
-  ExpandIcon,
-  MoreIcon,
-} from "../icons.tsx";
+import { BackIcon, CompareIcon, CopyIcon, DownloadIcon, MoreIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import type { Root as MarkdownRoot } from "mdast";
 import { Markdown } from "../Markdown.tsx";
@@ -68,7 +60,6 @@ import { useCopyForm } from "./copy-form.ts";
 import { parseOffThread, readMarkdownPhase } from "./markdown-preview.ts";
 import { downloadBytes, saveHandedFile, type DownloadOutcome } from "./download.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
-import { currentReadingAsk, setReadingAsk } from "./reading-ask.ts";
 import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./ReadingBar.tsx";
 import { currentRow, type ReaderPlace } from "./reader-steps.ts";
 import type { Step } from "./ReaderSteps.tsx";
@@ -119,6 +110,7 @@ import {
   type ShownAs,
 } from "./read-places.ts";
 
+import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
 import type { ArtifactRequest } from "./artifact-request.ts";
 export { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 
@@ -427,12 +419,6 @@ export function ArtifactReader({
   const [pdfPlace, setPdfPlace] = useState<"head" | "row">("head");
   // Where the page indicator goes when the head has room for it (`PdfPages` puts it there).
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  // The reading view: its strip of pages, closed at first; the page on screen, for the composer's
-  // chip; and where the conversation's composer floats over it.
-  const [stripOpen, setStripOpen] = useState(false);
-  const [page, setPage] = useState(0);
-  const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
-  if (!wide && stripOpen) setStripOpen(false);
   // The content's own digest, so a changed file of the same length doesn't take its place (F-634).
   const version = useMemo(() => (content ? contentDigest(content.data) : null), [content]);
   // A PDF reopens at the zoom it was read at, for the same content (F-634): set as its content
@@ -519,6 +505,32 @@ export function ArtifactReader({
     bodyRef: comparing ? compareRef : bodyRef,
     headingRef,
   });
+  // The reading view: the conversation's own composer floats over the file and asks about it.
+  const { taskKey, openedOn } = request;
+  const place = useMemo(
+    () => ({ gatewayId: openedOn.gatewayId, taskKey }),
+    [openedOn.gatewayId, taskKey],
+  );
+  const asked = useMemo(
+    (): ReadingFile | null =>
+      content && {
+        key: `${file.messageId ?? ""}:${file.artifactId ?? ""}:${file.name}`,
+        name: file.name,
+        type: file.mimeType ?? "application/octet-stream",
+        data: content.data,
+      },
+    [content, file],
+  );
+  const whole = useReadingView({
+    bridge,
+    wide,
+    onWide,
+    rootRef,
+    bodyRef,
+    place,
+    file: asked,
+    paged: isPdf,
+  });
   const pdfOpen = tools.pdf?.open ?? null;
   const pdfField = tools.pdf?.fieldRef ?? null;
   const pdfClose = tools.pdf?.onClose ?? null;
@@ -550,74 +562,17 @@ export function ArtifactReader({
         pdfOpen !== null && pdfField && pdfClose
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
           : null,
-      reading: wide ? { stripOpen, onCount: () => setStripOpen((open) => !open) } : null,
-      onPage: setPage,
+      reading: whole.pages,
+      onPage: whole.onPage,
       onPlace: setPdfPlace,
     }),
-    [zoom, slot, version, request, pdfOpen, pdfField, pdfClose, wide, stripOpen],
+    [zoom, slot, version, request, pdfOpen, pdfField, pdfClose, whole.pages, whole.onPage],
   );
   // A selection here is quoted in the message field of the task the file belongs to.
-  const { taskKey, openedOn } = request;
-  const place = useMemo(
-    () => ({ gatewayId: openedOn.gatewayId, taskKey }),
-    [openedOn.gatewayId, taskKey],
-  );
   // Asking keeps the person with the file (#3864): in the whole window the conversation's own
   // composer floats over the file, and the passage waits in it there.
   const asking = useAskAboutThis({ bridge, bodyRef, title: file.name, place, announce });
   const { action: ask, ask: askQuote } = alone ? { action: null, ask: null } : asking;
-
-  // The reading view's ask for the chat's composer: this file, the page on screen for a kind with
-  // pages, and the file handed to the host as a chosen file is when a message goes.
-  const paged = content?.body === "pdf";
-  useEffect(() => {
-    if (!wide || !content) {
-      setReadingAsk(null);
-      return;
-    }
-    const now = currentReadingAsk();
-    setReadingAsk({
-      gatewayId: openedOn.gatewayId,
-      taskKey,
-      page: paged ? page + 1 : null,
-      chip: now && now.taskKey === taskKey ? now.chip : true,
-      file: {
-        key: `${file.messageId ?? ""}:${file.artifactId ?? ""}:${file.name}`,
-        name: file.name,
-        type: file.mimeType ?? "application/octet-stream",
-        bytes: content.data.byteLength,
-      },
-      attach: () =>
-        bridge.attach({
-          name: file.name,
-          type: file.mimeType ?? "application/octet-stream",
-          data: content.data.slice().buffer,
-        }),
-      onSent: () => onWide(false, true),
-      slot: composerSlot,
-    });
-  }, [wide, content, paged, page, taskKey, openedOn.gatewayId, bridge, file, onWide, composerSlot]);
-  useEffect(() => () => setReadingAsk(null), []);
-  // The view's file has focus when it shows with none (its opener has gone, and a step to the next
-  // file is a new reader), so its keys, Escape among them, work at once: the reader while the file
-  // loads, then the file.
-  useEffect(() => {
-    if (!wide) return;
-    const at = document.activeElement;
-    if (!at || at === document.body || at === rootRef.current)
-      (bodyRef.current ?? rootRef.current)?.focus({ preventScroll: true });
-  }, [wide, content]);
-  // Closing the view returns to the pane, with focus on what opened it.
-  const wasWide = useRef(wide);
-  useEffect(() => {
-    if (wasWide.current && !wide) {
-      const opener = document.querySelector<HTMLElement>('[data-testid="artifact-wide"]');
-      const lost = document.activeElement === document.body || !document.activeElement;
-      if (opener && (lost || opener.closest(".artifact-reader")?.contains(document.activeElement)))
-        opener.focus();
-    }
-    wasWide.current = wide;
-  }, [wide]);
 
   const { copied, copy: copyNow } = useCopied();
   const copy = async () => {
@@ -773,18 +728,7 @@ export function ArtifactReader({
                 return;
               }
             }
-            // Escape closes the strip of pages first, then gives the window back; Back is the next.
-            if (event.key === "Escape" && wide && stripOpen) {
-              event.preventDefault();
-              event.stopPropagation();
-              setStripOpen(false);
-              return;
-            }
-            if (event.key === "Escape" && wide) {
-              event.preventDefault();
-              event.stopPropagation();
-              onWide(false);
-            }
+            whole.onEscape(event);
           }}
         >
           <ArtifactView
@@ -820,7 +764,7 @@ export function ArtifactReader({
             tools={tools}
             steps={steps}
             reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
-            composerSlot={setComposerSlot}
+            composerSlot={whole.composerSlot}
             {...(canCompare ? { onCompare: startCompare } : {})}
             compare={
               comparing && content?.preview ? (
@@ -939,19 +883,7 @@ export function ArtifactView({
   /** The file's name in the head, which names its preview: "<name>, region". */
   const nameId = `artifact-name-${useId()}`;
   const content = phase.status === "content" ? phase : null;
-  // The head's width, so its actions fold into More as room runs out (`head-fold.ts`).
-  const [headWidth, setHeadWidth] = useState<number | null>(null);
-  const headObserver = useRef<ResizeObserver | null>(null);
-  const headRef = useCallback((head: HTMLDivElement | null) => {
-    headObserver.current?.disconnect();
-    headObserver.current = null;
-    if (!head) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setHeadWidth(Math.round(entry?.contentRect.width ?? head.clientWidth)),
-    );
-    observer.observe(head);
-    headObserver.current = observer;
-  }, []);
+  const { headRef, headWidth } = useHeadWidth();
   const pdf = content?.body === "pdf" && pdfZoom ? pdfZoom : null;
   // In a narrow viewer a PDF's page field and zoom stand in the bar under its pages, where they
   // act: the head holds neither, and neither is folded into More.
@@ -961,13 +893,7 @@ export function ArtifactView({
     (pdf && pdfControls.includes("page")) ||
     (!pdf && pdfZoom && (content?.pptx?.slides.length ?? 0) > 1);
   const headActions: HeadItem[] = [];
-  if (paged)
-    headActions.push({
-      id: "page",
-      width: 96,
-      node: <span className="pdf-where-slot" ref={onPdfSlot} />,
-      entries: [],
-    });
+  if (paged && onPdfSlot) headActions.push(headItems.page(onPdfSlot));
   if (tools?.outline)
     headActions.push({
       id: "outline",
@@ -975,13 +901,7 @@ export function ArtifactView({
       node: tools.outline,
       entries: [{ kind: "item", label: "Outline", onSelect: tools.startOutline }],
     });
-  if (tools?.find)
-    headActions.push({
-      id: "find",
-      width: 36,
-      node: tools.find,
-      entries: [{ kind: "item", label: FIND_NAME, onSelect: tools.start }],
-    });
+  if (tools?.find) headActions.push(headItems.find(tools));
   if (onCompare)
     headActions.push({
       id: "compare",
@@ -1001,24 +921,7 @@ export function ArtifactView({
       ),
       entries: [{ kind: "item", label: COMPARE_WORDS.action, onSelect: onCompare }],
     });
-  if (content || savesByIds)
-    headActions.push({
-      id: "download",
-      width: 36,
-      node: (
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label={`Save ${name}`}
-          title="Save"
-          onClick={onDownload}
-        >
-          <DownloadIcon />
-        </button>
-      ),
-      entries: [{ kind: "item", label: "Save", onSelect: onDownload }],
-    });
+  if (content || savesByIds) headActions.push(headItems.save(name, onDownload));
   if (content?.text != null)
     headActions.push({
       id: "copy",
@@ -1039,51 +942,18 @@ export function ArtifactView({
       ),
       entries: [{ kind: "item", label: "Copy text", onSelect: onCopy }],
     });
-  if (pdf && pdfControls.includes("zoom")) {
-    const out = zoomOut(pdfScale);
-    const into = zoomIn(pdfScale);
-    headActions.push({
-      id: "zoom",
-      width: 124,
-      node: <ZoomGroup zoom={pdf} scale={pdfScale} />,
-      entries: [
-        {
-          kind: "item",
-          label: "Zoom out",
-          disabled: out === null,
-          onSelect: () => out !== null && pdf.onZoom(out),
-        },
-        { kind: "item", label: "Fit width", onSelect: () => pdf.onZoom("fit") },
-        {
-          kind: "item",
-          label: "Zoom in",
-          disabled: into === null,
-          onSelect: () => into !== null && pdf.onZoom(into),
-        },
-      ],
-    });
-  }
-  const wideName = wide ? "Show beside the conversation" : "Show in the whole window";
-  const downloadButton = (content || savesByIds) && (
-    <button
-      type="button"
-      className="icon-button"
-      data-variant="quiet"
-      aria-label={`Save ${name}`}
-      title="Save"
-      onClick={onDownload}
-    >
-      <DownloadIcon />
-    </button>
-  );
+  if (pdf && pdfControls.includes("zoom")) headActions.push(headItems.zoom(pdf, pdfScale));
+  const downloadButton = (content || savesByIds) && <SaveButton name={name} onSave={onDownload} />;
   const top = reading ? (
     <ReadingBar
       creature={reading.creature}
       bot={bot}
       title={name}
-      facts={factRows(factsOf(file, phase), sentAt, undefined, bot)}
-      onShowInChat={onShowInChat}
-      steps={reading.steps}
+      pill={{
+        facts: factRows(factsOf(file, phase), sentAt, undefined, bot),
+        onShowInChat,
+        steps: reading.steps,
+      }}
       slot={(pdf || paged) && onPdfSlot ? onPdfSlot : null}
       find={tools?.find ?? null}
       zoom={pdf ? <ZoomGroup zoom={pdf} scale={pdfScale} /> : null}
@@ -1116,20 +986,7 @@ export function ArtifactView({
             {!alone &&
               (phase.status === "loading" ||
                 (phase.status === "failed" && !phase.gone) ||
-                (content && content.body !== "none")) && (
-                <button
-                  type="button"
-                  className="icon-button"
-                  data-variant="quiet"
-                  aria-label={wideName}
-                  aria-pressed={wide}
-                  title={wide ? `${wideName} (Esc)` : wideName}
-                  onClick={() => onWide(!wide)}
-                  data-testid="artifact-wide"
-                >
-                  {wide ? <CollapseIcon /> : <ExpandIcon />}
-                </button>
-              )}
+                (content && content.body !== "none")) && <WideButton wide={wide} onWide={onWide} />}
           </div>
           {/* Its facts, one press away: what it is, its size, who sent it and when. */}
           <InfoCard id={factsId} block>
@@ -1378,13 +1235,91 @@ function ArtifactFacts({
 }
 
 /** One action of the reader's head: its width inline, and its items in "More" when it folds. */
-type HeadItem = { id: string; width: number; node: ReactNode; entries: MenuEntry[] };
+export type HeadItem = { id: string; width: number; node: ReactNode; entries: MenuEntry[] };
+
+/** Save, in the head and in the reading view's bar. */
+export const SaveButton = ({ name, onSave }: { name: string; onSave: () => void }) => (
+  <button
+    type="button"
+    className="icon-button"
+    data-variant="quiet"
+    aria-label={`Save ${name}`}
+    title="Save"
+    onClick={onSave}
+  >
+    <DownloadIcon />
+  </button>
+);
+
+/** The head's actions a handed-over file and a PDF opened from the Library both have. */
+export const headItems = {
+  /** Where the viewer puts its page field, or a deck its slide field. */
+  page: (slot: (node: HTMLElement | null) => void): HeadItem => ({
+    id: "page",
+    width: 96,
+    node: <span className="pdf-where-slot" ref={slot} />,
+    entries: [],
+  }),
+  find: (tools: ReaderTools): HeadItem => ({
+    id: "find",
+    width: 36,
+    node: tools.find,
+    entries: [{ kind: "item", label: FIND_NAME, onSelect: tools.start }],
+  }),
+  save: (name: string, onSave: () => void): HeadItem => ({
+    id: "download",
+    width: 36,
+    node: <SaveButton name={name} onSave={onSave} />,
+    entries: [{ kind: "item", label: "Save", onSelect: onSave }],
+  }),
+  zoom: (pdf: PdfZoom, scale: number): HeadItem => {
+    const out = zoomOut(scale);
+    const into = zoomIn(scale);
+    return {
+      id: "zoom",
+      width: 124,
+      node: <ZoomGroup zoom={pdf} scale={scale} />,
+      entries: [
+        {
+          kind: "item",
+          label: "Zoom out",
+          disabled: out === null,
+          onSelect: () => out !== null && pdf.onZoom(out),
+        },
+        { kind: "item", label: "Fit width", onSelect: () => pdf.onZoom("fit") },
+        {
+          kind: "item",
+          label: "Zoom in",
+          disabled: into === null,
+          onSelect: () => into !== null && pdf.onZoom(into),
+        },
+      ],
+    };
+  },
+};
+
+/** The head's width, so its actions fold into More as room runs out (`head-fold.ts`). */
+export function useHeadWidth() {
+  const [headWidth, setHeadWidth] = useState<number | null>(null);
+  const observed = useRef<ResizeObserver | null>(null);
+  const headRef = useCallback((head: HTMLDivElement | null) => {
+    observed.current?.disconnect();
+    observed.current = null;
+    if (!head) return;
+    const observer = new ResizeObserver(([entry]) =>
+      setHeadWidth(Math.round(entry?.contentRect.width ?? head.clientWidth)),
+    );
+    observer.observe(head);
+    observed.current = observer;
+  }, []);
+  return { headRef, headWidth };
+}
 
 /**
  * The head's actions: those the room holds, in their order, and the rest in one "More" menu, by
  * the fold rule (`foldHead`): least used first, a PDF's page field and zoom last.
  */
-function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | null }) {
+export function HeadActions({ actions, width }: { actions: HeadItem[]; width: number | null }) {
   const [open, setOpen] = useState<HTMLButtonElement | null>(null);
   // The menu opens under the row below the head ("Show in chat" and the file stepper), covering
   // neither: its top, from the More button's.

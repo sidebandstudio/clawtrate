@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { expect, it, onTestFinished } from "vitest";
 import { clockTime } from "../src/checkins/commands.ts";
 import { CHECK_BOT_WORDS, checkBot } from "../src/tools/check-bot.ts";
-import { createRunChecks } from "../src/tools/run-checks.ts";
+import { createRunChecks, type RunChecks } from "../src/tools/run-checks.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
@@ -47,10 +47,19 @@ function bench({ team = false, bots = "", help = {} as Said, computerName = "" }
   const fails = (turnId: string, failure: Said) =>
     commit("turn.end", { turnId, status: "failed", failureMessage: "No.", ...failure });
   const program = { agent: "codex", state: "ready", canSignIn: false, canInstall: true };
-  const checks = createRunChecks(record);
+  const kept = createRunChecks(record);
+  /** What the runs are held to, for a run in Ada's main task by its turn. */
+  const of = (turnId: string) => ({ taskId: main("ada"), turnId });
+  const checks = {
+    asks: (turnId: string) => kept.asks(of(turnId)),
+    over: (turnId: string) => kept.over(of(turnId)),
+    look: (turnId: string, bot: string) => kept.look(of(turnId), bot),
+    repaired: (turnId: string, touched: Parameters<RunChecks["repaired"]>[1]) =>
+      kept.repaired(of(turnId), touched),
+  };
   const context = (turnId: string) =>
     ({
-      ...{ botId: "ada", taskId: main("ada"), turnId, record, checks },
+      ...{ botId: "ada", taskId: main("ada"), turnId, record, checks: kept },
       signal: new AbortController().signal,
       now: () => clock.at,
       waitsFor: <T>(work: Promise<T>) => work,
