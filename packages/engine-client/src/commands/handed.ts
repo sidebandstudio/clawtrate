@@ -82,8 +82,15 @@ function shownFile(
 const shownIn = (viewer: Viewer, key: string, id: string) =>
   exchangedFile(viewer.client, key, id)?.taskId === key ? key : viewer.mine(key);
 
-/** Each task's whole list as last read, so a Save from it finds a file older than those held. */
+/**
+ * Each task's whole list as last read, and what was found by name since, so a Save finds a file
+ * older than those held.
+ */
 const listed = new WeakMap<EngineClient, Map<string, readonly HandedFile[]>>();
+const keep = (client: EngineClient, key: string, files: readonly HandedFile[]) => {
+  const byTask = listed.get(client) ?? new Map<string, readonly HandedFile[]>();
+  listed.set(client, byTask.set(key, files));
+};
 
 /** At most this many pages of `task.handed` are read for one list: 10,000 files. */
 const MAX_HANDED_PAGES = 50;
@@ -115,8 +122,7 @@ async function handedPages(
 /** Every one of them, kept as last read. */
 async function allHanded(client: EngineClient, key: string): Promise<HandedFile[]> {
   const { files: all } = await handedPages(client, key);
-  const byTask = listed.get(client) ?? new Map<string, readonly HandedFile[]>();
-  listed.set(client, byTask.set(key, all));
+  keep(client, key, all);
   return all;
 }
 
@@ -135,7 +141,7 @@ export function handedForSave(
   fileId: string,
 ): { name: string; size: number; pieces(): AsyncGenerator<Uint8Array> } {
   heldTo(client, stamp);
-  // One of the messages held, else one "Sent in chat" listed from the task's older messages.
+  // One of the messages held, else one listed from the task's older messages.
   const shown = shownFile(client, taskId, fileId);
   const file =
     shown ??
@@ -254,12 +260,20 @@ export const HANDED_COMMANDS = {
     // A list is kept by its task's messages: with no record yet there are none, so it isn't kept.
     const messages = viewer.client.record(key)?.messages;
     if (command.named !== undefined) {
-      const { title, before } = command.named;
-      const asked = messages?.find((message) => message.id === before);
-      const read = asked && (await handedPages(viewer.client, key, asked.ordinal));
-      if (!read?.whole) throw new Error(LIST_FAILED);
-      const files = read.files.map(entryOf).filter((file) => quoteTitle(file.name) === title);
-      return { files: files.slice(0, MAX_HANDED_FILES), total: files.length };
+      const { title, before, until } = command.named;
+      const placeOf = (id?: string) => messages?.find((message) => message.id === id)?.ordinal;
+      const asked = placeOf(before);
+      if (asked === undefined) throw new Error(LIST_FAILED);
+      // With `until` no message held here, the files before `before` are all there is to say.
+      const read = await handedPages(viewer.client, key, Math.max(asked, placeOf(until) ?? asked));
+      if (!read.whole) throw new Error(LIST_FAILED);
+      const found = read.files.filter((file) => quoteTitle(entryOf(file).name) === title);
+      // One sent since `before` counts only beside one sent before it: that one was asked about.
+      const files = found.some((file) => file.ordinal < asked) ? found : [];
+      const kept = listed.get(viewer.client)?.get(key) ?? [];
+      const ids = new Set(kept.map((file) => file.id));
+      keep(viewer.client, key, [...kept, ...files.filter((file) => !ids.has(file.id))]);
+      return { files: files.slice(0, MAX_HANDED_FILES).map(entryOf), total: files.length };
     }
     const known = messages === undefined ? undefined : lists.get(messages);
     if (known !== undefined) return known;
