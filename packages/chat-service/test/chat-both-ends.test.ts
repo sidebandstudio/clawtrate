@@ -716,8 +716,11 @@ describe.each(WAYS)("$name", (way) => {
       "(only you) Maple's computer can't be reached right now, so this won't run. Try again when it's awake.";
     /** The address of a command goes with the engine that had it, and so does the way to post there. */
     const outlives = way.name !== "Discord's command";
-    /** So does the address of a card that "See it" opened, which then stays as it is. */
-    const strands = way.name === "a message at Discord";
+    /** So does the address of what "See it" opened, which then stays as it is. */
+    const strands = (shown: string[]) =>
+      way.name === "a message at Discord"
+        ? shown.filter((line) => line.startsWith("(only you)"))
+        : [];
     /** An answer in the channel, whose person looks at its card. */
     const shows = async (hands: Record<string, string> = {}) => {
       const begun = await begins();
@@ -860,7 +863,7 @@ describe.each(WAYS)("$name", (way) => {
       const home = await ends.cutOff();
       ends.unsticks();
       await ends.start(home);
-      await (outlives ? goes(strands ? [...lines, ...shown] : lines) : waits());
+      await (outlives ? goes([...lines, ...strands(shown)]) : waits());
     });
 
     it.each([
@@ -885,7 +888,7 @@ describe.each(WAYS)("$name", (way) => {
       const home = await ends.cutOff();
       ends.unsticks();
       await ends.start(home);
-      await posted(strands ? [...lines, ...shown] : lines);
+      await posted([...lines, ...strands(shown)]);
     });
   });
 
