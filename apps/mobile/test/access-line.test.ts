@@ -33,10 +33,7 @@ describe("the access line's states", () => {
     expect(accessWords(at(), "Otto")).toEqual({
       lead: "Read-only.",
       rest: " You can follow Otto's work here.",
-      action: "Request access",
     });
-    // Asking needs the gateway: offline, the line only explains.
-    expect(accessWords(at({ status: "reconnecting" }), "Otto")?.action).toBeNull();
   });
 
   it("writes once the connection holds write, offline too while it means to hold it", () => {

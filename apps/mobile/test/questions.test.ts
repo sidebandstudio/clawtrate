@@ -507,7 +507,7 @@ describe("the access line for answering", () => {
     ...extra,
   });
 
-  it("while the connection writes but can't answer, says so in the desktop card's words with Request access", () => {
+  it("while the connection writes but can't answer, says so in the desktop card's words", () => {
     const writes = connection();
     expect(phoneAccess(writes)).toBe("writes");
     expect(accessWords(writes)).toBeNull();
@@ -515,7 +515,6 @@ describe("the access line for answering", () => {
     expect(accessWords(writes, "Otto", "answer")).toEqual({
       lead: "You can read this question but not answer it from this device.",
       rest: "",
-      action: "Request access",
     });
     expect(accessWords(connection({ canAnswer: true }), undefined, "answer")).toBeNull();
   });

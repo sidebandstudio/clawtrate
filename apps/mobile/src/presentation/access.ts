@@ -35,55 +35,30 @@ export function phoneAccess(connection: ConnectionState, need: Need = "write"): 
 export const gatewayOwnsUnread = (connection: ConnectionState) =>
   connection.status === "connected" && connection.canOperate;
 
-export const ACCESS_WORDS = {
-  adminNeeded: "Admin access needed",
-  request: "Request access",
-  again: "Request again",
-  tryAgain: "Try again",
-} as const;
+export const ACCESS_WORDS = { adminNeeded: "Admin access needed" } as const;
 
-export type AccessWords = { lead: string; rest: string; action: string | null };
+export type AccessWords = { lead: string; rest: string };
 
 /** On an engine, the line for a connection that may only read, which asks for nothing. */
 export const ENGINE_READ_ONLY: AccessWords = {
   lead: "Read-only.",
   rest: " To send from this phone, add it again from Clawtrate on your computer.",
-  action: null,
 };
 
 /** Connected to an engine that granted reading but not `operate`, from its scopes. */
 export const engineReadOnly = (connection: ConnectionState) =>
   connection.status === "connected" && !connection.scopes.includes("operate");
 
-/**
- * What the read-only line says, and the request it offers: only while connected, since asking
- * needs the gateway. `botName` names whose work can be followed; Settings names none.
- */
+/** What the read-only line says. `botName` names whose work can be followed; Settings names none. */
 export function accessWords(
   connection: ConnectionState,
   botName?: string,
   need: Need = "write",
   adminFor?: string,
 ): AccessWords | null {
-  const words = wordsFor(
-    connection,
-    botName ? `${botName}'s work` : "your bots' work",
-    need,
-    adminFor,
-  );
-  return words && connection.status !== "connected" ? { ...words, action: null } : words;
-}
-
-function wordsFor(
-  connection: ConnectionState,
-  work: string,
-  need: Need,
-  adminFor?: string,
-): AccessWords | null {
   if (phoneAccess(connection, need) === "writes") return null;
-  // Answering: the desktop card's words, and its one request.
-  if (need === "answer")
-    return { lead: QUESTION_WORDS.readOnly, rest: "", action: ACCESS_WORDS.request };
+  // Answering: the desktop card's words.
+  if (need === "answer") return { lead: QUESTION_WORDS.readOnly, rest: "" };
   if (need === "admin") {
     // Core asks for admin only at a protected address (its approval carries the credential).
     const encrypted = protectedGatewayUrl(connection.gatewayUrl ?? "");
@@ -91,19 +66,16 @@ function wordsFor(
       return {
         lead: encrypted ? `${adminFor} needs admin access.` : ADMIN_NEEDS_PROTECTED,
         rest: "",
-        action: canOperate(connection) && encrypted ? "Request admin access" : null,
       };
     return {
       lead: canOperate(connection) ? `${ACCESS_WORDS.adminNeeded}.` : "Read-only.",
       rest: encrypted
-        ? " Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
+        ? " Creating a bot changes the gateway's settings, which needs admin access."
         : ` Creating a bot changes the gateway's settings, which needs admin access. ${ADMIN_NEEDS_PROTECTED}`,
-      action: canOperate(connection) && encrypted ? "Request admin access" : null,
     };
   }
   return {
     lead: "Read-only.",
-    rest: ` You can follow ${work} here.`,
-    action: ACCESS_WORDS.request,
+    rest: ` You can follow ${botName ? `${botName}'s work` : "your bots' work"} here.`,
   };
 }
