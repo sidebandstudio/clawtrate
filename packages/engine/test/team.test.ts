@@ -2536,6 +2536,41 @@ describe("#3617: what each role may ask for", () => {
       expect(await change(own, phone!.id)).toMatchObject({ ok: true });
   });
 
+  it("#4146: with a team, only the original owner's marked devices are told of the others' marks and take them back", async () => {
+    const e = engine();
+    addPerson(e.db, "noor", "owner");
+    addPerson(e.db, "kit", "manager");
+    const phone = deviceOf(e, null, DEVICES, true);
+    const phoneId = e.record.deviceRows().all()[0]!.id;
+    const laptop = deviceOf(e, null, DEVICES, true);
+    const others = [
+      deviceOf(e, "noor", DEVICES),
+      deviceOf(e, "kit", DEVICES),
+      // One of nobody's yet.
+      deviceOf(e, null, DEVICES),
+    ];
+    const server = await serve(e.record);
+    const told = async (peer: Peer) => {
+      const rows = (await request(peer, "read", "devices.list", {})).value ?? [];
+      return (rows as Frame[]).filter((row) => "mayUnmark" in row).map(({ id }) => id);
+    };
+    const unmark = (peer: Peer) =>
+      request(peer, "call", "device.owner.unmark", { deviceId: phoneId });
+    for (const credential of others) {
+      const { peer } = await welcomed(server.port, { credential });
+      expect(await told(peer)).toEqual([]);
+      expect(await unmark(peer)).toMatchObject({ ok: false });
+    }
+    const its = (await welcomed(server.port, { credential: phone })).peer;
+    const mine = async () =>
+      ((await request(its, "call", "device.owner.get", {})).value as Frame).mine;
+    expect(await mine()).toBe(true);
+    const own = (await welcomed(server.port, { credential: laptop })).peer;
+    expect(await told(own)).toEqual([phoneId]);
+    expect(await unmark(own)).toMatchObject({ ok: true });
+    expect(await told(own)).toEqual([]);
+  });
+
   it("#3617: with no team, a device that may change settings removes and renames any device", async () => {
     const e = engine();
     deviceOf(e, null, DEVICES, true);
