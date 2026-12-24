@@ -18,7 +18,7 @@ import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { until, type Peer } from "../../engine-client/test/engine.ts";
+import { connected, peer, until, type Peer } from "../../engine-client/test/engine.ts";
 import { alone, row, team } from "../../engine-client/test/team.ts";
 import { BridgeProvider, useBridge } from "../src/bridge.tsx";
 import { CANT_ASK_REFUSED } from "../../engine/src/devices/roles.ts";
@@ -29,6 +29,8 @@ import { Menu, type MenuEntry } from "../src/Menu.tsx";
 import { MessageProvider, ThreadView } from "../src/Messages.tsx";
 import { Settings, type SettingsSection } from "../src/Settings.tsx";
 import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
+import { GeneralPage } from "../src/settings/GeneralPage.tsx";
+import { ROUTINES_HOME, RoutinesView } from "../src/routines/RoutinesView.tsx";
 import { PlanLimits } from "../src/settings/UsagePage.tsx";
 import { ShortcutList } from "../src/Shortcuts.tsx";
 import { settingEntries } from "../src/search/SearchPalette.tsx";
@@ -175,6 +177,44 @@ describe("#3617: the sidebar offers each person what they may do", () => {
     const got = await offered(sam, botId, { Mine: own });
     expect(got.newTask).toBe(false);
     expect(got.bot).not.toContain("New task");
+  });
+
+  it("#3617: on a device nobody marked the sidebar offers only to read: no new chat, name, pin, Settle or Delete", async () => {
+    const { address, unmarked, owner, botId, key, own } = await team();
+    await until(owner.client, (state) => row(state, own));
+    const nobody = await peer(address, { credential: unmarked });
+    await connected(nobody.client);
+    await until(nobody.client, (state) => row(state, own));
+    const got = await offered(nobody, botId, { Plan: key, Mine: own });
+    const reads = { menu: ["Mark as unread", "Copy link"], circle: false, renames: false };
+    expect([got.chats.Plan, got.chats.Mine, got.newTask]).toEqual([reads, reads, false]);
+    const every = (await offered(owner, botId, { Plan: key })).bot;
+    expect(every).toContain("New task");
+    expect(got.bot).toEqual(every.filter((each) => each !== "New task"));
+    const routines = ({ client }: Peer) => {
+      const read = { ...client.state.routines, status: "loaded" as const };
+      const state = { ...client.state, routines: read };
+      const page = createElement(RoutinesView, {
+        ...{ state, owner: state.connection.gatewayId, nav: ROUTINES_HOME },
+        ...{ onNav() {}, onClose() {}, onOpenTask() {}, narrow: false, phone: false },
+      });
+      return markup(page, state);
+    };
+    expect(routines(owner)).toContain("New routine");
+    expect(routines(nobody)).not.toContain("New routine");
+    expect(makesBotsSomewhere(nobody.client.state)).toBe(false);
+    // What the bots used is theirs to see.
+    expect(runsBots(nobody.client.state)).toBe(true);
+    const general = ({ client }: Peer) =>
+      markup(
+        createElement(GeneralPage, { announce() {}, aboutYou: null, onOpenAboutYou() {} }),
+        client.state,
+      );
+    expect(general(owner)).toContain('data-testid="turn-limit"');
+    expect(general(nobody)).not.toContain('data-testid="turn-limit"');
+    expect(general(nobody)).toContain(
+      "This device isn't marked as yours, so it can't change this. Mark it in Settings › Computers on",
+    );
   });
 
   it("#3617: a Manager and the owner are offered everything on every chat", async () => {
@@ -520,7 +560,7 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
     expect(buttons(shut)).not.toContain("Tell it now");
   });
 
-  it("#3617: Ask about this is offered only where the chat's bot takes this person's messages", () => {
+  it("#3617: Ask about this is offered only in a chat of this person's whose bot takes their messages", () => {
     const Reader = () => {
       const { ask } = useAskAboutThis({
         bridge: useBridge(),
@@ -532,15 +572,17 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
       return createElement("p", null, ask ? "asks" : "asks nothing");
     };
     const task = { key: KEY, botId: "ada", title: "Plan", status: "idle", updatedAt: T0 } as Task;
-    const read = (of: Partial<Bot>) =>
+    const read = (of: Partial<Bot>, more: Partial<Task> = {}, reads: { onlyReads?: true } = {}) =>
       markup(createElement(Reader), {
         ...initialState,
-        connection: { ...initialState.connection, status: "connected", canOperate: true },
+        connection: { ...initialState.connection, status: "connected", canOperate: true, ...reads },
         bots: [{ ...ADA, ...of }],
-        tasksByBot: { ada: [task] },
+        tasksByBot: { ada: [{ ...task, ...more }] },
       });
     expect(read({})).toContain(">asks<");
     expect(read({ cantChat: true })).toContain(">asks nothing<");
+    expect(read({}, { cantWrite: true, whose: { name: "Sam" } })).toContain(">asks nothing<");
+    expect(read({}, {}, { onlyReads: true })).toContain(">asks nothing<");
   });
 
   it("#3617: someone else's waiting message is named, and offers what this person may do with it", () => {
@@ -567,32 +609,43 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
   });
 });
 
-it("#3617: a bot team opens no chat where its lead takes none of this person's messages", () => {
+it("#3617: a bot team starts no chat where its lead takes none of this person's messages, nor on a device nobody marked, and the chat it has still opens", async () => {
   const team: BotTeam = {
     ...{ id: "t", name: "Trips", goal: null, leadBotId: "ada", example: "Plan a weekend." },
     ...{ revision: 1, route: "lead", chatKey: null },
     members: ["ada", "bo"].map((botId) => ({ botId, role: "" })),
   };
-  const page = (of: Partial<Bot>, other: Partial<Bot> = {}) =>
+  const page = (
+    of: Partial<Bot>,
+    other: Partial<Bot> = {},
+    reads: { onlyReads?: true } = {},
+    chatKey: string | null = null,
+  ) =>
     buttons(
       markup(createElement(BotTeamsSection, { announce() {}, onOpenTask: async () => {} }), {
         ...initialState,
         connection: {
           ...{ ...initialState.connection, status: "connected", engine: true },
           canOperate: true,
+          ...reads,
         },
         bots: [
           { ...ADA, ...of },
           { ...ADA, id: "bo", name: "Bo", ...other },
         ],
-        botTeams: [team],
+        botTeams: [{ ...team, chatKey }],
       }).replaceAll(/<svg[\s\S]*?<\/svg>/g, ""),
     );
   const opens = ["Open chat", "Try in chat"];
   expect(page({})).toEqual(expect.arrayContaining(opens));
   expect(page({}, { cantChat: true })).toEqual(expect.arrayContaining(opens));
-  const shut = page({ cantChat: true });
-  for (const each of opens) expect(shut).not.toContain(each);
+  for (const shut of [page({ cantChat: true }), page({}, {}, { onlyReads: true })])
+    for (const each of opens) expect(shut).not.toContain(each);
+  for (const shut of [
+    page({ cantChat: true }, {}, {}, "t9"),
+    page({}, {}, { onlyReads: true }, "t9"),
+  ])
+    expect(shut.filter((each) => opens.includes(each))).toEqual(["Open chat"]);
 });
 
 it("#3617: an engine with no bots says who can make the first one to who can't, and offers them no New bot", async () => {

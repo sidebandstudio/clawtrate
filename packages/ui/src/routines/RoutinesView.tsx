@@ -59,6 +59,7 @@ import {
   TrashIcon,
 } from "../icons.tsx";
 import { BotFiles } from "../BotFiles.tsx";
+import { editorEntry } from "../others-chat-words.ts";
 import { Pictures } from "../Pictures.tsx";
 import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -1089,17 +1090,21 @@ export function RoutinesView({
       },
     });
     return [
-      item("Edit routine", <EditIcon />, () => edit({ mode: "edit", routine })),
-      {
-        kind: "item",
-        label: routine.enabled ? "Run now" : "Run once now",
-        icon: <RunIcon />,
-        note: "Sends its instruction to the bot now, for real.",
-        onSelect: () => {
-          setMenu(null);
-          void actions.runNow(routine);
-        },
-      },
+      item(editorEntry(routine), <EditIcon />, () => edit({ mode: "edit", routine })),
+      ...(routine.cantReword
+        ? []
+        : [
+            {
+              kind: "item" as const,
+              label: routine.enabled ? "Run now" : "Run once now",
+              icon: <RunIcon />,
+              note: "Sends its instruction to the bot now, for real.",
+              onSelect: () => {
+                setMenu(null);
+                void actions.runNow(routine);
+              },
+            },
+          ]),
       item("Duplicate", <CopyIcon />, () => duplicate(routine)),
       item("Delete routine", <TrashIcon />, () => remove(routine), "danger"),
     ];
@@ -1552,15 +1557,17 @@ function PageActions({
   const pending = routine.id in actions.pending;
   return (
     <div className="r-actions" data-testid="routine-actions">
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        disabled={starting}
-        onClick={() => void actions.runNow(routine)}
-      >
-        {starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
-      </button>
+      {!routine.cantReword && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          disabled={starting}
+          onClick={() => void actions.runNow(routine)}
+        >
+          {starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
+        </button>
+      )}
       {!narrow && (
         <>
           <button

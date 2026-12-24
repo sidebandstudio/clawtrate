@@ -172,7 +172,7 @@ import {
   UNDO_SETTLE,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
-import { makesBots, takesChats } from "./whose.ts";
+import { makesBots, startsChats } from "./whose.ts";
 import {
   footWords,
   loadingWord,
@@ -1613,7 +1613,7 @@ export const Rail = memo(function Rail({
 
   /** New task (F-054): an empty task under the bot, selected, with focus in its composer. */
   const newTask = (bot: Bot) => {
-    if (!takesChats(bot)) return;
+    if (!startsChats(connection, bot)) return;
     if (allBots.open) allBots.close();
     setMenu(null);
     // One create per activation: a second press while one is on its way does nothing.
@@ -2149,7 +2149,7 @@ export const Rail = memo(function Rail({
         ((command && !event.altKey) || (event.altKey && !command)) &&
         interactive &&
         selection.bot &&
-        takesChats(selection.bot)
+        startsChats(connection, selection.bot)
       ) {
         event.preventDefault();
         newTask(selection.bot);
@@ -2512,7 +2512,7 @@ export const Rail = memo(function Rail({
     const only = tasks.length === 1 ? tasks[0]! : null;
     const onlyItems = only ? taskMenuItems(only, interactive) : [];
     return tidy([
-      ...(interactive && takesChats(bot)
+      ...(interactive && startsChats(connection, bot)
         ? [
             {
               kind: "item" as const,
@@ -3383,7 +3383,7 @@ export const Rail = memo(function Rail({
           {inline &&
             !offline &&
             (!!away || interactive) &&
-            (takesChats(bot) ? (
+            (startsChats(connection, bot) ? (
               <NewTaskButton
                 bot={bot}
                 machine={home?.name}
@@ -3558,7 +3558,7 @@ export const Rail = memo(function Rail({
           {pictures && fold}
           {find}
           {!pictures && fold}
-          {pictures && interactive && openBot && takesChats(openBot) && !settings && (
+          {pictures && interactive && openBot && startsChats(connection, openBot) && !settings && (
             <button
               type="button"
               className="icon-button rail-new-task-picture"

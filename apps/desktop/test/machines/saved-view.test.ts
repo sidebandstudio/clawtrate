@@ -422,6 +422,24 @@ describe("the saved views on disk", () => {
     ]);
   });
 
+  it("#3617: keeps that this person makes no bot, so an engine with none offers them no New bot at start", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    const opening = {
+      ...initialState,
+      connection: { ...initialState.connection, status: "connecting" as const },
+    };
+    const none = { ...live({}, []), bots: [], tasksByBot: {} };
+    const shown = async (state: ClawtrateState) => {
+      views.keep(PAIRING, state, null);
+      await views.flush();
+      const kept = (await savedViews(dir, testBox()).load(PAIRING))!;
+      return [kept.cantMakeBots, withSaved(opening, kept)!.cantMakeBots];
+    };
+    expect(await shown({ ...none, cantMakeBots: true })).toEqual([true, true]);
+    expect(await shown(none)).toEqual([undefined, undefined]);
+  });
+
   it("F-104 moves a chat's start only once it was written", async () => {
     const dir = tempDir("views-");
     const box = testBox();

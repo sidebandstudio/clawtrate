@@ -172,21 +172,29 @@ export function CardScope({
       runId ? transcript.runs.find((run) => run.id === runId) : undefined,
     [transcript.runs],
   );
+  // In another person's chat an approval is still given by those who may; what is said there is theirs.
+  const othersChat = task?.cantWrite === true;
+  const connection = useMemo(
+    () =>
+      othersChat ? { ...state.connection, canOperate: false, canAnswer: false } : state.connection,
+    [othersChat, state.connection],
+  );
   const env: CardEnv = useMemo(
     () => ({
       taskKey,
       bot,
       bots: state.bots,
       transcript,
-      connection: state.connection,
-      connected: state.connection.status === "connected",
+      connection,
+      othersChat,
+      connected: connection.status === "connected",
       // The one place cards send commands: a decision or an answer this connection may not give never leaves.
       invoke: (command) =>
-        mayDispatch(command, state.connection)
+        mayDispatch(command, connection)
           ? bridge.invoke(command)
           : Promise.reject(new Error("This connection may not do that.")),
       send: (command) =>
-        mayDispatch(command, state.connection)
+        mayDispatch(command, connection)
           ? bridge.send(command)
           : Promise.reject(new Error("This connection may not do that.")),
       runOf,
@@ -198,7 +206,8 @@ export function CardScope({
       bot,
       state.bots,
       transcript,
-      state.connection,
+      connection,
+      othersChat,
       state.transcripts,
       bridge,
       runOf,

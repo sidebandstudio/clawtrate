@@ -372,6 +372,38 @@ describe("#3617: a device nobody marked, with a team", () => {
     }
   });
 
+  it("#3617: its app is told that it only reads, and what it can't change, until it is marked", async () => {
+    const e = await engine();
+    const { taskId } = e.running(e.chat(FROM.me), FROM.nobody);
+    const { nobody, marked, kit, me } = e.peers;
+    const told = async (peer: Peer) => {
+      const { onlyReads, cantMakeBots, tasks } = await shellOf(peer);
+      const { cantChange, cantDelete } = tasks.find(({ id }) => id === taskId)!;
+      peer.send({ t: "follow", stream: "task", taskId });
+      const { messages } = await until(
+        peer,
+        (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
+      );
+      peer.send({ t: "unfollow", stream: "task", taskId });
+      const message = (messages as Frame[])[0]!;
+      return [onlyReads, cantMakeBots, cantChange, cantDelete, message.cantChange];
+    };
+    const [all, nothing] = [true, undefined].map((each) => Array(5).fill(each));
+    expect(await told(nobody)).toEqual(nothing);
+    e.team();
+    expect(await told(nobody)).toEqual(all);
+    for (const peer of [me, marked, kit]) expect(await told(peer)).toEqual(nothing);
+    // Also once everyone else is gone, and until it is marked.
+    for (const personId of ["noor", "kit", "sam"])
+      expect(await request(me, "person.remove", { personId })).toMatchObject({ ok: true });
+    expect(await told(nobody)).toEqual(all);
+    const device = e.db
+      .prepare("SELECT id FROM devices WHERE person_id IS NULL AND owner_device = 0")
+      .get()!;
+    await markOwn(me, nobody, String(device.id));
+    expect(await told(nobody)).toEqual(nothing);
+  });
+
   it("#3617: it allows and declines no card, and its app is told so and who can", async () => {
     const e = await engine();
     e.team();

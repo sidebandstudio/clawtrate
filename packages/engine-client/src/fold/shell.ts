@@ -275,6 +275,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.mayUseMac === true && { mayUseMac: true as const }),
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
+    ...(task.cantWrite === true && { cantWrite: true as const }),
+    ...(task.cantWrite === true && task.whose && { whose: task.whose }),
   };
 }
 
@@ -456,9 +458,17 @@ export function foldShell(
   const ownersDevice = shell.ownersDevice === true;
   const makesNone = shell.cantMakeBots === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
+  // A device that is nobody's changes nothing that `manage` lets one change.
+  const onlyReads = shell.onlyReads === true;
+  const didOnlyRead = state.connection.onlyReads === true;
+  const canManage =
+    !onlyReads &&
+    (didOnlyRead ? state.connection.scopes.includes("manage") : state.connection.canManage);
   const sameOwner =
     ownersDevice === (state.connection.ownersDevice === true) &&
-    cantSetTurnLimit === (state.connection.cantSetTurnLimit === true);
+    cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
+    onlyReads === didOnlyRead &&
+    canManage === state.connection.canManage;
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
   const serviceLinks = serviceLinksOf(state, shell);
@@ -493,6 +503,7 @@ export function foldShell(
     tunnel: _tunnel,
     ownersDevice: _was,
     cantSetTurnLimit: _limit,
+    onlyReads: _reads,
     ...connection
   } = state.connection;
   return {
@@ -517,10 +528,12 @@ export function foldShell(
       : {
           connection: {
             ...connection,
+            canManage,
             ...(lan && { lan }),
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
+            ...(onlyReads && { onlyReads }),
           },
         }),
   };

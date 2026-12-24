@@ -15,6 +15,7 @@ import {
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { editorEntry } from "../src/others-chat-words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Editor } from "../src/routines/Editor.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
@@ -338,6 +339,57 @@ describe("the Routines page on the engine", () => {
       expect(shown([once], nav, false)).not.toMatch(/was due|waits for|Not run yet/iu);
     }
     expect(shown([once], { routine: "r3" }, false)).toContain("Next run");
+  });
+
+  describe("another person's routine on an engine several people share", () => {
+    const sams: Routine = { ...LISTED[0]!, cantReword: true, whose: { name: "Sam" } };
+    const ONLY_SAM = "Only Sam can change what this routine says or run it now.";
+    const field = (html: string, id: string) =>
+      html.match(new RegExp(`<[a-z]+[^>]*id="${id}"[^>]*>`))?.[0] ?? "";
+
+    it("#3617: its editor shows the name and the words to read, with who can change them, and still sets its time", () => {
+      const html = editor(sams);
+      expect(html).toContain(ONLY_SAM);
+      for (const id of ["e-name", "e-text"]) expect(field(html, id)).toMatch(/readonly=""/i);
+      expect(html).toContain("Look at the garden beds.");
+      expect(field(html, "e-when")).not.toMatch(/disabled|readonly/i);
+      expect(html).not.toMatch(/<fieldset[^>]*disabled/);
+      expect(html).toContain(">Save changes</button>");
+      // One's own has its words to change, and nothing about whose it is.
+      const own = editor(LISTED[0]);
+      expect(own).not.toContain("can change what this routine says");
+      for (const id of ["e-name", "e-text"]) expect(field(own, id)).not.toMatch(/readonly/i);
+    });
+
+    it("#3617: on a device nobody marked its editor is only read, and says how to mark the device", () => {
+      const html = editor({ ...LISTED[0]!, cantReword: true });
+      expect(html).toContain(
+        "This device isn&#x27;t marked as yours, so it can&#x27;t change this. Mark it in Settings › Computers on this Mac.",
+      );
+      expect(html).toMatch(/<fieldset[^>]*disabled/);
+      expect(html).not.toContain(">Save changes</button>");
+      expect(html).toContain(">Close</button>");
+      // Its title promises no edit; one whose time can be set keeps it.
+      const title = (drawn: string) => drawn.match(/<h2[^>]*>([^<]+)<\/h2>/)?.[1];
+      expect([html, editor(sams), editor(LISTED[0])].map(title)).toEqual([
+        "Routine",
+        "Edit routine",
+        "Edit routine",
+      ]);
+    });
+
+    it("#3617: its menu opens an editor that is only read as that, and any other to edit", () => {
+      expect(editorEntry({ cantReword: true })).toBe("Open routine");
+      expect(editorEntry({ cantReword: true, whose: { name: "Sam" } })).toBe("Edit routine");
+      expect(editorEntry(LISTED[0]!)).toBe("Edit routine");
+    });
+
+    it("#3617: its page has no Run now, and still its pause", () => {
+      const page = (each: Routine) => view(stateOf([each]), { routine: each.id });
+      expect(page(LISTED[0]!)).toContain("Run now");
+      expect(page(sams)).not.toContain("Run now");
+      expect(page(sams)).toContain("Pause");
+    });
   });
 
   it("leaves out what the engine doesn't keep on a routine's page", () => {

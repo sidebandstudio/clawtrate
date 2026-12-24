@@ -1,13 +1,16 @@
 // With a team, what each person may do and who sent or stopped what, as their app's state has it: what
 // the engine says of a chat, a bot, a subscription, a message and a stopped run, live and from
 // history alike. On a real engine with stand-in people.
-import type { ClawtrateState } from "@clawtrate/core";
+import { initialState, type ClawtrateState } from "@clawtrate/core";
+import type { Shell } from "@clawtrate/engine/wire";
 import { enforce } from "../../core/src/bounds.ts";
 import { TRANSCRIPT } from "../../core/src/state-bounds.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { EngineLine } from "../../ui/src/EngineLine.tsx";
+import { welcomed, type Welcome } from "../src/fold/connection.ts";
+import { foldShell } from "../src/fold/shell.ts";
 import type { SubscriptionLimits } from "../src/fold/usage.ts";
 import { connected, peer, stamp, until, type Peer } from "./engine.ts";
 import { alone, row, say, team } from "./team.ts";
@@ -164,6 +167,46 @@ it("#3617: a Member's app is told that they can't make a bot, also with none lef
   expect(sam.client.state.cantMakeBots).toBe(true);
 });
 
+it("#3617: the app on a device nobody marked is told that it only reads, and what that leaves out", async () => {
+  const { address, unmarked, owner, key } = await team(true, "member", "Hidden plums");
+  const nobody = await peer(address, { credential: unmarked });
+  await connected(nobody.client);
+  await until(nobody.client, (state) => row(state, key));
+  await nobody.apply({ type: "openSession", key });
+  await until(nobody.client, (state) => said(state, key, "Hidden plums"));
+  const { state } = nobody.client;
+  expect(state.connection).toMatchObject({ onlyReads: true, canManage: false, canOperate: true });
+  expect(state.cantMakeBots).toBe(true);
+  expect(row(state, key)).toMatchObject({ cantWrite: true, cantChange: true, cantDelete: true });
+  expect(said(state, key, "Hidden plums")).toMatchObject({ cantChange: true });
+  // What a bot's plan used is theirs to see: only a Member isn't told.
+  expect(JSON.stringify(state.usage)).not.toContain("notTold");
+  expect(owner.client.state.connection).not.toHaveProperty("onlyReads");
+  expect(owner.client.state.connection.canManage).toBe(true);
+});
+
+it("#3617: once such a device is marked its app may change bots again, and a new connection to that engine doesn't say so before", () => {
+  const read = { target: 1, hello: 1 } as unknown as Parameters<typeof foldShell>[2];
+  const shell = (more: Partial<Shell>) =>
+    ({ sequence: 1, tasks: [], bots: [], subscriptions: [], ...more }) as unknown as Shell;
+  const welcome = {
+    ...{ t: "welcome", engineId: "one", version: "1.0.0", protocol: 1 },
+    scopes: ["read", "operate", "manage"],
+  } as unknown as Welcome;
+  const start = (from: ClawtrateState, frame = welcome): ClawtrateState => ({
+    ...from,
+    connection: welcomed(from.connection, frame, 1),
+  });
+  const reads = foldShell(start(initialState), shell({ onlyReads: true }), read);
+  expect(reads.connection).toMatchObject({ onlyReads: true, canManage: false });
+  expect(foldShell(reads, shell({ onlyReads: true }), read)).toBe(reads);
+  expect(start(reads).connection.canManage).toBe(false);
+  expect(start(reads, { ...welcome, engineId: "two" }).connection.canManage).toBe(true);
+  const marked = foldShell(start(reads), shell({}), read);
+  expect(marked.connection.canManage).toBe(true);
+  expect(marked.connection).not.toHaveProperty("onlyReads");
+});
+
 it("#3617: with one person on the engine nothing of it is in the app's state", async () => {
   const { me, botId, key } = await alone();
   await say(me, key, "Ripe plums");
@@ -179,5 +222,6 @@ it("#3617: with one person on the engine nothing of it is in the app's state", a
     /"(cantChange|cantDelete|cantChat|cantStartMain|notTold|run-stopped)"/,
   );
   expect(me.client.state).not.toHaveProperty("cantMakeBots");
+  expect(me.client.state.connection).not.toHaveProperty("onlyReads");
   expect(JSON.stringify([transcripts, hits])).not.toContain('"from"');
 });

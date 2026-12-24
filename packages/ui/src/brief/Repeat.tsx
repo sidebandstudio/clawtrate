@@ -1575,7 +1575,7 @@ function RepeatHere({
             )}
           </div>
         )
-      ) : admin && offered && !proposed && (!unverified || press === "down") ? (
+      ) : admin && offered && !env.othersChat && !proposed && (!unverified || press === "down") ? (
         <div className="rrepeat-offer" data-testid="repeat-offer">
           <p>
             {Number(start.time.slice(0, 2)) < 12

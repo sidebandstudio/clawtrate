@@ -204,7 +204,7 @@ function RowRun({
             ? RUN_LIMIT_DIDNT_RUN
             : WEEK_LIMIT_WORDS.didntRun}
       </span>
-      {admin && (
+      {admin && !routine.cantReword && (
         <button
           type="button"
           className="button"

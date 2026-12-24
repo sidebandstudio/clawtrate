@@ -697,15 +697,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           send(connection, { t: "device.marked", deviceId: id, name, app: marks.ownerApp() });
         }
       }
-      // Its open emails, and the cards for the owner alone, say anew whether it may allow them.
-      const open = record.view((state) => [
-        ...state.unansweredMail().map(({ taskId }) => taskId),
-        ...state.ownersCards(),
+      // Its open emails, and the cards for the owner alone, say anew whether it may allow them; with a
+      // team, every chat it has open says anew whose each message is and what it may do with it.
+      const [every, open] = record.view((state) => [
+        state.team(),
+        [...state.unansweredMail().map(({ taskId }) => taskId), ...state.ownersCards()],
       ]);
       for (const connection of connections) {
         if (connection.deviceId !== id || connection.refused) continue;
         for (const taskId of [...connection.tasks.keys()])
-          if (open.includes(taskId))
+          if (every || open.includes(taskId))
             sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
       }
       queueEnded();
@@ -881,6 +882,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
     const viewer = viewerOf(connection);
+    const onlyReads = viewer.standing === "unassigned";
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
@@ -937,7 +939,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         runsOnItsOwn: options.runsOnItsOwn === true,
         sharing: devices.sharing(),
         ...(you !== undefined && { you }),
-        ...(member && { cantMakeBots: true as const }),
+        ...((member || onlyReads) && { cantMakeBots: true as const }),
+        ...(onlyReads && { onlyReads: true as const }),
         // With remote turns off too: a bot on one can still be brought back here.
         ...(managing && {
           machines: shellMachines(connection.kinds),

@@ -431,6 +431,10 @@ function RunEndingCard({
     }),
     shallowEqual,
   );
+  // Another person's chat: nothing is sent again there, nor put away for everyone.
+  const othersChat = useClawtrateSelector(
+    (s) => s.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.cantWrite === true,
+  );
   // The failed call the turn ended on stands above the card with its reason (#3339).
   const reasonInView = useReasonInView(run.id);
   // Review work goes only where there is something to go to (#3888): a step the conversation draws,
@@ -523,8 +527,9 @@ function RunEndingCard({
   };
   const ending = endingOf(run, transcript);
   if (!ending) return null;
-  // With a team, a message is sent again only by the one who sent it, to a bot that takes theirs.
-  const elses = isElses(transcript, run.anchorItemId) || !takesChats(bot);
+  // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
+  // that takes theirs.
+  const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
   const behind =
@@ -742,7 +747,7 @@ function RunEndingCard({
     : again === null
       ? planned.resend
       : { kind: "again", messageId: again };
-  const retry = again === null ? planned.retry : null;
+  const retry = again === null && !othersChat ? planned.retry : null;
   if (resentAway) return null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
   const tryAgain = (pastWeek = false) => {
@@ -1023,7 +1028,11 @@ function RunEndingCard({
         onClick={() => {
           toggle(true);
           // On the engine, a message that never ran is removed with its card.
-          if (notRun && (again !== null || retry?.kind === "retained" || retry?.kind === "again"))
+          if (
+            notRun &&
+            !othersChat &&
+            (again !== null || retry?.kind === "retained" || retry?.kind === "again")
+          )
             void bridge.send({
               type: "dismissNotRun",
               key: taskKey,

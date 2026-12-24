@@ -3551,6 +3551,7 @@ export function ShelfRow({
   engine = false,
   offline = false,
   closed = false,
+  takesBack = true,
 }: {
   message: OutgoingMessage;
   /** With a team, someone else's name, over the first of their messages in a row. */
@@ -3573,6 +3574,8 @@ export function ShelfRow({
   engine?: boolean;
   /** The bot takes none of this person's messages: nothing sends one, now or again. */
   closed?: boolean;
+  /** False in another person's chat: a message there may be cancelled, never edited. */
+  takesBack?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
   act: (action: () => unknown) => void;
   /** Edit: the held message's words and files, held again, back where it was written. */
@@ -3583,7 +3586,7 @@ export function ShelfRow({
   const reasonId = useId();
   const steering = useRef(false);
   const recovery = useRef<HTMLButtonElement>(null);
-  const canEdit = engine ? !message.replyToId : message.status === "held";
+  const canEdit = takesBack && (engine ? !message.replyToId : message.status === "held");
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
   useLayoutEffect(() => {
     if (wait?.removed && steering.current) {

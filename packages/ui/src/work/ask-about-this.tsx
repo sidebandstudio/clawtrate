@@ -152,7 +152,7 @@ export function inSight(
  * it from there), in an element that is positioned. A passage added moves nothing: the person
  * stays with the file, and the message field takes focus where it can be reached (#3864).
  * Offered only where the conversation has a message field: on a connection that can send, with a bot
- * that takes this person's messages. `ask`
+ * that takes this person's messages, and not in another person's chat. `ask`
  * adds a passage made elsewhere in the reader (a table's selected cells) the same way, or is null
  * where nothing is offered.
  */
@@ -182,7 +182,13 @@ export function useAskAboutThis({
     () => {
       const { connection, bots, tasksByBot } = bridge.getState();
       const bot = bots.find((each) => tasksByBot[each.id]?.some(({ key }) => key === taskKey));
-      return canOperate(connection) && (bot === undefined || takesChats(bot));
+      const task = bot && tasksByBot[bot.id]!.find(({ key }) => key === taskKey);
+      return (
+        canOperate(connection) &&
+        !connection.onlyReads &&
+        !task?.cantWrite &&
+        (bot === undefined || takesChats(bot))
+      );
     },
   );
 
