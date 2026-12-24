@@ -24,35 +24,27 @@
   }
 }
 
-/* A select at a row's end, as wide as its choices, with the page's own chevron. */
-.voice-select {
-  display: inline-flex;
-  position: relative;
-  align-items: center;
+/* A choice at a row's end, as wide as what it shows. */
+.b-select.voice-select {
   max-width: 100%;
-}
-
-.voice-select > select {
-  max-width: 100%;
-  height: 34px;
+  min-height: 34px;
   padding: 0 34px 0 12px;
-  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-inset);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-overflow: ellipsis;
-  appearance: none;
-  cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
-.voice-select > svg {
-  position: absolute;
-  right: 11px;
-  color: var(--text-muted);
-  pointer-events: none;
-  transform: rotate(90deg);
+.b-select.voice-select:hover {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.b-select.voice-select span {
+  font-size: var(--text-sm);
+  font-weight: inherit;
+}
+
+[data-input="touch"] .b-select.voice-select {
+  min-height: 44px;
 }
 
 /* The sample: a round button and the words it reads. */
