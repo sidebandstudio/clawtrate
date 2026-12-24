@@ -2,7 +2,14 @@
 // an engine of the test's own, with a stand-in of the channel service. No account is real.
 import type { BridgeCommand, ServicePage } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { CHANNEL, chatService, DIRECT, discord } from "../../engine/test/chat-service-stand-in.ts";
+import {
+  CHANNEL,
+  chatService,
+  DIRECT,
+  discord,
+  DISCORD_CHANNEL,
+  DISCORD_DIRECT,
+} from "../../engine/test/chat-service-stand-in.ts";
 import { NotAvailable } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
@@ -34,8 +41,8 @@ async function linking({
   const bea = await bot(me, "Bea");
   for (const id of [ada, bea]) await until(me.client, () => me.client.bot(id)?.status === "ready");
   const links = () => me.client.state.serviceLinks!;
-  const start = async () => {
-    await me.apply({ type: "startServiceLink", service: "slack", stamp: stampOf(me) });
+  const start = async (of: "slack" | "discord" = "slack") => {
+    await me.apply({ type: "startServiceLink", service: of, stamp: stampOf(me) });
     return opened.at(-1)!;
   };
   const at = (step: string) => until(me.client, () => links().linking?.step === step);
@@ -61,10 +68,11 @@ async function linking({
     return until(me.client, () => links().links.find((each) => each.placeId === placeId));
   };
   /** The person's own conversation linked to Ada, and Link a channel pressed there. */
-  const channel = async () => {
-    const { finish } = await start();
+  const channel = async (of: "slack" | "discord" = "slack") => {
+    const { finish } = await start(of);
     await finish("good");
-    const { id: linkId } = await confirm(DIRECT.placeId, ada);
+    const direct = of === "slack" ? DIRECT : DISCORD_DIRECT;
+    const { id: linkId } = await confirm(direct.placeId, ada);
     return () => me.apply({ type: "linkServiceChannel", linkId, stamp: stampOf(me) });
   };
   return { service, e, me, ada, bea, opened, links, start, at, confirm, channel };
@@ -362,6 +370,47 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     service.mention(request, CHANNEL);
     expect(await confirm(CHANNEL.placeId, bea)).toMatchObject({ botId: bea, direct: false });
   });
+
+  it("#5460: a channel in Discord is linked by the command there, with no page opened", async () => {
+    const { at, bea, channel, confirm, links, me, opened, service } = await linking({ both: true });
+    const linkChannel = await channel("discord");
+    await linkChannel();
+    await at("command");
+    expect(links().linking).toMatchObject({ service: "discord" });
+    expect(opened).toHaveLength(1);
+    service.mention(`${service.signedIn.at(-1)}.r2`, DISCORD_CHANNEL);
+    const made = await confirm(DISCORD_CHANNEL.placeId, bea);
+    expect(made).toMatchObject({ botId: bea, direct: false });
+    expect(service.links.size).toBe(2);
+    const gone = { type: "linkServiceChannel", linkId: "gone", stamp: stampOf(me) } as const;
+    await expect(me.apply(gone)).rejects.toThrow("has changed");
+  });
+
+  it.each(["the channel service can't link one that way", "the engine doesn't have that call yet"])(
+    "#5460: Discord's page opens where %s, and the command follows it",
+    async (why) => {
+      const old = why.startsWith("the engine");
+      const { at, bea, channel, confirm, opened, service } = await linking({
+        both: true,
+        rewrite: (frame) => {
+          if (old && frame.kind === "serviceLinks.channel") frame.kind = "serviceLinks.notYet";
+        },
+      });
+      const linkChannel = await channel("discord");
+      if (!old)
+        service.calling = (call) => (call.kind === "channel" ? { refused: "refused" } : undefined);
+      await linkChannel();
+      await at("browser");
+      expect(opened).toHaveLength(2);
+      const { finish, request, service: of, stands } = opened[1]!;
+      expect([of, stands()]).toEqual(["discord", "waiting"]);
+      await finish("good");
+      await at("command");
+      service.mention(request, DISCORD_CHANNEL);
+      const made = await confirm(DISCORD_CHANNEL.placeId, bea);
+      expect(made).toMatchObject({ botId: bea, direct: false });
+    },
+  );
 
   it("#4726: Delete bot… says a link ends for the bot that has it, and not for another", async () => {
     const { ada, bea, confirm, me, start } = await linking();
