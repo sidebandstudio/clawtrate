@@ -11,6 +11,35 @@ describe("parseBridgeCommand", () => {
     expect(() => parseBridgeCommand({ ...command, askId: "" })).toThrow("invalid question id");
   });
 
+  it("#4124: a press on this Mac's bots carries every state and offer their card can draw", () => {
+    const drawn = [
+      ...["open", "starting", "held", "stopped", "gone", "too-old", "too-new", "no-answer"].map(
+        (state) => ({ state, offer: "let-in" }),
+      ),
+      ...[
+        "device-removed",
+        "computer-removed",
+        "session-unreadable",
+        "no-secure-storage",
+        "unfinished",
+        "sharing-off",
+        "opened-without",
+        "let-in",
+      ].map((offer) => ({ state: "open", offer })),
+    ];
+    for (const each of drawn)
+      for (const app of ["on", "beside"]) {
+        const command = { type: "backgroundEngineConnect", drawn: { ...each, app }, sharing: true };
+        expect(parseBridgeCommand(command)).toEqual(command);
+      }
+    const press = { type: "backgroundEngineRemove", drawn: { state: "open", app: "on" } };
+    expect(parseBridgeCommand(press)).toEqual(press);
+    for (const offer of ["toString", "", 1])
+      expect(() => parseBridgeCommand({ ...press, drawn: { ...press.drawn, offer } })).toThrow(
+        "invalid offer",
+      );
+  });
+
   it("#3889: the bridge rejects retired gateway setup commands", () => {
     for (const command of [
       { type: "connectDevGateway" },
