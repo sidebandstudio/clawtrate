@@ -772,6 +772,7 @@ function PageSheet({
                 disabled={drawn === null}
                 aria-label={expanded ? "Close expanded page" : "Expand page"}
                 title={expanded ? "Close" : "Expand"}
+                data-closes-larger={expanded ? "" : undefined}
                 onClick={() => setExpanded(!expanded)}
               >
                 {expanded ? <CloseIcon aria-hidden="true" /> : <ExpandIcon aria-hidden="true" />}
