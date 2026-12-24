@@ -1302,6 +1302,8 @@ function Screens({
                         onBack={popLeft}
                         backLabel="Back"
                         covered={!front}
+                        onNewChat={() => newForBot(listed.id)}
+                        onOwnMark={() => openSettings(true)}
                       />
                     )
                   );
@@ -1769,7 +1771,8 @@ function Screens({
           </Stack.Navigator>
         </NavigationContainer>
       </View>
-      {!settingsOnStack && show.list === "home" && (
+      {/* Home's gear opens it, and a chat's Mark as yours wherever the chat is. */}
+      {!settingsOnStack && (show.list === "home" || settingsOpen) && (
         <Settings
           onAddMachine={addMachine}
           appearance={appearance}

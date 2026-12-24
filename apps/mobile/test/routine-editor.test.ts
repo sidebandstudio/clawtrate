@@ -337,13 +337,18 @@ it("F-189: edits an existing routine from its detail screen and sends original a
   expect(allById("routine-editor")).toHaveLength(0);
 });
 
-it("#3617: someone else's routine opens with its name and words only read, and why, while its time can change", async () => {
+it("#3617: someone else's routine opens with its name and words only read, in the Bot row's grey, and why, while its time can change", async () => {
   const theirs: Routine = { ...initialRoutine, cantReword: true, whose: { name: "Sam" } };
   send.mockResolvedValue(EMPTY_RUNS);
   await render(fixture({ routines: [theirs] }), theirs.id);
   await press("routine-edit");
-  expect(off("routine-name")).toBe(true);
-  expect(off("routine-instruction")).toBe(true);
+  for (const field of ["routine-name", "routine-instruction"]) {
+    expect(off(field), field).toBe(true);
+    expect(modifierOf(byId(field).props, "foregroundStyle"), field).toEqual({
+      type: "hierarchical",
+      style: "secondary",
+    });
+  }
   expect(off("routine-when")).toBeFalsy();
   // The page under the sheet says it too.
   expect(allById("routine-theirs").map(textOf)).toEqual([

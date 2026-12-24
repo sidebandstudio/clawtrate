@@ -198,7 +198,7 @@ export function useMessageActions({
    * top, where a reply would go unseen or be sent as the answer.
    */
   replies: boolean;
-  /** The chat has its message box, for Add to Chat to write into: not in someone else's chat. */
+  /** The chat has its message box, for Add to Chat and Quote: not in someone else's chat. */
   composer: boolean;
   /** The connection, whose gateway the composer's draft belongs to, and whether it takes quotes. */
   connection: Pick<ConnectionState, "gatewayId" | "target" | "status" | "replyQuotes">;
@@ -470,10 +470,16 @@ export function useMessageActions({
     if ("text" in whole) setSelecting({ ...selection, result: whole });
     else if (whole.current()) readSelection(selection, whole);
   };
-  // Quote (#3224): a bot's reply, on an engine that takes quotes, in a chat that writes.
+  // Quote (#3224): a bot's reply, on an engine that takes quotes, in a chat with its message box.
   const quoteIn = (at: Selection) => {
     const message = transcript && messageOf(transcript, at.messageId, at.bubbleKey);
-    if (at.incoming || message?.role !== "assistant" || !writes || !connection.replyQuotes)
+    if (
+      at.incoming ||
+      message?.role !== "assistant" ||
+      !writes ||
+      !composer ||
+      !connection.replyQuotes
+    )
       return null;
     const place = { gatewayId: connection.gatewayId, taskKey };
     const reply = (passage: Passage, comment: string) => ({

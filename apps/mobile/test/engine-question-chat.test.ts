@@ -1130,6 +1130,26 @@ describe("#3617: whose chat it is, on the engine", () => {
     expect(chat.sent("request.answer")).toEqual([]);
   });
 
+  it("#3617: in someone else's chat Select Text keeps Copy and offers no Quote or Add to Chat", async () => {
+    const { chat, renderer } = await asked(ASKING, false, false, {
+      props: { onNewChat: () => {}, onOwnMark: () => {} },
+    });
+    const selected = async () => {
+      await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+      await act(async () =>
+        one(renderer, "select-text-field").props.onSelectionChange({
+          nativeEvent: { selection: { start: 0, end: 5 } },
+        }),
+      );
+      return ["select-quote", "add-to-chat", "select-copy"].map((id) => all(renderer, id).length);
+    };
+    expect(await selected()).toEqual([1, 1, 1]);
+    await press(one(renderer, "select-text-done"));
+    await listed(chat, { cantWrite: true, whose: { name: "Sam" } });
+    await settle(() => all(renderer, "others-chat").length === 1);
+    expect(await selected()).toEqual([0, 0, 1]);
+  });
+
   it("#3617: on an iPhone nobody marked the chat says so with Mark as yours, which opens its row, and offers no New chat or reactions", async () => {
     const onOwnMark = vi.fn();
     const { chat, renderer } = await asked(ASKING, false, false, {

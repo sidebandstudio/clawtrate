@@ -216,6 +216,8 @@ export function RoutineEditor({
   const initial = mode.mode === "edit" ? mode.routine : undefined;
   // Someone else's routine: its name and words are only read here, and its time stays this person's.
   const theirs = initial && othersRoutine(live ?? initial, connection);
+  // In the Bot row's grey, so they don't look like fields to type in.
+  const onlyRead = theirs ? [foregroundStyle({ type: "hierarchical", style: "secondary" })] : [];
   const [original, setOriginal] = useState<RoutineFields | null>(() =>
     initial ? fieldsOf(initial) : null,
   );
@@ -970,6 +972,7 @@ export function RoutineEditor({
                       if (mode.mode === "new") void textRef.current?.focus();
                     }),
                     disabled(busy || !!theirs),
+                    ...onlyRead,
                   ]}
                 />
                 {/* A row, not a footer: a footer coming and going rebuilds the section, and the
@@ -989,7 +992,11 @@ export function RoutineEditor({
                   axis="vertical"
                   value={draft.text}
                   onChange={(text) => set({ text })}
-                  modifiers={[lineLimit({ min: 3, max: 12 }), disabled(busy || !!theirs)]}
+                  modifiers={[
+                    lineLimit({ min: 3, max: 12 }),
+                    disabled(busy || !!theirs),
+                    ...onlyRead,
+                  ]}
                 />
                 {errors.text && (
                   <Text testID="routine-instruction-error" modifiers={danger}>
