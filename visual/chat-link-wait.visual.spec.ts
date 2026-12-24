@@ -830,4 +830,54 @@ test.describe("In one pane", () => {
     await expect(input(page)).toHaveValue("Check the backups");
     expect(await asked(page)).toEqual(["studio"]);
   });
+
+  test("#4977: over a chat, a link's wait is said once, and its offer once as Work closes", async ({
+    page,
+  }) => {
+    await cold(page);
+    await showList(page);
+    await row(page, "Pip", "This Mac").click();
+    await expect(input(page)).toBeVisible();
+    await watchLiveRegions(page);
+    // Whenever the page changes, a shadow over the chat that holds no notice, as while a held link
+    // turns from its wait into its offer.
+    await page.evaluate(() => {
+      const at = window as unknown as { emptyShadows: number };
+      at.emptyShadows = 0;
+      const NOTICE = '[data-testid="rail-notice"]';
+      new MutationObserver(() => {
+        for (const float of document.querySelectorAll("body > div"))
+          if (getComputedStyle(float).position === "fixed")
+            for (const box of [float, ...float.querySelectorAll("*")])
+              if (
+                getComputedStyle(box).boxShadow !== "none" &&
+                !box.closest(NOTICE) &&
+                !box.querySelector(NOTICE)
+              )
+                at.emptyShadows += 1;
+      }).observe(document.body, { subtree: true, childList: true });
+    });
+    await link(page);
+    await expect(notice(page)).toHaveText(WAITS);
+    await expect.poll(() => timesSaid(page, WAITS)).toBe(1);
+    await page.getByRole("button", { name: "Show work panel" }).first().click();
+    const work = page.getByRole("dialog", { name: "Work" });
+    await expect(work).toBeVisible();
+    await connects(page, "studio");
+    await expect(notice(page)).toContainText(READY);
+    await settle(page);
+    expect(await timesSaid(page, READY), "not under Work").toBe(0);
+    await work.getByRole("button", { name: "Close work panel" }).click();
+    await expect(work).toBeHidden();
+    // Somewhere a screen reader reaches: not in the sidebar, which isn't drawn beside a chat.
+    await expect(page.getByRole("status").filter({ hasText: READY })).toHaveCount(1);
+    await expect.poll(() => timesSaid(page, READY)).toBe(1);
+    await settle(page);
+    expect(await timesSaid(page, WAITS)).toBe(1);
+    expect(await timesSaid(page, READY)).toBe(1);
+    expect(await asked(page)).toEqual([]);
+    expect(
+      await page.evaluate(() => (window as unknown as { emptyShadows: number }).emptyShadows),
+    ).toBe(0);
+  });
 });

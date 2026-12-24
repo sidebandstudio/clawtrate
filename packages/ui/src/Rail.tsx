@@ -195,13 +195,16 @@ import { NeedsYou } from "./needs-you/NeedsYou.tsx";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { railTaskTitle } from "./rail-task-title.ts";
 
-/** Where a chat link's notice floats in one pane: under the header, on a solid card. */
+/** Where a chat link's notice floats in one pane: under the header. */
 const LINK_FLOAT: CSSProperties = {
   position: "fixed",
   zIndex: 9,
   top: "calc(var(--titlebar-height, 0px) + var(--header-height, 56px) + 8px)",
   left: 12,
   right: 12,
+};
+/** The solid card it floats on, drawn only with a line in it: a held link can be between lines. */
+const LINK_CARD: CSSProperties = {
   overflow: "hidden",
   borderRadius: "var(--radius-md)",
   background: "var(--bg-raised)",
@@ -3094,23 +3097,24 @@ export const Rail = memo(function Rail({
       : linkWait === "waiting"
         ? { text: LINK_WORDS.waiting(linkFor ?? null), tone: "info" }
         : linkNotices.notice;
-  // A wait and an offer are each said once, where they can be heard: an inert sidebar says the one
-  // that came under it as it comes back. Beside, the announcer says them and the line keeps quiet,
-  // as a line that comes with its words may not be read. In one pane the line floats over whatever
-  // shows, outside a sidebar that may be hidden, and is its own announcement.
-  const linkSaid = useRef<typeof linkWait>(null);
+  // A wait and an offer are each said once by the announcer, where they can be heard: an inert
+  // sidebar says the one that came under it as it comes back. A link for another computer is a wait
+  // of its own. The line keeps quiet, as a line that comes with its words may not be read.
+  const linkSaid = useRef<string | null>(null);
+  const linkSays =
+    linkWait && chatLink?.status === "valid" && `${linkWait} ${chatLink.link.gateway}`;
   const sayLink = useEffectEvent(() => linkNotice && setAnnouncement(linkNotice.text));
   useEffect(() => {
-    if (!linkWait) linkSaid.current = null;
-    else if (!inert && linkSaid.current !== linkWait) {
-      linkSaid.current = linkWait;
-      if (!onePane) sayLink();
+    if (!linkSays) linkSaid.current = null;
+    else if (!inert && linkSaid.current !== linkSays) {
+      linkSaid.current = linkSays;
+      sayLink();
     }
-  }, [linkWait, inert, onePane]);
+  }, [linkSays, inert]);
   const linkLine = linkNotice && (
     <RailNoticeLine
       notice={linkNotice}
-      quiet={!onePane && !!linkWait}
+      quiet={!!linkWait}
       dismiss={() => {
         linkNotices.dismiss();
         if (chatLink) heldLink.done(chatLink.id);
@@ -3118,6 +3122,15 @@ export const Rail = memo(function Rail({
       onHold={linkNotices.hold}
     />
   );
+  const announcer = (
+    <p className="visually-hidden" role="status">
+      {announcement}
+    </p>
+  );
+  // In one pane the sidebar isn't drawn beside a chat: the line floats over whichever shows, with
+  // the announcer that says it. It stays while the link is held, or the announcer would move out and
+  // back, words and all, as a wait turns into an offer.
+  const linkFloats = onePane && !!(linkLine || chatLink);
   // The one thing that waits opens as a press on its row does. Of several, the list shows, and also
   // where a device waits to be let in or a change to the computers waits: a link never goes past
   // that question, nor opens it. With another machine's row pressed just before, that one opens and
@@ -3723,17 +3736,19 @@ export const Rail = memo(function Rail({
         </ul>
       </OnscreenContext.Provider>
       {settingsSlot && <div className="rail-settings" ref={settingsSlot} />}
-      <p className="visually-hidden" role="status">
-        {announcement}
-      </p>
+      {!linkFloats && announcer}
       {runner.notice && (
         <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} onHold={runner.hold} />
       )}
-      {/* In one pane the sidebar isn't drawn beside a chat: it floats over whichever shows. */}
-      {onePane && linkLine
+      {linkFloats
         ? createPortal(
             <div style={LINK_FLOAT} inert={inert}>
-              <div style={{ margin: "0 -12px -8px" }}>{linkLine}</div>
+              {announcer}
+              {linkLine && (
+                <div style={LINK_CARD}>
+                  <div style={{ margin: "0 -12px -8px" }}>{linkLine}</div>
+                </div>
+              )}
             </div>,
             document.body,
           )
