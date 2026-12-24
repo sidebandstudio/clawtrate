@@ -361,6 +361,13 @@ describe("a card for one of the engine's tools", () => {
     expect(cardText("save_gmail_draft", input)).toBeUndefined();
   });
 
+  it("#49: says that a list of T3 Code's threads without a project checks whether it is on", () => {
+    expect(engineToolPrompt("list_t3_threads", {})).toBe("Check whether T3 Code is on");
+    expect(engineToolPrompt("list_t3_threads", { project: "/work/site" })).toBe(
+      'List the T3 Code threads in "/work/site"',
+    );
+  });
+
   it("still says something with its fields missing, and is never the bare title", () => {
     expect(engineToolPrompt("message_bot", {})).toBe("Message a bot");
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");

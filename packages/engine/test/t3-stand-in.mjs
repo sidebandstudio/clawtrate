@@ -83,6 +83,8 @@ function run() {
   if (state.failSend && (command === "send" || command === "start")) fail(state.failSend);
   switch (command) {
     case "list": {
+      // Another line than today's, as a T3 Code of another day might write.
+      if (state.failList) fail(state.failList);
       const project = projectOf(String(flags.project ?? "."));
       return print(
         state.threads

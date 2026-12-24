@@ -163,6 +163,19 @@ describe("which calls the live line draws as a Clawtrate tool row", () => {
     },
   );
 
+  it("#49: a look at whether T3 Code is on says so, and a list of a project's threads says that", () => {
+    const row = (title?: string) => {
+      const { engineTitle, ...call } = own("list_t3_threads", title);
+      return clawtrateToolRow({ ...call, name: "", engineTitle } as never, {}, true);
+    };
+    expect(row("T3 Code")).toMatchObject({
+      action: "check whether T3 Code is on",
+      running: "Checking whether T3 Code is on",
+      done: "Checked whether T3 Code is on",
+    });
+    expect(row()).toMatchObject({ done: "Listed the T3 Code threads", title: null });
+  });
+
   it("#3190: a call named as the engine's tool that its record does not hold keeps its own line", () => {
     const named = step("mcp__clawtrate__render_page", { title: "Tide tables" });
     const view = viewOf([named], { quiet: true });
