@@ -1006,6 +1006,63 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     expect(drawn.commands.some((command) => command.type === "sendMessage")).toBe(false);
   });
 
+  it("#1649: a reply's line and its thread name a message brought over whose writer isn't known as Message, and your own as You", async () => {
+    const chat = await engineChat([
+      [{ type: "say", pieces: ["Which volume?"] }],
+      [{ type: "say", pieces: ["Checking."] }],
+    ]);
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "Is the disk full?",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settle(() => chat.task().status === "done" && chat.task().preview === "Which volume?");
+    const parent = itemOf(chat, "user").messageId!;
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "The first one",
+      mode: "auto",
+      attachmentIds: [],
+      replyToId: parent,
+    });
+    await settle(() => chat.task().status === "done" && chat.task().preview === "Checking.");
+    // With no excerpt kept with the reply, its line names what it answers from the history.
+    const brought =
+      (unknown: boolean) =>
+      (state: ClawtrateState): ClawtrateState => {
+        const transcript = state.transcripts[chat.key]!;
+        const items = transcript.items.map((item) =>
+          item.messageId === parent && unknown
+            ? { ...item, writerUnknown: true as const }
+            : item.replyTo
+              ? { ...item, replyTo: { ...item.replyTo, text: null } }
+              : item,
+        );
+        return {
+          ...state,
+          transcripts: { ...state.transcripts, [chat.key]: { ...transcript, items } },
+        };
+      };
+    const drawn = await drawEngine(chat, { state: brought(true) });
+    expect(one(drawn, "reply-quote").props.accessibilityLabel).toBe(
+      "Replying to Message: Is the disk full?",
+    );
+    await press(one(drawn, "reply-quote"));
+    await press(one(drawn, "thread-write"));
+    expect(textOf(one(drawn, "reply-bar"))).toContain("Replying to Message");
+
+    await drawn.update({ state: brought(false) });
+    expect(one(drawn, "reply-quote").props.accessibilityLabel).toBe(
+      "Replying to You: Is the disk full?",
+    );
+    await press(one(drawn, "reply-quote"));
+    await press(one(drawn, "thread-write"));
+    expect(textOf(one(drawn, "reply-bar"))).toContain("Replying to You");
+  });
+
   it("F-673: opening a discarded draft's folded line keeps the draft open through reaction reads, new reactions, new messages and reconnect", async () => {
     const draftReply =
       "Here is a reply.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\nThanks, we can meet at three.\n\nEnd draft\n\nWant it shorter?";

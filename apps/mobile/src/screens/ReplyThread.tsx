@@ -17,7 +17,7 @@ import {
 } from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
-import { writtenBy } from "../../../../packages/ui/src/whose.ts";
+import { quotedAs } from "../../../../packages/ui/src/whose.ts";
 import { CloseIcon } from "../components/icons.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { Button, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
@@ -153,7 +153,7 @@ export function ReplyThread({
   );
   // With a team, someone else's message names them where one's own says You.
   const author = (row: ThreadRow) =>
-    row.item.role === "user" ? redact(writtenBy(row.item) ?? "You") : redact(botName);
+    row.item.role === "user" ? redact(quotedAs(row.item)) : redact(botName);
   const [expanded, setExpanded] = useState<{
     key: string;
     read: WholeRead;
@@ -291,7 +291,7 @@ export function ReplyThread({
               <Message
                 key={message.id}
                 testID="thread-outgoing"
-                author={redact(writtenBy(message) ?? "You")}
+                author={redact(quotedAs(message))}
                 role="user"
                 text={shownSource(row.text, redact)}
                 files={row.files.map((file) => redactExcerpt(file.fileName))}

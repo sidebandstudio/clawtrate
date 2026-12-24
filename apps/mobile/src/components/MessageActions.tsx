@@ -55,7 +55,7 @@ import {
   replyQuoteWords,
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
-import { writtenBy } from "../../../../packages/ui/src/whose.ts";
+import { quotedAs } from "../../../../packages/ui/src/whose.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { addQuote, quotesAt } from "../../../../packages/ui/src/quotes.ts";
@@ -960,7 +960,7 @@ export function ReplyQuote({
   if (parent && env) {
     const words = threadRowWords(parent, redact, redactExcerpt);
     text = words.text || words.files.join(", ") || null;
-    sender ??= parent.item.role === "user" ? (writtenBy(parent.item) ?? "You") : env.botName;
+    sender ??= parent.item.role === "user" ? quotedAs(parent.item) : env.botName;
   }
   const words = replyQuoteWords({ text, sender: sender && redactExcerpt(sender) });
   return <QuoteLine words={words} onPress={() => env?.openThread(reference.id)} />;
