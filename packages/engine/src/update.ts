@@ -62,6 +62,7 @@ import {
   writeSwitch,
   type PendingSwitch,
 } from "./record-switch.ts";
+import { updateNote, type UpdateNote } from "./last-update.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import {
   CURRENT_LINK,
@@ -307,17 +308,16 @@ export function processStartedAt(pid: number): number | undefined {
 }
 
 /**
- * Moves aside the lock at `lock` when the run that made it is gone: its pid not there, not a pid,
- * a pid that is another process's now (another start than the lock says), or older than
- * `LOCK_STALE_MS`. Gives whether a new lock may be tried.
+ * What the lock at `lock` is, and whether the run that made it is gone: its pid not there, not a
+ * pid, a pid that is another process's now (another start than the lock says), or older than
+ * `LOCK_STALE_MS`. Undefined for none, or one that is not a file of ours.
  */
-function takeOver(root: string, lock: string): boolean {
+function lookAtLock(lock: string): { found: Stats; gone: boolean } | undefined {
   let fd: number;
   try {
     fd = openSync(lock, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch {
-    // Gone already, or not a file of ours: a new lock is tried, and refused if it is still there.
-    return true;
+    return undefined;
   }
   let found: Stats;
   let said = "";
@@ -333,6 +333,24 @@ function takeOver(root: string, lock: string): boolean {
   const now = startedAt === undefined || pid < 2 ? undefined : processStartedAt(pid);
   const reused = startedAt !== undefined && now !== undefined && Math.abs(now - startedAt) > 2_000;
   const gone = Date.now() - found.mtimeMs > LOCK_STALE_MS || pid < 2 || !alive(pid) || reused;
+  return { found, gone };
+}
+
+/** Whether a live run holds the update lock of `root`, only looked at: it is never taken or moved. */
+export function updateLockHeld(root: string): boolean {
+  try {
+    return lookAtLock(join(root, UPDATE_LOCK))?.gone === false;
+  } catch {
+    return false;
+  }
+}
+
+/** Moves aside the lock at `lock` when its run is gone. Gives whether a new lock may be tried. */
+function takeOver(root: string, lock: string): boolean {
+  const looked = lookAtLock(lock);
+  // Gone already, or not a file of ours: a new lock is tried, and refused if it is still there.
+  if (looked === undefined) return true;
+  const { found, gone } = looked;
   if (!gone) return false;
   const aside = join(root, `.update-lock-${randomBytes(6).toString("hex")}`);
   try {
@@ -482,7 +500,7 @@ function identity(path: string): { dev: number; ino: number } | undefined {
   }
 }
 
-const sameFolder = (a: string, b: string): boolean => {
+export const sameFolder = (a: string, b: string): boolean => {
   const [x, y] = [identity(a), identity(b)];
   return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
 };
@@ -521,7 +539,7 @@ function packagedRoot(
 }
 
 /** The version whose folder in `root` the link `current` names; undefined for anything else. */
-function versionInUse(root: string): string | undefined {
+export function versionInUse(root: string): string | undefined {
   const current = join(root, CURRENT_LINK);
   try {
     if (!lstatSync(current).isSymbolicLink()) return undefined;
@@ -1524,12 +1542,14 @@ async function finishSwitch(
   root: string,
   waits: typeof UPDATE_WAITS,
   say: Say,
+  note: UpdateNote,
 ): Promise<void> {
   const service = serviceFor(options, root, undefined);
   if (service === undefined) return;
   // The switch, or, retired by `to` at its commit, this update's note of sending it back.
   const pending = readSwitch(service.home) ?? readBack(service.home);
   if (pending === undefined || !sameFolder(pending.home, service.home)) return;
+  note.finishes(pending);
   const on = (version: string) => sameFolder(join(root, CURRENT_LINK), join(root, version));
   if (on(pending.to)) {
     // Killed before its restart: the engine still answering is the one it came from.
@@ -1545,15 +1565,18 @@ async function finishSwitch(
       // A run stopped while sending it back may have left `previous` at `to` too.
       if (existsSync(join(root, pending.from))) swapLink(root, PREVIOUS_LINK, pending.from);
       endSwitch(pending);
+      note.ended("updated");
       say(`An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`);
       return;
     }
     try {
       const { running } = await goBackFrom(options, root, service, waits, pending);
-      if (running)
+      if (running) {
+        note.ended("updated");
         say(
           `An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`,
         );
+      }
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       throw new Refusal(
@@ -1577,6 +1600,7 @@ async function finishSwitch(
       (await committed(service, pending.to, options, waits, false)) === "committed"
     ) {
       endSwitch(pending);
+      note.ended("updated");
       say(`An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`);
       return;
     }
@@ -1626,7 +1650,7 @@ async function finishFrom(
   say: Say,
   answer: Answer,
   values: { check?: boolean; home?: string; now?: boolean },
-  lock: () => void,
+  lock: () => UpdateNote,
 ): Promise<void> {
   const { version: from } = options;
   const service = serviceFor(options, root, values.home);
@@ -1642,7 +1666,9 @@ async function finishFrom(
     return answer({ available: to, current: from });
   }
   if (endedEarly) {
-    lock();
+    const note = lock();
+    note.finishes(pending);
+    note.at("place");
     // The one that ended may have left its own: installs may go on during the wait.
     dropKilledInstallLock(root);
     if (values.now !== true) {
@@ -1652,7 +1678,7 @@ async function finishFrom(
     const letInstallsIn = takeInstallLock(root);
     try {
       if (!sameFolder(join(root, CURRENT_LINK), join(root, to))) throw installedMeanwhile();
-      await finishSwitch(options, root, waits, say);
+      await finishSwitch(options, root, waits, say, note);
     } finally {
       letInstallsIn();
     }
@@ -1691,22 +1717,29 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     void (json && options.stdout.write(`${JSON.stringify(value)}\n`));
   const waits = { ...UPDATE_WAITS, ...options.waits };
   let letGo: (() => void) | undefined;
+  let note: UpdateNote | undefined;
+  /** Takes the run's lock, and with it the note of how the run ends (`last-update.ts`). */
+  const lock = (): UpdateNote => {
+    letGo = takeLock(root);
+    const home = () => serviceFor(options, root, values.home)?.home ?? values.home;
+    return (note = updateNote(root, options.version, () => versionInUse(root), home));
+  };
   try {
     if (inUse !== undefined) {
       if (values.back === true) throw movedOn(options);
-      const lock = () => void (letGo = takeLock(root));
       return await finishFrom(options, root, inUse, waits, say, answer, values, lock);
     }
     // A check changes nothing: it takes no lock, and tidies nothing a running update has made.
     if (values.check === true) return await check(options, waits, say, answer);
-    letGo = takeLock(root);
+    const noted = lock();
     dropKilledInstallLock(root);
     switchSeam.beforeInstallLock?.();
     // Finishing and tidying move links and remove folders too: no install may run meanwhile.
     const letInstallsIn = takeInstallLock(root);
     try {
       // A switch a killed run left is finished first, before tidying removes what it needs.
-      await finishSwitch(options, root, waits, say);
+      await finishSwitch(options, root, waits, say, noted);
+      noted.starts();
       // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
       const unresolved = serviceFor(options, root, undefined);
       if (
@@ -1729,11 +1762,13 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     }
     const home = serviceFor(options, root, undefined)?.home;
     if (home !== undefined) removeExpired(home, (options.clock ?? SYSTEM_CLOCK).now());
-    if (values.back === true) await goBack(options, root, waits, say, answer);
-    else await update(options, root, waits, say, answer, values.home, values.now === true);
+    if (values.back === true) await goBack(options, root, waits, say, answer, noted);
+    else await update(options, root, waits, say, answer, noted, values.home, values.now === true);
   } catch (error) {
     // An error of the computer's own may name a path the feed gave: only a fixed sentence is said.
-    throw refusalFor(error);
+    const refusal = refusalFor(error);
+    note?.refused(refusal);
+    throw refusal;
   } finally {
     try {
       letGo?.();
@@ -1805,15 +1840,18 @@ async function update(
   waits: typeof UPDATE_WAITS,
   say: Say,
   answer: Answer,
+  note: UpdateNote,
   home: string | undefined,
   now: boolean,
 ): Promise<void> {
   const { fetch, version: from } = options;
   const release = await newerRelease(options, waits, say, answer);
-  if (release === undefined) return;
+  if (release === undefined) return note.newest();
   const system = `${options.platform}-${options.arch}`;
   const mac = options.platform === "darwin";
   const to = release.version;
+  note.begins(to);
+  note.at("download");
   say(`Found version ${to}; this engine runs ${from}.`);
   // 5 to 9 in a folder of its own inside the root, so the last move is a rename.
   const temp = mkdtempSync(join(root, ".update-"));
@@ -1821,6 +1859,7 @@ async function update(
   try {
     const archive = join(temp, "package.tar.gz");
     await download(fetch, release, archive, waits.download);
+    note.at("check");
     say(`Downloaded ${to}.`);
     const top = `clawtrate-engine-${to}-${system}`;
     const free = options.free ?? freeBytes;
@@ -1848,6 +1887,7 @@ async function update(
     if (mac && options.team === undefined) {
       say("This build has no signing team, so the package's own signature was not checked.");
     }
+    note.at("place");
     place(root, to, folder);
   } finally {
     try {
@@ -1864,6 +1904,7 @@ async function update(
   }
   // 10 and 11.
   const { running } = await switchTo(options, root, from, to, waits, { home, migrates });
+  note.ended(running ? "updated" : "installed");
   say(running ? `Now running ${to}.` : usedAtNextStart(to, from));
   // The copy the new version made before it migrated, as the list of files written names it.
   const where = running && migrates ? serviceFor(options, root, home)?.home : undefined;
@@ -1944,6 +1985,7 @@ async function goBack(
   waits: typeof UPDATE_WAITS,
   say: Say,
   answer: Answer,
+  note: UpdateNote,
 ): Promise<void> {
   const from = options.version;
   let to: string;
@@ -1987,7 +2029,9 @@ async function goBack(
       `Can't go back to ${to}: the update changed the engine's record, and ${to} can't read it now. Nothing is changed; the engine stays on ${from}. To move off ${from}, update when a newer version is out.${kept}`,
     );
   }
+  note.goesBack(to);
   const { running } = await switchTo(options, root, from, to, waits, { back: true });
+  note.ended(running ? "updated" : "installed");
   say(
     running
       ? `Now running ${to}, the version kept from before.`

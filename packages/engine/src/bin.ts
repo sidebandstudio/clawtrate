@@ -53,6 +53,7 @@ import { ciaoBonjour } from "./lan/ciao.ts";
 import type { LanSetUp } from "./lan/lan.ts";
 import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
+import { lastUpdateOf } from "./update-status.ts";
 import { updateStarter, type StartUpdate } from "./update-calls.ts";
 import { defaultWorkHome, runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
@@ -286,9 +287,11 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
         },
         home,
       );
-    process.exit(
-      await runStatus({ argv, personHome, platform, stdout, program, serviceState }).catch(fail),
-    );
+    const root = ownProgramRoot();
+    const lastUpdate = (home: string) =>
+      root === undefined ? undefined : lastUpdateOf(root, home);
+    const status = { argv, personHome, platform, stdout, program, serviceState, lastUpdate };
+    process.exit(await runStatus(status).catch(fail));
   } else if (command === "tunnel" && argv[0] === "on") {
     await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   } else if (command === "lan" && argv[0] === "on") {
