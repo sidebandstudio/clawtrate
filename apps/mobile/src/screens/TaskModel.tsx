@@ -400,14 +400,18 @@ export function TaskModel({
             onSwitch={(on) => void choose({ fastMode: on })}
           />
         )}
-        <Section>
-          <UIButton
-            testID="task-model-inherit"
-            label={ownModelWords(redact(bot.name))}
-            modifiers={[disabled(busy || (!task.modelOverride && !task.effort))]}
-            onPress={() => void choose({ model: null, thinkingLevel: null })}
-          />
-        </Section>
+        {/* The bot's own is no way on while it needs a model itself, as on the Mac: only an effort
+            of this chat's own is put back then. */}
+        {(choice !== "needed" || (task.modelOverride === undefined && !!task.effort)) && (
+          <Section>
+            <UIButton
+              testID="task-model-inherit"
+              label={ownModelWords(redact(bot.name))}
+              modifiers={[disabled(busy || (!task.modelOverride && !task.effort))]}
+              onPress={() => void choose({ model: null, thinkingLevel: null })}
+            />
+          </Section>
+        )}
       </Page>
     </>
   );

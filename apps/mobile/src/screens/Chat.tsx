@@ -1967,14 +1967,13 @@ export function Chat({
     refreshActivity((version) => version + 1);
   });
   const line = { bot, onScreen: lineOnScreen };
-  // Get help's Change model (#5230): the model the run went by. A chat with a model of its own runs
-  // on that one, at its Model page; any other runs on its bot's, which the bot's profile shows. Made
-  // once, as "Open in <bot>" is: a kept card calls the chat as it is now.
+  // Get help's Change model (#5230): this chat's Model page, where the person can put this chat's
+  // run right; the phone can't change a bot's own model. Made once, as "Open in <bot>" is: a kept
+  // card calls the chat as it is now.
   const changeModel = useRef<() => void>(() => {});
   useLayoutEffect(() => {
     changeModel.current = () => {
-      if (task.modelOverride === undefined) onProfile?.();
-      else if (onInfo) onInfo(opened, undefined, true);
+      if (onInfo) onInfo(opened, undefined, true);
       else {
         Keyboard.dismiss();
         setInfo("model");

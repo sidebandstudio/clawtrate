@@ -538,7 +538,6 @@ async function drawEngine(
   options: {
     refuse?: (command: BridgeCommand) => Error | null;
     task?: Partial<Task>;
-    onProfile?: () => void;
   } = {},
 ): Promise<Drawn> {
   const { chat } = made;
@@ -567,7 +566,6 @@ async function drawEngine(
       now: 0,
       onBack: () => {},
       onRead: () => {},
-      onProfile: options.onProfile,
     });
   }
   let renderer!: ReactTestRenderer;
@@ -944,20 +942,15 @@ describe("#5230: Change model in Get help on a run whose model was refused, on i
     return drawn;
   }
 
-  it("#5230: opens the chat's own Model page where the chat has a model of its own, else the bot's profile", async () => {
-    const onProfile = vi.fn();
-    const bots = await helpOn({ onProfile });
-    const fix = one(bots, "help-attempt-fix");
-    expect(fix.props.label).toBe("Change model");
-    await press(fix);
-    expect(all(bots, "help-sheet")).toHaveLength(0);
-    expect(onProfile).toHaveBeenCalledTimes(1);
-    expect(all(bots, "task-model-page")).toHaveLength(0);
-
-    const chats = await helpOn({ onProfile, task: { modelOverride: "scripted/dev-2" } });
-    await press(one(chats, "help-attempt-fix"));
-    expect(all(chats, "help-sheet")).toHaveLength(0);
-    expect(one(chats, "task-model-page")).toBeDefined();
-    expect(onProfile).toHaveBeenCalledTimes(1);
+  it("#5230: opens the chat's Model page, whether the chat has a model of its own or runs on its bot's", async () => {
+    for (const task of [{}, { modelOverride: "scripted/dev-2" }]) {
+      const drawn = await helpOn({ task });
+      const fix = one(drawn, "help-attempt-fix");
+      expect(fix.props.label).toBe("Change model");
+      expect(all(drawn, "task-model-page")).toHaveLength(0);
+      await press(fix);
+      expect(all(drawn, "help-sheet")).toHaveLength(0);
+      expect(one(drawn, "task-model-page")).toBeDefined();
+    }
   });
 });

@@ -294,3 +294,17 @@ it("#5230: what the agent picks itself is no choice where the bot's model has to
   expect(choices()).toEqual(["Codex picks, Garden Large today", "Garden Large", "Garden Small"]);
   expect(byId("task-model-choice").map(checked)).toEqual([false, true, false]);
 });
+
+it("#5230: Use Ada's own is gone while the bot needs a model chosen, but for an effort of the chat's own alone, and stays otherwise", async () => {
+  const shown = async (task: Task, choice?: "made" | "needed") => {
+    await picker(task, true, MODELS, choice);
+    const found = byId("task-model-inherit").length === 1;
+    await act(async () => view?.unmount());
+    return found;
+  };
+  expect(await shown(small, "needed")).toBe(false);
+  expect(await shown(own, "needed")).toBe(false);
+  expect(await shown({ ...own, effort: "low" }, "needed")).toBe(true);
+  expect(await shown(small, "made")).toBe(true);
+  expect(await shown(small)).toBe(true);
+});
