@@ -507,7 +507,6 @@ describe("#3617: a device nobody marked, with a team", () => {
       "queued.send-now",
       "queued.take-back",
       "request.answer",
-      "task.mark",
       "task.unseen",
       "tunnel.look",
       "turn.stop",

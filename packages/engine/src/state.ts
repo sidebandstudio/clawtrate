@@ -31,7 +31,15 @@ import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { chainOf } from "./tasks/chain.ts";
-import { askingFrom, markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
+import {
+  giverOf,
+  type KeptReaction,
+  keptReactions,
+  markNews,
+  markRead,
+  unreadOf,
+} from "./tasks/marks.ts";
+import { askingFrom, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import {
@@ -311,7 +319,10 @@ const toMessage = (
   ...(row.change_json == null
     ? {}
     : { change: JSON.parse(String(row.change_json)) as NonNullable<Message["change"]> }),
-  reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
+  // The original owner's alone: whose the others are is told to an app apart (`own-marks.ts`).
+  reactions: keptReactions(row.reactions_json).filter(
+    (each): each is string => giverOf(each) === null,
+  ),
   commandId: row.command_id == null ? null : String(row.command_id),
   ...(row.quotes_json == null
     ? {}
@@ -478,6 +489,8 @@ const SQL_NOT_FROM = `SELECT 1 FROM messages
            WHERE id = ?1 AND title_person IS NOT NULL AND title_person IS NOT ?2
            LIMIT 1`;
 const SQL_TITLE = "SELECT title_person, title_source FROM tasks WHERE id = ?";
+const SQL_REACTIONS = `SELECT id, reactions_json FROM messages
+           WHERE id IN (SELECT value FROM json_each(?)) AND reactions_json IS NOT NULL`;
 const SQL_CHATS_FROM = "SELECT id, person_id FROM tasks WHERE person_id IS NOT NULL";
 const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, ${PERSON_WROTE} AS wrote,
              ${UNKNOWN_WORDS} AS unknown
@@ -691,6 +704,13 @@ export function stateView(
       return person == null ? null : String(person);
     },
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
+    unreadOf: (person) => unreadOf(db, person),
+    reactionsOn: (messageIds) =>
+      new Map(
+        stmt(db, SQL_REACTIONS)
+          .all(JSON.stringify(messageIds))
+          .map((row) => [String(row.id), keptReactions(row.reactions_json)]),
+      ),
     chatsFrom: () =>
       new Map(
         stmt(db, SQL_CHATS_FROM)
@@ -800,7 +820,7 @@ function touchTask(db: DatabaseSync, event: StoredEvent): void {
 }
 
 /**
- * Turn events only a person's command makes: the task they touch is read. Not one a Stop of
+ * Turn events only a person's command makes: the task they touch is read for them. Not one a Stop of
  * another task's turn made (`stoppedFrom`): that task is left read or unread as it was.
  */
 const PERSON_TURN_EVENTS = [
@@ -943,9 +963,7 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof runsUsed === "number" ||
       weekLine !== undefined
     )
-      db.prepare("UPDATE tasks SET unread = 1, marked_unread_at = NULL WHERE id = ?").run(
-        event.taskId,
-      );
+      markNews(db, String(event.taskId));
     // A check-in's message is sent by itself, and one from Slack or Discord is written there: not
     // by a person reading the task.
     const byPerson =
@@ -953,7 +971,9 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.checkInId === undefined &&
       event.payload.via === undefined &&
       !late;
-    if (byPerson) markRead(db, event);
+    // One a bot sent carries whose words it is from, who didn't read the task.
+    if (byPerson)
+      markRead(db, String(event.taskId), event.payload.byClient === true && event.payload.speaker);
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));
     refreshTask(db, event);
@@ -972,11 +992,11 @@ export const PROJECTORS: Record<string, Projector> = {
       messageId,
     );
     db.prepare("UPDATE tasks SET last_sequence = ? WHERE id = ?").run(event.sequence, event.taskId);
-    markRead(db, event);
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
-  /** The person's reactions on the message, as they are now; none clears the column. */
+  /** The people's reactions on the message, as they are now; none clears the column. */
   "message.reacted"(db, event) {
-    const reactions = event.payload.reactions as string[];
+    const reactions = event.payload.reactions as KeptReaction[];
     const changed = db
       .prepare("UPDATE messages SET reactions_json = ? WHERE id = ? AND task_id = ?")
       .run(
@@ -1011,7 +1031,8 @@ export const PROJECTORS: Record<string, Projector> = {
       kind,
       (db: DatabaseSync, event: StoredEvent) => {
         TURN_PROJECTORS[kind]?.(db, event);
-        if (typeof event.payload.stoppedFrom !== "string") markRead(db, event);
+        if (typeof event.payload.stoppedFrom !== "string")
+          markRead(db, String(event.taskId), event.payload.speaker);
       },
     ]),
   ),

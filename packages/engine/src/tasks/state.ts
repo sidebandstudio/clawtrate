@@ -29,6 +29,7 @@ import { titlePerson } from "../turns/speaker.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
+import { markAs, markRead } from "./marks.ts";
 import { ANYONES, LAST_SHOWN } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
@@ -415,19 +416,11 @@ export function withArchivedTasks<T extends { id: string }>(
   });
 }
 
-/** What a person's command does to the task it touches. */
-export function markRead(db: DatabaseSync, event: StoredEvent): void {
-  db.prepare("UPDATE tasks SET unread = 0 WHERE id = ?").run(event.taskId);
-}
-
 /** Sets the task's columns and notes the event on it. */
 function setTask(db: DatabaseSync, event: StoredEvent, columns: Record<string, unknown>): void {
-  const names = Object.keys(columns);
+  const names = [...Object.keys(columns), "updated_at", "last_sequence"];
   const changed = db
-    .prepare(
-      `UPDATE tasks SET ${names.map((name) => `${name} = ?`).join(", ")}, updated_at = ?,
-         last_sequence = ? WHERE id = ?`,
-    )
+    .prepare(`UPDATE tasks SET ${names.map((name) => `${name} = ?`).join(", ")} WHERE id = ?`)
     .run(
       ...(Object.values(columns) as (string | number | null)[]),
       event.occurredAt,
@@ -444,26 +437,27 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
       source: string;
       titledBy?: unknown;
     };
-    // A person's name is the person's doing: the task is read.
-    const read = source === "person" ? { unread: 0 } : {};
     const title_person = titlePerson(db, titledBy);
-    setTask(db, event, { title, title_source: source, title_person, ...read });
+    setTask(db, event, { title, title_source: source, title_person });
+    // A person's name is the person's doing: the task is read for them.
+    if (source === "person") markRead(db, String(event.taskId), titledBy);
   },
   "task.pinned"(db, event) {
-    setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0, unread: 0 });
+    setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0 });
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
   "task.marked"(db, event) {
     const marked = event.payload.unread === true && event.payload.byPerson === true;
-    setTask(db, event, {
-      unread: event.payload.unread === true ? 1 : 0,
-      marked_unread_at: marked ? event.occurredAt : null,
-    });
+    setTask(db, event, {});
+    markAs(db, String(event.taskId), event.payload, marked ? event.occurredAt : null);
   },
   "task.archived"(db, event) {
-    setTask(db, event, { archived_at: event.occurredAt, unread: 0 });
+    setTask(db, event, { archived_at: event.occurredAt });
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
   "task.restored"(db, event) {
-    setTask(db, event, { archived_at: null, unread: 0 });
+    setTask(db, event, { archived_at: null });
+    markRead(db, String(event.taskId), event.payload.speaker);
   },
   /** What its turns run on, from its next one: each field given, null being the bot's. */
   "task.model.set"(db, event) {
@@ -504,6 +498,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
       "setting_changes",
       "conversation_usage",
       "t3_calls",
+      "unread_chats",
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }

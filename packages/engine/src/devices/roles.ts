@@ -95,7 +95,6 @@ export const NOBODYS_KINDS: ReadonlySet<string> = new Set([
   "device.here",
   "device.push.set",
   "device.push.clear",
-  "task.mark",
   "bots.deleted.said",
   "agents.look",
   "limits.read",
