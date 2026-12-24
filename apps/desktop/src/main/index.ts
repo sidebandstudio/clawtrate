@@ -78,7 +78,7 @@ import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
 import { speechLanguage, type SpeechLanguage } from "./speech-language.ts";
-import { requestsWith } from "./speech-request.ts";
+import { type Carry, requestsWith } from "./speech-request.ts";
 import { bindSpeechServices, speechServices, type SpeechServiceStore } from "./speech-services.ts";
 import { callSounds } from "./call-sound.ts";
 import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
@@ -445,6 +445,13 @@ function stillAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">)
   return () => pageCommits === commits && fromAppPage(event);
 }
 
+/**
+ * Chromium's network, for the system's proxy and the certificates the Mac trusts. A session of its
+ * own, in memory: the page's (`lockDownSession`) reaches no address.
+ */
+const toSpeechService: Carry = (url, init) =>
+  session.fromPartition("speech-services", { cache: false }).fetch(url, init);
+
 /** Whether a command-line switch was given, to Chromium or to the app, before any `--`. */
 function hasSwitch(name: string): boolean {
   return app.commandLine?.hasSwitch(name) === true || givesSwitch(process.argv, name);
@@ -549,11 +556,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       speech.language,
       () => calling?.stopSample(),
       services,
-      // Chromium's network, for the system's proxy and the certificates the Mac trusts. A session
-      // of its own, in memory: the page's (`lockDownSession`) reaches no address.
-      requestsWith(services.key, (url, init) =>
-        session.fromPartition("speech-services", { cache: false }).fetch(url, init),
-      ),
+      requestsWith(services.key, toSpeechService),
     );
   }
   if (calls) {
@@ -1310,6 +1313,7 @@ async function startInterface(): Promise<void> {
       app.getPath("userData"),
       () => secureBox,
       () => dictation?.sourceChanged(),
+      toSpeechService,
     );
     const shown = dictateSwitch(kept("dictate"));
     speech = {

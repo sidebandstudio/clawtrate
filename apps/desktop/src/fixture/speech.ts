@@ -19,6 +19,12 @@
 //   &services=none          speech services can be used, and the device does the work
 //   &services=openai        OpenAI does, with a key kept for it (or elevenlabs, or off, with none)
 //   &services=unkept        the same as none, and no key can be kept
+//   &tried=refused          a new key is refused as it is tried, and nothing is kept
+//   &tried=nocredit         it is kept, and the person's account there is out of credit
+//   &tried=notallowed       it is kept, and isn't allowed to do this
+//   &tried=unchecked        it is kept, and the service couldn't be reached to check it
+//   &tried=late             each try is answered only when a check calls `clawtrateSpeech.answerKey()`;
+//                           `clawtrateSpeech.keyTries` counts them and those let go unanswered
 //   &sent=refused           the service refuses the key once Done is pressed, and Try again gets words
 //   &sent=nocredit          the same, with the person's account there out of credit
 //   &sent=late              its words come only when a check calls `clawtrateSpeech.step()`
@@ -32,6 +38,7 @@ import {
   refusedScript,
   scriptedSpeech,
   isSpeechService,
+  SPEECH_SERVICES,
   settledAfter,
   type ScriptedSpeech,
   type SpeechLanguages,
@@ -139,7 +146,7 @@ export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
       },
     };
   }
-  if (services) source.services = fixtureServices(services);
+  if (services) source.services = fixtureServices(services, params.get("tried"), source);
   const choice = params.get("speechchoice");
   if (choice === "on" || choice === "off" || choice === "stuck") {
     let on = choice === "on";
@@ -161,8 +168,15 @@ export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
   return source;
 }
 
-/** The host's part, in memory. It takes any key, says only whether there is one, and sends nothing. */
-function fixtureServices(kind: string): NonNullable<ScriptedSpeech["services"]> {
+/**
+ * The host's part, in memory. It takes any key, says only whether there is one, and sends nothing:
+ * what trying one gives is `tried`.
+ */
+function fixtureServices(
+  kind: string,
+  tried: string | null,
+  source: ScriptedSpeech,
+): NonNullable<ScriptedSpeech["services"]> {
   const ids: SpeechServiceId[] = ["openai", "elevenlabs"];
   let now: SpeechServices = {
     dictation: isSpeechService(kind) || kind === "off" ? kind : "device",
@@ -170,6 +184,9 @@ function fixtureServices(kind: string): NonNullable<ScriptedSpeech["services"]> 
     keys: isSpeechService(kind) ? [kind] : [],
   };
   const heard = new Set<() => void>();
+  let trying: ((answered: boolean) => void) | null = null;
+  const keyTries = { asked: 0, letGo: 0 };
+  Object.assign(source, { answerKey: () => trying?.(true), keyTries });
   const say = (next: Partial<SpeechServices>) => {
     now = { ...now, ...next };
     for (const listener of heard) listener();
@@ -181,14 +198,39 @@ function fixtureServices(kind: string): NonNullable<ScriptedSpeech["services"]> 
       heard.add(listener);
       return () => void heard.delete(listener);
     },
-    use: async (service, key) =>
-      kind === "unkept"
-        ? "Couldn’t keep the key on this Mac."
-        : say({
-            dictation: service,
-            keys:
-              key === null ? now.keys : ids.filter((id) => id === service || now.keys.includes(id)),
-          }),
+    async use(service, key) {
+      if (kind === "unkept") return { used: false, says: "Couldn’t keep the key on this Mac." };
+      const { name } = SPEECH_SERVICES[service];
+      if (key !== null) {
+        keyTries.asked += 1;
+        if (tried === "late") {
+          const answered = await new Promise<boolean>((resolve) => (trying = resolve));
+          trying = null;
+          if (!answered) {
+            keyTries.letGo += 1;
+            return { used: false, says: null };
+          }
+        }
+        if (tried === "refused")
+          return { used: false, says: `${name} refused the key. Paste another one.` };
+      }
+      say({
+        dictation: service,
+        keys: key === null ? now.keys : ids.filter((id) => id === service || now.keys.includes(id)),
+      });
+      const says =
+        key === null
+          ? null
+          : tried === "nocredit"
+            ? `Your ${name} account is out of credit or over its limit. Check it with ${name}.`
+            : tried === "notallowed"
+              ? `${name} didn’t allow this request. Check what this key may do with ${name}.`
+              : tried === "unchecked"
+                ? `The key is saved, but Clawtrate couldn’t check it with ${name}.`
+                : null;
+      return { used: true, says };
+    },
+    stopUse: () => trying?.(false),
     leave: async (dictation) => say({ dictation }),
     disconnect: async () => say({ dictation: "device", keys: [] }),
   };
