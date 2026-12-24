@@ -878,7 +878,7 @@ for (const theme of ["dark", "light"] as const) {
         const bots =
           "main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands";
         await expect(line).toHaveText(
-          `Bots here work while this Mac is on · ${bots}${size.name === "phone" ? " Connected" : ""}`,
+          `Bots here work while Clawtrate is open and this Mac is awake · ${bots}${size.name === "phone" ? " Connected" : ""}`,
           { useInnerText: true },
         );
         // Its bots not read: nothing follows but its state, at phone width.
@@ -893,8 +893,8 @@ for (const theme of ["dark", "light"] as const) {
         });
         await expect(line).toHaveText(
           size.name === "phone"
-            ? /^Bots here work while this Mac is on · [A-Z]/u
-            : "Bots here work while this Mac is on.",
+            ? /^Bots here work while Clawtrate is open and this Mac is awake · [A-Z]/u
+            : "Bots here work while Clawtrate is open and this Mac is awake.",
           { useInnerText: true },
         );
       });
@@ -909,7 +909,9 @@ for (const theme of ["dark", "light"] as const) {
         await row(settings, "This Mac").locator(".mh-open").click();
         const detail = settings.getByTestId("machine-page");
         const away = detail.getByTestId("machine-away");
-        await expect(away).toContainText("Bots here work while this Mac is on.");
+        await expect(away).toContainText(
+          "Bots here work while Clawtrate is open and this Mac is awake.",
+        );
         await expect(away.locator("small")).toHaveText(
           "main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands",
         );

@@ -349,6 +349,16 @@ export const isBareOffer = (row: BackgroundRow | null) =>
 /** The app is on this Mac's background engine, and no other computer's bots are shown. */
 export const onBackground = ({ backgroundEngine: engine, otherComputer }: ConnectionState) =>
   engine?.app === "on" && !otherComputer?.current;
+/** Whether this computer's own bots run inside the app, so that they stop with it. */
+export const botsInApp = ({ backgroundEngine }: ConnectionState) => backgroundEngine?.app !== "on";
+/**
+ * Why nothing ran at a routine's time, after the computer's name. An engine inside this app can't
+ * tell the computer's sleep from the app being closed.
+ */
+export const awayWords = (connection: ConnectionState): string =>
+  connection.scopes.includes("owner") && botsInApp(connection)
+    ? "was asleep or Clawtrate was closed"
+    : "was away";
 /** Its bots are shown and it stopped: only a look helps, at once, as often as one is asked for. */
 export const backgroundStopped = (connection: ConnectionState) =>
   onBackground(connection) &&

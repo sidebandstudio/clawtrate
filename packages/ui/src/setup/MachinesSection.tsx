@@ -85,7 +85,7 @@ import { OwnMark } from "./OwnMark.tsx";
 import { cannotMark } from "./own-mark-words.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
-import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
+import { BACKGROUND_WORDS, botsInApp, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
@@ -380,17 +380,19 @@ function useSwitch() {
 
 /**
  * The phones row's line, for the computer the bots live on: either side of this Mac is this Mac, and
- * the app's own, beside its background engine, says until when (#4124).
+ * says until when, the app's own beside its background engine and that engine itself (#4124).
  */
 export const phonesLineOf = (living: Machine, here: string) =>
-  living.beside ? W.phonesWhileOpen(here) : W.phonesLine(living.thisMac ? here : living.name);
+  living.beside || living.thisMac
+    ? W.phonesWhile(here, living.beside === true)
+    : W.phonesLine(living.name);
 
 /**
  * This computer's row's line while the bots shown are another's: beside this Mac's background
  * engine, until when its own work (#4124).
  */
-export const hereOffOf = (machine: Machine) =>
-  machine.beside ? W.whileOpen : W.hereOff(machine.name);
+export const hereOffOf = (machine: Machine, connection: ConnectionState) =>
+  W.hereOff(homeInside(machine), machine.beside === true || botsInApp(connection));
 
 /**
  * This computer as a sentence names it: its bot home's name, as the host gives it. Beside this Mac's
@@ -467,7 +469,7 @@ function AwayCard({
   const line = machine.thisMac
     ? `${W.keepsWorking}.`
     : machine.kind === "here"
-      ? `${hereOffOf(machine)}.`
+      ? `${hereOffOf(machine, connection)}.`
       : howLine(machine);
   const state =
     checked !== null || again.connecting
@@ -999,7 +1001,9 @@ export function MachinePage({
       <div className="settings-card-row">
         <span className="settings-card-text">
           <span className="settings-card-title other-wrap">
-            {machine.beside ? `${W.whileOpen}.` : W.hereOn(here)}
+            {machine.beside
+              ? `${hereOffOf(machine, connection)}.`
+              : W.hereOn(here, botsInApp(connection))}
           </span>
         </span>
         {hereState}

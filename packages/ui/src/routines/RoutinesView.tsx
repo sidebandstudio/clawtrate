@@ -857,6 +857,7 @@ export function RoutinesView({
   }, [filteredBotMissing, nav, onNav]);
   // Every way into a write passes here: below admin nothing opens.
   const admin = canManage(state.connection);
+  const here = state.connection.computer ?? "this computer";
   // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
   const notices = useActionRunner(announce);
   const actions = useRoutineActions(
@@ -1438,8 +1439,7 @@ export function RoutinesView({
             {/* An engine inside this app runs routines only while the app is open. */}
             {state.connection.scopes.includes("owner") && store.status === "loaded" && (
               <p className="r-foot-note" data-testid="routines-local">
-                Routines on {state.connection.computer ?? "this computer"} run only while Clawtrate
-                is open.
+                Routines on {here} run only while Clawtrate is open and {here} is awake.
               </p>
             )}
           </>
