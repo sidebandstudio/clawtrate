@@ -198,7 +198,6 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_SCOPES` 16: scopes
   - `MAX_SETTLED_APPROVAL_COUNT` 8: settled approvals per task
   - `MAX_SETTLED_QUESTION_COUNT` 4: settled questions per task
-  - `MAX_SHOWN_SETTINGS` 40: OpenClaw's settings one search of All OpenClaw settings answers
   - `MAX_STAGED_SETTINGS` 20: edits of OpenClaw's settings waiting for one Save and restart
   - `MAX_STEERS_PER_RUN` 8: steers a run took in
   - `MAX_STEER_ALIAS_COUNT` 16: steer aliases

@@ -20,11 +20,8 @@ import {
   settingPathProblem,
   type ReadValue,
   type SettingControl,
-  type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
-/** At most this many settings are answered for one search. */
-export const MAX_SHOWN_SETTINGS = 40;
 /** Said for a change to a setting the schema read on this connection doesn't list. */
 export const NOT_LISTED = "OpenClaw doesn't list that setting. Nothing was changed.";
 
@@ -66,7 +63,7 @@ export type SchemaSetting = {
   owner: string | null;
 };
 
-/** One row a search answers: the setting and, only where it may be shown, its value. */
+/** A setting and, only where it may be shown, its value. */
 export type SettingRow = SchemaSetting & {
   /** Whether the config holds the setting: all that is said of a secret, a text, a list or a map. */
   set: boolean;
@@ -107,19 +104,6 @@ export function rowOf(setting: SchemaSetting, read: ReadValue, reload: string | 
     offered: offered(setting),
   };
 }
-
-/** What one search answers. */
-export type SettingsSearch = {
-  rows: SettingRow[];
-  /** Each group that matched: how many matched, of how many it has. */
-  groups: Array<{ group: string; matched: number; total: number }>;
-  matched: number;
-  total: number;
-  /** The schema named more settings than are kept: the list says so. */
-  more: boolean;
-  /** The connection the rows were read on: a press on one of them is sent with it. */
-  stamp: SettingsStamp;
-};
 
 /** The control a listed setting is offered, as the engine checks a value for it; null for none. */
 export function settingControl(setting: SchemaSetting): SettingControl | null {
@@ -179,42 +163,6 @@ export function changeRefusal(setting: SchemaSetting | null | undefined): string
 /** Whether a setting is offered a control (`changeRefusal`). */
 export function offered(setting: SchemaSetting): boolean {
   return changeRefusal(setting) === null;
-}
-
-/**
- * The settings that match `query` (every word in the label, help or key), in the schema's order
- * with unlabeled ones last in each group, at most `MAX_SHOWN_SETTINGS`, and each group's counts.
- */
-export function searchSettings(
-  settings: readonly SchemaSetting[],
-  query: string,
-): { shown: SchemaSetting[]; groups: SettingsSearch["groups"]; matched: number } {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
-  const totals = new Map<string, number>();
-  for (const each of settings) totals.set(each.group, (totals.get(each.group) ?? 0) + 1);
-  const matches = settings.filter((each) => {
-    const text = `${each.label ?? ""} ${each.help ?? ""} ${each.path}`.toLowerCase();
-    return words.every((word) => text.includes(word));
-  });
-  const order = [...totals.keys()];
-  const sorted = matches
-    .map((each, i) => ({ each, i }))
-    .sort(
-      (a, b) =>
-        order.indexOf(a.each.group) - order.indexOf(b.each.group) ||
-        Number(a.each.label === null) - Number(b.each.label === null) ||
-        a.i - b.i,
-    )
-    .map(({ each }) => each);
-  const counted = new Map<string, number>();
-  for (const each of matches) counted.set(each.group, (counted.get(each.group) ?? 0) + 1);
-  return {
-    shown: sorted.slice(0, MAX_SHOWN_SETTINGS),
-    groups: order
-      .filter((group) => counted.has(group))
-      .map((group) => ({ group, matched: counted.get(group)!, total: totals.get(group)! })),
-    matched: matches.length,
-  };
 }
 
 const NOTHING = " Nothing was changed.";
