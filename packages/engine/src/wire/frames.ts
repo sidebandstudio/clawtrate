@@ -3911,7 +3911,7 @@ export interface Shell {
   membersCanChat?: boolean;
   /** With a team, whose device this connection's is; none for nobody's. */
   you?: PersonShown;
-  /** With a team, to a Member and a device that is nobody's: no bot is made from here. */
+  /** With a team, to a Member and any device that is nobody's: no bot is made from here. */
   cantMakeBots?: true;
   /**
    * With a team, to a device that is nobody's until it is marked: it reads and stops runs, and is
@@ -4140,6 +4140,8 @@ export interface DeviceSummary {
    * team, where that lets it do more than approve their emails.
    */
   mayMark?: "alone" | "team";
+  /** Beside `mayMark`: it joined once there was a team, and is shown nothing until they say so. */
+  waits?: true;
   /** Beside `mayMark`: it is an iPhone, whose app can't send an email yet. */
   iphone?: true;
   /**
@@ -4154,6 +4156,8 @@ export interface DeviceSummary {
  * the code, which `device.paired` names when the code is redeemed. `host` is null for a code for
  * the engine's computer itself; `pin` is there for a code for the local network. `key` is the pin of
  * the engine's own key, for a device to check however it reaches it; an older engine gives none.
+ * `waitsForMark` is there when a device that joins with it now is shown nothing until the owner
+ * marks it as theirs.
  */
 export interface DeviceCode {
   code: string;
@@ -4162,6 +4166,7 @@ export interface DeviceCode {
   host: string | null;
   pin?: string;
   key?: string;
+  waitsForMark?: true;
 }
 
 /**

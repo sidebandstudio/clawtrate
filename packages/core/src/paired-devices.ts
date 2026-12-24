@@ -19,6 +19,8 @@ export type ListedDevice = {
   mine?: true;
   /** They may say so, there: with a `team`, it then does more than approve their bots' emails. */
   mayMark?: "alone" | "team";
+  /** Beside `mayMark`: it is shown nothing there until they say so. */
+  waits?: true;
   /** Beside `mayMark`: an iPhone, whose app can't send an email yet. */
   iphone?: true;
   /**
@@ -84,7 +86,8 @@ export type OwnMark =
   | { kind: "mine" }
   | { kind: "offered"; by: "terminal" | "app" }
   | { kind: "unconfirmable" | "not-administrator" }
-  | { kind: "none" };
+  /** `unread`: the engine couldn't be asked, so nothing is known of it. */
+  | { kind: "none"; unread?: true };
 
 /**
  * The code made to mark this device, and where it is typed. `command` is the line the app built for

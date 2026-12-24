@@ -5,10 +5,12 @@ import {
   refusedWeekLimit,
   type ConnectionState,
   type KeyMissing,
+  type MarkMissing,
   type RefusedLinkState,
   type WeekLimitRefused,
 } from "@clawtrate/core";
 import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
+import { MARK_WORDS } from "@clawtrate/engine/mark-words";
 import {
   ASK_END_KINDS,
   isConnectionRefusal,
@@ -81,6 +83,15 @@ export function keyMissing(error: unknown): KeyMissing | undefined {
   const reason = error instanceof EngineRefusal ? error.reason : undefined;
   if (reason === KEY_GONE) return { kind: "no-key", why: "gone" };
   return reason === KEY_UNREADABLE ? { kind: "no-key", why: "unreadable" } : undefined;
+}
+
+/** Why no device can be marked as the owner's there, by the engine's own sentence, as above. */
+export function markMissing(error: unknown): MarkMissing | undefined {
+  const reason = error instanceof EngineRefusal ? error.reason : undefined;
+  if (reason === MARK_WORDS.unconfirmable) return { kind: "no-mark", why: "unconfirmable" };
+  return reason === MARK_WORDS.notAdministrator
+    ? { kind: "no-mark", why: "not-administrator" }
+    : undefined;
 }
 
 /** A request's id, and how many times it went out: what its caller knows of where it is. */

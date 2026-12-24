@@ -809,7 +809,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       value: devices.list(
         deviceConnected,
         caller?.localOwner ? "owner" : "devices",
-        record.view((state) => state.team()),
+        record.view((state) => state.teamSince()),
         // A device nobody was given is told no one's name.
         caller?.from !== undefined && caller.role !== "unassigned"
           ? (id) => {
@@ -862,6 +862,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return record.view((state) => deviceFor(state, devices, payload, by));
       },
       cancel: (payload, caller) => cancelInvite(devices, payload, asked(caller)),
+      waits: () => record.view((state) => standingOf(state, false, null, Infinity) === "unclaimed"),
     },
   );
   const deviceCallTable: typeof ownDeviceCalls = {
@@ -938,7 +939,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     shell = record.shell(clock.now(), tools?.computer !== undefined),
   ): ServerFrame => {
     if (isUnclaimed(connection))
-      return { t: "shell", sequence: shell.sequence, tasks: [], bots: [], subscriptions: [] };
+      return {
+        t: "shell",
+        sequence: shell.sequence,
+        tasks: [],
+        bots: [],
+        subscriptions: [],
+        cantMakeBots: true,
+      };
     const { connections: accounts, bots, tasks, botTeams, ...shared } = shell;
     const managing = seesMachines(connection);
     // Every bot of this shell goes by one answer of each program here, read once.

@@ -106,6 +106,21 @@ it("#3617: a refusal comes through in the engine's words, and turns nothing on",
     });
 });
 
+it("#3617: a port another program holds is said as one, also where this Mac's background engine refuses the code itself", async () => {
+  const words = lanPortTaken(4791);
+  const said = { kind: "port-taken", port: 4791 };
+  for (const on of [{ self: null }, { self: "mine", thisMac: { homeId: "h" } }]) {
+    const { on: used, calls } = engineOf({ "person.invite": [refuse(words)] }, on);
+    expect(await ask(used)).toEqual(said);
+    expect(calls).toHaveLength(1);
+  }
+  const again = engineOf({
+    "person.invite": [refuse(LAN_NO_ADDRESS), refuse(words)],
+    "lan.on": [() => ({ port: 4791, pin: PIN, addresses: [LAN] })],
+  });
+  expect(await ask(again.on)).toEqual(said);
+});
+
 it("#3617: another device for someone is asked for by who they are, once the open code before it has ended", async () => {
   const { on, calls } = engineOf({
     "person.device.code": [made],

@@ -68,7 +68,10 @@ export async function wifiOn(engine: OwnerCalls, caller: () => boolean): Promise
 
 /** A code the engine made, as a link for `host`, or failed: only a link the phone reads back. */
 function madeCode(made: unknown, lan: boolean): PhoneWifiCode {
-  const { code, host, pin, key, expiresAt, codeId } = (made ?? {}) as Record<string, unknown>;
+  const { code, host, pin, key, expiresAt, codeId, waitsForMark } = (made ?? {}) as Record<
+    string,
+    unknown
+  >;
   if (typeof code !== "string" || typeof host !== "string" || typeof expiresAt !== "number")
     return { kind: "failed" };
   if (lan !== (typeof pin === "string")) return { kind: "failed" };
@@ -78,7 +81,8 @@ function madeCode(made: unknown, lan: boolean): PhoneWifiCode {
   const read = parseEngineLink(link);
   if (read === null || read.pin !== pin) return { kind: "failed" };
   const id = typeof codeId === "string" ? { codeId } : {};
-  return { kind: "made", link, expiresAtMs: expiresAt, ...id };
+  const waits = waitsForMark === true ? { waitsForMark: true as const } : {};
+  return { kind: "made", link, expiresAtMs: expiresAt, ...id, ...waits };
 }
 
 /**

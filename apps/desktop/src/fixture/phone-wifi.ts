@@ -2,7 +2,8 @@
 // engine, its owner. `wifi` names where the Wi-Fi starts and what Turn on ends in: `off` (the
 // default) and a code; `on`, already on, its code at once and the Sharing card; `port-taken`,
 // `no-network` or `failed`, Turn on refused that way; `joined`, a code, then the phone that joined
-// with it; `expiring`, a code that expires as it is shown; `remove-fails`, as `joined` with its
+// with it; `marks` and `marks-joined`, the same two where that phone waits for the owner's mark;
+// `expiring`, a code that expires as it is shown; `remove-fails`, as `joined` with its
 // Remove refused; `sharing-off-fails`, on, with Turn off sharing refused; `not-listening`, on and
 // not listening because another program holds its port; `no-key`, the same because the engine's key
 // is gone, with Make a new key; `key-by-hand`, one that can't be read and the engine can't move,
@@ -83,6 +84,7 @@ export function phoneWifiAnswer(
         link: PICTURE_LINK,
         expiresAtMs: Date.now() + (wifi === "expiring" ? 1 : 5 * 60_000),
         codeId: WIFI_CODE_ID,
+        ...(wifi.startsWith("marks") && { waitsForMark: true }),
       };
       return answered(answer, () => {
         if (answer.kind !== "made") return;
@@ -90,7 +92,7 @@ export function phoneWifiAnswer(
         const connection = { ...now.connection, lan: { on: true, listening: true } };
         set({ ...now, connection });
         // The phone joins a moment after its code is shown, as the engine's notice says it.
-        if (wifi === "joined" || wifi === "remove-fails")
+        if (wifi === "joined" || wifi === "marks-joined" || wifi === "remove-fails")
           later(50, () =>
             set({
               ...state(),

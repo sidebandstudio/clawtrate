@@ -52,6 +52,35 @@
   margin: 14px 0 0;
 }
 
+/* In place of the bots, on a device that waits to be marked: the words, its code and where to type
+   it, and under them the way out. */
+.unclaimed {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  text-align: center;
+}
+
+.unclaimed .loading-words h2:focus {
+  outline: none;
+}
+
+.other-screen .unclaimed-card {
+  width: min(400px, 100%);
+  padding: 0;
+}
+
+.unclaimed-card p {
+  font-size: var(--text-md);
+  line-height: 1.5;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.other-sheet.unclaimed-card > p:last-child {
+  margin-bottom: 0;
+}
+
 /* Copy code first, Make a new code at the other end; Remove first, Done at the other end. */
 .phone-sheet .b-actions.phone-sheet-foot {
   justify-content: space-between;
