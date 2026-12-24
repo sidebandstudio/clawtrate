@@ -195,8 +195,15 @@ export type BotExportRead = {
   botId: string;
   name: string;
   label: string | null;
-  /** `inline`: a picture a file can carry; `outside`: an address, left out; `unfit`: left out. */
-  picture: { kind: "inline"; url: string } | { kind: "outside" } | { kind: "unfit" } | null;
+  /**
+   * `inline`: a picture a file can carry; `large`: one it can once it is drawn smaller; `outside`:
+   * an address, left out; `unfit`: left out, as `tooLarge` or as one that can't be read.
+   */
+  picture:
+    | { kind: "inline" | "large"; url: string }
+    | { kind: "outside" }
+    | { kind: "unfit"; tooLarge?: true }
+    | null;
   /** `<provider>/<model>`, without its account. */
   model: string | null;
   /** The account the bot's model names, left out of the file. */

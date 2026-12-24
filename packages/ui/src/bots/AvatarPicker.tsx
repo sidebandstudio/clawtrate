@@ -8,11 +8,16 @@ import {
   AVATAR_FAMILIES,
   AVATAR_PARTS,
   avatarFor,
+  choiceFromPicture,
   defaultAvatar,
   firstChoice,
+  fromBase64,
+  hasNoLength,
+  isDecodableSize,
   MAX_PICTURE_CHARS as SHARED_MAX_PICTURE_CHARS,
   pictureWithChoice,
   type AvatarChoice,
+  type PictureLost,
   type AvatarFamily,
   type Bot,
 } from "@clawtrate/core";
@@ -139,9 +144,6 @@ class UploadRefused extends Error {
   }
 }
 
-/** The widest or tallest image read, and the most pixels: decoding is bounded before it starts. */
-const MAX_UPLOAD_SIDE = 8192;
-const MAX_UPLOAD_PIXELS = 16_000_000;
 /** How much of the file the format's header is looked for in. */
 const HEADER_BYTES = 256 * 1024;
 
@@ -225,7 +227,7 @@ export function imageHeader(
       }
       const frame = marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker);
       if (frame) return { width: be16(i + 7), height: be16(i + 5) };
-      if (marker === 0xd9 || marker === 0xda) return null;
+      if (hasNoLength(marker)) return null;
       i += 2 + be16(i + 2);
     }
     return null;
@@ -233,8 +235,12 @@ export function imageHeader(
   return "unknown";
 }
 
-/** An image the person chose, checked before it is decoded, cropped to its centre square and made small enough to keep. */
-async function uploadedPicture(file: File): Promise<string> {
+/**
+ * An image, checked before it is decoded, cropped to its centre square and drawn again small enough
+ * to keep: nothing of the file but what it shows goes on. `choice` is written into it, for a
+ * creature's picture.
+ */
+async function uploadedPicture(file: File, choice: AvatarChoice | null = null): Promise<string> {
   if (file.size >= MAX_UPLOAD_BYTES) throw new UploadRefused("size");
   let head = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer());
   // A GIF's frames can be anywhere in it, and a JPEG's frame header can follow more metadata
@@ -246,12 +252,8 @@ async function uploadedPicture(file: File): Promise<string> {
   const header = imageHeader(head);
   if (header === "unknown") throw new UploadRefused("type");
   if (!header || header.width < 1 || header.height < 1) throw new UploadRefused("read");
-  if (
-    header.width > MAX_UPLOAD_SIDE ||
-    header.height > MAX_UPLOAD_SIDE ||
-    header.width * header.height > MAX_UPLOAD_PIXELS
-  )
-    throw new UploadRefused("pixels");
+  // Decoding is bounded before it starts.
+  if (!isDecodableSize(header)) throw new UploadRefused("pixels");
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file);
@@ -281,13 +283,31 @@ async function uploadedPicture(file: File): Promise<string> {
         px,
         px,
       );
-      const url = canvas.toDataURL("image/png");
-      if (url.length <= MAX_PICTURE_CHARS) return url;
+      const drawn = canvas.toDataURL("image/png");
+      const url = choice ? pictureWithChoice(drawn, choice) : drawn;
+      if (url !== null && url.length <= MAX_PICTURE_CHARS) return url;
     }
   } finally {
     bitmap.close();
   }
   throw new UploadRefused("detail");
+}
+
+/**
+ * A bot's picture as its file holds it and as a review shows it: drawn again as one the person
+ * chooses is, and a creature's still one that can be edited; else why there is none.
+ */
+export async function pictureAgain(url: string): Promise<{ url: string } | PictureLost> {
+  const [head = "", content = ""] = url.split(",", 2);
+  const bytes = fromBase64(content);
+  if (bytes === null) return "unread";
+  const type = /^data:([^;]+);/.exec(head)?.[1] ?? "";
+  const file = new File([new Uint8Array(bytes)], "picture", { type });
+  try {
+    return { url: await uploadedPicture(file, choiceFromPicture(url)) };
+  } catch (error) {
+    return error instanceof UploadRefused && error.problem === "pixels" ? "too-large" : "unread";
+  }
 }
 
 /** The family, the family's parts, the colour, and the person's own picture. */

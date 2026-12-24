@@ -108,6 +108,16 @@ const FILE: BotFile = {
   instructions: { "AGENTS.md": "Be brief.\n", "SOUL.md": "Keeps the garden.\n" },
 };
 
+/** A PNG that says it is this large, with nothing drawn in it. */
+function headOf(width: number, height: number): string {
+  const bytes = Buffer.alloc(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+  bytes.write("IHDR", 12, "latin1");
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return `data:image/png;base64,${bytes.toString("base64")}`;
+}
+
 describe("a bot copied, exported and imported on the engine", () => {
   it("duplicates a bot with its instructions, job and settings", async () => {
     const { me } = await setUp();
@@ -337,12 +347,36 @@ describe("a bot copied, exported and imported on the engine", () => {
         "Its picture and instructions are too large together.",
       ],
       [{ ...FILE, picture: GIF }, "Its picture isn't a PNG, JPEG or WebP image."],
+      // #1458: from its head alone, never decoded.
+      [{ ...FILE, picture: headOf(60_000, 60_000) }, "Its picture is too large."],
+      [{ ...FILE, picture: headOf(8193, 1) }, "Its picture is too large."],
+      [{ ...FILE, picture: headOf(0, 128) }, "Its picture isn't a PNG, JPEG or WebP image."],
     ] as const) {
       const outcome = await importOf(session, me, attach(store, file), "Wren");
       expect(outcome, reason).toEqual(refused(reason));
     }
     expect(creates()).toHaveLength(sent);
     expect(me.client.state.bots).toHaveLength(before);
+  });
+
+  it("#1458: a picture larger than a file holds is handed over to be drawn smaller, but not past what a window takes", async () => {
+    const { me, home, store, session } = await setUp();
+    const botId = await bot(me);
+    const small = headOf(128, 128);
+    const at = stamp(me.client);
+    await me.apply({ type: "setBotPicture", botId, avatar: small, expected: null, stamp: at });
+    const exported = (of: BridgeSession) => of.apply({ type: "readBotExport", botId });
+    expect((await exported(session)).picture).toEqual({ kind: "inline", url: small });
+    // As a bot brought over keeps its own.
+    const file = join(home, "bots", botId, "picture.png");
+    const large = Buffer.concat([readFileSync(file), Buffer.alloc(300_000)]);
+    writeFileSync(file, large);
+    const url = `data:image/png;base64,${large.toString("base64")}`;
+    expect((await exported(session)).picture).toEqual({ kind: "large", url });
+    const window = createEngineSession(me.client, { attachments: store, maxResultChars: 262_144 });
+    const read = await exported(window);
+    expect(read.picture).toEqual({ kind: "unfit", tooLarge: true });
+    expect(read.files["SOUL.md"]).toMatchObject({ state: "present" });
   });
 
   it("imports a label longer than the engine keeps cut to its 40 characters", async () => {
