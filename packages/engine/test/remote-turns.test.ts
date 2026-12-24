@@ -1330,6 +1330,20 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     },
   );
 
+  it("#2531: a card for a bot there waits as long as the person takes", async () => {
+    const { answered, agent } = await calling("ask");
+    // `fetch` gives up on an answer after five minutes, so only its program's own calls go by it.
+    const there = new URL(agent.opened[0]!.toolServer!.url).origin;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (to: string | URL | Request, init?: RequestInit) =>
+      new URL(to instanceof Request ? to.url : to).origin === there
+        ? real(to, init)
+        : Promise.reject(new Error("gave up")),
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    expect(await answered("message_bot", HELLO, "allow_once")).toMatchObject({ error: false });
+  });
+
   it("#2531: a turn there with a Member's words asks at home, also for a bot that doesn't", async () => {
     const { answered, call, cards, agent } = await calling("full", (db) => {
       addPerson(db);
