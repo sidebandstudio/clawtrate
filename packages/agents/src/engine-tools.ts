@@ -406,6 +406,7 @@ export function engineToolPrompt(
       // As connect_computer_again: the engine says which.
       return "Remove one of your computers";
     case "list_t3_threads":
+      if (input.project === undefined) return "Check whether T3 Code is on";
       return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;
     case "read_t3_thread":
       return `Read the T3 Code thread ${quoted(input.thread) ?? "it names"}`;

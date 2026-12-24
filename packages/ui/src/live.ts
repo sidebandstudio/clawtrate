@@ -341,6 +341,15 @@ export function clawtrateToolRow(
       failed: `Tried to ${action} to ${to}`,
       title: to,
     };
+  // A list of no project's threads only looks whether T3 Code is on; the engine names it then.
+  const t3 = code === "list_t3_threads" ? titleText(call.engineTitle) : null;
+  if (t3 !== null)
+    return {
+      action: `check whether ${t3} is on`,
+      running: `Checking whether ${t3} is on`,
+      done: `Checked whether ${t3} is on`,
+      title: t3,
+    };
   // Someone else's draft, which may be there too: who it is to is not said here.
   if (call.mayBeSaved === true)
     return { action, running, done, failed: `Tried to ${action}`, title: null };
