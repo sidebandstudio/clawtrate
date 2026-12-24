@@ -46,6 +46,12 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { ScriptedAcp } from "../../agents/test/acp/scripted.ts";
 import { ENGINE_PROTOCOL, startEngine, TOOLS_RULES } from "../src/index.ts";
 import {
+  MODEL_DESCRIPTION_MAX_CHARS,
+  MODEL_EFFORTS_MAX,
+  MODEL_TEXT_MAX_CHARS,
+  MODELS_MAX,
+} from "../src/wire/frames.ts";
+import {
   carriedOnLine,
   INPUT_UNCONFIRMED,
   STOP_CONFIRM_MS,
@@ -1708,6 +1714,32 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await at.send("Plan the launch.");
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     expect(agent.opened[0]).toMatchObject({ fast: true });
+  });
+
+  it.each([
+    ["one that can run fast, at its own tier", { fast: true, fastTier: "swift" }],
+    ["one that can't, at its usual speed", { fast: false }],
+  ])("#4240: a bot there goes by the models its program there lists: %s", async (_, more) => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Quick."] }]],
+      capabilities: { hasSpeedOption: true, permissionModes: [...MODES] },
+    });
+    const listed = { id: "gpt-x", name: "X", isDefault: true, efforts: ["low", "high"], ...more };
+    const look = async () => ({ found: true, signedIn: true, models: [listed] }) as const;
+    const at = await machineAndHome(
+      Object.assign(agent, { look }),
+      "subscription_chosen = 1, fast = 1",
+    );
+    // Its lists come with its sign-ins.
+    at.me.send({ t: "follow", stream: "shell" });
+    await until(at.me, (frame) => {
+      const [machine] = (frame.machines ?? []) as { agents?: Frame[] }[];
+      return frame.t === "shell" && machine?.agents?.[0]?.state === "ready";
+    });
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect(agent.started[0]!.choice).toEqual(more);
+    expect((await snapshot(at.me, at.taskId)).task).toMatchObject({ fastUnavailable: !more.fast });
   });
 
   it("#2531: a steer the machine took and never confirmed is never run again, here or there, once the machine is removed", async () => {
@@ -3394,6 +3426,68 @@ describe("the home's remote adapter", () => {
     })!;
     return { hub, sent, link, adapter };
   };
+  it("#4240: the models a machine says are held to a list's limits, kept while it is away, and only its own agents'", () => {
+    const { hub, link } = linked();
+    const agents = { codex: CODEX_THERE, claude: CODEX_THERE, other: CODEX_THERE };
+    const says = (models: unknown) => link.receive({ kind: "agents", agents, models });
+    const listed = (agent: string) => hub.models("machine-1", agent);
+    expect(listed("codex")).toBeUndefined();
+    const long = "x".repeat(MODEL_TEXT_MAX_CHARS + 1);
+    const fits = { id: "gpt-x", name: "X", isDefault: true, fast: true };
+    const efforts = [long, 4, ...Array.from({ length: 20 }, (_, n) => `level-${n}`)];
+    const codex = [
+      ...[null, "gpt", 7, {}, { ...fits, id: long }, { ...fits, id: "two\nlines" }],
+      { ...fits, name: long, description: long.repeat(9), efforts, defaultEffort: long },
+      { ...fits, fastTier: long },
+      ...Array.from({ length: 200 }, (_, n) => ({ ...fits, id: `more-${n}`, isDefault: false })),
+    ];
+    says({ codex, claude: "opus", other: [fits], opencode: [fits] });
+    const kept = listed("codex")!;
+    expect(kept).toHaveLength(MODELS_MAX);
+    expect(kept[0]).toMatchObject({
+      id: "gpt-x",
+      isDefault: true,
+      defaultEffort: null,
+      fast: true,
+    });
+    expect(kept[0]!.name.length).toBeLessThanOrEqual(MODEL_TEXT_MAX_CHARS);
+    expect(kept[0]!.description!.length).toBeLessThanOrEqual(MODEL_DESCRIPTION_MAX_CHARS);
+    expect(kept[0]!.efforts).toEqual(
+      Array.from({ length: MODEL_EFFORTS_MAX }, (_, n) => `level-${n}`),
+    );
+    expect(kept[1]!.id).toBe("more-0");
+    // Not a list, no agent of an engine's, and one it doesn't offer.
+    expect(["claude", "other", "opencode", "toString"].map(listed)).toEqual(
+      Array(4).fill(undefined),
+    );
+    // A word of its agents alone, or no list at all, leaves what it said, as does its going.
+    link.receive({ kind: "agents", agents });
+    for (const models of [{}, null, [fits]]) says(models);
+    link.close();
+    expect(listed("codex")).toEqual(kept);
+    expect(hub.models("machine-2", "codex")).toBeUndefined();
+  });
+
+  it("#4240: a finished look on that computer without a list clears the one it said, and nothing else does", () => {
+    const { hub, link } = linked();
+    const agents = { codex: CODEX_THERE, claude: CODEX_THERE };
+    const list = [{ id: "gpt-x", name: "X", isDefault: true, fast: true }];
+    const says = (more: object) => link.receive({ kind: "agents", agents, ...more });
+    const kept = () => ["codex", "claude"].map((agent) => hub.models("machine-1", agent)?.length);
+    const ready = { codex: "ready", claude: "ready" };
+    says({ signIns: ready, models: { codex: list, claude: list } });
+    expect(kept()).toEqual([1, 1]);
+    // A link's first word has no sign-ins yet, and a look that couldn't be made says nothing.
+    says({});
+    says({ signIns: { codex: "unchecked" }, models: {} });
+    expect(kept()).toEqual([1, 1]);
+    says({ signIns: ready, models: { claude: list } });
+    expect(kept()).toEqual([undefined, 1]);
+    // An older build says its sign-ins and no lists at all.
+    says({ signIns: ready });
+    expect(kept()).toEqual([undefined, undefined]);
+  });
+
   /** A session opened there, with each event it heard kept, and its turns and tool requests. */
   const opened = async (more: Partial<OpenSessionInput> = {}, hub?: MachineHub) => {
     const at = linked(hub);

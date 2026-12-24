@@ -70,6 +70,7 @@ import type {
   ChatNote,
   LinkState,
   Message,
+  ModelsThere,
   Projector,
   StateView,
   StoredEvent,
@@ -545,15 +546,18 @@ const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
 
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
- * email's card, by its request's id, which name the account the card itself doesn't.
+ * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
+ * what the programs on other computers list, as those said last.
  */
 export function stateView(
   db: DatabaseSync,
   botsRoot?: string,
   pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
+  modelsThere: ModelsThere = () => undefined,
 ): StateView {
   const turns = turnView(db);
   return {
+    modelsThere,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },

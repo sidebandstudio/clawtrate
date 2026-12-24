@@ -20,6 +20,7 @@ import type {
   AgentAdapter,
   AgentCapabilities,
   AgentEvent,
+  AgentModel,
   AgentSession,
   BotRules,
   OpenSessionInput,
@@ -29,6 +30,7 @@ import type {
   ToolServer,
   TurnFile,
 } from "@clawtrate/agents";
+import { shellModels, type KeptModel } from "./agents/models.ts";
 import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "./agents/setup.ts";
 import {
   type FileToCarry,
@@ -62,7 +64,7 @@ import {
   NAME_CHARS,
 } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
-import type { AgentState } from "./wire/frames.ts";
+import { isOffered, type AgentState } from "./wire/frames.ts";
 
 /** A machine's socket, as the server holds it: what it says, and its end. */
 export interface MachineLink {
@@ -111,6 +113,12 @@ export interface MachineHub {
    * agent it said nothing of is left out.
    */
   signIns(machineId: string): Readonly<Record<string, SignInState>> | undefined;
+  /**
+   * The models `agent`'s program there lists, as the machine last said, also while it is away, held
+   * to the limits of a program's list here (`shellModels`). Undefined for one that hasn't said since
+   * this engine started, as an older build.
+   */
+  models(machineId: string, agent: string): readonly KeptModel[] | undefined;
   /**
    * Asks a linked machine that says its sign-ins to look at them again, and settles once it has
    * said them, or after `LOOK_DEADLINE_MS`, or once its link is gone: what it said is then
@@ -833,6 +841,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   const mayCome = dailyCount();
   /** What each machine last said of `MachineHub.sendsFiles`. */
   const sending = new Map<string, boolean>();
+  /** What each machine last said of `MachineHub.models`, by agent. */
+  const listed = new Map<string, Map<string, readonly KeptModel[]>>();
   /** The file each call now at this engine's endpoint names, by a word made here for that call. */
   const offers = new Map<string, OfferedFile>();
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
@@ -1393,6 +1403,21 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   return [[agent, able]];
                 }),
               );
+              if (links.get(machineId) === link) {
+                const lists = listed.get(machineId) ?? new Map<string, readonly KeptModel[]>();
+                const given = isObject(body.models) ? body.models : {};
+                const looked = isObject(body.signIns) ? body.signIns : {};
+                for (const agent of Object.keys(link.agents).filter(isOffered)) {
+                  const list = Object.hasOwn(given, agent) ? given[agent] : undefined;
+                  const models = shellModels(list as readonly AgentModel[] | undefined);
+                  if (models !== null) lists.set(agent, models);
+                  // A look that finished without a list clears the last one, as here. The first
+                  // word of a link has no sign-ins yet, and clears nothing.
+                  else if (Object.hasOwn(looked, agent) && looked[agent] !== "unchecked")
+                    lists.delete(agent);
+                }
+                listed.set(machineId, lists);
+              }
               if (isObject(body.signIns)) {
                 link.signIns = Object.fromEntries(
                   Object.entries(body.signIns).filter(
@@ -1491,6 +1516,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const link = links.get(machineId);
       return link?.ready === true ? link.signIns : undefined;
     },
+    models: (machineId, agent) => listed.get(machineId)?.get(agent),
     look(machineId) {
       const link = links.get(machineId);
       if (link?.ready !== true || link.signIns === undefined) return Promise.resolve(false);

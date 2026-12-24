@@ -398,7 +398,14 @@ export interface TurnRunnerOptions {
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
   machines?: Pick<
     MachineHub,
-    "adapter" | "linked" | "dropped" | "cut" | "carry" | "sendsFiles" | "canAskEveryTimeNow"
+    | "adapter"
+    | "linked"
+    | "dropped"
+    | "cut"
+    | "carry"
+    | "sendsFiles"
+    | "models"
+    | "canAskEveryTimeNow"
   >;
   /** A machine's name now, which the line of a turn it was cut off from says. */
   machineName?(machineId: string): string | undefined;
@@ -577,8 +584,8 @@ const FAILURE_KINDS: Record<Failure["kind"], FailureKind> = {
  * asked and could not be.
  */
 /**
- * `there`: the agent's capabilities on the machine the bot works on, whose models this engine's
- * list doesn't hold: there a fast mode is the program's own, at its own tier.
+ * `there`: the agent's capabilities on the machine the bot works on, whose own list `models` then
+ * is. With none said there, a fast mode is the program's own, at its own tier.
  */
 function choiceFor(
   task: Task,
@@ -589,8 +596,9 @@ function choiceFor(
   const model = task.model ?? bot.model;
   const effort = task.effort ?? bot.effort;
   const asked = task.fast ?? bot.fast ?? false;
-  const entry = there === undefined ? entryFor(models, model) : undefined;
-  const fast = asked && (there === undefined ? entry?.fast === true : there.hasSpeedOption);
+  const entry = entryFor(models, model);
+  const listed = there === undefined || models !== null;
+  const fast = asked && (listed ? entry?.fast === true : there.hasSpeedOption);
   return {
     choice: {
       ...(model === undefined ? {} : { model }),
@@ -2839,7 +2847,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const { choice, fastUnavailable } =
       machine === undefined
         ? choiceFor(task, bot, modelsOf(bot))
-        : choiceFor(task, bot, null, adapter.capabilities());
+        : choiceFor(
+            ...([task, bot, machines?.models(machine, bot.agent) ?? null] as const),
+            adapter.capabilities(),
+          );
     turn.model = choice.model;
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
     // that subscription's, whatever the bot runs on later. So are its model and folder, which a

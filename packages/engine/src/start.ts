@@ -894,6 +894,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         free: () => freeBytes(folder),
         land: moveLander({ record, botsRoot, machineName: names.machine, now: clock.now }),
       });
+    if (machines) record.modelsThere = machines.models;
     own = ownBots({
       record,
       botsRoot,
