@@ -3488,9 +3488,11 @@ button.b-open > .icon {
   padding: 8px 0;
 }
 
-/* Messages from other bots: its choice stays whole beside the row's name and line. */
-.b-fast select.b-select {
+/* Messages from other bots: its choice stays whole beside the row's name and line, and its arrow
+   stands under the other rows'. */
+.b-fast .b-select {
   flex-shrink: 0;
+  margin-right: -14px;
 }
 
 .b-fast-line {
