@@ -2,10 +2,10 @@
 // (`help.check`, put into words by `@clawtrate/engine-client/help`) in a system list, each check its
 // line with its reason and where it came from under it, since a phone has no "i" to hover. Check
 // again asks the engine again, and so does the connection coming or going. A check's repair is the
-// one the phone can make itself: Reconnect, its program's install, its sign-in by code, or the bot's
-// Runs on; a moved folder is confirmed on the computer. Where this person can't make the repair,
-// the engine client's sentence for who can, or where, stands in its place. Closing drops what it
-// found, as the Mac's does.
+// one the phone can make itself: Reconnect, its program's install, its sign-in by code, the bot's
+// Runs on, or the model the run went by (#5230); a moved folder is confirmed on the computer. Where
+// this person can't make the repair, the engine client's sentence for who can, or where, stands in
+// its place. Closing drops what it found, as the Mac's does.
 import type {
   ClawtrateState,
   EngineAgentKind,
@@ -124,7 +124,16 @@ const signInRecord = (state: ClawtrateState, account: string) => {
       };
 };
 
-export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose: () => void }) {
+export function HelpSheet({
+  subject,
+  onClose,
+  onModel,
+}: {
+  subject: HelpSubject;
+  onClose: () => void;
+  /** Change model: the menu of the model the run went by, where the sheet was opened has one. */
+  onModel?: (() => void) | undefined;
+}) {
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
   const { send, redactExcerpt } = useRuntime();
@@ -213,6 +222,10 @@ export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose:
     if (busy) return;
     if (fix === "reconnect") return void send({ type: "retry" }).catch(() => {});
     if (fix === "subscription") return setChoosing(true);
+    if (fix === "model") {
+      close();
+      return onModel?.();
+    }
     if (key === undefined) return;
     const { agent } = signInOf(key);
     const name = ENGINE_AGENT_NAMES[agent] ?? agent;
@@ -390,7 +403,8 @@ export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose:
                   fix === "reconnect" ||
                   fix === "install" ||
                   fix === "sign-in" ||
-                  (fix === "subscription" && bot !== undefined)
+                  (fix === "subscription" && bot !== undefined) ||
+                  (fix === "model" && onModel !== undefined)
                     ? fix
                     : undefined;
                 const agent = account === undefined ? "" : agentOf(account);

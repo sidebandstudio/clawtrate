@@ -538,6 +538,7 @@ async function drawEngine(
   options: {
     refuse?: (command: BridgeCommand) => Error | null;
     task?: Partial<Task>;
+    onProfile?: () => void;
   } = {},
 ): Promise<Drawn> {
   const { chat } = made;
@@ -566,6 +567,7 @@ async function drawEngine(
       now: 0,
       onBack: () => {},
       onRead: () => {},
+      onProfile: options.onProfile,
     });
   }
   let renderer!: ReactTestRenderer;
@@ -923,5 +925,39 @@ describe("#1649: Get help on a failed run, on iPhone", () => {
     expect(one(drawn, "help-check").props.accessibilityState).toMatchObject({ disabled: true });
     await act(() => made.chat.held.release());
     await act(() => until(() => checked(drawn)));
+  });
+});
+
+describe("#5230: Change model in Get help on a run whose model was refused, on iPhone", () => {
+  /** A run of a chat whose agent wouldn't run its model, with Get help open on its checks. */
+  async function helpOn(options: Parameters<typeof drawEngine>[1]) {
+    const made = await onEngine([
+      [{ type: "end", outcome: "failed", failure: { kind: "model_refused" } }],
+    ]);
+    await made.send();
+    await until(() => made.t().runs[0]?.state === "failed");
+    const drawn = await drawEngine(made, options);
+    await press(one(drawn, "turn-error-help"));
+    await act(() =>
+      until(() => all(drawn, "help-sheet").length === 1 && all(drawn, "help-status").length === 0),
+    );
+    return drawn;
+  }
+
+  it("#5230: opens the chat's own Model page where the chat has a model of its own, else the bot's profile", async () => {
+    const onProfile = vi.fn();
+    const bots = await helpOn({ onProfile });
+    const fix = one(bots, "help-attempt-fix");
+    expect(fix.props.label).toBe("Change model");
+    await press(fix);
+    expect(all(bots, "help-sheet")).toHaveLength(0);
+    expect(onProfile).toHaveBeenCalledTimes(1);
+    expect(all(bots, "task-model-page")).toHaveLength(0);
+
+    const chats = await helpOn({ onProfile, task: { modelOverride: "scripted/dev-2" } });
+    await press(one(chats, "help-attempt-fix"));
+    expect(all(chats, "help-sheet")).toHaveLength(0);
+    expect(one(chats, "task-model-page")).toBeDefined();
+    expect(onProfile).toHaveBeenCalledTimes(1);
   });
 });

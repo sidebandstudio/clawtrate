@@ -1,5 +1,6 @@
 import {
   activeRun,
+  DEFAULT_MODEL,
   FAST_MODE_COST,
   FAST_MODE_LABEL,
   fastModeFailure,
@@ -249,11 +250,24 @@ export function TaskModel({
       </Page>
     );
 
-  const selected = parseModelRef(task.modelOverride ?? task.inheritedModel ?? bot.model);
-  const current = catalog.models.find(
+  // An agent that runs only on a model chosen for the bot's subscription (`modelChoice`) offers no
+  // "… picks": a run on it is refused. While the bot's model doesn't count there, a chat on it shows
+  // no model as chosen, so choosing that one again counts (#5230).
+  const choice = client.store
+    .get()
+    .accounts.bindings.find((each) => each.botId === botId)?.modelChoice;
+  const unchosen = task.modelOverride === undefined && choice === "needed";
+  const models =
+    choice === undefined
+      ? catalog.models
+      : catalog.models.filter((model) => model.id !== DEFAULT_MODEL);
+  const selected = unchosen
+    ? null
+    : parseModelRef(task.modelOverride ?? task.inheritedModel ?? bot.model);
+  const current = models.find(
     (model) => selected?.provider === model.provider && selected.model === model.id,
   );
-  const groups = modelGroups(catalog.models, query, redact);
+  const groups = modelGroups(models, query, redact);
   const busy = saving !== null;
   const liveFastRow = liveRead(client.store.get().discovery.tasksRead, connection);
   const fastFailure =
@@ -338,7 +352,10 @@ export function TaskModel({
                     // On the engine the model alone; its bot's is the bot's choice again.
                     engine
                       ? {
-                          model: modelRef(model) === task.inheritedModel ? null : modelRef(model),
+                          model:
+                            !unchosen && modelRef(model) === task.inheritedModel
+                              ? null
+                              : modelRef(model),
                         }
                       : chosenModelPatch(model, task.effort),
                   )
