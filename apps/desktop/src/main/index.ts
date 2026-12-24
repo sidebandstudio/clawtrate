@@ -1207,6 +1207,8 @@ async function main(): Promise<void> {
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
+      // Electron says it again once the open windows have closed: how it was is the first time's.
+      if (quitting) return;
       // With no window open, the new version opens none, and has its Dock icon if this one had it.
       // A window put away counts as none: its unsent words held the install until they went.
       if (!window || putAway)
