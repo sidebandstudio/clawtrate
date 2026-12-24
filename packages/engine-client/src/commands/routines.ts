@@ -12,6 +12,7 @@ import {
   MAX_ROUTINE_RUNS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
+  onlyOthers,
   ROUTINE_FAILURES,
   sameStamp,
   savedAs,
@@ -683,7 +684,7 @@ export const ROUTINE_COMMANDS = {
       message: asked.text,
       messageCut: false,
       items,
-      waiting: turn?.state === "waiting",
+      waiting: turn?.state === "waiting" && !onlyOthers(turn, transcript),
       actions,
       omitted: 0,
     };

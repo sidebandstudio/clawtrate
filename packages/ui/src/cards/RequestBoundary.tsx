@@ -1,5 +1,6 @@
 // A card that can't be drawn while its bot waits for the person (#1408): in its place stands who
 // asked, and another try. Any other card that fails leaves the quiet line every part of a chat does.
+import { waitsForAnother } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { MessageBoundary, NOT_DRAWN } from "../MessageBoundary.tsx";
 
@@ -7,6 +8,7 @@ export function RequestBoundary({
   shows,
   asks,
   bot,
+  waits,
   domId,
   elsewhere,
   children,
@@ -16,13 +18,17 @@ export function RequestBoundary({
   /** What it waits for, or null when it waits for nothing. */
   asks: "approval" | "question" | null;
   bot: string;
+  /** Whom it waits for (`waitsForWords`), where the engine says. */
+  waits?: string | undefined;
   /** The card's own id, so what leads to it (Review, a notification) leads here. */
   domId: string;
   /** Drawn in another chat than its own. */
   elsewhere?: true;
   children: ReactNode;
 }) {
-  const title = asks === "approval" ? `${bot} needs your approval` : `${bot} asked you a question`;
+  const title =
+    waitsForAnother(bot, waits) ??
+    (asks === "approval" ? `${bot} needs your approval` : `${bot} asked you a question`);
   const instead = (again: () => void) => (
     <section
       className="card request"

@@ -19,6 +19,11 @@ import {
   type TranscriptItem,
   actionWords,
   callFromStep,
+  insideWords,
+  onlyOthers,
+  runWaits,
+  takesAnswer,
+  waitsForAnother,
   kindOf,
   kindPhrase,
   lineOf,
@@ -504,6 +509,8 @@ export type StatusLineView = {
    * text of the reasoning the run ends on, while nothing has come after it.
    */
   thought?: string | null;
+  /** It waits for someone else, whom the phrase says. */
+  waitsForAnother?: true;
   /** How long the run has sent nothing, once that is long enough to say (F-642); absent otherwise. */
   nothingNew?: string;
 };
@@ -553,8 +560,6 @@ export function statusLineFor(
      */
     current?: boolean;
     interactive: boolean;
-    /** Another person's chat: their name, who alone answers a question there. */
-    whose?: string | undefined;
     reading?: ReadingContext | undefined;
     /** "Show commands" is off: the phrase says the kind of work (7.11). */
     quiet?: boolean;
@@ -575,6 +580,7 @@ export function statusLineFor(
   const call = found && options.readCall ? options.readCall(found) : found;
   // Only for the iPhone, which has no switches: the Mac's note stands in the chat, right above.
   const note = options.quiet === undefined ? liveNote(run, transcript) : null;
+  const waits = runWaits(run, transcript);
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -584,14 +590,17 @@ export function statusLineFor(
       startedAt: null,
       callId: null,
     };
-  } else if (run.state === "waiting" && !options.interactive) {
-    // The gateway reports the wait, but this tier is not sent the card.
-    const asks = run.pendingCards.some((card) => card.kind === "question");
+  } else if (
+    waits === undefined
+      ? run.state === "waiting" && !options.interactive
+      : waits !== actionWords.PHRASES.waitingForYou
+  ) {
+    // Someone else's to answer; or the wait is reported, but this tier is not sent the card.
     view = {
       state: "thinking",
       badge: "blocked",
-      phrase:
-        asks && options.whose ? `Waiting for ${options.whose}'s answer` : "Waiting for an answer",
+      phrase: waits ?? actionWords.PHRASES.waitingForAnswer,
+      ...(waits !== undefined && { waitsForAnother: true as const }),
       tone: "muted",
       startedAt: null,
       callId: null,
@@ -742,9 +751,10 @@ export function sendingLineFor(transcript: Transcript, connected: boolean): Stat
  */
 export function statusLineName(
   bot: Pick<Bot, "name">,
-  view: Pick<StatusLineView, "state" | "phrase">,
+  view: Pick<StatusLineView, "state" | "phrase" | "waitsForAnother">,
   shows: boolean,
 ): string {
+  if (view.waitsForAnother) return `${bot.name}, ${insideWords(view.phrase)}.`;
   const words = view.state === "waiting" ? "waiting for you" : view.state;
   // On the iPhone the phrase can be a note's first line, often with its stop.
   const phrase = sentence(view.phrase);
@@ -758,11 +768,13 @@ export function lifecycleWords(
   run: Run | undefined,
   last: Run | undefined,
   waitingTitle?: string,
+  /** Whom the run waits for (`runWaits`). */
+  waits?: string,
 ): string | null {
   if (run) {
     if (run.state === "stopping") return "Stopping";
     if (run.state === "waiting" || run.pendingCards.length > 0)
-      return waitingTitle || `${bot.name} is waiting for you`;
+      return waitingTitle || (waitsForAnother(bot.name, waits) ?? `${bot.name} is waiting for you`);
     return `${bot.name} is working`;
   }
   // An ending nothing established is not announced as one.
@@ -860,15 +872,21 @@ export function composerFor(
   // Offline, a held message still waits for the reconnect, as before.
   const open =
     held && options.canAnswer && !offline
-      ? (transcript?.questions.find((card) => card.status === "pending" && card.ordinary) ?? null)
+      ? (transcript?.questions.find(
+          (card) => card.status === "pending" && card.ordinary && takesAnswer(card),
+        ) ?? null)
       : null;
   const typed = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
   const answers = options.wordsOnly === false ? null : typed;
+  // Nothing above is the person's here to answer. The iPhone reads "Answer above" word for word.
+  const forOthers = !!run && !!transcript && onlyOthers(run, transcript);
   const asking = open
     ? typed
       ? "Type your answer, or pick one above"
       : "Pick an answer above"
-    : `Answer above, or message ${options.bot}`;
+    : forOthers
+      ? `Message ${options.bot}`
+      : `Answer above, or message ${options.bot}`;
   const holdWord = answers ? "Answer" : "Wait";
   if (!run || !transcript) {
     return {

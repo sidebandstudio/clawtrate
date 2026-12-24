@@ -862,6 +862,8 @@ export const QUESTION: Bound = flagged<QuestionCard>()({
   error: text(MAX_ERROR_JSON_CHARS),
   raw: json(MAX_RECORD_CHARS),
   ordinary: FLAG,
+  you: json(MAX_RECORD_CHARS),
+  canAnswer: json(MAX_RECORD_CHARS),
   sent: sentRequest,
   settledBy: list(MAX_SETTLING_RECORDS, settlingRecord),
 });

@@ -1066,6 +1066,9 @@ export type QuestionCard = {
   sent: SentRequest | null;
   /** The records the gateway sent that settled it, by source: `question.resolved`, the reply. */
   settledBy: SettlingRecord[];
+  /** On the engine with a team, who can answer it, as an approval says it (`ApprovalCard`). */
+  you?: ApprovalCard["you"];
+  canAnswer?: ApprovalCard["canAnswer"];
   /** Paths of fields cut to their bound. A cut option label is answered with its full text, read again. */
   cut?: string[];
 };
