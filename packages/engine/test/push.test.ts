@@ -1,6 +1,7 @@
 // Notifications to a closed phone: the push address a device keeps with its choices, the five kinds
 // sent to a stand-in sender, and the ping that ends a socket that stopped answering.
 import { createECDH, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createServer as createTcpServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -43,7 +44,16 @@ import type { StateView, StoredEvent } from "../src/types.ts";
 import { addDevice, addPerson, BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
 import { openBrief } from "./open-brief.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
-import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  freePort,
+  manualClock,
+  owner,
+  SECRET,
+  serve,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const ADDRESS = "sealed-push-address-7f3a9c";
 const NO_DEVICE = "Only a paired device can keep a push address.";
@@ -842,6 +852,8 @@ async function engineWith(
     clock,
     ...(options.pushUrl === undefined ? {} : { pushUrl: options.pushUrl }),
     ...(options.pushUnusable === undefined ? {} : { pushUnusable: options.pushUnusable }),
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(home) && { port: await freePort() }),
     log: (line) => lines.push(line),
   });
   onTestFinished(() => engine.close());

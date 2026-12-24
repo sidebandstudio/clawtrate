@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
+import { freePort } from "../../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughSocket } from "../../src/host/machine-socket.ts";
 import { sealedMachineStore, withMachines, type KeptMachine } from "../../src/host/machines.ts";
@@ -293,7 +294,8 @@ async function computerWith(name: string, again?: { home: string; port: number }
     agents: agents(),
     env: {},
     computer: { host: name.toLowerCase(), os: "macOS 26.1", arch: "arm64" },
-    ...(again && { port: again.port }),
+    // One no other test's server is given while it is closed.
+    port: again?.port ?? (await freePort()),
   });
   onTestFinished(() => engine.close());
   const owner = createEngineClient({

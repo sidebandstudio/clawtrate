@@ -44,7 +44,7 @@ import {
 } from "../src/serve.ts";
 import { typedProgram } from "../src/service.ts";
 import { startEngine } from "../src/start.ts";
-import { connect, manualClock, SECRET } from "./socket.ts";
+import { connect, freePort, manualClock, SECRET } from "./socket.ts";
 
 const me = process.getuid!();
 /** Another user than the test's own, root or not. */
@@ -92,6 +92,8 @@ async function engine(
     waitForYes,
     administratorCommand: TYPED,
     ...(markAdministrator && { markAdministrator }),
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(home) && { port: await freePort() }),
     ...more,
   });
   onTestFinished(() => started.close());
