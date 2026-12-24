@@ -95,8 +95,6 @@ export function helpAsk(
   return able.length === 0 ? "none" : null;
 }
 
-const oneOf = new Intl.ListFormat("en-US", { type: "disjunction" });
-
 /** What the panel adds under a limit it found; null while the bot's subscription is at none. */
 export function limitNote(
   state: Pick<ClawtrateState, "bots" | "accounts" | "help">,
@@ -115,6 +113,10 @@ export function limitNote(
     ...(out.until === null ? [] : [HELP_ASK_WORDS.limitUntil(untilWords(out.until, now))]),
     others.length === 0
       ? HELP_ASK_WORDS.noOther(bot.name)
-      : HELP_ASK_WORDS.couldUse(bot.name, oneOf.format(others)),
+      : HELP_ASK_WORDS.couldUse(
+          bot.name,
+          // Made here, not as the file loads: the iPhone imports `helpAsk`, and Hermes may lack it.
+          new Intl.ListFormat("en-US", { type: "disjunction" }).format(others),
+        ),
   ].join(" ");
 }
