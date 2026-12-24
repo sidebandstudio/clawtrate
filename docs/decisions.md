@@ -269,6 +269,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_NOTIFY_BOT_ID_CHARS` 128: the id of each of those bots, letters, digits, `_`, `.` and `-` only
   - `MAX_NOTIFY_GATEWAY_ID_CHARS` 128: the gateway identity each task's own notification setting is kept for, printable characters only
   - `MAX_NOTIFY_TASK_ID_CHARS` 256: the key, and the session id, of each task with its own notification setting, printable characters only
+  - `MAX_OFF_MS` 172,800,000: how far off the end of notifications off for a while may be, in milliseconds; one further off was made by a clock since set back, and is over
   - `MAX_OPENED_PICTURE_PIXELS` 67,108,864: pixels, width times height, of a picture the desktop host writes to open in the default app
   - `MAX_OPENED_PICTURE_SIDE` 16,384: the width and the height, each, of a picture the desktop host writes to open in the default app
   - `MAX_OUTLINE_HEADINGS` 200: headings the outline of a handed-over Markdown file open in the Work pane lists; past them it says "First 200 of N headings"

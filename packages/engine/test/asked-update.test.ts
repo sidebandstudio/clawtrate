@@ -607,7 +607,7 @@ describe("#3873: a bot's update across the engine's restart", () => {
       ["not-newer", "The newest release is older than Clawtrate on mini-2."],
       ["bad-download", "The download didn't finish intact."],
       ["bad-package", "The download didn't pass its checks, so it wasn't installed."],
-      ["busy", "Another update is already running on mini-2."],
+      ["busy", "Another install or update is already running on mini-2."],
       ["no-room", "There isn't enough free space there for a backup first."],
       ["root", "Clawtrate runs as an administrator account on mini-2, so it can't update itself."],
       [

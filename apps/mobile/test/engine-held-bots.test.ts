@@ -19,6 +19,7 @@ import { homeWork } from "../src/lists.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { FONTS, S, themeFor } from "../src/theme/index.ts";
+import { NO_BOTS_WORDS } from "../../../packages/ui/src/whose.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
 
 type Sheet = {
@@ -523,5 +524,21 @@ describe("Home on the engine", () => {
     }));
     expect(member.chat.me.client.state.connection.canOperate).toBe(true);
     expect(has(member, "new-bot-open")).toBe(false);
+  });
+
+  it("#3617: Home offers no New bot where the engine says this person makes none, and with no bots says who can make the first", async () => {
+    // A stand-in for what a team's engine tells a Member (`cantMakeBots`), here on a connection
+    // that may manage, so only that mark keeps New bot away.
+    const makesNone = (state: ClawtrateState) => ({ ...state, cantMakeBots: true as const });
+    const marked = await home([], undefined, false, false, makesNone);
+    expect(marked.chat.me.client.state.connection.canManage).toBe(true);
+    expect(has(marked, "new-bot-open")).toBe(false);
+    const empty = await home([], undefined, false, false, (state) => ({
+      ...makesNone(state),
+      bots: [],
+      tasksByBot: {},
+    }));
+    expect(has(empty, "new-bot-open")).toBe(false);
+    expect(textOf(one(empty, "list-note-empty"))).toBe(NO_BOTS_WORDS.title + NO_BOTS_WORDS.who);
   });
 });

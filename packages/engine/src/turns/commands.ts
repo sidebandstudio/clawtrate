@@ -634,7 +634,8 @@ function refusedForWork(
 /**
  * "Always allow": the request's action added to its bot's list, when the answer is the option
  * that allows it once and the action is one exact thing (`allowedOf`). The agent itself is only
- * ever told "once": the list is the engine's, which it checks before the next card.
+ * ever told "once": the list is the engine's, which it checks before the next card. Never for a
+ * tool the bot asks about before each use (`ruleAsked`).
  */
 function allowingForGood(
   state: StateView,
@@ -646,6 +647,7 @@ function allowingForGood(
   const bot = state.bot(state.task(request.taskId)?.botId ?? "");
   if (
     request.kind !== "approval" ||
+    request.ruleAsked === true ||
     allowed === undefined ||
     bot === undefined ||
     !("optionId" in answer) ||
@@ -1812,6 +1814,10 @@ export const needsSubscription = (
 
 /** Why no subscription is chosen for a bot whose move here hasn't ended. */
 export const STILL_ARRIVING = "Finish moving it, or delete it.";
+/** The same while the computer it comes from, `there`, isn't connected. */
+export const arrivingAwayLine = (name: string, there = "The other computer"): string =>
+  `${there} can't be reached. Finish moving ${name} when it's back. If it's gone for good, ` +
+  `remove it in Settings › Computers, then choose a subscription for ${name}.`;
 
 /** Why such a bot starts nothing: a message to it is refused, and a routine is skipped. */
 export const noSubscriptionLine = (name: string): string =>

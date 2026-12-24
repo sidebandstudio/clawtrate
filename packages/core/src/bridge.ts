@@ -31,6 +31,7 @@ import {
 } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
+import type { AppSettingAnswer, AppSettingAsk, PageSetting } from "./app-settings.ts";
 import type { DesktopUpdates, UpdateTrack } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
 import type { LinkedThread } from "./thread-link.ts";
@@ -2705,6 +2706,11 @@ export type ClawtrateBridge = {
     open(permission: MacPermission): void;
   };
   /**
+   * Hears what a bot the person asked from this device asks of the settings the page keeps itself
+   * (`app-settings.ts`), and answers each once. Absent where the host carries none.
+   */
+  onAppSetting?(answer: (ask: AppSettingAsk<PageSetting>) => Promise<AppSettingAnswer>): () => void;
+  /**
    * Speech turned into text for the composer's Dictate (`speech.ts`), on this device or by the
    * speech service the person added a key for. Absent where
    * the host has no on-device recognition: the composer then shows no microphone.
@@ -2886,14 +2892,28 @@ export function refusedUndoBlocked(error: unknown): boolean {
 }
 
 /**
- * An Undo of a bot's own setting or skill that failed in a way that may pass: pressing it again may work, so
- * the line keeps its Undo. Said by the error's own field, never by its words.
+ * An Undo of a bot's own setting or skill that failed in a way that may pass, or that may have gone
+ * through (`refusedUndoUnknown`): pressing it again may work, so the line keeps its Undo. Said by
+ * the error's own field, never by its words.
  */
 export function refusedUndoUnfinished(error: unknown): boolean {
   return (
+    refusedUndoUnknown(error) ||
+    (typeof error === "object" &&
+      error !== null &&
+      (error as { kind?: unknown }).kind === "undo-unfinished")
+  );
+}
+
+/**
+ * An Undo whose answer never came, so it may have gone through: its words stand by themselves, never
+ * after "Undo didn't go through:". Said by the error's own field, never by its words.
+ */
+export function refusedUndoUnknown(error: unknown): boolean {
+  return (
     typeof error === "object" &&
     error !== null &&
-    (error as { kind?: unknown }).kind === "undo-unfinished"
+    (error as { kind?: unknown }).kind === "undo-unknown"
   );
 }
 
@@ -2930,7 +2950,12 @@ export function refusedWeekLimit(error: unknown): WeekLimitRefused | null {
 }
 
 /** What a refusal is about, as a field that crosses a host with it. */
-export type RefusedKind = "active-run" | "undo-blocked" | "undo-unfinished" | "own-skill";
+export type RefusedKind =
+  | "active-run"
+  | "undo-blocked"
+  | "undo-unfinished"
+  | "undo-unknown"
+  | "own-skill";
 
 /**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
@@ -3012,11 +3037,13 @@ export function refusalFields(error: unknown): {
     ? "active-run"
     : refusedUndoBlocked(error)
       ? "undo-blocked"
-      : refusedUndoUnfinished(error)
-        ? "undo-unfinished"
-        : refusedOwnSkill(error)
-          ? "own-skill"
-          : null;
+      : refusedUndoUnknown(error)
+        ? "undo-unknown"
+        : refusedUndoUnfinished(error)
+          ? "undo-unfinished"
+          : refusedOwnSkill(error)
+            ? "own-skill"
+            : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
@@ -3955,32 +3982,36 @@ function routineSchedule(value: unknown): RoutineSchedule {
   };
 }
 
+/** Every state and offer a screen can draw: one added to the type and not here is a type error. */
+const DRAWN_STATES: Record<BackgroundEngine["state"], true> = {
+  open: true,
+  starting: true,
+  held: true,
+  stopped: true,
+  gone: true,
+  "too-old": true,
+  "too-new": true,
+  "no-answer": true,
+};
+const DRAWN_OFFERS: Record<NonNullable<BackgroundEngine["offer"]>, true> = {
+  "device-removed": true,
+  "computer-removed": true,
+  "session-unreadable": true,
+  "no-secure-storage": true,
+  unfinished: true,
+  "sharing-off": true,
+  "opened-without": true,
+  "let-in": true,
+};
+const keysOf = <T extends string>(all: Record<T, true>) => Object.keys(all) as T[];
+
 /** What a screen drew of the background engine, as a press sends it: nothing more. */
 function drawnOf(value: unknown): BackgroundEngineDrawn {
   if (typeof value !== "object" || value === null) throw new Error("Invalid drawn.");
   const { state, offer, app } = value as Record<string, unknown>;
-  const states = [
-    "open",
-    "starting",
-    "held",
-    "stopped",
-    "gone",
-    "too-old",
-    "too-new",
-    "no-answer",
-  ] as const satisfies readonly BackgroundEngine["state"][];
-  const offers = [
-    "device-removed",
-    "computer-removed",
-    "session-unreadable",
-    "no-secure-storage",
-    "unfinished",
-    "sharing-off",
-    "opened-without",
-  ] as const satisfies readonly NonNullable<BackgroundEngine["offer"]>[];
   return {
-    state: oneOf(state, states, "state"),
-    ...(offer !== undefined && { offer: oneOf(offer, offers, "offer") }),
+    state: oneOf(state, keysOf(DRAWN_STATES), "state"),
+    ...(offer !== undefined && { offer: oneOf(offer, keysOf(DRAWN_OFFERS), "offer") }),
     app: oneOf(app, ["on", "beside"] as const, "app"),
   };
 }

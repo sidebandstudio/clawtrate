@@ -60,7 +60,7 @@ import { PortTakenError, startEngine, type StartEngineOptions } from "../src/sta
 import { sendBack } from "../src/update.ts";
 import { killedAt, WAIT_MS } from "./held-start-kill.ts";
 import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
-import { manualClock, owner, SECRET } from "./socket.ts";
+import { freePort, manualClock, owner, SECRET } from "./socket.ts";
 
 const BEFORE = SCHEMA_VERSION - 1;
 const platform = process.platform;
@@ -118,14 +118,6 @@ function oldHome(): { home: string; record: string; before: Record<string, strin
     INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${BEFORE}');`);
   db.close();
   return { home, record, before: rowsAt(record) };
-}
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
 }
 
 const options = (home: string, more: Partial<StartEngineOptions> = {}): StartEngineOptions => ({

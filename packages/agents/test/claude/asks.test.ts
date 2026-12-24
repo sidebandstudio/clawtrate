@@ -1140,6 +1140,86 @@ describe("the hook before each tool is used, when asking", () => {
     }
   });
 
+  it("#5080: puts each command and each call that goes online to the person in full access when the bot asks first about them, with no answer for good, and runs no command as a skill loads", async () => {
+    const at = folder();
+    const events: AgentEvent[] = [];
+    const asking = (askFirst: string[]) =>
+      new Asks(
+        (event) => events.push(event),
+        ...([
+          false,
+          undefined,
+          at,
+          undefined,
+          undefined,
+          undefined,
+          false,
+          false,
+          askFirst,
+        ] as const),
+      );
+    const asks = asking(["shell", "web"]);
+    const hook = (tool: string, input: Record<string, unknown>) =>
+      asks.beforeTool("t", hookInput(at, tool, input, HELPERS[0]));
+    const asked = { hookSpecificOutput: { permissionDecision: "ask" } };
+    for (const [n, [tool, input]] of [
+      ["Bash", { command: "git status" }],
+      ["Monitor", { command: "tail -f build.log" }],
+      ["WebFetch", { url: "https://example.com/menu", prompt: "What is on it?" }],
+      ["Agent", { ...HELP, isolation: "remote" }],
+      // One the engine doesn't know may go online.
+      ["Lookahead", {}],
+    ].entries() as Iterable<[number, [string, Record<string, unknown>]]>) {
+      expect(await hook(tool, input), tool).toMatchObject(asked);
+      const card = await decided(asks, events, n, tool, input);
+      expect(card, tool).toMatchObject({ kind: "approval", ruleAsked: true });
+      expect(card, tool).not.toHaveProperty("action.exact");
+      expect((card as RequestEvent).options.map(({ label }) => label)).toEqual([
+        "Allow",
+        "Decline",
+      ]);
+    }
+    // What Claude Code would keep for good isn't offered, and a yes lets that one call run.
+    const suggestions: PermissionUpdate[] = [
+      {
+        type: "addRules",
+        rules: [{ toolName: "Bash", ruleContent: "git status" }],
+        behavior: "allow",
+        destination: "localSettings",
+      },
+    ];
+    const call = { command: "git status" };
+    const result = asks.decide("t", "Bash", call, { ...options(9), suggestions });
+    const card = events.findLast((event): event is RequestEvent => event.type === "request")!;
+    expect(card.options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
+    asks.answer(card.id, { optionId: "allow_once" });
+    expect(await result).toEqual({
+      behavior: "allow",
+      updatedInput: call,
+      toolUseID: "tool-9",
+      decisionClassification: "user_temporary",
+    });
+    // A read stays on the machine, and a helper that does only starts in the foreground.
+    expect(await hook("Read", { file_path: join(at, "notes.md") })).toEqual({});
+    expect(await hook("Agent", HELP)).not.toHaveProperty("hookSpecificOutput.permissionDecision");
+    const skill = (each: Asks) =>
+      each.beforeTool("t", {
+        ...hookInput(at, "Bash", { command: "git status" }),
+        hook_event_name: "PreSkillShellCommand",
+      } as HookInput);
+    expect(await skill(asks)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreSkillShellCommand",
+        permissionDecision: "deny",
+        permissionDecisionReason: SKILL_COMMAND_ASKS,
+      },
+    });
+    // The web alone leaves commands be.
+    const web = asking(["web"]);
+    expect(await skill(web)).toEqual({});
+    expect(await web.beforeTool("t", hookInput(at, "Bash", call))).toEqual({});
+  });
+
   it("#4320: a bot that asks about a connected tool starts its helpers in the foreground, a helper's own too, and nothing else about a call changes", async () => {
     const at = folder();
     const said = (askFirst: string[], tool: string, input: object, by = {}, every = false) =>

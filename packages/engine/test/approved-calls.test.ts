@@ -1115,7 +1115,7 @@ describe("#4320: a tool a bot asks about before each use", () => {
   it("#4320: a tool that can't be asked about on the bot's program is refused, in words", async () => {
     const { set } = await asksAbout([]);
     const not = (tool: string) => `"${tool}" is not a tool a bot can ask about before each use.`;
-    for (const tool of ["shell", "Write", "mcp__clawtrate", "mcp__Clawtrate__send_file"])
+    for (const tool of ["Bash", "Write", "mcp__clawtrate", "mcp__Clawtrate__send_file"])
       expect(set([tool]).error).toBe(not(tool));
     for (const tool of own("computer", "send_gmail", "list_tasks"))
       expect(set([tool]).error).toBe(not(tool));

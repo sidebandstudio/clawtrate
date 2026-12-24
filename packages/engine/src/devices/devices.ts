@@ -307,6 +307,8 @@ export interface Devices {
   /** The id of the machine's session `token` was for, once that session has ended. */
   machineEnded(token: string): string | undefined;
   name(id: string): string | undefined;
+  /** Whether it is an iPhone, as far as the engine can tell. */
+  phone(id: string): boolean;
   /** The person of the team the device belongs to; null for the original owner's and nobody's. */
   person(id: string): string | null;
   /** When the device joined; undefined for none, and 0 for a machine, which is nobody's device. */
@@ -749,6 +751,10 @@ export function createDevices(options: DevicesOptions): Devices {
     },
     machineEnded: (token) => rows.endedMachine(digest(token).toString("hex")),
     name: (id) => sessions.get(id)?.name,
+    phone(id) {
+      const session = sessions.get(id);
+      return session !== undefined && isIPhone(session);
+    },
     person: (id) => sessions.get(id)?.personId ?? null,
     joinedAt(id) {
       const session = sessions.get(id);

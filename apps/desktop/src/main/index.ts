@@ -12,6 +12,7 @@ import {
   type HostInfo,
   MAX_HANDED_FILES,
   NOT_OPEN_IN_VIEW,
+  OPEN_LINK,
   PendingSaves,
 } from "@clawtrate/core";
 import {
@@ -177,6 +178,7 @@ import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/ot
 import { dialSameComputer, runsBeside } from "../host/same-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
 import { computerAsking } from "../host/computer-asks.ts";
+import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
@@ -409,6 +411,14 @@ function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">):
     documentUrl(frame.url) === APP_DOCUMENT
   );
 }
+
+/** The settings the app's page keeps, asked of the page the window shows now. */
+const pageSettingsHere = pageSettings((id, ask) => {
+  if (!window || window.isDestroyed() || committedPage?.contents !== window.webContents)
+    return false;
+  window.webContents.send("clawtrate:app-setting", id, ask);
+  return true;
+});
 
 /**
  * Whether the app's page that made this call is still that page: `fromAppPage`, and no document
@@ -1127,6 +1137,8 @@ async function startOnEngine(): Promise<boolean> {
   // A change to the person's computers a bot asked an engine for, carried out by this app itself.
   asking.follow((asks) => engine!.showComputerAsks(asks));
   carryComputers(engine, asking);
+  // And what one asks of the app's own settings here.
+  carryAppSettings(engine, [pageSettingsHere]);
   if (here) {
     here.attach({
       restart: restartForThisMac,
@@ -1195,6 +1207,8 @@ async function main(): Promise<void> {
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
+      // Electron says it again once the open windows have closed: how it was is the first time's.
+      if (quitting) return;
       // With no window open, the new version opens none, and has its Dock icon if this one had it.
       // A window put away counts as none: its unsent words held the install until they went.
       if (!window || putAway)
@@ -1750,6 +1764,9 @@ async function startInterface(): Promise<void> {
       count,
     );
   });
+  ipcMain.on("clawtrate:app-setting:answer", (event, id: unknown, answer: unknown) => {
+    if (fromAppPage(event)) pageSettingsHere.answered(id, answer);
+  });
   ipcMain.on("clawtrate:unsent", (event, unsent: unknown) => {
     if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
     committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
@@ -1781,6 +1798,7 @@ async function startInterface(): Promise<void> {
     homes: engine!,
     ownEngine: engine!.local.state.connection.gatewayId,
     openedWith,
+    startedAway: atLogin,
     now: () => Date.now(),
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
@@ -1792,6 +1810,11 @@ async function startInterface(): Promise<void> {
       if (quitting) return;
       openWindow();
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
+    },
+    // Opened as the link from Slack or Discord opens it: the one thing left, else the list.
+    showWaiting() {
+      links.receive(OPEN_LINK);
+      openWindow();
     },
   });
   // A question a bot on another computer brings up, while no window is in use to open it in.
@@ -2060,7 +2083,9 @@ app.on("before-quit", (event) => {
       .then(() => stopping.stop())
       .finally(() => {
         engineStopped = true;
-        app.quit();
+        // Never within this event, where an engine already down would bring it: Electron forgets a
+        // quit asked for before it has this one's answer, and the app stays with no window.
+        setImmediate(() => app.quit());
       });
   }
 });

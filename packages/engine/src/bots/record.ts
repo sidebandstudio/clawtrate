@@ -205,13 +205,18 @@ export interface BotRow {
   arrived: boolean;
   /** Made here by a machine's move that can still end: it starts no work until it arrives. */
   arriving: boolean;
-  /** Null for an older drop with no join kept, empty when no join can confirm that drop. */
+  /**
+   * The join a move of it went to: kept once the home holds some of it, and with its drop. Null for
+   * one never moved and an older drop with no join kept, empty when no join can confirm that drop.
+   */
   arrivalJoin: string | null;
 }
 
 export interface BotView {
   bot(id: string): BotRow | undefined;
   bots(): BotRow[];
+  /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
+  arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
   botWorkWaiting(id: string): boolean;
   /** The bots whose file work under way gives them a name: one put back, and one renamed. */
@@ -438,6 +443,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     ...(row.instructionsRev === 0 ? {} : { instructionsRev: row.instructionsRev }),
     ...(row.worksOn === null ? {} : { worksOn: row.worksOn }),
     ...(needsSubscription(row) && { needsSubscription: true as const }),
+    ...(row.arriving && { arriving: true as const }),
   };
 };
 
@@ -464,6 +470,11 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       return row === undefined ? undefined : toBot(row, botsRoot);
     },
     bots: () => listBotRows(db, botsRoot),
+    arrivingFrom(id) {
+      const row = db.prepare(`SELECT source, ${ARRIVING} FROM bots WHERE id = ?`).get(id);
+      if (row?.arriving !== 1) return undefined;
+      return String(row.source).slice(MACHINE_SOURCE.length).split(":")[0];
+    },
     botWorkWaiting: (id) =>
       db.prepare(`SELECT ${botWorkWaitingSql("?")} AS waiting`).get(id)?.waiting === 1,
     botNamesComing: () =>
@@ -755,7 +766,7 @@ function renameOf(command: Command): Payload {
 }
 
 /** A line in a task, after its last message, with the `line` an app shows it by, if any. */
-function line(
+export function line(
   state: StateView,
   taskId: string,
   text: string,

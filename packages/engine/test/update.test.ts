@@ -13,6 +13,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -2528,6 +2529,8 @@ describe("a switch an update left, with another version put in use since", () =>
    * restart do: `current` names it, `previous` and the home's notes are left as they were.
    */
   function thirdInUse(s: Stand, reads = SCHEMA_VERSION): void {
+    // Once 30 minutes old, the install lock the killed update left is the install's to take over.
+    rmSync(join(s.root, ".install-lock"), { recursive: true, force: true });
     mkdirSync(join(s.root, "3.0.0", "lib"), { recursive: true });
     mkdirSync(join(s.root, "3.0.0", "bin"), { recursive: true });
     writeFileSync(join(s.root, "3.0.0", "lib", "node"), standInNode("3.0.0", reads), {
@@ -2816,5 +2819,174 @@ describe("a switch an update left, with another version put in use since", () =>
     expect(await s.update(["--json"], { version: "3.0.0", ask: rewritten })).toBe("not-running");
     expect(notes(s)).toEqual({ switch: ["2.0.0", "3.0.0"], back: undefined });
     expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "3.0.0", "current", "previous"]);
+  });
+});
+
+describe("an install that adds this computer again while an update runs", () => {
+  const INSTALLED_MEANWHILE =
+    "Another version of this engine was installed while this update ran; it stays in use, and nothing more is changed.";
+
+  /**
+   * What adding this computer again from an app does to `<root>`, as `INSTALL_SCRIPT` in
+   * `@clawtrate/machines` does: under its lock, a folder only one run can make, it puts `version`
+   * in place and points `current` at it, and its service install then starts it.
+   */
+  function install(s: Stand, version: string): "installed" | "busy" {
+    const lock = join(s.root, ".install-lock");
+    try {
+      mkdirSync(lock);
+    } catch {
+      return "busy";
+    }
+    mkdirSync(join(s.root, version, "lib"), { recursive: true });
+    mkdirSync(join(s.root, version, "bin"));
+    writeFileSync(join(s.root, version, "lib", "node"), standInNode(version, SCHEMA_VERSION), {
+      mode: 0o755,
+    });
+    writeFileSync(join(s.root, version, "lib", "engine.mjs"), "");
+    swapLink(s.root, "current", version);
+    rmdirSync(lock);
+    s.engine = version;
+    return "installed";
+  }
+
+  /** 1.0.0 in use with 0.9.0 kept before it, its service installed, and 2.0.0 offered. */
+  async function onFirst() {
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("0.9.0", join(s.root, "previous"));
+    await installService(s);
+    const archive = systemPackage("2.0.0");
+    serve(s, archive);
+    return { s, archive };
+  }
+
+  /** The install's 3.0.0 runs, kept on disk, with `previous` as it was and nothing restarted. */
+  function installKept(s: Stand) {
+    expect(readlinkSync(join(s.root, "current"))).toBe("3.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+    expect(existsSync(join(s.root, "3.0.0", "lib", "node"))).toBe(true);
+    expect(s.engine).toBe("3.0.0");
+    expect(restarts(s)).toBe(0);
+    expect(readSwitch(s.home)).toBeUndefined();
+    expect(existsSync(join(s.root, ".install-lock"))).toBe(false);
+  }
+
+  it("#5069: one that lands during the download stays in use, and the update stops before it switches", async () => {
+    const { s, archive } = await onFirst();
+    let installed: string | undefined;
+    s.bodies.set(PACKAGE, () => {
+      installed = install(s, "3.0.0");
+      return new Response(archive);
+    });
+    await expect(runUpdate(s.options())).rejects.toThrow(new Refusal(INSTALLED_MEANWHILE, "busy"));
+    expect(installed).toBe("installed");
+    installKept(s);
+  });
+
+  it("#5069: one that lands during the wait for bots stays in use, and the update stops before it switches", async () => {
+    const { s } = await onFirst();
+    const ask = s.options().ask;
+    let installed: string | undefined;
+    // A turn runs on 1.0.0 until the install starts 3.0.0, which runs none.
+    const working: UpdateOptions["ask"] = async (home, waiting) => {
+      const answer = await ask(home);
+      if (waiting !== true || !answer.ok || answer.version !== "1.0.0") return answer;
+      installed ??= install(s, "3.0.0");
+      return { ...answer, turnsRunning: true };
+    };
+    await expect(runUpdate(s.options([], { ask: working }))).rejects.toThrow(
+      new Refusal(INSTALLED_MEANWHILE, "busy"),
+    );
+    expect(installed).toBe("installed");
+    expect(s.printed()).toContain("Bots are working");
+    installKept(s);
+  });
+
+  it("#5069: one still under way when the update would switch stops the update, which changes nothing", async () => {
+    const { s } = await onFirst();
+    const lock = join(s.root, ".install-lock");
+    const ask = s.options().ask;
+    const underWay: UpdateOptions["ask"] = (home, waiting) => {
+      if (waiting === true) mkdirSync(lock, { recursive: true });
+      return ask(home);
+    };
+    await expect(runUpdate(s.options([], { ask: underWay }))).rejects.toThrow(
+      new Refusal("An install of this engine is running; nothing is changed.", "busy"),
+    );
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+    expect(restarts(s)).toBe(0);
+    expect(readSwitch(s.home)).toBeUndefined();
+    expect(existsSync(lock)).toBe(true);
+  });
+
+  it("#5069: one that comes while the update switches is refused, and a lock a gone install left is taken over", async () => {
+    const { s } = await onFirst();
+    const lock = join(s.root, ".install-lock");
+    mkdirSync(lock);
+    const stale = new Date(Date.now() - 31 * 60_000);
+    utimesSync(lock, stale, stale);
+    const tried: string[] = [];
+    const starter = s.starter;
+    s.starter = (command) => {
+      tried.push(install(s, "3.0.0"));
+      return starter(command);
+    };
+    expect(await s.update()).toBeUndefined();
+    expect(tried.length).toBeGreaterThan(0);
+    expect(tried.every((result) => result === "busy")).toBe(true);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+    expect(s.engine).toBe("2.0.0");
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("#5069: an update killed while it switches keeps installs out only until the next update run", async () => {
+    const { s } = await onFirst();
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update();
+    await s.killed;
+    const lock = join(s.root, ".install-lock");
+    expect(install(s, "3.0.0")).toBe("busy");
+    s.revive();
+    expect(await s.update([], { version: "2.0.0" })).toBeUndefined();
+    expect(existsSync(lock)).toBe(false);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+  });
+
+  it("#5069: one that comes while a run waits for the version a killed update left is turned away as busy", async () => {
+    const { s } = await onFirst();
+    s.up = (version) => version !== "2.0.0";
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update();
+    await s.killed;
+    s.revive();
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    const ask = s.options().ask;
+    let tried: string | undefined;
+    const waiting: UpdateOptions["ask"] = (home) => {
+      tried ??= install(s, "3.0.0");
+      return ask(home);
+    };
+    expect(await s.update([], { version: "2.0.0", ask: waiting })).toBe("rolled-back");
+    expect(tried).toBe("busy");
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+    expect(existsSync(join(s.root, "3.0.0"))).toBe(false);
+    expect(existsSync(join(s.root, ".install-lock"))).toBe(false);
+  });
+
+  it("#5069: one put in use just before a run takes the lock stays in use, and its folder stays", async () => {
+    const { s } = await onFirst();
+    switchSeam.beforeInstallLock = () => void install(s, "3.0.0");
+    onTestFinished(() => (switchSeam.beforeInstallLock = undefined));
+    await expect(runUpdate(s.options())).rejects.toThrow(
+      new Refusal(
+        "Another version of this engine is in use now than the one this update started from; nothing more is changed. To look for a newer version: clawtrate-engine update",
+        "busy",
+      ),
+    );
+    expect(s.fetched).toEqual([]);
+    installKept(s);
   });
 });

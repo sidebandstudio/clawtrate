@@ -230,6 +230,8 @@ async function machineAndHome(
     there?: string[];
     name?: string;
     record?: (db: DatabaseSync) => void;
+    /** The agent program the machine runs `machineAgent` as. */
+    agent?: string;
   } = {},
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
@@ -302,7 +304,7 @@ async function machineAndHome(
     const stop = new AbortController();
     const running = startWork({
       home: work,
-      agents: new Map([["codex", machineAgent]]),
+      agents: new Map([[options.agent ?? "codex", machineAgent]]),
       env: MACHINE_ENV,
       signal: stop.signal,
     });
@@ -1117,6 +1119,31 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#5080: a bot whose computer has a Clawtrate from before commands and the web could be asked about isn't offered them, and with them on its list doesn't run and says to update it there", async () => {
+    const claude = "agent = 'claude', subscription = 'claude', subscription_chosen = 1";
+    const before = new ScriptedAgent({
+      turns: [],
+      capabilities: { canSteer: true, permissionModes: [...MODES], askFirst: true },
+    });
+    const at = await machineAndHome(before, claude, undefined, {
+      record: listed(["shell", "mcp__mail__send"]),
+      agent: "claude",
+    });
+    expect(await botNow(at.me, "Pip")).toMatchObject({
+      canAsk: { connected: true, shellAndWeb: "needs-update-there" },
+    });
+    await at.send("Hello.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        {
+          status: "failed",
+          failureChoice: "rules",
+          failureMessage: updateThereLine("Spare laptop", ["asking before running commands"]),
+        },
+      ]),
+    );
+  });
+
   /**
    * A program there in Ask before changes, as each adapter is: before it calls the engine's tool it
    * puts it to the person itself, unless `leaves` it to the engine. The question comes first, so a
@@ -1329,6 +1356,20 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       expect(await cards()).toHaveLength(1);
     },
   );
+
+  it("#2531: a card for a bot there waits as long as the person takes", async () => {
+    const { answered, agent } = await calling("ask");
+    // `fetch` gives up on an answer after five minutes, so only its program's own calls go by it.
+    const there = new URL(agent.opened[0]!.toolServer!.url).origin;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (to: string | URL | Request, init?: RequestInit) =>
+      new URL(to instanceof Request ? to.url : to).origin === there
+        ? real(to, init)
+        : Promise.reject(new Error("gave up")),
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    expect(await answered("message_bot", HELLO, "allow_once")).toMatchObject({ error: false });
+  });
 
   it("#2531: a turn there with a Member's words asks at home, also for a bot that doesn't", async () => {
     const { answered, call, cards, agent } = await calling("full", (db) => {

@@ -5,6 +5,7 @@
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
   ALLOWED_LIST_CHARS,
+  type AgentCapabilities,
   ScriptedAgent,
   type RequestAction,
   type ScriptStep,
@@ -77,9 +78,9 @@ const ask = (id: string, action: RequestAction, ruleAsked?: true): ScriptStep =>
   ...(ruleAsked && { ruleAsked }),
 });
 
-async function engineWith(turns: ScriptStep[][]) {
+async function engineWith(turns: ScriptStep[][], capabilities: Partial<AgentCapabilities> = {}) {
   const home = join(tempDir("engine-always-allow-"), "home");
-  const agent = new ScriptedAgent({ turns });
+  const agent = new ScriptedAgent({ turns, capabilities });
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
@@ -127,6 +128,48 @@ describe("#3705: Always allow on the engine", () => {
     expect(await answerOpen(peer, taskId, { optionId: "decline" })).toMatchObject({ ok: true });
     const shown = await snapshotWhen(peer, taskId, turnsEnded(2));
     expect((shown.requests as Frame[]).at(-1)).toMatchObject({ answer: { optionId: "decline" } });
+  });
+
+  it("#5080: a command the bot asks about before each use can't be allowed for good, and a yes is for that one call", async () => {
+    const said: ScriptStep = { type: "say", pieces: ["Done."] };
+    const { peer, taskId, send, bot } = await engineWith([[ask("asked", GIT_STATUS, true), said]]);
+    await send("Check the repo");
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once", always: true })).toMatchObject({
+      ok: false,
+      reason: "That approval can't be allowed for good.",
+    });
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once" })).toMatchObject({ ok: true });
+    const shown = await snapshotWhen(peer, taskId, turnsEnded(1));
+    expect((shown.requests as Frame[]).at(-1)).toMatchObject({
+      ruleAsked: true,
+      answer: { optionId: "allow_once" },
+    });
+    expect((await bot()).allowed).toBeUndefined();
+  });
+
+  it('#5080: with "git status" on the bot\'s Always allow list and commands on Ask first, a card still opens', async () => {
+    const said: ScriptStep = { type: "say", pieces: ["Done."] };
+    const { peer, botId, taskId, send, bot } = await engineWith(
+      [
+        [ask("first", GIT_STATUS), said],
+        [ask("again", GIT_STATUS, true), said],
+      ],
+      { askFirst: true, asksShellAndWeb: true },
+    );
+    // Set first, as a change to the list opens a new session, which the script would start over.
+    const edit = { askFirst: { add: ["shell"] } };
+    expect(await command(peer, "bot.update", { botId, edit })).toMatchObject({ ok: true });
+    await send("Check the repo");
+    await answerOpen(peer, taskId, { optionId: "allow_once", always: true });
+    await snapshotWhen(peer, taskId, turnsEnded(1));
+    expect((await bot()).allowed).toEqual([{ kind: "command", command: "git status" }]);
+    await send("Check it again");
+    const shown = await snapshotWhen(peer, taskId, (each) => asking(each) || turnsEnded(2)(each));
+    expect((shown.requests as Frame[]).at(-1)).toMatchObject({
+      id: "again",
+      status: "open",
+      ruleAsked: true,
+    });
   });
 
   it("#3705: Always allow lets only that exact action through next time, and Remove brings the card back", async () => {

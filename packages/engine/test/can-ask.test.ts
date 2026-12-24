@@ -28,9 +28,10 @@ vi.mock("../src/wire/frames.ts", async (actual) => ({
 type Says = Partial<AgentCapabilities>;
 const own = (tool: string) => `mcp__clawtrate__${tool}`;
 const CONNECTED = ["mcp__mail", "mcp__mail__send"];
+const SHELL_WEB = ["shell", "web"];
 /** What each program's adapter says of itself, as far as the offer goes by it. */
 const SAYS: Record<string, Says> = {
-  claude: { askFirst: true, engineTickets: true },
+  claude: { askFirst: true, asksShellAndWeb: true, engineTickets: true },
   codex: { engineReceipts: true },
 };
 const T3 = ["send_to_t3_thread", "start_t3_thread"];
@@ -72,6 +73,7 @@ describe("#4320: what a bot can be asked about first", () => {
     ["here", null, undefined],
     ["on another computer", "far", "same"],
     ["on one whose engine is older", "far", {}],
+    ["on one from before commands and the web", "far", { askFirst: true }],
     ["on one that isn't connected", "far", undefined],
   ] as const;
   const versions = [true, "needs-update", "unknown", false] as const;
@@ -100,8 +102,9 @@ describe("#4320: what a bot can be asked about first", () => {
             const offer = [
               ...ASK_FIRST_TOOLS.filter((tool) => !can.without?.includes(tool)).map(own),
               ...(can.connected === true ? CONNECTED : []),
+              ...(can.connected === true && can.shellAndWeb === undefined ? SHELL_WEB : []),
             ].sort();
-            const taken = [...ASK_FIRST_TOOLS.map(own), ...CONNECTED].filter(
+            const taken = [...ASK_FIRST_TOOLS.map(own), ...CONNECTED, ...SHELL_WEB].filter(
               (each) => refused({ askFirst: [each], rules }) === undefined,
             );
             expect(taken.sort(), `${place}, ${String(asksEveryTime)}, ${reach}`).toEqual(offer);
@@ -132,6 +135,11 @@ describe("#4320: what a bot can be asked about first", () => {
       connected: "needs-update-there",
     });
     expect(offer("codex", null, SAYS.codex!, undefined, true)).toEqual({ connected: false });
+    expect(offer("claude", "far", claude, { askFirst: true })).toEqual({
+      without: elsewhere,
+      connected: true,
+      shellAndWeb: "needs-update-there",
+    });
     expect(offer("opencode", null, {}, undefined, true)).toEqual({ without: T3, connected: false });
     for (const agent of ["kiro", "copilot"])
       expect(offer(agent)).toEqual({ without: ASK_FIRST_TOOLS, connected: false });
@@ -158,6 +166,18 @@ describe("#4320: what a bot can be asked about first", () => {
     });
     expect(refused({ edit: { askFirst: { remove: ["mcp__mail__send"] } } })).toBeUndefined();
     expect(refused({ edit: { askFirst: { add: [own("send_file")] } } })).toContain("send_file");
+  });
+
+  it("#5080: a bot on a computer whose engine is from before commands and the web could be asked about is offered its connected tools, and told to update Clawtrate there for the rest", () => {
+    const { offered, refused } = pip("claude", "far", SAYS.claude!, { askFirst: true });
+    expect(offered({ id: "bot-1", agent: "claude", worksOn: "far" })).toMatchObject({
+      connected: true,
+      shellAndWeb: "needs-update-there",
+    });
+    expect(refused({ askFirst: ["mcp__mail__send"] })).toBeUndefined();
+    expect(refused({ askFirst: ["mcp__mail__send", "shell", "web"] })).toBe(
+      "Pip can't be held to asking before running commands, asking before using the web until Clawtrate is updated on the computer it works on.",
+    );
   });
 
   it("#4320: a program here is asked once for every bot of a shell, and again for the next", () => {

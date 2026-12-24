@@ -500,7 +500,7 @@ export function DeleteBot({
     body = (
       <>
         <p className="b-delete-lead" id="b-delete-lead">
-          {undoLine(name, undo)}
+          {undoLine(name, undo, facts.arriving)}
         </p>
         {teamsShown && (
           <div id="b-delete-teams" data-testid="delete-teams">

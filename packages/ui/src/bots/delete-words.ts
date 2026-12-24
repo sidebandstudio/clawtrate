@@ -17,6 +17,7 @@ import {
   botGoesLine,
   FOLDER_LINE,
   leadLine,
+  onlyCopyLine,
   saidElsewhereLine,
   TASKS_STAY,
 } from "@clawtrate/engine/delete-words";
@@ -117,11 +118,16 @@ export const undoable = (
   on?: string,
 ): boolean => on !== undefined && !removeFolder && read.restorable === true;
 
-/** Under the title: whether the delete can be undone. */
-export const undoLine = (name: string, undo: boolean): string =>
-  undo
+/**
+ * Under the title: whether the delete can be undone. For one whose move here hasn't ended
+ * (`arriving`), first that this may be all there is of it.
+ */
+export const undoLine = (name: string, undo: boolean, arriving = false): string => {
+  const line = undo
     ? `You can undo this for a few seconds after you delete ${name}.`
-    : `Deleting ${name} can't be undone.`;
+    : `Deleting ${arriving ? "it" : name} can't be undone.`;
+  return arriving ? `${onlyCopyLine(name)} ${line}` : line;
+};
 
 /** Said by the Delete button in place of `finalLine` when the app offers Undo. */
 export const finalUndoLine = (name: string): string =>

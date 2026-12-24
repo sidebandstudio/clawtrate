@@ -1034,8 +1034,11 @@ describe("bringing bots over", () => {
     const message = db.prepare(
       "INSERT INTO messages (session_id, role, content, timestamp) VALUES ('s-plain', ?, ?, ?)",
     );
+    // In one go: each row by itself is a write to the disk of its own.
+    db.exec("BEGIN");
     for (let n = 250; n < 3250; n += 1)
       message.run(n % 2 ? "assistant" : "user", `line ${n}`, T0 + n);
+    db.exec("COMMIT");
     db.close();
     const e = await engine({ home: made.root, env: {} });
     const pages: number[] = [];

@@ -44,6 +44,7 @@ import { startEngine, type AwayChild, type SetUpEnd } from "../packages/engine/s
 import type { ChatServiceConfig } from "../packages/engine/src/chat/service-config.ts";
 import type { GoogleOptions } from "../packages/engine/src/connections/accounts.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import { freePort } from "../packages/engine/test/ports.ts";
 import { lookingAgents } from "./machine-box.ts";
 
 // Made up: no sign-in page, code or account is real.
@@ -260,6 +261,8 @@ export async function startAccountsEngine(
       ownerSecret: SECRET,
       agents: new Map(AGENTS.map((kind) => [kind, adapterFor(kind)])),
       env: { PATH: path },
+      // `restart` takes it again: no other test's server is given it meanwhile.
+      port: await freePort(),
       ...(google && { google }),
       ...(chat && { chat }),
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
@@ -366,6 +369,8 @@ export async function startAccountsEngine(
         owned.push(runtime);
         return serve(page, runtime);
       },
+      /** The owner's host, once `openAsOwner` started it. */
+      ownerHost: () => ownerHost!,
 
       /** Where this engine listens, for the owner's host of another check engine to attach to. */
       address,
@@ -443,7 +448,7 @@ export async function startAccountsEngine(
        */
       async restart() {
         await engine.close();
-        engine = await startEngine({ ...started, port: engine.port });
+        engine = await startEngine(started);
         const { port, engineId } = engine;
         for (const runtime of owned)
           await runtime.reattach({ port, ownerSecret: SECRET, engineId });

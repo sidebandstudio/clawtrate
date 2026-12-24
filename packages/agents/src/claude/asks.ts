@@ -16,8 +16,8 @@
 // (`ownFolderOnly`), it puts the web to the person too, refuses what lies outside (`#outside`) and
 // any call while no turn goes on, and lets one of the program's own helpers start with no card
 // (`startsOwnHelper`): each call of a helper comes through the same hook and callback. A connected
-// tool the bot asks about before each use (`askFirst`) is put to the person by the hook and the
-// callback in every mode, with no answer that lasts.
+// tool, a command or a call that goes online the bot asks about before each use (`askFirst`) is put
+// to the person by the hook and the callback in every mode, with no answer that lasts.
 
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -108,8 +108,8 @@ const READING_TOOLS = new Set(["Read", "Glob", "Grep", "WebFetch", "WebSearch"])
 const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
 
 /**
- * Told to the bot in a session that asks every time: a command in a skill's own text runs as the
- * skill loads, where no card can be put to the person.
+ * Told to the bot in a session that asks every time, or before each command: a command in a
+ * skill's own text runs as the skill loads, where no card can be put to the person.
  */
 export const SKILL_COMMAND_ASKS =
   "Every command asks first here, so a skill can't run one as it loads. Run it yourself instead.";
@@ -241,9 +241,9 @@ export class Asks {
    * bot's, which the hook holds in every mode; with them its settings files are refused in every
    * mode too, as a tool server or hook written there would get around them. `everyTime`: the
    * session asks every time (`OpenSessionInput.asksEveryTime`). `kept`: and is kept to `folder`
-   * (`OpenSessionInput.ownFolderOnly`). `askFirst`: the connected tools each call of which is put
-   * to the person in every mode (`OpenSessionInput.askFirst`); with any, the bot's settings files
-   * are refused as with rules.
+   * (`OpenSessionInput.ownFolderOnly`). `askFirst`: the patterns a call is put to the person for in
+   * every mode, matched as `denyingRule` matches them (`OpenSessionInput.askFirst`); with any, the
+   * bot's settings files are refused as with rules.
    */
   constructor(
     emit: (event: AgentEvent) => void,
@@ -291,7 +291,8 @@ export class Asks {
    * settings files, or a command naming one, is denied: with `OWN_SETTINGS_REFUSAL` when asking.
    * When asking, a command too much to look into is put to the person (`ask`) even when a rule
    * allows it; with rules alone it is not, as rules never ask. In a session that asks every time,
-   * `#everyTimeSays` decides. A tool the bot asks about before each use is put to the person.
+   * `#everyTimeSays` decides. A tool the bot asks about before each use is put to the person, and
+   * a skill's command it asks about is refused.
    */
   async beforeTool(turnId: string | null, input: HookInput): Promise<HookJSONOutput> {
     const event = input.hook_event_name;
@@ -346,7 +347,12 @@ export class Asks {
     const relative = this.#working || this.#kept;
     if (relative && this.#asking && event === "PreToolUse" && input.cwd !== this.#folder)
       this.#toolFolders.set(input.tool_use_id, input.cwd);
-    const says = this.#asking && this.#everyTime ? this.#everyTimeSays(turnId, input) : "leave";
+    const says =
+      this.#asking && this.#everyTime
+        ? this.#everyTimeSays(turnId, input)
+        : event === "PreSkillShellCommand" && this.#ruleAsks(input.tool_name, toolInput)
+          ? { deny: SKILL_COMMAND_ASKS }
+          : "leave";
     if (typeof says === "object") {
       return {
         hookSpecificOutput: {
@@ -358,7 +364,9 @@ export class Asks {
     }
     if (event !== "PreToolUse") return {};
     const asks =
-      says === "ask" || (found === "unchecked" && this.#asking) || this.#ruleAsks(input.tool_name);
+      says === "ask" ||
+      (found === "unchecked" && this.#asking) ||
+      this.#ruleAsks(input.tool_name, toolInput);
     const updatedInput = this.#waitsForHelper(input.tool_name, toolInput);
     if (!asks && updatedInput === undefined) return {};
     return {
@@ -437,9 +445,9 @@ export class Asks {
       : undefined;
   }
 
-  /** Whether each call of `tool` is put to the person, whatever the mode. */
-  #ruleAsks(tool: string): boolean {
-    return denyingRule(this.#askFirst, tool) !== undefined;
+  /** Whether this call of `tool` is put to the person, whatever the mode. */
+  #ruleAsks(tool: string, input: object): boolean {
+    return denyingRule(this.#askFirst, tool, input as Record<string, unknown>) !== undefined;
   }
 
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
@@ -478,7 +486,7 @@ export class Asks {
       const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
       return { behavior: "allow", updatedInput, toolUseID };
     }
-    const ruleAsked = this.#ruleAsks(toolName);
+    const ruleAsked = this.#ruleAsks(toolName, input);
     if ((!this.#asking && !this.#working && !ruleAsked) || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
@@ -511,6 +519,7 @@ export class Asks {
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
     const always =
       !this.#kept &&
+      !ruleAsked &&
       !toolName.startsWith("mcp__") &&
       lasting.length > 0 &&
       !options.suppressAlwaysAllowRule;
@@ -527,8 +536,9 @@ export class Asks {
             approvalPrompt(toolName, input, options),
             choices,
             {
-              // Kept to the bot's folder, nothing can be allowed for good, by the app either.
-              action: { ...does, ...(exact && !this.#kept && { exact }) },
+              // Kept to the bot's folder, or asked by its list, nothing can be allowed for good, by
+              // the app either.
+              action: { ...does, ...(exact && !this.#kept && !ruleAsked && { exact }) },
               itemId: toolUseID,
               ...(within !== undefined && { within }),
               ...(ruleAsked && { ruleAsked }),

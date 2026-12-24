@@ -7,6 +7,7 @@
 // by the wall clock, none is shown. A task's own setting takes precedence over its bot's switch.
 
 import { openServiceWaits, serviceWaitId } from "./service-waits.ts";
+import type { OffFor, OffForAWhile, OffWhat } from "./off-for-a-while.ts";
 import type { ClawtrateState, ReadStamp, Task } from "./types.ts";
 
 /** The longest title or task name a notification carries, in characters; a longer one is cut with "…". */
@@ -42,7 +43,9 @@ const HOME_PREFIX_BYTES = 33;
  * The largest file of switches, in bytes after encoding, read or written: the device-wide switch,
  * `MAX_NOTIFICATIONS_OFF` bot ids with their home prefixes, quotes and commas, quiet
  * hours, and `MAX_TASK_NOTIFY_CHOICES` tasks' own settings with their ids at their longest (plain
- * characters only, so nothing in an id is escaped), and the brackets and names around them.
+ * characters only, so nothing in an id is escaped), and the brackets and names around them. The ends
+ * of what is off for a while (#5081) take room it doesn't count: raised, an app from before would
+ * leave the whole file out, so a change past it is refused instead.
  */
 export const MAX_NOTIFICATION_FILE_BYTES =
   ENABLED_BYTES +
@@ -144,6 +147,11 @@ export type NotificationsSnapshot = {
   quiet: QuietHours;
   /** The tasks' own settings, of every gateway: the interface draws one only for the gateway now. */
   tasks: TaskNotifyChoice[];
+  /**
+   * What is off for a while now (#5081), over the switches above, which say what it is afterwards.
+   * Absent when nothing is.
+   */
+  forAWhile?: OffForAWhile;
 };
 
 /**
@@ -157,6 +165,8 @@ export type DesktopNotifications = {
   setQuiet(quiet: QuietHours): Promise<NotificationsSnapshot>;
   /** A task's own setting; the host takes it only for a task it lists on the connection now. */
   setTask(task: NotifyTask, choice: TaskNotify): Promise<NotificationsSnapshot>;
+  /** Turns one off for a while (#5081). Any choice above for it ends that. */
+  setOffFor(what: OffWhat, offFor: OffFor): Promise<NotificationsSnapshot>;
   subscribe(listener: (snapshot: NotificationsSnapshot) => void): () => void;
   /** The bot whose conversation is on screen, or null. */
   showing(botId: string | null): void;
@@ -322,6 +332,81 @@ export function requestSettled(
   return task.openRequests !== undefined && !task.openRequests.includes(notice.requestId);
 }
 
+/** The notification of `event` in `task`, one of `botId`'s in rows read on the connection open now. */
+function taskNotice(
+  state: NoticeState,
+  gatewayId: string,
+  botId: string,
+  task: Task & { sessionId: string },
+  event: NoticeEvent,
+  requestId: string | undefined,
+): TaskNotice {
+  const sentence = event === "failed" && task.cutOff ? CUT_OFF_NOTICE : NOTICE_WORDS[event];
+  const name = task.isMain
+    ? null
+    : noticeName(
+        task.title,
+        Math.min(MAX_NOTICE_LINE_CHARS, MAX_NOTICE_BODY_CHARS - 1 - sentence.length),
+      );
+  return {
+    event,
+    gatewayId,
+    botId,
+    taskKey: task.key,
+    sessionId: task.sessionId,
+    card: event === "question" || event === "approval" ? event : null,
+    // A bot's name only from a bot list read on the connection its tasks were read on: else the
+    // app's own name, and nothing of another gateway's.
+    title: readNow(state, state.discovery.botsRead)
+      ? (noticeName(state.bots.find((each) => each.id === botId)?.name ?? "") ??
+        noticeName(botId) ??
+        "Clawtrate")
+      : "Clawtrate",
+    body: name ? `${name}\n${sentence}` : sentence,
+    ...(requestId === undefined ? {} : { requestId }),
+  };
+}
+
+/** One thing that waits for the person, with its own notification, since `at` in milliseconds. */
+export type WaitingNotice = { notice: TaskNotice; at: number };
+
+/**
+ * Everything that waits for the person in `state`, the longest first, as Needs you lists it: each
+ * bot's open questions and approvals, and what waits from Slack or Discord. Null while the tasks
+ * aren't read on the connection open now: what waits isn't known then.
+ */
+export function waitingNotices(state: NoticeState): WaitingNotice[] | null {
+  const gatewayId = rowsReadOn(state);
+  if (gatewayId === null) return null;
+  return state.bots
+    .flatMap(({ id }) =>
+      (state.tasksByBot[id] ?? []).flatMap((task) => {
+        const { sessionId, asking } = task;
+        if (sessionId === null) return [];
+        const waits = (event: NoticeEvent, requestId: string, at: number): WaitingNotice => ({
+          notice: taskNotice(state, gatewayId, id, { ...task, sessionId }, event, requestId),
+          at,
+        });
+        return [
+          ...(task.status === "waiting" && asking
+            ? [waits(asking.kind, asking.requestId, asking.createdAt)]
+            : []),
+          ...openServiceWaits(task).map(({ seq, at }) => waits("approval", serviceWaitId(seq), at)),
+        ];
+      }),
+    )
+    .sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The one notification for several things that wait (#5081), on so many computers. It carries a
+ * number alone, as it can be on a locked screen.
+ */
+export const waitingWords = (things: number, computers: number): string =>
+  computers === 1
+    ? `${things} things need you.`
+    : `${things} things need you on ${computers} computers.`;
+
 /**
  * The notifications the move from `before` to `after` makes (F-204): one per task whose status
  * moved to an event, while both show task rows read on the same connection of the same gateway;
@@ -345,9 +430,6 @@ export function noticesBetween(
     readBefore?.connectedAt !== read?.connectedAt
   )
     return [];
-  // A bot's name only from a bot list read on the connection its tasks were read on: else the
-  // app's own name, and nothing of another gateway's.
-  const named = readNow(after, after.discovery.botsRead);
   const notices: TaskNotice[] = [];
   for (const [botId, tasks] of Object.entries(after.tasksByBot)) {
     if (view.focused && view.onScreenBot === botId) continue;
@@ -361,30 +443,9 @@ export function noticesBetween(
       if (was && was.sessionId !== task.sessionId) continue;
       const event = was ? noticeEvent(was, task) : null;
       const wait = newWaits(was, task)[0];
-      const notice = (event: NoticeEvent, requestId: string | undefined): TaskNotice => {
-        const sentence = event === "failed" && task.cutOff ? CUT_OFF_NOTICE : NOTICE_WORDS[event];
-        const name = task.isMain
-          ? null
-          : noticeName(
-              task.title,
-              Math.min(MAX_NOTICE_LINE_CHARS, MAX_NOTICE_BODY_CHARS - 1 - sentence.length),
-            );
-        return {
-          event,
-          gatewayId,
-          botId,
-          taskKey: task.key,
-          sessionId: task.sessionId!,
-          card: event === "question" || event === "approval" ? event : null,
-          title: named
-            ? (noticeName(after.bots.find((each) => each.id === botId)?.name ?? "") ??
-              noticeName(botId) ??
-              "Clawtrate")
-            : "Clawtrate",
-          body: name ? `${name}\n${sentence}` : sentence,
-          ...(requestId === undefined ? {} : { requestId }),
-        };
-      };
+      const sessionId = task.sessionId;
+      const notice = (event: NoticeEvent, requestId: string | undefined) =>
+        taskNotice(after, gatewayId, botId, { ...task, sessionId }, event, requestId);
       // The reply is heard on this window's call. A question, approval or failure still matters. A
       // run that ended with its reply waiting says that alone.
       if (event && !(event === "finished" && (wait || view.calling === task.key)))
@@ -477,6 +538,10 @@ export function createNotifier(options: NotifierOptions) {
     );
   };
   return {
+    /** Told of another way: none of these requests is told of again. */
+    told(notices: readonly TaskNotice[]): void {
+      for (const notice of notices) firstTold(notice);
+    },
     update(state: NoticeState, live: boolean): void {
       // Another address, or another gateway answering at it: every task is seen anew there, and
       // nothing held from the one before is shown.
