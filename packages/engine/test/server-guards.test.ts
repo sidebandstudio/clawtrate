@@ -190,6 +190,21 @@ describe("the engine's server, against what a peer may send", () => {
     expect(String(server.lastError)).toContain("/private/folder");
   });
 
+  it("#4671: a wait on a connection the engine closed fails with its last request, and the engine keeps why", async () => {
+    const record = testRecord();
+    const server = await serve(record);
+    const peer = await owner(server.port);
+    peer.send({ t: "follow", stream: "shell" });
+    expect(await peer.next()).toMatchObject({ t: "shell" });
+    record.close();
+    const waits = [peer.next(), peer.call("device.owner.get")];
+    peer.send({ t: "follow", stream: "task", taskId: "task-1" });
+    const why = "The connection closed (1011) with no answer. Its last request: follow task.";
+    for (const wait of waits) await expect(wait).rejects.toThrow(why);
+    await expect(peer.next()).rejects.toThrow(why);
+    expect(String(server.lastError)).toContain("not open");
+  });
+
   it("refuses a command id in the worker's own report form", async () => {
     const record = testRecord();
     const peer = await owner((await serve(record)).port);

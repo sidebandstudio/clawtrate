@@ -598,7 +598,8 @@ function talk(peer: Peer) {
       else if (frame.t === "task.snapshot") answers.get(`task ${String(frame.taskId)}`)?.(frame);
       else if (typeof frame.id === "string") answers.get(frame.id)?.(frame);
     }
-  })();
+    // It reads until the connection closes.
+  })().catch(() => {});
   peer.send({ t: "follow", stream: "shell" });
   return {
     shell: () => shell,

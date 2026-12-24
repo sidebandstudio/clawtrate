@@ -774,7 +774,7 @@ describe("Codex's sign-in from another computer", () => {
     expect(engine.codex.state.deviceStops).toBe(1);
     expect(engine.entry("codex")).toMatchObject({ signingIn: false, lastSignIn: null });
 
-    void ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    void ask(phone.peer, "agent.sign-in.away", { agent: "codex" }).catch(() => {});
     await until(() => expect(engine.codex.devices).toHaveLength(2));
     await engine.work.close();
     expect(engine.codex.state.deviceStops).toBe(2);

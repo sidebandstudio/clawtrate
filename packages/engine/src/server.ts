@@ -432,7 +432,7 @@ export interface EngineServer {
   readonly pairedDevices: PairedDevices;
   /** What a bot's `check_bot` looks at besides the programs, as `help.check` does. */
   readonly help: HelpReach;
-  /** The last error a command threw; a client is told only that it failed. */
+  /** The last error a command threw or a socket was closed for; a client is told only that it failed. */
   readonly lastError: unknown;
   /** The calls the owner makes on devices and the tunnel, and what the shell says of both. */
   readonly owner: ServerOwner;
@@ -3656,8 +3656,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.answered = true;
       try {
         receive(connection, data, isBinary);
-      } catch {
+      } catch (error) {
         // The record could not answer (it was closed): this socket can do nothing more.
+        lastError = error;
         socket.close(1011);
       }
     });

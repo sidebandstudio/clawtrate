@@ -41,12 +41,36 @@ export async function connect(
   return peerOf(socket);
 }
 
-/** What a client does with its socket, once it is open. */
+/** A request as a failed wait names it: what it is and its id, nothing it carries. */
+const named = ({ t, kind, stream, id }: Frame) =>
+  [t, kind ?? stream, id].filter((each) => each !== undefined).join(" ");
+
+/**
+ * What a client does with its socket, once it is open. A wait on one that closed fails, and names
+ * the client's last request; the end of the test closes it with nothing said.
+ */
 export async function peerOf(socket: WebSocket) {
-  onTestFinished(() => socket.terminate());
+  let over = false;
+  onTestFinished(() => {
+    over = true;
+    socket.terminate();
+  });
   const texts: string[] = [];
   const queue: Frame[] = [];
   const waiting: ((frame: Frame) => void)[] = [];
+  let last = "none";
+  let ended: Error | undefined;
+  // Each wait not answered yet, `next`'s and `call`'s.
+  const unanswered = new Set<(why: Error) => void>();
+  const wait = (add: (resolve: (frame: Frame) => void) => void): Promise<Frame> =>
+    new Promise((resolve, reject) => {
+      if (ended !== undefined) return reject(ended);
+      unanswered.add(reject);
+      add((frame) => {
+        unanswered.delete(reject);
+        resolve(frame);
+      });
+    });
   // Frames taken here never come from `next`: `call`'s answers, and how a mark's request ended.
   const calls = new Map<unknown, (frame: Frame) => void>();
   let marking = false;
@@ -62,6 +86,12 @@ export async function peerOf(socket: WebSocket) {
     else queue.push(frame);
   });
   const closed = new Promise<number>((resolve) => socket.on("close", resolve));
+  socket.on("close", (code) => {
+    if (over) return;
+    ended = new Error(`The connection closed (${code}) with no answer. Its last request: ${last}.`);
+    for (const fail of unanswered) fail(ended);
+    unanswered.clear();
+  });
   await new Promise((resolve, reject) => {
     socket.once("open", resolve);
     socket.once("error", reject);
@@ -70,18 +100,22 @@ export async function peerOf(socket: WebSocket) {
     socket,
     texts,
     closed,
-    send: (frame: Frame | string) =>
-      socket.send(typeof frame === "string" ? frame : JSON.stringify(frame)),
+    send: (frame: Frame | string) => {
+      last = typeof frame === "string" ? "a text" : named(frame);
+      socket.send(typeof frame === "string" ? frame : JSON.stringify(frame));
+    },
     next: (): Promise<Frame> => {
       const frame = queue.shift();
-      return frame ? Promise.resolve(frame) : new Promise((resolve) => waiting.push(resolve));
+      return frame ? Promise.resolve(frame) : wait((resolve) => waiting.push(resolve));
     },
     /** A call and its answer, with the frames for `next` left as they are. */
     call: (kind: string, payload: Frame = {}): Promise<Frame> => {
       const id = `aside-${calls.size}`;
-      const answer = new Promise<Frame>((resolve) => calls.set(id, resolve));
+      const answer = wait((resolve) => calls.set(id, resolve));
       if (kind === "device.owner.ask") marking = true;
-      socket.send(JSON.stringify({ t: "call", id, kind, payload }));
+      const frame = { t: "call", id, kind, payload };
+      last = named(frame);
+      socket.send(JSON.stringify(frame));
       return answer;
     },
   };
