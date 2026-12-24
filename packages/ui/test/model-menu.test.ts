@@ -13,7 +13,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Menu } from "../src/Menu.tsx";
-import { heldKey, modelMenu, refreshLine } from "../src/bots/ModelPair.tsx";
+import { awayRefresh, heldKey, modelMenu, refreshLine } from "../src/bots/ModelPair.tsx";
 
 const model = (id: string, available = true): CatalogModel => ({
   provider: "openai",
@@ -90,6 +90,13 @@ describe("F-588: Refresh in the Model menu", () => {
     expect(refreshLine({ status: "error", error: "This bot no longer exists." })).toBe(
       "Couldn't refresh: This bot no longer exists.",
     );
+  });
+
+  it("#4240: a refresh for a bot on another computer that isn't connected says so", () => {
+    const garden = { id: "m1", name: "Garden Mac", connected: false, lastSeenAt: 9 };
+    expect(refreshLine(awayRefresh(garden)!)).toBe("Couldn't refresh: Garden Mac isn't connected");
+    expect(awayRefresh({ ...garden, connected: true })).toBeNull();
+    expect(awayRefresh(undefined)).toBeNull();
   });
 
   it("F-588: the line's small item says what it opens, and the panel is plain text in the menu, outside any live region", () => {

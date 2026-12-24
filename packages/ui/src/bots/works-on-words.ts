@@ -34,6 +34,9 @@ export const WORKS_ON_WORDS = {
   nothingSignedIn: (machine: string) => `Nothing is signed in on ${machine} yet.`,
   /** A machine linked that has said nothing of its sign-ins, as one on an older build. */
   notReported: (machine: string) => `${machine} hasn't said what is signed in there`,
+  /** Under a bot's model menu while its machine's models aren't known: `here` is whose are shown. */
+  noModels: (machine: string, here: string) =>
+    `${machine}'s models aren't known here yet. These are ${here}'s.`,
   notConnected: (machine: string) => `${machine} isn't connected`,
   seen: (when: string) => `last seen ${when}`,
   movedNote: (bot: string, machine: string) => `${bot} works on ${machine} from its next task`,

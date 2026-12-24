@@ -6,11 +6,13 @@ import {
   initialState,
   type AccountsState,
   type Bot,
+  type CatalogModel,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
   type GatewayAccount,
   type HostInfo,
+  type WorkMachine,
 } from "@clawtrate/core";
 import type * as React from "react";
 import { createElement } from "react";
@@ -106,7 +108,9 @@ function draw(
     bot = BOT,
     admin = true,
     host = false,
+    workMachines = [],
   }: {
+    workMachines?: WorkMachine[];
     bot?: Bot;
     admin?: boolean;
     /** The desktop's: notifications, Routines, and copy and delete. */
@@ -115,7 +119,10 @@ function draw(
 ): string {
   const connection = { ...connectionOf(engine), canManage: admin };
   const accounts = { ...initialAccountsState, status: accountsStatus, ...more };
-  const state: ClawtrateState = { ...initialState, connection, accounts, bots: [bot] };
+  const state: ClawtrateState = {
+    ...initialState,
+    ...{ connection, accounts, bots: [bot], workMachines },
+  };
   const bridge = {
     info,
     getState: () => state,
@@ -281,6 +288,38 @@ describe("a bot's Settings on the engine", () => {
     expect(shown([slow, quick], { fast: false })).toBeNull();
     expect(shown([])).toBeNull();
     expect(shown([slow, quick], {}, { ...BOT, worksOn: "m-mini" })).toBeNull();
+  });
+
+  it("#4240: a bot on another computer is shown that computer's models, and this one's until they are known", () => {
+    const row = (id: string, more: Partial<CatalogModel> = {}): CatalogModel => ({
+      ...{ provider: "codex", id, name: id === "default" ? "Codex picks" : id },
+      ...{ available: true, levels: [], defaultLevel: null, supportsFast: true, ...more },
+    });
+    const slow = { supportsFast: false, levels: ["low"] };
+    const there = [row("default", { today: "GPT X", ...slow }), row("GPT X", slow)];
+    const shown = (models?: CatalogModel[]) => {
+      const { accounts } = foldAccounts(
+        { ...initialState, connection: connectionOf(true) },
+        { ...SHELL, bots: [{ ...SHELL.bots[0]!, fast: true, worksOn: "m1" }] },
+        { gatewayId: "gw", target: 1, connectedAt: 9 },
+        9,
+      );
+      const here = { ...accounts, models: [row("default"), row("GPT A")] };
+      const garden = { id: "m1", name: "Garden Mac", connected: true, lastSeenAt: 9 };
+      return draw(true, "ready", here, {
+        bot: { ...BOT, worksOn: "m1" },
+        workMachines: [{ ...garden, ...(models && { models }) }],
+      });
+    };
+    const known = shown(there);
+    expect(known).toContain('data-testid="effort-select"');
+    expect(known).toContain("GPT X has no fast mode, so runs go at the usual speed.");
+    // Not said, or of another agent's program alone: this Mac's, and nothing against its fast mode.
+    for (const models of [undefined, there.map((each) => ({ ...each, provider: "claude" }))]) {
+      const unknown = shown(models);
+      expect(unknown).not.toContain('data-testid="effort-select"');
+      expect(unknown).not.toContain("has no fast mode");
+    }
   });
 
   it("#4240: a bot on an added subscription is shown that one's own models, not its agent's", () => {

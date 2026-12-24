@@ -160,6 +160,7 @@
     - region "Model":
       - heading "Model" [level=3]
       - 'button "Model: Claude Code picks"': Claude Code picks
+      - paragraph: MacBook Air's models aren't known here yet. These are this Mac's.
     - region "Routines":
       - button "Routines"
     - heading "More" [level=3]

@@ -6,6 +6,7 @@ import {
   initialState,
   newRun,
   type Bot,
+  type CatalogModel,
   type ClawtrateBridge,
   type ClawtrateState,
   type Run,
@@ -248,7 +249,7 @@ describe("the main window and a task on the engine", () => {
       'data-testid="task-fast-mode-switch"',
     );
     // #4240: with models listed, the switch stays while it is on, and says why it does nothing.
-    const left = (fast: boolean, more: Partial<Bot> = {}) =>
+    const left = (fast: boolean, more: Partial<Bot> = {}, there?: CatalogModel[]) =>
       text(
         draw(true, undefined, (state) => {
           const shown = unlisted(state);
@@ -259,6 +260,9 @@ describe("the main window and a task on the engine", () => {
           return {
             ...shown,
             accounts: { ...shown.accounts, models },
+            workMachines: [
+              { id: "m-mini", name: "Garden Mac", connected: true, lastSeenAt: 9 },
+            ].map((each) => ({ ...each, ...(there && { models: there }) })),
             bots: shown.bots.map((bot) => ({ ...bot, ...more })),
             tasksByBot: {
               ada: shown.tasksByBot.ada!.map((task) => ({
@@ -274,6 +278,12 @@ describe("the main window and a task on the engine", () => {
     expect(left(true)).toMatch(/aria-checked="true"[^>]*data-testid="task-fast-mode-switch"/);
     expect(left(false)).not.toContain('data-testid="task-fast-mode-switch"');
     expect(left(true, { worksOn: "m-mini" })).not.toContain('data-testid="task-fast-mode-switch"');
+    // For a bot on another computer, by that computer's list once it is known.
+    const old = { provider: "codex", id: "gpt-old", name: "Old There", available: true };
+    const there = [{ ...old, levels: [], defaultLevel: null, supportsFast: false }];
+    expect(left(true, { worksOn: "m-mini" }, there)).toContain(
+      "Old There has no fast mode, so runs go at the usual speed.",
+    );
     // On a gateway the model goes by its id, as before.
     expect(text(draw(false, undefined, listed))).toContain('aria-label="Model: default"');
   });

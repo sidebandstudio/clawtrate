@@ -3374,8 +3374,9 @@ button.b-open > .icon {
   border-top: 0;
 }
 
-/* The time and "Turn on now" fade in, and only that. */
+/* The time, "Turn on now" and a line that comes late fade in, and only that. */
 .off-until,
+.b-late,
 .task-notify-on {
   animation: b-found-in 160ms ease-out;
 }

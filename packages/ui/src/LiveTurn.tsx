@@ -22,6 +22,7 @@ import {
   chatsOwnModel,
   echoesRunError,
   gatewayStamp,
+  modelsThere,
   withModelsOf,
   type ComputerUseChange,
   isTerminal,
@@ -792,7 +793,11 @@ function RunEndingCard({
   const refusedModel =
     refused && run.error?.choice !== undefined
       ? (modelsOf(
-          withModelsOf(accounts, ranOn(run, accounts.accounts)?.id ?? binding?.account),
+          withModelsOf(
+            accounts,
+            ranOn(run, accounts.accounts)?.id ?? binding?.account,
+            modelsThere(programs.workMachines, there, binding?.provider),
+          ),
           binding?.provider ?? "",
         ).find((m) => m.id === run.error?.choice)?.name ?? run.error.choice)
       : null;

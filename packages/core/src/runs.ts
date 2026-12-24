@@ -456,8 +456,9 @@ export type RunError = {
    */
   subscription?: string;
   /**
-   * On the engine, for a `not-found` or `not-signed-in` run: the machine it ran on, by its id
-   * (`WorkMachine`), whatever its bot has moved to since. Not there for the engine's own computer.
+   * On the engine, for a `not-found`, `not-signed-in` or `model-refused` run: the machine it ran
+   * on, by its id (`WorkMachine`), whatever its bot has moved to since. Not there for the engine's
+   * own computer.
    */
   worksOn?: string;
   /**
