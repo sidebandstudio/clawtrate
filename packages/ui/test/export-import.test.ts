@@ -74,6 +74,15 @@ describe("F-049 what the file will hold", () => {
     ]);
   });
 
+  it("#1458: a picture that can't be read is said to be missing from the file", () => {
+    const line = ["Picture", "Its picture can't be read, so it isn't in the file."];
+    expect(exportFacts(read({ picture: { kind: "unfit" } }), accounts, null)[2]).toEqual(line);
+    expect(
+      exportFacts(read({ picture: { kind: "unfit", tooLarge: true } }), accounts, null)[2],
+    ).toEqual(["Picture", "Its picture is too large, so it isn't in the file."]);
+    expect(exportFacts(read(), accounts, null)[2]).toEqual(line);
+  });
+
   it("F-049 each instruction file says what it is, and only one there can be chosen", () => {
     expect(exportFileLine("AGENTS.md", read().files["AGENTS.md"])).toBe("How it works · 3 lines");
     expect(exportFileLine("SOUL.md", { state: "missing" })).toBe(

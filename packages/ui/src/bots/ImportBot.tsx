@@ -1,13 +1,14 @@
 // Import a bot (docs/design/bots.md section 26, F-265): the person chooses a Clawtrate file; the
-// page reads it in its order (its size before anything else, then the checks of `readBotFile`,
-// then its picture decoded here and bounded), and the first failure refuses the whole file with
-// its reason alone. A file that passes is reviewed: its picture, the name to give the bot, each
-// instruction file in full as text, the settings that will be written and what is left out, and
-// what a file never carries. Nothing is created until Add Bot. Then the host reads the file again
-// itself, and the same writes and read-backs as Duplicate follow, with the same rows. The dialog
-// belongs to the gateway and connection it opened on.
+// page reads it in its order (its size before anything else, then the checks of `readBotFile`), and
+// the first failure refuses the whole file with its reason alone. Its picture is then drawn again
+// small, and one that can't be used is left out. A file that passes is reviewed: that picture, the
+// name to give the bot, each instruction file in full as text, the settings that will be written
+// and what is left out, and what a file never carries. Nothing is created until Add Bot. Then the
+// host reads the file, with that picture, itself, and the same writes and read-backs as Duplicate
+// follow, with the same rows. The dialog belongs to the gateway and connection it opened on.
 
 import {
+  avatarFor,
   cleanJob,
   COMES_WITH_HEADING,
   comesWithLine,
@@ -17,7 +18,6 @@ import {
   givenFileLine,
   importUnseenLine,
   MAX_BOT_FILE_BYTES,
-  MAX_BOT_FILE_PICTURE_SIDE,
   madeWithout,
   mayBeWithout,
   readBotFile,
@@ -29,13 +29,17 @@ import {
   type CopyPlan,
   type ReadStamp,
   type ImportModelCheck,
+  type PictureLost,
   utf8Bytes,
+  withPicture,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Creature } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { CloseIcon, ChevronIcon } from "../icons.tsx";
 import { copyOffer, refusedLine, unconfirmedLine } from "./copy-words.ts";
 import { copyResultView, CopyResultFoot } from "./CopyResult.tsx";
+import { pictureAgain } from "./AvatarPicker.tsx";
 import { Dialog } from "./Dialog.tsx";
 import {
   DROP_LIMIT,
@@ -56,8 +60,7 @@ import {
   NO_ACCOUNT_LINE,
   engineNoAccountLine,
   NOT_CREATED_TITLE,
-  PICTURE_TOO_BIG,
-  PICTURE_UNDECODED,
+  pictureLeftOut,
   readingLine,
   REFUSED_LEAD,
   refusedRest,
@@ -76,7 +79,8 @@ import { JobField, Note, Wait } from "./parts.tsx";
 import { JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { engineMachine } from "../format.ts";
 
-type Chosen = { fileName: string; bytes: Uint8Array; file: BotFile };
+/** `file`, and `bytes` as the host reads it, with its picture drawn again; `lost`: without it, and why. */
+type Chosen = { fileName: string; bytes: Uint8Array; file: BotFile; lost: PictureLost | null };
 type Phase =
   | { at: "choose"; refused: string | null }
   | { at: "reading"; fileName: string }
@@ -118,24 +122,6 @@ function FileText({ text, bot }: { text: string; bot: string }) {
       <pre className="b-export-text">{shownExactly(text)}</pre>
     </>
   );
-}
-
-/** The picture decoded in the page: it must decode, and be no larger than Clawtrate sends one. */
-function pictureCheck(url: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const image = new Image();
-    image.onload = () =>
-      resolve(
-        image.naturalWidth === 0
-          ? PICTURE_UNDECODED
-          : image.naturalWidth > MAX_BOT_FILE_PICTURE_SIDE ||
-              image.naturalHeight > MAX_BOT_FILE_PICTURE_SIDE
-            ? PICTURE_TOO_BIG
-            : null,
-      );
-    image.onerror = () => resolve(PICTURE_UNDECODED);
-    image.src = url;
-  });
 }
 
 export function ImportBot({
@@ -205,15 +191,25 @@ export function ImportBot({
       return refuse(message(error));
     }
     const read = readBotFile(bytes);
-    if (!read.ok) return refuse(read.reason);
-    if (read.file.picture !== null) {
-      const problem = await pictureCheck(read.file.picture);
-      if (problem) return refuse(problem);
+    if (!read.ok && read.without === undefined) return refuse(read.reason);
+    let { file, lost }: { file: BotFile; lost: PictureLost | null } = read.ok
+      ? { file: read.file, lost: null }
+      : read.without!;
+    if (file.picture !== null) {
+      const again = await pictureAgain(file.picture);
+      if (!live.current) return;
+      const picture = typeof again === "string" ? null : again.url;
+      const drawn = withPicture(bytes, picture);
+      // Drawn again, a picture can take more room than it had, and the file still has its limit.
+      if (typeof again === "string") lost = again;
+      else if (drawn.length > MAX_BOT_FILE_BYTES) lost = "too-large";
+      else bytes = drawn;
+      file = { ...file, picture: lost === null ? picture : null };
     }
-    if (!live.current) return;
-    const chosen = { fileName: picked.name, bytes, file: read.file };
-    setName(read.file.name);
-    setJob(read.file.job ?? "");
+    if (lost !== null) bytes = withPicture(bytes, null);
+    const chosen = { fileName: picked.name, bytes, file, lost };
+    setName(file.name);
+    setJob(file.job ?? "");
     setShown(new Set());
     setSaid("Showing what the file would create");
     checkModel(chosen);
@@ -518,6 +514,8 @@ export function ImportBot({
     const rows = fileRows(file).filter((row) => !engine || row.name !== "SOUL.md");
     const named = copyName(name);
     const bot = shownBot(named ?? file.name);
+    // What the new bot will show: its picture, or the creature the picture is of.
+    const avatar = file.picture === null ? null : avatarFor({ id: "", avatarUrl: file.picture });
     const canAdd =
       !adding &&
       offer === "ready" &&
@@ -529,7 +527,12 @@ export function ImportBot({
     title = reviewTitle(file.name);
     body = (
       <>
-        {file.picture && <img className="b-import-picture" src={file.picture} alt="" />}
+        {avatar?.kind === "image" && <img className="b-import-picture" src={avatar.url} alt="" />}
+        {avatar?.kind === "creature" && (
+          <span className="b-import-picture">
+            <Creature choice={avatar.choice} />
+          </span>
+        )}
         <label className="b-field">
           <span>Name</span>
           <input
@@ -559,6 +562,7 @@ export function ImportBot({
           </Note>
         )}
         <p className="b-hint b-import-line">{reviewLine(file, chosen.fileName)}</p>
+        {chosen.lost && <p className="b-hint">{pictureLeftOut(chosen.lost)}</p>}
         {engine && labelCut(file.label) && <p className="b-hint">{LABEL_CUT}</p>}
         <Note>
           <p>{engine ? ENGINE_REVIEW_NOTE : REVIEW_NOTE}</p>

@@ -63,7 +63,7 @@
   - term: Label
   - definition: planning
   - term: Picture
-  - definition: PNG, 1 by 1
+  - definition: PNG, 128 by 128
   - term: Model
   - definition: openai/gpt-5.5-mini · its account, Home, left out
   - term: How hard it thinks
