@@ -54,7 +54,7 @@ import type { DirectRequest } from "../bots/work.ts";
 import type { ComputerHost } from "../computer.ts";
 import { computerTool } from "./computer.ts";
 import type { GoogleUse } from "../connections/accounts.ts";
-import { googleTools, refusedAccess } from "./google.ts";
+import { googleTools, refusedAccess, withAccount } from "./google.ts";
 import { NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
 import { askQuestion } from "./ask-question.ts";
 import { APP_SETTINGS_TOOLS } from "./app-settings.ts";
@@ -853,10 +853,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       tool.name,
       { description: tool.description, inputSchema: tool.input },
       async (
-        input: Record<string, unknown>,
+        given: Record<string, unknown>,
         extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
       ) => {
         grant.ran += 1;
+        let input = given;
         // A call with its ticket is the engine's own from here, for the item the ticket was made
         // for: it is marked before it runs, whatever it then answers.
         const claim = take(grant.tickets, proofIn(extra._meta, ENGINE_TICKET));
@@ -936,6 +937,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // Before any card, and again after a yes: words can join the turn while it waits.
           heldToWork();
           heldToWords(tool, turnId);
+          // From here the call is for one account, also while a card waits.
+          input = withAccount(tool.name, input, call);
           if (grant.work) {
             await allowedAccounts(tool, input, call, () => {
               heldToWork();
