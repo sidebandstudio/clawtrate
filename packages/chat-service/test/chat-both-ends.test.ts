@@ -327,7 +327,7 @@ describe.each(WAYS)("$name", (way) => {
     await person.types("Is the light on?");
     await sees(working.own);
     await ends.world.restart();
-    // One on its way as the service goes may have been posted, and is never sent again.
+    // The answer comes once the service is back. One already on its way is a check of its own.
     for (const reachable of [false, true])
       await soon(() => expect(ends.engine.links()?.reachable).toBe(reachable));
     release();

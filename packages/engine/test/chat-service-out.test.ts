@@ -142,6 +142,21 @@ describe("a post whose answer was lost", () => {
     },
   );
 
+  it("#5337: isn't waited for once the only place is unlinked", async () => {
+    const service = await chatService();
+    const engine = await chatEngine(service);
+    const linkId = await engine.link(CHANNEL.placeId);
+    service.deliver(linkId);
+    await soon(async () => expect(await engine.waiting()).toHaveLength(1));
+    const [{ reply, seq }] = (await engine.waiting()) as [ServiceWaiting];
+    service.sending = once("silent");
+    const posting = engine.call("post", { seq, digest: reply!.digest });
+    await soon(() => expect(posts(service.sends)).toHaveLength(1));
+    await engine.call("unlink", { linkId });
+    expect(await posting).toEqual({ outcome: "uncertain" });
+    expect(posts(service.sends)).toHaveLength(1);
+  });
+
   /** One post by itself, with what the service answers each time. `then` is what happens meanwhile. */
   const alone = async (answers: ChatCallResult[], then = (_now: Now): void => {}) => {
     const db = new DatabaseSync(":memory:");
@@ -192,7 +207,7 @@ describe("a post whose answer was lost", () => {
   it.each<[string, ChatCallResult, unknown, string]>([
     ["is there", word({ outcome: "posted" }), true, "posted"],
     ["isn't there, as Slack refused it", failed("permission-missing"), false, "failed"],
-    // Each of these three is said only of an id the service never had.
+    // Each of these three means that it surely didn't go, whether the service had the id or not.
     ["came too late", failed("too-late"), false, "failed"],
     ["has no link any more", failed("not-linked"), false, "failed"],
     ["is one too many", failed("slow-down"), false, "failed"],

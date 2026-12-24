@@ -235,7 +235,8 @@ export class ChatOut {
       /** The call whose answer was lost. From then on only the same one may go. */
       let lost: Omit<ChatSend, "t" | "id" | "kind"> | undefined;
       while (sent === "unsent") {
-        const reach = await socket.within(until - clock.now());
+        // Nobody may be left to come back for once it may no longer go.
+        const reach = holds() && (await socket.within(until - clock.now()));
         // Read again at the last moment: from here to the send nothing else runs.
         if (!holds()) {
           ended = lost === undefined;
