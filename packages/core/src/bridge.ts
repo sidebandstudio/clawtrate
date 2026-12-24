@@ -1753,9 +1753,9 @@ export type BridgeCommand =
    */
   | { type: "startServiceLink"; service: ChatServiceName; stamp: HelloStamp }
   /**
-   * Starts linking a channel in Slack, for the person's own conversation there (`linkId`): the
-   * engine waits for them to mention the app in it. Where the channel service can't do that yet,
-   * Slack opens in the browser, as `startServiceLink` opens it.
+   * Starts linking a channel, for the person's own conversation in Slack or Discord (`linkId`): the
+   * engine waits for them to mention the app in it, or to use its command there. Where the channel
+   * service can't do that yet, the service opens in the browser, as `startServiceLink` opens it.
    */
   | { type: "linkServiceChannel"; linkId: string; stamp: HelloStamp }
   /** Ends the linking under way, wherever it is. Nothing is linked and nothing else changes. */

@@ -1243,8 +1243,9 @@ export class ChatServices {
   }
 
   /**
-   * A channel in a workspace where the person's direct messages are linked: they only mention the
-   * app there. Where the service can't do it, they sign in once more, as for a first link.
+   * A channel at a service where the person's direct messages are linked: they only mention the app
+   * there, or use its command. Where the channel service can't do it, they sign in once more, as for
+   * a first link.
    */
   #channel: DirectCall = async ({ linkId }, signal, caller) => {
     const who = this.#who(caller);
@@ -1270,7 +1271,7 @@ export class ChatServices {
       this.#socket.call({ kind: "channel", linkId: link.id }, (answered) => {
         const { request, until } = valueOf<ChatBegun>(answered) ?? {};
         const live = this.#attempts.get(personId) === attempt && !signal.aborted;
-        // In the same step as the answer: the mention can be the very next frame.
+        // In the same step as the answer: the place can be the very next frame.
         if (live && lasting(request, until)) {
           attempt.request = request;
           this.#lasts(personId, attempt, until!);
@@ -1786,12 +1787,17 @@ const same = (
   link.placeId === place.placeId &&
   link.audience === place.audience;
 
-/** The same person, by the same installation of the app. */
+/**
+ * The same person, by the same installation of the app: in Slack in the same workspace, in Discord
+ * in any server, as their own conversation there is in none.
+ */
 const samePerson = (link: ChatPlace, place: ChatServicePlace): boolean =>
   link.service === place.service &&
   link.installationId === place.installationId &&
-  link.workspaceId === place.workspaceId &&
-  link.senderId === place.senderId;
+  link.senderId === place.senderId &&
+  (link.service === "discord"
+    ? place.workspaceId !== "@me"
+    : link.workspaceId === place.workspaceId);
 
 /** The id of a linking at the service, with the time it lasts until. */
 const lasting = (request: unknown, until: unknown): request is string =>
