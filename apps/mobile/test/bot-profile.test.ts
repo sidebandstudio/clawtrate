@@ -906,8 +906,8 @@ async function checkProfileEffort(available: boolean) {
       expect(send.mock.calls.filter(([c]) => c.type === "setBotEffort")).toEqual([]);
     }
     await draw();
-    // #2805: the phone has no picker for a bot's model, so its row reads as information: a muted
-    // name, as read-only rows have, and nothing to press.
+    // #2805: over a gateway the phone has no picker for a bot's model, so its row reads as
+    // information: a muted name, as read-only rows have, and nothing to press.
     const modelRow = hosts("profile-model-value")[0]!;
     expect(modifierOf(modelRow.findByType("Text" as never).props, "foregroundStyle")).toBe(
       themeFor("light").c["text-muted"],

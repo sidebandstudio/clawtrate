@@ -15,7 +15,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import * as Haptics from "expo-haptics";
 import { afterEach, expect, it, vi } from "vitest";
 import { modelChanges, taskModelSummary } from "../src/presentation/task-model.ts";
-import { TaskModel } from "../src/screens/TaskModel.tsx";
+import { BotModel, TaskModel } from "../src/screens/TaskModel.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
@@ -307,4 +307,110 @@ it("#5230: Use Ada's own is gone while the bot needs a model chosen, but for an 
   expect(await shown({ ...own, effort: "low" }, "needed")).toBe(true);
   expect(await shown(small, "made")).toBe(true);
   expect(await shown(small)).toBe(true);
+});
+
+/** A bot's own Model page, on Garden Large with `binding`; `manage` false: who may not change bots. */
+async function botPage(binding: Partial<BotBinding>, manage = true) {
+  const store = createStore({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...read,
+      status: "connected" as const,
+      canManage: manage,
+      engine: true as const,
+    },
+    discovery: { ...initialState.discovery, botsRead: read },
+    accounts: {
+      ...initialState.accounts,
+      models: MODELS,
+      bindings: [
+        {
+          botId: bot.id,
+          provider: "codex",
+          model: "garden-large",
+          account: "codex:default",
+          effort: null,
+          ...binding,
+        } as BotBinding,
+      ],
+    },
+    bots: [bot],
+  });
+  const send = vi.fn(async (_command: BridgeCommand) => {});
+  const onSaved = vi.fn();
+  useRuntime.mockReturnValue({ client: { store }, send, redact: (text: string) => text });
+  function Screen() {
+    const state = useSyncExternalStore(store.subscribe, store.get);
+    return createElement(BotModel, { bot, state, shown: manage ? read : null, onSaved });
+  }
+  await act(async () => {
+    view = create(
+      createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Screen)),
+    );
+  });
+  const choose = (name: string) =>
+    act(async () =>
+      byId("task-model-choice")
+        .find((row) => label(row) === name)!
+        .props.onPress({ nativeEvent: {} }),
+    );
+  return { send, onSaved, choose };
+}
+
+it("#5230: a bot's Model page ticks no model while the bot's doesn't count where it runs, offers no \"… picks\" where one has to be chosen, and choosing it again saves it", async () => {
+  const needed = await botPage({ modelChoice: "needed" });
+  expect(choices()).toEqual(["Garden Large", "Garden Small"]);
+  expect(byId("task-model-choice").map(checked)).toEqual([false, false]);
+  expect(byId("task-model-current")).toHaveLength(0);
+  await needed.choose("Garden Large");
+  expect(needed.send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "setBotModel", model: "garden-large" }),
+  );
+  await act(async () => view?.unmount());
+  const made = await botPage({ modelChoice: "made" });
+  expect(byId("task-model-choice").map(checked)).toEqual([true, false]);
+  // The one ticked is the bot's already: nothing to send.
+  await made.choose("Garden Large");
+  expect(made.send).not.toHaveBeenCalled();
+  expect(made.onSaved).toHaveBeenCalledOnce();
+  await act(async () => view?.unmount());
+  await botPage({});
+  expect(choices()).toEqual(["Codex picks, Garden Large today", "Garden Large", "Garden Small"]);
+  expect(byId("task-model-choice").map(checked)).toEqual([false, true, false]);
+});
+
+it("#5230: a model chosen on a bot's Model page is sent as the Mac's menu sends it, with the bot's effort where the model offers it, else the model's own", async () => {
+  const { send, onSaved, choose } = await botPage({ model: "garden-small", effort: "high" });
+  await choose("Garden Large");
+  expect(send).toHaveBeenLastCalledWith({
+    type: "setBotModel",
+    botId: bot.id,
+    model: "garden-large",
+    effort: "high",
+    shownEffort: "high",
+    stamp,
+  });
+  expect(onSaved).toHaveBeenCalledOnce();
+  await act(async () => view?.unmount());
+  const other = await botPage({ effort: "max" });
+  await other.choose("Codex picks, Garden Large today");
+  expect(other.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ model: "default", effort: "medium", shownEffort: "max" }),
+  );
+  await other.choose("Garden Small");
+  expect(other.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ model: "garden-small", effort: null }),
+  );
+});
+
+it("#5230: a bot's Model page holds every model for someone who may not change bots", async () => {
+  const { send, choose } = await botPage({}, false);
+  expect(byId("task-model-choice").map((row) => modifierOf(row.props, "disabled"))).toEqual([
+    true,
+    true,
+    true,
+  ]);
+  await choose("Garden Small");
+  expect(send).not.toHaveBeenCalled();
 });

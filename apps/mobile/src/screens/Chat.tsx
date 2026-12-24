@@ -1026,8 +1026,8 @@ export function Chat({
   /** "Open in <bot>" on a card: the task it names. */
   onOpenTask?: (target: OpenTarget) => void;
   onTasks?: (() => void) | undefined;
-  /** Task info beside the chat: at a file, or at its Model page (`model`). */
-  onInfo?: ((opened: GatewayStamp, file?: Attachment, model?: true) => void) | undefined;
+  /** Task info beside the chat: at a file, or at a Model page, the chat's own or its bot's. */
+  onInfo?: ((opened: GatewayStamp, file?: Attachment, model?: "task" | "bot") => void) | undefined;
   onProfile?: (() => void) | undefined;
   /** Opens the bot's Rules page. */
   onRules?: (() => void) | undefined;
@@ -1202,8 +1202,8 @@ export function Chat({
   const visibleChanges = elsewhere(opened, gatewayStamp(state.connection))
     ? []
     : changesHere(receipts, task, opened);
-  // "model": opened at its Model page.
-  const [info, setInfo] = useState<boolean | "model">(false);
+  // "task" or "bot": opened at that Model page.
+  const [info, setInfo] = useState<boolean | "task" | "bot">(false);
   const menuGateway = gatewayStamp(state.connection);
   const canShowInfo = !covered && !elsewhere(opened, menuGateway);
   const showingInfo = info !== false && canShowInfo;
@@ -1975,16 +1975,17 @@ export function Chat({
     refreshActivity((version) => version + 1);
   });
   const line = { bot, onScreen: lineOnScreen };
-  // Get help's Change model (#5230): this chat's Model page, where the person can put this chat's
-  // run right; the phone can't change a bot's own model. Made once, as "Open in <bot>" is: a kept
-  // card calls the chat as it is now.
+  // Get help's Change model (#5230): the Model page of the model the run went by, as on the Mac
+  // (`requestRunModel`): this chat's own where it has one, else its bot's. Made once, as "Open in
+  // <bot>" is: a kept card calls the chat as it is now.
   const changeModel = useRef<() => void>(() => {});
   useLayoutEffect(() => {
     changeModel.current = () => {
-      if (onInfo) onInfo(opened, undefined, true);
+      const page = task.modelOverride === undefined ? "bot" : "task";
+      if (onInfo) onInfo(opened, undefined, page);
       else {
         Keyboard.dismiss();
-        setInfo("model");
+        setInfo(page);
       }
     };
   });
@@ -2966,7 +2967,7 @@ export function Chat({
           onClose={closeInfo}
           left={backSwipe?.left ?? 0}
           onPreviewChat={backSwipe ? setInfoReveal : undefined}
-          model={info === "model"}
+          model={typeof info === "string" ? info : undefined}
         />
       )}
     </View>

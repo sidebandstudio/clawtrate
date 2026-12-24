@@ -9,11 +9,12 @@ import {
   newRun,
   type BridgeCommand,
   type ClawtrateState,
+  type GatewayStamp,
   type Run,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { createElement, Fragment, useState, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
@@ -34,6 +35,7 @@ import {
 import { withOutgoing } from "../src/presentation/outbox.ts";
 import { RuntimeContext } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
+import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { chatRows } from "../src/transcript.ts";
 import {
@@ -532,12 +534,17 @@ async function failedOnEngine(reason = REASON) {
   return made;
 }
 
-/** The real chat over the engine's client; `refuse` stands in for the runtime's answer. */
+/**
+ * The real chat over the engine's client; `refuse` stands in for the runtime's answer. `beside`:
+ * on the open Duo, with Task info beside the chat at the page the chat asks for, as `App.tsx`
+ * holds it.
+ */
 async function drawEngine(
   made: OnEngine,
   options: {
     refuse?: (command: BridgeCommand) => Error | null;
     task?: Partial<Task>;
+    beside?: true;
   } = {},
 ): Promise<Drawn> {
   const { chat } = made;
@@ -556,17 +563,42 @@ async function drawEngine(
   const client = chat.me.client;
   function Live() {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
-    return createElement(Chat, {
-      state: live,
-      bot: chat.bot(),
-      task: {
-        ...live.tasksByBot[chat.botId]!.find((row) => row.key === chat.key)!,
-        ...options.task,
-      },
-      now: 0,
-      onBack: () => {},
-      onRead: () => {},
-    });
+    const [left, setLeft] = useState<{ opened: GatewayStamp; model?: "task" | "bot" } | null>(null);
+    const bot = chat.bot();
+    const task = {
+      ...live.tasksByBot[chat.botId]!.find((row) => row.key === chat.key)!,
+      ...options.task,
+    };
+    return createElement(
+      Fragment,
+      null,
+      createElement(Chat, {
+        state: live,
+        bot,
+        task,
+        now: 0,
+        onBack: () => {},
+        onRead: () => {},
+        ...(options.beside && {
+          onInfo: (opened: GatewayStamp, _file?: unknown, model?: "task" | "bot") =>
+            setLeft({ opened, ...(model && { model }) }),
+        }),
+      }),
+      left &&
+        createElement(TaskInfo, {
+          state: live,
+          opened: left.opened,
+          task,
+          bot,
+          transcript: live.transcripts[task.key],
+          left: 0,
+          besideChat: true,
+          ownScreen: true,
+          model: left.model,
+          onClose: () => setLeft(null),
+          onPreviewChat: undefined,
+        }),
+    );
   }
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -942,15 +974,34 @@ describe("#5230: Change model in Get help on a run whose model was refused, on i
     return drawn;
   }
 
-  it("#5230: opens the chat's Model page, whether the chat has a model of its own or runs on its bot's", async () => {
-    for (const task of [{}, { modelOverride: "scripted/dev-2" }]) {
+  /** The page Change model leads to, as on the Mac: the bot's, unless the chat has its own. */
+  const pages = [
+    [{}, "bot-model-page", "task-model-page"],
+    [{ modelOverride: "scripted/dev-2" }, "task-model-page", "bot-model-page"],
+  ] as const;
+
+  it("#5230: opens the bot's Model page for a chat without a model of its own, and the chat's for one with", async () => {
+    for (const [task, page, other] of pages) {
       const drawn = await helpOn({ task });
       const fix = one(drawn, "help-attempt-fix");
       expect(fix.props.label).toBe("Change model");
-      expect(all(drawn, "task-model-page")).toHaveLength(0);
+      expect(all(drawn, page)).toHaveLength(0);
       await press(fix);
       expect(all(drawn, "help-sheet")).toHaveLength(0);
-      expect(one(drawn, "task-model-page")).toBeDefined();
+      expect(one(drawn, page)).toBeDefined();
+      expect(all(drawn, other)).toHaveLength(0);
+    }
+  });
+
+  it("#5230: on the open Duo, opens that page beside the chat, the bot's for a chat without a model of its own and the chat's for one with", async () => {
+    for (const [task, page, other] of pages) {
+      const drawn = await helpOn({ task, beside: true });
+      await press(one(drawn, "help-attempt-fix"));
+      expect(all(drawn, "help-sheet")).toHaveLength(0);
+      // One Task info, beside the chat: not one over it.
+      expect(one(drawn, "task-info").props.accessibilityViewIsModal).toBe(false);
+      expect(one(drawn, page)).toBeDefined();
+      expect(all(drawn, other)).toHaveLength(0);
     }
   });
 });

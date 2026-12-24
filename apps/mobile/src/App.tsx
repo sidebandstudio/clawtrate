@@ -1239,7 +1239,7 @@ function Screens({
             page.name === "info" && page.model,
           ])}
           attachment={page.name === "file" ? page.file : undefined}
-          model={page.name === "info" && page.model === true}
+          model={page.name === "info" ? page.model : undefined}
           opened={page.opened}
           state={state}
           bot={listed}
