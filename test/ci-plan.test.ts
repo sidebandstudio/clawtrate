@@ -236,6 +236,17 @@ describe("the plan", () => {
       expect(pr([file]), file).toMatchObject({ macos: true, windows: true });
   });
 
+  it("#309: a change to the update helper or its guard's test runs the guard on Windows", () => {
+    for (const file of [
+      "apps/desktop/src/main/windows-install.ts",
+      "apps/desktop/src/main/inspect-update-file.ts",
+      "apps/desktop/src/main/private-update-directory.ts",
+      "apps/desktop/test/update/windows-install-guard.test.ts",
+    ])
+      for (const event of ["pull_request", "merge_group", "push"])
+        expect(plan({ event, files: [file] }).plan.windows, `${file} on ${event}`).toBe(true);
+  });
+
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
     const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
     expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(unitAndWindows);

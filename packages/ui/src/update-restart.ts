@@ -12,6 +12,8 @@ const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "windows-install-pending-trial": "Restart to update on Windows is unavailable in this build.",
   "build-not-signed": "This build can't install updates itself.",
   "no-installer-path": "Clawtrate can't install updates on this system.",
+  "windows-folder-quote":
+    "This copy can't update itself because the path to its folder has an apostrophe. Download the new installer from clawtrate.dev/download/windows, quit Clawtrate, then run it.",
   "artifact-changed": "Couldn't verify the saved update again.",
   "mac-designated-requirement": "The update doesn't meet this app's macOS signing requirement.",
   "inspection-failed": "Couldn't finish checking the downloaded update.",
@@ -99,7 +101,8 @@ export function downloadBlocked(install: DesktopUpdateSnapshot["install"]) {
     install.kind === "unavailable-in-this-build" &&
     (install.reason === "build-not-signed" ||
       install.reason === "windows-install-pending-trial" ||
-      install.reason === "no-installer-path")
+      install.reason === "no-installer-path" ||
+      install.reason === "windows-folder-quote")
   );
 }
 

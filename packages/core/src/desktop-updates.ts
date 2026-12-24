@@ -27,6 +27,11 @@ export type UpdateInstallRefusal =
   | "build-not-signed"
   | "windows-install-pending-trial"
   | "no-installer-path"
+  /**
+   * Windows: the installer's own check for a running app can't read the path of this copy's
+   * folder, which holds a single quote, so the copy updates only by running the installer.
+   */
+  | "windows-folder-quote"
   | "artifact-changed"
   | "mac-designated-requirement"
   | "inspection-failed"

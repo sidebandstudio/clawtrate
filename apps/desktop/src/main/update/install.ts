@@ -20,7 +20,7 @@ export interface VerifiedArtifact {
 export type UpdateHanded = () => "defer" | void;
 
 export interface UpdateInstaller {
-  /** Build policy alone can forbid an install. This check does no I/O. */
+  /** Build policy, or a refusal that holds until the app quits. Reading it does no I/O. */
   unavailable: UpdateInstallRefusal | null;
   completesOnQuit?: true;
   retire?(): void;
