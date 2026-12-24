@@ -105,6 +105,7 @@ export { OPENCODE } from "./acp/opencode.ts";
 export { KIRO } from "./acp/kiro.ts";
 export { COPILOT } from "./acp/copilot.ts";
 export { ownCommandIn } from "./acp/session.ts";
+export { ACP_ASK } from "./acp/asks.ts";
 export {
   CLAUDE_PLANS,
   KEYCHAIN_LIST_MAX_CHARS,

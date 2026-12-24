@@ -17,6 +17,7 @@ import {
   MAX_EVENTS,
   MAX_MESSAGES,
 } from "../connections/google-api.ts";
+import { ACCOUNT_TOOLS } from "../devices/accounts.ts";
 import type { EngineRecord } from "../record.ts";
 import type { StateView } from "../types.ts";
 import type { ConnectionCapability, DraftSave } from "../wire/frames.ts";
@@ -652,14 +653,6 @@ function saveDraft(use: GoogleUse) {
     },
   });
 }
-
-/** Each tool that uses a connected account, by its name, with what it uses the account for. */
-const ACCOUNT_TOOLS: Readonly<Record<string, Ability | "send">> = {
-  read_calendar: "calendar-read",
-  read_gmail: "read",
-  [DRAFT_TOOL]: "draft",
-  send_gmail: "send",
-};
 
 /** What a call of the tool uses an account for; undefined for any other tool. */
 export const usedFor = (tool: string): Ability | "send" | undefined =>

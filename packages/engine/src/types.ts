@@ -423,6 +423,8 @@ export interface StateView
   handoffOf(taskId: string): Handoff | undefined;
   /** How the run a `message_bot` call started in `taskId` ended, as the call's item says it. */
   targetEnd(taskId: string): TargetEnd | undefined;
+  /** The step `itemId` of the turn, as kept. */
+  item(turnId: string, itemId: string): WorkItem | undefined;
   /**
    * The call an item's agent program gave, as kept: undefined when none was kept, null when it did
    * not fit.

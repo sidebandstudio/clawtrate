@@ -6,6 +6,7 @@ import type { AgentRequest, Decider, Projector, StateView } from "../types.ts";
 import { isDeviceName, type MailSend, type PersonShown, type Scope } from "../wire/frames.ts";
 import { mailNotYours } from "../connections/record.ts";
 import { chatUsesOwners } from "../turns/speaker.ts";
+import { cardAsked, isAsked } from "./accounts.ts";
 import type { Role, Standing } from "./roles.ts";
 
 /** Where the original owner's name is, beside their reference (`LOCAL_PERSON`). */
@@ -179,7 +180,8 @@ export const MAIL_UNSEEN =
 /**
  * Why `viewer` can't send an email from `address`, on the engine on `machine`: who can, or on a
  * device that is nobody's, how its own person could. The owner's own device is told so only for an
- * account that isn't known as theirs, which only that computer sends from.
+ * account that isn't known as theirs, which only that computer sends from. With a team, no one else
+ * is told the address.
  */
 export function mailRefused(
   state: StateView,
@@ -189,18 +191,19 @@ export function mailRefused(
 ): string {
   if (viewer.owner) return mailNotYours(address, machine);
   if (claimed(viewer)) return `Only ${state.ownerName() ?? "the owner"} can send this email.`;
-  return (
-    `Only the person who connected ${address} can send this email. If that's you, use Clawtrate ` +
-    `on ${machine?.trim() || "this bot's computer"}, or mark this device as yours there.`
-  );
+  const yours = `If that's you, use Clawtrate on ${machine?.trim() || "this bot's computer"}, or mark this device as yours there.`;
+  const why = state.team()
+    ? isAsked(state, "send_gmail", true)
+    : `Only the person who connected ${address} can send this email.`;
+  return `${why} ${yours}`;
 }
 
 /**
  * With a team, what a request says of people to `viewer`: who answered it; or, while it is open,
  * what they may do with it, and when that isn't to answer it, who could now, the owner first. An
  * open email, or card for the owner alone (`byOwner`), says it without a team too, as it isn't
- * everyone's to allow then either; to a device that is nobody's it doesn't say who can, as that may
- * be the person holding it.
+ * everyone's to allow then either. To a device that is nobody's neither of those says who can, nor
+ * any card about a connected account, as that may be the person holding it.
  */
 export function peopleOn(
   state: StateView,
@@ -221,7 +224,7 @@ export function peopleOn(
       request.kind === "question" && !viewer.owner && chatUsesOwners(state, request.taskId);
     return { you, ...(ends && { endsAccountsOf: theOwner(state, viewer) }) };
   }
-  if (theirs && !claimed(viewer)) return { you };
+  if ((theirs || cardAsked(state, request) !== undefined) && !claimed(viewer)) return { you };
   const others = state
     .people()
     .filter((each) => each.id !== viewer.person && may.other(each.role, each.id))

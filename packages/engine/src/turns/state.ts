@@ -375,6 +375,7 @@ type TurnView = Pick<
   | "pendingHandoffsTo"
   | "handoffOf"
   | "targetEnd"
+  | "item"
   | "itemInput"
   | "startingCalls"
   | "itemStartedTask"
@@ -508,6 +509,10 @@ export function turnView(db: DatabaseSync): TurnView {
         )
         .get(taskId);
       return row?.ended == null ? undefined : (String(row.ended) as TargetEnd);
+    },
+    item(turnId, itemId) {
+      const row = db.prepare(`${ITEMS} WHERE turn_id = ? AND id = ?`).get(turnId, itemId);
+      return row === undefined ? undefined : toItem(row);
     },
     itemInput(turnId, itemId) {
       const row = db
