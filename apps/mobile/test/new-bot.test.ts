@@ -391,39 +391,27 @@ describe("New bot on iPhone", () => {
     expect(ui.host("new-bot-name").props.autoFocus).toBe(focused);
   });
 
-  it("#4815: a long job's last line ends above the buttons once still, however fast its lines come", async () => {
-    type Scrolled = { nativeEvent: { contentOffset: { y: number } } };
+  it("#4815: a long job's last line ends above the buttons once still, however fast its lines come and before its scrolls say where they went", async () => {
     // In the window the sheet's scroll runs from 100 to the buttons at 400. In its content the job
-    // field starts at 200, and each line it grows by comes before a scroll could finish.
+    // field starts at 200. Each line it grows by comes once the layout has the last scroll, but
+    // before the sheet's scroll events have said where it went: they say nothing here.
     let bottom = 430;
     let at = 0;
-    let moving: number | undefined;
-    let report = (_event: Scrolled) => {};
-    const scrolled = (y: number) => {
-      at = y;
-      moving = undefined;
-      report({ nativeEvent: { contentOffset: { y } } });
-    };
     const ui = await sheet("openai/model", true, {
       nodes: (node) => {
-        const props = node.props as { testID?: string; onScroll?: (event: Scrolled) => void };
-        if (node.type === "ScrollView") {
-          report = props.onScroll!;
+        if (node.type === "ScrollView")
           return {
             measureInWindow: (done: (...at: number[]) => void) => done(0, 100, 390, 300),
-            // An animated scroll is halfway when the next line comes, and has reported nothing.
-            scrollTo: ({ y, animated }: { y: number; animated: boolean }) => {
-              if (!animated) return scrolled(y);
-              at = (at + y) / 2;
-              moving = y;
-            },
+            getInnerViewRef: () => ({}),
+            scrollTo: ({ y }: { y: number }) => void (at = y),
           };
-        }
-        return props.testID === "new-bot-job"
+        return (node.props as { testID?: string }).testID === "new-bot-job"
           ? {
               isFocused: () => true,
               measureInWindow: (done: (...at: number[]) => void) =>
                 done(0, 300 - at, 390, bottom - 200),
+              measureLayout: (_content: object, done: (...at: number[]) => void) =>
+                done(0, 200, 390, bottom - 200),
             }
           : null;
       },
@@ -432,7 +420,6 @@ describe("New bot on iPhone", () => {
       bottom += 50;
       await act(async () => ui.host("new-bot-job").props.onContentSizeChange());
     }
-    if (moving !== undefined) scrolled(moving);
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
