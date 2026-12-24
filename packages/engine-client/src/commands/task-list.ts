@@ -129,10 +129,11 @@ export const TASK_LIST_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("task.delete", { taskId: command.key });
   },
-  async listArchived(command, { client }) {
+  async listArchived({ botId, after }, { client }) {
     const { tasks, next } = (await client.read("tasks.archived", {
-      botId: command.botId,
+      botId,
       limit: MAX_ARCHIVED_LISTED,
+      ...(after && { after: { at: after.archivedAt, id: after.key } }),
     })) as { tasks: Task[]; next: unknown };
     return { tasks: tasks.map(archived), more: next !== null };
   },
