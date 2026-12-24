@@ -137,7 +137,7 @@ export const DEVICE_NOTIFY_NOTE =
 
 /** What the "i" beside quiet hours says. */
 export const QUIET_HOURS_NOTE =
-  "No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you. Kept on this device.";
+  "No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you and what your routines did. Kept on this device.";
 
 /** What the "i" beside a task's own Notifications says. */
 export const TASK_NOTIFY_NOTE = "For this task only. Quiet hours still apply. Kept on this device.";
