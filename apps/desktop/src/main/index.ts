@@ -119,6 +119,7 @@ import {
   startNotifications,
   systemNotifierFor,
 } from "./notifications.ts";
+import { notificationSettings } from "./notification-settings.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import {
   addedOnceFile,
@@ -1155,8 +1156,6 @@ async function startOnEngine(): Promise<boolean> {
   // A change to the person's computers a bot asked an engine for, carried out by this app itself.
   asking.follow((asks) => engine!.showComputerAsks(asks));
   carryComputers(engine, asking);
-  // And what one asks of the app's own settings here.
-  carryAppSettings(engine, [pageSettingsHere]);
   if (here) {
     here.attach({
       restart: restartForThisMac,
@@ -1837,6 +1836,11 @@ async function startInterface(): Promise<void> {
       openWindow();
     },
   });
+  // What a bot the person asked from here changes of the app's own settings (#3873).
+  carryAppSettings(engine!, [
+    pageSettingsHere,
+    notificationSettings(notifications, clockHere, Date.now),
+  ]);
   // A question a bot on another computer brings up, while no window is in use to open it in.
   void followAsks(asking, notifications, openWindow);
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.

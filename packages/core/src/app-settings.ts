@@ -13,11 +13,18 @@ export const PAGE_SETTINGS = [
 ] as const;
 export type PageSetting = (typeof PAGE_SETTINGS)[number];
 
+/**
+ * What this device's clock shows, named among the settings a read gives: a bot goes by it for a time
+ * the person means, wherever its engine runs.
+ */
+export const DEVICE_TIME = "device_time";
+
 /** What is asked: every setting read, one set to what the bot gave, or put back while `was` stands. */
 export type AppSettingAsk<Name extends string = string> =
-  | { do: "read" }
-  | { do: "set"; setting: Name; value: string }
-  | { do: "put-back"; setting: Name; value: string; was: string };
+  /** `of`: the chat the bot was asked in; or the bot or chat whose setting it is, by its id. */
+  | { do: "read"; of?: string }
+  | { do: "set"; setting: Name; value: string; of?: string }
+  | { do: "put-back"; setting: Name; value: string; was: string; of?: string };
 
 /** A setting's value: as the app keeps it, to put it back, and as its control names it. */
 export type AppSettingValue = { value: string; name: string };
@@ -29,7 +36,8 @@ export type AppSettingAnswer =
   | { set: { from: AppSettingValue; to: AppSettingValue } }
   /**
    * Nothing was changed, but for `no-answer`, where that isn't known. `changed`: `was` stands no
-   * more. `busy`: a theme is being edited. `not-saved`: this device didn't keep it.
+   * more. `busy`: a theme is being edited. `notifications-off`: nothing else of them can be set
+   * while they are off here. `passed`: the end to put back is over. `not-saved`: this device didn't keep it.
    */
   | {
       refused:
@@ -37,6 +45,8 @@ export type AppSettingAnswer =
         | "not-found"
         | "changed"
         | "busy"
+        | "notifications-off"
+        | "passed"
         | "not-saved"
         | "no-window"
         | "no-answer";

@@ -37,6 +37,8 @@ const ALLOWED: Record<string, string> = {
     "one entry for each request the page was asked, gone once it answered or its time was over",
   "packages/core/src/app-settings.ts:PAGE_SETTINGS":
     "static, the settings the app's page changes for a bot",
+  "apps/desktop/src/main/notification-settings.ts:NOTIFICATION_SETTINGS":
+    "static, the notification settings a bot changes",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",

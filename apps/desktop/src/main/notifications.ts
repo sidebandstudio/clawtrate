@@ -1340,9 +1340,61 @@ export function startNotifications(options: {
     return withForAWhile(now, { ...kept, tasks });
   };
 
+  /**
+   * `now` with `what` off until `until`: a bot of the home `homeId`, or a task `state` lists. A task's
+   * own setting stays where it is on, or is as `on` says.
+   */
+  const paused = (
+    now: NotificationSettings,
+    what: OffWhat,
+    until: number,
+    { homeId, state, on }: { homeId: string | undefined; state: NoticeState; on?: boolean },
+  ): NotificationSettings => {
+    if (what === "device") return withEnd({ ...now, enabled: true }, what, until);
+    if ("botId" in what) {
+      const off = offAfter(now.off, what.botId, true, homeId) ?? now.off;
+      return withEnd({ ...now, off }, { key: botKey(what.botId, homeId) }, until);
+    }
+    const { task } = what;
+    if (!notifyTaskListed(task, state))
+      throw new Error("That task isn't listed on the gateway connected now.");
+    const own = on ?? now.tasks.find((each) => sameTask(each, task))?.on === true;
+    const others = now.tasks.filter((each) => !sameTask(each, task));
+    const tasks = own ? [...others, { ...task, on: true }] : others;
+    return withEnd({ ...now, tasks }, what, until);
+  };
+
+  /** A bot's switch in the home `homeId`; it ends a bot's off for a while too. */
+  const switchBot = (id: string, on: boolean, homeId: string | undefined) => {
+    const key = botKey(id, homeId);
+    return change((now) => {
+      const next = offAfter(now.off, id, on, homeId);
+      const ends = now.forAWhile?.bots.some((each) => each.id === key) === true;
+      if (next === null && !ends) return null;
+      return withEnd({ ...now, off: next ?? now.off }, { key }, null);
+    });
+  };
+
   return {
     ready,
     choose,
+    /** The bots of the home `homeId` whose switch is off, whichever home the window shows. */
+    offIn: (homeId: string): readonly { id: string; until: number | null }[] => [
+      ...offFor(homeId).map((id) => ({ id, until: null })),
+      ...offNow(homeId).bots,
+    ],
+    /** A bot's switch in any home the app is connected to, for a bot asked from here (#3873). */
+    setBotIn: (homeId: string, botId: string, on: boolean) => switchBot(botId, on, homeId),
+    /** One off until a moment, a bot or a task of any home (#5081); `on` is a task's own setting then. */
+    setOffUntilIn: (
+      { id, state }: { id: string; state: NoticeState },
+      what: OffWhat,
+      until: number,
+      on?: boolean,
+    ) =>
+      change((now) =>
+        paused(now, what, until, { homeId: id, state, ...(on !== undefined && { on }) }),
+      ),
     /** Each new state of the engine; `live` when a gateway event made it (`createNotifier`). */
     update(state: NoticeState, live: boolean): void {
       if (loaded) follow(state, live);
@@ -1367,14 +1419,7 @@ export function startNotifications(options: {
       const id = parseBotId(rawId);
       if (id === null || typeof rawOn !== "boolean" || homeId !== options.current().botHomeId)
         throw new Error("invalid notification switch");
-      const { botHomeId } = options.current();
-      const key = botKey(id, botHomeId);
-      return change((now) => {
-        const next = offAfter(now.off, id, rawOn, botHomeId);
-        const ends = now.forAWhile?.bots.some((each) => each.id === key) === true;
-        if (next === null && !ends) return null;
-        return withEnd({ ...now, off: next ?? now.off }, { key }, null);
-      });
+      return switchBot(id, rawOn, options.current().botHomeId);
     },
     /** Quiet hours, from the window: taken only whole and valid (F-203). */
     async setQuiet(raw: unknown): Promise<NotificationsSnapshot> {
@@ -1390,14 +1435,18 @@ export function startNotifications(options: {
     /**
      * A task's own setting (F-367): taken only for a task the engine lists now, read on the
      * connection open now of the gateway it names. At the bound a new one is refused, and no
-     * earlier one is dropped.
+     * earlier one is dropped. `state` is the home's it is in, the one the window shows otherwise.
      */
-    async setTask(rawTask: unknown, rawChoice: unknown): Promise<NotificationsSnapshot> {
+    async setTask(
+      rawTask: unknown,
+      rawChoice: unknown,
+      state?: NoticeState,
+    ): Promise<NotificationsSnapshot> {
       const task = parseNotifyTask(rawTask);
       if (task === null || (rawChoice !== "bot" && rawChoice !== "on" && rawChoice !== "off"))
         throw new Error("invalid task notification setting");
       return change((now) => {
-        if (!notifyTaskListed(task, options.current()))
+        if (!notifyTaskListed(task, state ?? options.current()))
           throw new Error("That task isn't listed on the gateway connected now.");
         const others = now.tasks.filter((each) => !sameTask(each, task));
         const had = now.tasks.find((each) => sameTask(each, task));
@@ -1421,22 +1470,16 @@ export function startNotifications(options: {
     ): Promise<NotificationsSnapshot> {
       const what = parseOffWhat(rawWhat);
       const offFor = parseOffFor(rawFor);
-      const { botHomeId } = options.current();
+      const state = options.current();
+      const { botHomeId } = state;
       if (what === null || offFor === null) throw new Error("invalid end for notifications");
       if (what !== "device" && "botId" in what && homeId !== botHomeId)
         throw new Error("invalid notification switch");
-      return change((now) => {
-        const until = offUntil(offFor, new Date(options.now()), now.quiet);
-        if (what === "device") return withEnd({ ...now, enabled: true }, what, until);
-        if ("botId" in what) {
-          const off = offAfter(now.off, what.botId, true, botHomeId) ?? now.off;
-          return withEnd({ ...now, off }, { key: botKey(what.botId, botHomeId) }, until);
-        }
-        if (!notifyTaskListed(what.task, options.current()))
-          throw new Error("That task isn't listed on the gateway connected now.");
-        const tasks = now.tasks.filter((each) => each.on || !sameTask(each, what.task));
-        return withEnd({ ...now, tasks }, what, until);
-      });
+      return change((now) =>
+        paused(now, what, offUntil(offFor, new Date(options.now()), now.quiet), {
+          ...{ homeId: botHomeId, state },
+        }),
+      );
     },
     /** The bot whose conversation is on screen, from the window; anything else is none. */
     showing(raw: unknown): void {

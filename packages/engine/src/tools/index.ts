@@ -94,8 +94,9 @@ export const SETTINGS_RULES = settingsRules(
     "person allows: that app does it, only when the owner asks. " +
     "read_app_settings reads the settings of the Clawtrate app the person is writing from, and " +
     "change_app_setting changes one there, only when they ask for it in the chat: light or dark, " +
-    "the theme, how their messages and the sidebar's pictures look, and whether the chat shows " +
-    "your commands and thinking.",
+    "the theme, how their messages and the sidebar's pictures look, whether the chat shows your " +
+    "commands and thinking, and the notifications there: all of them, a bot's, this chat's and " +
+    "quiet hours.",
 );
 
 /**

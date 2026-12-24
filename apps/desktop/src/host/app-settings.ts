@@ -6,17 +6,24 @@ import {
   PAGE_SETTINGS,
   type AppSettingAnswer,
   type AppSettingAsk,
+  type NoticeState,
   type PageSetting,
 } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import { onEachHome } from "./home-clients.ts";
 import type { MachinesRuntime } from "./machines.ts";
 
+/** The engine that asked, as this app knows it: its id in the app's list, and what it shows now. */
+export interface AskingHome {
+  readonly id: string;
+  readonly state: NoticeState;
+}
+
 /** Some of the app's settings and what carries them out: the page, or a part of the main process. */
 export interface AppSettingsPart {
   readonly settings: readonly string[];
   /** `ask` names only a setting of `settings`. A `read` is answered with all of them. */
-  ask(ask: AppSettingAsk): AppSettingAnswer | Promise<AppSettingAnswer>;
+  ask(ask: AppSettingAsk, home: AskingHome): AppSettingAnswer | Promise<AppSettingAnswer>;
 }
 
 /** The most request ids the app keeps for each engine, so none is carried out twice; oldest go first. */
@@ -34,12 +41,18 @@ export function askOf(request: unknown): AppSettingAsk | undefined {
   if (typeof request !== "object" || request === null) return undefined;
   const { requestId, do: act, ...rest } = request as Record<string, unknown>;
   if (typeof requestId !== "string" || !REQUEST_ID.test(requestId)) return undefined;
-  const { setting, value, was, ...other } = rest;
-  if (Object.keys(other).length > 0) return undefined;
-  if (act === "read") return Object.keys(rest).length === 0 ? { do: act } : undefined;
+  const { setting, value, was, of: given, ...other } = rest;
+  if (Object.keys(other).length > 0 || (Object.hasOwn(rest, "of") && !isValue(given)))
+    return undefined;
+  const of = isValue(given) ? { of: given } : {};
+  if (act === "read")
+    return ["setting", "value", "was"].some((key) => Object.hasOwn(rest, key))
+      ? undefined
+      : { do: act, ...of };
   if (typeof setting !== "string" || !isValue(value)) return undefined;
-  if (act === "set") return Object.hasOwn(rest, "was") ? undefined : { do: act, setting, value };
-  return act === "put-back" && isValue(was) ? { do: act, setting, value, was } : undefined;
+  if (act === "set")
+    return Object.hasOwn(rest, "was") ? undefined : { do: act, setting, value, ...of };
+  return act === "put-back" && isValue(was) ? { do: act, setting, value, was, ...of } : undefined;
 }
 
 /**
@@ -47,18 +60,20 @@ export function askOf(request: unknown): AppSettingAsk | undefined {
  * engine asked. What it returns stops it.
  */
 export function carryOn(
-  client: Pick<EngineClient, "carryAppSettings">,
+  client: Pick<EngineClient, "carryAppSettings" | "state">,
   parts: readonly AppSettingsPart[],
   inTurn: <T>(work: () => Promise<T>) => Promise<T>,
+  id = "",
 ): () => void {
   // Bound: at most MAX_KEPT_REQUESTS ids, the oldest dropped first.
   const kept: string[] = [];
   const carriedOut = async (ask: AppSettingAsk): Promise<AppSettingAnswer> => {
+    const home: AskingHome = { id, state: client.state };
     if (ask.do !== "read") {
       const part = parts.find(({ settings }) => settings.includes(ask.setting));
-      return part === undefined ? { refused: "not-allowed" } : part.ask(ask);
+      return part === undefined ? { refused: "not-allowed" } : part.ask(ask, home);
     }
-    const answers = await Promise.all(parts.map((part) => part.ask(ask)));
+    const answers = await Promise.all(parts.map((part) => part.ask(ask, home)));
     const settings = answers.flatMap((each) => ("settings" in each ? each.settings : []));
     // With nothing read at all, the first part's own reason.
     return settings.length === 0 ? answers[0]! : { settings };
@@ -91,7 +106,7 @@ export function carryAppSettings(
     last = next.catch(() => {});
     return next;
   };
-  return onEachHome(runtime, (client) => carryOn(client, parts, inTurn));
+  return onEachHome(runtime, (client, id) => carryOn(client, parts, inTurn, id));
 }
 
 /** How long the page has to answer. Its own writes take no time, so a page this late has stopped. */

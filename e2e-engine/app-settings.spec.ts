@@ -5,7 +5,16 @@
 // engine (accounts-engine.ts) runs scripted agents; nothing is signed in for real.
 
 import { expect, test, type Page } from "@playwright/test";
-import { carryOn, pageSettings } from "../apps/desktop/src/host/app-settings.ts";
+import {
+  carryOn,
+  pageSettings,
+  type AppSettingsPart,
+} from "../apps/desktop/src/host/app-settings.ts";
+import { notificationSettings } from "../apps/desktop/src/main/notification-settings.ts";
+import {
+  NO_SYSTEM_NOTIFICATIONS,
+  startNotifications,
+} from "../apps/desktop/src/main/notifications.ts";
 import type { AppSettingAnswer, AppSettingAsk } from "../packages/core/src/index.ts";
 import type { EngineClient } from "../packages/engine-client/src/index.ts";
 import { startAccountsEngine } from "./accounts-engine.ts";
@@ -14,8 +23,8 @@ import { command } from "./seed.ts";
 const botRow = (page: Page, name: string) =>
   page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 
-/** The app on `page`, its settings carried for the engine as the desktop app does. */
-function carriedBy(page: Page, client: Parameters<typeof carryOn>[0]) {
+/** The settings the app on `page` keeps, asked as the desktop app asks its window. */
+function settingsOf(page: Page) {
   const part = pageSettings((id, ask) => {
     void page
       .evaluate(
@@ -30,8 +39,46 @@ function carriedBy(page: Page, client: Parameters<typeof carryOn>[0]) {
       .then((answer) => part.answered(id, answer));
     return true;
   });
-  return carryOn(client, [part], (work) => work());
+  return part;
 }
+
+type Engine = Awaited<ReturnType<typeof startAccountsEngine>>;
+
+/**
+ * The owner's app on `page` with the bot Pip open, and `parts` of its settings carried for the
+ * engine as the desktop app carries them, until `stop`.
+ */
+async function withPip(
+  page: Page,
+  engine: Engine,
+  parts: (client: EngineClient) => readonly AppSettingsPart[],
+) {
+  // "#call <tool> <json>": the bot calls that engine tool, then says what it answered.
+  engine.plays.push((text) => {
+    const called = /^#call (\S+) (.+)$/.exec(text);
+    if (called === null) return undefined;
+    const input = JSON.parse(called[2]!) as Record<string, unknown>;
+    return [{ type: "tool", id: `call-${called[1]}`, tool: called[1]!, input, tell: true }];
+  });
+  const url = await engine.openAsOwner(page);
+  const client = engine.ownerHost().client as EngineClient;
+  const stop = carryOn(client, parts(client), (work) => work(), HOME);
+  for (const name of ["Pip", "Otto"])
+    await command(url, ({ connection }) => ({
+      ...{ type: "createBot", name, avatar: null, account: null, provider: "claude" },
+      ...{ model: "default", effort: null, job: "Keeps the notes.", permissions: "ask" },
+      stamp: { gatewayId: connection.gatewayId, target: connection.target },
+    }));
+  await botRow(page, "Pip").click();
+  const field = page.getByTestId("composer-input");
+  const send = async (text: string) => {
+    await field.fill(text);
+    await field.press("Enter");
+  };
+  return { send, stop, lines: page.getByTestId("engine-line") };
+}
+/** The id the app keeps this engine under. */
+const HOME = "a".repeat(32);
 
 for (const width of [1440, 390]) {
   test(`#3873: a bot changes the look of the app and what the chat shows when asked, each with its line, and Undo puts each back, ${width} wide`, async ({
@@ -40,29 +87,9 @@ for (const width of [1440, 390]) {
     test.setTimeout(120_000);
     const engine = await startAccountsEngine({ claude: true, codex: true });
     try {
-      // "#call <tool> <json>": the bot calls that engine tool, then says what it answered.
-      engine.plays.push((text) => {
-        const called = /^#call (\S+) (.+)$/.exec(text);
-        if (called === null) return undefined;
-        const input = JSON.parse(called[2]!) as Record<string, unknown>;
-        return [{ type: "tool", id: `call-${called[1]}`, tool: called[1]!, input, tell: true }];
-      });
-      const url = await engine.openAsOwner(page);
-      const stop = carriedBy(page, engine.ownerHost().client as EngineClient);
-      await command<{ botId: string }>(url, ({ connection }) => ({
-        ...{ type: "createBot", name: "Pip", avatar: null, account: null, provider: "claude" },
-        ...{ model: "default", effort: null, job: "Keeps the notes.", permissions: "ask" },
-        stamp: { gatewayId: connection.gatewayId, target: connection.target },
-      }));
-      await botRow(page, "Pip").click();
+      const { send, stop, lines } = await withPip(page, engine, () => [settingsOf(page)]);
       await page.setViewportSize({ width, height: 900 });
-      const field = page.getByTestId("composer-input");
-      const lines = page.getByTestId("engine-line");
       const mode = () => page.evaluate(() => document.documentElement.dataset.theme);
-      const send = async (text: string) => {
-        await field.fill(text);
-        await field.press("Enter");
-      };
 
       // Dark until the person picks one. The page follows at once, and the line says so.
       await expect.poll(mode).toBe("dark");
@@ -112,3 +139,80 @@ for (const width of [1440, 390]) {
     }
   });
 }
+
+test("#3873: a bot turns this device's notifications off for another bot and sets quiet hours when asked, each with its line, and Undo puts each back", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    let kept: string | null = null;
+    const saved = () => JSON.parse(kept ?? "{}") as Record<string, unknown>;
+    const { send, lines } = await withPip(page, engine, (client) => {
+      const current = () => ({ ...client.state, botHomeId: HOME });
+      // The desktop app's own notifications, which show none here, over a file of this check's.
+      const notifications = startNotifications({
+        system: NO_SYSTEM_NOTIFICATIONS,
+        file: {
+          read: async () => kept,
+          write: async (text) => {
+            kept = text;
+          },
+        },
+        platform: "darwin",
+        focused: () => true,
+        current,
+        homes: {
+          homeClients: () => new Map([[HOME, { state: current(), handlingEvent: () => false }]]),
+          useBotHome: () => true,
+        },
+        now: () => Date.now(),
+        setTimer: () => 0,
+        clearTimer: () => {},
+        changed: () => {},
+        chosen: () => {},
+      });
+      return [notificationSettings(notifications, () => ({ locale: "en-US" }), Date.now)];
+    });
+
+    await send(
+      '#call change_app_setting {"setting":"bot_notifications","value":"off","bot":"Otto"}',
+    );
+    const otto = lines.nth(0);
+    const off = "Pip turned off notifications from Otto on studio.";
+    await expect(otto.getByRole("status")).toHaveText(off);
+    await expect.poll(() => (saved().off as unknown[] | undefined)?.length).toBe(1);
+    await otto.getByRole("button", { name: `Undo: ${off}` }).click();
+    await expect(otto.getByRole("status")).toHaveText(
+      "Notifications from Otto are on again on studio.",
+    );
+    await expect.poll(() => (saved().off as unknown[]).length).toBe(0);
+
+    // Off for a while (#5081): the line has its end, and the bot's switch stays as it was.
+    await send(
+      '#call change_app_setting {"setting":"bot_notifications","value":"off","until":"hour","bot":"Otto"}',
+    );
+    const hour = lines.nth(1);
+    await expect(hour.getByRole("status")).toHaveText(
+      /^Pip turned off notifications from Otto on studio until [A-Z][a-z]+day, \d{1,2}(:\d\d)? [AP]M\.$/,
+    );
+    await expect.poll(() => (saved().offFor as unknown[] | undefined)?.length).toBe(1);
+    expect(saved().off).toEqual([]);
+    await hour.getByRole("button", { name: /^Undo: Pip turned off/ }).click();
+    await expect(hour.getByRole("status")).toHaveText(
+      "Notifications from Otto are on again on studio.",
+    );
+    await expect.poll(() => saved().offFor).toBeUndefined();
+
+    await send('#call change_app_setting {"setting":"quiet_hours","value":"22:00-08:00"}');
+    const quiet = lines.nth(2);
+    const hours = "Pip set quiet hours on studio: 10 PM to 8 AM.";
+    await expect(quiet.getByRole("status")).toHaveText(hours);
+    await expect.poll(() => saved().quiet).toMatchObject({ on: true });
+    await quiet.getByRole("button", { name: `Undo: ${hours}` }).click();
+    await expect(quiet.getByRole("status")).toHaveText("Quiet hours are off again on studio.");
+    await expect(lines).toHaveCount(3);
+  } finally {
+    await engine.remove();
+  }
+});
