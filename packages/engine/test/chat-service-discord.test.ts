@@ -157,7 +157,7 @@ it("#5427: an answer at a command's own address keeps it while the press it was 
     service.deliver(linkId, { ...pressed, kind: "press", card, press: "post" });
     return pressed.eventId;
   };
-  const [{ taskId }] = (await engine.waiting()) as [{ taskId: string }];
+  const { taskId } = (await engine.waiting())[0]!;
   const stands = async (now: string) =>
     expect(await engine.call("waiting", { taskId })).toMatchObject([{ stands: now }]);
   // The service gave it up while the line was cut, for longer than a post may wait.
