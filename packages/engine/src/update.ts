@@ -35,7 +35,7 @@ import {
   writeSync,
   type Stats,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Writable } from "node:stream";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -481,15 +481,39 @@ const isFile = (path: string): boolean => {
 
 /**
  * The packaged layout the engine runs from: `<root>/<version>/lib/{node,engine.mjs}`, with
- * `<root>/current` the version's own folder. Anything else is refused `not-packaged`.
+ * `<root>/current` the version's own folder, or `inUse`, another version's beside it, as an update
+ * or an install leaves it until the engine restarts. Anything else is refused `not-packaged`.
  */
-function packagedRoot(node: string, entry: string, version: string): string {
-  if (!VERSION_PATTERN.test(version) || !stableProgram(node, entry).current) {
+function packagedRoot(
+  node: string,
+  entry: string,
+  version: string,
+): { root: string; inUse?: string } {
+  const folder = dirname(dirname(entry));
+  const root = dirname(folder);
+  if (!VERSION_PATTERN.test(version) || !sameFolder(folder, join(root, version))) {
     throw refuse("not-packaged");
   }
-  const root = dirname(dirname(dirname(entry)));
-  if (!sameFolder(join(root, CURRENT_LINK), join(root, version))) throw refuse("not-packaged");
-  return root;
+  if (stableProgram(node, entry).current) return { root };
+  const inUse = versionInUse(root);
+  // Its own files are a package's too: `current` is all that names another.
+  const packaged = [version, inUse ?? version].every((each) =>
+    ["node", "engine.mjs"].every((file) => existsSync(join(root, each, "lib", file))),
+  );
+  if (inUse === undefined || inUse === version || !packaged) throw refuse("not-packaged");
+  return { root, inUse };
+}
+
+/** The version whose folder in `root` the link `current` names; undefined for anything else. */
+function versionInUse(root: string): string | undefined {
+  const current = join(root, CURRENT_LINK);
+  try {
+    if (!lstatSync(current).isSymbolicLink()) return undefined;
+    const name = basename(readlinkSync(current));
+    return VERSION_PATTERN.test(name) && sameFolder(current, join(root, name)) ? name : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -1193,6 +1217,12 @@ function pointBack(root: string, from: string, kept: string | undefined): void {
   else swapLink(root, PREVIOUS_LINK, kept);
 }
 
+const installedMeanwhile = (): Refusal =>
+  refuse(
+    "busy",
+    "Another version of this engine was installed while this update ran; it stays in use, and nothing more is changed.",
+  );
+
 /**
  * Keeps `from` as `previous` and points `current` at `to`, then, with a service of this layout,
  * restarts it and waits for its engine to run on `to`. When `to` migrates the record, the switch
@@ -1231,12 +1261,7 @@ async function switchTo(
   let letInstallsIn: (() => void) | undefined;
   try {
     letInstallsIn = takeInstallLock(root);
-    if (!sameFolder(join(root, CURRENT_LINK), join(root, from))) {
-      throw refuse(
-        "busy",
-        "Another version of this engine was installed while this update ran; it stays in use, and nothing more is changed.",
-      );
-    }
+    if (!sameFolder(join(root, CURRENT_LINK), join(root, from))) throw installedMeanwhile();
     const switched = await switchWith(
       options,
       root,
@@ -1545,6 +1570,64 @@ async function finishSwitch(
   );
 }
 
+const movedOn = (options: UpdateOptions): Refusal =>
+  refuse(
+    "busy",
+    `Another version of this engine is in use now than the one this update started from; nothing more is changed. To look for a newer version: ${options.program ?? PROGRAM_NAME} update`,
+  );
+
+const usedAtNextStart = (to: string, from: string): string =>
+  `${to} is now in use; an engine running now stays on ${from} until it starts again.`;
+
+/**
+ * `update` or `update --check` by the version that still runs, `to` in use already. An update from
+ * it to `to` that was ended before its restart is offered by the check, and finished here: once
+ * the bots' turns have ended, unless `now`, and with nothing fetched. With none to finish, as after
+ * an install, `to` runs at the engine's next start, and that is the answer. `lock` takes the run's
+ * lock, which the caller lets go.
+ */
+async function finishFrom(
+  options: UpdateOptions,
+  root: string,
+  to: string,
+  waits: typeof UPDATE_WAITS,
+  say: Say,
+  answer: Answer,
+  values: { check?: boolean; home?: string; now?: boolean },
+  lock: () => void,
+): Promise<void> {
+  const { version: from } = options;
+  const service = serviceFor(options, root, values.home);
+  const pending = service && (readSwitch(service.home) ?? readBack(service.home));
+  // One of `update --back` is left to the engine's next start: it is no update to offer.
+  const endedEarly =
+    pending?.from === from &&
+    pending.to === to &&
+    sameFolder(pending.home, service!.home) &&
+    compareVersions(to, from) > 0;
+  if (endedEarly && values.check === true) {
+    say(`Version ${to} is installed, and its update is not finished; this engine runs ${from}.`);
+    return answer({ available: to, current: from });
+  }
+  if (endedEarly) {
+    lock();
+    // The one that ended may have left its own: installs may go on during the wait.
+    dropKilledInstallLock(root);
+    if (values.now !== true) {
+      await turnsEnded(service!, options, waits.turns, say);
+      renewLock(root);
+    }
+    const letInstallsIn = takeInstallLock(root);
+    try {
+      if (!sameFolder(join(root, CURRENT_LINK), join(root, to))) throw installedMeanwhile();
+      await finishSwitch(options, root, waits, say);
+    } finally {
+      letInstallsIn();
+    }
+  } else say(usedAtNextStart(to, from));
+  answer({ updated: true, from, to });
+}
+
 /** `update`, `update --back` or `update --check`, as `argv` says. */
 export async function runUpdate(options: UpdateOptions): Promise<void> {
   // `--home` is what `engine.update` adds: the update restarts a service only when it runs that home.
@@ -1567,7 +1650,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
   }
   if (values.back === true && values.check === true) throw refuse("usage");
   if (options.euid === 0) throw rootRefused();
-  const root = packagedRoot(options.node, options.entry, options.version);
+  const { root, inUse } = packagedRoot(options.node, options.entry, options.version);
   const json = values.json === true;
   const say = (line: string): void => void (json || options.stdout.write(`${line}\n`));
   const answer = (value: object): void =>
@@ -1575,6 +1658,11 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
   const waits = { ...UPDATE_WAITS, ...options.waits };
   let letGo: (() => void) | undefined;
   try {
+    if (inUse !== undefined) {
+      if (values.back === true) throw movedOn(options);
+      const lock = () => void (letGo = takeLock(root));
+      return await finishFrom(options, root, inUse, waits, say, answer, values, lock);
+    }
     // A check changes nothing: it takes no lock, and tidies nothing a running update has made.
     if (values.check === true) return await check(options, waits, say, answer);
     letGo = takeLock(root);
@@ -1599,10 +1687,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
       // Finishing may have put the version it finished in use, or an install another just before
       // this run took the lock: this run's version is then not the one to update from.
       if (!sameFolder(join(root, CURRENT_LINK), join(root, options.version))) {
-        throw refuse(
-          "busy",
-          `Another version of this engine is in use now than the one this update started from; nothing more is changed. To look for a newer version: ${options.program ?? PROGRAM_NAME} update`,
-        );
+        throw movedOn(options);
       }
       tidy(root);
     } finally {
@@ -1743,11 +1828,7 @@ async function update(
   }
   // 10 and 11.
   const { running } = await switchTo(options, root, from, to, waits, { home, migrates });
-  say(
-    running
-      ? `Now running ${to}.`
-      : `${to} is now in use; an engine running now stays on ${from} until it starts again.`,
-  );
+  say(running ? `Now running ${to}.` : usedAtNextStart(to, from));
   // The copy the new version made before it migrated, as the list of files written names it.
   const where = running && migrates ? serviceFor(options, root, home)?.home : undefined;
   const copy = where === undefined ? undefined : latestCopy(where);
