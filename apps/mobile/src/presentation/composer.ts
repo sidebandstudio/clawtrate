@@ -40,6 +40,13 @@ export const COMPOSER_WORDS = {
   newTask: "New task",
   /** The title a new task has until the gateway's list names it. */
   newTaskTitle: "New task",
+  /**
+   * In New task's composer's place, with a team, for a bot that takes no message of a Member's
+   * (`Bot.cantChat`): the engine's refusal of their send (`CANT_ASK_REFUSED` in
+   * packages/engine/src/devices/roles.ts).
+   */
+  cantChat:
+    "This bot can't ask before it makes changes, so only Managers and the owner can use it.",
 } as const;
 
 /** What a new task's empty chat says, as the design's "A new task with no messages". */

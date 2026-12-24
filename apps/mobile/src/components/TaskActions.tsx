@@ -81,7 +81,7 @@ import {
   heldArchived,
   heldListed,
   heldTaskActions,
-  leavesNoTask,
+  mainFollows,
   pendingRenames,
   replacedSince,
   sameTask,
@@ -505,7 +505,7 @@ export function useTaskActions({
     if (elsewhere(at, gatewayStamp(client.store.get().connection))) return;
     latest.current.onTaskGone(held.key);
     if (open && words) tell({ text: words, tone: "info" });
-    if (!leavesNoTask(listed, held.key)) return;
+    if (!mainFollows(bot, listed, held.key)) return;
     if (notHere(at) || latest.current.state.connection.status !== "connected") return;
     await run(W.newMainFailed(bot.name), async () => {
       await send({ type: "newMainTask", botId: bot.id });
@@ -1012,7 +1012,7 @@ export function useTaskActions({
         onHold={(task, at) => {
           const why = notHere(at);
           if (why) return tell({ text: why, tone: "danger" });
-          const actions = archivedTaskActions(true);
+          const actions = archivedTaskActions(task, true);
           showSheet(archivedSheet(task, actions), (index) => {
             const action = actions[index];
             if (action) archivedChoice(task, action, at);
@@ -1384,15 +1384,17 @@ function ArchivedGroup({
           ) : (
             rows.map((task) => {
               const time = task.archivedAt === null ? "" : rowTime(task.archivedAt, now);
-              const actions = archivedTaskActions(true);
+              const actions = archivedTaskActions(task, true);
+              const reopens = actions.includes("restore");
               const reopen = () => {
                 setSwiped(null);
                 if (list) onAction(task, "restore", list.at, true);
               };
               const drawn = (
                 <Pressable
+                  key={task.key}
                   testID={`archived-task-${redact(task.key)}`}
-                  accessibilityRole="button"
+                  accessibilityRole={reopens ? "button" : undefined}
                   accessibilityLabel={redact(SETTLED_WORDS.row(task.title))}
                   accessibilityHint={time ? SETTLED_WORDS.at(time) : undefined}
                   accessibilityActions={actions.map((action) => ({
@@ -1404,8 +1406,10 @@ function ArchivedGroup({
                     if (action && list) onAction(task, action, list.at);
                   }}
                   delayLongPress={HOLD_MS}
-                  onPress={() => (swiped === null ? reopen() : setSwiped(null))}
-                  onLongPress={() => list && onHold(task, list.at)}
+                  onPress={
+                    reopens ? () => (swiped === null ? reopen() : setSwiped(null)) : undefined
+                  }
+                  onLongPress={actions.length > 0 ? () => list && onHold(task, list.at) : undefined}
                   style={({ pressed }) => ({
                     minHeight: TOUCH.taskRow,
                     flexDirection: "row",
@@ -1437,7 +1441,9 @@ function ArchivedGroup({
                   )}
                 </Pressable>
               );
-              return (
+              return !reopens ? (
+                drawn
+              ) : (
                 <SwipeRow
                   key={task.key}
                   edge="leading"
