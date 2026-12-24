@@ -16,7 +16,7 @@
   "devDependencies": {
     "@types/node": "26.6.12",
     "@types/ws": "8.18.2",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "ws": "8.23.0"
   }
 }
