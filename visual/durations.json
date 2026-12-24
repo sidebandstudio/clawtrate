@@ -81,7 +81,6 @@
   "visual/flowchart-edge-ends.visual.spec.ts": 6.4,
   "visual/follow-end.visual.spec.ts": 10.7,
   "visual/forgot-undo-engine.visual.spec.ts": 7.9,
-  "visual/full-control.visual.spec.ts": 26.2,
   "visual/gallery-scenes.visual.spec.ts": 37.3,
   "visual/gateway-bot.visual.spec.ts": 32.9,
   "visual/gateway-event.visual.spec.ts": 4.6,
