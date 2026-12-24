@@ -12989,6 +12989,94 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "#1755: on the engine: on iPhone, a thought's Raw opens below its toggle and closes with the toggle where it was",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Chervil"]));
+      const [chervil] = await engineBots(url, credential, ["Chervil"], ENGINE_THINKER);
+      const key = await engineTask(url, credential, chervil!, "When do they go in?", "Raw check");
+      const line = { id: "thought-line", text: "Thought.*" };
+      const toggle = { id: "thought-raw-toggle" };
+      const task = { id: `task-${key}` };
+      /** The toggle, the Raw, and the part of the chat that shows between the header and the composer. */
+      const read = async () => {
+        const at = await layout();
+        const view = at.get("transcript")![0]!;
+        return {
+          top: view.y1,
+          bottom: Math.min(view.y2, at.get("composer")?.[0]?.y1 ?? view.y2),
+          toggle: at.get("thought-raw-toggle")![0]!,
+          raw: at.get("action-raw")?.[0],
+        };
+      };
+      launch({ fresh: true, engine: true });
+      try {
+        // As a person sees it: the chat opens at its end, and the thought opens where it was tapped.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("raw-in-place-chat", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${chervil}` }),
+          ...openBotTasks(chervil!),
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ text: lit(ENGINE_THOUGHT_REPLY) }, 120_000),
+          scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
+          still,
+          tap(line),
+          waitFor(toggle),
+          still,
+          // The thought opens down over the composer: a slow drag brings its toggle up, at the end.
+          { swipe: { start: "50%,70%", end: "50%,40%", duration: 1_500 } },
+          still,
+        ]);
+        for (const size of ["ax5", "default"] as const) {
+          if (size === "default") {
+            textSize("large");
+            await steps("raw-in-place-default", [still, scrollTo(toggle, "DOWN"), still]);
+          }
+          const closed = await read();
+          expect(closed.toggle.y1, "toggle below the header").toBeGreaterThanOrEqual(closed.top);
+          expect(closed.toggle.y2, "toggle above the composer").toBeLessThanOrEqual(closed.bottom);
+          await shoot(`raw-in-place-closed-${size}`);
+          await steps(`raw-in-place-open-${size}`, [tap(toggle)]);
+          // Read from the engine, after a loading line: the Raw itself is named for what was sent.
+          await waitForLayout(
+            `raw-in-place-raw-${size}`,
+            (at) => at.get("action-raw")?.find((each) => each.text.startsWith("What ")),
+            { ms: 30_000 },
+          );
+          await steps(`raw-in-place-raw-${size}`, [still]);
+          const open = await read();
+          await shoot(`raw-in-place-open-${size}`);
+          // The toggle stays under the finger, and the Raw starts below it, on screen.
+          expect(Math.abs(open.toggle.y1 - closed.toggle.y1), "toggle moved").toBeLessThanOrEqual(
+            1,
+          );
+          expect(open.raw!.y1).toBeGreaterThanOrEqual(open.toggle.y2 - 1);
+          expect(open.raw!.y1 + 20, "the Raw's first line on screen").toBeLessThanOrEqual(
+            open.bottom,
+          );
+          await steps(`raw-in-place-shut-${size}`, [
+            tap(toggle),
+            waitGone({ id: "action-raw" }, 10_000),
+            still,
+          ]);
+          const shut = await read();
+          await shoot(`raw-in-place-shut-${size}`);
+          expect(Math.abs(shut.toggle.y1 - closed.toggle.y1), "toggle moved").toBeLessThanOrEqual(
+            1,
+          );
+        }
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
   // A long streaming reply opens at the end. Its first paragraph is off screen until we
   // scroll back after the turn finishes. Only the last paragraph is marked as streaming.
   const heldTail = lit(HELD_LONG.split("\n\n").at(-1)!);
