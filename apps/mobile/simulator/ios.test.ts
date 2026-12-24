@@ -168,6 +168,7 @@ import { PROFILE_SECTION_IDS, sectionOrderProblems } from "./profile-sections.ts
 import { USAGE_PLAN } from "./usage-plan.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { cutOffLine } from "../../../packages/engine/src/remote.ts";
+import { programNameOf } from "../../../packages/engine/src/wire/subscription-name.ts";
 import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
 import { EngineProxy } from "./engine-proxy.ts";
@@ -11249,7 +11250,8 @@ describe("the iOS app", () => {
           waitFor({ id: "home" }, 120_000),
         ]),
       );
-      const moved = "Potting shed's folder moved or changed, so nothing starts on it.";
+      // Named as the engine's sentences name a subscription: its agent's program, then its name.
+      const moved = `${programNameOf("codex", "Potting shed")}'s folder moved or changed, so nothing starts on it.`;
       // In place of Confirm folder, under the line and in the row's spoken label.
       const instead = {
         text: `Problem: ${lit(moved)} ${lit(`Fix this on ${ENGINE_COMPUTER}.`)} .+`,
