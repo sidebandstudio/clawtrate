@@ -3,6 +3,7 @@
 import type { Bot, Task } from "@clawtrate/core";
 import { rowTime } from "../../../../packages/ui/src/format.ts";
 import { isUnread, type SeenMap } from "../../../../packages/ui/src/unread.ts";
+import { NO_BOTS_WORDS } from "../../../../packages/ui/src/whose.ts";
 
 export type RunState =
   | "waiting"
@@ -227,13 +228,15 @@ export function noTasksBody(botName: string): string {
 /**
  * The list's note when it has no bot to show: while they load, when the read
  * failed (an unsuccessful read never says the gateway has none), and when the
- * gateway has none. Null when there are bots.
+ * gateway has none, said with a team to one who makes no bot as who can. Null when there are bots.
  */
 export function listNote(
   bots: number,
   discovery: { status: string; error: string | null },
   /** On the engine, its machine's name. */
   on?: string,
+  /** This person may make a bot here (`makesBots`). */
+  makes = true,
 ): { title: string; body: string; state: "loading" | "failed" | "empty" } | null {
   if (bots > 0) return null;
   const W = LIST_WORDS;
@@ -251,6 +254,7 @@ export function listNote(
         (on === undefined ? W.failedBody : `Couldn't load the bots and tasks on ${on}.`),
       state: "failed",
     };
+  if (!makes) return { title: NO_BOTS_WORDS.title, body: NO_BOTS_WORDS.who, state: "empty" };
   const empty = on === undefined ? W.emptyBody : `No bots on ${on} yet.`;
   return { title: W.emptyTitle, body: empty, state: "empty" };
 }

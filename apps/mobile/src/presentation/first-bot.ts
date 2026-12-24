@@ -19,6 +19,7 @@ import {
   uncheckedAgent,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { botListStamp, editStamp } from "../../../../packages/ui/src/stamp.ts";
+import { makesBots } from "../../../../packages/ui/src/whose.ts";
 import { READS_STORE } from "../reads-store.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneAsk } from "../setup-asks.ts";
@@ -66,6 +67,7 @@ function canMake(state: ClawtrateState) {
     connection.engine &&
     connection.canManage &&
     connection.canOperate &&
+    makesBots(state) &&
     discovery.status === "ready" &&
     botListStamp(connection, discovery)
   );

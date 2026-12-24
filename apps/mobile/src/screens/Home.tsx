@@ -52,6 +52,7 @@ import {
 import { SwipeRow, type SwipeAction } from "../components/SwipeRow.tsx";
 import { SettleCircle, type Circle, type HeldRow } from "../components/TaskActions.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { makesBots } from "../../../../packages/ui/src/whose.ts";
 import { ComposeIcon, PinIcon, PlusIcon, SortIcon } from "../components/icons.tsx";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { barBack, barAction } from "../presentation/vertical-bar.ts";
@@ -1012,11 +1013,13 @@ export function Home({
     );
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
-  const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection));
+  const makes = makesBots(state);
+  const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection), makes);
   const newBot =
     !!onNewBot &&
     canOperate(state.connection) &&
     state.connection.canManage &&
+    makes &&
     (!multiple || state.connection.status === "connected");
   const entries: Entry[] = [];
   const all = work?.allTasks;
