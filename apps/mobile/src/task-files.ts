@@ -5,6 +5,7 @@ import {
   toBase64,
   type BridgeCommand,
   type BridgeResultFor,
+  type Bot,
   type ClawtrateState,
   type FileMark,
   type FileRead,
@@ -13,7 +14,11 @@ import {
   type Transcript,
   type WorkspaceEntry,
 } from "@clawtrate/core";
-import { engineLimitSentence, limitSentence } from "../../../packages/ui/src/work/files-format.ts";
+import {
+  elsewhereSentence,
+  engineLimitSentence,
+  limitSentence,
+} from "../../../packages/ui/src/work/files-format.ts";
 import { sendWait } from "./presentation/composer.ts";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import { readBotFile } from "./bot-files.ts";
@@ -42,6 +47,8 @@ export type FileSelection =
        * another machine, which is never read: a file of the same path here is not that one.
        */
       outside?: true;
+      /** On the engine, the other computer such a file was changed on (`TaskFile.worksOn`). */
+      worksOn?: string;
     };
 export type Sort = "name" | "modified";
 type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
@@ -159,17 +166,28 @@ export async function readPreview(
   send: Send,
   file: Exclude<FileSelection, Attachment>,
   taskKey: string | null,
-  botId: string,
+  bot: Pick<Bot, "id" | "name"> & { worksOn?: string | undefined },
+  machines: ClawtrateState["workMachines"],
   current: () => boolean,
 ): Promise<Preview | null> {
   if (!current() || (file.source === "task" && taskKey === null)) return null;
   if (file.source === "task" && file.outside === true) {
-    return { status: "failed", message: outsideSentence(file.name) };
+    const message =
+      file.worksOn === undefined
+        ? outsideSentence(file.name)
+        : elsewhereSentence({ name: file.name, worksOn: file.worksOn }, bot, machines);
+    return { status: "failed", message };
   }
   const read = await send(
     file.source === "task"
       ? { type: "readTaskFile", key: taskKey!, path: file.path }
-      : { type: "readWorkspaceFile", botId, key: taskKey, path: file.path, size: file.size },
+      : {
+          type: "readWorkspaceFile",
+          botId: bot.id,
+          key: taskKey,
+          path: file.path,
+          size: file.size,
+        },
   );
   if (read.status === "cannot-show" && read.file) {
     // The desktop can save these bytes. The phone only needs the file's facts.

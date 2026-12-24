@@ -469,6 +469,7 @@ function Reader({
   subscribe,
   file,
   bot,
+  machines,
   taskKey,
   list,
   transcript,
@@ -477,6 +478,7 @@ function Reader({
   subscribe: Runtime["client"]["store"]["subscribe"];
   file: FileSelection;
   bot: Bot;
+  machines: ClawtrateState["workMachines"];
   taskKey: string | null;
   list: TaskFileList | null;
   transcript: Transcript | undefined;
@@ -493,8 +495,15 @@ function Reader({
             taskKey!,
             current,
           )
-        : readPreview(send, file, taskKey, bot.id, current),
-    [send, client, subscribe, file, taskKey, bot.id],
+        : readPreview(
+            send,
+            file,
+            taskKey,
+            { id: bot.id, name: bot.name, worksOn: bot.worksOn },
+            machines,
+            current,
+          ),
+    [send, client, subscribe, file, taskKey, bot.id, bot.name, bot.worksOn, machines],
   );
   const read = useFileRead(scope, load, previewVersion(transcript, list, file));
   const [failedImage, setFailedImage] = useState<string | null>(null);
@@ -867,6 +876,7 @@ export function TaskInfo({
             subscribe={client.store.subscribe}
             file={file}
             bot={bot}
+            machines={state.workMachines}
             taskKey={taskKey}
             list={list}
             transcript={transcript}
