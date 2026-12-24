@@ -956,7 +956,8 @@ export function Settings({
   const [shownAtMark, setShownAtMark] = useState(false);
   if (atMark !== shownAtMark) {
     setShownAtMark(atMark);
-    if (atMark) setRoute([multiple ? `machine-${home.generation}` : "gateway"]);
+    // The path the Computers row and this computer's row would take, so Back goes through them.
+    if (atMark) setRoute(["gateways", multiple ? `machine-${home.generation}` : "gateway"]);
   }
   const pathEnd = route.at(-1) ?? null;
   const detail = machines.find((each) => pathEnd === `machine-${each.generation}`);
