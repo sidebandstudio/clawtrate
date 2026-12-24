@@ -323,15 +323,19 @@ async function crowdedDesk(page: Page, count = 35) {
     await remote.close();
     rmSync(dir, { recursive: true, force: true });
   };
-  try {
-    engine = await startEngine({
+  const start = (port?: number) =>
+    startEngine({
       home,
       ownerSecret,
       env: {},
       google: remote.google,
       agents: new Map([["codex", readsCalendar()]]),
+      ...(port !== undefined && { port }),
     });
-    await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+  try {
+    engine = await start();
+    const { port: enginePort } = engine;
+    await owner.connect({ url: `ws://127.0.0.1:${enginePort}/ws` });
     await expect.poll(() => owner.state.connection.status).toBe("connected");
     /** Another account signed in on the stand-in, its own Google identity. */
     const signIn = async (address: string) => {
@@ -428,6 +432,10 @@ async function crowdedDesk(page: Page, count = 35) {
       halt: async () => {
         await engine?.close();
         engine = undefined;
+      },
+      /** After `halt`, the engine started again on its record, where it was. */
+      resume: async () => {
+        engine = await start(enginePort);
       },
     };
   } catch (error) {
@@ -667,7 +675,8 @@ test.describe("#3881 review: Activity's today across a clock change", () => {
  * `release` (and, with `holdWelcome`, its welcome too), and `reshape` changes each frame the
  * engine sends. A command of a kind in `refuse` is
  * answered here as unknown; one in `swallow` is taken and never answered. Neither reaches the
- * engine.
+ * engine. One in `cut` does, and then nothing the engine sends on that connection comes back.
+ * `sent` has the kind of every command the window sent.
  */
 async function between(
   port: number,
@@ -675,8 +684,9 @@ async function between(
   {
     refuse = ["grant.set"],
     swallow = [],
+    cut = [],
     holdWelcome = false,
-  }: { refuse?: string[]; swallow?: string[]; holdWelcome?: boolean } = {},
+  }: { refuse?: string[]; swallow?: string[]; cut?: string[]; holdWelcome?: boolean } = {},
 ) {
   const require = createRequire(new URL("../apps/desktop/package.json", import.meta.url));
   const { WebSocket: Socket, WebSocketServer } = require("ws");
@@ -684,11 +694,17 @@ async function between(
   const held: (() => void)[] = [];
   const refused: string[] = [];
   const swallowed: string[] = [];
+  const sent: string[] = [];
   let holding = true;
   proxy.on("connection", (viewer: InstanceType<typeof Socket>) => {
     const engine = new Socket(`ws://127.0.0.1:${port}/ws`);
+    let silent = false;
     viewer.on("message", (raw: Buffer) => {
       const frame = JSON.parse(String(raw)) as Record<string, unknown>;
+      if (frame.t === "command") {
+        sent.push(String(frame.kind));
+        if (cut.includes(String(frame.kind))) silent = true;
+      }
       if (frame.t === "command" && swallow.includes(String(frame.kind))) {
         swallowed.push(String(frame.kind));
         return;
@@ -711,6 +727,7 @@ async function between(
       else engine.once("open", send);
     });
     engine.on("message", (raw: Buffer) => {
+      if (silent) return;
       const frame = JSON.parse(String(raw)) as Record<string, unknown>;
       reshape(frame);
       const send = () => viewer.send(JSON.stringify(frame));
@@ -728,6 +745,7 @@ async function between(
     held: () => held.length,
     refused,
     swallowed,
+    sent,
     release: () => {
       holding = false;
       for (const send of held.splice(0)) send();
@@ -786,6 +804,7 @@ const writing = (access: ReturnType<Page["getByTestId"]>) => ({
 });
 type Desk = Awaited<ReturnType<typeof crowdedDesk>>;
 type Wire = Awaited<ReturnType<typeof heldBridge>>;
+type StandIn = Awaited<ReturnType<typeof between>>;
 
 /** Where the page's keyboard focus is: its element's tag and id. */
 const focused = (page: Page) =>
@@ -1382,5 +1401,232 @@ test("#3881 review: a focus moved in the same task as the arrow key stays there 
     await expect(page.getByRole("button", { name: "Back to Connections" })).toBeFocused();
   } finally {
     await desk.remove();
+  }
+});
+
+/** The page's connection to the engine goes through the stand-in from here on. */
+async function goThrough({ runtime, engineId, ownerSecret }: Desk, proxy: StandIn) {
+  await runtime.reattach({ port: proxy.port, engineId, ownerSecret });
+  await expect.poll(proxy.held).toBeGreaterThan(0);
+  proxy.release();
+}
+
+/** Remove Ledger 1's access on the account's page: its button, and its question answered yes. */
+const removing = (page: Page, access: ReturnType<Page["getByTestId"]>) => {
+  const button = access.getByRole("button", { name: "Remove Ledger 1's access", exact: true });
+  return {
+    button,
+    async confirm() {
+      await button.press("Enter");
+      const ask = page.getByTestId("confirm");
+      await expect(ask).toContainText(`Ledger 1 will lose access to ${DESK}.`);
+      await ask.getByRole("button", { name: "Remove access", exact: true }).press("Enter");
+      await expect(ask).toHaveCount(0);
+    },
+  };
+};
+const removes = ({ sent }: StandIn) => sent.filter((kind) => kind === "grant.remove").length;
+
+/** Everything stopped, and what the record keeps: each bot with an ability it holds. */
+async function grantsKept(desk: Desk) {
+  const record = await desk.close();
+  try {
+    return record
+      .prepare("SELECT bot_id, capability FROM connection_grants ORDER BY capability")
+      .all()
+      .map(({ bot_id, capability }) => [bot_id, capability]);
+  } finally {
+    record.close();
+  }
+}
+
+test("#4026: Remove takes all of one bot's access in one command, leaves another bot's, and the keyboard goes to the bot's tab with it", async ({
+  page,
+}) => {
+  const wire = await heldBridge(page);
+  const desk = await crowdedDesk(page, 2);
+  const proxy = await between(desk.port, undefined, { refuse: [] });
+  try {
+    const { access, made, set, errors } = desk;
+    const [first, second] = made as [string, string];
+    await goThrough(desk, proxy);
+    await set(second, "read", "allow");
+    await set(first, "read", "allow");
+    await set(first, "calendar-read", "allow");
+    const { gmail, answer } = writing(access);
+    const { button, confirm } = removing(page, access);
+    // The page has heard the last of them: a Remove on an older look would be refused.
+    const calendar = access.getByRole("switch", { name: "Read calendar", exact: true });
+    for (const each of [gmail, calendar])
+      await expect(each).toHaveAttribute("aria-checked", "true");
+    // The question gives the keyboard back to the button first; then the access goes, and the
+    // button with it.
+    await wire.patches();
+    await wire.results();
+    await confirm();
+    await expect(button).toBeFocused();
+    await expect.poll(wire.waiting).toBeGreaterThan(0);
+    await wire.release();
+    await expect(button).toHaveCount(0);
+    await expect(access.getByRole("switch", { checked: true })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "Ledger 1", exact: true })).toBeFocused();
+    await expect(answer).toHaveCount(0);
+    await desk.pick(second);
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    expect(removes(proxy)).toBe(1);
+    expect(errors).toEqual([]);
+    expect(await grantsKept(desk)).toEqual([[second, "read"]]);
+  } finally {
+    await wire.release().catch(() => {});
+    await desk.remove();
+    await proxy.close();
+  }
+});
+
+test("#4026: a refused Remove says so on the account's page under its own bot, whose access still shows, with the keyboard on Remove", async ({
+  page,
+}) => {
+  const wire = await heldBridge(page);
+  const desk = await crowdedDesk(page, 2);
+  try {
+    const { access, made, pick, errors } = desk;
+    const [first, second] = made as [string, string];
+    const { gmail, answer } = writing(access);
+    const { button, confirm } = removing(page, access);
+    await staleDraft(desk, wire);
+    await confirm();
+    await expect(answer).toHaveText("The bot or account has changed.");
+    await expect(button).toBeFocused();
+    await wire.release();
+    // The page hears what changed: the access is all there, and the answer stays.
+    const drafts = access.getByRole("switch", { name: "Save drafts", exact: true });
+    for (const each of [gmail, drafts]) await expect(each).toHaveAttribute("aria-checked", "true");
+    await expect(answer).toHaveText("The bot or account has changed.");
+    await expect(button).toBeFocused();
+    await pick(second);
+    await expect(answer).toHaveCount(0);
+    await pick(first);
+    await expect(answer).toHaveText("The bot or account has changed.");
+    expect(errors).toEqual([]);
+    expect(await grantsKept(desk)).toEqual([
+      [first, "draft"],
+      [first, "read"],
+    ]);
+  } finally {
+    await wire.release().catch(() => {});
+    await desk.remove();
+  }
+});
+
+for (const taken of [false, true])
+  test(`#4026: a Remove cut off ${taken ? "after" : "before"} the engine took it, as the engine shuts down, says no answer came, isn't sent again, and leaves what the record says`, async ({
+    page,
+  }) => {
+    const desk = await crowdedDesk(page, 1);
+    const proxy = await between(desk.port, undefined, {
+      refuse: [],
+      ...(taken ? { cut: ["grant.remove"] } : { swallow: ["grant.remove"] }),
+    });
+    try {
+      const { access, made, owner, errors } = desk;
+      const first = made[0]!;
+      const { gmail, answer } = writing(access);
+      const { button, confirm } = removing(page, access);
+      await goThrough(desk, proxy);
+      await desk.set(first, "read", "allow");
+      await expect(gmail).toHaveAttribute("aria-checked", "true");
+      await confirm();
+      await expect.poll(() => removes(proxy)).toBe(1);
+      const held = () => owner.state.connections?.accounts[0]?.bots.length;
+      if (taken) await expect.poll(held).toBe(0);
+      else expect(held()).toBe(1);
+      // Under way still, with nothing said.
+      await expect(gmail).toHaveAttribute("aria-busy", "true");
+      await expect(answer).toHaveCount(0);
+
+      await desk.halt();
+      await expect(gmail).toHaveCount(0);
+      await desk.resume();
+      await desk.runtime.reattach({
+        port: proxy.port,
+        engineId: desk.engineId,
+        ownerSecret: desk.ownerSecret,
+      });
+      await expect(gmail).toHaveAttribute("aria-checked", String(!taken));
+      await expect(button).toHaveCount(taken ? 0 : 1);
+      await expect(answer).toHaveText(
+        "No answer came, so this may not have gone through. Check the access shown here before trying again.",
+      );
+      // Another change goes on this connection, and still no second Remove before it.
+      await access.getByRole("switch", { name: "Save drafts", exact: true }).click();
+      await expect.poll(() => proxy.sent).toContain("grant.set");
+      await expect(answer).toHaveCount(0);
+      await expect(access.getByRole("switch", { name: "Save drafts" })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      expect(removes(proxy)).toBe(1);
+      expect(errors).toEqual([]);
+      expect(await grantsKept(desk)).toEqual([
+        [first, "draft"],
+        ...(taken ? [] : [[first, "read"]]),
+      ]);
+    } finally {
+      await desk.remove();
+      await proxy.close();
+    }
+  });
+
+test("#4026: a Remove that answers after its account left the list says nothing, even once the account is back", async ({
+  page,
+}) => {
+  const wire = await heldBridge(page);
+  const desk = await crowdedDesk(page, 1);
+  let omitDesk = false;
+  // The stand-in refuses the Remove; the engine's list of accounts changes apart from it.
+  const proxy = await between(
+    desk.port,
+    (frame) => {
+      if (omitDesk && frame.t === "shell")
+        frame.connections = (frame.connections as { id: string }[]).filter(
+          (row) => row.id !== desk.desk,
+        );
+    },
+    { refuse: ["grant.remove"] },
+  );
+  try {
+    const { access, made, set, signIn, errors } = desk;
+    await signIn(CLUB);
+    await set(made[0]!, "read", "allow");
+    await goThrough(desk, proxy);
+    const address = access.getByTestId("access-address");
+    const { gmail, answer } = writing(access);
+    const { button, confirm } = removing(page, access);
+    await expect(access.getByRole("button", { name: `Switch, ${DESK}` })).toBeVisible();
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    await wire.results();
+    await confirm();
+    await expect.poll(() => proxy.refused).toEqual(["grant.remove"]);
+    await expect.poll(wire.waiting).toBeGreaterThan(0);
+    // The account leaves the list before the answer reaches the page: the page shows the other.
+    omitDesk = true;
+    await set(made[0]!, "draft", "allow");
+    await expect(address).toHaveText(CLUB);
+    await wire.release();
+    await expect.poll(wire.waiting).toBe(0);
+    await expect(gmail).not.toHaveAttribute("aria-busy");
+    await expect(answer).toHaveCount(0);
+    // It comes back, and the page with it, its access as it was: still nothing from that Remove.
+    omitDesk = false;
+    await set(made[0]!, "draft", "off");
+    await expect(address).toHaveText(DESK);
+    await expect(button).toBeVisible();
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    await expect(answer).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await wire.release().catch(() => {});
+    await desk.remove();
+    await proxy.close();
   }
 });
