@@ -29,6 +29,7 @@ import {
   type ChatReply,
   type ChatWorks,
 } from "../src/chat/chat.ts";
+import { addReferenceFile } from "../src/bots/references.ts";
 import { limitedInput } from "../src/chat/limited.ts";
 import { ENGINE_INSIDE } from "../src/chat/tables.ts";
 import { ACCOUNT_CARD, CANT_WORK, CLOSED, ONLY_THEIRS, WORK_OFF } from "../src/chat/work.ts";
@@ -1736,8 +1737,9 @@ it("#4187: a file the person or another bot of theirs gave the bot closes nothin
   /** Whether the accounts stay open once the bot's call `title` came to `detail`. */
   const stays = async (team: boolean, title: string, detail: string, imported = false) => {
     const { f, linked } = await atWork({ team });
-    const file = { botId: linked.botId, name: "rota.md", text: "Noor rows on Monday.", imported };
-    f.commit("bot.reference.add", file, APP);
+    const folder = join(f.before().botsRoot, linked.botId);
+    const { hash, size } = addReferenceFile(folder, "rota.md", "Noor rows on Monday.", []);
+    f.record.giveReference(linked.botId, "rota.md", T0, hash, size, [], imported);
     const call = { type: "work", id: "file", kind: "tool_call", title, detail } as const;
     const reads = title === "Read" ? { reads: [detail] } : {};
     const { turnId } = f.ask(linked, [{ ...call, ...reads, status: "completed" }, calendar()]);
