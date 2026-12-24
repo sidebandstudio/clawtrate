@@ -1775,7 +1775,7 @@ export class Chat {
       this.sweep();
       return undefined;
     }
-    const sent = await this.#posted(claimed.reply, seq, press);
+    const sent = await this.#posted(claimed.reply, seq);
     // Closing: it stays claimed, and the next process asks what became of it (`left`).
     if (this.#stop.signal.aborted) return undefined;
     // Its press came too late. What the answer waits for now, or goes out by, isn't this one's.
@@ -1788,11 +1788,7 @@ export class Chat {
   }
 
   /** What the service answered to the post; undefined when it may have gone, or for no answer. */
-  async #posted(
-    reply: ChatReply,
-    seq: number,
-    press: string | undefined,
-  ): Promise<boolean | "ended" | undefined> {
+  async #posted(reply: ChatReply, seq: number): Promise<boolean | "ended" | undefined> {
     let stop = (): void => {};
     const late = new Promise<undefined>((resolve) => {
       stop = this.#options.clock.after(this.#options.postMs ?? POST_MS, () => resolve(undefined));
@@ -1801,7 +1797,7 @@ export class Chat {
     try {
       const holds = (): boolean => {
         const live = this.#live(seq, "e.state = 'claimed'");
-        return live !== undefined && !this.#expired(live) && this.pressed(seq) === press;
+        return live !== undefined && !this.#expired(live);
       };
       return await Promise.race([this.#options.post(reply, { seq, holds }), late]);
     } catch {

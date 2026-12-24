@@ -716,6 +716,8 @@ describe.each(WAYS)("$name", (way) => {
       "(only you) Maple's computer can't be reached right now, so this won't run. Try again when it's awake.";
     /** The address of a command goes with the engine that had it, and so does the way to post there. */
     const outlives = way.name !== "Discord's command";
+    /** So does the address of a card that "See it" opened, which then stays as it is. */
+    const strands = way.name === "a message at Discord";
     /** An answer in the channel, whose person looks at its card. */
     const shows = async (hands: Record<string, string> = {}) => {
       const begun = await begins();
@@ -752,17 +754,17 @@ describe.each(WAYS)("$name", (way) => {
         expect(person.files()).toEqual([]);
       };
       /** The answer waits as before, and one more press posts it once. */
-      const goes = async () => {
+      const goes = async (left = lines) => {
         await waits();
         await press();
-        await posted([...lines]);
+        await posted(left);
       };
       const posted = async (before = lines) => {
         await only([...before, ANSWER, ...(hands["plan.txt"] ? [way.posted] : [])]);
         await stands([]);
         expect(person.files()).toEqual(hands["plan.txt"] ? ["plan.txt"] : []);
       };
-      return { ...begun, givenUp, goes, lines, only, posted, press, shown, stands, waits };
+      return { ...begun, givenUp, goes, lines, posted, press, shown, stands, waits };
     };
 
     it.each([
@@ -786,11 +788,11 @@ describe.each(WAYS)("$name", (way) => {
     );
 
     it("#5427: is waited for longer than a question, and posts once with no other word", async () => {
-      const { ends, only, posted, press, lines, shown } = await shows();
+      const { ends, lines, person, posted, press, shown } = await shows();
       const arrives = ends.sticks("in");
       await press();
       await new Promise((resolve) => setTimeout(resolve, CHAT_GOT_MS + 300));
-      await only([...lines, ...shown]);
+      expect(person.sees("channel").toSorted()).toEqual([...lines, ...shown].toSorted());
       arrives();
       await posted();
     });
@@ -849,7 +851,7 @@ describe.each(WAYS)("$name", (way) => {
     );
 
     it("#5427: is over with its engine starting again after its person read that, and Post works after it", async () => {
-      const { ends, givenUp, goes, press, stands, waits } = await shows();
+      const { ends, givenUp, goes, lines, press, shown, stands, waits } = await shows();
       ends.world.pressMs = 2_000;
       ends.sticks("out");
       await press();
@@ -858,7 +860,7 @@ describe.each(WAYS)("$name", (way) => {
       const home = await ends.cutOff();
       ends.unsticks();
       await ends.start(home);
-      await (outlives ? goes() : waits());
+      await (outlives ? goes(strands ? [...lines, ...shown] : lines) : waits());
     });
 
     it.each([
@@ -866,7 +868,7 @@ describe.each(WAYS)("$name", (way) => {
       "began only then",
       ...(outlives ? ["was cut with the engine's own end"] : []),
     ])("#5427: posts once when the line to its engine %s and is there in time", async (how) => {
-      const { ends, posted, press, stands } = await shows();
+      const { ends, lines, posted, press, shown, stands } = await shows();
       if (how === "began only then") {
         await ends.offline();
         await press();
@@ -876,13 +878,14 @@ describe.each(WAYS)("$name", (way) => {
       ends.sticks("out");
       await press();
       await stands(["posting"]);
-      if (how === "was cut") await ends.blinks();
-      else {
-        const home = await ends.cutOff();
-        ends.unsticks();
-        await ends.start(home);
+      if (how === "was cut") {
+        await ends.blinks();
+        return posted();
       }
-      await posted();
+      const home = await ends.cutOff();
+      ends.unsticks();
+      await ends.start(home);
+      await posted(strands ? [...lines, ...shown] : lines);
     });
   });
 
