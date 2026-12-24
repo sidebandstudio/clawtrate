@@ -19,7 +19,7 @@ import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
-import { keptWriter, labelShown, ownersOwn } from "./moved-writer.ts";
+import { broughtMarks, keptWriter, labelShown, ownersOwn } from "./moved-writer.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
@@ -241,6 +241,9 @@ function handedFile(json: unknown): TaskFile | null {
   return file;
 }
 
+/** Whether a row is a message brought over in the person's place. */
+const isBrought = (row: Row): boolean => row.role === "person" && row.source != null;
+
 /** A message's line as its row keeps it; some kinds are a field of the message of their own. */
 function keptLine(
   row: Row,
@@ -255,13 +258,16 @@ function keptLine(
   | "chatGiven"
   | "chatStopped"
   | "from"
+  | "writerUnknown"
+  | "broughtOver"
 > {
-  if (row.line_json == null) return { line: lineOf(row) };
+  if (row.line_json == null)
+    return { line: lineOf(row), ...(isBrought(row) && broughtMarks(undefined)) };
   // As the owner is told it; with a team, each person as `whoseMessages` says.
   const moved = keptWriter(row);
   if (moved !== undefined) {
     const name = labelShown(moved, "Your");
-    return { line: null, ...(name !== undefined && { from: { name } }) };
+    return { line: null, ...(name !== undefined && { from: { name } }), ...broughtMarks(moved) };
   }
   const line = JSON.parse(String(row.line_json)) as
     | TaskLine

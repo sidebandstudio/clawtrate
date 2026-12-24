@@ -48,6 +48,7 @@ type Hit = {
   fromBot?: string;
   from?: PersonShown;
   via?: ChatServiceName;
+  writerUnknown?: true;
   createdAt: number;
   excerpt: string;
   excerptPlain?: true;
@@ -191,6 +192,7 @@ export const TASK_LIST_COMMANDS = {
           ...(typeof hit.fromBot === "string" ? { fromBot: hit.fromBot } : {}),
           ...(hit.from && { from: personOf(hit.from) }),
           ...viaOf(hit),
+          ...(hit.writerUnknown === true && { writerUnknown: true as const }),
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
           ...(hit.excerptPlain ? { plain: true as const } : {}),

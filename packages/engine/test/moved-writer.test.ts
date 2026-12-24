@@ -167,8 +167,9 @@ it("#2531: a message of a moved chat that doesn't say who wrote it, or says what
       if (String(entry.text) in said) entry.by = said[String(entry.text)];
   });
   const me = await owner((await serve(here.record)).port);
-  const { long, ...labels } = from(await snapshot(me, chatOf("Odd")));
-  const unknown = "Not known who, on Mac Book";
+  const messages = await snapshot(me, chatOf("Odd"));
+  const { long, ...labels } = from(messages);
+  const unknown = "Mac Book didn't keep the name";
   expect(labels).toEqual(
     named({
       ...{ none: unknown, text: unknown, kind: unknown, service: unknown, inherited: unknown },
@@ -176,8 +177,31 @@ it("#2531: a message of a moved chat that doesn't say who wrote it, or says what
     }),
   );
   expect(long!.name).toMatch(/^Ana a{76}, on Mac Book$/);
+  const nameless = messages.filter((each) => each.writerUnknown).map(({ text }) => text);
+  expect(nameless).toEqual(["none", "text", "kind", "service", "inherited"]);
+  expect(messages.some((each) => each.broughtOver)).toBe(false);
   const kept = here.db.prepare("SELECT DISTINCT person_id FROM messages WHERE role = 'person'");
   expect(kept.all()).toEqual([{ person_id: "several" }]);
+});
+
+it("a message's label names the computer that didn't keep its writer's name, or says the other computer didn't", async () => {
+  for (const [computer, label] of [
+    ["MacBook", "MacBook didn't keep the name"],
+    ["", "The other computer didn't keep the name"],
+  ] as const) {
+    const here = home();
+    const there = await otherComputer();
+    there.say(there.chat("Odd"), "Hello");
+    const { chatOf } = await moveTo(here, there, computer, (body) => {
+      for (const entry of (body.entries as Frame[] | undefined) ?? []) delete entry.by;
+    });
+    const taskId = chatOf("Odd");
+    expect(here.record.snapshot(taskId).messages).toMatchObject([
+      { from: { name: label }, writerUnknown: true },
+    ]);
+    const given = { taskId, before: "none", timeZone: "UTC", readTask: true };
+    expect(taskHandoff(here.record, given)).toContain(`[Someone (${label}), `);
+  }
 });
 
 it("#2531: a bot of a moved chat is told who wrote each message, in its history and when it reads the chat", async () => {

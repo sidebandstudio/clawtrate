@@ -37,6 +37,8 @@ export type MessageHit = {
   from?: PersonShown;
   /** On the engine, the service a person's message came through (`TranscriptItem.via`). */
   via?: ChatServiceName;
+  /** On the engine, it isn't known who wrote it (`TranscriptItem.writerUnknown`). */
+  writerUnknown?: true;
   timestamp: number | null;
   /**
    * As the gateway sent it, with no marks: the reply gives no matching ranges. A person's
