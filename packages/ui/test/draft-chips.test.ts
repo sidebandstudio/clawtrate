@@ -68,7 +68,7 @@ it("#5062: a skill still being attached is kept for this page alone", () => {
   expect(kept.size).toBe(0);
 });
 
-it("#5062: a new bot's stand-in draft takes its command along to the listed conversation, and not over a draft kept there", () => {
+it("#5062: a new bot's stand-in draft takes its command along to the listed conversation, and beside one kept there", () => {
   writeDraftChips("moves|stand-in", [WEATHER]);
   expect(followDraft("moves", null, "stand-in", "listed")).toBe(true);
   expect(readDraftChips("moves|listed")).toEqual([WEATHER]);
@@ -76,8 +76,9 @@ it("#5062: a new bot's stand-in draft takes its command along to the listed conv
 
   writeDraft("stays|stand-in", "for Otto");
   writeDraftChips("stays|listed", [WEATHER]);
-  expect(followDraft("stays", null, "stand-in", "listed")).toBe(false);
-  expect(readDraft("stays|listed")).toBe("");
+  expect(followDraft("stays", null, "stand-in", "listed")).toBe(true);
+  expect(readDraft("stays|listed")).toBe("for Otto");
+  expect(readDraftChips("stays|listed")).toEqual([WEATHER]);
 });
 
 it("#5062: a chosen command goes with its task", () => {

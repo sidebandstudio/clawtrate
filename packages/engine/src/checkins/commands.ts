@@ -1,5 +1,6 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
+import { runsIn } from "../devices/writes.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import {
   needsSubscription,
@@ -11,6 +12,7 @@ import { routinePastLimit } from "../turns/run-limit.ts";
 import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
 import { isOffered, NOT_OFFERED_LINE, type ChatService } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { reworded } from "./words.ts";
 import { carriedRoutine, chatOfRoutine, SENDER, SERVICE_NAMES } from "../turns/speaker.ts";
 import type {
   Command,
@@ -71,10 +73,12 @@ const ready = (state: StateView, botId: string): boolean => state.bot(botId)?.st
 /**
  * The task a check-in's runs go on in, while it is open and nothing in it came from Slack or
  * Discord: those words are only ever answered, and a check-in's run does more, with nobody there.
+ * With a team, only one of the person's the routine is from (`runsIn`).
  */
-function openTask(state: StateView, taskId: string | null): Task | undefined {
+function openTask(state: StateView, checkIn: CheckIn, taskId: string | null): Task | undefined {
   const task = taskId === null ? undefined : state.task(taskId);
   if (task === undefined || task.archivedAt !== null) return undefined;
+  if (!runsIn(state, checkIn, task.id)) return undefined;
   return state.chatService(task.id) === undefined ? task : undefined;
 }
 
@@ -83,7 +87,7 @@ function openTask(state: StateView, taskId: string | null): Task | undefined {
  * task it keeps, while open, with that task's own model; else a new task, which has none.
  */
 function whyNotRun(state: StateView, checkIn: CheckIn): string | undefined {
-  const open = checkIn.target === "one-task" ? openTask(state, checkIn.taskId) : undefined;
+  const open = checkIn.target === "one-task" ? openTask(state, checkIn, checkIn.taskId) : undefined;
   return (
     whyNotRunnable(state, { botId: checkIn.botId, model: open?.model ?? null }) ??
     whyCommandRefused(state, checkIn.botId, checkIn.text)
@@ -188,13 +192,13 @@ function run(
     : slot === null
       ? (state.lastRunWithTask(checkIn.id)?.taskId ?? null)
       : null;
-  // A task deleted, archived or written in from Slack or Discord since is left as it is; the run
-  // makes a new one.
-  let taskId = openTask(state, reuse)?.id ?? null;
+  // A task deleted, archived or written in from Slack or Discord since, or one that isn't the
+  // routine's person's, is left as it is; the run makes a new one.
+  let taskId = openTask(state, checkIn, reuse)?.id ?? null;
   const task = (): string => {
     if (taskId !== null) return taskId;
     const made = newId();
-    const from = chatOfRoutine(state, state.checkInSpeaker(checkIn.id));
+    const from = chatOfRoutine(state, state.checkInFrom(checkIn.id));
     const titled = { title: checkIn.name, titleSource: "routine" };
     const payload = { botId: checkIn.botId, ...titled, ...from };
     events.push({ kind: "task.created", taskId: made, payload });
@@ -624,21 +628,11 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     };
     const receipt = proposalReceipt(state, command, "changed", after);
     if (receipt !== undefined && "refused" in receipt) return receipt;
-    // Words sent along as they are change nothing of who wrote them (`SENDER`), and neither does
-    // the order of what a brief reads.
-    const plain = (value: unknown) =>
-      JSON.stringify(
-        Array.isArray(value) ? value.map((each) => JSON.stringify(each)).sort() : (value ?? null),
-      );
-    const same = (key: string) =>
-      plain((given as Payload)[key]) === plain((checkIn as unknown as Payload)[key]);
-    const reworded = ["name", "text", "purpose", "reads"].filter(
-      (key) => key in given && !same(key),
-    );
+    const words = reworded(checkIn, given as Payload);
     const event = changed(checkIn, fields);
-    if (reworded.length > 0) {
-      const rest = !(reworded.includes("name") && reworded.includes("text"));
-      const named = reworded.join() === "name";
+    if (words.length > 0) {
+      const rest = !(words.includes("name") && words.includes("text"));
+      const named = words.join() === "name";
       event.payload.speaker = { ...SENDER, ...(rest && { rest }), ...(named && { named }) };
     }
     return { events: [event, ...(receipt ? [receipt.event] : [])], effects: [] };

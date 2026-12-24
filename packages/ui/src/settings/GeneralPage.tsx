@@ -8,6 +8,7 @@ import { TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { machineName } from "../format.ts";
 import { ABOUT_YOU } from "../memory/memory-groups.ts";
+import { unmarkedChangeWords } from "../others-chat-words.ts";
 import { ABOUT_YOU_ROW_LINE, factsWord } from "./AboutYouPage.tsx";
 import { AboutYouIcon } from "./page-icons.tsx";
 import {
@@ -68,8 +69,10 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const engine = state.connection.engine === true;
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // With a team it is the owner's to change: anyone else is shown it, and whose it is.
-  const fixed = state.connection.cantSetTurnLimit === true;
+  // With a team it is the owner's to change: anyone else is shown it, and whose it is. A device
+  // nobody marked is shown how to mark it.
+  const { onlyReads } = state.connection;
+  const fixed = onlyReads === true || state.connection.cantSetTurnLimit === true;
   const title = "Stop a reply that runs longer than";
   const commit = () => {
     if (draft === null) return;
@@ -101,11 +104,13 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
         }
         info={<InfoTip id="turn-limit-note" about="stopping a long reply" />}
         line={
-          fixed
-            ? "Only the owner can change this."
-            : engine
-              ? "For every bot, whichever device started the reply."
-              : "For replies started on this device."
+          onlyReads
+            ? unmarkedChangeWords(state.connection)
+            : fixed
+              ? "Only the owner can change this."
+              : engine
+                ? "For every bot, whichever device started the reply."
+                : "For replies started on this device."
         }
         testId="turn-limit-row"
       >

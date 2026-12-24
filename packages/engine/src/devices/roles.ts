@@ -4,6 +4,7 @@
 // from the next one on a connection already open. With no team nothing here applies.
 import type { StateView } from "../types.ts";
 import type { AgentRequest, Scope } from "../wire/frames.ts";
+import { unmarkedChanges } from "./writes.ts";
 
 /** A person's role in a team. The original owner has no row in `people`, and so none. */
 export type Role = "owner" | "manager" | "member";
@@ -80,6 +81,32 @@ export const UNCLAIMED_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * What a device that is nobody's may ask for besides reading and the stop of a run under way
+ * (`nobodysChange` in `whose.ts` refuses it the rest): its own mark, session, place and notifications,
+ * that its person read something, a fresh look at what is shown, and the end of a call it began
+ * before the team.
+ */
+export const NOBODYS_KINDS: ReadonlySet<string> = new Set([
+  "device.owner.get",
+  "device.owner.ask",
+  "device.owner.drop",
+  // Its own session alone: `roleRefusal` refuses any other.
+  "device.revoke",
+  "device.here",
+  "device.push.set",
+  "device.push.clear",
+  "task.mark",
+  "bots.deleted.said",
+  "agents.look",
+  "limits.read",
+  "tunnel.look",
+  "agent.ask.subscriptions",
+  "call.settle",
+  "call.end",
+  "call.heard",
+]);
+
+/**
  * These read another product's home, one person's files on this computer: the original owner's
  * alone. Another Owner doesn't get them by that role, nor a device that is nobody's. A bot from a
  * Clawtrate file is made with `bot.create`, which a Manager may.
@@ -97,7 +124,7 @@ const IMPORT_KINDS: ReadonlySet<string> = new Set([
 
 /**
  * The engine's computer, its programs, subscriptions and own settings: a team's owner alone, though
- * `manage` is enough without a team. An unassigned device keeps them.
+ * `manage` is enough without a team. An unassigned device is told to be marked first.
  */
 const COMPUTER_KINDS: ReadonlySet<string> = new Set([
   "subscription.add",
@@ -153,8 +180,15 @@ export function scopesFor(
   return scopes.filter((scope) => scope === "read" || scope === "operate");
 }
 
-/** Why a request of `kind` is refused whatever the scopes; undefined when the role allows it. */
-export function roleRefusal(standing: Standing | undefined, kind: string): string | undefined {
+/**
+ * Why a request of `kind` is refused whatever the scopes; undefined when the role allows it.
+ * `computer` is the bots' own, by its name.
+ */
+export function roleRefusal(
+  standing: Standing | undefined,
+  kind: string,
+  computer?: string,
+): string | undefined {
   if (standing === undefined || standing === "original") return undefined;
   if (IMPORT_KINDS.has(kind)) return OWNER_DOES;
   // What a bot adds, or changes of the owner's settings, is the original owner's to ask for and
@@ -165,7 +199,10 @@ export function roleRefusal(standing: Standing | undefined, kind: string): strin
   if (standing === "owner") return undefined;
   if (PEOPLE_KINDS.has(kind)) return ownerDoes(kind);
   if (standing === "unassigned" && INVITE_KINDS.has(kind)) return OWNER_DOES;
-  if (standing !== "unassigned" && COMPUTER_KINDS.has(kind)) return ownerDoes(kind);
+  if (COMPUTER_KINDS.has(kind))
+    return standing === "unassigned" && !BARE.has(kind)
+      ? unmarkedChanges(computer)
+      : ownerDoes(kind);
   if (standing !== "member") return undefined;
   if (kind === "checkin.run") return RUN_REFUSED;
   if (kind === "usage.buckets" || kind === "bot.week") return USAGE_REFUSED;
@@ -177,22 +214,22 @@ export function roleRefusal(standing: Standing | undefined, kind: string): strin
  * Whether the approval is about this computer's use: a yes to it, an install it needs, or control
  * for a bot that may only look.
  */
-export const forThisMac = ({ action }: Pick<AgentRequest, "action">): boolean =>
+const forThisMac = ({ action }: Pick<AgentRequest, "action">): boolean =>
   action?.computer !== undefined ||
   action?.installClawtrate === true ||
   action?.macControl !== undefined;
 
 /**
- * Whether a yes to the approval may be this person's: never a Member's, an email and a request of
- * the owner's alone only the original owner's, and this computer's use (`forThisMac`) never a
- * Manager's. Who may decline is the server's to say (`maySettle`).
+ * Whether a yes to the approval may be this person's: never a Member's or a device's that is
+ * nobody's, an email and a request of the owner's alone only the original owner's, and this
+ * computer's use (`forThisMac`) never a Manager's. Who may decline is the server's to say (`maySettle`).
  */
 export function mayAllow(
   standing: Standing | undefined,
   request: Pick<AgentRequest, "action" | "ownerOnly" | "byOwner">,
 ): boolean {
   if (standing === undefined || standing === "original") return true;
-  if (standing === "member" || standing === "unclaimed" || standing === "removed") return false;
+  if (standing !== "owner" && standing !== "manager") return false;
   const { action, ownerOnly, byOwner } = request;
   if (action?.mail !== undefined || ownerOnly === true || byOwner === true) return false;
   return !(standing === "manager" && forThisMac(request));

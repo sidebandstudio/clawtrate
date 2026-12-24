@@ -1,17 +1,30 @@
-// Whose a chat and a message are, with a team. A chat is a Member's own while they started it and
-// nobody else has sent a message there, an answer to a question aside; one several people wrote in
-// counts as the owner's. A Member changes only their own chats and their own messages, removes only
+// Whose a chat and a message are, with a team, and what each request may do with them: the one place
+// that decides it. Each person writes only in the chats that are theirs, whatever their role
+// (`writes.ts`). A Member also changes only their own chats and their own messages, removes only
 // their own files from what is still to be sent, and may stop any run. The engine refuses the rest,
 // and marks a chat and a message, so an app hides it without knowing a role.
 import { takenBack } from "../bots/team-stop.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
-import { SEVERAL } from "../turns/speaker.ts";
 import type { ShownCheckIn } from "../checkins/state.ts";
+import { wordsPutBack } from "../checkins/bot-changes.ts";
+import { reworded } from "../checkins/words.ts";
 import type { Message, Payload, PersonShown, Task, TaskLine } from "../wire/frames.ts";
 import type { Devices } from "./devices.ts";
 import { REMOVED_WITH } from "./people-commands.ts";
-import { shown, type Viewer } from "./people.ts";
+import { NOBODYS_KINDS } from "./roles.ts";
+import { shown, theOwner, type Viewer } from "./people.ts";
+import {
+  chatPerson,
+  isTheirs,
+  notTheirChat,
+  notTheirRoutine,
+  routinePerson,
+  stillHere,
+  unmarkedChanges,
+  unmarkedWrites,
+  writesIn,
+} from "./writes.ts";
 
 type AccountsEnded = Extract<TaskLine, { kind: "accounts-ended" }>;
 type RunStopped = Extract<TaskLine, { kind: "run-stopped" }>;
@@ -40,12 +53,85 @@ const MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "message.unlink",
 ]);
 
-/** The events after which a chat may be another person's than before, or be there at all. */
-export const CHANGES_WHOSE: ReadonlySet<string> = new Set([
-  "task.created",
-  "message.sent",
-  "turn.cancelled",
+/** What puts words or files into a chat that is there, or sends on what waits there. */
+const WRITES: ReadonlySet<string> = new Set([
+  "message.send",
+  "task.handTo",
+  "queued.send-now",
+  "queued.take-back",
+  "call.start",
+  "file.put.begin",
 ]);
+/** What starts a chat, or a routine with words of its own: anyone's but a device's that is nobody's. */
+const STARTS: ReadonlySet<string> = new Set([
+  "task.create",
+  "task.main.new",
+  "botTeam.chat",
+  "checkin.create",
+]);
+
+/** Someone, null for the original owner, as `viewer` is shown them. */
+const shownAs = (state: StateView, person: string | null, viewer: Viewer) =>
+  person === null ? theOwner(state, viewer) : shown(state, person, viewer);
+
+/** A device nobody marked and no person has. */
+const isNobodys = ({ owner, person }: Viewer): boolean => !owner && person === null;
+
+/** Why `viewer`'s words are refused in the chat; undefined where they may write. */
+export function cantWrite(
+  state: StateView,
+  viewer: Viewer,
+  taskId: string,
+  computer: string | undefined,
+): string | undefined {
+  if (state.task(taskId) === undefined || writesIn(state, viewer, taskId)) return undefined;
+  if (isNobodys(viewer)) return unmarkedWrites(computer);
+  return notTheirChat(shownAs(state, chatPerson(state, taskId), viewer));
+}
+
+/**
+ * With a team, why what a request would write is refused, for every role: words, files and work in a
+ * chat that isn't theirs, and what a routine that isn't theirs says, also by Undo of a bot's change
+ * to it, or Run now of it. A device that is nobody's is refused any other change too
+ * (`nobodysChange`). `computer` is the bots' own, for such a device. Undefined for any other, and
+ * for what isn't there.
+ */
+export function notWritten(
+  state: StateView,
+  viewer: Viewer,
+  kind: string,
+  payload: Payload,
+  computer: string | undefined,
+): string | undefined {
+  if (!state.team()) return undefined;
+  if (STARTS.has(kind)) {
+    if (isNobodys(viewer)) return unmarkedWrites(computer);
+    if (typeof payload.taskId !== "string") return undefined;
+    return cantWrite(state, viewer, payload.taskId, computer);
+  }
+  if (WRITES.has(kind)) {
+    const taskId = MESSAGE_KINDS.has(kind)
+      ? state.message(String(payload.messageId))?.taskId
+      : String(payload.taskId);
+    return taskId === undefined ? undefined : cantWrite(state, viewer, taskId, computer);
+  }
+  const other =
+    isNobodys(viewer) && nobodysChange(state, kind, payload)
+      ? unmarkedChanges(computer)
+      : undefined;
+  const given = kind === "checkin.line.undo" ? wordsPutBack(state, payload.messageId) : payload;
+  const runs = kind === "checkin.run";
+  if (given === undefined || (!runs && kind !== "checkin.update" && given === payload))
+    return other;
+  const checkIn = state.checkIn(String(given.checkInId));
+  if (checkIn === undefined) return other;
+  if (!runs && reworded(checkIn, given).length === 0) return other;
+  const whose = routinePerson(state, checkIn);
+  if (isTheirs(viewer, whose)) return undefined;
+  return isNobodys(viewer)
+    ? unmarkedWrites(computer)
+    : notTheirRoutine(shownAs(state, whose, viewer));
+}
 
 /** Whether a message is the person's own, by the rule its mark goes by (`whoseMessages`). */
 const isOwn = (state: StateView, messageId: string, person: string | null): boolean =>
@@ -98,8 +184,31 @@ export function notTheirs(
   }
   if (!Object.hasOwn(CHAT_KINDS, kind)) return undefined;
   const taskId = String(payload.taskId);
-  if (state.task(taskId) === undefined || state.ownChats(person).has(taskId)) return undefined;
+  if (state.task(taskId) === undefined || chatPerson(state, taskId) === person) return undefined;
   return only(CHAT_KINDS[kind]!(payload));
+}
+
+/**
+ * Whether a request would change something a device that is nobody's may not: it reads, may stop what
+ * is under way, as anyone may, and is left `NOBODYS_KINDS`. A Stop that would take back someone's
+ * waiting message is one, as for a Member. A card's answer is the server's to refuse (`maySettle`).
+ */
+function nobodysChange(state: StateView, kind: string, payload: Payload): boolean {
+  if (kind === "turn.stop" || kind === "botTeam.stop")
+    return notTheirs(state, null, kind, payload) !== undefined;
+  return kind !== "request.answer" && kind !== "request.skip" && !NOBODYS_KINDS.has(kind);
+}
+
+/** A routine as `viewer` is told of it, with a team: whose it is when its words aren't theirs. */
+export function routineFor<T extends { id: string }>(
+  state: StateView,
+  routine: T,
+  viewer: Viewer,
+): T {
+  const person = routinePerson(state, routine);
+  if (isTheirs(viewer, person)) return routine;
+  const whose = isNobodys(viewer) ? undefined : shownAs(state, person, viewer);
+  return { ...routine, cantReword: true as const, ...(whose && { whose }) };
 }
 
 /** Whether a file that waits to be sent is the viewer's to see (`waitsFor`). */
@@ -144,8 +253,8 @@ export function whoseRoutine(
   { id, enabled, changeId }: Pick<ShownCheckIn, "id" | "enabled" | "changeId">,
   viewer: Viewer,
 ): Pick<ShownCheckIn, "person" | "nobodys" | "offWith"> {
-  const { person } = state.checkInSpeaker(id);
-  if (person === null || person === SEVERAL) return viewer.owner ? { nobodys: true } : {};
+  const person = state.checkInFrom(id);
+  if (person === null) return viewer.owner ? { nobodys: true } : {};
   if (person === state.ownerPerson()) return {};
   const theirs = shown(state, person, viewer);
   const off = !enabled && changeId?.startsWith(REMOVED_WITH) === true;
@@ -203,16 +312,32 @@ export function hitsFor<T extends { messageId: string }>(
   });
 }
 
-/** What a Member's app is told it can't do with a chat. */
-export const chatFor = <T extends Task>(task: T, own: ReadonlySet<string>): T => ({
-  ...task,
-  ...(!own.has(task.id) && { cantChange: true as const }),
-  cantDelete: true as const,
-});
+/**
+ * A chat as `viewer` is told of it, with a team: whose it is when they can't write there, and what a
+ * Member, or a device that is nobody's, can't do with it. `from` is who started each chat (`StateView.chatsFrom`).
+ */
+export function chatFor<T extends Task>(
+  state: StateView,
+  task: T,
+  viewer: Viewer,
+  from: ReadonlyMap<string, string>,
+): T {
+  const person = stillHere(state, from.get(task.id));
+  const own = isTheirs(viewer, person);
+  const nobodys = isNobodys(viewer);
+  const member = viewer.standing === "member";
+  const whose = own || nobodys ? undefined : shownAs(state, person, viewer);
+  return {
+    ...task,
+    ...(!own && { cantWrite: true as const, ...(whose && { whose }) }),
+    ...((member || nobodys) && !own && { cantChange: true as const }),
+    ...((member || nobodys) && { cantDelete: true as const }),
+  };
+}
 
 /**
- * With a team, whose each of these messages of people is, by its id, and to a Member whether they
- * can't change it.
+ * With a team, whose each of these messages of people is, by its id, and to a Member, or a device
+ * that is nobody's, whether they can't change it.
  */
 export function whoseMessages(
   state: StateView,
@@ -230,7 +355,9 @@ export function whoseMessages(
     messageIds.map((id) => {
       const { person = null, sender } = writers.get(id) ?? {};
       const from = names.get(sender);
-      const cant = viewer.standing === "member" && (person === null || person !== viewer.person);
+      const cant =
+        isNobodys(viewer) ||
+        (viewer.standing === "member" && (person === null || person !== viewer.person));
       return [id, { ...(from && { from }), ...(cant && { cantChange: true }) }];
     }),
   );

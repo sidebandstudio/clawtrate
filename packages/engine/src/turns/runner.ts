@@ -2500,9 +2500,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         } else turn.waits.delete(requestId);
         noteWait(turn);
       },
-      // Not on a machine bots work on, whose adapter asks there, nor for a program that never asks
-      // first. The session is told the tools from the grant, so one of the two always asks.
-      asks: !elsewhere && !ownPermissions,
+      // Wherever the session runs, but not for a program that never asks first, by this engine's own
+      // adapter of its kind. The session is told the tools from the grant, so one of the two asks.
+      asks: proves?.ownPermissions !== true,
       ...(elsewhere && bot.askFirst !== undefined && { askFirst: bot.askFirst }),
       asksChanges: opensAsking(bot),
       ...(bot.forWork !== undefined && { work: true }),
@@ -2552,12 +2552,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       // Its program reaches the engine's tools before it can call one: until a request has come with
       // the session's token, or once another server has the name, its program's calls are asked about.
-      ...(granted?.asks && {
-        engineAsks: {
-          tools: granted.asks,
-          own: () => granted.heard?.() === true && held?.shadowed !== true,
-        },
-      }),
+      // One on a machine bots work on is told only if its bot asks: else that machine's limit decides.
+      ...(granted?.asks &&
+        (!elsewhere || bot.permissions === "ask") && {
+          engineAsks: {
+            tools: granted.asks,
+            own: () => granted.heard?.() === true && held?.shadowed !== true,
+          },
+        }),
       ...(secrets.length === 0 ? {} : { secrets }),
       signal: turn.opening.signal,
     };

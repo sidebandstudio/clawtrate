@@ -5,6 +5,7 @@ import type * as nodeFs from "node:fs";
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -1372,6 +1373,188 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await routinesOf(at.home.me, botId)).toEqual([{ name: "Morning", enabled: true }]);
   });
 
+  /** A move of Wren that stopped just before this computer kept its drop, its folder `gone` or not. */
+  async function stoppedBeforeDrop(at: At, gone: boolean) {
+    let folder = "";
+    const link = at.startLink({
+      ...at.mac.running.own!,
+      drop: async (botId, to) => {
+        folder = to;
+        if (gone) renameSync(join(at.macHome, "bots", botId), to);
+        return "Stopped.";
+      },
+    });
+    await at.allowed();
+    await expect(link.running.move([at.wren])).rejects.toThrow("Stopped.");
+    link.stop();
+    await link.running.done;
+    await at.unlinked();
+    if (gone) await at.restartMac();
+    const [landing] = await wrenAtHome(at);
+    return { id: landing!.id, folder };
+  }
+
+  it.each(["removed", "deleted"])(
+    "#2531: a move that stopped starts again from the bot's own folder and brings all of it, also with what came first %s at home",
+    async (how) => {
+      const at = await thisComputerAndHome({ joined: true });
+      const { id, folder } = await stoppedBeforeDrop(at, true);
+      expect(readFileSync(join(folder, "MEMORY.md"), "utf8")).toContain("The launch is on Friday.");
+      expect(await command(at.home.me, "bot.remove", { botId: id })).toMatchObject({ ok: true });
+      await settle(async () =>
+        expect(await wrenAtHome(at)).toMatchObject([{ id, status: "removed" }]),
+      );
+      if (how !== "removed") {
+        expect(await command(at.home.me, "bot.purge", { botId: id })).toMatchObject({ ok: true });
+        await settle(async () => expect(await wrenAtHome(at)).toEqual([]));
+      }
+
+      const moved = await movedHome(at);
+      const { botId } = moved;
+      const memory = await ask(at.home.me, "read", "bot.file", { botId, name: "MEMORY.md" });
+      expect((memory.value as Frame).text).toContain("The launch is on Friday.");
+      expect(await messagesOf(at.home.me, moved.tasks.find((task) => task.isMain)!.id)).toEqual([
+        { role: "person", text: "Remember the plan." },
+        { role: "bot", text: "Noted." },
+      ]);
+      expect(await routinesOf(at.home.me, botId)).toEqual([{ name: "Morning", enabled: true }]);
+      expect(readFileSync(join(moved.folder, "notes.txt"), "utf8")).toBe("Draft.");
+      expect(existsSync(join(at.macHome, "bots", at.wren))).toBe(false);
+    },
+  );
+
+  it("#2531: a bot with no folder to send from isn't made at home, and a folder that isn't its own stays where it is", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { id, folder } = await stoppedBeforeDrop(at, true);
+    await command(at.home.me, "bot.remove", { botId: id });
+    await settle(async () =>
+      expect(await wrenAtHome(at)).toMatchObject([{ id, status: "removed" }]),
+    );
+    const settings = join(folder, "bot.json");
+    const bot = JSON.parse(readFileSync(settings, "utf8")) as { createdAt: number };
+    writeFileSync(settings, JSON.stringify({ ...bot, createdAt: bot.createdAt - 1 }));
+
+    const link = at.startLink();
+    await at.allowed();
+    await expect(link.running.move([at.wren])).rejects.toThrow(FOLDER_GONE);
+    expect(await wrenAtHome(at)).toMatchObject([{ id, status: "removed" }]);
+    expect(readFileSync(join(folder, "MEMORY.md"), "utf8")).toContain("The launch is on Friday.");
+  });
+
+  it("#2531: a bot that arrived there before, moved again from this computer as it stood before that move, stays here whole", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const before = join(tempDir("move-before-"), "home");
+    await at.restartMac(() => cpSync(at.macHome, before, { recursive: true }));
+    const { botId, folder, link } = await movedHome(at);
+    link.stop();
+    await link.running.done;
+    await at.unlinked();
+    rmSync(folder, { recursive: true });
+    await at.restartMac(() => {
+      rmSync(at.macHome, { recursive: true });
+      cpSync(before, at.macHome, { recursive: true });
+    });
+    await stillHere(at);
+
+    const again = at.startLink();
+    await at.allowed();
+    await expect(again.running.move([at.wren])).rejects.toThrow(MOVE_NOT_TAKEN);
+    await stillHere(at);
+    expect(existsSync(folder)).toBe(false);
+    expect(await wrenAtHome(at)).toMatchObject([{ id: botId, worksOn: at.machineId }]);
+  });
+
+  it("#2531: no subscription is chosen for a bot still arriving, which can be deleted, or moved to the end", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await settle(async () =>
+      expect((await shellNow(at.home.me)).subscriptions).toContainEqual(
+        expect.objectContaining({ id: "codex", state: "ready" }),
+      ),
+    );
+    const { id: botId } = await stoppedBeforeDrop(at, false);
+    const refused = { ok: false, reason: "Finish moving it, or delete it." };
+    const chosen = { botId, subscription: "codex" };
+    for (const [kind, payload] of [
+      ["bot.update", chosen],
+      ["bot.update", { ...chosen, agent: "codex", model: null, effort: null }],
+      ["bot.relocate", { ...chosen, worksOn: null }],
+      ["bot.relocate", { ...chosen, worksOn: at.machineId }],
+    ] as const) {
+      expect(await command(at.home.me, kind, payload), kind).toMatchObject(refused);
+    }
+    expect(await wrenAtHome(at)).toMatchObject([{ id: botId, needsSubscription: true }]);
+
+    expect(await command(at.home.me, "bot.remove", { botId })).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await wrenAtHome(at)).toMatchObject([{ id: botId, status: "removed" }]),
+    );
+    expect(await command(at.home.me, "bot.restore", { botId })).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await wrenAtHome(at)).toMatchObject([{ id: botId, status: "ready" }]),
+    );
+    expect(await command(at.home.me, "bot.update", chosen)).toMatchObject(refused);
+    expect((await movedHome(at)).botId).toBe(botId);
+    expect(await wrenAtHome(at)).toMatchObject([{ id: botId, worksOn: at.machineId }]);
+  });
+
+  it("#2531: a bot still arriving runs nothing at home after a restart, whatever was chosen for it or waits there, and its move can be finished", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { id: botId } = await stoppedBeforeDrop(at, false);
+    const { id: taskId } = await mainOf(at, botId);
+    const { port } = at.home.running;
+    await at.home.running.close();
+    // As a subscription chosen before, with a message that waits.
+    const db = new DatabaseSync(join(at.homeHome, "record.sqlite"));
+    db.prepare("UPDATE bots SET subscription_chosen = 1 WHERE id = ?").run(botId);
+    db.prepare(
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal)
+       VALUES ('waits', ?, 'person', 'Go.', 'sent', 'waiting', 1, 99)`,
+    ).run(taskId);
+    db.prepare(
+      `INSERT INTO turns (id, task_id, message_id, status, created_at)
+       VALUES ('waiting', ?, 'waits', 'queued', 1)`,
+    ).run(taskId);
+    db.close();
+    const opened: OpenSessionInput[] = [];
+    const again = await startEngine({
+      home: at.homeHome,
+      ownerSecret: SECRET,
+      agents: new Map([["codex", answering("Noted.", opened)]]),
+      env: {},
+      remoteTurns: true,
+      port,
+    });
+    onTestFinished(() => again.close());
+    const me = await owner(port);
+
+    const why = { ok: false, reason: noSubscriptionLine("Wren") };
+    await settle(async () =>
+      expect((await snapshot(me, taskId)).turns).toContainEqual(
+        expect.objectContaining({ id: "waiting", status: "stopped" }),
+      ),
+    );
+    expect(await command(me, "message.send", { taskId, text: "Hi" })).toMatchObject(why);
+    expect(await command(me, "task.create", { botId, title: "", text: "Hi" })).toMatchObject(why);
+    const listed = (await ask(me, "read", "checkins.list", { botId })).value as {
+      checkIns: { id: string }[];
+    };
+    const run = { checkInId: listed.checkIns[0]!.id };
+    expect(await command(me, "checkin.run", run)).toMatchObject(why);
+    expect(opened).toEqual([]);
+
+    const link = at.startLink();
+    await settle(async () =>
+      expect(
+        await ask(me, "call", "machine.move.allow", { machineId: at.machineId, bots: 1 }),
+      ).toEqual({ value: null }),
+    );
+    expect(await link.running.move([at.wren])).toEqual([{ from: at.wren, botId }]);
+    const wren = (await shellNow(me)).bots.find((bot) => bot.id === botId);
+    expect(wren).toMatchObject({ worksOn: at.machineId });
+    expect(wren).not.toHaveProperty("needsSubscription");
+    expect(opened).toEqual([]);
+  });
+
   it("#4320: a rule set while a move that had stopped is finished goes with the bot, once it is moved again", async () => {
     const at = await thisComputerAndHome({ joined: true });
     // The bot's folder went in a try that stopped before this computer's engine kept the drop.
@@ -2568,9 +2751,16 @@ describe("moving this computer's bots from the app, on a link held only while th
       expect.objectContaining({ name: "Otto", worksOn: at.machineId }),
     );
     expect(await routinesOf(at.home.me, wren)).toEqual([{ name: "Morning", enabled: false }]);
-    expect(
-      await command(at.home.me, "bot.update", { botId: wren, subscription: "codex" }),
-    ).toMatchObject({ ok: true });
+    // This computer leaves that home, whose bot then waits for no move.
+    const chosen = { botId: wren, subscription: "codex" };
+    expect(await command(at.home.me, "bot.update", chosen)).toMatchObject({
+      ok: false,
+      reason: "Finish moving it, or delete it.",
+    });
+    expect(await ask(at.home.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
+      value: null,
+    });
+    expect(await command(at.home.me, "bot.update", chosen)).toMatchObject({ ok: true });
     const listed = (await ask(at.home.me, "read", "checkins.list", { botId: wren })).value as {
       checkIns: { id: string }[];
     };

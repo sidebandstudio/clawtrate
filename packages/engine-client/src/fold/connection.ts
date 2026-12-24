@@ -121,7 +121,10 @@ export function welcomed(
     libraryOwn: frame.libraryOwn === true,
     canAnswer: operate,
     canApprove: operate,
-    canManage: frame.scopes.includes("manage"),
+    // On the same engine it only reads until the shell says otherwise, so nothing shows in between.
+    canManage:
+      frame.scopes.includes("manage") &&
+      !(connection.onlyReads === true && connection.gatewayId === frame.engineId),
     error: null,
     retryAt: null,
     connectedAt: now,

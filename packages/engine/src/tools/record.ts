@@ -47,7 +47,8 @@ import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { copyFiles, newFiles, type NamedFile } from "./put.ts";
 import { chatNoteEvents } from "../turns/chat-note.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
-import { carried, chatOfTurn, speakerColumns } from "../turns/speaker.ts";
+import { chatPerson, NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
+import { carried, chatOfTurn, forRoutine, speakerColumns, turnPerson } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
 
 /**
@@ -386,6 +387,7 @@ const WRITE_REFUSED = {
   retrying:
     "That task is waiting to run again after a plan's limit, so nothing can be sent to it now.",
   stopped: "This turn was stopped, so it sends nothing.",
+  someoneElses: "That task is someone else's, so you can't send to it here. Say so in your reply.",
 };
 
 /** A command that changes nothing. */
@@ -792,6 +794,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (target.botId !== botId) return { refused: WRITE_REFUSED.otherBot };
     if (target.id === source.taskId) return { refused: WRITE_REFUSED.here };
     if (!startedWithTool(state, target)) return { refused: WRITE_REFUSED.notStarted };
+    // With a team, only into a chat of the person whose words this turn has.
+    if (state.team() && turnPerson(state, source.id) !== chatPerson(state, target.id))
+      return { refused: WRITE_REFUSED.someoneElses };
     if (target.archivedAt !== null) return { refused: WRITE_REFUSED.archived };
     if (source.status !== "running" || source.stopRequested) {
       return { refused: WRITE_REFUSED.stopped };
@@ -895,9 +900,14 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       chainDepth: depth,
       askedFor: personBegan(state, state.runningTurn(task.id)),
     };
-    // Its runs carry the words of the turn that scheduled it.
-    const speaker = carried(state, turn?.id);
-    const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn, ...speaker } }];
+    // Its runs carry the words of the turn that scheduled it. With a team, it is made only where the
+    // turn's own words are the person's whose chat this is.
+    const speaker = forRoutine(state, turn?.id);
+    if (state.team() && turnPerson(state, turn?.id) !== chatPerson(state, task.id))
+      return { refused: speaker?.several === true ? RUN_READ_OTHERS : NOT_MANAGING };
+    const events: NewEvent[] = [
+      { kind: "checkin.created", payload: { checkIn, ...(speaker && { speaker }) } },
+    ];
     const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
     const line =
       `${bot.name} scheduled the routine "${checkIn.name}", ${howOften(schedule)}` +

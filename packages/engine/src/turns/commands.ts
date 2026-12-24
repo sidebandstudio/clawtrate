@@ -236,8 +236,9 @@ const text = (command: Command, key: string): string | undefined => {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 };
 
+/** The ordinal after the task's newest message, found by its index without reading the messages. */
 export const nextOrdinal = (state: StateView, taskId: string): number =>
-  (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
+  state.lastOrdinal(taskId) + 1;
 
 /** What starts a queued turn, in its task's lane. A turn runs inside the agent process, so it cannot outlive it. */
 const startOf = (taskId: string, turnId: string, messageId: string): NewEffect => ({
@@ -536,19 +537,16 @@ const keepsItsOwn = (request: AgentRequest, optionId: unknown): boolean =>
   request.action?.computer === undefined &&
   ALLOW_LASTING.has(optionId as string);
 
-function answerOf(command: Command, request: AgentRequest): Answer | undefined {
-  const given = command.payload.answer;
+function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
+  const given = payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
   const { optionId, text: said } = given as Record<string, unknown>;
   // An email goes only as approved: Send names the exact email by its digest. Never in words.
   const mail = request.action?.mail;
   if (mail !== undefined) {
-    if (command.payload.installClawtrate !== undefined || mail.state !== "waiting")
-      return undefined;
+    if (payload.installClawtrate !== undefined || mail.state !== "waiting") return undefined;
     if (optionId === DECLINE) return { optionId };
-    return optionId === MAIL_SEND && command.payload.digest === mail.digest
-      ? { optionId }
-      : undefined;
+    return optionId === MAIL_SEND && payload.digest === mail.digest ? { optionId } : undefined;
   }
   const offered = (id: unknown) => request.options.some((option) => option.id === id);
   // An older app can show the two Allow buttons without disclosing the installation.
@@ -560,17 +558,23 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
     if (once && optionId === "always_allow") return undefined;
     if (
       request.action.computer !== "consent" ||
-      command.payload.installClawtrate !== true ||
+      payload.installClawtrate !== true ||
       (optionId !== "allow_once" && optionId !== "always_allow")
     )
       return undefined;
-  } else if (command.payload.installClawtrate !== undefined) return undefined;
+  } else if (payload.installClawtrate !== undefined) return undefined;
   if (typeof optionId === "string" && offered(optionId)) {
     if (!keepsItsOwn(request, optionId)) return { optionId };
     const once = request.options.find((option) => ALLOW_ONCE.has(option.id));
     return once && { optionId: once.id };
   }
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
+}
+
+/** Whether an answer to the request would be kept as words, not as one of its options. */
+export function answersInWords(payload: Payload, request: AgentRequest): boolean {
+  const answer = answerOf(payload, request);
+  return answer !== undefined && "text" in answer;
 }
 
 // The effects below have no task, so they never wait behind the running turn, and do not die with
@@ -1702,7 +1706,7 @@ const PERSON: Record<string, Decider> = {
     const refused = refusedForWork(state, command, request);
     if (refused !== undefined) return { refused };
     if (request.stopAsking !== undefined) {
-      const given = answerOf(command, request);
+      const given = answerOf(command.payload, request);
       if (given === undefined || !("optionId" in given))
         return { refused: "That is not an answer to the question." };
       if ((command.payload.answer as { always?: unknown }).always !== undefined)
@@ -1714,7 +1718,7 @@ const PERSON: Record<string, Decider> = {
       if (always !== undefined) return { refused: NOT_FOR_GOOD };
       if (sends && command.payload.digest !== mail.digest) return { refused: MAIL_CHANGED };
     }
-    const answer = answerOf(command, request);
+    const answer = answerOf(command.payload, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
     const given = command.payload.answer as { optionId?: unknown; always?: unknown };
     // With a Member's words in the turn, or in real work, never one its program would go on using.
@@ -1800,9 +1804,16 @@ const PERSON: Record<string, Decider> = {
   },
 };
 
-/** A bot that came here from a machine bots work on with no subscription chosen here. */
-export const needsSubscription = (bot: Pick<BotRow, "worksOn" | "subscriptionChosen">): boolean =>
-  bot.worksOn === null && !bot.subscriptionChosen;
+/**
+ * A bot that came here from a machine bots work on with no subscription chosen here, or one still
+ * arriving, whatever was chosen for it.
+ */
+export const needsSubscription = (
+  bot: Pick<BotRow, "arriving" | "worksOn" | "subscriptionChosen">,
+): boolean => bot.arriving || (bot.worksOn === null && !bot.subscriptionChosen);
+
+/** Why no subscription is chosen for a bot whose move here hasn't ended. */
+export const STILL_ARRIVING = "Finish moving it, or delete it.";
 
 /** Why such a bot starts nothing: a message to it is refused, and a routine is skipped. */
 export const noSubscriptionLine = (name: string): string =>

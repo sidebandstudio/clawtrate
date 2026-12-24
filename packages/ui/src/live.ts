@@ -544,6 +544,8 @@ export function statusLineFor(
      */
     current?: boolean;
     interactive: boolean;
+    /** Another person's chat: their name, who alone answers a question there. */
+    whose?: string | undefined;
     reading?: ReadingContext | undefined;
     /** "Show commands" is off: the phrase says the kind of work (7.11). */
     quiet?: boolean;
@@ -575,10 +577,12 @@ export function statusLineFor(
     };
   } else if (run.state === "waiting" && !options.interactive) {
     // The gateway reports the wait, but this tier is not sent the card.
+    const asks = run.pendingCards.some((card) => card.kind === "question");
     view = {
       state: "thinking",
       badge: "blocked",
-      phrase: "Waiting for an answer",
+      phrase:
+        asks && options.whose ? `Waiting for ${options.whose}'s answer` : "Waiting for an answer",
       tone: "muted",
       startedAt: null,
       callId: null,

@@ -841,6 +841,7 @@ export function MachinePage({
   onGone,
   onClose,
   announce = null,
+  ownMark = false,
   phoneAsk,
   onPhoneAsked,
 }: {
@@ -864,6 +865,8 @@ export function MachinePage({
   onClose: () => void;
   /** Settings' announcer, for Paired devices and for what a press on its card did. */
   announce?: ((text: string) => void) | null;
+  /** Opened for this device's own row there (`OwnMark`). */
+  ownMark?: boolean;
   /** Settings › Your iPhone: press Connect a phone's Make a code (`usePressOnAsk`). */
   phoneAsk: number;
   onPhoneAsked: () => void;
@@ -1026,6 +1029,7 @@ export function MachinePage({
             live ? `${connection.gatewayId} ${connection.target} ${connection.hello}` : null
           }
           told={connection.marksTold}
+          opened={ownMark}
           announce={announce}
         />
       )}
@@ -1476,6 +1480,8 @@ type At =
        * the machine apart only where it has no id.
        */
       phone?: { ask: number; name: string };
+      /** Opened for this device's own row, which takes the keyboard. */
+      ownMark?: true;
     };
 
 /**
@@ -1490,6 +1496,7 @@ export function useEngineMachines({
   onClose,
   announce = null,
   initialMachine = null,
+  initialOwnMark = false,
   phoneAsk,
   onPhone,
   machineAsk = null,
@@ -1503,6 +1510,8 @@ export function useEngineMachines({
   announce?: ((text: string) => void) | null;
   /** Open directly on this machine's page when present in the list. */
   initialMachine?: Machine["kind"] | null;
+  /** Open on the page of the computer the bots live on, at this device's own row (`OwnMark`). */
+  initialOwnMark?: boolean;
   /** Your iPhone's presses, counted: each opens the bots' machine's page and its code. */
   phoneAsk: number;
   /** Your iPhone pressed on the list: Settings counts it. */
@@ -1562,6 +1571,12 @@ export function useEngineMachines({
     connection.status === "connected" &&
     botsElsewhere === true;
   const [removingWork, setRemovingWork] = useState(false);
+  const [toOwnMark, setToOwnMark] = useState(initialOwnMark);
+  if (toOwnMark) {
+    setToOwnMark(false);
+    const { kind, homeId } = machines.find((each) => each.current)!;
+    setAt({ page: "machine", kind, homeId, ownMark: true });
+  }
   const [phoneAsked, setPhoneAsked] = useState(phoneAsk);
   if (phoneAsked !== phoneAsk) {
     setPhoneAsked(phoneAsk);
@@ -1879,6 +1894,7 @@ export function useEngineMachines({
           onGone={onGone}
           onClose={onClose}
           announce={announce}
+          ownMark={page.ownMark === true}
           phoneAsk={page.phone?.ask ?? 0}
           onPhoneAsked={() => setAt({ page: "machine", kind: shown.kind, homeId: shown.homeId })}
         />

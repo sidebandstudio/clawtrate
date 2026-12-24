@@ -324,15 +324,16 @@ it("#3617: a change by nobody known names the device, by its name now or its las
   const { id } = e.db
     .prepare("SELECT id FROM devices WHERE person_id IS NULL AND owner_device = 0")
     .get() as { id: string };
-  await instructs(e, e.nobody, "Be kind.");
-  await e.ask(e.nobody, "command", "bot.update", { rules: { deny: ["web"] } });
+  const phone: From = { allowed: "manage", owner: false, device: id };
+  e.commit("bot.update", { botId: e.otto, permissions: "full" }, phone);
+  e.commit("bot.update", { botId: e.otto, rules: { deny: ["web"] } }, phone);
   await skill(e, e.kit, "invoices");
   const page = async () =>
     (await e.changes(e.me)).map(({ what, by, device }) => ({ what, by, device }));
   const from = (device: string) => [
     { what: "skill", by: { name: "kit" }, device: undefined },
     { what: "rules", by: undefined, device },
-    { what: "instructions", by: undefined, device },
+    { what: "asking", by: undefined, device },
   ];
   expect(await page()).toEqual(from("Phone"));
   e.record.deviceRows().rename(id, "Kitchen iPad");
@@ -359,7 +360,7 @@ it("#3617: the chat's line names a device only when all of it is from nobody kno
 
   rules(phone);
   rules(phone);
-  await instructs(e, e.nobody, "Be kind.");
+  e.commit("bot.update", { botId: e.otto, permissions: "full" }, phone);
   expect(line()).toMatchObject({ people: [], unknown: true, device: "Phone" });
   // The same thing from two devices, also when the first of them changed it last.
   rules(phone);
@@ -370,7 +371,8 @@ it("#3617: the chat's line names a device only when all of it is from nobody kno
   rules(phone);
   expect(line()).toMatchObject({ device: "Phone" });
   // Two things from two devices, and one of them from somebody known.
-  await instructs(e, e.nobody, "Be quick.");
+  e.commit("bot.update", { botId: e.otto, permissions: "ask" }, phone);
+  e.commit("bot.update", { botId: e.otto, permissions: "full" }, phone);
   rules({ ...phone, device: other });
   expect(line()).not.toHaveProperty("device");
   rules(phone);

@@ -1,5 +1,5 @@
 // Why the engine skipped a routine's run, as the routines the app lists and their runs carry it: the
-// engine keeps each run's kind of skip, and the app tells them apart.
+// engine keeps each run's kind of skip, and the app tells them apart. And whose words a routine has.
 import { WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { routineOf, runOf } from "../src/commands/routines.ts";
@@ -102,4 +102,21 @@ describe("#3537: why a run was skipped", () => {
       expect(() => structuredClone([routine, one])).not.toThrow();
     },
   );
+});
+
+describe("whose words a routine has, on an engine several people share", () => {
+  it("#3617: a routine says its words are another person's, and whose, only where the engine does", () => {
+    const whose = { name: "Sam" };
+    expect(routineOf({ ...checkIn, cantReword: true, whose } as never)).toMatchObject({
+      cantReword: true,
+      whose,
+    });
+    // On a device nobody marked, no one is named.
+    const nobodys = routineOf({ ...checkIn, cantReword: true } as never);
+    expect(nobodys.cantReword).toBe(true);
+    expect(nobodys).not.toHaveProperty("whose");
+    const own = routineOf(checkIn as never);
+    expect(own).not.toHaveProperty("cantReword");
+    expect(own).not.toHaveProperty("whose");
+  });
 });

@@ -261,7 +261,7 @@ export function useMemoryItems({
       <li className="b-note memory-item" key={item.id}>
         <MemoryText text={item.text} />
         <small>{memorySourceLine(item, names)}</small>
-        {canEdit && (
+        {canEdit && !item.cantChange && (
           <div className="b-actions">
             <button
               type="button"

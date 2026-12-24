@@ -46,6 +46,7 @@ import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { MessageWords } from "./MessageBoundary.tsx";
 import { NewerNote } from "./search/found.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
 import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
@@ -86,9 +87,12 @@ type MessageEnv = {
   taskKey: string;
   transcript: Transcript;
   botName: string;
-  /** The connection may write: reacting and replying are offered. */
+  /** This person may write in the chat: reacting and replying are offered. */
   canOperate: boolean;
-  /** They may react though they can't write in it: its bot takes none of their messages. */
+  /**
+   * They may react though they can't write in it: the chat is another person's, or its bot takes
+   * none of their messages.
+   */
   canReact?: boolean | undefined;
   /** Connected and caught up: a reply on its way is not waiting for a reconnect. */
   connected: boolean;
@@ -1371,6 +1375,7 @@ export function ThreadView({
     key: string,
   ) => {
     const role = item.role === "user" ? "user" : "assistant";
+    const inBubble = (words: ReactNode) => <div className="bubble">{words}</div>;
     return (
       <div
         className="thread-msg"
@@ -1383,17 +1388,13 @@ export function ThreadView({
         <p className="thread-author">
           {item.author ?? (role === "user" ? (sentBy(item.from) ?? "You") : env.botName)}
         </p>
-        {role === "user" ? (
-          <PersonText
-            text={item.text}
-            cut={item.cut}
-            bubble={(words) => <div className="bubble">{words}</div>}
-          />
-        ) : (
-          <div className="bubble">
-            <CutMarkdown text={item.text} cut={item.cut} role={role} />
-          </div>
-        )}
+        <MessageWords text={item.text} person={role === "user"} bubble={inBubble}>
+          {role === "user" ? (
+            <PersonText text={item.text} cut={item.cut} bubble={inBubble} />
+          ) : (
+            inBubble(<CutMarkdown text={item.text} cut={item.cut} role={role} />)
+          )}
+        </MessageWords>
         <CutNotice text={item.text} cut={item.cut} role={role} />
       </div>
     );
@@ -1459,7 +1460,7 @@ export function ThreadView({
                 key={message.id}
                 message={message}
                 by={namedAfter(message, pending[index - 1])}
-                closed={env.canReact === true && !env.canOperate}
+                closed={!env.canOperate}
                 machines={workMachines}
                 taskKey={env.taskKey}
                 stopping={stopping}

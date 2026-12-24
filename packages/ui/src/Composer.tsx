@@ -68,7 +68,18 @@ import { waitingComputer } from "./bots/works-on-words.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import { shownStamp } from "./stamp.ts";
-import { readDraft, writeDraft } from "./kept-drafts.ts";
+import {
+  draftAnew,
+  draftArrived,
+  isSecretDraft,
+  keptDraft,
+  letGoTyped,
+  markArrived,
+  moveKept,
+  readDraft,
+  unkeptDrafts,
+  writeDraft,
+} from "./kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf, type Attached } from "./kept-files.ts";
 import { onLinkWords, takeLinkWords } from "./link-words.ts";
 import { holdFiles, holdRecording } from "./unsent-here.ts";
@@ -150,6 +161,7 @@ import {
   readingSent,
   useReadingAsk,
 } from "./work/reading-ask.ts";
+import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
@@ -189,11 +201,15 @@ function writeDraftTasks(key: string, keys: string[]): void {
 /**
  * Where a stand-in's draft went once its conversation arrived (`followDraft`), by draft key: what
  * the stand-in's composer writes after that, an answer or a recognised word it was still waiting
- * for, goes there. A stand-in whose draft stayed apart, for one kept there already, has none.
+ * for, goes there. A stand-in whose draft stayed apart, for one kept there already, has none. While
+ * the browser's storage has no room for the move, it is the other way round: the arrived
+ * conversation's draft is the one kept at the stand-in.
  */
 const arrivedAt = new Map<string, string>();
 /** The draft key a write for `key` lands under now. */
-const draftHome = (key: string): string => arrivedAt.get(key) ?? key;
+export const draftHome = (key: string): string => arrivedAt.get(key) ?? key;
+/** The stand-ins whose conversation arrived in this window, each with that conversation's key. */
+const listedAs = new Map<string, string>();
 /**
  * The recording that waits for a draft while its composer isn't drawn. One at most, as the host
  * holds one.
@@ -215,10 +231,27 @@ const draftWritten = (key: string): void => {
 };
 
 /**
+ * Two drafts for one chat as one: the shown one's words, a blank line, then the other's. Words that
+ * are in both go in once, also where the other is the end of the shown one, typed on.
+ */
+function joined(shown: string, other: string): string {
+  if (other.trim() === "") return shown;
+  for (let at = 0; ;) {
+    const rest = shown.slice(at);
+    if (other.startsWith(rest)) return shown.slice(0, at) + other;
+    if (rest.startsWith(other) && /^\s/.test(rest.slice(other.length))) return shown;
+    const next = shown.indexOf("\n\n", at);
+    if (next < 0) return `${shown}\n\n${other}`;
+    at = next + 2;
+  }
+}
+
+/**
  * A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it under
  * its own id (#3784): what the stand-in's draft holds follows it there, its words, the bot they go
- * to, a chosen command, linked tasks, file names, files and passages, unless a draft is kept there
- * already. Nothing is sent. True when something moved.
+ * to, a chosen command, linked tasks, file names, files and passages. A draft kept there already
+ * stays first, and the stand-in's goes under it (`joined`). Nothing is sent. True when the box drawn
+ * for the stand-in shows what the conversation's holds now.
  */
 export function followDraft(
   scope: string | null,
@@ -226,35 +259,72 @@ export function followDraft(
   from: string,
   to: string,
 ): boolean {
-  const key = (task: string) => `${scope ?? ""}|${task}`;
-  const names = (task: string) => `clawtrate.draft-files.${key(task)}`;
-  const holds = (task: string) =>
-    readDraft(key(task)) !== "" ||
-    readDraftHandTo(key(task)) !== null ||
-    readDraftChips(key(task)).length > 0 ||
-    readDraftTasks(key(task)).length > 0 ||
-    keptFilesOf(scope, task).length > 0 ||
-    quotesKeptAt(gatewayId, task);
   if (from === to) return false;
-  const moving = holds(from) && !holds(to);
-  // From now on, what the stand-in's composer writes goes where its draft is: to the conversation
-  // that arrived, unless that keeps a draft of its own and the stand-in's stays apart.
-  if (moving || !holds(from)) arrivedAt.set(key(from), key(to));
-  if (!moving) return false;
-  writeDraft(key(to), readDraft(key(from)));
-  writeDraft(key(from), "");
-  writeDraftHandTo(key(to), readDraftHandTo(key(from)));
-  writeDraftHandTo(key(from), null);
-  writeDraftChips(key(to), readDraftChips(key(from)));
-  writeDraftChips(key(from), []);
-  writeDraftTasks(key(to), readDraftTasks(key(from)));
-  writeDraftTasks(key(from), []);
-  writeDraftList(names(to), readDraftList(names(from)));
-  writeDraftList(names(from), []);
-  keepFiles(scope, to, keptFilesOf(scope, from));
+  const [was, now] = [`${scope ?? ""}|${from}`, `${scope ?? ""}|${to}`];
+  const draftAt = (key: string, task: string) => ({
+    text: readDraft(key),
+    handTo: readDraftHandTo(key),
+    chips: readDraftChips(key),
+    tasks: readDraftTasks(key),
+    names: readDraftList(`clawtrate.draft-files.${key}`),
+    files: keptFilesOf(scope, task),
+  });
+  // Passages are kept by their task, wherever the words are, and say nothing of where those go.
+  const holds = ({ text, handTo, chips, tasks, files }: ReturnType<typeof draftAt>) =>
+    text !== "" || handTo !== null || chips.length > 0 || tasks.length > 0 || files.length > 0;
+  // Left at the stand-in when storage had no room: tried again.
+  if (arrivedAt.get(now) === was) arrivedAt.delete(now);
+  listedAs.set(was, now);
+  const [box, there] = [draftAt(was, from), draftAt(now, to)];
+  // With what another window keeps there, unless storage didn't take this one's own.
+  if (!unkeptDrafts().has(now)) there.text = joined(there.text, keptDraft(now));
+  // Another window may have taken what is held here to the conversation already.
+  if (draftArrived(was) || !(holds(box) || quotesKeptAt(gatewayId, from))) {
+    letGoTyped(was);
+    arrivedAt.set(was, now);
+    moveQuotes(gatewayId, from, to);
+    return box.text !== "" && box.text === there.text;
+  }
+  const secret = isSecretDraft(was) || isSecretDraft(now);
+  // This window's words, and what another typed at the stand-in since.
+  const mine = { text: joined(box.text, keptDraft(was)), handTo: box.handTo };
+  if (holds(there)) {
+    markArrived(was);
+  } else if (!moveKept(was, now)) {
+    arrivedAt.delete(was);
+    arrivedAt.set(now, was);
+    // As one draft there, and in this window whatever storage does.
+    writeDraft(was, mine.text, secret);
+    writeDraftHandTo(was, box.handTo);
+    writeDraftChips(was, box.chips);
+    writeDraftTasks(was, box.tasks);
+    moveQuotes(gatewayId, from, to);
+    return mine.text === box.text;
+  }
+  arrivedAt.set(was, now);
+  // Taken away first: a full store has room for a draft once, not twice.
+  letGoTyped(was);
+  writeDraft(was, "");
+  writeDraftHandTo(was, null);
+  writeDraftChips(was, []);
+  writeDraftTasks(was, []);
+  writeDraftList(`clawtrate.draft-files.${was}`, []);
   keepFiles(scope, from, []);
+  const alone = there.text.trim() === "" && (mine.text.trim() !== "" || !there.handTo);
+  const both = givenBack(there, mine);
+  const text = alone ? mine.text : joined(both.refused, both.typed);
+  writeDraft(now, text, secret);
+  writeDraftHandTo(now, alone ? mine.handTo : both.handTo);
+  const added = box.chips.filter(
+    (chip) => !there.chips.some((each) => each.insert === chip.insert),
+  );
+  writeDraftChips(now, [...there.chips, ...added]);
+  writeDraftTasks(now, [...new Set([...there.tasks, ...box.tasks])]);
+  writeDraftList(`clawtrate.draft-files.${now}`, [...new Set([...there.names, ...box.names])]);
+  const files = box.files.filter((file) => !there.files.some((each) => each.key === file.key));
+  keepFiles(scope, to, [...there.files, ...files]);
   moveQuotes(gatewayId, from, to);
-  return true;
+  return text === box.text;
 }
 
 /**
@@ -270,6 +340,7 @@ export function keepTakenBack(
   const home = draftHome(`${scope ?? ""}|${place.taskKey}`);
   const taken = recalled(back.text);
   bringBack(place, taken.quotes, message.quotes);
+  draftAnew(home);
   const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
   const kept = givenBack({ text: taken.words, handTo: null }, typed);
   writeDraft(home, kept.typed.trim() ? `${kept.refused}\n\n${kept.typed}` : kept.refused);
@@ -641,8 +712,10 @@ export function Composer({
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
-  // A draft belongs to one task on one gateway.
-  const draftKey = `${gateway ?? ""}|${taskKey}`;
+  // A draft belongs to one task on one gateway, and stays where it was while storage has no room to
+  // follow its conversation (`followDraft`).
+  const draftKey = draftHome(`${gateway ?? ""}|${taskKey}`);
+  const draftTask = draftKey.slice(draftKey.indexOf("|") + 1);
   // The draft this composer holds now. A stand-in's composer stays as its conversation arrives and
   // its draft moves to the listed key (`followDraft`); one drawn again there leaves this one behind.
   // Either way, a write that comes after (an answered link check, a recognised word, a send put
@@ -651,15 +724,41 @@ export function Composer({
   useLayoutEffect(() => {
     draftNow.current = draftKey;
   }, [draftKey]);
+  // Whether this composer is still drawn: one that went (a stand-in's, its conversation arrived)
+  // changes the draft and its files where they are kept now, for the composer drawn there.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  /** Where a change made in this composer is kept: in its own box, it is a draft not decided yet. */
+  const homeToWrite = useCallback(() => {
+    const home = draftHome(draftNow.current);
+    if (here.current && home === draftNow.current) {
+      draftAnew(home);
+      listedAs.delete(home);
+    }
+    return home;
+  }, []);
   const [text, setTextState] = useState(() => readDraft(draftKey));
+  // The words in the box, for the words still being heard as it goes.
+  const boxNow = useRef(text);
+  useLayoutEffect(() => {
+    boxNow.current = text;
+  }, [text]);
   // What is typed answers a question whose answer is a secret: it stays in memory.
   const secretNow = useRef(false);
-  const setText = useCallback((next: string) => {
-    setTextState(next);
-    const home = draftHome(draftNow.current);
-    writeDraft(home, next, secretNow.current);
-    draftWritten(home);
-  }, []);
+  const setText = useCallback(
+    (next: string) => {
+      setTextState(next);
+      const home = homeToWrite();
+      writeDraft(home, next, secretNow.current);
+      draftWritten(home);
+    },
+    [homeToWrite],
+  );
   // A chip whose thread the engine refused to link, with its words, until it is removed or the
   // composer moves to another task.
   const [refusedLinks, setRefusedLinks] = useState<
@@ -669,30 +768,24 @@ export function Composer({
   // An engine draft's files stay with it while this composer is away (Settings, Routines, another
   // task, a reconnect), until they are sent or removed: in this window's memory, and those the
   // engine keeps also once the app was closed (`kept-files`).
-  const [files, setFiles] = useState<Attached[]>(() => keptFilesOf(gateway, taskKey));
-  useEffect(() => keepFiles(gateway, taskKey, files), [gateway, taskKey, files]);
-  // Whether this composer is still drawn: one that went (a stand-in's, its conversation arrived)
-  // changes the files where its draft is kept now, for the composer drawn there.
-  const here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
-    };
-  }, []);
-  const changeFiles = useCallback((change: (current: Attached[]) => Attached[]) => {
-    const home = draftHome(draftNow.current);
-    if (here.current && home === draftNow.current) return setFiles(change);
-    const at = home.indexOf("|");
-    const scope = home.slice(0, at);
-    const task = home.slice(at + 1);
-    keepFiles(scope, task, change(keptFilesOf(scope, task)));
-    draftWritten(`files:${home}`);
-  }, []);
+  const [files, setFiles] = useState<Attached[]>(() => keptFilesOf(gateway, draftTask));
+  useEffect(() => keepFiles(gateway, draftTask, files), [gateway, draftTask, files]);
+  const changeFiles = useCallback(
+    (change: (current: Attached[]) => Attached[]) => {
+      const home = homeToWrite();
+      if (here.current && home === draftNow.current) return setFiles(change);
+      const at = home.indexOf("|");
+      const scope = home.slice(0, at);
+      const task = home.slice(at + 1);
+      keepFiles(scope, task, change(keptFilesOf(scope, task)));
+      draftWritten(`files:${home}`);
+    },
+    [homeToWrite],
+  );
   // Files kept for this draft from elsewhere (a send put back by a composer that went) are drawn.
   useEffect(
-    () => onDraftWritten(`files:${draftKey}`, () => setFiles(keptFilesOf(gateway, taskKey))),
-    [draftKey, gateway, taskKey],
+    () => onDraftWritten(`files:${draftKey}`, () => setFiles(keptFilesOf(gateway, draftTask))),
+    [draftKey, gateway, draftTask],
   );
   // Files only added here live in this window: a restart asks first while any wait, also while this
   // composer is away and an engine draft's files are kept for its return. Those the engine keeps
@@ -700,8 +793,8 @@ export function Composer({
   const onlyHere = files.filter(isLostOnQuit).length;
   useEffect(() => {
     holdFiles(draftKey, onlyHere);
-    return () => holdFiles(draftKey, keptFilesOf(gateway, taskKey).filter(isLostOnQuit).length);
-  }, [draftKey, gateway, taskKey, onlyHere]);
+    return () => holdFiles(draftKey, keptFilesOf(gateway, draftTask).filter(isLostOnQuit).length);
+  }, [draftKey, gateway, draftTask, onlyHere]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
   // The task's session, once its history named one: a task that later takes this key is another.
   const sessionId = transcript?.sessionId || undefined;
@@ -741,19 +834,25 @@ export function Composer({
   // and written where it is now, as they are. A chip that still carries `attach` is a library skill
   // on its way onto the task.
   const [tokens, setTokensState] = useState(() => readDraftChips(draftKey));
-  const setTokens = useCallback((next: (current: readonly MenuRow[]) => readonly MenuRow[]) => {
-    const home = draftHome(draftNow.current);
-    writeDraftChips(home, next(readDraftChips(home)));
-    draftWritten(home);
-  }, []);
+  const setTokens = useCallback(
+    (next: (current: readonly MenuRow[]) => readonly MenuRow[]) => {
+      const home = homeToWrite();
+      writeDraftChips(home, next(readDraftChips(home)));
+      draftWritten(home);
+    },
+    [homeToWrite],
+  );
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
   const [handTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
-  const setHandTo = useCallback((next: HandTo | null) => {
-    const home = draftHome(draftNow.current);
-    writeDraftHandTo(home, next);
-    draftWritten(home);
-  }, []);
+  const setHandTo = useCallback(
+    (next: HandTo | null) => {
+      const home = homeToWrite();
+      writeDraftHandTo(home, next);
+      draftWritten(home);
+    },
+    [homeToWrite],
+  );
   const handToOffered = useClawtrateSelector((state) => state.connection.handTo === true);
   const bots = useClawtrateSelector((state) => state.bots);
   /** The library skill this composer attached to the task, for its line and Undo (F-071). */
@@ -838,11 +937,14 @@ export function Composer({
   const [taskKeys, setTaskKeysState] = useState(() => readDraftTasks(draftKey));
   // Written where the draft is now, read back by the composers drawn for it (this one among them),
   // also after this one has gone: a link answered once the stand-in's composer was drawn again.
-  const setTaskKeys = useCallback((next: (current: string[]) => string[]) => {
-    const home = draftHome(draftNow.current);
-    writeDraftTasks(home, next(readDraftTasks(home)));
-    draftWritten(home);
-  }, []);
+  const setTaskKeys = useCallback(
+    (next: (current: string[]) => string[]) => {
+      const home = homeToWrite();
+      writeDraftTasks(home, next(readDraftTasks(home)));
+      draftWritten(home);
+    },
+    [homeToWrite],
+  );
   // What is written for this draft from elsewhere is drawn here: its words, its bot, its chips and
   // its tasks.
   useEffect(() => {
@@ -1069,11 +1171,19 @@ export function Composer({
       const words = dictation.leave();
       const left = dictation.view();
       if (left.phase === "off" && left.kept)
-        keptRecording = { home: draftHome(now.current), line: left.kept };
+        // It waits for the conversation, also when the draft of its stand-in stayed apart.
+        keptRecording = { home: listedAs.get(now.current) ?? now.current, line: left.kept };
       if (!words) return;
       const home = draftHome(now.current);
-      const placed = placeWords(readDraft(home), at.current.start, at.current.end, words);
-      writeDraft(home, placed.text, secret.current);
+      // The box's own words may stand under others there now (`followDraft`): so do these.
+      const [draft, own] = [readDraft(home), boxNow.current];
+      const under = own !== "" && draft.endsWith(own) ? draft.length - own.length : 0;
+      const text =
+        draft === "" || under > 0 || draft === own
+          ? placeWords(draft, under + at.current.start, under + at.current.end, words).text
+          : joined(draft, words);
+      draftAnew(home);
+      writeDraft(home, text, secret.current);
       draftWritten(home);
     };
   }, [dictation]);
@@ -3066,6 +3176,12 @@ export function Composer({
                             mimeType={file.mimeType}
                             picture={file.picture}
                             opened={file.opened ?? null}
+                            onGone={() => {
+                              const title = ARTIFACT_WORDS.failed(file.name);
+                              // Said once, however often it is pressed.
+                              if (!notices.some((notice) => notice.title === title))
+                                onNotice({ title, reason: null });
+                            }}
                           >
                             <img
                               className="chip-preview"
@@ -3435,6 +3551,7 @@ export function ShelfRow({
   engine = false,
   offline = false,
   closed = false,
+  takesBack = true,
 }: {
   message: OutgoingMessage;
   /** With a team, someone else's name, over the first of their messages in a row. */
@@ -3457,6 +3574,8 @@ export function ShelfRow({
   engine?: boolean;
   /** The bot takes none of this person's messages: nothing sends one, now or again. */
   closed?: boolean;
+  /** False in another person's chat: a message there may be cancelled, never edited. */
+  takesBack?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
   act: (action: () => unknown) => void;
   /** Edit: the held message's words and files, held again, back where it was written. */
@@ -3467,7 +3586,7 @@ export function ShelfRow({
   const reasonId = useId();
   const steering = useRef(false);
   const recovery = useRef<HTMLButtonElement>(null);
-  const canEdit = engine ? !message.replyToId : message.status === "held";
+  const canEdit = takesBack && (engine ? !message.replyToId : message.status === "held");
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
   useLayoutEffect(() => {
     if (wait?.removed && steering.current) {

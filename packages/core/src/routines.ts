@@ -166,6 +166,13 @@ export type Routine = {
   reads?: BriefRead[];
   /** A brief's: where it goes. */
   deliver?: BriefDelivery;
+  /**
+   * On an engine several people share, its words are another person's: they can't be changed here,
+   * nor the routine run now.
+   */
+  cantReword?: true;
+  /** Whose it is, with `cantReword`; absent on a device that isn't marked as anyone's. */
+  whose?: { name?: string; owner?: true };
   /** Set from `started` until `finished` (`state.runningAtMs`). */
   runningAt: number | null;
   deleteAfterRun: boolean;
