@@ -9,6 +9,19 @@ const PHONE = SIZES.find((size) => size.phone)!;
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 const field = (page: Page) => reader(page).getByRole("textbox", { name: "Go to page" });
 
+async function openScans(page: Page) {
+  await openFixture(page, `scene=artifact-limits&${OTTO_DISK}&panel=closed`, "dark");
+  const opener = page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText("survey-scans.pdf", { exact: true }) })
+    .locator(".bot-file-open");
+  await opener.scrollIntoViewIfNeeded();
+  await opener.click();
+  await expect(reader(page).locator(".pdf-page[data-drawn]").first()).toBeVisible({
+    timeout: 20_000,
+  });
+}
+
 type Frames = { releaseFrames: () => void };
 /**
  * The page's animation frames wait from now until `releaseFrames`, so the zoom's key always comes
@@ -57,16 +70,7 @@ test.describe("pdf jump and zoom phone", () => {
   test("F-307: by keyboard: a jump past the preview, then the zoom's key at once, keeps its last page in the field and in view", async ({
     page,
   }) => {
-    await openFixture(page, `scene=artifact-limits&${OTTO_DISK}&panel=closed`, "dark");
-    const opener = page
-      .getByTestId("bot-file")
-      .filter({ has: page.getByText("survey-scans.pdf", { exact: true }) })
-      .locator(".bot-file-open");
-    await opener.scrollIntoViewIfNeeded();
-    await opener.click();
-    await expect(reader(page).locator(".pdf-page[data-drawn]").first()).toBeVisible({
-      timeout: 20_000,
-    });
+    await openScans(page);
     // Where it starts, at Fit: the first page shows and the last one doesn't.
     const level = reader(page).getByTestId("pdf-zoom-level");
     await expect(level).toHaveText("Fit");
@@ -88,5 +92,45 @@ test.describe("pdf jump and zoom phone", () => {
     await expect.poll(() => shown(page, 99)).toBeGreaterThan(0.5);
     expect(await shown(page, 0)).toBe(0);
     await expect(field(page)).toHaveValue("100");
+  });
+
+  test("#1597: a jump and a zoom in one task keep the page asked for", async ({ page }) => {
+    await openScans(page);
+    // Smaller, so the last pages all fit at the end and only the jump says which is meant.
+    await page.keyboard.press("ControlOrMeta+-");
+    await expect(reader(page).getByTestId("pdf-zoom-level")).not.toHaveText("Fit");
+    await field(page).fill("110");
+    await field(page).evaluate((input) => {
+      const press = (init: KeyboardEventInit) =>
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }),
+        );
+      press({ key: "Enter" });
+      press({ key: "=", ctrlKey: true });
+    });
+    await expect(field(page)).toHaveValue("100");
+    await settle(page);
+    await page.waitForTimeout(300);
+    await expect(field(page)).toHaveValue("100");
+  });
+
+  test("#1597: a window made taller keeps the page asked for in the field", async ({ page }) => {
+    await openScans(page);
+    await reader(page).getByTestId("pdf-scroll").focus();
+    await page.keyboard.press("ControlOrMeta+-");
+    await expect(reader(page).getByTestId("pdf-zoom-level")).not.toHaveText("Fit");
+    await field(page).fill("99");
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveValue("99");
+    await settle(page);
+    await page.setViewportSize({ width: PHONE.width, height: PHONE.height + 200 });
+    await settle(page);
+    await page.waitForTimeout(300);
+    await expect(field(page)).toHaveValue("99");
+    // The person scrolling on is what changes it.
+    await reader(page)
+      .getByTestId("pdf-scroll")
+      .evaluate((scroll) => (scroll.scrollTop = 0));
+    await expect(field(page)).toHaveValue("1");
   });
 });
