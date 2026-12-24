@@ -11,6 +11,8 @@ interface Way {
 export async function road() {
   let to: number | undefined;
   let state: "open" | "closed" | "silent" = "open";
+  /** How many more bytes pass to where it leads before it is silent; none is no limit. */
+  let left: number | undefined;
   const ways = new Set<Way>();
   const end = (way: Way): void => {
     ways.delete(way);
@@ -21,6 +23,14 @@ export async function road() {
   const closed = (way: Way): void => {
     if (state !== "silent") end(way);
   };
+  const silence = (): void => {
+    state = "silent";
+    left = undefined;
+    for (const { near, far } of ways) {
+      near.pause();
+      far?.pause();
+    }
+  };
   const carry = (way: Way): void => {
     if (to === undefined) return end(way);
     const far = connect(to, "127.0.0.1");
@@ -28,7 +38,10 @@ export async function road() {
     far.on("error", () => {});
     far.on("close", () => closed(way));
     far.on("data", (bytes) => way.near.write(bytes));
-    way.near.on("data", (bytes) => far.write(bytes));
+    way.near.on("data", (bytes: Buffer) => {
+      far.write(bytes);
+      if (left !== undefined && (left -= bytes.byteLength) <= 0) silence();
+    });
   };
   const server = createServer((near) => {
     const way: Way = { near, far: undefined };
@@ -56,13 +69,12 @@ export async function road() {
       for (const way of ways) end(way);
     },
     /** Nothing passes and nothing closes, as when a computer is out of reach. */
-    silence(): void {
-      state = "silent";
-      for (const { near, far } of ways) {
-        near.pause();
-        far?.pause();
-      }
+    silence,
+    /** The same, once `bytes` more have passed to where it leads. */
+    silenceAfter(bytes: number): void {
+      left = bytes;
     },
+    silent: (): boolean => state === "silent",
     /** What waited passes, and what closed meanwhile is heard. */
     open(): void {
       state = "open";
