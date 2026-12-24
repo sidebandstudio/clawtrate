@@ -616,7 +616,11 @@ describe("bringing bots over", () => {
     expect(tasksOf(e)).toEqual(first.tasks);
     expect(filesUnder(e.botsRoot)).toEqual(first.files);
     const kinds = e.record.eventsAfter(sequence).map((event) => event.kind);
-    expect(kinds).toEqual(["import.started", "import.ended"]);
+    // One that takes over a second also counts how far it is.
+    expect(kinds.filter((kind) => kind !== "import.counted")).toEqual([
+      "import.started",
+      "import.ended",
+    ]);
 
     // The source gains a chat, a message in an old chat and a skill; a file changes on each side.
     const db = new DatabaseSync(join(made.dir, "state.db"));
@@ -2474,7 +2478,10 @@ describe("a bot's main chat", () => {
     const sequence = e.record.shell().sequence;
     await importAll(e);
     const kinds = e.record.eventsAfter(sequence).map((each) => each.kind);
-    expect(kinds).toEqual(["import.started", "import.ended"]);
+    expect(kinds.filter((kind) => kind !== "import.counted")).toEqual([
+      "import.started",
+      "import.ended",
+    ]);
     expect(e.agent.started).toHaveLength(1);
     expect(treeHash(made.root)).toEqual(before);
   });
