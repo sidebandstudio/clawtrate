@@ -232,7 +232,10 @@ export function noticeName(text: string, max = MAX_NOTICE_LINE_CHARS): string | 
   return chars.length <= max ? line : `${chars.slice(0, max - 1).join("")}…`;
 }
 
-/** The event a task's move from `before` to `after` is, or null: one per move, none while it stays. */
+/**
+ * The event a task's move from `before` to `after` is, or null: one per move, none while it stays.
+ * In another person's chat only what waits for this one is (`waitingFor`), never how a run ended.
+ */
 export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   if (after.status === "waiting") {
     if (!after.waitingFor) return null;
@@ -244,6 +247,7 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
         : before.waitingFor === after.waitingFor;
     return same ? null : after.waitingFor;
   }
+  if (after.cantWrite) return null;
   if (after.status === "failed") return before.status === "failed" ? null : "failed";
   if (after.status === "done")
     return before.status === "running" || before.status === "waiting" ? "finished" : null;

@@ -3213,6 +3213,12 @@ export interface ShellTask extends Task {
    */
   asking?: ShellAsking;
   /**
+   * With a team, while it waits only for someone other than this connection's person. Its `status`
+   * is then `running` while its run goes on, else `idle`, with no `asking` and no `waitingFor`: an
+   * app from before this counts it as nothing that waits for them either.
+   */
+  waitsForOthers?: true;
+  /**
    * While it is `failed` because its latest run's machine disconnected before that run's end was
    * known (`machine-away`): a notification says only that.
    */

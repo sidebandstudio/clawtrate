@@ -2001,6 +2001,7 @@ const task = flagged<Task>()({
   cantChange: FLAG,
   cantDelete: FLAG,
   cantWrite: FLAG,
+  waitsForOthers: FLAG,
   whose: object<NonNullable<Task["whose"]>>()({ name: NAME, owner: FLAG }),
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */

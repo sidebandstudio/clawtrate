@@ -152,6 +152,8 @@ async function engine() {
   return {
     ...{ record, db, commit, done, chat, running, end, ask, routine, ran, peers, team },
     ...{ read, starts, schedules },
+    /** That person's app, connected anew, as a change of their role has it do. */
+    enter: (who: "noor" | "kit" | "sam") => enter(tokens[who]),
   };
 }
 
@@ -496,6 +498,130 @@ describe("#3617: a device nobody marked, with a team", () => {
       ["settings.set", { turnLimitMinutes: 30 }],
     ] as const)
       expect(await request(nobody, kind, payload), kind).toMatchObject({ ok: true });
+  });
+});
+
+describe("#3617: what waits in a chat, in each app's list", () => {
+  /** For whom the chat waits by each list, and for what: "question", "approval" or nobody there. */
+  const waits = async (peers: Partial<Record<Who | "marked", Peer>>, taskId: string) => {
+    const lists = await Promise.all(
+      Object.entries(peers).map(async ([who, peer]) => {
+        const task = (await shellOf(peer)).tasks.find(({ id }) => id === taskId)!;
+        const kind = (task.asking as { kind: string } | undefined)?.kind;
+        // For anyone else it is listed as going on, by an app from before it could wait for others too.
+        expect(task, who).toMatchObject(
+          kind === undefined
+            ? { status: "running", waitingFor: null, waitsForOthers: true }
+            : { status: "waiting", waitingFor: kind },
+        );
+        if (kind !== undefined) expect(task).not.toHaveProperty("waitsForOthers");
+        return [who, kind] as const;
+      }),
+    );
+    return Object.fromEntries(lists.map(([who, kind]) => [who, kind]));
+  };
+  const nobody = { me: undefined, marked: undefined, noor: undefined, kit: undefined };
+  const allowing = { me: "approval", marked: "approval", noor: "approval", kit: "approval" };
+
+  it("#3617: a question waits only for the person whose chat it is, and an approval for everyone who may allow it, also beside a question that isn't theirs", async () => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.sam), FROM.sam);
+    e.ask(turnId, "question");
+    expect(await waits(e.peers, taskId)).toEqual({ ...nobody, sam: "question", nobody: undefined });
+    e.ask(turnId, "approval");
+    expect(await waits(e.peers, taskId)).toEqual({
+      ...allowing,
+      sam: "question",
+      nobody: undefined,
+    });
+    // A Member's chat that waits for the owner alone waits for nothing of the Member's.
+    const other = e.running(e.chat(FROM.sam), FROM.sam);
+    e.ask(other.turnId, "approval");
+    expect(await waits(e.peers, other.taskId)).toEqual({
+      ...allowing,
+      sam: undefined,
+      nobody: undefined,
+    });
+    // Once Sam is removed, the question is the original owner's.
+    e.db.exec("UPDATE people SET removed_at = 5 WHERE id = 'sam'");
+    const { me, marked, kit } = e.peers;
+    expect(await waits({ me, marked, kit }, taskId)).toEqual({
+      me: "question",
+      marked: "question",
+      kit: "approval",
+    });
+  });
+
+  it("#3617: a question left from a run that is over leaves the chat idle for everyone else", async () => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.sam), FROM.sam);
+    e.ask(turnId, "question");
+    e.end(turnId);
+    const listed = async (peer: Peer) =>
+      (await shellOf(peer)).tasks.find(({ id }) => id === taskId);
+    expect(await listed(e.peers.sam)).toMatchObject({ status: "waiting", waitingFor: "question" });
+    for (const who of ["me", "kit"] as const) {
+      const task = await listed(e.peers[who]);
+      expect(task, who).toMatchObject({ status: "idle", waitingFor: null, waitsForOthers: true });
+      expect(task).not.toHaveProperty("asking");
+    }
+  });
+
+  it("#3617: a question still waits for the person whose chat it is once they are a Member, and says how to go on where its run can't take their answer", async () => {
+    const e = await engine();
+    e.team();
+    // Several people's words began it, with more than a Member's rights.
+    const { taskId, turnId } = e.starts(e.read(e.running(e.chat(FROM.kit), FROM.kit)), "bo");
+    const requestId = e.ask(turnId, "question");
+    const { me, kit, noor } = e.peers;
+    expect(await waits({ me, noor, kit }, taskId)).toEqual({
+      ...{ me: undefined, noor: undefined, kit: "question" },
+    });
+    e.done("person.role.set", { personId: "kit", role: "member" }, FROM.me);
+    const now = await e.enter("kit");
+    expect(await waits({ me, noor, kit: now }, taskId)).toEqual({
+      ...{ me: undefined, noor: undefined, kit: "question" },
+    });
+    const typed = { turnId, requestId, answer: { text: "Friday" } };
+    expect(await request(now, "request.answer", typed)).toMatchObject({
+      reason: RUN_TAKES_NO_ANSWER,
+    });
+    // What the refusal says to do is theirs to do.
+    expect(await request(now, "turn.stop", { turnId })).toMatchObject({ ok: true });
+  });
+
+  it("#3617: an open app is told at once that a removed person's question waits for the original owner", async () => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.sam), FROM.sam);
+    e.ask(turnId, "question");
+    const { me } = e.peers;
+    me.send({ t: "follow", stream: "shell" });
+    const listed = (waitsForOthers: boolean) => (frame: Frame) =>
+      frame.t === "shell" &&
+      (frame.tasks as Frame[]).some(
+        (task) => task.id === taskId && (task.waitsForOthers === true) === waitsForOthers,
+      );
+    await until(me, listed(true));
+    me.send({ t: "command", id: "gone", kind: "person.remove", payload: { personId: "sam" } });
+    const { tasks } = await until(me, listed(false));
+    expect((tasks as Frame[]).find(({ id }) => id === taskId)).toMatchObject({
+      ...{ status: "waiting", waitingFor: "question", asking: { kind: "question" } },
+    });
+  });
+
+  it("#3617: with one person on the engine it waits for every device", async () => {
+    const e = await engine();
+    const { taskId, turnId } = e.running(e.chat(FROM.me), FROM.me);
+    e.ask(turnId, "question");
+    const { me, marked, nobody } = e.peers;
+    expect(await waits({ me, marked, nobody }, taskId)).toEqual({
+      me: "question",
+      marked: "question",
+      nobody: "question",
+    });
   });
 });
 

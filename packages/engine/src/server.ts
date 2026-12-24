@@ -151,6 +151,7 @@ import type {
   ShellBot,
   ShellMachine,
   ShellServiceLinks,
+  ShellTask,
   ShellTunnel,
   Task,
   Turn,
@@ -917,9 +918,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               ...(member && { cantStartMain: true as const }),
             })),
         tasks: chatsFor(
-          told.map(({ waitsFor, teamChat, ...task }) => ({
+          waitsFor(told, viewer).map(({ waitsFor: machine, teamChat, ...task }) => ({
             ...task,
-            ...(managing && waitsFor !== undefined && { waitsFor }),
+            ...(managing && machine !== undefined && { waitsFor: machine }),
             ...(connection.botTeams && teamChat && { teamChat }),
           })),
           viewer,
@@ -1359,6 +1360,43 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         (computer === undefined || mayGrant(scopes, role, true)),
     };
   };
+  /**
+   * Whether a person is told of the open request, as one that waits for them: with a team, a question
+   * only the person whose chat it is, also one its run can't take from them now (`whyNotSettled`),
+   * as it is nobody else's; an approval everyone who may allow it; and one of real work only the
+   * person who sent it.
+   */
+  const tells = (
+    state: StateView,
+    request: AgentRequest,
+    { standing: role, owner, person }: Pick<Viewer, "standing" | "owner" | "person">,
+  ): boolean =>
+    !state.team() ||
+    ((request.kind === "question"
+      ? mayWrite(state, role, request.taskId, person)
+      : mayAnswer(state, role, request, person, true)) &&
+      takenInWork(state, request.turnId, owner ? state.ownerPerson() : person));
+  /**
+   * With a team, each waiting chat with the request it waits on for `viewer`, or, where all of them
+   * are for someone else, as it is but for them (`ShellTask.waitsForOthers`).
+   */
+  const waitsFor = (tasks: ShellTask[], viewer: Viewer): ShellTask[] =>
+    record.view((state) => {
+      if (!state.team()) return tasks;
+      return tasks.map((task) => {
+        if (task.asking === undefined) return task;
+        const theirs = (turnId: string, requestId: string): boolean => {
+          const request = state.request(turnId, requestId);
+          return request !== undefined && tells(state, request, viewer);
+        };
+        if (theirs(task.asking.turnId, task.asking.requestId)) return task;
+        const asking = state.askingFrom(task.id, theirs);
+        if (asking !== undefined) return { ...task, asking, waitingFor: asking.kind };
+        const { asking: others, ...rest } = task;
+        const status = others.live ? "running" : "idle";
+        return { ...rest, status, waitingFor: null, waitsForOthers: true as const };
+      });
+    });
   /** What a request says of people to `viewer`: who answered it, or who can now (`peopleOn`). */
   const peopleFor = (state: StateView, request: AgentRequest, viewer: Viewer) =>
     peopleOn(state, request, viewer, {
@@ -3322,16 +3360,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const { approval, request, ...shared } = moment;
       const now = clock.now();
       const allowed = targets.filter(({ id, scopes, choices }) => {
-        // On a team, an approval or a question goes only to those who may allow or answer it.
+        // On a team, an approval goes only to those who may allow it, and all else only to the
+        // person whose chat it is.
         const role = standing(scopes, id);
         if (role === "removed" || role === "unclaimed") return false;
         const person = devices.person(id);
-        const may = (state: StateView, asked: AgentRequest): boolean =>
-          mayAnswer(state, role, asked, person, true) &&
-          // One of real work, only to the person who sent it.
-          (role === undefined ||
-            takenInWork(state, asked.turnId, role === "original" ? state.ownerPerson() : person));
-        if (request && !record.view((state) => may(state, request))) return false;
+        const viewer = { standing: role, owner: isOwners(scopes, id), person };
+        const theirs = record.view((state) =>
+          request ? tells(state, request, viewer) : mayWrite(state, role, taskId, person),
+        );
+        if (!theirs) return false;
         return pushAllowed(choices, moment.kind, moment.botId, taskId, now);
       });
       const base = { ...shared, engineId: record.engineId, taskId };

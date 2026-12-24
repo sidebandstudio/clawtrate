@@ -850,6 +850,8 @@ export type Task = {
   cantDelete?: true;
   /** On an engine several people share, it is another person's chat: read here, never written in. */
   cantWrite?: true;
+  /** It waits only for someone else, and is listed as running or idle, as for them it is. */
+  waitsForOthers?: true;
   /** Whose chat it is, with `cantWrite`; absent on a device that isn't marked as anyone's. */
   whose?: { name?: string; owner?: true };
   /** Paths of fields cut to their bound. */
