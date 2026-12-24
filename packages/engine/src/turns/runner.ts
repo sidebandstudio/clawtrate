@@ -47,6 +47,7 @@ import {
 import {
   guardMark,
   ROUTINE_REPLY_NOTE,
+  routineRunNote,
   SPOKEN_NOTE,
   usableTimeZone,
   type Situation,
@@ -3154,6 +3155,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),
         note?.context,
+        checkInId === null
+          ? undefined
+          : routineRunNote(briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine"),
         personRoutine ? ROUTINE_REPLY_NOTE : undefined,
         accountsNote,
         spoken,

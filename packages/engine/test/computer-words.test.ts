@@ -100,6 +100,12 @@ it("#4747: the bot is told to pass on that Clawtrate isn't installed, and never 
   expect(COMPUTER_RULES).toContain("Never install, update, delete, move or open a copy yourself.");
 });
 
+it("#5347: the bot is told to ask before such a click in a routine's run too", () => {
+  expect(COMPUTER_RULES).toContain(
+    "ask them with ask_question, unless they already asked for exactly that. This is an approval: ask in a routine's run too.",
+  );
+});
+
 it("#4488: the bot is told of the background engine in the words the tool says", () => {
   expect(COMPUTER_RULES).toContain("If computer says the engine runs in the background,");
   expect(COMPUTER_RULES).not.toMatch(/this Mac/iu);
