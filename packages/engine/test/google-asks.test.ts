@@ -1080,6 +1080,29 @@ it("#5135: a draft that names no account is for the one with drafts on, beside o
   ]);
 });
 
+it("#5135: a call that names no account and that a rule refuses, with none open, is in Activity only where the bot has access", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  s.commit("bot.update", { botId: BOT, rules: { deny: ["mcp__clawtrate__read_calendar"] } });
+  const { call } = await s.chat();
+  // The bot was set up again since, so what it had on desk no longer counts.
+  s.db.exec("UPDATE bots SET grant_since = (SELECT MAX(since) + 1 FROM connection_grants)");
+  expect((await call("read_calendar", UNNAMED)).text).toMatch(/^Not allowed for this bot/);
+  expect(s.history()).toEqual([["calendar-read", "blocked"]]);
+  expect([s.history(CLUB), s.guesses()]).toEqual([[], []]);
+});
+
+it("#5135: with a team, a run that was only told which account to name can still read someone else's chat", async () => {
+  const s = await setup();
+  addPerson(s.db);
+  for (const address of [DESK, CLUB]) s.grant("calendar-read", "allow", address);
+  const sams = taskIdOf(createTask(s.record, randomUUID(), 4000));
+  s.send(sams, SAMS);
+  const { call } = await s.chat();
+  expect((await call("read_calendar", UNNAMED)).text).toContain(DESK);
+  expect(await call("read_task", { task_id: sams })).toMatchObject({ refused: false });
+});
+
 it("#5135: with a team, a run that read someone else's chat is told no address, whether it names no account or a wrong one", async () => {
   const s = await setup();
   addPerson(s.db);
