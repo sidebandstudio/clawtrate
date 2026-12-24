@@ -206,6 +206,40 @@ test.describe("what the host is told and what a notification opens", () => {
     await expect.poll(chat).toBe(DISK);
   });
 
+  test("#5276: a bot behind a file in the whole window or a dialog isn't on screen, and one behind only a menu is", async ({
+    page,
+  }) => {
+    const shown = async () => [(await stand(page))?.shownBot, await chatOnScreen(page)];
+    const OTTO = ["otto", "agent:otto:disk-space"];
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&notify=on`);
+    await expect.poll(shown).toEqual(OTTO);
+
+    // The person still reads the chat: nothing of it notifies them.
+    await page.locator(':is(.bot, .pin)[data-bot="otto"]').first().click({ button: "right" });
+    await expect(page.getByRole("menu")).toBeVisible();
+    await settle(page);
+    expect(await shown()).toEqual(OTTO);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+
+    await page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk-report.md", { exact: true }) })
+      .locator(".bot-file-open")
+      .click();
+    await page.getByTestId("artifact-wide").click();
+    await expect(page.locator("[data-covers-window]")).toHaveCount(1);
+    await expect.poll(shown).toEqual([null, null]);
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toEqual(OTTO);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(page.locator("dialog[open]")).toHaveCount(1);
+    await expect.poll(shown).toEqual([null, null]);
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toEqual(OTTO);
+  });
+
   test("F-207: choosing a notification opens that very task, only on the gateway it came from", async ({
     page,
   }) => {

@@ -299,8 +299,8 @@ export function listenTaskSaves(
 
 /**
  * The bot whose conversation is on screen, for the host's focus rule: none while Routines or a
- * failed conversation takes its place, while Settings covers the app, or while the one-pane
- * layout shows the list.
+ * failed conversation takes its place, while Settings, a file or a dialog covers it, or while the
+ * one-pane layout shows the list.
  */
 export function botOnScreen(view: {
   botId: string | null;

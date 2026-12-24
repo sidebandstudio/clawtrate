@@ -1583,20 +1583,9 @@ export function Shell({
     };
   }, []);
 
-  // System notifications (docs/design/notifications.md): the host is told which bot is on screen,
-  // so a focused window silences that bot alone, and a chosen notification opens its task here,
-  // on the gateway it came from, with its waiting card brought into view.
+  // System notifications (docs/design/notifications.md): a chosen one opens its task here, on the
+  // gateway it came from, with its waiting card brought into view.
   const notifyHost = useBridge().notifications;
-  const showingBot = botOnScreen({
-    botId: bot?.id ?? null,
-    conversationVisible,
-    covered: inert || settingsShown,
-    listShown: onePane && view === "list",
-  });
-  useEffect(() => {
-    notifyHost?.showing(showingBot);
-  }, [notifyHost, showingBot]);
-  useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
   const onCalling = useCallback(
     (key: string | null) => {
       setCalling(key);
@@ -2459,11 +2448,22 @@ export function Shell({
   );
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
-  // And which chat, so the host can say whether somebody is at it (#5276): none behind the Work
-  // pane as a drawer, a file in the whole window, or a dialog, also one a message opened.
-  const { chatOnScreen } = useBridge();
+  // The host is told which bot is on screen, so a focused window silences that bot alone, and which
+  // chat, so it can say whether somebody is at it (#5276). None is behind the Work pane as a drawer,
+  // a file in the whole window, or a dialog, also one a message opened.
   const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
-  const shownKey = showingBot === null || chatCovered ? null : taskKey;
+  const showingBot = botOnScreen({
+    botId: bot?.id ?? null,
+    conversationVisible,
+    covered: inert || settingsShown || chatCovered,
+    listShown: onePane && view === "list",
+  });
+  useEffect(() => {
+    notifyHost?.showing(showingBot);
+  }, [notifyHost, showingBot]);
+  useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
+  const { chatOnScreen } = useBridge();
+  const shownKey = showingBot === null ? null : taskKey;
   useEffect(() => {
     chatOnScreen?.(shownKey);
     return () => chatOnScreen?.(null);
