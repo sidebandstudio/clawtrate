@@ -1102,7 +1102,7 @@ describe("a wait for a yes", () => {
     };
     const link = engineLink(`127.0.0.1:${there.port}`, code, undefined, key);
     // While it waits, a link starts nothing.
-    expect(await runtime.connect(link)).toMatchObject({ kind: "failed", name: "This Mac" });
+    expect(await runtime.connect(link)).toMatchObject({ kind: "failed", name: "this Mac" });
     const cancel = { type: "backgroundEngineCancel" } as const;
     expect(await answerBackgroundEngineCommand(cancel, here, () => true)).toBe(true);
     expect(await answerBackgroundEngineCommand(cancel, here, () => true)).toBe(false);
@@ -2602,6 +2602,79 @@ describe("what the windows are told of this Mac's background engine", () => {
       "This Mac, while Clawtrate is open",
       "Studio desk",
     ]);
+  });
+
+  it("#5207: listed beside the app's own and in use, the background engine is This Mac in the list and this Mac inside a sentence", async () => {
+    const at = mac();
+    await ownWithABot(at);
+    const { owner, port, devices } = await background(at.home, { markTerminal: async () => "yes" });
+    await createBot(owner, "Otto");
+    // Another computer listed too, its session ended.
+    await sealedComputerStore(at.kept, fakeBox()).save({
+      host: "127.0.0.1:1",
+      device: { id: "d-1", token: "" },
+      name: "Attic",
+      current: false,
+      engineId: "00000000-0000-4000-8000-000000000000",
+    });
+    const started = await start(at);
+    const { runtime } = await withOwn(at, started, { background: started.here });
+    const machines = await withMachines({
+      computers: runtime,
+      transport: {} as Transport,
+      store: { load: async () => null, save: async () => true },
+      pkg: null,
+      deviceName: "Studio Mac",
+    });
+    onTestFinished(() => machines.close());
+    const { store } = machines.client;
+    const homes = await until(
+      store,
+      ({ botHomes }) => botHomes?.some((home) => home.thisMac && home.connected) && botHomes,
+    );
+    const mine = homes.find((home) => home.thisMac)!;
+    const names = () => {
+      const { botHomes, connection } = store.get();
+      return {
+        listed: botHomes!.find(({ id }) => id === mine.id)!.name,
+        other: connection.otherComputer!.name,
+        inside: connection.computer,
+      };
+    };
+    await machines.useBotHome(mine.id);
+    expect(names()).toEqual({ listed: "This Mac", other: "This Mac", inside: "this Mac" });
+    // Its code pasted on another computer's page: the answer is said inside a sentence.
+    const { code } = (await owner.call("device.code.create", {})) as { code: string };
+    const attic = homes.find((home) => home.name === "Attic")!;
+    expect(
+      await machines.connect(engineLink(`127.0.0.1:${port}`, code), undefined, attic.id),
+    ).toMatchObject({ kind: "another", name: "this Mac", listed: "This Mac" });
+    // Another device of the owner's, marked there while this app is one: said inside a sentence too.
+    const mark = async (client: EngineClient, deviceId: string) => {
+      const { code } = (await client.call("device.owner.ask", {})) as { code: string };
+      await owner.call("device.owner.set", { deviceId, ownerDevice: true, code });
+    };
+    const { client, self } = machines.devicesOn()!;
+    await mark(client, self!);
+    const made = (await owner.call("device.code.create", {})) as { code: string };
+    const laptop = createEngineClient({
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      pair: { code: made.code, name: "Laptop" },
+      onPaired() {},
+    });
+    onTestFinished(() => laptop.stop());
+    void laptop.connect({ url: `ws://127.0.0.1:${port}/ws` });
+    await connected(laptop);
+    await mark(laptop, (await devices()).find(({ name }) => name === "Laptop")!.id);
+    const marked = await until(store, (state) => state.deviceMarked);
+    expect(marked).toMatchObject({ name: "Laptop", computer: "this Mac" });
+    // A name the person gave it is the same everywhere.
+    expect(await machines.rename(mine.id, "Studio desk")).toEqual(RENAMED);
+    expect(names()).toEqual({
+      listed: "Studio desk",
+      other: "Studio desk",
+      inside: "Studio desk",
+    });
   });
 
   it("#4124: on the background engine this Mac is called this Mac, never by its network name", async () => {

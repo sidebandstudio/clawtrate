@@ -15,6 +15,7 @@ import {
   type ImportModelCheck,
   type SaveResult,
 } from "@clawtrate/core";
+import { otherInside } from "../computer-title.ts";
 import { accountName, type CopyOffer } from "./copy-words.ts";
 import { EFFORT_LABEL } from "./words.ts";
 
@@ -332,12 +333,14 @@ export const engineNoAccountLine = (name: string) =>
  */
 export function importUnavailable(
   offer: CopyOffer,
-  connection?: Pick<ConnectionState, "engine" | "otherComputer">,
+  connection?: Pick<ConnectionState, "engine" | "computer" | "otherComputer">,
 ): string | null {
   if (offer === "offline") {
     if (connection?.engine !== true)
       return "Not connected to the gateway. Importing a bot needs the connection.";
-    const other = connection.otherComputer?.current ? connection.otherComputer.name : null;
+    const other = connection.otherComputer?.current
+      ? otherInside(connection.otherComputer, connection.computer).name
+      : null;
     return `Not connected${other === null ? "" : ` to ${other}`}. Importing a bot needs the connection.`;
   }
   if (offer === "needs-admin") return "Importing a bot needs admin access.";

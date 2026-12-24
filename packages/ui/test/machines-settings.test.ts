@@ -632,6 +632,16 @@ describe("#3973: several computers over SSH", () => {
         "That code was for another Clawtrate, also called studio. It's connected again. This one still isn't.",
       );
     }
+    // This Mac's background engine, on the page of another computer that is called as it is listed
+    // or as a sentence has it; and on any other page.
+    const mine = { kind: "another", name: "this Mac", listed: "This Mac", was: "new" } as const;
+    for (const name of ["This Mac", "this Mac"])
+      expect(anotherLine(mine, name)).toBe(
+        `That code was for another Clawtrate, also called ${name}. It was added to the list. This one still isn't connected.`,
+      );
+    expect(anotherLine(mine, "studio")).toBe(
+      "That code was for this Mac, so this Mac was added. studio still isn't connected.",
+    );
   });
 
   it("#4269: a code for another computer that isn't connected yet never says it is", () => {

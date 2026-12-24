@@ -42,7 +42,6 @@ import {
 } from "../cards/context.tsx";
 import { readsOnly, QUESTION_WORDS, titleWords } from "../cards/question-draft.ts";
 import { QuestionCardView } from "../cards/QuestionCard.tsx";
-import { inside } from "../computer-title.ts";
 import { clockTime, longDay, rowTime, shortDay } from "../format.ts";
 import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, LinkIcon, ReplyIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -288,11 +287,7 @@ function Quote({ source, leaving }: { source: BriefSource; leaving: boolean }) {
           head: task.title,
           when: rowTime(task.updatedAt ?? null),
           words: task.missedRun
-            ? missedRunWords(
-                task.missedRun,
-                now,
-                inside(state.connection.computer ?? "this computer"),
-              )
+            ? missedRunWords(task.missedRun, now, state.connection.computer ?? "this computer")
             : task.preview,
           note: task.preview ? null : "Nothing in it yet.",
         }
