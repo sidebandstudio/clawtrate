@@ -790,6 +790,7 @@ function RowView({
             canLoad={files.canLoad}
             onOpen={files.onOpen}
             onScreen={onScreen}
+            onToggle={toggled}
           />
           {ringed}
         </View>

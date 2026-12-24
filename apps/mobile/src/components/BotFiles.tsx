@@ -497,6 +497,7 @@ export function BotFiles({
   onScreen,
   fill = false,
   onOpen,
+  onToggle,
 }: {
   taskKey: string;
   files: readonly BotAttachment[];
@@ -508,6 +509,8 @@ export function BotFiles({
   /** Each row takes the full width, as in a list of files, not under a message. */
   fill?: boolean;
   onOpen?: ((file: Attachment) => void) | undefined;
+  /** Told as the looked-at pictures open or close (`LookedAtPictures`). */
+  onToggle?: ((open: boolean) => void) | undefined;
 }) {
   const { shown, lookedAt } = fill ? { shown: files, lookedAt: [] } : splitBotFiles(files);
   const pictureKey = JSON.stringify([
@@ -553,6 +556,7 @@ export function BotFiles({
           drawnOn={drawnOn}
           canLoad={canLoad}
           onScreen={onScreen}
+          onToggle={onToggle}
         />
       )}
     </View>

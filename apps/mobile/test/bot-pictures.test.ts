@@ -15,7 +15,11 @@ import { said } from "./fixtures/run-model.ts";
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
 vi.mock("react-native", () => ({
-  AccessibilityInfo: { announceForAccessibility: () => {} },
+  AccessibilityInfo: {
+    announceForAccessibility: () => {},
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => false,
+  },
   Image: "Image",
   Text: "Text",
   View: "View",
@@ -29,7 +33,9 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("../src/components/MessageActions.tsx", () => ({}));
 vi.mock("../src/components/icons.tsx", () => ({
+  ChevronIcon: "ChevronIcon",
   CloseIcon: "CloseIcon",
+  EyeIcon: "EyeIcon",
   FileIcon: "FileIcon",
   ShareIcon: "ShareIcon",
 }));
@@ -193,6 +199,29 @@ it("#1936: Share in the picture viewer hands the share sheet the bytes drawn, na
   app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.noSheet));
   await act(async () => share().props.onPress({ nativeEvent: {} }));
   expect(host("picture-viewer-share-error").props.children).toBe(SHARE_WORDS.noSheet);
+});
+
+it("#1936: opening and closing the looked-at pictures tells the chat each time", async () => {
+  phone(vi.fn().mockResolvedValue(content));
+  const looked = said("assistant", "looked:0", [], {
+    pictures: [{ ...image, lookedAt: true, messageId: "looked" }],
+  });
+  const toggled = vi.fn();
+  await act(async () => {
+    tree = create(
+      createElement(BotFiles, {
+        taskKey: key,
+        drawnOn: stamp,
+        files: handedOverFiles(looked),
+        onScreen: true,
+        canLoad: true,
+        onToggle: toggled,
+      }),
+    );
+  });
+  await act(async () => host("looked-at").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("looked-at").props.onPress({ nativeEvent: {} }));
+  expect(toggled.mock.calls).toEqual([[true], [false]]);
 });
 
 it("F-535: the inline image receives bytes only after the device checks their dimensions and frames", async () => {

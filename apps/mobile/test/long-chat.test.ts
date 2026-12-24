@@ -897,6 +897,36 @@ describe("#55: a long chat while a reply streams", () => {
     expect(textOf(one(renderer, "reply-bar"))).toContain("Replying to Pip");
     client.stop();
   });
+  it("#1936: opening the looked-at pictures under the latest reply stops following the end", async () => {
+    const shot = { artifactId: "shot", name: "shot.png", mimeType: "image/png", sizeBytes: 10 };
+    const { client, renderer } = await opened({
+      items: [
+        user("u1", 1, "What does the page look like?"),
+        assistant("a1:1", 2, [words("It has a blue header.", "a1")], {
+          messageId: "a1",
+          files: [{ ...shot, messageId: "a1", sentAt: AT + 2000 }],
+        }),
+      ],
+      runs: [],
+    });
+    const list = () => one(renderer, "transcript");
+    await act(async () => {
+      list().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+      list().props.onContentSizeChange(390, 1000);
+      list().props.onScroll({
+        nativeEvent: {
+          contentOffset: { y: 300 },
+          contentSize: { height: 1000 },
+          layoutMeasurement: { height: 700 },
+        },
+      });
+    });
+    expect(list().props.maintainScrollAtEnd).toBe(true);
+    const files = renderer.root.find((node) => (node.type as unknown) === "BotFiles");
+    await act(async () => files.props.onToggle(true));
+    expect(list().props.maintainScrollAtEnd).toBe(false);
+    client.stop();
+  });
   it("reads the rows' order only for a row whose height changed while a reader's place can be returned to, not for each row's first layout", async () => {
     const items = Array.from({ length: 40 }, (_, i) =>
       i % 2 === 0

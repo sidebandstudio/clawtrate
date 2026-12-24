@@ -18,6 +18,7 @@ import { Txt } from "./ui.tsx";
 
 export function LookedAtPictures({
   pictures,
+  onToggle,
   ...props
 }: {
   pictures: readonly ChatPicture[];
@@ -25,6 +26,8 @@ export function LookedAtPictures({
   drawnOn: ShownStamp;
   canLoad: boolean;
   onScreen: boolean;
+  /** Told as it opens or closes, so the chat holds the reader's place. */
+  onToggle: ((open: boolean) => void) | undefined;
 }) {
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
@@ -54,6 +57,7 @@ export function LookedAtPictures({
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: "collapsed" }}
         onPress={() => {
+          onToggle?.(!open);
           setOpen(!open);
           if (reduce) return;
           progress.set(
