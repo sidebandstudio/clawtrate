@@ -274,19 +274,11 @@ describe("#5255: what a command is for, on iPhone", () => {
   it("#5255: a long reason is cut after three lines, and Details has all of it", async () => {
     const card = await drawn(runs(LONG), `${LONG}\n${COMMAND}`);
     expect(card.most("approval-reason")).toBe(3);
-    await card.laidOut("approval-reason", [
-      LONG.slice(0, 40),
-      LONG.slice(40, 80),
-      LONG.slice(80, 119),
-    ]);
+    expect(card.text("approval-reason-whole")).toBeUndefined();
     await card.details();
     expect(card.text("approval-reason-whole")).toBe(LONG);
+    expect(card.most("approval-reason-whole")).toBeUndefined();
     expect(card.text("approval-call")).toBe(COMMAND);
-    // A reason the three lines hold whole isn't said twice.
-    const short = await drawn(runs(REASON), `${REASON}\n${COMMAND}`);
-    await short.laidOut("approval-reason", [REASON]);
-    await short.details();
-    expect(short.text("approval-reason-whole")).toBeUndefined();
   });
 });
 

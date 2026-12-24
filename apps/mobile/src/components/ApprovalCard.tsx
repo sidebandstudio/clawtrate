@@ -95,8 +95,6 @@ export function ApprovalCard({
   const { client, send, redact } = useRuntime();
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
-  // Three lines of a command's reason show on the card; when they cut it, Details has all of it.
-  const [reasonCut, setReasonCut] = useState(false);
   const pending = useRef(false);
   const [busy, setBusy] = useState<ApprovalDecision | null>(null);
   if (card.action?.mail)
@@ -256,17 +254,7 @@ export function ApprovalCard({
       {webText && mono("approval-asked", webText)}
       {/* What a command is for comes before it, for whoever doesn't read code. */}
       {command && reason && (
-        <Txt
-          testID="approval-reason"
-          size={S["text-sm"]}
-          numberOfLines={3}
-          onTextLayout={({ nativeEvent: { lines } }) =>
-            setReasonCut(
-              lines.length >= 3 &&
-                lines.map((line) => line.text).join("").length < redact(reason).length,
-            )
-          }
-        >
+        <Txt testID="approval-reason" size={S["text-sm"]} numberOfLines={3}>
           {redact(reason)}
         </Txt>
       )}
@@ -294,7 +282,8 @@ export function ApprovalCard({
             // Its words line up with the card's text above.
             style={{ paddingHorizontal: 0 }}
           />
-          {details && reasonCut && reason && (
+          {/* The card shows three lines of a command's reason at most, as on the Mac: all of it is here. */}
+          {details && command && reason && (
             <Txt testID="approval-reason-whole" size={S["text-sm"]}>
               {redact(reason)}
             </Txt>
