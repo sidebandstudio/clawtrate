@@ -394,6 +394,8 @@ interface Grant {
  * turn it was made in, which must still run for the call to.
  */
 export const CALL_TURN_HEADER = "x-clawtrate-turn";
+/** Beside it, when that machine's own limit asks before changes: the call then asks here. */
+export const CALL_ASKS_HEADER = "x-clawtrate-asks";
 /** An id or a name from an agent's program or a machine is kept at most this long. */
 export const NAME_CHARS = 256;
 /** Why a machine's tool call didn't run: the turn it was made in no longer runs. */
@@ -828,7 +830,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     return ++grant.starts.count;
   };
 
-  /** `madeIn`: for a session on a machine, the turn its call was made in, as the home says it. */
+  /**
+   * `madeIn`: for a session on a machine, the turn its call was made in, as the home says it.
+   * `limitAsks`: that machine's own limit asks before changes, whatever the bot's setting is now.
+   */
   const register = (
     server: McpServer,
     tool: Tool,
@@ -836,6 +841,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     grant: Grant,
     made: Call,
     madeIn: string | undefined,
+    limitAsks = false,
   ): void => {
     server.registerTool(
       tool.name,
@@ -944,7 +950,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             // the run ends.
             const asking =
               grant.asks &&
-              (stillAsks(turnId) || record.view((state) => turnAsks(state, grant.botId, turnId))) &&
+              (limitAsks ||
+                stillAsks(turnId) ||
+                record.view((state) => turnAsks(state, grant.botId, turnId))) &&
               (grant.work ? asksInWork(tool) : asksFirst(tool, count));
             if (!done && (asking || ruleAsked)) {
               const held = () => {
@@ -1085,8 +1093,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const context = contextFor(grant, call);
     const said = request.headers[CALL_TURN_HEADER];
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
+    const limitAsks = grant.elsewhere && request.headers[CALL_ASKS_HEADER] !== undefined;
     const tools = offered(grant);
-    for (const tool of tools) register(server, tool, context, grant, call, madeIn);
+    for (const tool of tools) register(server, tool, context, grant, call, madeIn, limitAsks);
     // A send or a start in T3 Code this session isn't offered, called all the same: it says why not.
     // Real work from a private chat has nothing of T3 Code's, as any tool not on its list.
     if (!grant.elsewhere && !grant.work && options.t3Code !== undefined) {
