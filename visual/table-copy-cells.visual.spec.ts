@@ -277,7 +277,10 @@ test.describe("table bar 320", () => {
     await expect(page).toHaveScreenshot("table-bar-dark-320.png");
 
     await cell(page, 3, 4).click();
-    await cell(page, 5, 5).click({ modifiers: ["Shift"] });
+    // By keys, from the cell: at 320 the bar of the first cell can sit over the rows after it, so a
+    // press there would land elsewhere.
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowRight"])
+      await page.keyboard.press(`Shift+${key}`);
     await expect(pill(page)).toContainText("3 rows, 2 columns");
     await barClear(page, 5, 5);
     await expect(ask(page)).toBeInViewport({ ratio: 1 });
