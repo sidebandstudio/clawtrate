@@ -555,7 +555,9 @@ describe("this Mac's background engine as the app starts", () => {
       engine: joined
         ? {
             started: Promise.resolve(
-              Object.assign(runtime, { joined: { engineId: "engine", device: () => "device" } }),
+              Object.assign(runtime, {
+                joined: { engineId: "engine", device: () => "device", computer: () => "this Mac" },
+              }),
             ),
             stop,
           }

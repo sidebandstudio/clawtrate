@@ -1499,12 +1499,15 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
 
   /** The runtime on the background engine: its client goes there only when a look says where it is. */
   function followed() {
+    /** This Mac, never by its network name: a name the person gave it in the list still wins. */
+    const computer = () => held?.called ?? "this Mac";
     const client: EngineClient = createEngineClient({
       // The session is given with each connect: there may be none yet.
       device: { id: "", token: "" },
       open: (url) => open(url, held!),
       here: true,
       reconnect: false,
+      shownComputer: computer,
       fileLimits: ENGINE_SEND_LIMITS,
       showsFiles: true,
       showsMailFiles: true,
@@ -1584,6 +1587,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
           return engineId;
         },
         device: () => held?.device.id ?? null,
+        computer,
       },
       client,
       info: { kind: "desktop", version, deviceName: "Clawtrate Desktop", engine: true },

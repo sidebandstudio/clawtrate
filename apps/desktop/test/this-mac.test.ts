@@ -50,6 +50,7 @@ import {
   tellsOfWait,
 } from "./machines/engine-box.ts";
 import { JOINS_THIS_MAC, joinsThisMac } from "../src/engine/mode.ts";
+import { onBackgroundEngine } from "../src/fixture/background-engine.ts";
 import {
   idOf,
   RENAMED,
@@ -336,7 +337,7 @@ async function onlyThose(at: Mac, app: Awaited<ReturnType<typeof start>>) {
   const { runtime } = await withOwn(at, app, {
     local: {
       client: app.client!,
-      joined: { engineId: app.here.engineId, device: () => null },
+      joined: { engineId: app.here.engineId, device: () => null, computer: () => "this Mac" },
     } as unknown as Parameters<typeof withOtherComputer>[0]["local"],
   });
   return runtime;
@@ -2561,6 +2562,79 @@ describe("what the windows are told of this Mac's background engine", () => {
       "This Mac, while Clawtrate is open",
       "Studio desk",
     ]);
+  });
+
+  it("#4124: on the background engine this Mac is called this Mac, never by its network name", async () => {
+    const at = mac();
+    const { owner } = await background(at.home, {
+      computer: { host: "studio.local", os: "macOS 26.1", arch: "arm64" },
+    });
+    await createBot(owner, "Otto");
+    // Another computer listed too, not connected.
+    await sealedComputerStore(at.kept, fakeBox()).save({
+      host: "127.0.0.1:1",
+      device: { id: "d-1", token: "" },
+      name: "Attic",
+      current: false,
+      engineId: "00000000-0000-4000-8000-000000000000",
+    });
+    const windows = async (started: Awaited<ReturnType<typeof start>>) => {
+      const runtime = await withOtherComputer({
+        local: await started.here.engine!.started,
+        store: started.here.store,
+        open: started.open,
+        deviceName: "Studio Mac",
+        left: started.here.left,
+        background: started.here,
+      });
+      onTestFinished(() => runtime.client.stop());
+      return until(runtime.client.store, (state) => state.bots.length === 1 && state);
+    };
+    const started = await start(at);
+    const { connection, botHomes } = await windows(started);
+    expect(connection.computer).toBe("this Mac");
+    expect(botHomes!.map(({ name }) => name)).toEqual(["this Mac", "Attic"]);
+    // The one name to compare with what Terminal asks about is there still.
+    expect(connection.gatewayName).toBe("studio.local");
+    await started.quit();
+    // A name the person gave it in the list wins, once the app opens on it too.
+    const kept = await keptAt(at);
+    const [first, ...others] = kept.map((each) =>
+      each.name === "Attic" ? each : { ...each, called: "Desk" },
+    );
+    await sealedComputerStore(at.kept, fakeBox()).save({ ...first!, others });
+    const again = await windows(await start(at));
+    expect(again.connection.computer).toBe("Desk");
+    expect(again.botHomes![0]!.name).toBe("Desk");
+  });
+
+  it("#4124: before the background engine has answered, this Mac is this Mac, and nothing is called a gateway", async () => {
+    const at = mac();
+    const first = await background(at.home);
+    await (await start(at)).quit();
+    await first.close();
+    await standIn(at.home, () => null);
+    const started = await start(at, { lookMs: 50, startMs: 200 });
+    expect(started.here.status()).toMatchObject({ engine: { state: "no-answer" } });
+    const runtime = await withOtherComputer({
+      local: await started.here.engine!.started,
+      store: started.here.store,
+      open: started.open,
+      deviceName: "Studio Mac",
+      background: started.here,
+    });
+    onTestFinished(() => runtime.client.stop());
+    const { connection } = runtime.client.state;
+    expect(connection).toMatchObject({ status: "reconnecting", gatewayUrl: null });
+    // What the sidebar's foot names it by, and what the pictures of this state draw.
+    const drawn = onBackgroundEngine(
+      runtime.client.state,
+      { state: "no-answer", app: "on" },
+      false,
+    ).connection;
+    expect(connection.engine).toBe(drawn.engine);
+    expect(connection.computer).toBe("this Mac");
+    expect(drawn.computer).toBe("this Mac");
   });
 
   it("#4124: with the switch off, and with no background engine, the windows' state is the same as before, field for field", async () => {
