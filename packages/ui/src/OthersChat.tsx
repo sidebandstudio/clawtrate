@@ -1,31 +1,11 @@
 import type { ConnectionState, Task } from "@clawtrate/core";
-import { useContext, useEffect, useState } from "react";
-import { useBridge } from "./bridge.tsx";
+import { useContext, useState } from "react";
 import { ChatBar, type InPlace } from "./ClosedChat.tsx";
 import { othersChatWords } from "./others-chat-words.ts";
 import { useActionRunner } from "./RailActions.tsx";
 import { OpenSettings } from "./settings-close.ts";
+import { useMarkOffered } from "./setup/mark-offered.ts";
 import { OWN_MARK_ROW, OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
-
-/** Whether this device is nobody's yet and can show the code it is marked with: asked while `nobodys`. */
-function useMarkOffered(nobodys: boolean, connection: ConnectionState): boolean {
-  const bridge = useBridge();
-  const { gatewayId, target, hello, marksTold } = connection;
-  const asks = nobodys && connection.status === "connected";
-  const [offered, setOffered] = useState(false);
-  useEffect(() => {
-    if (!asks) return;
-    let current = true;
-    bridge.invoke({ type: "ownMark" }).then(
-      (mark) => current && setOffered(mark.kind === "offered"),
-      () => current && setOffered(false),
-    );
-    return () => {
-      current = false;
-    };
-  }, [bridge, asks, gatewayId, target, hello, marksTold]);
-  return nobodys && offered;
-}
 
 /**
  * What stands in the composer's place in a chat that is another person's on an engine they share
@@ -46,6 +26,7 @@ export function OthersChat({
   const runner = useActionRunner(onAnnounce);
   const openSettings = useContext(OpenSettings);
   const nobodys = task.whose === undefined;
+  // Nobody's yet, and it can show the code it is marked with.
   const marks = useMarkOffered(nobodys, connection) && openSettings !== null;
   const [starting, setStarting] = useState(false);
   const start = () => {

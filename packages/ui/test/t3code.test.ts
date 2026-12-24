@@ -7,6 +7,7 @@ import {
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type OwnMark,
   type T3CodeCard,
   type T3CodeLook,
 } from "@clawtrate/core";
@@ -23,6 +24,7 @@ import { T3CodeCardView } from "../src/cards/MessagedCard.tsx";
 import { approvalView, resolvedView, t3Sent } from "../src/cards/model.ts";
 import { useT3Code, useT3CodeRow } from "../src/connections/T3Code.tsx";
 import { T3_WORDS } from "../src/connections/words.ts";
+import { OpenSettings } from "../src/settings-close.ts";
 
 type Instance = {
   type: unknown;
@@ -290,12 +292,18 @@ describe("the owner's card", () => {
 });
 
 describe("T3 Code's row in Settings › Connections", () => {
+  /** Bots on another computer, this one called `here`. */
+  const on = (here: string): Partial<ClawtrateState["connection"]> => ({
+    otherComputer: { name: "Studio", host: "studio.example.net", current: true, here },
+  });
+
   /** The row as the section draws it, over an engine that answers `look` and holds the switch. */
   async function row(
     look: T3CodeLook,
     change: Partial<ClawtrateState> = {},
     turns: (on: boolean) => Promise<void> = async () => {},
     connection: Partial<ClawtrateState["connection"]> = {},
+    mark: OwnMark = { kind: "none" },
   ) {
     vi.stubGlobal("document", { body: null, activeElement: {}, getElementById: () => ({}) });
     vi.stubGlobal("requestAnimationFrame", (run: () => void) => (run(), 0));
@@ -311,6 +319,8 @@ describe("T3 Code's row in Settings › Connections", () => {
     const listeners = new Set<() => void>();
     const sent: BridgeCommand[] = [];
     let says = look;
+    let marks = mark;
+    const opens: unknown[][] = [];
     const bridge = {
       info: { kind: "desktop", version: "1.0.0" },
       getState: () => state,
@@ -318,6 +328,7 @@ describe("T3 Code's row in Settings › Connections", () => {
       invoke: async (command: BridgeCommand) => {
         sent.push(command);
         if (command.type === "lookT3Code") return says;
+        if (command.type === "ownMark") return marks;
         if (command.type !== "setT3Code") throw new Error(command.type);
         await turns(command.on);
         state = { ...state, t3Code: command.on };
@@ -333,7 +344,12 @@ describe("T3 Code's row in Settings › Connections", () => {
       return createElement("div", null, row, refused);
     };
     await act(async () => {
-      opened = create(createElement(BridgeProvider, { bridge, children: createElement(Row) }));
+      const page = createElement(
+        OpenSettings.Provider,
+        { value: (...to) => void opens.push(to) },
+        createElement(Row),
+      );
+      opened = create(createElement(BridgeProvider, { bridge, children: page }));
       await settle();
     });
     const root = opened!.root;
@@ -346,10 +362,15 @@ describe("T3 Code's row in Settings › Connections", () => {
       missingOn: () => missingOn,
       text: () => words(root),
       on: () => toggle()?.props["aria-checked"],
+      asksMark: () => sent.filter(({ type }) => type === "ownMark").length,
+      /** Each place in Settings a press led to. */
+      opens,
+      marks: () => root.findAll((node) => node.type === "button" && node.props.role !== "switch"),
       /** The owner marks this device as theirs with the page open, and the engine says `now`. */
       marked: (now: T3CodeLook) =>
         act(async () => {
           says = now;
+          marks = { kind: "mine" };
           state = { ...state, connection: { ...state.connection, ownersDevice: true } };
           for (const told of listeners) told();
           await settle();
@@ -414,6 +435,46 @@ describe("T3 Code's row in Settings › Connections", () => {
     await shown.marked({ found: true });
     expect(shown.on()).toBe(false);
     expect(shown.text()).toBe(`${T3_WORDS.name}${T3_WORDS.line}`);
+  });
+
+  const WHY = "Only the owner can turn this on or off.";
+  const OFFERED: OwnMark = { kind: "offered", by: "terminal" };
+
+  it("#4146: on a device that can be marked as the owner's, the row says so and Mark as yours opens that computer's own row", async () => {
+    for (const here of ["this Mac", "this PC"]) {
+      const shown = await row({ found: true, why: WHY }, {}, undefined, on(here), OFFERED);
+      expect(shown.text()).toBe(
+        `${T3_WORDS.name}${WHY} If that's you, mark ${here} as yours first.Mark as yours${T3_WORDS.off}`,
+      );
+      const [button, ...more] = shown.marks();
+      expect(more).toEqual([]);
+      expect(button!.props["aria-label"]).toBe(`Mark ${here} as yours`);
+      (button!.props.onClick as () => void)();
+      expect(shown.opens).toEqual([["gateway", false, "own-mark"]]);
+      expect(shown.sent()).toEqual([]);
+      await act(() => opened!.unmount());
+    }
+  });
+
+  it("#4146: where this device can't be marked, or already is, the row stays as it was, with nothing to press", async () => {
+    for (const kind of ["none", "mine", "unconfirmable", "not-administrator"] as const) {
+      const shown = await row({ found: true, why: WHY }, {}, undefined, on("this Mac"), { kind });
+      expect(shown.asksMark()).toBe(1);
+      expect(shown.text()).toBe(`${T3_WORDS.name}${WHY}${T3_WORDS.off}`);
+      expect(shown.marks()).toEqual([]);
+      await act(() => opened!.unmount());
+    }
+  });
+
+  it("#4146: once it is marked, the row has its switch and no Mark as yours; a device that may turn it never asks", async () => {
+    const shown = await row({ found: true, why: WHY }, {}, undefined, on("this Mac"), OFFERED);
+    expect(shown.marks()).toHaveLength(1);
+    await shown.marked({ found: true });
+    expect(shown.on()).toBe(false);
+    expect(shown.marks()).toEqual([]);
+    expect(shown.text()).toBe(`${T3_WORDS.name}${T3_WORDS.line}`);
+    await act(() => opened!.unmount());
+    expect((await row({ found: true }, {}, undefined, {}, OFFERED)).asksMark()).toBe(0);
   });
 
   it("#48: a device that may only read asks the engine nothing and has no row", async () => {
