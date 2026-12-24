@@ -1402,6 +1402,7 @@ const item = flagged<TranscriptItem>()({
   updateNoticeWrittenAt: NUMBER,
   steered: FLAG,
   steerWaiting: FLAG,
+  intoRun: ID,
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,

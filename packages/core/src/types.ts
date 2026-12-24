@@ -1189,6 +1189,12 @@ export type TranscriptItem = {
    */
   steerWaiting?: true;
   /**
+   * On the engine, the run a person's message was sent into: a steer, or their answer to a question
+   * of a run still going (`Message.turnId`). An answer given after that run has its own here. Absent
+   * on a message that is neither.
+   */
+  intoRun?: string;
+  /**
    * A system item for the gateway's own user row whose text is the event it woke the task with
    * (`mapHistory`'s `gatewayEvents`): its first block is the line, its second the event's text,
    * cleaned and bounded (`eventText`). Present and true only then.

@@ -697,8 +697,17 @@ export type BridgeCommand =
   | { type: "dismissCreation"; creationId: string }
   /** A task's files and its folder, read now. */
   | { type: "listTaskFiles"; key: string }
-  /** The files the bot handed over in the task, as the gateway lists them (`HandedFileList`). */
-  | { type: "listHandedFiles"; key: string; stamp: GatewayStamp }
+  /**
+   * The files the bot handed over in the task, as the gateway lists them (`HandedFileList`). With
+   * `named`, only those a quote names `title` (`quoteTitle`), of messages before the message
+   * `before`, however many files the task has (#4223): refused when they can't all be read.
+   */
+  | {
+      type: "listHandedFiles";
+      key: string;
+      stamp: GatewayStamp;
+      named?: { title: string; before: string };
+    }
   /**
    * The messages between the open task's bot and `botId` that this task started, a page at a time:
    * the newest, or the ones before the place an answer named (`ExchangeRead.earlier`). With
@@ -5588,12 +5597,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     }
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
-    case "listHandedFiles":
+    case "listHandedFiles": {
+      const named = command.named as { title?: unknown; before?: unknown } | null | undefined;
       return {
         type: "listHandedFiles",
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
+        ...(named != null && {
+          named: { title: id(named.title, "file name"), before: id(named.before, "message id") },
+        }),
       };
+    }
     case "readExchange": {
       const { before, startedKey } = command;
       return {
