@@ -23,6 +23,21 @@ describe("parseBridgeCommand", () => {
     );
   });
 
+  it("#5364: asks for the settled tasks after one, by when it was settled and its key", () => {
+    const command = { type: "listArchived", botId: "ada" };
+    expect(parseBridgeCommand(command)).toEqual(command);
+    const after = { archivedAt: 5, key: "task-1" };
+    const next = { ...command, after };
+    expect(parseBridgeCommand({ ...next, after: { ...after, title: "Notes" } })).toEqual(next);
+    expect(() => parseBridgeCommand({ ...command, after: "task-1" })).toThrow("invalid place");
+    expect(() => parseBridgeCommand({ ...command, after: { key: "task-1" } })).toThrow(
+      "invalid place",
+    );
+    expect(() => parseBridgeCommand({ ...command, after: { archivedAt: 5 } })).toThrow(
+      "invalid task",
+    );
+  });
+
   it("#3873: takes a yes or a no to the question a bot elsewhere brought up, for one question", () => {
     const command = { type: "answerComputerAsk", askId: "ask-1", yes: true };
     expect(parseBridgeCommand({ ...command, name: "pi" })).toEqual(command);

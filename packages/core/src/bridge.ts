@@ -144,7 +144,12 @@ import {
   type SidebarChange,
   type SidebarPrefs,
 } from "./sidebar.ts";
-import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
+import {
+  MAX_TASK_LABEL_CHARS,
+  type ArchivedList,
+  type ArchivedPlace,
+  type ArchiveResult,
+} from "./task-actions.ts";
 import {
   MAX_FILES_READ_PER_RUN,
   MAX_ID_CHARS,
@@ -1630,8 +1635,8 @@ export type BridgeCommand =
   | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
   /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
   | { type: "deleteTask"; key: string; stamp: GatewayStamp }
-  /** A bot's archived tasks, read now. */
-  | { type: "listArchived"; botId: string }
+  /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
+  | { type: "listArchived"; botId: string; after?: ArchivedPlace }
   /**
    * Change the rail's arrangement on the gateway; `base` is this device's, used when the gateway
    * holds none. With `stamp` (where the arrangement was read), as for archiving.
@@ -5719,8 +5724,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "newTask", botId: botId(command.botId), label: label ?? null };
     }
     case "newMainTask":
-    case "listArchived":
       return { type: command.type, botId: botId(command.botId) };
+    case "listArchived": {
+      const list = { type: command.type, botId: botId(command.botId) };
+      if (command.after === undefined) return list;
+      const after = asRecord(command.after);
+      if (!after || !Number.isSafeInteger(after.archivedAt)) throw new Error("invalid place");
+      const key = shortText(after.key, MAX_ID_CHARS, "task");
+      return { ...list, after: { archivedAt: after.archivedAt as number, key } };
+    }
     case "listTaskModels":
     case "setTaskModel": {
       const target = asRecord(command.task);

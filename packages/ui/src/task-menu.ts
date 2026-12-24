@@ -1,7 +1,12 @@
 // The Mac rail and the iPhone task list share these actions and words. Settle and Reopen
 // use the engine's archive and restore commands.
 
-import { ACTIVE_RUN_MESSAGE, type ArchivedTask, type Task } from "@clawtrate/core";
+import {
+  ACTIVE_RUN_MESSAGE,
+  MAX_ARCHIVED_LISTED,
+  type ArchivedTask,
+  type Task,
+} from "@clawtrate/core";
 
 /** A task's run is active: archiving or deleting it stops the run first. */
 export function isActive(task: Pick<Task, "status">): boolean {
@@ -202,7 +207,11 @@ export const SETTLED_WORDS = {
   loading: "Loading settled tasks…",
   none: "Use the circle beside a task to settle it.",
   failed: (error: string) => `Couldn't read the settled tasks. ${error}`,
+  /** Under the iPhone's list, which shows no older ones. */
   more: "Showing the 50 most recent.",
+  /** The Mac's button for the next page. */
+  older: (left: number) =>
+    left > 0 ? `Show ${Math.min(left, MAX_ARCHIVED_LISTED)} more` : "Show more",
   /** The circle at a task row's left that settles it. */
   control: (title: string) => `Settle ${title}`,
   /** The circle's tooltip. */
