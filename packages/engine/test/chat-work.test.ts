@@ -1413,8 +1413,8 @@ it("#4187: what a mail tells the bot to do is done only with the person's yes, a
   expect(f.fake.sent).toEqual([]);
   expect(f.fake.api).toEqual([
     "GET /gmail/v1/users/me/messages/m1",
-    "GET /calendar/v3/calendars/primary/events",
-    "GET /calendar/v3/calendars/primary/events",
+    "POST /mcp/v1 list_events",
+    "POST /mcp/v1 list_events",
   ]);
   expect(f.record.view((state) => state.outside(taskId))).toBeUndefined();
 });
