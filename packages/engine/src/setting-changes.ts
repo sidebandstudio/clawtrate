@@ -11,8 +11,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { INSTALL_CALL, isInstallKey } from "./agents/install-line.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
+import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
 import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
-import { ENGINE_CARD } from "./chat/tables.ts";
+import type { ENGINE_CARD } from "./chat/tables.ts";
 import { isComputerName, renameUndone } from "./computer-renames.ts";
 import { DEVICE_CALLS, deviceRenameUndone, isDeviceNameKey } from "./device-changes.ts";
 import { SETTING_CHANGE_CHANGED_SINCE, settingKey } from "./setting-written.ts";
@@ -36,7 +37,7 @@ import type {
   Task,
   Turn,
 } from "./types.ts";
-import type { BotAgent, SettingChange } from "./wire/frames.ts";
+import { type BotAgent, SETTING_CARD, type SettingChange } from "./wire/frames.ts";
 import { AGENT_NAMES } from "./wire/subscription-name.ts";
 
 /** Why an Undo is refused, in the words the other lines' Undo uses. */
@@ -60,7 +61,10 @@ export interface SettingWords {
   readonly said: (bot: string) => string;
   /** The line once Undo put back what was there. */
   readonly undone: string;
-  /** The card, when the change asks first: the change, and what the person chose before, if any. */
+  /**
+   * The card, when the change asks first: the change, and what the person chose before, if any. What
+   * a yes covers, where the change doesn't say it, is on a second line.
+   */
   readonly card: string;
   /** The whole of what the card shows only part of, which it opens to. */
   readonly whole?: string;
@@ -89,6 +93,8 @@ export interface SettingEntry {
    * that says is refused in a run another bot's message began (`NOT_ASKED`).
    */
   access?(from: unknown, to: unknown): "more" | "less";
+  /** What is left now of a value a line keeps, for one that names what a person may delete since. */
+  left?(state: StateView, value: unknown): unknown;
   /** The sentences of a change of `of` from `from` to `to`; undefined when `to` isn't one there is. */
   words(state: StateView, of: string, from: unknown, to: unknown): SettingWords | undefined;
 }
@@ -224,6 +230,8 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
   },
   ...ACCESS_SETTINGS,
+  /** Whether it uses its engine's Mac without asking: `of` is the bot, the value every yes it has. */
+  "uses-mac": MAC_ACCESS,
   /**
    * A bot deleted with `delete_bot`: `of` is its id. Only its line and Undo go through here: the
    * tool's own command deletes it (`bot.delete`), and `deletionLines` says what became of it.
@@ -275,7 +283,7 @@ export function settingCommand(key: string): string | undefined {
 }
 
 /** An engine's own card, as its other tools', so a yes to it lets nothing into its chat (`letInByYes`). */
-const CARD = `${ENGINE_CARD}setting:`;
+const CARD: `${typeof ENGINE_CARD}${string}` = SETTING_CARD;
 
 /**
  * A card's request id for a change of the setting `key`. The server reads the setting from it, to
@@ -298,7 +306,12 @@ const own = (
   payload: Payload,
   newId: () => string,
 ): Decision => {
-  OWN ??= { ...subscriptionDeciders(), ...SETTINGS_DECIDERS, ...BOT_DECIDERS };
+  OWN ??= {
+    ...subscriptionDeciders(),
+    ...SETTINGS_DECIDERS,
+    ...BOT_DECIDERS,
+    "computer.set": macPermission,
+  };
   return OWN[entry.command]!(state, { ...command, payload }, newId);
 };
 
@@ -450,15 +463,17 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
     }
     const { change } = found;
     if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
-    if (!isDeepStrictEqual(kept.entry.read(state, kept.of), change.to)) {
+    const { entry, of } = kept;
+    const left = (value: unknown) => (entry.left ? entry.left(state, value) : value);
+    const [was, set] = [left(change.from), left(change.to)];
+    if (!isDeepStrictEqual(entry.read(state, of), set)) {
       return { refused: SETTING_CHANGE_CHANGED_SINCE };
     }
-    const { entry, of } = kept;
     const put =
-      entry.putBack?.(state, of, change.from, command.id) ??
-      own(state, command, entry, entry.write(of, change.from, change.to, state), newId);
+      entry.putBack?.(state, of, was, command.id) ??
+      own(state, command, entry, entry.write(of, was, set, state), newId);
     if ("refused" in put || entry.putBackLater) return put;
-    const words = entry.words(state, of, change.from, change.to);
+    const words = entry.words(state, of, was, set);
     if (words === undefined) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
     const undone: NewEvent = {
       kind: "setting.undone",

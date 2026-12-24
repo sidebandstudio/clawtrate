@@ -15,7 +15,8 @@ import {
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { askingTurnedOffWords } from "../cards/stop-asking-words.ts";
-import { availableMac } from "../format.ts";
+import { allowedOn, availableMac } from "../format.ts";
+import { aboutItsMac, macAsk } from "../needs-you/words.ts";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import {
   addedLineWords,
@@ -318,20 +319,21 @@ export function SettingLine({
 
 /**
  * A bot's change to one of the person's settings (#3873): one line and one Undo for every such
- * setting, in the engine's own words, `text`. Undo, while this connection may change settings, puts
+ * setting, in the engine's own words, `text`, with the bot's Mac named as this device knows it. Undo, while this connection may change settings, puts
  * back what was there; once the record says so, the engine's words say it, on every device. A newer
  * change of the setting takes Undo away. A refusal is said after the line, and Undo goes, unless
  * pressing it again may work, as with a computer's name while its app isn't open.
  */
 export function SettingChangeLine({
   change,
-  text,
+  text: said,
 }: {
   change: NonNullable<TranscriptItem["settingChange"]>;
   text: string;
 }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
+  const text = aboutItsMac(change) ? macAsk(said, allowedOn(connection)) : said;
   const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
   const shows = skillLineShows(
     { kind: "setting", undone: change.undone },

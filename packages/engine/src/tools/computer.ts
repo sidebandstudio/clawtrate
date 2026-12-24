@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
-import { macLevelOf } from "../bots/mac-level.ts";
+import { macLevelOf } from "../bots/mac-access.ts";
 import type { MacLevel } from "../wire/frames.ts";
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
@@ -721,6 +721,16 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         owner.stop.abort();
         host?.close();
       }
+    },
+    /**
+     * Ends the bot's use of the Mac on a yes for one run alone, which no setting keeps, and answers
+     * whether there was one. A card still open stays: it asks, as the bot should.
+     */
+    endOnce(botId: string): boolean {
+      if (owner?.botId !== botId || !owner.yes || owner.stop.signal.aborted) return false;
+      owner.stop.abort();
+      host?.close();
+      return true;
     },
     /**
      * The bot's level changed. A card open for the level before closes, and its call asks anew. Down

@@ -3200,9 +3200,15 @@ export interface ShellOpenRequest {
 }
 
 /**
+ * The prefix of the id of a card on which a bot asks to change one of Clawtrate's own settings. Its
+ * words are the engine's: what is asked, then in some what a yes allows, on a line of its own.
+ */
+export const SETTING_CARD = "tool-setting:";
+
+/**
  * The longest request words a waiting task's `asking` carries, one line, cut at a word. A question
- * to the owner alone (`byOwner`, or an `ownerOnly` one in lines) keeps two: what is asked, then what
- * a yes allows. A web
+ * to the owner alone (`byOwner`, or an `ownerOnly` one in lines) and a setting's card in lines
+ * (`SETTING_CARD`) keep two: what is asked, then what a yes allows. A web
  * address a bot asks to open is cut in its middle, never in its site.
  */
 export const ASKING_PROMPT_MAX_CHARS = 240;

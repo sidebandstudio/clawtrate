@@ -33,7 +33,7 @@ import {
   engineMachine,
   machineName,
 } from "../../../../packages/ui/src/format.ts";
-import { macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
+import { aboutItsMac, macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH } from "../theme/index.ts";
@@ -109,7 +109,7 @@ export function ApprovalCard({
       />
     );
   const asked = card.plugin?.title ?? "";
-  const prompt = card.action?.computer === "consent" ? macAsk(asked, allowedOn(connection)) : asked;
+  const prompt = aboutItsMac(card) ? macAsk(asked, allowedOn(connection)) : asked;
   // What a bot asks to change is one of its settings: only who may change that may allow it.
   const control = card.action?.macControl !== undefined;
   const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;

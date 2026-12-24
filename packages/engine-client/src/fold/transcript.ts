@@ -56,6 +56,7 @@ import {
   drawnAs,
   questionCard,
   sentFilesOf,
+  settingId,
 } from "./cards.ts";
 import { filesRefusedLine } from "./files-refused.ts";
 import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
@@ -598,8 +599,18 @@ function handedOfItem(
 const settingWords = ({ text, change }: Message): string => change?.undoneText ?? text;
 
 /** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
-const settingChangeOf = ({ changeId, undone, replacedBy }: NonNullable<Message["change"]>) => ({
-  settingChange: { changeId, undone, replaced: replacedBy !== undefined },
+const settingChangeOf = ({
+  changeId,
+  setting,
+  undone,
+  replacedBy,
+}: NonNullable<Message["change"]>) => ({
+  settingChange: {
+    changeId,
+    setting: settingId(setting),
+    undone,
+    replaced: replacedBy !== undefined,
+  },
 });
 
 /** Older missed runs have just checkInId and text. Leave those words alone. */

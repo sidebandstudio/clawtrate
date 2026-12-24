@@ -17,6 +17,7 @@ import {
   ASKING_PROMPT_MAX_CHARS,
   OPEN_REQUESTS_MAX,
   type RequestAction,
+  SETTING_CARD,
   type ShellAsking,
   type ShellOpenRequest,
   type ShellRoutine,
@@ -119,7 +120,7 @@ const WEB_PAGE_TOOL = "WebFetch";
 /** One line of an agent's words, cut at a word: what an `asking` carries of them. */
 const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
 
-/** The engine's own question to its owner: what is asked on one line, and on the next what a yes does. */
+/** The engine's own question: what is asked on one line, and on the next what a yes does. */
 function ownersQuestion(prompt: string): string {
   const [question, ...rest] = prompt.split("\n");
   const allows = cutLine(rest.join(" "), ASKING_PROMPT_MAX_CHARS / 2);
@@ -127,11 +128,14 @@ function ownersQuestion(prompt: string): string {
   return `${cutLine(question, ASKING_PROMPT_MAX_CHARS - allows.length - 1)}\n${allows}`;
 }
 
-/** Whether a card is the engine's own to its owner, with what a yes does under what is asked. */
+/** Whether a card is the engine's own, with what a yes does under what is asked. */
 const asksInLines = (
+  id: string,
   kept: { ownerOnly?: true; byOwner?: true } | undefined,
   prompt: string,
-): boolean => kept?.byOwner === true || (kept?.ownerOnly === true && prompt.includes("\n"));
+): boolean =>
+  kept?.byOwner === true ||
+  ((kept?.ownerOnly === true || id.startsWith(SETTING_CARD)) && prompt.includes("\n"));
 
 /**
  * A request's words, cut. The address in a request to open a web page keeps its site and its end:
@@ -227,7 +231,7 @@ function openRequests(db: DatabaseSync): {
       turnId: String(row.turn_id),
       kind: approval ? "approval" : "question",
       // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
-      prompt: asksInLines(kept, prompt)
+      prompt: asksInLines(String(row.id), kept, prompt)
         ? ownersQuestion(prompt)
         : approval
           ? askedPrompt(prompt, action)

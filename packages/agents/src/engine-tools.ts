@@ -147,8 +147,10 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "set_instructions",
   // Turns the bot's own asking on; it never turns it off.
   "set_asking",
-  // Takes the bot's own control of its Mac down to looking, with a line the person can undo. Up, it
-  // puts a card of its own to the person, and only their press gives it.
+  // Makes the bot ask before it uses its Mac, or takes its control there down to looking, each with a
+  // line the person can undo. The other way it puts a card of its own to the person, and only their
+  // press gives it.
+  "set_mac_access",
   "set_mac_level",
   // Has the person's Mac app add a computer it finds. The engine puts up its own card for it, with the
   // computer's address, which the call doesn't have, wherever one is needed.

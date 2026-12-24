@@ -39,12 +39,13 @@ const NOT_SAVED = "That setting could not be saved. Nothing was changed.";
  * run wasn't begun by a person's own message whose words may all change settings. A setting whose
  * own command needs another right than that always asks. So do one that can't be undone
  * (`SettingEntry.final`) and more access (`SettingEntry.access`); less access asks only for the sake
- * of the run's words.
+ * of the run's words, whatever right its command needs.
  */
 function cardFirst(context: ToolContext, entry: SettingEntry, from: unknown, to: unknown) {
   const access = entry.access?.(from, to);
   if (entry.final || access === "more") return true;
-  return runAsks(context, commandScope(entry.command), access !== "less");
+  if (access === "less") return runAsks(context, "manage", false);
+  return runAsks(context, commandScope(entry.command));
 }
 
 /**

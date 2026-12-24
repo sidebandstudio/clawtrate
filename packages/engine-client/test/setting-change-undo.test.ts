@@ -81,14 +81,18 @@ describe("a bot's change to one of the person's settings, in an open task", () =
     const sent = applyEvents(snapshot(), [
       event(11, "message.sent", "c1", { ...payload, messageId }),
     ]);
-    const shown = [{ text: WORK[0], changeId: "c1", undone: false, replaced: false }];
+    const shown = [
+      { text: WORK[0], changeId: "c1", setting: "new-bots-start", undone: false, replaced: false },
+    ];
     expect(drawn(sent)).toEqual(shown);
     expect(drawn(snapshot(line("c1", WORK[0])))).toEqual(shown);
   });
 
   it("#3873: a newer change of the setting takes Undo away, live and in a later snapshot", () => {
     const replaced = event(11, "setting.replaced", "p1", { messageId: "m-c1", by: "p1" });
-    const shown = [{ text: WORK[0], changeId: "c1", undone: false, replaced: true }];
+    const shown = [
+      { text: WORK[0], changeId: "c1", setting: "new-bots-start", undone: false, replaced: true },
+    ];
     expect(drawn(applyEvents(snapshot(line("c1", WORK[0])), [replaced]))).toEqual(shown);
     expect(drawn(snapshot(line("c1", WORK[0], { replacedBy: "p1" })))).toEqual(shown);
   });
@@ -100,8 +104,8 @@ describe("a bot's change to one of the person's settings, in an open task", () =
       event(12, "setting.undone", "u1", { changeId: "c2", messageId: "m-c2", undoneText: HOME[1] }),
     ]);
     const shown = [
-      { text: WORK[0], changeId: "c1", undone: false, replaced: false },
-      { text: HOME[1], changeId: "c2", undone: true, replaced: false },
+      { text: WORK[0], changeId: "c1", setting: "new-bots-start", undone: false, replaced: false },
+      { text: HOME[1], changeId: "c2", setting: "new-bots-start", undone: true, replaced: false },
     ];
     expect(drawn(undone)).toEqual(shown);
     const c2 = line("c2", HOME[0], { undone: true, undoneText: HOME[1] });

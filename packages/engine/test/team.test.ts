@@ -21,6 +21,7 @@ import { computerTool } from "../src/tools/computer.ts";
 import { createFileStore, taskFileReader } from "../src/tools/files.ts";
 import { googleTools } from "../src/tools/google.ts";
 import { listTasks } from "../src/tools/list-tasks.ts";
+import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setMacLevel } from "../src/tools/mac-level.ts";
 import {
   forgetTool,
@@ -2027,6 +2028,7 @@ describe("#3617: what each role may ask for", () => {
         "set_messages_from",
         "set_reads_about_you",
         "ask_again",
+        "set_mac_access",
         "set_mac_level",
         "connect_computer_again",
         "rename_computer",
@@ -2085,12 +2087,20 @@ describe("#3617: what each role may ask for", () => {
       ],
     };
     const google = googleTools({ groups: ["calendar", "mail"] } as unknown as GoogleUse);
-    const others = [...T3_CODE_TOOLS, ...google, computerTool(null).tool, setMacLevel];
+    const others = [
+      ...T3_CODE_TOOLS,
+      ...google,
+      computerTool(null).tool,
+      setMacAccess,
+      setMacLevel,
+    ];
     const every = [...TOOLS, ...others].map((tool) => tool.name);
     expect(Object.values(whose).flat().sort()).toEqual(every.sort());
     const managing = new Set([...MANAGING].map((tool) => tool.name));
     // The use of this Mac is held to the owner's words besides.
-    expect([...whose.managers, setMacLevel.name].sort()).toEqual([...managing].sort());
+    expect([...whose.managers, setMacAccess.name, setMacLevel.name].sort()).toEqual(
+      [...managing].sort(),
+    );
   });
 
   it("#3617: a Member sees a bot's picture and can't change it, and a Manager can", async () => {

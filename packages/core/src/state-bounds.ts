@@ -985,6 +985,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   accountsClosed: FLAG,
   byOwner: FLAG,
   ruleAsked: FLAG,
+  setting: ENUM,
   declineLabel: NAME,
   t3Code: ENUM,
   stopAsking: ENUM,
@@ -1463,6 +1464,7 @@ const item = flagged<TranscriptItem>()({
   unfinishedIn: BRIEF_ID,
   settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
     changeId: ID,
+    setting: ENUM,
     undone: FLAG,
     replaced: FLAG,
   }),
@@ -1934,6 +1936,7 @@ const task = flagged<Task>()({
     }),
     ownerOnly: FLAG,
     byOwner: FLAG,
+    setting: ENUM,
     live: FLAG,
     stopAsking: FLAG,
     inWords: FLAG,

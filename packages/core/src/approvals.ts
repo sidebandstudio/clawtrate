@@ -249,15 +249,15 @@ const codeOf = (char: string): string =>
   `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`;
 
 /**
- * The lines of the engine's own card to its owner: what is asked, then what a yes does. None for
- * any other request, and for one that says it in one line.
+ * The lines of the engine's own card, to its owner or for one of its settings: what is asked, then
+ * what a yes does. None for any other request, and for one that says it in one line.
  */
 export function ownersLines(
-  { ownerOnly, byOwner }: { ownerOnly?: true; byOwner?: true },
+  { ownerOnly, byOwner, setting }: { ownerOnly?: true; byOwner?: true; setting?: string },
   prompt: string,
 ): string[] {
   const lines = prompt.split("\n");
-  return byOwner || (ownerOnly && lines.length > 1) ? lines : [];
+  return byOwner || ((ownerOnly || setting !== undefined) && lines.length > 1) ? lines : [];
 }
 
 /** The last part of a path: "notes.md". */
@@ -439,7 +439,9 @@ export type ApprovalCard = {
   byOwner?: true;
   /** On the engine, it was asked because the bot asks about this tool before each use. */
   ruleAsked?: true;
-  /** On such a card, what its no is called: "Not now", "Don't allow". */
+  /** On the engine, the bot asks to change this setting of Clawtrate's own, in the engine's words. */
+  setting?: string;
+  /** On a card for the owner or for a setting, what its no is called: "Not now", "Don't allow". */
   declineLabel?: string;
   /** On the card of a message to T3 Code: whether a yes sends it or starts a thread with it. */
   t3Code?: "send" | "start";
