@@ -625,8 +625,11 @@ export function BotProfile({
     skills,
     ...(engine ? [memoryItems] : []),
   ].some((read) => read.status === "loading");
+  // The job's own read is keyed by it: a pull to refresh reads the job again too.
+  const [jobReads, setJobReads] = useState(0);
   const refresh = () => {
     if (at === null || loading) return;
+    setJobReads((n) => n + 1);
     for (const retry of [
       retryIdentity,
       retrySettings,
@@ -648,8 +651,10 @@ export function BotProfile({
   const roster = botListStamp(connection, state.discovery);
   // The engine's scopes are its own, not the gateway's: every device it lets in reads.
   const jobScope =
-    roster && (connection.engine === true || scopeSatisfied(connection.scopes, READ_SCOPE))
-      ? instructionsKey
+    roster &&
+    instructionsKey !== null &&
+    (connection.engine === true || scopeSatisfied(connection.scopes, READ_SCOPE))
+      ? JSON.stringify([instructionsKey, jobReads])
       : null;
   // The unsent picture belongs to this profile visit. A new socket must still confirm
   // admin access and read the bot list before the editor can send anything.
@@ -921,6 +926,10 @@ export function BotProfile({
                       connection={state.connection}
                       scope={jobScope}
                       onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
+                      onSaved={() => {
+                        retryAgents();
+                        retrySoul();
+                      }}
                       load={() =>
                         ask(
                           "job",
