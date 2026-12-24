@@ -12,11 +12,11 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { CommandText } from "./CommandText.tsx";
 import { Confirm } from "./bots/Dialog.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { engineCard, engineCheckDue, workingBots, type EngineCard } from "./engine-update.ts";
 import { EngineScene } from "./EngineScene.tsx";
+import { Code } from "./setup/FirstRun.tsx";
 import {
   downloadBlocked,
   handoffLocked,
@@ -438,16 +438,7 @@ export function EngineUpdate({
             {result !== null && <CheckIcon />}
             {card.title}
           </span>
-          {typeof card.line === "string" && <small>{card.line}</small>}
-          {typeof card.line === "object" && (
-            <small>
-              {card.line[0]}
-              <code>
-                <CommandText command="clawtrate-engine update" />
-              </code>
-              {card.line[1]}
-            </small>
-          )}
+          {card.line && <small>{card.line}</small>}
           {card.still && <small>{card.still}</small>}
         </div>
         {card.actions.length > 0 && (
@@ -479,6 +470,18 @@ export function EngineUpdate({
               </button>
             ))}
           </div>
+        )}
+        {card.otherWays && (
+          <details className="b-disclosure">
+            <summary>
+              <ChevronIcon />
+              Other ways
+            </summary>
+            <div className="b-disclosure-body">
+              <small>Run this in Terminal on {card.otherWays}.</small>
+              <Code line="clawtrate-engine update" />
+            </div>
+          </details>
         )}
       </div>
     </div>

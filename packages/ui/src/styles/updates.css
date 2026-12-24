@@ -157,6 +157,16 @@
   margin-top: var(--space-2);
 }
 
+/* Other ways, on the edge of the words over it, a step quieter than they are. */
+.engine-update .b-disclosure > summary {
+  margin-inline-start: -6px;
+  font-size: var(--text-sm);
+}
+
+.engine-update .fr-code {
+  text-align: start;
+}
+
 .engine-scene {
   width: min(100%, 424px, 84dvh);
   aspect-ratio: 730 / 348;

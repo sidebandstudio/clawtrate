@@ -5,7 +5,7 @@
 // and at phone width; the strip while the engine restarts and on an ordinary drop in light too.
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import type { ClawtrateState, EngineUpdateState } from "../packages/core/src/types.ts";
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
   expect,
@@ -46,6 +46,17 @@ async function openPanel(page: Page) {
   await button(page).click();
   await expect(panel(page)).toBeVisible();
   return panel(page);
+}
+
+/** The command waits under Other ways with its Copy, closed until it is pressed. */
+async function otherWays(row: Locator) {
+  const copy = row.getByRole("button", { name: "Copy" });
+  await expect(row.getByText("clawtrate-engine update")).toBeHidden();
+  await expect(copy).toHaveCount(0);
+  await row.getByText("Other ways", { exact: true }).click();
+  await expect(row.getByText("Run this in Terminal on Devbox.")).toBeVisible();
+  await expect(row.getByText("clawtrate-engine update")).toBeVisible();
+  await expect(copy).toBeVisible();
 }
 
 /** Settings › Updates, opened by its keys. */
@@ -264,7 +275,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card(page)).toContainText("Updating the engine on Devbox…");
     });
 
-    test("older: an engine without the calls is asked, and offered only the command", async ({
+    test("older: an engine without the calls is asked, and the command is under Other ways", async ({
       page,
     }) => {
       await open(page, "older");
@@ -274,16 +285,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.locator(".settings-card-title")).toHaveText(
         "Engine 0.0.9 is behind Clawtrate 0.1.0",
       );
-      await expect(row.locator("small")).toHaveText(["Run clawtrate-engine update on Devbox."]);
+      const line = "This engine is too old to update from here.";
+      await expect(row.getByRole("status").locator("small")).toHaveText([line]);
       await expect(row.getByRole("button")).toHaveCount(0);
       await picture(surface, shot("older"));
+      await otherWays(row);
+      await picture(surface, shot("older-other-ways"));
       // Settings › Updates says the same, and nothing but the check was ever sent.
       await page.keyboard.press("Escape");
       await openUpdates(page);
-      await expect(card(page).locator("small")).toHaveText([
-        "Run clawtrate-engine update on Devbox.",
-      ]);
+      await expect(card(page).getByRole("status").locator("small")).toHaveText([line]);
       await expect(card(page).getByRole("button")).toHaveCount(0);
+      await otherWays(card(page));
       const types = (await sent(page)).map(({ type }) => type);
       expect(types).toContain("checkEngineUpdate");
       expect(types.every((type) => type === "checkEngineUpdate")).toBe(true);
@@ -422,7 +435,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       [
         "not-available",
         "Couldn't update the engine.",
-        "This engine is too old to update from the app, so run clawtrate-engine update on Devbox once.",
+        "This engine is too old to update from here.",
         [],
       ],
       [
@@ -444,12 +457,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const surface = await openPanel(page);
         const row = surface.locator(".engine-update");
         await expect(row.locator(".settings-card-title")).toHaveText(title);
-        // One grey sentence at most, the command inside it where running it helps; what holds all
-        // the same is a line of its own under it.
-        await expect(row.locator("small")).toHaveText(line === null ? [] : [line].flat());
+        // One grey sentence at most; what holds all the same is a line of its own under it.
+        await expect(row.getByRole("status").locator("small")).toHaveText(
+          line === null ? [] : [line].flat(),
+        );
         await expect(row.getByRole("button")).toHaveText([...buttons]);
         await expect(filled(surface)).toHaveText([...buttons]);
         await picture(surface, shot(scene));
+        if (scene === "not-available") await otherWays(row);
         if (buttons.length === 0) return;
         await row.getByRole("button", { name: "Try again" }).click();
         // Otto is at work: Try again waits for him, as Update when it finishes does.
