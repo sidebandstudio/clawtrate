@@ -78,6 +78,7 @@ import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
 import { DEVICE_TOOLS } from "../src/tools/devices.ts";
 import { installAgent } from "../src/tools/install-agent.ts";
 import { UPDATE_TOOLS } from "../src/tools/update-clawtrate.ts";
+import { DECLINED } from "../src/tools/asking.ts";
 import { PROGRESS_MS } from "../src/tools/server.ts";
 import { botFile, FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import { HARD_FRAME_BYTES } from "../src/server.ts";
@@ -726,7 +727,8 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
   it("#2531 #4483: a remote bot can finish reading a long message_bot reply from a bot on its own computer, without reading the other task", async () => {
     const long = "A".repeat(9000) + "End.";
     const ada = new ScriptedAgent({ turns: [[{ type: "say", pieces: [long] }]] });
-    const { call, client, taskId, own, me, agent, turn } = await reading(false, ada);
+    const { call, client, taskId, own, me, agent, turn, botId } = await reading(false, ada);
+    await command(me, "bot.update", { botId, permissions: "full" });
     const tools = (await client.listTools()).tools;
     expect
       .soft(tools.find((tool) => tool.name === "message_bot")?.description)
@@ -763,10 +765,11 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const ada = new ScriptedAgent({ turns: [[{ type: "say", pieces: [long] }]] });
     // As if someone who may only send messages had spoken there: the record is the engine's alone
     // while it runs.
-    const { call } = await reading(false, ada, (db) =>
+    const { call, me, botId } = await reading(false, ada, (db) =>
       db.exec(`CREATE TRIGGER visitor AFTER INSERT ON messages WHEN NEW.text = 'Details?'
         BEGIN UPDATE messages SET allowed = 'operate' WHERE id = NEW.id; END`),
     );
+    await command(me, "bot.update", { botId, permissions: "full" });
     expect((await call("rename_bot", { name: "Rex" })).error).toBe(false);
     const sent = await call("message_bot", { bot: "Ada", message: "Details?", wait: true });
     const message_id = /message_id "([^"]+)"/.exec(sent.text)?.[1];
@@ -836,7 +839,8 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
 
   it("#2531: a remote set_bot_model still changes the bot's own model", async () => {
     const { call, me, botId } = await reading();
-    expect(await command(me, "bot.update", { botId, model: "gpt-x" })).toMatchObject({ ok: true });
+    const set = { botId, model: "gpt-x", permissions: "full" };
+    expect(await command(me, "bot.update", set)).toMatchObject({ ok: true });
     expect(await call("set_bot_model", { subscription: "codex", model: "default" })).toMatchObject({
       error: false,
       text: "Pip now runs on Codex, with the model Codex picks.",
@@ -1118,7 +1122,15 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
    * puts it to the person itself, unless `leaves` it to the engine. The question comes first, so a
    * test can act while the session is open.
    */
-  const askingThere = (leaves: (input: OpenSessionInput) => boolean): AgentAdapter => ({
+  const askingThere = (
+    leaves: (input: OpenSessionInput) => boolean,
+    call: ScriptStep = {
+      type: "tool",
+      id: "t1",
+      tool: "start_task",
+      input: { handoff: "background", message: "Water the beds." },
+    },
+  ): AgentAdapter => ({
     kind: "scripted",
     capabilities: () => scripted().capabilities(),
     openSession: (given) => {
@@ -1133,11 +1145,10 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
         prompt: "Start?",
         options,
       };
-      const input = { handoff: "background", message: "Water the beds." };
       return scripted([
         { type: "ask", id: "q1", kind: "question", prompt: "Now?", options },
         ...(leaves(given) ? [] : [own]),
-        { type: "tool", id: "t1", tool: "start_task", input },
+        call,
       ]).openSession(given);
     },
   });
@@ -1189,6 +1200,191 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     },
   );
 
+  /**
+   * A run of Pip's on the machine, whose program there never asks by itself: a test makes its calls
+   * of the engine's tools. Ada works there too, and Pip has a routine and a model with levels.
+   */
+  const calling = async (
+    permissions: "ask" | "full",
+    record?: (db: DatabaseSync) => void,
+    limit: "ask" | "auto-edit" | null = null,
+  ) => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "ask", id: "q1", kind: "question", prompt: "Ready?" }]],
+      // What the machine says of its program is only its word. Its modes are Claude Code's.
+      capabilities: { permissionModes: ["ask", "full-access"], ownPermissions: true },
+    });
+    const levels = { efforts: ["low", "high"], defaultEffort: "low" };
+    const model = { id: "gpt-x", name: "X", isDefault: true, fast: false, ...levels };
+    const there: string[] = [];
+    let routineId = "";
+    const before = async (me: Peer, _: string, botId: string) => {
+      const ada = await command(me, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+      there.push((ada.made as string[])[0]!);
+      const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+      const routine = { botId, name: "Morning", text: "Plan the day.", schedule };
+      routineId = ((await command(me, "checkin.create", routine)).made as string[])[0]!;
+    };
+    const at = await machineAndHome(agent, undefined, before, {
+      there,
+      record: (db) => {
+        db.exec("UPDATE bots SET model = 'gpt-x', effort = 'low'");
+        // Kept as the home looks at its own program, which lists no models here.
+        const models = `'${JSON.stringify([model])}'`;
+        db.exec(`INSERT OR REPLACE INTO subscription_state (subscription_id, models_json, models_at)
+            VALUES ('codex', ${models}, 1);
+          CREATE TRIGGER levels AFTER UPDATE ON subscription_state WHEN NEW.models_json IS NOT ${models}
+          BEGIN UPDATE subscription_state SET models_json = ${models}, models_at = 1
+            WHERE subscription_id = 'codex'; END`);
+        record?.(db);
+      },
+    });
+    setWork(at.work, { limit });
+    const set = async (now: "ask" | "full") =>
+      expect(
+        await command(at.me, "bot.update", { botId: at.botId, permissions: now }),
+      ).toMatchObject({ ok: true });
+    await set(permissions);
+    await at.send("Plan the week.");
+    await settle(() => expect(agent.started).toHaveLength(1));
+    const { call, turn } = await toolClient(agent);
+    const cards = async () =>
+      (await snapshot(at.me, at.taskId)).requests.filter(({ kind }) => kind === "approval");
+    /** What a call could have changed: Pip's settings, its routines, and every task. */
+    const kept = async () => {
+      const { model, effort } = (await botNow(at.me, "Pip")) as Frame;
+      const tasks = (await shellNow(at.me)).tasks.map(({ id }) => id);
+      const routines = (await ask(at.me, "read", "checkins.list")).value;
+      return { model, effort, tasks, routines };
+    };
+    /** Makes the call, answers its one card, and says what was kept while the card was up. */
+    const answered = async (name: string, input: Frame, optionId: string) => {
+      const { length } = await cards();
+      const said = call(name, input);
+      const card = await settle(async () => {
+        const all = await cards();
+        expect(all, name).toHaveLength(length + 1);
+        expect(all.at(-1)).toMatchObject({ status: "open" });
+        return all.at(-1)!;
+      });
+      const meanwhile = await kept();
+      const answer = { turnId: turn.turnId, requestId: card.id, answer: { optionId } };
+      expect(await command(at.me, "request.answer", answer)).toMatchObject({ ok: true });
+      return { meanwhile, ...(await said) };
+    };
+    return { ...at, agent, call, cards, kept, answered, set, routineId };
+  };
+  const HELLO = { bot: "Ada", message: "Hi." };
+
+  it("#2531: a bot in Ask before changes asks at home for each call of the engine's tools, though its machine never does", async () => {
+    const { call, cards, kept, answered, agent, routineId: routine_id } = await calling("ask");
+    expect(agent.opened[0]!.engineAsks?.tools).toContain("message_bot");
+    const when = { days: ["monday"], time: "09:00", time_zone: "Europe/Berlin" };
+    const task = (message: string) => ({ handoff: "background", message });
+    // A turn's first task runs with no card, as at home, and so does a pause.
+    expect(await call("start_task", task("Water the beds."))).toMatchObject({ error: false });
+    expect(await call("pause_routine", { routine_id })).toMatchObject({ error: false });
+    expect(await cards()).toEqual([]);
+    const calls: [string, Frame][] = [
+      ["message_bot", HELLO],
+      ["schedule_check_in", { text: "Look again.", every_minutes: 60 }],
+      ["resume_routine", { routine_id }],
+      ["change_routine_schedule", { routine_id, ...when }],
+      ["change_routine_message", { routine_id, message: "Plan the evening." }],
+      ["set_effort", { effort: "high" }],
+      ["set_bot_model", { subscription: "codex", model: "default" }],
+      ["start_task", task("Mow the lawn.")],
+    ];
+    for (const [name, input] of calls) {
+      const before = await kept();
+      const no = await answered(name, input, "decline");
+      expect(no, name).toMatchObject({ error: true, text: DECLINED });
+      expect([no.meanwhile, await kept()], name).toEqual([before, before]);
+      const yes = await answered(name, input, "allow_once");
+      expect(yes, name).toMatchObject({ error: false });
+      expect(yes.meanwhile, name).toEqual(before);
+      expect(await kept(), name).not.toEqual(before);
+    }
+    expect(await cards()).toHaveLength(2 * calls.length);
+  });
+
+  it("#2531: Ask before changes turned on or off during a run there holds from the next call", async () => {
+    const { call, cards, answered, set, agent } = await calling("full");
+    expect(agent.opened[0]).not.toHaveProperty("engineAsks");
+    expect(await call("message_bot", HELLO)).toMatchObject({ error: false });
+    expect(await cards()).toEqual([]);
+    await set("ask");
+    expect(await answered("message_bot", HELLO, "decline")).toMatchObject({ text: DECLINED });
+    await set("full");
+    expect(await call("message_bot", HELLO)).toMatchObject({ error: false });
+    expect(await cards()).toHaveLength(1);
+  });
+
+  it.each(["ask", "auto-edit"] as const)(
+    "#2531: turned off during a run, a machine whose own limit is %s still has each call asked about",
+    async (limit) => {
+      const { cards, answered, set } = await calling("ask", undefined, limit);
+      await set("full");
+      expect(await answered("message_bot", HELLO, "decline")).toMatchObject({ text: DECLINED });
+      expect(await cards()).toHaveLength(1);
+    },
+  );
+
+  it("#2531: a turn there with a Member's words asks at home, also for a bot that doesn't", async () => {
+    const { answered, call, cards, agent } = await calling("full", (db) => {
+      addPerson(db);
+      db.exec(`CREATE TRIGGER member AFTER INSERT ON messages WHEN NEW.text = 'Plan the week.'
+        BEGIN UPDATE messages SET allowed = 'operate', person_id = 'sam' WHERE id = NEW.id; END`);
+    });
+    expect(agent.opened[0]!.engineAsks?.tools).toContain("message_bot");
+    expect(await answered("message_bot", HELLO, "decline")).toMatchObject({ text: DECLINED });
+    expect(await call("set_effort", { effort: "high" })).toMatchObject({ error: true });
+    expect(await cards()).toHaveLength(1);
+  });
+
+  it.each([
+    ["one card, the home's, from a machine of today's version", "ask", true, null, ["Message Ada"]],
+    [
+      "two cards, never none, from an older one that asks as well",
+      "ask",
+      false,
+      null,
+      ["Start?", "Message Ada"],
+    ],
+    ["one card, the machine's, when only its own limit asks", "full", true, "ask", ["Start?"]],
+  ] as const)("#2531: a call there gets %s", async (_, permissions, newer, limit, prompts) => {
+    const agent = askingThere(
+      (given) =>
+        given.permissionMode !== "ask" ||
+        (newer && given.engineAsks?.tools.includes("message_bot") === true),
+      { type: "tool", id: "t1", tool: "message_bot", input: HELLO },
+    );
+    const there: string[] = [];
+    const before = async (me: Peer) => {
+      const ada = await command(me, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+      there.push((ada.made as string[])[0]!);
+    };
+    const at = await machineAndHome(agent, undefined, before, { there });
+    setWork(at.work, { limit });
+    await command(at.me, "bot.update", { botId: at.botId, permissions });
+    await at.send("Say hello.");
+    const seen: string[] = [];
+    await settle(async () => {
+      const { requests, turns } = await snapshot(at.me, at.taskId);
+      for (const { id: requestId, status, kind, prompt } of requests) {
+        if (status !== "open") continue;
+        if (kind === "approval") seen.push(String(prompt));
+        const optionId =
+          String(requestId).startsWith("own") || kind === "question" ? "allow" : "allow_once";
+        const answer = { optionId };
+        await command(at.me, "request.answer", { turnId: turns[0]!.id, requestId, answer });
+      }
+      expect(turns).toMatchObject([{ status: "finished" }]);
+    });
+    expect(seen).toEqual(prompts.map((prompt) => expect.stringContaining(prompt)));
+    expect((await snapshot(at.me, at.taskId)).items).toMatchObject([{ status: "completed" }]);
+  });
+
   it("#4320: a program there leaves the tools on its bot's list to the engine only while the server by that name is the engine's", async () => {
     const opened: OpenSessionInput[] = [];
     const ready: ScriptStep = { type: "notice", notice: { kind: "engine_tools_ready" } };
@@ -1218,6 +1414,10 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(opened[1]!.engineAsks?.own()).toBe(false);
     await at.open("none", { names })();
     expect(opened[2]).not.toHaveProperty("engineAsks");
+    // As it does with each one its home names, for a bot that asks before changes.
+    await at.open("asks", { homeAsks: ["message_bot"], names })();
+    expect(opened[3]!.engineAsks?.tools).toEqual(["message_bot"]);
+    expect(await at.open("odd", { homeAsks: "all", names })()).toMatchObject({ ok: false });
   });
 
   it("#2531: runs there, on that machine's own program and sign-in, and its events land at home", async () => {
@@ -2160,8 +2360,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(closed).toMatchObject({ ok: true });
     await at.send("Hello.");
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
-    // The program there asks itself, as before (#4168): the engine asks only for a bot of its own.
-    expect(agent.opened[0]).not.toHaveProperty("engineAsks");
+    // For a call the program there asks about itself.
     const card = agent.opened[0]!.engineToolCard!;
     expect(card("message_bot", { bot: "Otto", message: "Hi" })).toContain("Otto");
     expect(card("message_bot", { bot: "Ada", message: "Hi" })).toBeUndefined();

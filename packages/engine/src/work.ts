@@ -33,6 +33,7 @@ import {
   OwnSettings,
   RulesNotHeldError,
   TOOL_SERVER_NAME,
+  TOOLS_MAX,
 } from "@clawtrate/agents";
 import type {
   AgentAdapter,
@@ -908,6 +909,8 @@ export interface WorkSessionAsked {
   rules?: BotRules;
   /** The tools the bot asks about before each use; the engine's own are asked about at its home. */
   askFirst?: string[];
+  /** The engine's own tools its home asks about itself, while the bot asks before changes. */
+  homeAsks?: string[];
 }
 
 /** What only this computer gives a session: its own tool proxy, and the secret no event may show. */
@@ -1158,6 +1161,13 @@ export function startWork(options: WorkOptions): Work {
         if ("refused" in askFirst) throw new Said(REFUSED);
         asked.askFirst = askFirst;
       }
+      const { homeAsks } = body;
+      if (homeAsks !== undefined) {
+        if (!Array.isArray(homeAsks) || homeAsks.length > TOOLS_MAX || !homeAsks.every(isText)) {
+          throw new Said(REFUSED);
+        }
+        asked.homeAsks = homeAsks;
+      }
       // Its id is taken before anything waits, so a second open with it is refused.
       const held: Serving = { turnId: undefined, requests: new Map(), botId };
       opened.set(sid, held);
@@ -1166,17 +1176,25 @@ export function startWork(options: WorkOptions): Work {
       // then a call by that name is asked about here, as it may never come to the home.
       let reached = false;
       let shadowed = false;
-      // Those of the engine's own tools on its list: the home asks before each use of one.
+      // The engine's own tools the home asks about: those it named, and those on the bot's list.
       const own = `mcp__${TOOL_SERVER_NAME}__`;
-      const atHome = (asked.askFirst ?? [])
+      const listed = (asked.askFirst ?? [])
         .filter((pattern) => pattern.startsWith(own))
         .map((pattern) => pattern.slice(own.length));
+      const atHome = [...new Set([...(asked.homeAsks ?? []), ...listed])];
+      // Its bot may be set not to ask while its program still leaves these to the home. A limit here
+      // below full access holds all the same, so each call says so.
+      const limitAsks = () =>
+        asked.homeAsks !== undefined && pastLimit("full-access", now()?.limit ?? null);
       let made: Awaited<ReturnType<Work["open"]>>;
       try {
         // The engine's tools only when the home gave the session them, through a proxy made here.
         if (names !== undefined) {
           proxy = await startToolProxy(
-            (request) => ((reached = true), forward(sid, request)),
+            (request) => {
+              reached = true;
+              return forward(sid, limitAsks() ? { ...request, asks: true } : request);
+            },
             () => held.turnId,
           );
         }
