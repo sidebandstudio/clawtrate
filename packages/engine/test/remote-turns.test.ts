@@ -1745,6 +1745,82 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await snapshot(at.me, at.taskId)).task).toMatchObject({ fastUnavailable: !more.fast });
   });
 
+  it("#4240: the shell marks what a machine's programs list, and an app asks for the list, or for a new look", async () => {
+    const X = { id: "gpt-x", name: "X", isDefault: true, efforts: ["low"], fast: true };
+    let models = [{ ...X, fastTier: "swift" }];
+    const look = async () => ({ found: true, signedIn: true, models }) as const;
+    const at = await machineAndHome(Object.assign(new ScriptedAgent({ turns: [] }), { look }));
+    // Of its own, so that no answer waited for passes a shell by.
+    const app = await owner(at.running.port);
+    const marked = async (not?: unknown) => {
+      let mark: unknown;
+      const shell = await until(app, (frame) => {
+        mark = (frame.machines as { modelsMark?: string }[] | undefined)?.[0]?.modelsMark;
+        return frame.t === "shell" && mark !== undefined && mark !== not;
+      });
+      // The list itself never goes out with the shell.
+      expect(JSON.stringify(shell.machines)).not.toContain("gpt-x");
+      return mark;
+    };
+    app.send({ t: "follow", stream: "shell" });
+    const first = await marked();
+    const { machineId } = at;
+    const listed = { ...X, defaultEffort: null };
+    expect(await ask(at.me, "call", "machine.models", { machineId })).toMatchObject({
+      value: { mark: first, agents: [{ agent: "codex", models: [listed] }] },
+    });
+    const { value } = await ask(at.me, "call", "machine.models", { machineId });
+    expect(JSON.stringify(value)).not.toContain("swift");
+
+    models = [...models, { ...X, id: "gpt-y", isDefault: false, fastTier: "swift" }];
+    const looked = await ask(at.me, "call", "machine.models", { machineId, look: true });
+    const found = looked.value as { mark: string; agents: { models: { id: string }[] }[] };
+    expect(found.agents[0]!.models.map((each) => each.id)).toEqual(["gpt-x", "gpt-y"]);
+    expect(found.mark).not.toBe(first);
+    expect(await marked(first)).toBe(found.mark);
+
+    // Away, it keeps what it last said, and can't be asked again.
+    await at.drop();
+    expect(await ask(at.me, "call", "machine.models", { machineId })).toEqual(looked);
+    expect(await ask(at.me, "call", "machine.models", { machineId, look: true })).toMatchObject({
+      refused: "Spare laptop isn't connected.",
+    });
+    const gone = { machineId: "machine-gone" };
+    expect(await ask(at.me, "call", "machine.models", gone)).toMatchObject({
+      value: { mark: null, agents: [] },
+    });
+    expect(await ask(at.me, "call", "machine.models", { ...gone, look: true })).toMatchObject({
+      refused: "That machine isn't connected.",
+    });
+    // Removed, nothing of what it said is kept.
+    expect(await ask(at.me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    expect(await ask(at.me, "call", "machine.models", { machineId })).toMatchObject({
+      value: { mark: null, agents: [] },
+    });
+  });
+
+  it("#4240: a new look asked for just after a machine linked waits for what it says first", async () => {
+    const X = { id: "gpt-x", name: "X", isDefault: true, efforts: [], fast: true };
+    let found!: () => void;
+    const looking = new Promise<void>((resolve) => (found = resolve));
+    const look = async () => {
+      await looking;
+      return { found: true, signedIn: true, models: [X] } as const;
+    };
+    const at = await machineAndHome(Object.assign(new ScriptedAgent({ turns: [] }), { look }));
+    const { machineId } = at;
+    const app = await owner(at.running.port);
+    const answer = ask(app, "call", "machine.models", { machineId, look: true });
+    // Asked while the machine still looks for the first time: it has said no models yet.
+    expect(await ask(at.me, "call", "machine.models", { machineId })).toMatchObject({
+      value: { mark: null, agents: [] },
+    });
+    found();
+    expect(await answer).toMatchObject({
+      value: { agents: [{ agent: "codex", models: [{ id: "gpt-x" }] }] },
+    });
+  });
+
   it("#2531: a steer the machine took and never confirmed is never run again, here or there, once the machine is removed", async () => {
     const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     let steered = 0;
@@ -3478,17 +3554,26 @@ describe("the home's remote adapter", () => {
     const says = (more: object) => link.receive({ kind: "agents", agents, ...more });
     const kept = () => ["codex", "claude"].map((agent) => hub.models("machine-1", agent)?.length);
     const ready = { codex: "ready", claude: "ready" };
+    const mark = () => hub.allModels("machine-1")?.mark;
+    expect(mark()).toBeUndefined();
     says({ signIns: ready, models: { codex: list, claude: list } });
     expect(kept()).toEqual([1, 1]);
+    // The same lists have the same mark, in whatever order they come.
+    const both = mark();
+    expect(both).toBeDefined();
+    says({ signIns: ready, models: { claude: list, codex: list } });
+    expect(mark()).toBe(both);
     // A link's first word has no sign-ins yet, and a look that couldn't be made says nothing.
     says({});
     says({ signIns: { codex: "unchecked" }, models: {} });
     expect(kept()).toEqual([1, 1]);
     says({ signIns: ready, models: { claude: list } });
     expect(kept()).toEqual([undefined, 1]);
+    expect(mark()).not.toBe(both);
     // An older build says its sign-ins and no lists at all.
     says({ signIns: ready });
     expect(kept()).toEqual([undefined, undefined]);
+    expect(mark()).toBeUndefined();
   });
 
   /** A session opened there, with each event it heard kept, and its turns and tool requests. */

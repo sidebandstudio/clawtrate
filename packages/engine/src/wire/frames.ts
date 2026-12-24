@@ -3860,6 +3860,21 @@ export interface ShellMachine extends DeviceSummary {
    * while it is away. Absent until it has said since this engine started, and from older engines.
    */
   sendsFiles?: boolean;
+  /**
+   * The mark of the models its programs last said they list, also while it is away: another once
+   * they change, when a client asks for them again (`machine.models`). They are not in the shell,
+   * which goes out with every change. Absent while it has said none, and from older engines.
+   */
+  modelsMark?: string;
+}
+
+/**
+ * The models each program on a machine lists, as `machine.models` answers, with their mark: null,
+ * and no agents, while it has said none.
+ */
+export interface MachineModels {
+  mark: string | null;
+  agents: { agent: BotAgent; models: ShellModel[] }[];
 }
 
 /**
