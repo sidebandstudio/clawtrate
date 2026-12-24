@@ -93,7 +93,7 @@ export function NewTask({
   const back = backLabel ?? redact(`Back to ${bot.name}'s tasks`);
   const writes = canOperate(state.connection);
   const marks = useMarkOffered(state.connection.onlyReads === true, state.connection);
-  const { bar } = chatHere({}, state.connection, marks && onOwnMark !== undefined);
+  const others = chatHere({}, state.connection, marks && onOwnMark !== undefined).bar;
   const connected = state.connection.status === "connected";
   // The gateway this screen was opened on: its bot's new task goes only there.
   const opened = useOpenedOn(state.connection);
@@ -202,7 +202,7 @@ export function NewTask({
             <Txt testID="new-task-name" weight="medium" accessibilityRole="header">
               {redact(bot.name)}
             </Txt>
-            {!bar && !(writes && bot.cantChat) && (
+            {!others && !(writes && bot.cantChat) && (
               <Txt
                 testID="new-task-hint"
                 size={S["text-sm"]}
@@ -262,8 +262,8 @@ export function NewTask({
         </ScrollView>
       </View>
       <KeyboardPadding automaticOffset={navBar}>
-        {bar ? (
-          <OthersChat bar={bar} stop={null} onNewChat={undefined} onMark={onOwnMark} />
+        {others ? (
+          <OthersChat bar={others} stop={null} onNewChat={undefined} onMark={onOwnMark} />
         ) : writes && bot.cantChat ? (
           <View
             testID="cant-chat"
