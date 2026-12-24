@@ -18,8 +18,7 @@ import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
 import { keepShown, landOn, scrollToMessage } from "./reading-line.ts";
 import { canOperate } from "./access.ts";
-import { focusPending, OpenTaskContext } from "./cards/index.ts";
-import { cardDomId } from "./cards/placement.ts";
+import { OpenTaskContext } from "./cards/index.ts";
 import {
   useCallback,
   useEffect,
@@ -99,7 +98,6 @@ import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { awayMachine, seenWords, workPlace, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
-import { BotComputer } from "./setup/BotComputer.tsx";
 import { OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
@@ -673,8 +671,6 @@ export function Shell({
     holdWords("first-request", requestHolds);
     return () => holdWords("first-request", false);
   }, [requestHolds]);
-  /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
-  const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
   const setupBridge = useBridge();
   // Another home can have the same bot and task ids before the first message goes out: an ask to
@@ -991,7 +987,6 @@ export function Shell({
     duplicating !== null ||
     exporting !== null ||
     importing ||
-    botComputer !== null ||
     (waitingDialogOpen && !settingsShown);
   // Every dialog the shell opens itself: none opens over another, by a shortcut or by itself.
   const shellDialogOpen = dialogShown || waitingDialogOpen;
@@ -1222,8 +1217,6 @@ export function Shell({
     const wanted = focusCreatedComposer.current;
     if (
       newBot ||
-      // First-run setup's last step comes first; the composer takes focus once it closes.
-      botComputer !== null ||
       !wanted ||
       !taskKey ||
       !interactive ||
@@ -1235,7 +1228,7 @@ export function Shell({
     const composer = mainRef.current?.querySelector<HTMLElement>(".composer-input");
     composer?.focus();
     if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
-  }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
+  }, [newBot, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
   useEffect(() => {
     if (!taskKey) return;
     shown.current = taskKey;
@@ -2147,27 +2140,6 @@ export function Shell({
     },
     [drawerOpen, setPanel, taskKey, stillOnMachine, sayInChat],
   );
-  // From the Computer tab: a step shown in the chat, and the question card (work-pane.md, section 18).
-  const showStep = useCallback(
-    (stepId: string) => {
-      const callId = stepId.startsWith("tool:") ? stepId.slice(5) : stepId;
-      const fromDrawer = drawerOpen;
-      const still = stillOnMachine;
-      const reveal = () => {
-        if (!still()) return;
-        const found = taskKey !== null && revealStep(taskKey, callId);
-        // Nothing in the chat to focus: back to what opened the drawer, or the Work toggle.
-        if (!found && fromDrawer) focusOpener();
-        sayInChat(found ? SHOWING_STEP : NOT_IN_CHAT, still);
-      };
-      if (drawerOpen) {
-        keepFocus.current = true;
-        setPanel(false);
-        requestAnimationFrame(() => requestAnimationFrame(reveal));
-      } else reveal();
-    },
-    [drawerOpen, setPanel, taskKey, stillOnMachine, sayInChat],
-  );
   // "Message <Bot>" on the plan's card in the pane (#1657): the message field takes focus; as a
   // drawer the pane closes first, since it covers the chat.
   const messageFromPane = useCallback(() => {
@@ -2222,37 +2194,6 @@ export function Shell({
       }
     },
     [drawerBack, setPanel, stillOnMachine, sayInChat],
-  );
-  /** Bring a question's card into view and focus it: that question's own, when it is named. */
-  const showQuestion = useCallback(
-    (questionId?: string) => {
-      const fromDrawer = drawerOpen;
-      const reveal = () => {
-        // The conversation's own cards, never one a brief draws to answer from.
-        const cards = document.querySelectorAll<HTMLElement>(
-          '.transcript [data-testid="question-card"]:not(.rbrief *)',
-        );
-        const card = questionId
-          ? document.querySelector<HTMLElement>(
-              `.transcript #${cardDomId({ kind: "question", id: questionId })}`,
-            )
-          : cards[cards.length - 1];
-        if (!card) {
-          if (fromDrawer) focusOpener();
-          return;
-        }
-        focusPending({
-          kind: "question",
-          id: questionId ?? card.id.slice("card-question-".length),
-        });
-      };
-      if (drawerOpen) {
-        keepFocus.current = true;
-        setPanel(false);
-        requestAnimationFrame(() => requestAnimationFrame(reveal));
-      } else requestAnimationFrame(reveal);
-    },
-    [drawerOpen, setPanel],
   );
   const showComputer = useCallback(() => {
     setPanel(true);
@@ -2810,7 +2751,6 @@ export function Shell({
                         current={current}
                         toggleRef={toggleRef}
                         inert={drawerOpen || inert || wideShown || opening}
-                        {...(state.connection.engine ? {} : { onShowComputer: showComputer })}
                         updatingWords={updating ? updatingStripWords(updating).text : null}
                         onFirstBot={
                           !firstRunOn
@@ -2911,11 +2851,8 @@ export function Shell({
                   wide={wideShown}
                   onWide={onWorkWide}
                   onFilePath={setOpenFilePath}
-                  computer={state.computer}
                   connection={state.connection}
                   interactive={interactive}
-                  onShowStep={commandsShown ? showStep : null}
-                  onShowQuestion={showQuestion}
                   onDeleteBot={askDelete}
                   onDuplicateBot={
                     makesHere
@@ -2982,9 +2919,6 @@ export function Shell({
             }}
             onCreated={(id, key, setup, unsent, made) => {
               if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
-              // On the gateway's own computer, this Mac not set up yet: the step that offers it.
-              if (newBot === "first" && state.computer?.thisMac.status === "off")
-                setBotComputer(id);
               const on = setup?.stamp?.gatewayId ?? state.connection.gatewayId;
               const madeBot = { on, botId: id, made: made ?? madeBotOf(id, on, state).made };
               setSetupAsks((held) => askTaken(held, setup ?? null, madeBot));
@@ -3086,13 +3020,6 @@ export function Shell({
             where={state.connection.computer ?? "this computer"}
             onCheckAgain={bringOver.checkAgain}
             onDismiss={bringOver.dismissNotice}
-          />
-        )}
-        {botComputer !== null && (
-          <BotComputer
-            bridge={bridge}
-            bot={state.bots.find((each) => each.id === botComputer)?.name ?? null}
-            onClose={() => setBotComputer(null)}
           />
         )}
         {exporting && (

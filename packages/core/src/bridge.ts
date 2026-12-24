@@ -84,7 +84,6 @@ import {
   type ModelRefresh,
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
-import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import { MAX_SIGN_IN_BYTES, type DesktopRead } from "./desktop.ts";
 import {
   MAX_OTHER_COMPUTER_LINK_CHARS,
@@ -1642,30 +1641,11 @@ export type BridgeCommand =
   | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
   | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
   /**
-   * The Computer tab (`computer.ts`). `computerShow` makes this viewer's pane
-   * about one of its open tasks and answers the pane's id in
-   * `state.computer.panes`; the others act on that pane. Leaving gives
-   * control back first and ends the view.
+   * The iPhone's pane for a task (`computer.ts`): `computerShow` makes it about one of its open
+   * tasks and answers the pane's id in `state.computer.panes`; leaving ends it.
    */
   | { type: "computerShow"; key: string }
   | { type: "computerLeave" }
-  | { type: "computerTabs" }
-  | { type: "computerChoose"; targetId: string }
-  | { type: "computerWatch" }
-  | { type: "computerStopWatching" }
-  /** The view's newest frame once newer than `after`; null when there is none within the wait. */
-  | { type: "computerFrame"; n: number; after: number }
-  | { type: "computerTake" }
-  | { type: "computerCancelTake" }
-  /** Input for the held tab: sent only while this viewer holds the lease. */
-  | { type: "computerInput"; input: ComputerInput }
-  /** Give control back; with `answer`, the question's option goes once the release is confirmed. */
-  | {
-      type: "computerRelease";
-      answer: { questionId: string; itemId: string; option: number } | null;
-    }
-  | { type: "computerCheck" }
-  | { type: "computerStopTask" }
   /**
    * The gateway's own computer (`desktop.ts`), on this viewer's pane: read it again, turn Host
    * Desktop on, sign in to the computer, swap Watching and Take control, and the observer's
@@ -2288,17 +2268,6 @@ export type BridgeResultByType = {
   inputMac: boolean | "own-window";
   computerShow: { viewer: string };
   computerLeave: void;
-  computerTabs: void;
-  computerChoose: void;
-  computerWatch: void;
-  computerStopWatching: void;
-  computerFrame: ComputerFrame | null;
-  computerTake: void;
-  computerCancelTake: void;
-  computerInput: { sent: boolean };
-  computerRelease: void;
-  computerCheck: void;
-  computerStopTask: void;
   desktopRetry: void;
   desktopSetUp: void;
   desktopSignIn: void;
@@ -5909,24 +5878,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "computerShow":
       return { type: "computerShow", key: sessionKey(command.key) };
     case "computerLeave":
-    case "computerTabs":
-    case "computerWatch":
-    case "computerStopWatching":
-    case "computerTake":
-    case "computerCancelTake":
-    case "computerCheck":
-    case "computerStopTask":
-      return { type: command.type };
-    case "computerChoose":
-      return { type: "computerChoose", targetId: id(command.targetId, "tab id") };
-    case "computerFrame":
-      return {
-        type: "computerFrame",
-        n: count(command.n, Number.MAX_SAFE_INTEGER, "view"),
-        after: count(command.after, Number.MAX_SAFE_INTEGER, "frame"),
-      };
-    case "computerInput":
-      return { type: "computerInput", input: parseInput(command.input) };
     case "desktopRetry":
     case "desktopSetUp":
       return { type: command.type };
@@ -5958,21 +5909,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "desktopWrite",
         n: count(command.n, Number.MAX_SAFE_INTEGER, "view"),
         data: command.data,
-      };
-    }
-    case "computerRelease": {
-      const answer = command.answer;
-      if (answer === null || answer === undefined) return { type: "computerRelease", answer: null };
-      const a = answer as Record<string, unknown>;
-      if (typeof a.itemId !== "string" || !QUESTION_ID_PATTERN.test(a.itemId))
-        throw new Error("invalid answers");
-      return {
-        type: "computerRelease",
-        answer: {
-          questionId: id(a.questionId, "question id"),
-          itemId: a.itemId,
-          option: count(a.option, MAX_PROTOCOL_OPTIONS - 1, "option"),
-        },
       };
     }
     case "changeSidebar":
@@ -6363,7 +6299,7 @@ export type BridgeSession = {
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
   /** The tasks this viewer has open: what its snapshots carry. */
   openTasks(): ReadonlySet<string>;
-  /** This viewer's pane in `state.computer.panes`, once it showed the Computer tab: the only one its snapshots carry. */
+  /** This viewer's pane in `state.computer.panes`, the only one its snapshots carry; null for none. */
   computerViewer(): string | null;
   /**
    * The window is put away (#4760): nobody reads what it holds open, so a reply there is left

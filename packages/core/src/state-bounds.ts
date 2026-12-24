@@ -193,25 +193,8 @@ import {
   type SidebarState,
 } from "./sidebar.ts";
 import type { Digest } from "./bounds.ts";
-import {
-  MAX_COMPUTER_PANES,
-  MAX_COMPUTER_TABS,
-  MAX_COMPUTER_TEXT,
-  MAX_CONTROL_RECORDS,
-  MAX_STOPPED_RUNS,
-} from "./computer-limits.ts";
-import type {
-  ComputerControl,
-  ComputerLease,
-  ComputerPane,
-  ComputerState,
-  ComputerStop,
-  ComputerTab,
-  ComputerView,
-  ControlRecord,
-} from "./computer.ts";
+import { MAX_COMPUTER_PANES, type ComputerPane, type ComputerState } from "./computer.ts";
 import type { DesktopPane } from "./desktop.ts";
-import type { ThisMacPane } from "./this-mac.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
@@ -2070,67 +2053,9 @@ const retentionAlarm = object<ClawtrateState["retention"]>()({
   near: FLAG,
 });
 
-/** The Computer tab (`computer.ts`): codes, plain facts and short strings, never a ticket or a frame. */
-const COMPUTER_TEXT = text(MAX_COMPUTER_TEXT);
-const computerTab = object<ComputerTab>()({
-  targetId: ID,
-  url: COMPUTER_TEXT,
-  title: COMPUTER_TEXT,
-  lease: object<ComputerLease>()({ state: ENUM, holder: ENUM }),
-});
-const computerView = object<ComputerView>()({
-  n: NUMBER,
-  targetId: ID,
-  status: ENUM,
-  end: ENUM,
-  error: COMPUTER_TEXT,
-  url: COMPUTER_TEXT,
-  title: COMPUTER_TEXT,
-  frame: NUMBER,
-  width: NUMBER,
-  height: NUMBER,
-  framesTooLarge: NUMBER,
-  capturedAt: NUMBER,
-  frameAt: NUMBER,
-});
-const computerControl = object<ComputerControl>()({
-  status: ENUM,
-  key: ID,
-  botId: ID,
-  targetId: ID,
-  endCause: ENUM,
-  busyReason: ENUM,
-  busyCount: NUMBER,
-  renewWithinMs: NUMBER,
-  outOfSight: FLAG,
-  stillHeld: FLAG,
-  outcome: ENUM,
-  questionGone: ENUM,
-  answerQueued: FLAG,
-  released: FLAG,
-  refusal: COMPUTER_TEXT,
-});
+/** The gateway's own computer on the iPhone (`computer.ts`): codes and plain facts, never a ticket. */
 const computerPane = object<ComputerPane>()({
-  viewer: ID,
   key: ID,
-  botId: ID,
-  availability: ENUM,
-  route: ENUM,
-  error: COMPUTER_TEXT,
-  browser: ENUM,
-  tabs: list(MAX_COMPUTER_TABS, computerTab),
-  tabsOmitted: NUMBER,
-  checkedAt: NUMBER,
-  shown: ID,
-  view: computerView,
-  control: computerControl,
-  stop: object<ComputerStop>()({
-    sending: FLAG,
-    runIds: list(MAX_STOPPED_RUNS, ID),
-    runsOmitted: NUMBER,
-    aborted: FLAG,
-    error: COMPUTER_TEXT,
-  }),
   desktop: object<DesktopPane>()({
     status: ENUM,
     asks: ENUM,
@@ -2139,25 +2064,9 @@ const computerPane = object<ComputerPane>()({
     n: NUMBER,
   }),
 });
-const controlRecord = object<ControlRecord>()({
-  agentId: ID,
-  profile: COMPUTER_TEXT,
-  targetId: ID,
-  holder: ENUM,
-  state: ENUM,
-  generation: ID,
-  reason: COMPUTER_TEXT,
-  at: NUMBER,
-});
-/** The Computer tab's part of the state. */
 export const COMPUTER = object<ComputerState>()({
-  plugin: FLAG,
-  native: FLAG,
-  takeable: FLAG,
   desktop: FLAG,
-  control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
-  thisMac: object<ThisMacPane>()({ status: ENUM, bot: NAME }),
 });
 // Provider accounts (accounts.ts). Nothing here holds a credential or anything typed.
 const account = object<GatewayAccount>()({

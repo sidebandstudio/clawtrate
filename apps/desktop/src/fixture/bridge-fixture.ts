@@ -66,7 +66,6 @@ import {
   type HelpRead,
   type MemoryItems,
   type SetupState,
-  initialComputerState,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -129,12 +128,6 @@ import {
   type SavedFile,
 } from "./bot-files.ts";
 import { BOT_PAGE_SCENES, botPageAnswer, botPageScene, isBotPageScene } from "./bot-pages.ts";
-import {
-  computerFixture,
-  FIXTURE_VIEWER,
-  withComputerRuns,
-  type ComputerParams,
-} from "./computer.ts";
 import { callCommands } from "./calls.ts";
 import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
@@ -700,7 +693,6 @@ export function createFixtureBridge(
     skills?: SkillsParam | null;
     botDelete?: BotDeleteParams;
     botCopy?: BotCopyParams;
-    computer?: ComputerParams;
     search?: SearchParams;
     /** `long=<n>`: Otto's disk task holds n messages (`long-task.ts`). */
     long?: number;
@@ -823,8 +815,6 @@ export function createFixtureBridge(
   /** Hold state snapshots from reaching subscribers until `releaseSnapshots`, as IPC/WS can delay them. */
   holdSnapshots(): void;
   releaseSnapshots(): void;
-  /** Takes the Computer pane has shown refused as busy so far (`computerFixture`'s `refusals`). */
-  computerRefusals(): number;
   /** What the host's own save wrote, in the scenes that have one (`bot-files`). */
   savedFiles: SavedFile[];
   /** What the host was asked to open in the default app, with `pictures=desktop`. */
@@ -1007,34 +997,6 @@ export function createFixtureBridge(
     };
   if (options.gatewayName && state.connection.gatewayUrl)
     state = withConnection(state, { gatewayName: cleanGatewayName(options.gatewayName) || null });
-  // The Computer scenes: a connection that may send and answer (unless read-only is asked for),
-  // Juniper's research run that uses the browser, and the engine answered by a scripted plugin.
-  const computerParams = options.computer ?? {
-    mode: null,
-    desktop: null,
-    thisMac: null,
-    firstWatch: false,
-    takeRace: false,
-    readOnly: false,
-  };
-  if (computerParams.mode !== null) {
-    const write = !computerParams.readOnly;
-    state = {
-      ...state,
-      connection: state.connection.engine
-        ? state.connection
-        : {
-            ...state.connection,
-            scopes: write
-              ? ["operator.read", "operator.write", "operator.approvals", "operator.questions"]
-              : ["operator.read"],
-            canOperate: write,
-            canAnswer: write,
-            canApprove: write,
-          },
-      transcripts: withComputerRuns(state.transcripts, now, computerParams),
-    };
-  }
   if (options.fullPairing)
     state = { ...state, connection: { ...state.connection, fullPairing: true } };
   // The host keeps the choice across every state it sets, as it keeps the target below.
@@ -1107,18 +1069,6 @@ export function createFixtureBridge(
     state = next.connection.target === target ? next : withConnection(next, { target });
     publish();
   };
-  const computer =
-    computerParams.mode !== null ? computerFixture(computerParams, now, () => state, set) : null;
-  // This Mac's state (`&thismac=`) in any scene, first-run setup's too: the computer fixture
-  // writes it itself where it runs.
-  if (computer === null && computerParams.thisMac)
-    state = {
-      ...state,
-      computer: {
-        ...(state.computer ?? initialComputerState),
-        thisMac: { status: computerParams.thisMac, bot: null },
-      },
-    };
   // A scene's later steps are timed from when the interface first listens, after it has drawn
   // the first state: timed from here, a slow machine could draw its first frame after them,
   // and never show the state the scene starts from.
@@ -1502,57 +1452,6 @@ export function createFixtureBridge(
         ),
       );
       return handedFileList({ artifacts });
-    }
-    if (computer && command.type.startsWith("computer")) {
-      const e = computer.engine;
-      const v = FIXTURE_VIEWER;
-      switch (command.type) {
-        case "computerShow":
-          e.show(v, command.key);
-          return { viewer: v };
-        case "computerLeave":
-          return e.leave(v);
-        case "computerTabs":
-          return e.readTabs(v);
-        case "computerChoose":
-          return e.choose(v, command.targetId);
-        case "computerWatch":
-          return e.watch(v);
-        case "computerStopWatching":
-          return e.stopWatching(v);
-        case "computerFrame":
-          return e.frame(v, command.n, command.after);
-        case "computerTake":
-          return computer.take(v);
-        case "computerCancelTake":
-          return e.cancelTake(v);
-        case "computerInput":
-          return { sent: e.input(v, command.input) };
-        case "computerRelease":
-          return e.release(v, command.answer ? { answer: command.answer } : {});
-        case "computerCheck":
-          return e.check(v);
-        case "computerStopTask":
-          return e.stopTask(v);
-      }
-    }
-    if (computer && command.type.startsWith("desktop")) {
-      const e = computer.engine;
-      const v = FIXTURE_VIEWER;
-      switch (command.type) {
-        case "desktopRetry":
-          return e.desktopRetry(v);
-        case "desktopSetUp":
-          return e.desktopSetUp(v);
-        case "desktopSignIn":
-          return e.desktopSignIn(v, { username: command.username, password: command.password });
-        case "desktopControl":
-          return e.desktopControl(v, command.control);
-        case "desktopRead":
-          return e.desktopRead(v, command.n);
-        case "desktopWrite":
-          return e.desktopWrite(v, command.n, command.data);
-      }
     }
     if (command.type === "connect" || command.type === "disconnect" || command.type === "suspend")
       target += 1;
@@ -2259,6 +2158,5 @@ export function createFixtureBridge(
       snapshotPending = false;
       publish();
     },
-    computerRefusals: () => computer?.refusals() ?? 0,
   };
 }
