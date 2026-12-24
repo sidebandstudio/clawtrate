@@ -727,6 +727,14 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
 
     await press((node) => String(spoken(node)).startsWith("memory/review.md, "));
     await act(() => until(() => tree().includes("Review notes.")));
+    // #1649: a note opened from the profile's own list keeps its path as its title.
+    expect(
+      view!.root
+        .findAll(
+          (node) => node.type === ("View" as never) && node.props.accessibilityRole === "header",
+        )
+        .at(-1)!.props.accessibilityLabel,
+    ).toBe("memory/review.md");
     await backDetail();
     await press((node) => spoken(node) === "Demo, On · Find notes");
     await act(() =>

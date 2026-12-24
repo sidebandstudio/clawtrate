@@ -8,7 +8,15 @@ import { ChevronIcon } from "../icons.tsx";
 import { Reader } from "../work/Reader.tsx";
 import { ReadingContext } from "../work/reading.ts";
 import { MemoryList } from "./BotMemory.tsx";
-import { noteName, NOTES, notesLine, noteTime, ownNotes } from "./memory-groups.ts";
+import {
+  BACK_TO_MEMORY,
+  noteName,
+  NOTES,
+  notesLine,
+  noteTime,
+  noteTitle,
+  ownNotes,
+} from "./memory-groups.ts";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -113,7 +121,8 @@ export function NotePage({
   const title = useRef<HTMLHeadingElement>(null);
   const [now] = useState(() => Date.now());
   useEffect(() => title.current?.focus(), []);
-  const [file, ...folders] = noteName(note.path).split("/").toReversed();
+  const file = noteTitle(note.path);
+  const folder = noteName(note.path).split("/").slice(0, -1).join("/");
   return (
     <div
       data-testid="note-page"
@@ -130,7 +139,7 @@ export function NotePage({
           bridge={bridge}
           source={{
             ...{ kind: "workspace", botId, path: note.path, name: `${file}.md` },
-            ...{ folder: folders.toReversed().join("/"), size: null, key: null },
+            ...{ folder, size: null, key: null },
           }}
           bot={name}
           transcript={undefined}
@@ -138,12 +147,12 @@ export function NotePage({
           now={now}
           initialView={null}
           focusStep={null}
-          backLabel="Back to memory"
+          backLabel={BACK_TO_MEMORY}
           onBack={onBack}
           onShowInChat={null}
           announce={announce}
           headingRef={title}
-          heading={file!}
+          heading={file}
         />
       </ReadingContext.Provider>
     </div>

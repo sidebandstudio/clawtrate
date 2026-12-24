@@ -157,7 +157,10 @@ async function pip(options: { skills?: boolean; turns?: Parameters<typeof engine
   /** The engine reads the phone asked for, of `kind`. */
   const reads = (kind: string) =>
     frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
-  return { client, session, engine: engineOf, botId, stamp, sent, reads, address: started.address };
+  return {
+    ...{ client, session, engine: engineOf, botId, stamp, sent, reads },
+    ...{ address: started.address, home: started.home },
+  };
 }
 
 /**
@@ -351,6 +354,39 @@ describe("a bot's profile on the engine", () => {
       expect.objectContaining({ botId: chosen.botId, on: false }),
       expect.objectContaining({ botId: chosen.botId, on: true }),
     ]);
+  });
+
+  it("#1649: a note in the bot's Memory opens to read under its own name with nothing to change, and Back goes back to Memory", async () => {
+    const chosen = await pip();
+    const memory = join(chosen.home, "bots", chosen.botId, "memory", "watering");
+    mkdirSync(memory, { recursive: true });
+    writeFileSync(join(memory, "schedule.md"), "Water the beans on Fridays.\n");
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-memories"));
+    await pressButton(view, "profile-memories");
+    await waitFor(() => ids(view).includes("memory-note-memory/watering/schedule.md"));
+    const sent = chosen.sent.length;
+    await pressButton(view, "memory-note-memory/watering/schedule.md");
+    await waitFor(() => tree(view).includes("Water the beans on Fridays."));
+    expect(ids(view)).not.toContain("memory-list");
+    expect(view.root.findByProps({ testID: "profile-document" }).props.selectable).toBe(true);
+    // Titled by the last part of its name, as on the Mac, for VoiceOver too: not by its path.
+    const headers = view.root.findAll(
+      (node) => (node.type as unknown) === "View" && node.props.accessibilityRole === "header",
+    );
+    // The profile's own header stays under the page.
+    const title = headers.at(-1)!;
+    expect(title.props.accessibilityLabel).toBe("schedule");
+    expect(title.findByType("Text" as never).props.children).toBe("schedule");
+    // Opened with a read, and nothing on its page sends a change.
+    expect(chosen.sent.slice(sent)).toEqual([
+      { type: "readMemory", botId: chosen.botId, path: "memory/watering/schedule.md" },
+    ]);
+    const back = view.root.findAll((node) => (node.type as unknown) === "BackButton").at(-1)!;
+    expect(back.props.label).toBe("Back to memory");
+    await act(async () => back.props.onPress({ nativeEvent: {} }));
+    await waitFor(() => ids(view).includes("memory-list"));
+    expect(chosen.sent.slice(sent).map((command) => command.type)).toEqual(["readMemory"]);
   });
 
   it("#4600: adding a rule keeps the rule and file limit received before the phone redraws", async () => {
