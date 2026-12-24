@@ -152,7 +152,7 @@ export class DiscordRoom extends InstallationRoom {
       if (!hold || workspace === "@me") return say(LINES.notLinked());
       const came = this.taken(user, id, full);
       if (came !== "new") return came === "before" ? null : say(usedUp[came]());
-      const chosen = await this.choose(hold, channel, workspace, now);
+      const chosen = await this.choose(hold, channel, workspace, now, channelName(action.channel));
       return say(chosen ? LINES.chosen() : LINES.chosenElsewhere());
     }
     // On a line in a server, where anyone can press.
@@ -499,6 +499,12 @@ export class DiscordRoom extends InstallationRoom {
   }
 }
 
+/** A channel's name as Discord shows it: only one for text or announcements has the "#". */
+function channelName(given: unknown): string {
+  const { name, type } = record(given) ?? {};
+  if (typeof name !== "string" || name.trim() === "") return "";
+  return `${type === 0 || type === 5 ? "#" : ""}${name.slice(0, 100)}`;
+}
 const buttons = (card: string, presses: ChatPress[]) => ({
   type: 1,
   components: presses.map((press) => ({

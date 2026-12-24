@@ -115,8 +115,9 @@ export function chatPlaceAddress(at: {
 /**
  * The person's own conversation with the app. In Slack it is made from the app's id and the
  * workspace's alone (https://docs.slack.dev/interactivity/deep-linking/), and null where either isn't
- * Slack's. In Discord it is always the page of the person's own messages: the conversation has an id
- * of its own, which nobody has before its first message.
+ * Slack's. In Discord it is the app's profile, where Message opens the conversation: the address of
+ * the conversation itself opens nothing before its first message. Without an id of Discord's it is
+ * the page of the person's own messages.
  */
 export function chatDirectAddress(at: {
   service: ChatServiceName;
@@ -124,7 +125,10 @@ export function chatDirectAddress(at: {
   appId?: string | undefined;
 }): string | null {
   const { appId = "", service, workspaceId } = at;
-  if (service === "discord") return "https://discord.com/channels/@me";
+  if (service === "discord")
+    return DISCORD_ID.test(appId)
+      ? `https://discord.com/users/${appId}`
+      : "https://discord.com/channels/@me";
   return service === "slack" && SLACK_ID.test(workspaceId) && SLACK_APP_ID.test(appId)
     ? `https://slack.com/app_redirect?app=${appId}&team=${workspaceId}`
     : null;
@@ -352,19 +356,20 @@ export interface ChatStarted extends ChatBegun {
 export interface ChatFinished {
   workspace: string;
   person: string;
-  /** The app's own id at Slack, which leads to the person's conversation with it. */
+  /** The app's own id at the service, which leads to the person's conversation with it. */
   appId?: string;
   /**
-   * The private conversation first. A shared place comes later, as `place`, once the person mentions
-   * the app there. A name is empty where the service gives none.
+   * The private conversation first. A shared place comes later, as `place`, once the person uses the
+   * app there. A name is empty where the service gives none.
    */
   places: { place: ChatServicePlace; name: string }[];
 }
 /**
  * The shared place of a link being made: where the person first mentioned the app, and when. It
- * stays the first one until `link` or `cancel`. Sent again after each `ready` until then. Once the
- * person mentioned the app in another place since, it is sent once more with `later`: still the
- * first place, and nothing of the other. The engine then says that a later mention was ignored.
+ * stays the first one until `link` or `cancel`. Sent again after each `ready` until then, with no
+ * name: the service keeps none. Once the person mentioned the app in another place since, it is
+ * sent once more with `later`: still the first place, and nothing of the other. The engine then says
+ * that a later mention was ignored.
  */
 export interface ChatPlaceSeen {
   t: "place";

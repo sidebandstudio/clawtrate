@@ -111,7 +111,14 @@ export interface EnginePort {
   /** It has, or the sign-in is someone else's now, after `end` said that it hadn't yet. */
   revoked(service: ChatServiceName, workspaceId: string): Promise<void>;
   /** The first place of a request. `later`: the person has mentioned the app in another one since. */
-  placeSeen(request: string, place: ChatServicePlace, at: number, later: boolean): Promise<void>;
+  /** `name` is passed on and kept nowhere here. */
+  placeSeen(
+    request: string,
+    place: ChatServicePlace,
+    at: number,
+    later: boolean,
+    name: string,
+  ): Promise<void>;
   /** Slack doesn't let the app read this link's channel any more. */
   readOver(linkId: string): Promise<void>;
   openLink(request: string, cookie: string | null): Promise<LinkRequest | null>;

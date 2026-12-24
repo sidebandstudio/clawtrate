@@ -128,6 +128,11 @@ describe("Discord", () => {
     expect(world.lines.join() + JSON.stringify(engine.frames)).not.toMatch(/bearer|renews/);
   });
 
+  it("#5450: the sign-in names the app, whose profile leads to the person's conversation with it", async () => {
+    const { finished } = await signIn(await world.engine({}, own));
+    expect(finished).toMatchObject({ ok: true, value: { appId: APP } });
+  });
+
   it("#5426: linking a second place leaves the first one standing", async () => {
     const engine = await world.engine({}, own);
     await link(engine);
@@ -164,6 +169,27 @@ describe("Discord", () => {
     expect(first).not.toHaveProperty("later");
     expect(more).toEqual([{ ...first, later: true }]);
     expect(JSON.stringify(engine.frames)).not.toContain(other);
+  });
+
+  it("#5450: a channel's name goes to the engine with its link command, and is kept nowhere", async () => {
+    const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+    const id = "600000000000000001";
+    for (const [channel, name] of [
+      [{ id, type: 0, name: "canary-rota" }, "#canary-rota"],
+      [{ id, type: 5, name: "canary-news" }, "#canary-news"],
+      [{ id, type: 11, name: "canary thread" }, "canary thread"],
+      [{ id, type: 0, name: "x".repeat(300) }, `#${"x".repeat(100)}`],
+      [{ id, type: 0, name: " " }, ""],
+      [{ id, type: 0, name: { text: "canary" } }, ""],
+      [undefined, ""],
+    ] as const) {
+      const engine = await world.engine();
+      const { request } = await signIn(engine);
+      await world.post(command(data, { channel }));
+      expect(await engine.seen("place")).toMatchObject({ request, name });
+      expect(world.host.everything() + world.lines.join()).not.toMatch(/canary-|canary thread|xxx/);
+      await engine.call({ kind: "cancel", request });
+    }
   });
 
   it("#4187: a request it didn't sign, or signed long ago, is refused", async () => {
