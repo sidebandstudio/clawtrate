@@ -867,6 +867,90 @@ describe("A mention in a server", () => {
   });
 });
 
+describe("The role Discord made for the app", () => {
+  const OWN = "700000000000000001";
+  const OTHER = "700000000000000002";
+  /** Discord gives no text of a message that doesn't name the app itself. */
+  const names = (role: string, more: Record<string, unknown> = {}) =>
+    server.gateway.happen(
+      "MESSAGE_CREATE",
+      server.message({ content: "", mentions: [], mention_roles: [role], ...more }),
+    );
+  const asks = (more: Record<string, unknown> = {}) =>
+    server.gateway.happen("MESSAGE_CREATE", server.message(more));
+  const texts = () => server.gateway.texts(CHANNEL);
+  const looked = () =>
+    server.gateway.asked.filter(({ call }) => call === `GET /guilds/${SERVER}/roles`);
+  const listens = async () => {
+    await server.ready(server.listen());
+    server.gateway.roles.set(SERVER, [
+      { id: SERVER },
+      { id: OTHER, tags: { bot_id: EVE } },
+      { id: OWN, tags: { bot_id: ME } },
+    ]);
+  };
+
+  it("#5461: whoever names it reads once an hour how to ask, and still what comes of asking", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await listens();
+    const eve = { author: { id: EVE } };
+    names(OWN, eve);
+    await soon(() => expect(texts()).toEqual([LINES.pickApp()]));
+    names(OWN, eve);
+    asks(eve);
+    await soon(() =>
+      expect(texts()).toEqual([LINES.pickApp(), LINES.serverNotLinked(`<@${EVE}>`)]),
+    );
+    // Its own person reads it too, and only what names the app gets to their bot.
+    names(OWN, { type: 19 });
+    await soon(() => expect(texts()).toHaveLength(3));
+    expect(texts()[2]).toBe(LINES.pickApp());
+    asks();
+    await soon(() => expect(engine.deliveries).toHaveLength(1));
+    server.world.pass(61 * MINUTE);
+    names(OWN, eve);
+    await soon(() => expect(texts()).toHaveLength(4));
+    expect(engine.deliveries).toHaveLength(1);
+  });
+
+  it("#5461: another role, a bot, a changed message and one that names the app too get no such line", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await listens();
+    names(OTHER);
+    names(OWN, { author: { id: EVE, bot: true } });
+    names(OWN, { webhook_id: "77" });
+    names(OWN, { type: 7 });
+    names(OWN, { edited_timestamp: "2026-12-22T20:00:00Z" });
+    asks({ mention_roles: [OWN] });
+    await soon(() => expect(engine.deliveries).toHaveLength(1));
+    expect(texts()).toEqual([]);
+    expect(looked()).toHaveLength(1);
+  });
+
+  it("#5461: a server is asked for its roles once an hour, or a minute later where Discord couldn't say", async () => {
+    await listens();
+    const all = server.gateway.roles.get(SERVER)!;
+    server.gateway.roles.delete(SERVER);
+    names(OWN);
+    await soon(() => expect(looked()).toHaveLength(1));
+    server.gateway.roles.set(SERVER, all);
+    names(OWN);
+    // Last, so that everything before it was seen.
+    asks({ author: { id: EVE } });
+    await soon(() => expect(texts()).toEqual([LINES.serverNotLinked(`<@${EVE}>`)]));
+    expect(looked()).toHaveLength(1);
+    server.world.pass(2 * MINUTE);
+    names(OWN);
+    await soon(() => expect(texts()).toHaveLength(2));
+    names(OWN, { author: { id: EVE } });
+    await soon(() => expect(texts()).toHaveLength(3));
+    expect(texts().slice(1)).toEqual([LINES.pickApp(), LINES.pickApp()]);
+    expect(looked()).toHaveLength(2);
+  });
+});
+
 describe("A direct message", () => {
   const direct = async (got?: Parameters<Server["engine"]>[0]) => {
     const engine = await server.engine(got);
