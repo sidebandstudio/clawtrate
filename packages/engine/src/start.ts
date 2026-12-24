@@ -1017,11 +1017,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         // The local network left on listens again with the new key, as at a start: why it can't is in
         // the shell, and a taken port is tried again.
         async "key.renew"() {
+          const had = !("refused" in key.now());
           const made = key.renew();
           if ("refused" in made) return made;
           if ("byHand" in made) return { value: made };
           await lan?.start();
-          return { value: { key: made.pin } };
+          return { value: { key: made.pin, ...(!had && { made: true }) } };
         },
         ...(IN_APP_UPDATE && updates.callers),
       },
