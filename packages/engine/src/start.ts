@@ -195,6 +195,8 @@ export interface StartEngineOptions {
   computerHost?: ComputerHost;
   /** Whether calls can be started here: `CALLS`, and only a test says otherwise. */
   calls?: boolean;
+  /** Whether the people of a shared engine are managed here: `PEOPLE`, and only a test says otherwise. */
+  people?: boolean;
   /**
    * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
    * the bot's folder is deleted.
@@ -942,6 +944,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
       ...(options.calls === undefined ? {} : { calls: options.calls }),
+      ...(options.people === undefined ? {} : { people: options.people }),
       lowOnSpace: () => lowOnSpace(folder),
       google: accounts.offered,
       ...(options.control?.platform === "darwin" &&

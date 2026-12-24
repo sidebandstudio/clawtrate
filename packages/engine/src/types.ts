@@ -246,6 +246,8 @@ export interface StateView
   ownerPerson(): string | null;
   /** Whether this engine has a team: it does from the first person added, also once they are gone. */
   team(): boolean;
+  /** When its first person was added; undefined with no team. */
+  teamSince(): number | undefined;
   /** Whether anyone beside the original owner uses it now: they joined, and weren't removed. */
   severalPeople(): boolean;
   /** A person of the team besides the original owner, as they are now; one removed stays known. */
@@ -345,6 +347,8 @@ export interface StateView
   runningTurn(taskId: string): Turn | undefined;
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
+  /** The tasks with a turn running or queued, or a retry that hasn't run. */
+  tasksAtWork(): string[];
   /**
    * The bot's tasks not archived, newest first by their last message, else by when each was made,
    * at most `limit` from those after `before`: each with that time and its row, which order them,

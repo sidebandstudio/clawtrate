@@ -86,6 +86,11 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "settings.set": "manage",
   // Their name on the cards of a shared engine: never set by anyone else.
   "owner.name.set": "owner",
+  // The people of a shared engine: only an Owner changes a role or removes someone, and only the
+  // original owner takes a routine as theirs, whatever the scope (`devices/roles.ts`).
+  "person.role.set": "manage",
+  "person.remove": "manage",
+  "checkin.claim": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
 };
@@ -154,6 +159,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "t3code.look": "read",
   "connection.log": "owner",
   "devices.list": "manage",
+  // The people here, their devices and the open invites; never a Member's to see.
+  "people.list": "manage",
   "machines.list": "manage",
   // The list of what a task's agent made, changed or removed: names and what happened to each.
   "task.files": "read",
@@ -299,6 +306,11 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "agent.sign-in.code": "manage",
   "agent.sign-in.away.stop": "manage",
   "device.code.create": "manage",
+  // A code for someone new, taken back, or for another device of someone here. `manage` is not
+  // enough: a Manager invites Members only, a device nobody was given no one (`devices/invites.ts`).
+  "person.invite": "manage",
+  "person.invite.cancel": "manage",
+  "person.device.code": "manage",
   "device.revoke": "manage",
   "device.join.answer": "manage",
   // Where the calling device itself runs, said by that device's socket alone.

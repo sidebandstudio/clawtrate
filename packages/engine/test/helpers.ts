@@ -98,7 +98,7 @@ export const BEFORE_PEOPLE = `${BEFORE_RUN_USE} DROP TABLE people; ALTER TABLE d
   DROP INDEX tasks_by_person; ALTER TABLE tasks DROP COLUMN person_id;
   ALTER TABLE requests DROP COLUMN answered_by; ALTER TABLE files DROP COLUMN person_id;`;
 /** A person of the team, a stand-in written into the row: with one, the engine has a team. */
-export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt = 0): void {
+export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt = 1): void {
   db.prepare("INSERT INTO people (id, name, role, added_at) VALUES (?, ?, ?, ?)").run(
     id,
     id,
@@ -106,13 +106,17 @@ export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt
     addedAt,
   );
 }
-/** A device the record holds as `person`'s or nobody's, and its token: a stand-in, served after. */
+/**
+ * A device the record holds as `person`'s or nobody's, and its token: a stand-in, served after.
+ * Nobody's is from before the team, unless `joinedAt` says otherwise.
+ */
 export function addDevice(
   record: EngineRecord,
   db: DatabaseSync,
   person: string | null,
   scopes: Scope[],
   ownerDevice = false,
+  joinedAt = person === null ? 0 : Date.now(),
 ): string {
   const token = randomBytes(32).toString("base64url");
   const id = randomUUID();
@@ -124,7 +128,7 @@ export function addDevice(
     scopes,
     tokenHash: createHash("sha256").update(token).digest("hex"),
     host: null,
-    createdAt: Date.now(),
+    createdAt: joinedAt,
     lastSeenAt: Date.now(),
     claimed: true,
     pushAddress: null,

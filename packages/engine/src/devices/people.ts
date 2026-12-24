@@ -10,7 +10,7 @@ import type { Role, Standing } from "./roles.ts";
 /** Where the original owner's name is, beside their reference (`LOCAL_PERSON`). */
 export const OWNER_NAME = "owner_name";
 const NOT_A_NAME = "That name can't be used. Try another.";
-const NAME_TAKEN = "Someone here already has that name.";
+export const NAME_TAKEN = "Someone here already has that name.";
 
 /** Characters that draw nothing, or a gap no space makes. */
 const UNSEEN =
@@ -33,6 +33,9 @@ const alike = (name: string): string =>
     .replace(/\s+/gu, " ")
     .trim()
     .toLowerCase();
+
+/** Whether two names read as one. */
+export const sameName = (a: string, b: string): boolean => alike(a) === alike(b);
 
 /**
  * A person's name as it is kept, trimmed, with no character that doesn't show, and held to a device
@@ -75,6 +78,27 @@ export const PEOPLE_DECIDERS: Record<string, Decider> = {
 export const PEOPLE_PROJECTORS: Record<string, Projector> = {
   "owner.named"(db, event) {
     writeMeta(db, OWNER_NAME, String(event.payload.name));
+  },
+  "person.joined"(db, { payload, occurredAt }) {
+    db.prepare("INSERT INTO people (id, name, role, added_at) VALUES (?, ?, ?, ?)").run(
+      String(payload.personId),
+      String(payload.name),
+      String(payload.role),
+      occurredAt,
+    );
+  },
+  "person.role.changed"(db, { payload }) {
+    db.prepare("UPDATE people SET role = ? WHERE id = ?").run(
+      String(payload.role),
+      String(payload.personId),
+    );
+  },
+  /** Their row stays, so what they wrote keeps their name. */
+  "person.removed"(db, { payload, occurredAt }) {
+    db.prepare("UPDATE people SET removed_at = ? WHERE id = ? AND removed_at IS NULL").run(
+      occurredAt,
+      String(payload.personId),
+    );
   },
 };
 
