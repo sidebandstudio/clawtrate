@@ -2505,6 +2505,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         object<NonNullable<WorkMachine["agents"]>[number]>()({ agent: ENUM, state: ENUM }),
       ),
       bringing: FLAG,
+      sendsFiles: FLAG,
     }),
   ),
   botsElsewhere: FLAG,
