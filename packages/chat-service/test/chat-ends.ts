@@ -195,6 +195,10 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
         for (const pass of bytes) pass();
       };
     },
+    /** What is stuck is lost, and what comes from now on gets through. */
+    unsticks() {
+      stuck = null;
+    },
     async online() {
       offline = false;
       stuck = null;

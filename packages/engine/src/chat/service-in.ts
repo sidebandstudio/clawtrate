@@ -30,7 +30,7 @@ export interface Delivered {
   what:
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     | { kind: "ask"; text: string; files: ChatServiceFile[]; own: boolean; question: string }
-    | { kind: "press"; card: string; press: ChatPress }
+    | { kind: "press"; card: string; press: ChatPress; until?: number }
     | { kind: "stop" }
     | { kind: "removed"; why: ChatEnded };
 }
@@ -77,9 +77,10 @@ function whatOf(frame: Fields): Delivered["what"] | undefined {
     return { kind, text, files, own, question };
   }
   if (kind === "press") {
-    const { card, press } = frame;
+    const { card, press, until } = frame;
     if (!stable(card) || !isPress(press)) return undefined;
-    return { kind, card, press };
+    if (press !== "post" && press !== "dont") return { kind, card, press };
+    return Number.isSafeInteger(until) ? { kind, card, press, until: Number(until) } : undefined;
   }
   if (kind === "removed") {
     const { why } = frame;

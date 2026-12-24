@@ -303,9 +303,11 @@ export class ChatOut {
       // Nothing goes after a gap: what follows is for the person to send.
       if (sent.outcome !== "posted") break;
     }
-    db.prepare("UPDATE chat_posts SET state = 'failed' WHERE seq = ? AND state = 'written'").run(
-      seq,
+    // Its own alone: once a press came too late, another may have written the answer's posts anew.
+    const over = db.prepare(
+      "UPDATE chat_posts SET state = 'failed' WHERE send_id = ? AND state = 'written'",
     );
+    for (const row of rows) over.run(String(row.send_id));
     if (ended) return "ended";
     const sum = this.#sum(seq);
     if (sum === "uncertain") throw new Error("It may have been posted.");

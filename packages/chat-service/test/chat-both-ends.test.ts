@@ -2,6 +2,7 @@
 // channel service and its listener, and an engine. Only Slack, Discord and the bot's agent are
 // stand-ins. Everything that stands in a place is compared, so a line too many fails as well.
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { CHAT_GOT_MS } from "@clawtrate/core";
 import type { ScriptStep } from "../../agents/src/index.ts";
 import { soon, type Said } from "../../engine/test/chat-service-stand-in.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
@@ -708,6 +709,177 @@ describe.each(WAYS)("$name", (way) => {
       await only();
       expect(ends.given).toEqual([]);
     });
+  });
+
+  describe("a press on Post or Don't post", () => {
+    const WONT =
+      "(only you) Maple's computer can't be reached right now, so this won't run. Try again when it's awake.";
+    /** An answer in the channel, whose person looks at its card. */
+    const shows = async (hands: Record<string, string> = {}) => {
+      const begun = await begins();
+      const { ends, looks, person, sees } = begun;
+      ends.hands = hands;
+      if (hands["plan.txt"])
+        ends.answer = () => [
+          { type: "pause", ms: 300 },
+          { type: "say", pieces: [ANSWER] },
+        ];
+      await ends.link(person, "channel");
+      const lines = person.sees("channel");
+      await person.types("Is the light on?", "channel");
+      const shown = card(ANSWER, hands["plan.txt"] && "With plan.txt.");
+      await looks([...lines, ...shown]);
+      await ends.world.host.settled();
+      const press = (label = "Post") => person.presses(label, "channel");
+      const only = async (all: string[]) => {
+        await sees(all, "channel");
+        await ends.quiet();
+        expect(person.sees("channel").toSorted()).toEqual(all.toSorted());
+      };
+      const stands = (all: string[]) =>
+        soon(async () =>
+          expect((await ends.engine.waiting()).map((one) => one.stands)).toEqual(all),
+        );
+      /** The service gives the press up, and the person reads that it won't run. */
+      const givenUp = async () => {
+        await sees([...lines, ...shown, WONT], "channel");
+        lines.push(WONT);
+        ends.world.pressMs = undefined;
+      };
+      /** The answer waits as before, and one more press posts it once. */
+      const goes = async () => {
+        await only([...lines, ...shown]);
+        await stands(["post"]);
+        expect(person.files()).toEqual([]);
+        await press();
+        await posted([...lines]);
+      };
+      const posted = async (before = lines) => {
+        await only([...before, ANSWER, ...(hands["plan.txt"] ? [way.posted] : [])]);
+        await stands([]);
+        expect(person.files()).toEqual(hands["plan.txt"] ? ["plan.txt"] : []);
+      };
+      return { ...begun, givenUp, goes, lines, only, posted, press, shown, stands };
+    };
+
+    it.each([
+      ["Post", "in", {}],
+      ["Post", "out", {}],
+      ["Post", "out", { "plan.txt": "Nine boats." }],
+      ["Don't post", "in", {}],
+      ["Don't post", "out", {}],
+    ] as [string, "in" | "out", Record<string, string>][])(
+      "#5427: does nothing once its person read that it won't run, and Post works after that (%s, stuck on the way %s, %j)",
+      async (label, stuck, hands) => {
+        const { ends, givenUp, goes, press, stands } = await shows(hands);
+        ends.world.pressMs = stuck === "in" ? 300 : 2_000;
+        const arrives = ends.sticks(stuck);
+        await press(label);
+        if (stuck === "out") await stands(label === "Post" ? ["posting"] : []);
+        await givenUp();
+        arrives();
+        await goes();
+      },
+    );
+
+    it("#5427: is waited for longer than a question, and posts once with no other word", async () => {
+      const { ends, only, posted, press, lines, shown } = await shows();
+      const arrives = ends.sticks("in");
+      await press();
+      await new Promise((resolve) => setTimeout(resolve, CHAT_GOT_MS + 300));
+      await only([...lines, ...shown]);
+      arrives();
+      await posted();
+    });
+
+    it.each(["Post", "Don't post"])(
+      "#5427: counts alone until something came of it, whatever is pressed after it (%s)",
+      async (second) => {
+        const { ends, posted, press } = await shows();
+        const arrives = ends.sticks("in");
+        await press();
+        await press(second);
+        arrives();
+        await posted();
+      },
+    );
+
+    it("#5427: is said once to have come to nothing, however often it was pressed", async () => {
+      const { ends, givenUp, goes, press } = await shows();
+      ends.world.pressMs = 1_000;
+      const arrives = ends.sticks("in");
+      await press();
+      await press();
+      await givenUp();
+      arrives();
+      await goes();
+    });
+
+    it("#5427: posts nothing beside the one after it, though the word of it comes after that one", async () => {
+      const { ends, givenUp, posted, press, stands } = await shows();
+      ends.world.pressMs = 2_000;
+      const arrives = ends.sticks("out");
+      await press();
+      await stands(["posting"]);
+      await givenUp();
+      await stands(["post"]);
+      await press();
+      await stands(["posting"]);
+      arrives();
+      await posted();
+    });
+
+    it.each(["before", "after"])(
+      "#5427: is over with the service starting again %s its person read that, and Post works after it",
+      async (when) => {
+        const { ends, givenUp, goes, press, stands } = await shows();
+        if (when === "after") ends.world.pressMs = 2_000;
+        const arrives = ends.sticks("out");
+        await press();
+        await stands(["posting"]);
+        if (when === "after") await givenUp();
+        await ends.world.restart();
+        await soon(() => expect(ends.engine.links()?.reachable).toBe(false));
+        arrives();
+        await goes();
+      },
+    );
+
+    it("#5427: is over with its engine starting again after its person read that, and Post works after it", async () => {
+      const { ends, givenUp, goes, press, stands } = await shows();
+      ends.world.pressMs = 2_000;
+      ends.sticks("out");
+      await press();
+      await stands(["posting"]);
+      await givenUp();
+      const home = await ends.cutOff();
+      ends.unsticks();
+      await ends.start(home);
+      await goes();
+    });
+
+    it.each(["was cut", "began only then", "was cut with the engine's own end"])(
+      "#5427: posts once when the line to its engine %s and is there in time",
+      async (how) => {
+        const { ends, posted, press, stands } = await shows();
+        if (how === "began only then") {
+          await ends.offline();
+          await press();
+          await ends.online();
+          return posted();
+        }
+        ends.sticks("out");
+        await press();
+        await stands(["posting"]);
+        if (how === "was cut") await ends.blinks();
+        else {
+          const home = await ends.cutOff();
+          ends.unsticks();
+          await ends.start(home);
+        }
+        await posted();
+      },
+    );
   });
 
   it("#4187: its person unlinks it while its computer is gone, and no line there promises an answer any more", async () => {

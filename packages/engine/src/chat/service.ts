@@ -284,6 +284,8 @@ export class ChatServices {
   /** Each event whose thread says that its bot works, or that it waits, as `chat_signs` has them. */
   readonly #signs = new Map<number, Sign>();
   #key: ChatKey | undefined;
+  /** How far the service's clock is ahead of this one, as the last connection began. */
+  #ahead = 0;
   /** While it reads what ended there: nothing is said before it knows all of that. */
   #hushed = false;
   #closed = false;
@@ -396,7 +398,8 @@ export class ChatServices {
       .map((row) => String(row.id));
   }
 
-  #ready({ ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+  #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+    this.#ahead = at - this.#options.clock.now();
     this.#canRead = reads === true;
     // Before anything else, as anything else may send. Nothing goes until all of it is read.
     this.#hushed = true;
@@ -452,7 +455,10 @@ export class ChatServices {
       else this.#signOver(seq);
   }
 
-  /** Its person read there that it won't run. Of one that goes on no more is said there. */
+  /**
+   * Its person read there that it won't run. Of one that goes on no more is said there. The answer a
+   * press was about waits again, and so does its card there.
+   */
   #late(linkId: string, eventId: string): void {
     const seq = this.chat.late(linkId, eventId);
     const sign = seq !== undefined && this.#signs.get(seq);
@@ -625,7 +631,10 @@ export class ChatServices {
     }
     const { eventId, linkId } = frame;
     if (!stable(linkId) || !stable(eventId)) return;
-    if (frame.t === "late") return this.#late(linkId, eventId);
+    if (frame.t === "late") {
+      this.#late(linkId, eventId);
+      return this.#settle();
+    }
     const given = deliveredOf(frame);
     const checked =
       given?.place.service === "discord"
@@ -633,6 +642,11 @@ export class ChatServices {
           ? undefined
           : discordChecked(this.#options.config.discordKey, frame, given)
         : given;
+    // Its person reads that it won't run, or has. Going by the service's clock this holds with a wrong
+    // one here, but for one set anew since the connection began, and for what that took to arrive.
+    // Only the service's own refusal of what a press posts is exact.
+    const { until = Infinity } = checked?.what.kind === "press" ? checked.what : {};
+    if (this.#options.clock.now() + this.#ahead >= until) return;
     const result = checked === undefined ? "refused" : this.#take(checked);
     this.#socket.got({ t: "got", linkId, eventId, result });
     // After that word of it, as with its last link over the engine leaves.
@@ -650,7 +664,7 @@ export class ChatServices {
         if (what.press === "new-chat")
           return this.#pressed(eventId, linkId, place, sentAt, what.card, reply);
         if (what.press === "see") return this.#see(linkId, place, what.card, reply);
-        const taken = this.chat.press(place, linkId, what.card, what.press === "post");
+        const taken = this.chat.press(place, linkId, what.card, what.press === "post", eventId);
         this.#settle();
         return taken ? "running" : "duplicate";
       }
@@ -826,12 +840,17 @@ export class ChatServices {
   #cards(): void {
     const now = this.#options.clock.now();
     for (const [seq, reply] of this.#tokens) if (now >= reply.until) this.#tokens.delete(seq);
+    for (const [seq, all] of this.#copies)
+      if (all.every(({ until }) => now >= until)) this.#copies.delete(seq);
     if (this.#socket.reachable) {
       this.#showCards();
       this.#takeCards();
     }
     for (const tokens of [this.#tokens, this.#copies])
-      for (const seq of tokens.keys()) if (this.chat.outcome(seq) !== undefined) tokens.delete(seq);
+      // A press may still have come too late, and then its answer waits again.
+      for (const seq of tokens.keys())
+        if (this.chat.outcome(seq) !== undefined && this.chat.pressed(seq) === undefined)
+          tokens.delete(seq);
   }
 
   #showCards(): void {
@@ -903,7 +922,12 @@ export class ChatServices {
       db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
       const no = row.state === "asking" || row.outcome === "ended" || row.outcome === "expired";
       const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
-      const to = { linkId: String(row.link_id), threadId: String(row.thread_id ?? "") };
+      const eventId = this.chat.pressed(seq);
+      const to = {
+        linkId: String(row.link_id),
+        threadId: String(row.thread_id ?? ""),
+        ...(eventId !== undefined && { eventId }),
+      };
       const reply = this.#tokens.get(seq)?.token;
       void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone);
       for (const { token, until } of this.#copies.get(seq) ?? [])
