@@ -884,6 +884,29 @@ describe("the Claude Code adapter, against recordings", () => {
     }
   });
 
+  it.each(["allowed", "allowed_warning"])(
+    "#5276: a refusal while the limit was last %s gives no time it ends",
+    async (status) => {
+      const recording = rejectedBeforeFirstResult(1790310000, status);
+      const entries = recording.entries.map((entry) => {
+        const frame = "frame" in entry ? (entry.frame as Record<string, unknown>) : {};
+        return frame.type === "result" && frame.is_error === true
+          ? { ...entry, frame: { ...frame, api_error_status: 429 } }
+          : entry;
+      });
+      const played = play({ ...recording, entries } as Recording);
+      const [first, second] = prompts(played.recording);
+      const watched = await open(played);
+      await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+      const ended = await watched.ended("t1");
+      expect(ended).toMatchObject({ failure: { kind: "usage_limit" } });
+      expect(ended).not.toHaveProperty("failure.resetsAt");
+      await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+      expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
+      played.player.finish();
+    },
+  );
+
   it("gives a usage limit's ordinary reset time as a date", async () => {
     const played = play(rejectedBeforeFirstResult(1790310000));
     const [first, second] = prompts(played.recording);
@@ -910,10 +933,10 @@ function edited(name: string, edit: (frame: Record<string, unknown>) => unknown)
 }
 
 /**
- * The turn that fails, then recovers, with a refused rate limit resetting at `resetsAt` (seconds)
- * just before the failing turn's result.
+ * The turn that fails, then recovers, with a rate limit of `status`, resetting at `resetsAt`
+ * (seconds), told of just before the failing turn's result.
  */
-function rejectedBeforeFirstResult(resetsAt: number): Recording {
+function rejectedBeforeFirstResult(resetsAt: number, status = "rejected"): Recording {
   const recording = loadRecording("claude_result_is_error/claude_transcript.ndjson");
   const at = recording.entries.findIndex(
     (entry) =>
@@ -924,7 +947,7 @@ function rejectedBeforeFirstResult(resetsAt: number): Recording {
     label: "rate_limit_event",
     frame: {
       type: "rate_limit_event",
-      rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt },
+      rate_limit_info: { status, rateLimitType: "five_hour", resetsAt },
     },
   };
   const entries = [...recording.entries];

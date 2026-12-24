@@ -198,3 +198,65 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
       expect(sent).toBe(1);
     });
   });
+
+// Otto's plan, used up when the check came due: one line, and Run now once its reset has passed.
+for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((each) => each.phone)!])
+  test.describe(`#5276: a routine whose bot's plan was used up, ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), timezoneId: "UTC" });
+    test("#5276: the line says until when, and has Run now once that time has passed", async ({
+      page,
+    }) => {
+      const name = "Nightly backup check";
+      const until = now + 20 * 60_000;
+      const item = missed(20, name, "routine-backup");
+      const due = now - 30 * 60_000;
+      item.blocks = [{ kind: "text", text: `“${name}” didn't run: Claude Code was used up.` }];
+      item.missedRun = {
+        ...item.missedRun!,
+        ...{ kind: "routine-plan-out", dueAt: due, wallAt: due, timeZone: "UTC" },
+        plan: { id: "claude", name: "Claude Code", until },
+      };
+      await open(page, "dark", "this Mac", [item], "&routines=on");
+      await page.evaluate((until) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: [
+              {
+                ...state.accounts.accounts[0]!,
+                ...{ id: "claude:claude", subscription: "claude", provider: "claude", label: null },
+                out: { until, skips: true },
+              },
+            ],
+            bindings: state.accounts.bindings.map((each) =>
+              each.botId === "otto" ? { ...each, account: "claude:claude" } : each,
+            ),
+          },
+          routines: {
+            ...state.routines,
+            routines: state.routines.routines.map((each) =>
+              each.id === "routine-backup"
+                ? { ...each, lastStatus: "skipped", lastSkip: "plan-out", lastError: null }
+                : each,
+            ),
+          },
+        }));
+      }, until);
+      const line = page.getByTestId("engine-line");
+      await expect(line).toHaveText(
+        `“${name}” didn't run today: Claude Code is used up until 2:20 AM.`,
+      );
+      await expect(line.getByRole("button")).toHaveCount(0);
+      await expect(page.getByTestId("transcript")).toHaveScreenshot(
+        `routine-plan-out-dark-${size.name}.png`,
+      );
+      await page.clock.runFor(20 * 60_000);
+      await expect(line.getByRole("button", { name: `Run now: ${name}` })).toBeVisible();
+      await expect(line).toContainText("Claude Code was used up until 2:20 AM.");
+      await expect(page.getByTestId("transcript")).toHaveScreenshot(
+        `routine-plan-out-reset-dark-${size.name}.png`,
+      );
+    });
+  });

@@ -1138,7 +1138,7 @@ describe("the subscription a failed turn ran on", () => {
     ]);
     const outOf = (id: string) =>
       e.record.shell(e.clock.now()).subscriptions.find((each) => each.id === id)?.out;
-    expect(outOf(work.id)).toEqual({ until: Date.parse(resetsAt) });
+    expect(outOf(work.id)).toEqual({ until: Date.parse(resetsAt), skips: true });
     expect(outOf(side.id)).toBeNull();
 
     await e.turn(taskId);
@@ -1146,7 +1146,7 @@ describe("the subscription a failed turn ran on", () => {
       status: "finished",
       subscriptionId: side.id,
     });
-    expect(outOf(work.id)).toEqual({ until: Date.parse(resetsAt) });
+    expect(outOf(work.id)).toEqual({ until: Date.parse(resetsAt), skips: true });
   });
 
   it("an engine restart's end keeps it; a turn that never began names none", async () => {
@@ -1808,7 +1808,7 @@ describe("limits", () => {
     await e.turn(taskId);
     const until = Date.parse("2026-12-07T20:00:00Z");
     expect(e.record.snapshot(taskId).turns.at(-1)?.resetsAt).toBe(until);
-    expect(outOfDefault()).toEqual({ until });
+    expect(outOfDefault()).toEqual({ until, skips: true });
   });
 
   it("marks only the subscription a turn hit a usage limit on, until it resets or answers", async () => {
@@ -1837,14 +1837,14 @@ describe("limits", () => {
       e.record.shell(at).subscriptions.find((each) => each.id === id)?.out;
 
     await e.turn(onWork);
-    expect(outOf(work)).toEqual({ until });
+    expect(outOf(work)).toEqual({ until, skips: true });
     expect(outOf("codex")).toBeNull();
     // Shown no longer once the time has passed.
     expect(outOf(work, until)).toBeNull();
     // A bot on another subscription goes on.
     await e.turn(onDefault);
     expect(e.record.snapshot(onDefault).turns.at(-1)?.status).toBe("finished");
-    expect(outOf(work)).toEqual({ until });
+    expect(outOf(work)).toEqual({ until, skips: true });
     // A later turn on it that is answered clears the mark.
     await e.turn(onWork);
     expect(outOf(work)).toBeNull();

@@ -11,7 +11,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { createElement } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { MissedRunLine } from "../src/EngineLine.tsx";
@@ -54,11 +54,18 @@ const chat = (key: string, at: number) =>
   ({ key, botId: "ada", routine: { id: "brief", name: "Morning brief", at } }) as unknown as Task;
 
 /** The newest line drawn, its presses as sent, and an answer for them. */
-async function drawn(held: Routine = routine) {
+async function drawn(
+  held: Routine = routine,
+  line = last,
+  accounts: Partial<ClawtrateState["accounts"]> = {},
+  more: Partial<ClawtrateState> = {},
+) {
   let state = {
     ...initialState,
     connection,
     routines: { ...initialState.routines, routines: [held], listedOn: 4 },
+    accounts: { ...initialState.accounts, ...accounts },
+    ...more,
   } as ClawtrateState;
   const sent: BridgeCommand[] = [];
   const listeners = new Set<(state: ClawtrateState) => void>();
@@ -77,7 +84,8 @@ async function drawn(held: Routine = routine) {
   } as unknown as ClawtrateBridge;
   const opened: string[] = [];
   const env = {
-    ...{ connection, connected: true, transcript: { items }, taskKey: "chat-1" },
+    ...{ connection, connected: true, taskKey: "chat-1" },
+    transcript: { items: line === last ? items : [{ id: "m", missedRun: line }] },
     openTask: (_: string, key: string) => void opened.push(key),
   } as unknown as CardEnv;
   const said: string[] = [];
@@ -90,7 +98,7 @@ async function drawn(held: Routine = routine) {
         children: createElement(CardEnvContext.Provider, {
           value: env,
           children: createElement(MissedRunLine, {
-            line: last,
+            line,
             announce: (text: string) => void said.push(text),
           }),
         }),
@@ -228,5 +236,75 @@ describe("Run now on a missed run's line", () => {
     expect(textOf(line.button()!)).toBe("Run once now");
     await line.press();
     expect(line.words()).toContain("Starting a run. It stays paused.");
+  });
+});
+
+describe("Run now on the line of a run the plan was used up for", () => {
+  const now = new Date(2026, 11, 14, 15, 0).getTime();
+  const until = new Date(2026, 11, 14, 16, 20).getTime();
+  const plan = { id: "work", name: "Claude Code", until };
+  const line: MissedRun = { ...last, kind: "routine-plan-out", plan };
+  const skipped: Routine = { ...routine, lastSkip: "plan-out" };
+  const account = (more: object) =>
+    ({ ...{ id: "claude:work", subscription: "work" }, provider: "claude", ...more }) as never;
+  const onPlan = (out?: { until: number | null; skips?: true }) => ({
+    accounts: [account({ label: "Work", ...(out && { out }) })],
+    bindings: [{ botId: "ada", account: "claude:work" }] as never,
+  });
+
+  it("#5276: says until when, and has the button only once the reset has passed", async () => {
+    vi.useFakeTimers({ now });
+    onTestFinished(() => void vi.useRealTimers());
+    const drew = await drawn(skipped, line, onPlan({ until, skips: true }));
+    expect(drew.words()[0]).toMatch(
+      /^“Morning brief” didn't run today: Claude Code\s·\sWork is used up until 4:20\sPM\.$/u,
+    );
+    expect(drew.button()).toBeUndefined();
+    await act(async () => void vi.advanceTimersByTime(until - now - 1_000));
+    expect(drew.button()).toBeUndefined();
+    await act(async () => void vi.advanceTimersByTime(1_000));
+    expect(textOf(drew.button()!)).toBe("Run now");
+    expect(drew.words()[0]).toMatch(/Work was used up until 4:20\sPM\./u);
+    // Read a day later, the clock is still that day's.
+    await act(async () => void vi.advanceTimersByTime(24 * 60 * 60_000));
+    expect(drew.words()[0]).toMatch(/didn't run yesterday: .* until 4:20\sPM\./u);
+  });
+
+  it("#5276: offers it at once where the engine would run it, whatever the plan's mark", async () => {
+    vi.useFakeTimers({ now });
+    onTestFinished(() => void vi.useRealTimers());
+    const out = onPlan({ until, skips: true });
+    const moved = { ...out, bindings: [{ botId: "ada", account: "codex:codex" }] as never };
+    // On another plan, back, or marked while its routines run.
+    for (const accounts of [moved, onPlan(), onPlan({ until })]) {
+      expect((await drawn(skipped, line, accounts)).button()).toBeDefined();
+    }
+    expect((await drawn(skipped, line, onPlan({ until }))).words()[0]).toContain("was used up");
+    // A bot that works on another computer runs on that computer's plan.
+    const away = { bots: [{ id: "ada", name: "Ada", worksOn: "m1" }] } as never;
+    expect((await drawn(skipped, line, out, away)).button()).toBeDefined();
+  });
+
+  it("#5276: stands on the newest line of either kind, whichever of them came last", () => {
+    const later = { ...last, dueAt: last.dueAt! + 1 };
+    const items = [
+      { id: "m1", missedRun: line },
+      { id: "m2", missedRun: later },
+    ] as never;
+    const offered = (on: MissedRun, held: Routine) =>
+      runsMissed(on, { taskKey: "chat-1", items }, [held], [], connection);
+    // Skipped for the plan again after a missed run, which leaves no second line of the plan's.
+    for (const held of [routine, skipped]) {
+      expect(offered(later, held)).toBe(held);
+      expect(offered(line, held)).toBeNull();
+    }
+  });
+
+  it("#5276: isn't offered once the routine was skipped for another reason, or ran", () => {
+    const here = { taskKey: "chat-1", items: [{ id: "m", missedRun: line }] as never };
+    const offered = (held: Routine) => runsMissed(line, here, [held], [], connection);
+    expect(offered(skipped)).toBe(skipped);
+    expect(offered({ ...skipped, lastSkip: "run-limit" })).toBeNull();
+    expect(offered({ ...skipped, lastStatus: "ok" })).toBeNull();
   });
 });

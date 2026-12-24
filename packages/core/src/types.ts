@@ -1020,13 +1020,16 @@ export type SentThreadLink = {
 
 /** The due time of a routine, alongside the original text for readers that use it. */
 export type MissedRun = {
-  kind: "routine-missed";
+  /** `routine-plan-out`: not run because its bot's plan was used up, which `plan` tells of. */
+  kind: "routine-missed" | "routine-plan-out";
   routineId: string;
   name: string;
   dueAt: number | null;
   timeZone: string;
   /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
   wallAt: number | null;
+  /** The plan's id, what it was called then, and when it resets. */
+  plan?: { id: string; name: string; until: number };
 };
 
 /**

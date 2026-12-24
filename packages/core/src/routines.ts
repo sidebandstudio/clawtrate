@@ -48,7 +48,8 @@ export type BriefDelivery = { chat: true; phone: boolean };
  * was due; `busy`, its last run hadn't finished; `too-soon`, a bot's own routine ran too recently;
  * `no-subscription`, its bot has no subscription chosen on this machine; `away`, the machine its
  * bot works on wasn't connected; `run-limit`, its bot had used its runs for the day;
- * `week-limit`, its bot had used its tokens for the week.
+ * `week-limit`, its bot had used its tokens for the week; `plan-out`, the plan its bot runs on was
+ * used up.
  */
 export const ROUTINE_SKIPS = [
   "missed",
@@ -58,6 +59,7 @@ export const ROUTINE_SKIPS = [
   "away",
   "run-limit",
   "week-limit",
+  "plan-out",
 ] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
 /**

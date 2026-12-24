@@ -642,9 +642,13 @@ const settingChangeOf = ({
 
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
-  if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
-  const { kind, name, dueAt, timeZone, wallAt } = missedRun;
-  if (!isId(name)) return null;
+  if (role !== "system" || !isId(checkInId) || missedRun === undefined) return null;
+  const { kind, name, dueAt, timeZone, wallAt, plan } = missedRun;
+  const out =
+    kind === "routine-plan-out" && plan !== undefined && isId(plan.id) && isId(plan.name)
+      ? { id: plan.id, name: plan.name, until: plan.until }
+      : undefined;
+  if (!isId(name) || (kind !== "routine-missed" && !(out && isCount(out.until)))) return null;
   const date = (at: unknown) =>
     isCount(at) && Number.isFinite(new Date(at).getTime()) ? at : null;
   return {
@@ -654,6 +658,7 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
     dueAt: dueAt >= 0 ? date(dueAt) : null,
     timeZone: words(timeZone),
     wallAt: date(wallAt),
+    ...(out && { plan: out }),
   };
 }
 

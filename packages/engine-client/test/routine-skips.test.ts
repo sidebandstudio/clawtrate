@@ -1,6 +1,6 @@
 // Why the engine skipped a routine's run, as the routines the app lists and their runs carry it: the
 // engine keeps each run's kind of skip, and the app tells them apart. And whose words a routine has.
-import { WEEK_SKIPPED } from "@clawtrate/engine/wire";
+import { PLAN_SKIPPED, WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { routineOf, runOf } from "../src/commands/routines.ts";
 
@@ -89,6 +89,19 @@ describe("#3537: why a run was skipped", () => {
     expect(runOf({ ...run, turn })).toMatchObject({ cutOff: true, error: failureMessage });
     const other = { state: "failed", failureKind: "other", failureMessage: "It failed." } as never;
     expect(runOf({ ...run, turn: other })).not.toHaveProperty("cutOff");
+  });
+
+  it("#5276: one skipped while its bot's plan was used up is told from both limits", () => {
+    const status = "skipped-run-limit";
+    const reason = `Claude Code${PLAN_SKIPPED}`;
+    expect(routineOf({ ...checkIn, lastStatus: status, lastError: reason } as never)).toMatchObject(
+      { lastStatus: "skipped", lastSkip: "plan-out", lastError: reason },
+    );
+    expect(runOf({ ...run, status, reason } as never)).toMatchObject({
+      status: "skipped",
+      skip: "plan-out",
+      error: "Claude Code was used up.",
+    });
   });
 
   it("#3537: names none for a run that wasn't skipped, or a kind this app doesn't know", () => {

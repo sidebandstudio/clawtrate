@@ -23,7 +23,7 @@ export type PauseReason = "person" | "imported" | "bot-removed";
  * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.
  * `skipped-away`: the machine its bot works on wasn't connected when it came due.
  * `skipped-run-limit`: its bot had used its runs for the day (`turns/run-limit.ts`), or its tokens
- * for the week (`turns/week-limit.ts`), as the run's reason says.
+ * for the week (`turns/week-limit.ts`), or the plan it runs on was used up, as the run's reason says.
  */
 export type RunStatus =
   | "sent"

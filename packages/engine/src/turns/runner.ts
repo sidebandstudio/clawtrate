@@ -1446,8 +1446,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     sayLearned(turn);
     keepChanged(turn);
     if (status === "finished") markAnswered(turn);
-    // A usage limit is the subscription's: a bot on another one goes on.
-    if (failure?.kind === "usage_limit" && here) {
+    // A usage limit is the subscription's: a bot on another one goes on. One of the account before
+    // says nothing of the one signed in since.
+    const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
+    if (failure?.kind === "usage_limit" && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
         subscriptionId: session.subscription,
         until: failed?.resetsAt ?? null,

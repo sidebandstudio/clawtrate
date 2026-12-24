@@ -138,7 +138,14 @@ function accountOf(
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
-    ...(subscription.out ? { out: { until: subscription.out.until } } : {}),
+    ...(subscription.out
+      ? {
+          out: {
+            until: subscription.out.until,
+            ...(subscription.out.skips ? { skips: true as const } : {}),
+          },
+        }
+      : {}),
     ...(!subscription.isDefault && subscription.state !== undefined
       ? {
           ownSignIn: subscription.state,
