@@ -1933,8 +1933,6 @@ type LiveOptions = {
   whose?: string | undefined;
   /** What this connection may act on: "Needs you" points only at a card it can answer. */
   may: { canApprove: boolean; canAnswer: boolean };
-  /** Ask for the interactive tier; null where the host never asks (pinned read-only). */
-  onRequestAccess: (() => void) | null;
   /** What waits for the person here from Slack and Discord (`openWaits`). */
   services?: ReturnType<typeof openWaits>;
   /** Bring the running action's card into view; false when there is none. */
@@ -2838,7 +2836,6 @@ export function Conversation({
 
   // The status line leaves with a short fade when its run ends.
   const ended = !active ? transcript?.runs.findLast((run) => run.state !== "queued") : undefined;
-  const mayRequestAccess = !connection.fullPairing && !connection.engine;
   const liveOptions = useMemo<LiveOptions>(
     () => ({
       connected: online,
@@ -2848,9 +2845,6 @@ export function Conversation({
       whose: othersChat ? task?.whose?.name : undefined,
       may: { canApprove, canAnswer },
       services,
-      onRequestAccess: mayRequestAccess
-        ? () => void send({ type: "requestAccess" }).catch(() => {})
-        : null,
       onShowAction,
       onReview: review,
       leaving:
@@ -2870,8 +2864,6 @@ export function Conversation({
       canApprove,
       canAnswer,
       services,
-      mayRequestAccess,
-      send,
       onShowAction,
       review,
       ended,

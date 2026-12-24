@@ -720,16 +720,13 @@ test.describe("the full view on the desktop", () => {
 test.describe("a read-only connection (section 19)", () => {
   test.use(contextFor(WIDE, "light"));
 
-  test("F-141: never asks for a view, never opens the full view and offers Request access", async ({
-    page,
-  }) => {
+  test("F-141: never asks for a view and never opens the full view", async ({ page }) => {
     await openFixture(page, `${COMPUTER}&computer=control&access=read`, "light");
     await expect(
       computerPanel(page).getByText(
         "Watching needs a connection that can send. This device is read-only.",
       ),
     ).toBeVisible();
-    await expect(computerPanel(page).getByRole("button", { name: "Request access" })).toBeVisible();
     await expect(computerPanel(page).getByRole("button", { name: /^Watch/ })).toHaveCount(0);
     await expect(computerPanel(page).getByTestId("computer-banner")).toHaveCount(0);
     await expect(fullView(page)).toHaveCount(0);

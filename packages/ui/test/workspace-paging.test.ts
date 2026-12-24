@@ -236,7 +236,6 @@ function Shell({ bridge }: { bridge: ClawtrateBridge }) {
       interactive: true,
       onShowStep: null,
       onShowQuestion: () => {},
-      onRequestAccess: null,
       accounts: ACCOUNTS,
       bots: [BOT],
       tasks: [task],

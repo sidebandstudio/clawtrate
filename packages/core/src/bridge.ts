@@ -472,9 +472,6 @@ export type BridgeCommand =
    * task's kept view (`ConnectionState.saved`); every other host takes it and does nothing.
    */
   | { type: "keepPlace"; key: string; item: string | null; offset: number }
-  /** Ask the gateway's owner for the interactive scopes; shown in `connection.upgrade`. */
-  /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
-  | { type: "requestAccess"; tier?: "admin" | "pairing"; stamp?: GatewayStamp }
   /**
    * Send to a task this viewer has open. Files are not carried in the command:
    * they are added first (web upload path or Electron IPC) and named by id.
@@ -2021,7 +2018,6 @@ export type BridgeResultByType = {
   reloadSession: void;
   loadEarlier: void;
   keepPlace: void;
-  requestAccess: void;
   sendMessage: { messageId: string };
   answerLateQuestion: { messageId: string };
   setReaction: void;
@@ -4014,12 +4010,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       }
       return { type: "connect", url: command.url, token: token ?? null };
     }
-    case "requestAccess":
-      return {
-        type: "requestAccess",
-        ...(command.tier === "admin" || command.tier === "pairing" ? { tier: command.tier } : {}),
-        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
-      };
     case "refreshRoutines":
       return { type: command.type };
     case "readCalendarRuns":

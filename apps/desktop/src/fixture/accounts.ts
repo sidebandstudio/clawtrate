@@ -33,10 +33,6 @@
 //   create=pending   the gateway refuses the bot: one of the same id is still being removed
 //                    (#1648); Finish removing ends it, and Create then makes the bot
 //   finish=release|release-failed   New bot's Finish answers, or is refused, on releaseFinish()
-//   admin=grant               a request for admin access is approved after a moment, or on
-//                             release if a test holds answers
-//   pairing=grant             a request for device access is approved after a moment, or on
-//                             release if a test holds answers
 //   defacct=1                 the gateway's default model names an account (openai:work)
 //   catalog=slow|fail|unsupported|big|latepicker|pickercut|partial|trimmed|xaimore
 //                             how "View more" and the picker load (bots.md section 9): the full
@@ -167,8 +163,6 @@ export type AccountParams = {
   passkey: boolean;
   /** `nosignins=1`: the gateway offers no sign-in and takes no key. */
   nosignins: boolean;
-  admin: string | null;
-  pairing: string | null;
   bot: string | null;
   /** The gateway's default model names an account. */
   defacct: boolean;
@@ -289,8 +283,6 @@ export function accountParams(params: URLSearchParams): AccountParams {
     claudelate: params.get("claudelate") === "1",
     passkey: params.get("passkey") === "1",
     nosignins: params.get("nosignins") === "1",
-    admin: params.get("admin"),
-    pairing: params.get("pairing"),
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
     keyfails: params.get("keyfails") === "1",
@@ -405,8 +397,6 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   claudelate: false,
   nosignins: false,
   passkey: false,
-  admin: null,
-  pairing: null,
   bot: null,
   defacct: false,
   labels: null,
@@ -1443,8 +1433,6 @@ export function withAccess(state: ClawtrateState, params: AccountParams): Clawtr
   };
 }
 
-const REQUEST = "3f9a2c71-5b0e-4d6a-9c18-7e2f0a4b6d93";
-
 /** Each bot's instruction files in this fixture, made on first read: made-up text (the one too long to edit without Clawtrate's section). */
 const instructionFiles = new Map<string, Record<InstructionFile, string | null>>();
 /** Bots whose save landed with its answer lost; their next read waits (`instructions=unknownlanded`). */
@@ -1523,79 +1511,6 @@ export function accountCommand(
     model: null,
   });
   switch (command.type) {
-    case "requestAccess": {
-      const upgrade = (patch: Partial<ClawtrateState["connection"]["upgrade"]>) =>
-        set({
-          ...get(),
-          connection: { ...get().connection, upgrade: { ...get().connection.upgrade, ...patch } },
-        });
-      if (command.tier === "pairing") {
-        const scopes = [
-          ...get().connection.scopes.filter((s) => s !== "operator.pairing"),
-          "operator.pairing",
-        ];
-        upgrade({
-          status: "requesting",
-          scopes,
-          requestId: null,
-          approveCommand: null,
-          error: null,
-        });
-        // The request's pending state and the owner's approval are answers a test can hold.
-        deferred(
-          () =>
-            upgrade({
-              status: "pending",
-              requestId: "8c2d4e6f-1a3b-4c5d-9e7f-0a1b2c3d4e5f",
-              approveCommand: "openclaw devices approve 8c2d4e6f-1a3b-4c5d-9e7f-0a1b2c3d4e5f",
-            }),
-          300,
-        );
-        if (params.pairing === "grant")
-          deferred(
-            () =>
-              set({
-                ...get(),
-                connection: {
-                  ...get().connection,
-                  scopes,
-                  upgrade: { ...get().connection.upgrade, status: "approved" },
-                },
-              }),
-            900,
-          );
-        return Promise.resolve();
-      }
-      if (command.tier !== "admin") return undefined;
-      upgrade({
-        status: "requesting",
-        scopes: [...ADMIN_SCOPES],
-        requestId: null,
-        approveCommand: null,
-        error: null,
-      });
-      // Only a request still being made goes to pending: an approval released first stands.
-      later(400, () => {
-        if (get().connection.upgrade.status === "requesting")
-          upgrade({
-            status: "pending",
-            requestId: REQUEST,
-            approveCommand: `openclaw devices approve ${REQUEST}`,
-          });
-      });
-      // The owner's approval is an answer a test can hold, to look at the pending state first.
-      if (params.admin === "grant")
-        deferred(() => {
-          upgrade({ status: "approved" });
-          set(
-            withAccess(
-              { ...get(), accounts: { ...accounts(), labels: true } },
-              { ...params, access: "admin" },
-            ),
-          );
-        }, 1000);
-      return Promise.resolve();
-    }
     case "loadModelCatalog":
       if (params.catalog === "latepicker")
         (globalThis as unknown as { releasePicker: () => void }).releasePicker = () =>

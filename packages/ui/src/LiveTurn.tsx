@@ -876,7 +876,6 @@ function RunEndingCard({
   const canManage = connection?.status === "connected" && connection.canManage;
   // A rule its agent can't be held to stopped it: its Rules page, for whom the page lets change them.
   const openRules = connection?.engine === true && connection.canManage && run.error?.rules;
-  const canAsk = connection?.status === "connected" && !connection.fullPairing;
   const undo = undoExpiresAt !== null && undoExpiresAt > undoClock;
   const readback =
     !computerUseResult || computerUseResult === "unconfirmed"
@@ -1176,18 +1175,6 @@ function RunEndingCard({
               onClick={() => changeComputerUse("off")}
             >
               Turn off Computer Use on this gateway
-            </button>
-          )}
-          {repair && !canManage && canAsk && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={() =>
-                void bridge.send({ type: "requestAccess", tier: "admin" }).catch(() => {})
-              }
-            >
-              Request admin access
             </button>
           )}
           {!tryFirst && (repeated ? ways.slice(0, 1) : ways).map(wayButton)}

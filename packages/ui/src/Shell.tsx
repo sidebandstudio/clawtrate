@@ -2916,11 +2916,6 @@ export function Shell({
                   interactive={interactive}
                   onShowStep={commandsShown ? showStep : null}
                   onShowQuestion={showQuestion}
-                  onRequestAccess={
-                    state.connection.fullPairing
-                      ? null
-                      : () => void send({ type: "requestAccess" }).catch(() => {})
-                  }
                   onDeleteBot={askDelete}
                   onDuplicateBot={
                     makesHere

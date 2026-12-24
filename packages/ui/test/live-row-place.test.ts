@@ -111,7 +111,6 @@ function drawn(
     current: true,
     interactive,
     may: { canApprove: interactive, canAnswer: interactive },
-    onRequestAccess: null,
     onShowAction: () => false,
     onReview: () => {},
     leaving: options.leaving ? { key: "leaving", run: shown.runs[0]! } : null,

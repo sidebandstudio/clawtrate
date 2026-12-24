@@ -143,7 +143,6 @@ function draw(transcript: Transcript): string {
     current: true,
     interactive: true,
     may: { canApprove: true, canAnswer: true },
-    onRequestAccess: null,
     onShowAction: () => false,
     onReview: () => {},
     leaving: null,

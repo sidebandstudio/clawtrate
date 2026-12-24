@@ -958,19 +958,6 @@ describe("New bot on iPhone", () => {
     expect(untouched.host("new-bot-name").props.value).toBe("");
   });
 
-  it("F-034: places the admin request where Create goes and holds the draft while asking", async () => {
-    const ui = await sheet("openai/model", false);
-    await ui.type("Test bot");
-    await ui.job();
-    await ui.press("new-bot-next");
-    expect(ui.radio("Let the gateway choose").props.disabled).toBe(true);
-    expect(ui.text()).not.toContain("new-bot-create");
-    await ui.press("new-bot-access-ask");
-    expect(ui.send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
-    await ui.press("new-bot-back");
-    expect(ui.host("new-bot-name").props.value).toBe("Test bot");
-  });
-
   it("F-692: with no accounts, points to desktop Settings › Accounts and reads accounts again in place", async () => {
     const ui = await sheet(null, true, { accounts: [] });
     await ui.type("Test bot");
@@ -1009,7 +996,7 @@ describe("New bot on iPhone", () => {
   });
 });
 
-it("F-627: the phone reads the job, requests admin, and saves in place on the read's stamp", async () => {
+it("F-627: the phone reads the job, and saves in place on the read's stamp", async () => {
   let connection: ClawtrateState["connection"] = {
     ...initialState.connection,
     ...stamp,
@@ -1051,8 +1038,6 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   expect(find("bot-job-access")[0]?.props.accessibilityLabel).toBe(
     "Admin access needed. Creating a bot changes the gateway's settings.",
   );
-  await press("bot-job-access-ask");
-  expect(send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
 
   connection = { ...connection, canManage: true };
   await act(async () => renderer.update(element()));
@@ -1062,7 +1047,7 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   await act(async () => field.props.onChangeText(" ## "));
   await press("bot-job-save");
   expect(JSON.stringify(renderer.toJSON())).toContain(NEEDS_A_JOB);
-  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
   await act(async () => field.props.onChangeText("  Keeps my notes.  "));
   await press("bot-job-save");
   expect(send).toHaveBeenLastCalledWith({

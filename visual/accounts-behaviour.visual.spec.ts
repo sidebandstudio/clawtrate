@@ -4,10 +4,10 @@
 // thing, and what a read-only connection shows. New bot's Create and a
 // typed model id run on the fixture made the engine's (visual/bots-helpers.ts); the gateway's
 // Connect, sign-ins, lock, Clear order and View more are no longer in New bot or a bot's settings.
-import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { holdFrames, onEngine, releaseFrames, tabRightAfter } from "./bots-helpers.ts";
-import { contextFor, NOW, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -187,44 +187,6 @@ test("F-472: Create writes the bot on the account chosen, with its model and eff
     page.getByTestId("bot-list").getByRole("button", { name: /^Viral(,|$)/ }),
   ).toBeVisible();
 });
-
-for (const first of ["pairing", "interactive"] as const) {
-  test(`F-157: late ${first} answers leave a newer admin grant in place`, async ({ page }) => {
-    await page.clock.install({ time: NOW });
-    await openFixture(
-      page,
-      // Access grants are a gateway's pairing: the engine pairs a device once, with its tier.
-      `gateway=on&scene=main&${OTTO_DISK}&access=read&admin=grant&pairing=grant`,
-      "light",
-    );
-    await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
-    await page.evaluate(async (first) => {
-      const { clawtrateFixture: bridge } = window as unknown as {
-        clawtrateFixture: ClawtrateBridge & { hold(): void; release(): void };
-      };
-      await bridge.send(
-        first === "pairing"
-          ? { type: "requestAccess", tier: "pairing" }
-          : { type: "requestAccess" },
-      );
-      bridge.hold();
-      await bridge.send({ type: "requestAccess", tier: "admin" });
-      bridge.release();
-    }, first);
-    const connection = () =>
-      page.evaluate(
-        () =>
-          (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture.getState()
-            .connection,
-      );
-    const granted = await connection();
-    expect(granted.scopes).toContain("operator.admin");
-    await page.clock.runFor(300);
-    expect((await connection()).upgrade.status).toBe("approved");
-    await page.clock.runFor(1_000);
-    expect((await connection()).scopes).toEqual(granted.scopes);
-  });
-}
 
 test("F-476: below admin there are no labels: accounts are told apart by their ids; nothing that would do nothing is offered", async ({
   page,

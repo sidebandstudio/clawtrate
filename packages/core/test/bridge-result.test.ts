@@ -291,7 +291,6 @@ type TypeBefore =
   | "openSession"
   | "closeSession"
   | "reloadSession"
-  | "requestAccess"
   | "sendMessage"
   | "setReaction"
   | "setTurnLimit"

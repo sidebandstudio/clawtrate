@@ -110,7 +110,6 @@ export const WorkPanel = memo(function WorkPanel({
   interactive,
   onShowStep,
   onShowQuestion,
-  onRequestAccess,
   onDeleteBot,
   onDuplicateBot,
   onExportBot,
@@ -163,7 +162,6 @@ export const WorkPanel = memo(function WorkPanel({
   interactive: boolean;
   onShowStep: ((stepId: string) => void) | null;
   onShowQuestion: (questionId?: string) => void;
-  onRequestAccess: (() => void) | null;
   /** Delete bot…, from the bot's settings. */
   onDeleteBot?: ((bot: Bot) => void) | undefined;
   /** Duplicate…, from the bot's settings. */
@@ -603,7 +601,6 @@ export const WorkPanel = memo(function WorkPanel({
                 announce={announce}
                 onShowInChat={onShowStep}
                 onShowQuestion={onShowQuestion}
-                onRequestAccess={onRequestAccess}
               />
             ) : screen || !engine ? (
               <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>

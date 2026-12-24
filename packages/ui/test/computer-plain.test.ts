@@ -211,7 +211,6 @@ describe("F-690: ComputerTab hides NoScreenControl when This Mac is present", ()
             announce: () => {},
             onShowInChat: () => {},
             onShowQuestion: () => {},
-            onRequestAccess: null,
           }),
         }),
       }),
