@@ -188,10 +188,6 @@ const stoppedBy = ({ trouble }: ServiceLink, links: readonly ServiceLink[]) =>
     ? "ended"
     : trouble;
 
-/** Linking that ended because its time ran out. */
-const ranOut = (linking: ServiceLinking | null | undefined) =>
-  linking?.step === "ended" && linking.why === "expired";
-
 export function useServiceLinks({
   bots,
   first,
@@ -375,11 +371,12 @@ export function useServiceLinks({
     endSaid.current = words;
   });
 
-  // A Link pressed too late is refused as its time runs out: the card says it, whichever comes first.
-  const late = saw && ranOut(linking);
+  // A Link that couldn't be made is refused as its linking ends: the row or the card says it,
+  // whichever comes first.
+  const ended = saw && linking?.step === "ended";
   useEffect(() => {
-    if (late) setAnswer(null);
-  }, [late]);
+    if (ended) setAnswer(null);
+  }, [ended]);
 
   // The button that opened a card may have gone with it: the keyboard goes to the page's title.
   useEffect(() => {
@@ -506,7 +503,7 @@ export function useServiceLinks({
             }),
           null,
         ).then((made) => {
-          if (!made && ranOut(bridge.getState().serviceLinks?.linking)) setAnswer(null);
+          if (!made && bridge.getState().serviceLinks?.linking?.step === "ended") setAnswer(null);
         });
       }}
       onAgain={() => {
@@ -1074,11 +1071,13 @@ export function useServiceLinks({
                   line={SERVICE_WORDS.askLine[service]}
                 />
                 <SettingsRow icon={<DownloadIcon />} title={files.name} line={files.line} />
-                <SettingsRow
-                  icon={<PersonIcon />}
-                  title={SERVICE_WORDS.faceName}
-                  line={SERVICE_WORDS.faceLine[service]}
-                />
+                {service === "slack" && (
+                  <SettingsRow
+                    icon={<PersonIcon />}
+                    title={SERVICE_WORDS.faceName}
+                    line={SERVICE_WORDS.faceLine}
+                  />
+                )}
                 {live.some((each) => !each.direct) && (
                   <SettingsRow
                     icon={<EyeIcon />}

@@ -294,9 +294,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await service(page, "discord:880000000000000001", "Discord");
         await expect(page.getByTestId("link-link-discord")).toContainText("#rota");
         await expect(page.getByTestId("service-can-do")).toContainText(SEND_FILES);
-        await expect(page.getByTestId("service-can-do")).toContainText(
-          "Answers in Discord come from Clawtrate and say the bot's name.",
-        );
+        // Discord shows every answer as Clawtrate's.
+        await expect(page.getByTestId("service-can-do")).not.toContainText("Use its own name");
         await expect(page.getByTestId("service-can-do")).toContainText(
           "Use /ask in a channel. You alone see each answer first.",
         );
@@ -560,6 +559,20 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await over.getByRole("button", { name: "Done" }).click();
         await expect(over).toHaveCount(0);
         await expect(refusal).toHaveCount(0);
+      });
+
+      test("#5428: a link that couldn't be made is said once, on its row, with none of the refusal's text beside it", async ({
+        page,
+      }) => {
+        await connections(page, "mention", theme, { says: "refuse" });
+        const confirm = page.getByTestId("link-confirm");
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await expect(confirm.getByRole("alert")).toHaveText(REFUSED);
+        await engineStep(page, "refused");
+        await expect(confirm).toHaveCount(0);
+        const section = page.getByRole("region", { name: "Connections" });
+        await expect(section).toContainText("Couldn't link. Nothing changed.");
+        await expect(section.getByRole("alert")).toHaveCount(0);
       });
 
       test("#4187: channels Slack gave no name for are told apart by when they were linked, with Open in Slack beside each", async ({
