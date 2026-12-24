@@ -64,6 +64,7 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request may have",
   "apps/desktop/src/host/computer-requests.ts:ADD_CALLS":
     "static, the calls an add makes, in order",
+  "packages/core/src/people.ts:PERSON_ROLES": "static, the three roles a person can have",
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
   "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
     "static, the answers to what waits from Slack and Discord",

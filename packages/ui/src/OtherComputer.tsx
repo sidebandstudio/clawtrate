@@ -123,6 +123,9 @@ export const OTHER_WORDS = {
   ended: (here: string, name: string) => `${sentence(here)} is no longer connected to ${name}`,
   endedLine:
     "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
+  /** The person this device is was removed there: only a new invite lets them back in. */
+  noAccess: (name: string) => `You no longer have access to ${name}`,
+  noAccessLine: "An Owner removed you. If they invite you again, paste the new code.",
   /** The same, once the app saw that another engine answers at its address. */
   replacedLine:
     "Another Clawtrate answers at its address now. If you installed it again there, paste a new setup code.",
@@ -1862,8 +1865,9 @@ export function EndedCard({
   const [announcer, announce] = useAnnouncer();
   const { main, title } = useFocusOnShow(cover, announce);
   const bridge = useBridge();
-  const { botHomeId, botHomes } = useClawtrateState();
+  const { botHomeId, botHomes, connection: inUse } = useClawtrateState();
   const replaced = botHomes?.some((home) => home.current && home.replaced) === true;
+  const removed = inUse.error?.removed === true;
   const thisMac = botHomes?.find((home) => home.current)?.thisMac;
   const codeAgain = useCodeAgain(ssh ? undefined : botHomeId);
   const open = useOpenOtherComputer();
@@ -1918,7 +1922,10 @@ export function EndedCard({
             ref={title}
             tabIndex={cover ? -1 : undefined}
           >
-            {keyed?.title ?? OTHER_WORDS.ended(other.here, other.name)}
+            {keyed?.title ??
+              (removed
+                ? OTHER_WORDS.noAccess(other.name)
+                : OTHER_WORDS.ended(other.here, other.name))}
           </span>
           {failed ? (
             <AgainFailed words={failed} />
@@ -1929,9 +1936,11 @@ export function EndedCard({
                   ? OTHER_WORDS.connectingWord
                   : keyed
                     ? lineText(keyed.line)
-                    : (ssh ? MACHINES_WORDS : OTHER_WORDS)[
-                        replaced ? "replacedLine" : "endedLine"
-                      ])}
+                    : removed
+                      ? OTHER_WORDS.noAccessLine
+                      : (ssh ? MACHINES_WORDS : OTHER_WORDS)[
+                          replaced ? "replacedLine" : "endedLine"
+                        ])}
             </small>
           )}
         </span>

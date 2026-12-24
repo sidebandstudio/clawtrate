@@ -1,0 +1,58 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "People"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "People":
+  - heading "People" [level=3]
+  - text: You Owner Studio Mac, Ana's iPhone Noor Owner Noor's MacBook
+  - button "Add a device for Noor": Add a device
+  - button "More for Noor"
+  - text: Kit Manager No devices
+  - button "Add a device for Kit": Add a device
+  - button "More for Kit"
+  - text: Bartholomeus-Maximilianus-van-der-Bergen Member The tablet on the wall by the kitchen door
+  - button "Add a device for Bartholomeus-Maximilianus-van-der-Bergen": Add a device
+  - button "More for Bartholomeus-Maximilianus-van-der-Bergen"
+  - text: Sam Member Sam's iPhone
+  - button "Add a device for Sam": Add a device
+  - button "More for Sam"
+  - button "Invite someone": Invite someone They can use your bots, with their own code.
+  - status
+- status
+- dialog "What Kit can do":
+  - heading "What Kit can do" [level=2]
+  - button "Close"
+  - radiogroup "What they can do":
+    - radio "Member" [checked]
+    - text: Member Can chat with bots on Claude Code. Can't allow changes.
+    - radio "Manager"
+    - text: Manager Can also allow changes, and set up bots and routines.
+    - radio "Owner"
+    - text: Owner Can also manage people, subscriptions and this computer.
+  - paragraph: Anything Kit started that can't ask first stops at once.
+  - button "Change role"

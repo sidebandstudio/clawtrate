@@ -1,5 +1,6 @@
 // The bots others deleted, for the owner of an engine more people use: the group at the foot of
-// Settings › Connections, nothing at all while there are none, and the notice that tells each once.
+// Settings › People, or of Connections where there is no People, nothing at all while there are
+// none, and the notice that tells each once.
 import type { DeletedBots as Deleted } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -7,7 +8,7 @@ import { useMinuteClock } from "../cards/context.tsx";
 import type { RailNotice } from "../RailActions.tsx";
 import { useWindowInFront } from "../window-front.ts";
 import { SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "../settings/parts.tsx";
-import { DELETED_WORDS, deletedLine, deletedNotice } from "./deleted-words.ts";
+import { DELETED_WORDS, deletedLine, deletedNotice, deletedPlace } from "./deleted-words.ts";
 
 /** The list keeps the newest; the engine may still have older ones the owner wasn't told of. */
 const SHOWN_MAX = 50;
@@ -43,7 +44,7 @@ function useDeletedBots(): Deleted["bots"] | "failed" | null {
   return read !== undefined && read.of === gatewayId ? read.bots : null;
 }
 
-/** The whole group: it stands wherever this is put, and `PLACE` in its words names that. */
+/** The whole group: it stands wherever this is put, and `deletedPlace` names that. */
 export function DeletedBots() {
   const read = useDeletedBots();
   const now = useMinuteClock();
@@ -80,6 +81,7 @@ export function DeletedBots() {
 export function useDeletedNotice(free: boolean, tell: (notice: RailNotice) => void): void {
   const bridge = useBridge();
   const read = useDeletedBots();
+  const place = deletedPlace(useClawtrateState().people !== undefined);
   const front = useWindowInFront();
   const said = useRef(new Set<number>());
   useEffect(() => {
@@ -88,8 +90,8 @@ export function useDeletedNotice(free: boolean, tell: (notice: RailNotice) => vo
     if (fresh.length === 0) return;
     const ids = fresh.map(({ id }) => id);
     for (const id of ids) said.current.add(id);
-    tell({ text: deletedNotice(fresh, Date.now()), tone: "info", stays: true });
+    tell({ text: deletedNotice(fresh, Date.now(), place), tone: "info", stays: true });
     // Not taken, they are told again the next time the app opens.
     bridge.invoke({ type: "deletedBotsSaid", ids }).catch(() => {});
-  }, [bridge, free, front, read, tell]);
+  }, [bridge, free, front, place, read, tell]);
 }

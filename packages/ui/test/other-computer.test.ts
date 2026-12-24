@@ -447,6 +447,32 @@ describe("Settings › Machines", () => {
     expect(ended.match(/<button/g)).toHaveLength(1);
   });
 
+  it("#3617: tells someone an Owner removed that they have no access any more, and what would bring them back", () => {
+    const error = { code: "DEVICE_SESSION_ENDED", message: "", hint: null };
+    const cover = (removed: boolean) => {
+      const connection = studio({
+        status: "error",
+        error: { ...error, ...(removed && { removed }) },
+      });
+      return unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(OtherComputerCover, {
+              state: { connection, discovery: initialState.discovery },
+            }),
+          }),
+        ),
+      );
+    };
+    expect(cover(true)).toContain(">You no longer have access to studio<");
+    expect(cover(true)).toContain(
+      ">An Owner removed you. If they invite you again, paste the new code.<",
+    );
+    expect(cover(true)).toContain(">Paste a setup code<");
+    expect(cover(false)).not.toContain("no longer have access");
+  });
+
   it("F-716: says Tailscale's check on the cover and the machine's card, with Verify, and Try again once it ended", () => {
     const machine = (check: "waiting" | "ended") => ({
       kept: { name: "studio", current: true, revoked: false, removal: null },

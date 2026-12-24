@@ -317,6 +317,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/update-words.ts",
   // Removing one, and turning sharing off, say what a bot's card for it says.
   "packages/engine/src/devices/paired-words.ts",
+  // Settings lists People only where this build lets people be managed.
+  "packages/engine/src/devices/people-on.ts",
   // The delete dialog says what goes and what stays in the words a bot's card for it uses.
   "packages/engine/src/bots/delete-words.ts",
   // The sidebar says why a change to the computers didn't work in the words of a bot's line for it.

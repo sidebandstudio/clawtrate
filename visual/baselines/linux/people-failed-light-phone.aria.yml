@@ -1,0 +1,8 @@
+- status
+- region "People":
+  - button "Back to settings"
+  - heading "People" [level=3]
+  - text: Clawtrate couldn't read who uses your bots.
+  - button "Try again"
+  - status
+- status
