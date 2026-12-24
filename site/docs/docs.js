@@ -75,7 +75,7 @@
     "breakdowns-and-task-context": "where-settings-live",
     "search-across-your-gateway": "search",
     "openclaw-models-and-settings": "where-settings-live",
-    "conversation-and-quiet-hours": "where-settings-live",
+    "conversation-and-quiet-hours": "notifications",
     "advanced-display-switches": "where-settings-live",
   };
   // A smaller heading's id began with its section's, so the longest part that is known decides.
