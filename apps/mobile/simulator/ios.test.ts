@@ -8126,6 +8126,92 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #1837: on iPhone at the largest text size, New bot opens with the keyboard closed, Name takes typing, and the picker reaches Magenta and makes the bot in it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const name = "Madder";
+      const job = "Keeps my reading list.";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Woad", name]));
+      // One bot already, so New bot is the regular one, with its job and account.
+      await engineBots(url, credential, ["Woad"]);
+      // Maestro's view of the keyboard: its suggestions, or its keys without them.
+      const keyboard = (at: Awaited<ReturnType<typeof layout>>) =>
+        ["SystemInputAssistantView", "inputView"].flatMap((id) => at.get(id) ?? []);
+      const magenta = { id: "creature-magenta" };
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ fresh: true, engine: true });
+        await steps("1837-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: "new-bot-open" }, 60_000),
+          tap({ id: "new-bot-open" }),
+          waitFor({ id: "new-bot-name" }, 20_000),
+          still,
+        ]);
+        expect(keyboard(await layout()), "the keyboard as New bot opens").toEqual([]);
+        await steps("1837-name", [
+          tap({ id: "new-bot-name" }),
+          // A fresh device's first keyboard shows its tip about sliding to type.
+          still,
+          {
+            runFlow: {
+              when: { visible: { text: "Continue" } },
+              commands: [tap({ text: "Continue" })],
+            },
+          },
+          typeInto("new-bot-name", name),
+          { pressKey: "Enter" },
+          { inputText: job },
+          see({ id: "new-bot-job", text: lit(job) }),
+        ]);
+        // The same reading that found no keyboard finds it now.
+        await waitForLayout("the keyboard up for New bot", (at) => keyboard(at).length || null, {
+          ms: 60_000,
+        });
+        await steps("1837-magenta", [
+          // The job field's Done puts the keyboard away. With it up, the pinned Next sits at the
+          // screen's middle, where Maestro starts each scroll.
+          { pressKey: "Enter" },
+          still,
+          scrollTo({ id: "new-bot-picture" }, "UP", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "new-bot-picture" }),
+          {
+            scrollUntilVisible: {
+              element: magenta,
+              direction: "DOWN",
+              centerElement: true,
+              timeout: LARGEST_TEXT_SCROLL_MS,
+            },
+          },
+          still,
+          // A picker choice is a radio: iOS gives its state only in its words, never as `checked`.
+          ...tapUntilShown(magenta, { ...magenta, text: "radio button, checked" }, "Magenta"),
+        ]);
+        await shoot("1837-new-bot-magenta-ax5");
+        const codex = { id: "new-bot-account", text: ".*Codex.*" };
+        await steps("1837-create", [
+          tap({ id: "new-bot-next" }),
+          waitFor({ id: "new-bot-create" }, 60_000),
+          scrollTo(codex, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          tap(codex),
+          tap({ id: "new-bot-create" }),
+          waitGone({ id: "new-bot" }, 120_000),
+          waitFor({ id: "transcript" }, 60_000),
+          waitFor({ id: "turn-bot" }, 120_000),
+        ]);
+        const made = await engineBotNamed(url, credential, name);
+        const avatar = (await enginePicture(url, credential, made.id)) ?? "";
+        expect(choiceFromPicture(avatar)?.color).toBe("magenta");
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
+  it(
     "on the engine: F-476 F-477: on iPhone, Settings › Subscriptions lists each plan with its state and the bots on it, renames an added one, and a bot opens",
     { tags: ["engine"] },
     async () => {

@@ -177,6 +177,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: #4125:", // 3
     "on the engine: #4277:", // 3
     "#3548: on the engine: a blocked call:", // 3
+    "on the engine: #1837:", // not timed
   ],
 ];
 
